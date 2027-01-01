@@ -5,8 +5,8 @@
 //! `cargo test -p ide-gpui --test rust_cargo_e2e -- --ignored --nocapture`
 
 use ide_core::IdeEvent;
-use ide_gpui::testtree::{CargoParser, Counts, Results, rerun_failed};
-use ide_gpui::{runtypes, targets};
+use ide_gpui::testing::testtree::{CargoParser, Counts, Results, rerun_failed};
+use ide_gpui::{exec::runtypes, exec::targets};
 use ide_host::{Host, HostConfig, ops};
 use ide_workspace::SettingsScope;
 use std::path::{Path, PathBuf};
@@ -261,7 +261,7 @@ async fn doctest_and_benchmark_gutter_runs() {
     assert_eq!(code, Some(0), "{out}");
     let results = tree(&out);
     assert_eq!(results.counts().passed, 1, "{out}");
-    assert_eq!(results.state_of(&doctest.path), Some(ide_gpui::testtree::Status::Passed));
+    assert_eq!(results.state_of(&doctest.path), Some(ide_gpui::testing::testtree::Status::Passed));
 
     // A failing doctest is a node at its code block, and Rerun Failed runs it alone.
     std::fs::write(&lib, text.replace("format_price(1234), \"$12.34\"", "format_price(1234), \"$12.3\"")).unwrap();
@@ -310,7 +310,7 @@ async fn doctest_and_benchmark_gutter_runs() {
     println!("{out}");
     assert_eq!(code, Some(0), "{out}");
     let results = tree(&out);
-    assert_eq!(results.state_of(&found[0].path), Some(ide_gpui::testtree::Status::Passed), "{out}");
+    assert_eq!(results.state_of(&found[0].path), Some(ide_gpui::testing::testtree::Status::Passed), "{out}");
     assert_eq!(results.counts().passed, 1, "{out}");
 }
 
@@ -355,8 +355,8 @@ async fn cargo_window_reads_the_workspace_and_its_choices_reach_the_runs() {
     assert!(core.targets.iter().any(|t| (t.name.as_str(), t.kind.as_str()) == ("demo", "example")));
 
     // Double-click on the `app` binary, with nothing chosen.
-    let run = |config: ide_run::RunConfig| ide_gpui::targets::with_project_cargo_options(config, &host, WINDOW);
-    let bin = ide_gpui::cargo::target_config(&workspace.root, app, &app.targets[0]);
+    let run = |config: ide_run::RunConfig| ide_gpui::exec::targets::with_project_cargo_options(config, &host, WINDOW);
+    let bin = ide_gpui::lang::rust::packages::cargo::target_config(&workspace.root, app, &app.targets[0]);
     assert_eq!(bin.args, ["run", "-p", "app", "--bin", "app"]);
     let (code, out) = run_to_end(&host, run(bin.clone()), &events).await;
     println!("{out}");
@@ -377,12 +377,14 @@ async fn cargo_window_reads_the_workspace_and_its_choices_reach_the_runs() {
     assert!(out.contains("loud=true release=true"), "{out}");
 
     // A target with required features names them; a typed command runs as typed.
-    let tool = ide_gpui::cargo::target_config(&workspace.root, app, &app.targets[1]);
+    let tool = ide_gpui::lang::rust::packages::cargo::target_config(&workspace.root, app, &app.targets[1]);
     assert_eq!(tool.args, ["run", "-p", "app", "--bin", "tool", "--features", "app/loud"]);
     let (code, out) = run_to_end(&host, run(tool), &events).await;
     assert_eq!(code, Some(0), "{out}");
     assert!(out.lines().any(|l| l == "tool"), "{out}");
-    let typed = ide_gpui::cargo::command_config(&workspace.root, "cargo build -p core --features simd").unwrap();
+    let typed =
+        ide_gpui::lang::rust::packages::cargo::command_config(&workspace.root, "cargo build -p core --features simd")
+            .unwrap();
     let typed = run(typed);
     assert_eq!(typed.args, ["build", "-p", "core", "--features", "simd"]);
     let (code, out) = run_to_end(&host, typed, &events).await;

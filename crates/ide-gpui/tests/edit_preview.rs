@@ -5,7 +5,7 @@ mod common;
 
 use common::{Rig, rig};
 use gpui_kit::{Task, TestAppContext};
-use ide_gpui::editpreview::{self, Handlers, Row, Spec};
+use ide_gpui::ui::editpreview::{self, Handlers, Row, Spec};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

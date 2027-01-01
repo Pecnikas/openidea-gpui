@@ -6,8 +6,8 @@ mod common;
 use common::rig_with;
 use gpui_kit::{AppContext, Entity, TestAppContext};
 use ide_core::{Pos, Range};
-use ide_gpui::kotlin_replace;
-use ide_gpui::workspace::Workspace;
+use ide_gpui::lang::jvm::kotlin::kotlin_replace;
+use ide_gpui::shell::workspace::Workspace;
 use ide_lsp::{ReplaceScan, ReplaceUsage};
 use std::path::Path;
 
@@ -44,7 +44,7 @@ fn one_usage_is_unchecked_the_rest_are_replaced_with_their_imports_and_one_undo_
     const C: &str = "package app\n\nval e = 1\n";
     let mut rig = rig_with(cx, &[("A.kt", A.as_bytes()), ("B.kt", B.as_bytes()), ("C.kt", C.as_bytes())]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let project = rig.project();
     let (a, b, c) = (project.join("A.kt"), project.join("B.kt"), project.join("C.kt"));
 

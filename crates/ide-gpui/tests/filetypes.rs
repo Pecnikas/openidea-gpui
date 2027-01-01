@@ -2,7 +2,7 @@
 mod common;
 
 use gpui_kit::TestAppContext;
-use ide_gpui::filetypes::OverrideFileType;
+use ide_gpui::project::filetypes::OverrideFileType;
 
 #[gpui_kit::test]
 fn the_picked_type_applies_to_the_open_file_and_can_be_reverted(cx: &mut TestAppContext) {

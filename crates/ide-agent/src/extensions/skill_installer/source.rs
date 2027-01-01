@@ -9,6 +9,8 @@ use ide_tools::Http;
 use serde::Deserialize;
 use std::path::PathBuf;
 
+const GITHUB_API: &str = "https://api.github.com";
+
 /// Parsed user source input (`owner/repo[/subpath][@ref]`, GitHub URL, or `skills.sh` URL).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParsedSource {
@@ -263,7 +265,7 @@ impl SkillSourceFetcher for GitHubHttpFetcher {
     fn default_branch(&self, owner: &str, repo: &str, cancel: &CancellationToken) -> IdeResult<String> {
         validate_repo_coord(owner, "owner")?;
         validate_repo_coord(repo, "repository")?;
-        let url = format!("https://api.github.com/repos/{owner}/{repo}");
+        let url = format!("{GITHUB_API}/repos/{owner}/{repo}");
         let body = self.get_github_json(&url, MAX_REPO_META_BYTES, cancel)?;
         let meta: RepoMeta = serde_json::from_str(&body)
             .map_err(|e| IdeError::new(ErrorKind::Protocol, format!("{owner}/{repo}: invalid GitHub metadata: {e}")))?;
@@ -277,7 +279,7 @@ impl SkillSourceFetcher for GitHubHttpFetcher {
         validate_repo_coord(repo, "repository")?;
         validate_git_ref(git_ref)?;
         let encoded_ref = encode_url_segment(git_ref);
-        let url = format!("https://api.github.com/repos/{owner}/{repo}/git/trees/{encoded_ref}?recursive=1");
+        let url = format!("{GITHUB_API}/repos/{owner}/{repo}/git/trees/{encoded_ref}?recursive=1");
         let body = self.get_github_json(&url, MAX_TREE_JSON_BYTES, cancel)?;
         serde_json::from_str(&body)
             .map_err(|e| IdeError::new(ErrorKind::Protocol, format!("{owner}/{repo}@{git_ref}: invalid Git tree: {e}")))
@@ -294,7 +296,7 @@ impl SkillSourceFetcher for GitHubHttpFetcher {
         validate_repo_coord(repo, "repository")?;
         validate_git_ref(git_ref)?;
         let encoded_ref = encode_url_segment(git_ref);
-        let url = format!("https://api.github.com/repos/{owner}/{repo}/commits/{encoded_ref}");
+        let url = format!("{GITHUB_API}/repos/{owner}/{repo}/commits/{encoded_ref}");
         let body = self.get_github_json(&url, MAX_REPO_META_BYTES, cancel)?;
         let meta: CommitMeta = serde_json::from_str(&body).map_err(|e| {
             IdeError::new(ErrorKind::Protocol, format!("{owner}/{repo}@{git_ref}: invalid GitHub commit: {e}"))
@@ -329,7 +331,7 @@ impl SkillSourceFetcher for GitHubHttpFetcher {
         if !is_git_object_id(commit_sha) {
             return Err(IdeError::invalid("Invalid commit SHA"));
         }
-        let url = format!("https://api.github.com/repos/{owner}/{repo}/git/commits/{commit_sha}");
+        let url = format!("{GITHUB_API}/repos/{owner}/{repo}/git/commits/{commit_sha}");
         let body = self.get_github_json(&url, MAX_REPO_META_BYTES, cancel)?;
         let commit: GitCommit = serde_json::from_str(&body).map_err(|e| {
             IdeError::new(ErrorKind::Protocol, format!("{owner}/{repo}@{commit_sha}: invalid Git commit: {e}"))
@@ -357,7 +359,7 @@ impl SkillSourceFetcher for GitHubHttpFetcher {
         }
         // Base64 expands by ~4/3 plus JSON wrapper.
         let json_limit = max_bytes.saturating_mul(2).saturating_add(4096);
-        let blob_url = format!("https://api.github.com/repos/{owner}/{repo}/git/blobs/{blob_sha}");
+        let blob_url = format!("{GITHUB_API}/repos/{owner}/{repo}/git/blobs/{blob_sha}");
         let bytes = match self.get_github_json(&blob_url, json_limit, cancel) {
             Ok(text) => {
                 let parsed: BlobResponse = serde_json::from_str(&text)

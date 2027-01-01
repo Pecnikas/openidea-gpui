@@ -44,7 +44,7 @@ impl Download {
 
     /// The text beside the bar, and how far it is filled.
     fn state(&self) -> (String, f32) {
-        use crate::locale::{messages, text};
+        use crate::app::locale::{messages, text};
         match self.total() {
             (0, _) => (text("Connecting\u{2026}").to_string(), 0.),
             (read, Some(total)) if read >= total => (text("Checking the package\u{2026}").to_string(), 1.),
@@ -53,7 +53,7 @@ impl Download {
                 let values = values.each_ref().map(|(k, v)| (*k, v.as_str()));
                 (messages("{read} of {total} MB", &values), read as f32 / total as f32)
             }
-            (read, None) => (crate::locale::message("{read} MB", "read", &megabytes(read)), 0.),
+            (read, None) => (crate::app::locale::message("{read} MB", "read", &megabytes(read)), 0.),
         }
     }
 }
@@ -62,7 +62,7 @@ impl Download {
 fn download_set(plugins: &PluginHost, id: &str, optional: &[String], download: &Download) -> IdeResult<PackageSet> {
     let mut set = plugins.market_install_set(id, optional)?;
     if let Some(problem) = &set.problem {
-        let nothing = crate::locale::text("Nothing was installed.");
+        let nothing = crate::app::locale::text("Nothing was installed.");
         return Err(IdeError::invalid(format!("{} {nothing}", problem_text(problem))));
     }
     set.optional.retain(|item| !optional.contains(&item.id));
@@ -164,7 +164,7 @@ impl PluginsPage {
                 .gap_2()
                 .text_size(metrics::fs_small())
                 .text_color(p.fg_muted)
-                .child(crate::statusbar::progress(fraction, px(WIDTH), &p))
+                .child(crate::shell::statusbar::progress(fraction, px(WIDTH), &p))
                 .child(text)
                 .into_any_element(),
         )
@@ -178,7 +178,7 @@ impl PluginsPage {
             Button::new(SharedString::from(selector.clone()))
                 .debug_selector(move || selector)
                 .small()
-                .label(crate::locale::text("Cancel"))
+                .label(crate::app::locale::text("Cancel"))
                 // The second click of a double click on Install is not meant for it.
                 .on_click(cx.listener(move |this, e: &ClickEvent, _, _| {
                     if e.click_count() < 2 {
@@ -245,7 +245,7 @@ impl PluginsPage {
 
     /// The button that reads the marketplace again, and when it was last read.
     pub(super) fn list_status(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        use crate::locale::{message, text};
+        use crate::app::locale::{message, text};
         let p = *theme::palette(cx);
         let failed = self.market_error.clone().filter(|_| self.reading == 0);
         let shown = if self.reading > 0 {
@@ -254,7 +254,7 @@ impl PluginsPage {
             Some(message("Update failed: {reason}", "reason", e))
         } else {
             let age = |at: SystemTime| SystemTime::now().duration_since(at).unwrap_or_default().as_secs();
-            self.read_at.map(|at| message("Last updated: {time}", "time", &crate::nav::ago(age(at))))
+            self.read_at.map(|at| message("Last updated: {time}", "time", &crate::navigate::nav::ago(age(at))))
         };
         div()
             .flex()
@@ -267,7 +267,7 @@ impl PluginsPage {
                     .debug_selector(|| "plugins-rescan".into())
                     .ghost()
                     .small()
-                    .child(crate::icons::IconChild("refresh".into()))
+                    .child(crate::ui::icons::IconChild("refresh".into()))
                     .tooltip(text("Rescan Plugins"))
                     .disabled(self.reading > 0)
                     .on_click(cx.listener(|this, _, _, cx| this.rescan(cx))),

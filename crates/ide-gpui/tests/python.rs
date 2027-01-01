@@ -16,11 +16,11 @@ use common::{Rig, rig_prepared, rig_with};
 use gpui_kit::{
     AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
 };
-use ide_gpui::debug::Debugger;
-use ide_gpui::editor::DocView;
-use ide_gpui::python::Interpreters;
-use ide_gpui::run::Run;
-use ide_gpui::targets::{self, Kind};
+use ide_gpui::debugger::debug::Debugger;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::exec::run::Run;
+use ide_gpui::exec::targets::{self, Kind};
+use ide_gpui::lang::py::python::Interpreters;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -395,7 +395,7 @@ fn the_gutter_debugs_a_pytest_test_and_stops_in_it(cx: &mut TestAppContext) {
 #[ignore = "needs python3 with debugpy"]
 fn an_interpreter_without_debugpy_offers_the_install(cx: &mut TestAppContext) {
     if ide_dap::adapter::tools_root().is_some_and(|r| r.join("debugpy/lib/debugpy/__init__.py").is_file()) {
-        println!("SKIPPED: OpenIDEA's own debugpy is installed on this machine");
+        common::skipped("no-debugpy", "OpenIDEA's own debugpy is installed on this machine");
         return;
     }
     let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"app\"\nversion = \"0\"\n")];
@@ -479,7 +479,7 @@ fn caret_line_in(rig: &mut Rig, file: &Path) -> u32 {
     rig.ws.read_with(&rig.cx, |w, cx| {
         let v = w.editors().read(cx).active().unwrap().read(cx);
         let s = v.state.read(cx);
-        ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1
+        ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line + 1
     })
 }
 
@@ -512,7 +512,7 @@ fn a_pytest_run_fills_the_tree_jumps_to_tests_and_reruns_exactly_the_failed_ones
     };
     let run = run(&rig);
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config.clone(), cx)));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx)));
     let r = run.clone();
     rig.until("the run to end", move |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some()));
     let out = run.read_with(&rig.cx, |r, cx| r.view(0).map(|v| v.read(cx).text()).unwrap_or_default());
@@ -525,7 +525,7 @@ fn a_pytest_run_fills_the_tree_jumps_to_tests_and_reruns_exactly_the_failed_ones
     let path =
         |names: &[&str]| std::iter::once(file.clone()).chain(names.iter().map(|n| (*n).to_owned())).collect::<Vec<_>>();
     let state = |names: &[&str]| panel.read_with(&rig.cx, |p, _| p.state_of(&path(names)));
-    use ide_gpui::testtree::Status::{Failed, Passed};
+    use ide_gpui::testing::testtree::Status::{Failed, Passed};
     for case in ["[a/b]", "[x::y]", "[with space]", "[br[0]]"] {
         assert_eq!(state(&["test_ids", case]), Some(Passed), "{case}: {out}");
     }
@@ -553,7 +553,8 @@ fn a_pytest_run_fills_the_tree_jumps_to_tests_and_reruns_exactly_the_failed_ones
     assert_eq!(caret_line_in(&mut rig, &mix), 20);
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_filters(true, true, cx)));
     rig.cx.run_until_parked();
-    let declared = ide_gpui::python::pytest_declaration(&path(&["TestMath", "test_add"]), &root.to_string_lossy());
+    let declared =
+        ide_gpui::lang::py::python::pytest_declaration(&path(&["TestMath", "test_add"]), &root.to_string_lossy());
     assert_eq!(declared.and_then(|t| t.line), Some(15));
     double_click(&mut rig, "test-row-[x::y]".into());
     let ws = rig.ws.clone();
@@ -561,12 +562,13 @@ fn a_pytest_run_fills_the_tree_jumps_to_tests_and_reruns_exactly_the_failed_ones
         ws.read_with(cx, |w, cx| {
             let v = w.editors().read(cx).active().unwrap().read(cx);
             let s = v.state.read(cx);
-            ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1 == 10
+            ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line + 1 == 10
         })
     });
 
     // Rerun failed runs exactly the two node ids.
-    config = ide_gpui::testtree::rerun_failed(&ide_gpui::testtree::with_reporting(config), &failed).unwrap();
+    config = ide_gpui::testing::testtree::rerun_failed(&ide_gpui::testing::testtree::with_reporting(config), &failed)
+        .unwrap();
     let ids = ["tests/test_mix.py::TestMath::test_wrong", "tests/test_mix.py::test_uses_broken"];
     assert!(ids.iter().all(|id| config.args.iter().any(|a| a == id)), "{:?}", config.args);
     assert!(!config.args.iter().any(|a| a == "tests"), "{:?}", config.args);
@@ -648,9 +650,9 @@ fn a_unittest_run_fills_the_tree_and_reruns_only_the_failed_method(cx: &mut Test
     let root = rig.project().canonicalize().unwrap();
     let mut config = python_test("unittest", &["-m", "unittest", "discover", "-s", "tests", "-t", "."], &root);
     config.env.insert("OPENIDEA_FAIL".into(), "1".into());
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx)));
     let out = run_to_end(&mut rig, config.clone());
-    assert!(out.contains("Ran 9 tests") && !out.contains(ide_gpui::python::RECORD_MARK), "{out}");
+    assert!(out.contains("Ran 9 tests") && !out.contains(ide_gpui::lang::py::python::RECORD_MARK), "{out}");
 
     let run = run(&rig);
     let panel = run.read_with(&rig.cx, |r, _| r.tests(0).cloned().expect("a test tree"));
@@ -663,7 +665,7 @@ fn a_unittest_run_fills_the_tree_and_reruns_only_the_failed_method(cx: &mut Test
         "methods, with subtests in place of theirs: {out}"
     );
     let path = |p: &[&str]| p.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    use ide_gpui::testtree::Status::Passed;
+    use ide_gpui::testing::testtree::Status::Passed;
     let state = |p: &[&str]| panel.read_with(&rig.cx, |panel, _| panel.state_of(&path(p)));
     assert_eq!(state(&["tests.test_stock", "StockTests", "test_add"]), Some(Passed));
     assert_eq!(
@@ -682,7 +684,9 @@ fn a_unittest_run_fills_the_tree_and_reruns_only_the_failed_method(cx: &mut Test
     assert_eq!(caret_line_in(&mut rig, &root.join("tests/test_stock.py")), 40);
 
     // Rerun failed runs that method alone, and the tree is replaced.
-    let rerun = ide_gpui::testtree::rerun_failed(&ide_gpui::testtree::with_reporting(config), &failed).unwrap();
+    let rerun =
+        ide_gpui::testing::testtree::rerun_failed(&ide_gpui::testing::testtree::with_reporting(config), &failed)
+            .unwrap();
     let out = run_to_end(&mut rig, rerun);
     assert!(out.contains("Ran 1 test"), "{out}");
     let panel = run.read_with(&rig.cx, |r, _| r.tests(0).cloned().expect("a test tree"));
@@ -727,7 +731,7 @@ fn a_doctest_run_reports_each_example_and_reruns_the_failed_object(cx: &mut Test
     let root = rig.project().canonicalize().unwrap();
     let config = python_test("doctest", &["-m", "doctest", "calc.py"], &root);
     let out = run_to_end(&mut rig, config.clone());
-    assert!(!out.contains(ide_gpui::python::RECORD_MARK), "{out}");
+    assert!(!out.contains(ide_gpui::lang::py::python::RECORD_MARK), "{out}");
     let run = run(&rig);
     let panel = run.read_with(&rig.cx, |r, _| r.tests(0).cloned().expect("a test tree"));
     let p = panel.clone();
@@ -738,7 +742,9 @@ fn a_doctest_run_reports_each_example_and_reruns_the_failed_object(cx: &mut Test
     let counts = panel.read_with(&rig.cx, |p, _| p.counts());
     assert_eq!((counts.passed, counts.failed), (3, 1), "{out}");
 
-    let rerun = ide_gpui::testtree::rerun_failed(&ide_gpui::testtree::with_reporting(config), &failed).unwrap();
+    let rerun =
+        ide_gpui::testing::testtree::rerun_failed(&ide_gpui::testing::testtree::with_reporting(config), &failed)
+            .unwrap();
     assert_eq!(rerun.args.last().map(String::as_str), Some("calc.py::double"), "{:?}", rerun.args);
     run_to_end(&mut rig, rerun);
     let panel = run.read_with(&rig.cx, |r, _| r.tests(0).cloned().expect("a test tree"));
@@ -816,7 +822,7 @@ fn basedpyright_and_ruff_complete_hover_navigate_fix_organize_and_format(cx: &mu
         ("shapes.py", INTEL_SHAPES.as_bytes()),
     ];
     let mut rig = rig_prepared(cx, files, false, |_| {});
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let root = rig.project().canonicalize().unwrap();
     let main = root.join("main.py");
@@ -892,7 +898,9 @@ fn basedpyright_and_ruff_complete_hover_navigate_fix_organize_and_format(cx: &mu
     let (backend, intel, editors) =
         rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.intel().clone(), w.editors().clone()));
     let panel = rig.cx.update(|_, cx| {
-        gpui_kit::AppContext::new(cx, |cx| ide_gpui::problems::ProblemsPanel::new(backend, intel, editors, cx))
+        gpui_kit::AppContext::new(cx, |cx| {
+            ide_gpui::code::analysis::problems::ProblemsPanel::new(backend, intel, editors, cx)
+        })
     });
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.show_quick_fixes(main.clone(), Pos::new(2, 7), cx)));
     let s = state.clone();
@@ -926,7 +934,7 @@ fn basedpyright_and_ruff_complete_hover_navigate_fix_organize_and_format(cx: &mu
     let mut asked = std::time::Instant::now() - std::time::Duration::from_secs(60);
     rig.until("pylsp-rope's refactorings", move |cx| {
         if asked.elapsed() > std::time::Duration::from_secs(5) {
-            cx.dispatch_action(ide_gpui::lsp::RefactorThis);
+            cx.dispatch_action(ide_gpui::code::lsp::RefactorThis);
             asked = std::time::Instant::now();
         }
         s.read_with(cx, |s, _| {
@@ -937,13 +945,16 @@ fn basedpyright_and_ruff_complete_hover_navigate_fix_organize_and_format(cx: &mu
     });
 }
 
-fn rig_text(cx: &mut gpui_kit::VisualTestContext, view: &Entity<ide_gpui::editor::DocView>) -> String {
+fn rig_text(cx: &mut gpui_kit::VisualTestContext, view: &Entity<ide_gpui::edit::editor::DocView>) -> String {
     view.read_with(cx, |v, cx| v.text(cx))
 }
 
 fn applied(rig: &mut Rig, config: ide_run::RunConfig) -> ide_run::RunConfig {
-    ask(rig, move |host, w| async move { Ok(ide_gpui::python::with_project_interpreter(&host, &w, config).await) })
-        .unwrap()
+    ask(
+        rig,
+        move |host, w| async move { Ok(ide_gpui::lang::py::python::with_project_interpreter(&host, &w, config).await) },
+    )
+    .unwrap()
 }
 
 #[gpui_kit::test]
@@ -1074,12 +1085,12 @@ fn project_default_follows_the_project_interpreter_and_a_chosen_one_stays(cx: &m
 }
 
 /// Opens Create Virtual Environment from the interpreter popup's action and waits for what it offers.
-fn venv_dialog(rig: &mut Rig) -> Entity<ide_gpui::venv::VenvDialog> {
+fn venv_dialog(rig: &mut Rig) -> Entity<ide_gpui::lang::py::packages::venv::VenvDialog> {
     let python = interpreters(rig);
     let root = rig.project();
     rig.cx.update(|_, cx| python.update(cx, |p, cx| p.sync(Some(&root), true, cx)));
     settle(rig, &python);
-    rig.cx.dispatch_action(ide_gpui::venv::CreateVirtualEnvironment);
+    rig.cx.dispatch_action(ide_gpui::lang::py::packages::venv::CreateVirtualEnvironment);
     rig.cx.run_until_parked();
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
     let dialog = bar.read_with(&rig.cx, |b, _| b.venv_dialog().cloned()).expect("the dialog");
@@ -1089,7 +1100,7 @@ fn venv_dialog(rig: &mut Rig) -> Entity<ide_gpui::venv::VenvDialog> {
 }
 
 /// Creates the environment, for which the dialog closes at once, and waits until it is the project interpreter.
-fn create_and_select(rig: &mut Rig, dialog: &Entity<ide_gpui::venv::VenvDialog>, python: &Path) {
+fn create_and_select(rig: &mut Rig, dialog: &Entity<ide_gpui::lang::py::packages::venv::VenvDialog>, python: &Path) {
     rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.create(cx)));
     rig.cx.run_until_parked();
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
@@ -1176,7 +1187,7 @@ fn a_failing_creation_tells_the_tools_error_and_keeps_the_interpreter(cx: &mut T
     rig.until("the tool's own words", move |cx| {
         overlay.read_with(cx, |o, _| {
             o.notice().is_some_and(|(level, text)| {
-                *level == ide_gpui::prompt::Level::Error && text.contains("No module named venv")
+                *level == ide_gpui::ui::prompt::Level::Error && text.contains("No module named venv")
             })
         })
     });
@@ -1189,8 +1200,8 @@ fn a_failing_creation_tells_the_tools_error_and_keeps_the_interpreter(cx: &mut T
 }
 
 /// Opens File › New Python Project and waits for the environments and interpreters it offers.
-fn new_project_dialog(rig: &mut Rig) -> Entity<ide_gpui::newpyproject::NewPythonProjectDialog> {
-    rig.cx.dispatch_action(ide_gpui::newpyproject::NewPythonProject);
+fn new_project_dialog(rig: &mut Rig) -> Entity<ide_gpui::lang::py::packages::newpyproject::NewPythonProjectDialog> {
+    rig.cx.dispatch_action(ide_gpui::lang::py::packages::newpyproject::NewPythonProject);
     rig.cx.run_until_parked();
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.python_project_dialog().cloned()).expect("the dialog");
     let d = dialog.clone();
@@ -1202,7 +1213,7 @@ fn new_project_dialog(rig: &mut Rig) -> Entity<ide_gpui::newpyproject::NewPython
 fn new_python_project_dialog_loads_its_offer_with_no_project_open(cx: &mut TestAppContext) {
     use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
     use ide_gpui::backend::{Backend, Dirs};
-    use ide_gpui::workspace::Workspace;
+    use ide_gpui::shell::workspace::Workspace;
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().to_path_buf();
@@ -1239,7 +1250,7 @@ fn a_name_typed_while_interpreters_load_stays(cx: &mut TestAppContext) {
 /// Names the project and its folder, creates it, and waits until it is the open project.
 fn create_project(
     rig: &mut Rig,
-    dialog: &Entity<ide_gpui::newpyproject::NewPythonProjectDialog>,
+    dialog: &Entity<ide_gpui::lang::py::packages::newpyproject::NewPythonProjectDialog>,
     location: &Path,
     name: &str,
 ) -> PathBuf {
@@ -1272,7 +1283,7 @@ fn printed(dir: &Path, argv: &[&str]) -> String {
 #[gpui_kit::test]
 #[ignore = "needs uv and python3 with venv"]
 fn new_python_project_creates_a_uv_or_venv_project_that_opens_with_its_environment(cx: &mut TestAppContext) {
-    use ide_gpui::newpyproject::Environment;
+    use ide_gpui::lang::py::packages::newpyproject::Environment;
     let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"start\"\nversion = \"0\"\n")];
     let mut rig = rig_prepared(cx, files, false, |_| {});
     rig.trust();
@@ -1383,7 +1394,7 @@ with zipfile.ZipFile(f"{dir}/{name}-1.0-py3-none-any.whl", "w") as z:
 /// The requirement warnings of `file`, as `(line, message)`.
 fn requirement_warnings(
     cx: &mut gpui_kit::VisualTestContext,
-    ws: &Entity<ide_gpui::workspace::Workspace>,
+    ws: &Entity<ide_gpui::shell::workspace::Workspace>,
     file: &Path,
 ) -> Vec<(u32, String)> {
     ws.read_with(cx, |w, cx| {
@@ -1399,7 +1410,7 @@ fn requirement_warnings(
 
 /// A project whose `.venv` has `present` 1.5 and `old` 1.0, can install `tinypkg` offline, and whose
 /// `requirements.txt` is open.
-fn requirements_project(cx: &mut TestAppContext) -> (Rig, PathBuf, Entity<ide_gpui::editor::DocView>) {
+fn requirements_project(cx: &mut TestAppContext) -> (Rig, PathBuf, Entity<ide_gpui::edit::editor::DocView>) {
     let files: &[(&str, &[u8])] = &[
         ("pyproject.toml", b"[project]\nname = \"reqs\"\nversion = \"0\"\n"),
         ("requirements.txt", b"# runtime\npresent>=1.0\ntinypkg==1.0\nold>=2\n"),
@@ -1447,7 +1458,11 @@ fn unsatisfied_requirements_are_warned_on_their_lines_and_their_quick_fix_instal
     assert!(rig.cx.debug_bounds("requirements-banner").is_some(), "the banner shows above the editor");
 
     // The quick fix on the line of tinypkg installs that requirement only.
-    let fixes = ide_gpui::requirements::Fixes { requirements: r.clone(), path: file.clone(), view: view.downgrade() };
+    let fixes = ide_gpui::lang::py::packages::requirements::Fixes {
+        requirements: r.clone(),
+        path: file.clone(),
+        view: view.downgrade(),
+    };
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let at = "# runtime\npresent>=1.0\ntiny".len();
     let actions = rig.cx.update(|window, cx| {
@@ -1499,7 +1514,7 @@ fn a_failed_install_is_reported_and_ignore_hides_the_banner(cx: &mut TestAppCont
 }
 
 /// `fixtures/python-app` with pytest in its `.venv` (linked from `python3`'s), trusted, with `rel` open and focused.
-fn fixtures_project(cx: &mut TestAppContext, rel: &str) -> (Rig, PathBuf, Entity<ide_gpui::editor::DocView>) {
+fn fixtures_project(cx: &mut TestAppContext, rel: &str) -> (Rig, PathBuf, Entity<ide_gpui::edit::editor::DocView>) {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/python-app");
     let mut rig = rig_prepared(cx, &[], false, |project| {
         copy_dir(&fixture, project);
@@ -1519,14 +1534,14 @@ fn fixtures_project(cx: &mut TestAppContext, rel: &str) -> (Rig, PathBuf, Entity
             std::os::windows::fs::symlink_dir(from, to).unwrap();
         }
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let root = rig.project().canonicalize().unwrap();
     let view = open_focused(&mut rig, &root.join(rel));
     (rig, root, view)
 }
 
-fn open_focused(rig: &mut Rig, file: &Path) -> Entity<ide_gpui::editor::DocView> {
+fn open_focused(rig: &mut Rig, file: &Path) -> Entity<ide_gpui::edit::editor::DocView> {
     let f = file.to_path_buf();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(f.clone(), None, window, cx)));
     let (ws, want) = (rig.ws.clone(), file.to_path_buf());
@@ -1540,7 +1555,7 @@ fn open_focused(rig: &mut Rig, file: &Path) -> Entity<ide_gpui::editor::DocView>
 }
 
 /// Puts the caret `into` bytes after the first `text` in `view`.
-fn caret_in(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, text: &str, into: usize) {
+fn caret_in(rig: &mut Rig, view: &Entity<ide_gpui::edit::editor::DocView>, text: &str, into: usize) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let at =
         state.read_with(&rig.cx, |s, _| s.text().to_string().find(text).unwrap_or_else(|| panic!("{text}")) + into);
@@ -1554,7 +1569,7 @@ fn caret_in(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, text: &str,
 /// Go to Declaration from `view`, which must open `file` with the caret on the 1-based `line`.
 fn declaration(
     rig: &mut Rig,
-    view: &Entity<ide_gpui::editor::DocView>,
+    view: &Entity<ide_gpui::edit::editor::DocView>,
     text: &str,
     into: usize,
     file: &Path,
@@ -1573,7 +1588,7 @@ fn declaration(
             w.active_editor(cx).is_some_and(|v| {
                 let v = v.read(cx);
                 let s = v.state.read(cx);
-                v.path == want && (want != from || ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1 == line)
+                v.path == want && (want != from || ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line + 1 == line)
             })
         })
     });
@@ -1630,7 +1645,7 @@ fn go_to_declaration_on_a_fixture_opens_the_fixture_pytest_uses_and_completion_o
 #[gpui_kit::test]
 #[ignore = "needs python3 with pytest, and basedpyright-langserver"]
 fn find_usages_and_rename_of_a_fixture_cover_the_places_that_get_it_only(cx: &mut TestAppContext) {
-    use ide_gpui::lsp::IntelEvent;
+    use ide_gpui::code::lsp::IntelEvent;
     let (mut rig, root, view) = fixtures_project(cx, "tests/conftest.py");
     let (tests, conftest) = (root.join("tests/test_fixtures.py"), root.join("tests/conftest.py"));
     let found = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -1648,7 +1663,7 @@ fn find_usages_and_rename_of_a_fixture_cover_the_places_that_get_it_only(cx: &mu
     let mut asked = std::time::Instant::now() - std::time::Duration::from_secs(60);
     rig.until("the usages", move |cx| {
         if asked.elapsed() > std::time::Duration::from_secs(3) {
-            cx.dispatch_action(ide_gpui::lsp::FindReferences);
+            cx.dispatch_action(ide_gpui::code::lsp::FindReferences);
             asked = std::time::Instant::now();
         }
         f.borrow().is_some()
@@ -1665,7 +1680,7 @@ fn find_usages_and_rename_of_a_fixture_cover_the_places_that_get_it_only(cx: &mu
     let mut asked = std::time::Instant::now() - std::time::Duration::from_secs(60);
     rig.until("the rename session", move |cx| {
         if asked.elapsed() > std::time::Duration::from_secs(3) {
-            cx.dispatch_action(ide_gpui::lsp::RenameSymbol);
+            cx.dispatch_action(ide_gpui::code::lsp::RenameSymbol);
             asked = std::time::Instant::now();
         }
         v.read_with(cx, |v, _| v.rename_active())
@@ -1700,7 +1715,7 @@ fn find_usages_and_rename_of_a_fixture_cover_the_places_that_get_it_only(cx: &mu
     // A fixture of pytest itself is not renamed.
     let view = open_focused(&mut rig, &tests);
     caret_in(&mut rig, &view, "tmp_path):", 2);
-    rig.cx.dispatch_action(ide_gpui::lsp::RenameSymbol);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::RenameSymbol);
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let o = overlay.clone();
     rig.until("the refusal", move |cx| {
@@ -1710,8 +1725,8 @@ fn find_usages_and_rename_of_a_fixture_cover_the_places_that_get_it_only(cx: &mu
 }
 
 /// Opens Python Packages and waits for the list of `python`'s packages.
-fn packages_panel(rig: &mut Rig, python: &Path) -> Entity<ide_gpui::pypackages::PackagesPanel> {
-    rig.cx.dispatch_action(ide_gpui::pypackages::ShowPythonPackages);
+fn packages_panel(rig: &mut Rig, python: &Path) -> Entity<ide_gpui::lang::py::packages::pypackages::PackagesPanel> {
+    rig.cx.dispatch_action(ide_gpui::lang::py::packages::pypackages::ShowPythonPackages);
     rig.cx.update(|window, _| window.refresh());
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.python_packages());
     let (p, want) = (panel.clone(), python.to_path_buf());
@@ -1722,7 +1737,11 @@ fn packages_panel(rig: &mut Rig, python: &Path) -> Entity<ide_gpui::pypackages::
     panel
 }
 
-fn version_of(rig: &Rig, panel: &Entity<ide_gpui::pypackages::PackagesPanel>, name: &str) -> Option<String> {
+fn version_of(
+    rig: &Rig,
+    panel: &Entity<ide_gpui::lang::py::packages::pypackages::PackagesPanel>,
+    name: &str,
+) -> Option<String> {
     panel.read_with(&rig.cx, |p, _| {
         p.packages.as_ref().and_then(|list| list.iter().find(|q| q.name == name).map(|q| q.version.clone()))
     })
@@ -1757,7 +1776,7 @@ fn a_package_list_no_longer_wanted_stops(cx: &mut TestAppContext) {
     rig.trust();
     let log = rig.project().join(".venv/bin/python.log");
     let runs = || std::fs::read_to_string(&log).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
-    rig.cx.dispatch_action(ide_gpui::pypackages::ShowPythonPackages);
+    rig.cx.dispatch_action(ide_gpui::lang::py::packages::pypackages::ShowPythonPackages);
     rig.cx.update(|window, _| window.refresh());
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.python_packages());
     rig.until("pip lists the packages", |cx| {
@@ -1800,7 +1819,7 @@ fn installing_a_package_refreshes_the_external_libraries(cx: &mut TestAppContext
     let loads = |rig: &Rig| tree.read_with(&rig.cx, |t, _| t.library_loads());
     let before = loads(&rig);
     assert!(before > 0, "the libraries were read");
-    package_job(&mut rig, &panel, ide_gpui::pypackages::Op::Install, "tinypkg");
+    package_job(&mut rig, &panel, ide_gpui::lang::py::packages::pypackages::Op::Install, "tinypkg");
     rig.until("the event", |_| changed.get() == 1);
     assert_eq!(loads(&rig), before + 1);
 }
@@ -1808,8 +1827,8 @@ fn installing_a_package_refreshes_the_external_libraries(cx: &mut TestAppContext
 /// Runs `op` on `requirement` in the panel and waits for the list after it.
 fn package_job(
     rig: &mut Rig,
-    panel: &Entity<ide_gpui::pypackages::PackagesPanel>,
-    op: ide_gpui::pypackages::Op,
+    panel: &Entity<ide_gpui::lang::py::packages::pypackages::PackagesPanel>,
+    op: ide_gpui::lang::py::packages::pypackages::Op,
     requirement: &str,
 ) {
     let requirement = requirement.to_owned();
@@ -1832,7 +1851,7 @@ fn imports(python: &Path, module: &str) -> bool {
 #[gpui_kit::test]
 #[ignore = "needs python3 with venv and pip"]
 fn python_packages_lists_installs_and_uninstalls_with_pip(cx: &mut TestAppContext) {
-    use ide_gpui::pypackages::{Op, Row};
+    use ide_gpui::lang::py::packages::pypackages::{Op, Row};
     let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"pkgs\"\nversion = \"0\"\n")];
     let mut rig = rig_prepared(cx, files, false, |project| {
         let env = project.join(".venv");
@@ -1868,7 +1887,7 @@ fn python_packages_lists_installs_and_uninstalls_with_pip(cx: &mut TestAppContex
 #[gpui_kit::test]
 #[ignore = "needs uv and python3"]
 fn python_packages_installs_through_uv_into_an_environment_without_pip(cx: &mut TestAppContext) {
-    use ide_gpui::pypackages::Op;
+    use ide_gpui::lang::py::packages::pypackages::Op;
     let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"pkgs\"\nversion = \"0\"\n")];
     let mut rig = rig_prepared(cx, files, false, |project| {
         let ok = Command::new("uv").args(["venv", "--quiet"]).arg(project.join(".venv")).status().unwrap().success();
@@ -1904,7 +1923,7 @@ fn a_package_uninstalls_from_its_context_menu(cx: &mut TestAppContext) {
     rig.trust();
     let python = rig.project().join(".venv/bin/python");
     let panel = packages_panel(&mut rig, &python);
-    package_job(&mut rig, &panel, ide_gpui::pypackages::Op::Install, "tinypkg");
+    package_job(&mut rig, &panel, ide_gpui::lang::py::packages::pypackages::Op::Install, "tinypkg");
     let query = panel.read_with(&rig.cx, |p, _| p.query.clone());
     query.update_in(&mut rig.cx, |s, window, cx| s.set_value("tiny", window, cx));
     rig.cx.update(|window, _| window.refresh());
@@ -1921,22 +1940,24 @@ fn a_package_uninstalls_from_its_context_menu(cx: &mut TestAppContext) {
     assert_eq!(version_of(&rig, &panel, "tinypkg"), None);
 }
 
-fn console_idle(rig: &mut Rig, console: &Entity<ide_gpui::pyconsole::ConsolePanel>, what: &str) {
+fn console_idle(rig: &mut Rig, console: &Entity<ide_gpui::lang::py::pyconsole::ConsolePanel>, what: &str) {
     let c = console.clone();
     rig.until(what, move |cx| {
-        c.read_with(cx, |c, _| c.status == ide_gpui::pyconsole::Status::Idle && c.header.is_some())
+        c.read_with(cx, |c, _| c.status == ide_gpui::lang::py::pyconsole::Status::Idle && c.header.is_some())
     });
 }
 
-fn console_shows(rig: &mut Rig, console: &Entity<ide_gpui::pyconsole::ConsolePanel>, text: &'static str) {
+fn console_shows(rig: &mut Rig, console: &Entity<ide_gpui::lang::py::pyconsole::ConsolePanel>, text: &'static str) {
     let c = console.clone();
     rig.until(text, move |cx| {
-        c.read_with(cx, |c, cx| c.output_text(cx).contains(text) && c.status == ide_gpui::pyconsole::Status::Idle)
+        c.read_with(cx, |c, cx| {
+            c.output_text(cx).contains(text) && c.status == ide_gpui::lang::py::pyconsole::Status::Idle
+        })
     });
 }
 
 /// Types `text` into the console's input and presses Enter.
-fn console_enter(rig: &mut Rig, console: &Entity<ide_gpui::pyconsole::ConsolePanel>, text: &str) {
+fn console_enter(rig: &mut Rig, console: &Entity<ide_gpui::lang::py::pyconsole::ConsolePanel>, text: &str) {
     let focus = console.read_with(&rig.cx, gpui_kit::Focusable::focus_handle);
     rig.cx.update(|window, cx| window.focus(&focus, cx));
     if !text.is_empty() {
@@ -1946,12 +1967,16 @@ fn console_enter(rig: &mut Rig, console: &Entity<ide_gpui::pyconsole::ConsolePan
     rig.cx.run_until_parked();
 }
 
-fn console_input(rig: &Rig, console: &Entity<ide_gpui::pyconsole::ConsolePanel>) -> String {
+fn console_input(rig: &Rig, console: &Entity<ide_gpui::lang::py::pyconsole::ConsolePanel>) -> String {
     console.read_with(&rig.cx, |c, cx| c.input.read(cx).text().to_string())
 }
 
 /// The foreground of the first output row that starts with `word`.
-fn console_color(rig: &Rig, console: &Entity<ide_gpui::pyconsole::ConsolePanel>, word: &str) -> Option<Color> {
+fn console_color(
+    rig: &Rig,
+    console: &Entity<ide_gpui::lang::py::pyconsole::ConsolePanel>,
+    word: &str,
+) -> Option<Color> {
     use alacritty_terminal::grid::Dimensions as _;
     console.read_with(&rig.cx, |c, cx| {
         let view = c.output.read(cx);
@@ -1965,14 +1990,14 @@ fn console_color(rig: &Rig, console: &Entity<ide_gpui::pyconsole::ConsolePanel>,
 #[gpui_kit::test]
 #[ignore = "needs python3"]
 fn the_python_console_runs_statements_and_blocks_lists_variables_and_survives_a_traceback(cx: &mut TestAppContext) {
-    use ide_gpui::pyconsole::{Status, Variable};
+    use ide_gpui::lang::py::pyconsole::{Status, Variable};
     let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"repl\"\nversion = \"0\"\n")];
     let mut rig = rig_prepared(cx, files, false, |project| {
         venv(&project.join(".venv"), Some("fancylib"));
     });
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
-    rig.cx.dispatch_action(ide_gpui::pyconsole::ShowPythonConsole);
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    rig.cx.dispatch_action(ide_gpui::lang::py::pyconsole::ShowPythonConsole);
     rig.cx.update(|window, _| window.refresh());
     let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
     console_idle(&mut rig, &console, "the driver");
@@ -2055,7 +2080,7 @@ fn execute_selection_runs_the_selected_lines_as_one_block_in_the_console(cx: &mu
         venv(&project.join(".venv"), None);
     });
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("main.py");
     let view = open_focused(&mut rig, &file);
     let end = source.find("print").unwrap();
@@ -2090,7 +2115,7 @@ fn a_file_runs_in_the_console_after_it_is_saved_and_the_history_stays_with_the_p
         venv(&project.join(".venv"), None);
     });
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("jobs/run.py");
     let view = open_focused(&mut rig, &file);
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -2099,10 +2124,11 @@ fn a_file_runs_in_the_console_after_it_is_saved_and_the_history_stays_with_the_p
     let end = state.read_with(&rig.cx, |s, _| s.text().len());
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(end..end, cx)));
     rig.cx.simulate_input("total *= 7");
-    rig.cx.dispatch_action(ide_gpui::pyconsole::RunFileInPythonConsole);
+    rig.cx.dispatch_action(ide_gpui::lang::py::pyconsole::RunFileInPythonConsole);
     let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
     console_shows(&mut rig, &console, "runfile(");
-    let total = ide_gpui::pyconsole::Variable { name: "total".into(), kind: "int".into(), value: "42".into() };
+    let total =
+        ide_gpui::lang::py::pyconsole::Variable { name: "total".into(), kind: "int".into(), value: "42".into() };
     assert!(console.read_with(&rig.cx, |c, _| c.variables.contains(&total)), "the unsaved line ran too");
     assert!(console.read_with(&rig.cx, |c, _| c.history.is_empty()), "a file is no typed command");
 
@@ -2111,9 +2137,9 @@ fn a_file_runs_in_the_console_after_it_is_saved_and_the_history_stays_with_the_p
     // Another console of the project, as after a restart of the app.
     let (backend, editors) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.editors().clone()));
     let weak = rig.ws.downgrade();
-    let fresh = rig
-        .cx
-        .update(|window, cx| cx.new(|cx| ide_gpui::pyconsole::ConsolePanel::new(backend, editors, weak, window, cx)));
+    let fresh = rig.cx.update(|window, cx| {
+        cx.new(|cx| ide_gpui::lang::py::pyconsole::ConsolePanel::new(backend, editors, weak, window, cx))
+    });
     fresh.update(&mut rig.cx, |c, cx| c.start(cx));
     assert_eq!(fresh.read_with(&rig.cx, |c, _| c.history.clone()), ["total + 1"]);
     fresh.update(&mut rig.cx, |c, cx| c.stop(cx));
@@ -2147,20 +2173,22 @@ fn an_untrusted_project_runs_no_python_and_no_conda_scripts(cx: &mut TestAppCont
     let file = rig.project().join("app.py");
     open_focused(&mut rig, &file);
     let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
-    let refusals = |c: &ide_gpui::pyconsole::ConsolePanel, cx: &gpui_kit::App| {
+    let refusals = |c: &ide_gpui::lang::py::pyconsole::ConsolePanel, cx: &gpui_kit::App| {
         c.output_text(cx).matches("Project is in Restricted Mode").count()
     };
     let refused = |rig: &mut Rig, before: usize| {
         let c = console.clone();
         rig.until("the refusal", move |cx| {
-            c.read_with(cx, |c, cx| c.status == ide_gpui::pyconsole::Status::Stopped && refusals(c, cx) > before)
+            c.read_with(cx, |c, cx| {
+                c.status == ide_gpui::lang::py::pyconsole::Status::Stopped && refusals(c, cx) > before
+            })
         });
         // Opening the console and running the file in it are refused one after the other.
         rig.settle(std::time::Duration::from_millis(500));
         console.read_with(&rig.cx, refusals)
     };
 
-    rig.cx.dispatch_action(ide_gpui::pyconsole::RunFileInPythonConsole);
+    rig.cx.dispatch_action(ide_gpui::lang::py::pyconsole::RunFileInPythonConsole);
     let seen = refused(&mut rig, 0);
     console.update(&mut rig.cx, |c, cx| c.start(cx));
     refused(&mut rig, seen);
@@ -2199,11 +2227,11 @@ const STUB_MODULE: &str =
 const STUB: &str = "def greet(name: str) -> str: ...\n\nclass Shape:\n    def area(self) -> float: ...\n";
 
 /// The stub markers of `view`: row, title, and where the marker leads.
-fn stub_marks(rig: &Rig, view: &Entity<ide_gpui::editor::DocView>) -> Vec<(u32, String, PathBuf, u32)> {
+fn stub_marks(rig: &Rig, view: &Entity<ide_gpui::edit::editor::DocView>) -> Vec<(u32, String, PathBuf, u32)> {
     view.read_with(&rig.cx, |v, _| {
         let mut out = Vec::new();
         v.decor.marks.for_rows(0..usize::MAX, |m| {
-            if let ide_gpui::decor::MarkKind::Stub { path, at, title } = &m.kind {
+            if let ide_gpui::edit::paint::decor::MarkKind::Stub { path, at, title } = &m.kind {
                 out.push((m.row, title.clone(), path.file_name().map(PathBuf::from).unwrap_or_default(), at.line));
             }
         });
@@ -2211,16 +2239,16 @@ fn stub_marks(rig: &Rig, view: &Entity<ide_gpui::editor::DocView>) -> Vec<(u32, 
     })
 }
 
-fn wait_marks(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, what: &str, count: usize) {
+fn wait_marks(rig: &mut Rig, view: &Entity<ide_gpui::edit::editor::DocView>, what: &str, count: usize) {
     let executor = rig.cx.executor();
     let v = view.clone();
     rig.until(what, move |cx| {
         executor.advance_clock(std::time::Duration::from_millis(100));
         v.read_with(cx, |v, _| {
             let mut n = 0;
-            v.decor
-                .marks
-                .for_rows(0..usize::MAX, |m| n += matches!(m.kind, ide_gpui::decor::MarkKind::Stub { .. }) as usize);
+            v.decor.marks.for_rows(0..usize::MAX, |m| {
+                n += matches!(m.kind, ide_gpui::edit::paint::decor::MarkKind::Stub { .. }) as usize
+            });
             n == count
         })
     });
@@ -2253,7 +2281,7 @@ fn a_module_and_its_stub_mark_each_others_declarations_and_the_marker_opens_the_
     );
 
     // The marker opens the stub at the declaration, and the stub marks the implementation.
-    rig.cx.update(|_, cx| module.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 4, 0, cx)));
+    rig.cx.update(|_, cx| module.update(cx, |v, cx| ide_gpui::edit::paint::decor::icon_click(v, 4, 0, cx)));
     let stub = root.join("m.pyi");
     let (ws, want) = (rig.ws.clone(), stub.clone());
     rig.until("the stub", move |cx| {
@@ -2289,7 +2317,7 @@ fn ctrl_h_in_python_lists_subtypes_and_supertypes_from_the_project_classes(cx: &
         ("round.py", ROUND.as_bytes()),
     ];
     let mut rig = rig_prepared(cx, files, false, |_| {});
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let root = rig.project().canonicalize().unwrap();
     let view = open_focused(&mut rig, &root.join("shapes.py"));
@@ -2350,7 +2378,7 @@ fn click(rig: &mut Rig, selector: &'static str) {
 const INTENT_TASKS: &str = "class Task:\n    def __init__(self, title, priority):\n        self.title = title\n        self.priority = priority\n\n\nclass Tasks:\n    def add(self, title: str, priority: int = 1) -> Task:\n        return Task(title, priority)\n\n\ndef main(tasks, limit=10):\n    print(build_report(tasks))\n";
 
 /// Alt+Enter at `caret`, then the item titled `title` once it is listed.
-fn context_action(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, caret: usize, title: &str) {
+fn context_action(rig: &mut Rig, view: &Entity<ide_gpui::edit::editor::DocView>, caret: usize, title: &str) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| {
         s.dismiss_lsp_overlays(cx);
@@ -2391,7 +2419,7 @@ fn alt_enter_offers_the_docstring_stub_create_function_from_usage_and_type_hints
         ("tasks.py", INTENT_TASKS.as_bytes()),
     ];
     let mut rig = rig_prepared(cx, files, false, |_| {});
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let root = rig.project().canonicalize().unwrap();
     let file = root.join("tasks.py");
@@ -2461,7 +2489,7 @@ fn matplotlib_figures_of_a_run_and_the_console_land_in_the_plots_tool_window(cx:
         python = Some(uv_venv(&project.join(".venv"), &["matplotlib"]));
     });
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let root = rig.project().canonicalize().unwrap();
     let plots = rig.ws.read_with(&rig.cx, |w, _| w.plots());
     rig.cx.update(|window, _| window.refresh());
@@ -2500,7 +2528,7 @@ fn matplotlib_figures_of_a_run_and_the_console_land_in_the_plots_tool_window(cx:
     rig.until("the deleted figure's file", move |_| !gone.exists());
 
     // The Python Console's figures come the same way.
-    rig.cx.dispatch_action(ide_gpui::pyconsole::ShowPythonConsole);
+    rig.cx.dispatch_action(ide_gpui::lang::py::pyconsole::ShowPythonConsole);
     rig.cx.update(|window, _| window.refresh());
     let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
     console_idle(&mut rig, &console, "the console");
@@ -2548,9 +2576,9 @@ fn another_project_in_the_window_shows_neither_the_last_ones_plots_nor_its_ignor
 
 #[gpui_kit::test]
 fn the_python_console_clears_by_action_and_hides_its_variables(cx: &mut TestAppContext) {
-    use ide_gpui::pyconsole::{ClearPythonConsole, ShowVariables, Status};
+    use ide_gpui::lang::py::pyconsole::{ClearPythonConsole, ShowVariables, Status};
     let mut rig = common::rig(cx);
-    rig.cx.dispatch_action(ide_gpui::pyconsole::ShowPythonConsole);
+    rig.cx.dispatch_action(ide_gpui::lang::py::pyconsole::ShowPythonConsole);
     rig.cx.run_until_parked();
     let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
     let output = console.update(&mut rig.cx, |c, cx| {
@@ -2589,7 +2617,7 @@ fn an_unresolved_import_offers_to_install_its_package(cx: &mut TestAppContext) {
         offline_wheel(&project.join("wheels"), "tinypkg", &env);
     });
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let root = rig.project();
     let python = interpreters(&rig);
     rig.cx.update(|_, cx| python.update(cx, |p, cx| p.sync(Some(&root), true, cx)));
@@ -2723,7 +2751,7 @@ fn a_python_file_without_a_valid_interpreter_offers_to_choose_one(cx: &mut TestA
     rig.cx.simulate_click(at, Modifiers::none());
     rig.cx.run_until_parked();
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
-    assert_eq!(bar.read_with(&rig.cx, |b, _| b.open_item()), Some(ide_gpui::statusbar::Item::Interpreter));
+    assert_eq!(bar.read_with(&rig.cx, |b, _| b.open_item()), Some(ide_gpui::shell::statusbar::Item::Interpreter));
 }
 
 #[gpui_kit::test]
@@ -2796,28 +2824,28 @@ fn settings_file_shown(rig: &mut Rig) {
 #[gpui_kit::test]
 fn the_interpreter_settings_action_opens_the_settings_file(cx: &mut TestAppContext) {
     let mut rig = without_interpreter(cx);
-    rig.cx.dispatch_action(ide_gpui::python::PythonInterpreterSettings);
+    rig.cx.dispatch_action(ide_gpui::lang::py::python::PythonInterpreterSettings);
     settings_file_shown(&mut rig);
 }
 
 #[gpui_kit::test]
 fn the_interpreter_settings_of_the_console_open_the_settings_file(cx: &mut TestAppContext) {
     let mut rig = without_interpreter(cx);
-    rig.cx.dispatch_action(ide_gpui::pyconsole::ShowPythonConsole);
+    rig.cx.dispatch_action(ide_gpui::lang::py::pyconsole::ShowPythonConsole);
     opens_the_settings_file(&mut rig, "console-interpreter-settings");
 }
 
 #[gpui_kit::test]
 fn the_interpreter_settings_of_the_packages_open_the_settings_file(cx: &mut TestAppContext) {
     let mut rig = without_interpreter(cx);
-    rig.cx.dispatch_action(ide_gpui::pypackages::ShowPythonPackages);
+    rig.cx.dispatch_action(ide_gpui::lang::py::packages::pypackages::ShowPythonPackages);
     opens_the_settings_file(&mut rig, "packages-interpreter-settings");
 }
 
 #[gpui_kit::test]
 fn the_page_without_an_interpreter_stays_while_the_settings_are_read_again(cx: &mut TestAppContext) {
     let mut rig = without_interpreter(cx);
-    rig.cx.dispatch_action(ide_gpui::pypackages::ShowPythonPackages);
+    rig.cx.dispatch_action(ide_gpui::lang::py::packages::pypackages::ShowPythonPackages);
     let shown = |cx: &mut gpui_kit::VisualTestContext| {
         cx.update(|window, _| window.refresh());
         cx.debug_bounds("packages-interpreter-settings").is_some()
@@ -2832,7 +2860,7 @@ fn the_page_without_an_interpreter_stays_while_the_settings_are_read_again(cx: &
 /// A Python file open at `caret`, as F6 finds it.
 fn python_file(cx: &mut TestAppContext, files: &[(&str, &[u8])], caret: &str) -> (Rig, Entity<DocView>) {
     let mut rig = rig_prepared(cx, files, false, |_| {});
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let file = rig.project().join(files[0].0);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
@@ -2929,7 +2957,7 @@ fn a_refused_python_move_says_why_and_escape_returns_to_the_editor(cx: &mut Test
 fn a_docstring_section_completes_with_its_underline(cx: &mut TestAppContext) {
     let code = "def f(a):\n    \"\"\"Does it.\n\n    \n    \"\"\"\n    return a\n";
     let mut rig = rig_with(cx, &[("a.py", code.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     ide_host::ops::project::settings_set(
@@ -2962,7 +2990,7 @@ fn completion_asked_for_again_lists_the_names_of_the_project(cx: &mut TestAppCon
     let models = "class OrderBook: ...\nclass Shelf:\n    class OrderInner: ...\n";
     let files: &[(&str, &[u8])] = &[("a.py", code.as_bytes()), ("shop/models.py", models.as_bytes())];
     let (mut rig, _) = common::rig_fake_with(cx, files, common::fake_python);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let index = backend.host.project(&backend.window).unwrap();
     rig.until("the index", move |_| !index.index.find_symbols("OrderBook", ide_index::SymbolFilter::All, 5).is_empty());
@@ -3001,7 +3029,7 @@ fn completion_asked_for_again_before_its_list_came_lists_the_names_of_the_projec
         let config = std::fs::read_to_string(&languages).unwrap() + &format!("env = {{ FAKE_LS_LOG = {log} }}\n");
         std::fs::write(languages, config).unwrap();
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let index = backend.host.project(&backend.window).unwrap();
     rig.until("the index", move |_| !index.index.find_symbols("OrderBook", ide_index::SymbolFilter::All, 5).is_empty());
@@ -3054,11 +3082,11 @@ fn arrays_show_their_shape_and_open_as_a_table_that_follows_the_program(cx: &mut
         let ws = rig.ws.clone();
         let (dbg, text) = (dbg.clone(), name.to_owned());
         rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_array(dbg, text, window, cx)));
-        let key = ide_gpui::debug::array_tab_key(name);
+        let key = ide_gpui::debugger::debug::array_tab_key(name);
         let view = ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key)).expect("the tab");
-        view.downcast::<ide_gpui::debug::ArrayView>().unwrap()
+        view.downcast::<ide_gpui::debugger::debug::ArrayView>().unwrap()
     };
-    let cell = |cx: &mut gpui_kit::VisualTestContext, view: &Entity<ide_gpui::debug::ArrayView>| {
+    let cell = |cx: &mut gpui_kit::VisualTestContext, view: &Entity<ide_gpui::debugger::debug::ArrayView>| {
         let grid = view.read_with(cx, |v, _| v.grid().clone());
         grid.read_with(cx, |g, _| (g.columns.clone(), g.rows.len(), g.rows.first().cloned().unwrap_or_default()))
     };

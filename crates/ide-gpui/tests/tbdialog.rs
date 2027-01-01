@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig};
 use gpui_kit::{Modifiers, MouseButton, TestAppContext};
-use ide_gpui::toolbar;
+use ide_gpui::shell::toolbar;
 
 fn click(rig: &mut Rig, selector: &'static str) {
     let at = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("no {selector}"));
@@ -20,7 +20,7 @@ fn open_dialog(rig: &mut Rig) {
 
 fn right_zone(rig: &mut Rig) -> Vec<String> {
     rig.cx.update(|_, cx| {
-        let saved = cx.global::<ide_gpui::theme::Setting>().main_toolbar.clone();
+        let saved = cx.global::<ide_gpui::ui::theme::Setting>().main_toolbar.clone();
         toolbar::layout(saved.as_ref()).right
     })
 }

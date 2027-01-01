@@ -6,17 +6,17 @@ mod common;
 
 use common::Rig;
 use gpui_kit::{Entity, Modifiers, TestAppContext};
-use ide_gpui::debug::Debugger;
-use ide_gpui::run::Run;
-use ide_gpui::swift::PackageOperation;
-use ide_gpui::targets::{self, Kind, Target};
-use ide_gpui::testtree::TestPanel;
+use ide_gpui::debugger::debug::Debugger;
+use ide_gpui::exec::run::Run;
+use ide_gpui::exec::targets::{self, Kind, Target};
+use ide_gpui::lang::native::swift::PackageOperation;
+use ide_gpui::testing::testtree::TestPanel;
 use std::path::{Path, PathBuf};
 
 fn has_swift() -> bool {
     let found = ide_core::process::find_executable("swift", &ide_core::tool_path::search_path()).is_some();
     if !found {
-        common::skipped("swift is not installed on this machine");
+        common::skipped("swift", "swift is not installed on this machine");
     }
     found
 }
@@ -112,7 +112,7 @@ fn gutter_test_runs_fill_the_tree_and_rerun_failed_runs_only_the_failure(cx: &mu
     let failed = tree.read_with(&rig.cx, |p, _| p.failed());
     assert_eq!(failed, [["TallyTests", "TallyXCTests", "testDeliberatelyFails"]]);
 
-    let rerun = ide_gpui::testtree::rerun_failed(&config, &failed).expect("a rerun");
+    let rerun = ide_gpui::testing::testtree::rerun_failed(&config, &failed).expect("a rerun");
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(rerun, cx)));
     let tab = run.read_with(&rig.cx, |r, _| r.tab_count()) - 1;
     assert_eq!(wait_exit(&mut rig, &run, tab), Some(1));
@@ -138,7 +138,7 @@ fn gutter_test_runs_fill_the_tree_and_rerun_failed_runs_only_the_failure(cx: &mu
 fn has_lldb_dap() -> bool {
     let found = ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_some();
     if !found {
-        common::skipped("lldb-dap is not installed on this machine");
+        common::skipped("lldb-dap", "lldb-dap is not installed on this machine");
     }
     found
 }
@@ -337,7 +337,7 @@ fn the_swift_throw_breakpoint_stops_where_an_error_is_thrown(cx: &mut TestAppCon
 fn has_swiftlint() -> bool {
     let found = ide_core::process::find_executable("swiftlint", &ide_core::tool_path::search_path()).is_some();
     if !found {
-        common::skipped("swiftlint is not installed on this machine");
+        common::skipped("swiftlint", "swiftlint is not installed on this machine");
     }
     found
 }
@@ -348,7 +348,7 @@ const LINTED: &[(&str, &[u8])] = &[
 ];
 
 fn swiftlint_findings(
-    intel: &Entity<ide_gpui::lsp::Intel>,
+    intel: &Entity<ide_gpui::code::lsp::Intel>,
     cx: &gpui_kit::VisualTestContext,
     file: &Path,
 ) -> Vec<ide_core::Diagnostic> {
@@ -508,7 +508,7 @@ fn xcode_project_chooser_carries_the_platform_to_both_templates(cx: &mut TestApp
 #[cfg(target_os = "linux")]
 #[gpui_kit::test]
 fn xcode_coverage_shares_the_bundle_with_the_test_tree(cx: &mut TestAppContext) {
-    use ide_gpui::coverage::{self, LineState};
+    use ide_gpui::exec::coverage::{self, LineState};
     use std::fs;
     const CHILD: &str = "OPENIDEA_XCCOV_TEST_CHILD";
     if std::env::var_os(CHILD).is_none() {
