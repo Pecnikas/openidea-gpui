@@ -37,6 +37,10 @@ ide-host project_smoke android_gradle_sync # no image has the Android SDK
 ide-scaffold scaffold_smoke android # no image has the Android SDK
 ide-scaffold scaffold_smoke flutter # no image has Flutter
 ide-scaffold scaffold_smoke haskell # no image has GHC and Cabal
+ide-host java_analyzer_encoding copies::java_analyzer_updates_a_copied_package # the image jvm has no java-analyzer
+ide-host java_analyzer_encoding hard_wrap::reformat_wraps_at_the_java_hard_wrap_where_editorconfig_names_no_width # the image jvm has no java-analyzer
+ide-host java_analyzer_encoding hover_shows_the_comment_of_a_closed_gbk_source # the image jvm has no java-analyzer
+ide-lsp real_servers java_analyzer_resolves_project_structure_libraries # the image jvm has no java-analyzer
 
 # Not tried in an image yet
 ide-db jdbc duck_lake_creates_only_explicitly_and_reopens_read_only # downloads the DuckLake extension

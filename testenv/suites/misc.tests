@@ -59,5 +59,6 @@ ide-scaffold scaffold_smoke rails GEM_HOME=/opt/rails PATH=/opt/rails/bin:/opt/d
 ide-scaffold scaffold_smoke ruby
 ide-scaffold scaffold_smoke ruby_gem_minitest
 ide-scaffold scaffold_smoke ruby_gem_rspec
+ide-scaffold scaffold_smoke ruby_gems_without_a_git_user
 ide-scaffold scaffold_smoke symfony
 ide-scaffold scaffold_smoke zig

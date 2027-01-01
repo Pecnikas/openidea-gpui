@@ -433,10 +433,6 @@ fn valid_plugin_version_segment(version: &str) -> bool {
         && version.chars().all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '+'))
 }
 
-// ---------------------------------------------------------------------------
-// Internal inspection & helper functions
-// ---------------------------------------------------------------------------
-
 pub(super) struct InspectedSubtreeMeta {
     name: String,
     display_name: String,

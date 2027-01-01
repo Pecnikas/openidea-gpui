@@ -1,3 +1,6 @@
+pub mod github;
+pub mod svn;
+
 use crate::Host;
 use ide_command::command;
 use ide_core::IdeResult;

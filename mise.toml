@@ -25,3 +25,7 @@ run = [
   "cargo clippy -p {{usage.crate | quote}} --all-targets -- -D warnings",
   "cargo test -p {{usage.crate | quote}}",
 ]
+
+[tasks.mutants]
+description = "Change the code in small ways and list the changes no test notices (Docker): a crate, a tier, or the diff"
+run = "scripts/mutants/run.sh"

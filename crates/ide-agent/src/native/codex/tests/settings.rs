@@ -8,8 +8,6 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Duration;
 
-// ---- Pure translations -------------------------------------------------------------
-
 #[test]
 fn fast_is_offered_only_when_the_model_advertises_it() {
     for capability in [

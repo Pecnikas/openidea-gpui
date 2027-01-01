@@ -11,8 +11,8 @@ fn a_typed_line_is_not_replaced_by_a_similar_history_row(cx: &mut TestAppContext
     rig.trust();
     let (data, root) =
         rig.ws.read_with(&rig.cx, |w, _| (w.backend().dirs.data.clone(), w.project().unwrap().root.clone()));
-    let file = ide_gpui::runany::history_file(&data, &root);
-    ide_gpui::runany::push_history(&file, "git push --force origin main");
+    let file = ide_gpui::exec::runany::history_file(&data, &root);
+    ide_gpui::exec::runany::push_history(&file, "git push --force origin main");
     let chooser = rig.ws.read_with(&rig.cx, |w, _| w.chooser().clone());
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.run_anything(window, cx)));
     rig.cx.update(|window, cx| chooser.update(cx, |c, cx| c.set_query("git push", window, cx)));
@@ -26,9 +26,9 @@ fn a_row_named_exactly_like_the_typed_line_is_preselected(cx: &mut TestAppContex
     rig.trust();
     let (data, root) =
         rig.ws.read_with(&rig.cx, |w, _| (w.backend().dirs.data.clone(), w.project().unwrap().root.clone()));
-    let file = ide_gpui::runany::history_file(&data, &root);
-    ide_gpui::runany::push_history(&file, "git push --force origin main");
-    ide_gpui::runany::push_history(&file, "git push");
+    let file = ide_gpui::exec::runany::history_file(&data, &root);
+    ide_gpui::exec::runany::push_history(&file, "git push --force origin main");
+    ide_gpui::exec::runany::push_history(&file, "git push");
     let chooser = rig.ws.read_with(&rig.cx, |w, _| w.chooser().clone());
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.run_anything(window, cx)));
     rig.cx.update(|window, cx| chooser.update(cx, |c, cx| c.set_query("git push", window, cx)));
@@ -56,6 +56,7 @@ fn open_lists_the_recent_projects_and_opens_the_chosen_one(cx: &mut TestAppConte
             || cx.update(|_, cx| cx.windows().len() > 1)
             || ws.read_with(cx, |w, _| w.overlay().clone()).read_with(cx, |o, _| o.title().is_some())
     });
-    let history = ide_gpui::runany::read_history(&ide_gpui::runany::history_file(&backend.dirs.data, &first));
+    let history =
+        ide_gpui::exec::runany::read_history(&ide_gpui::exec::runany::history_file(&backend.dirs.data, &first));
     assert!(history.is_empty(), "opening a project is not a command: {history:?}");
 }

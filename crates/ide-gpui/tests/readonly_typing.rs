@@ -5,10 +5,10 @@ mod common;
 
 use common::{Rig, rig_fake, rig_with};
 use gpui_kit::{ClipboardItem, Entity, Modifiers, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 fn open(rig: &mut Rig, name: &str) -> Entity<DocView> {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -82,7 +82,7 @@ fn unlocking_through_the_status_bar_unlocks_the_split_mirror_too(cx: &mut TestAp
         window.refresh();
     });
     rig.cx.run_until_parked();
-    rig.cx.dispatch_action(ide_gpui::workspace::SplitRight);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::SplitRight);
     let ws = rig.ws.clone();
     rig.until("two views", |cx| {
         ws.read_with(cx, |w, cx| {
