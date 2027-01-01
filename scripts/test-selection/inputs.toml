@@ -49,6 +49,15 @@ tests = [
   "ide-lsp", "ide-profiler", "ide-run", "ide-sdk",
 ]
 
+# The saved inputs of the fuzz targets, which the unit tests of the crates with targets run.
+[[input]]
+paths = ["fuzz/**"]
+tests = [
+  "ide-build", "ide-core", "ide-coverage", "ide-db", "ide-docker", "ide-extension", "ide-formats", "ide-heap",
+  "ide-http", "ide-jdwp", "ide-jsonrpc", "ide-notebook", "ide-profiler", "ide-ssh", "ide-svn", "ide-terminal",
+  "ide-text", "ide-vcs", "ide-vfs",
+]
+
 [[input]]
 paths = ["packaging/windows/**"]
 crates = ["ide-gpui"]
