@@ -17,8 +17,6 @@ use std::collections::{HashMap, HashSet};
 
 use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------- goto declaration
-
 /// What a go-to-declaration in a POM found, and where.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -429,7 +427,7 @@ fn property_target(text: &str, path: &Path, name: &str, options: &PomNavigationO
         | "project.parent.version"
         | "parent.groupId"
         | "parent.version" => {
-            let key = name.rsplit('.').next().unwrap();
+            let key = name.rsplit('.').next().unwrap_or(&name);
             Some(&name[name.len() - key.len()..])
         }
         _ => None,
