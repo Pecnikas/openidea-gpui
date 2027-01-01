@@ -88,10 +88,10 @@ fn escaped(text: &str, at: usize) -> bool {
 fn is_raw(text: &str, at: usize) -> bool {
     static VERBATIM: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\\(begin|end)\{((?:verbatim|Verbatim|BVerbatim|lstlisting|minted|comment|filecontents)\*?)\}")
-            .unwrap()
+            .expect("a valid pattern")
     });
     static ADDRESS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\\(?:url|path|href|nolinkurl)\s*\{[^{}]*$").unwrap());
+        LazyLock::new(|| Regex::new(r"\\(?:url|path|href|nolinkurl)\s*\{[^{}]*$").expect("a valid pattern"));
     let before = &text[..at];
     let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
     if line.match_indices('%').any(|(i, _)| !escaped(line, i)) || ADDRESS.is_match(line) {

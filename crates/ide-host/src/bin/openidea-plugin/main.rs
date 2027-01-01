@@ -455,22 +455,9 @@ fn human_size(bytes: u64) -> String {
 
 // ---------------------------------------------------------------- link
 
-fn plugins_dir() -> Result<PathBuf, String> {
-    plugins_dir_in(|name| std::env::var_os(name).map(PathBuf::from))
-}
-
-/// The app's plugins directory, with `var` reading the environment.
-fn plugins_dir_in(var: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf, String> {
-    if let Some(dir) = var("OPENIDEA_PLUGINS_DIR") {
-        return Ok(dir);
-    }
-    // As the app reads it: an absolute path only.
-    if let Some(data) = var("OPENIDEA_GPUI_DATA_DIR").filter(|dir| dir.is_absolute()) {
-        return Ok(data.join("plugins"));
-    }
-    ide_host::data_dirs::data_dir(ide_host::data_dirs::APP_ID)
-        .map(|d| d.join("plugins"))
-        .map_err(|error| format!("{error}; set OPENIDEA_PLUGINS_DIR"))
+fn plugins_dir() -> PathBuf {
+    std::env::var_os("OPENIDEA_PLUGINS_DIR")
+        .map_or_else(|| ide_host::data_dirs::data_dir().join("plugins"), PathBuf::from)
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -488,7 +475,7 @@ fn read_links(file: &Path) -> Result<Links, String> {
 }
 
 fn link(dir: &Path, add: bool) -> Result<(), String> {
-    let plugins = plugins_dir()?;
+    let plugins = plugins_dir();
     let file = plugins.join("links.json");
     let mut links = read_links(&file)?;
     let dir = if add {
@@ -528,7 +515,7 @@ fn link(dir: &Path, add: bool) -> Result<(), String> {
 }
 
 fn list_links() -> Result<(), String> {
-    let links = read_links(&plugins_dir()?.join("links.json"))?;
+    let links = read_links(&plugins_dir().join("links.json"))?;
     if links.paths.is_empty() {
         println!("no linked plugins");
     }
@@ -903,17 +890,6 @@ mod tests {
             PathBuf::from("../../sdk/rust/p")
         );
         assert_eq!(relative(Path::new("/x/y"), Path::new("/z")), None);
-    }
-
-    #[test]
-    fn plugins_are_linked_in_the_folder_the_app_reads() {
-        let default = plugins_dir_in(|_| None).unwrap();
-        assert!(default.ends_with("io.github.pecnikas.openidea-gpui/plugins"), "{}", default.display());
-        let data = std::env::temp_dir().join("openidea-data");
-        let moved = plugins_dir_in(|name| (name == "OPENIDEA_GPUI_DATA_DIR").then(|| data.clone()));
-        assert_eq!(moved.unwrap(), data.join("plugins"));
-        let named = plugins_dir_in(|name| (name == "OPENIDEA_PLUGINS_DIR").then(|| data.clone()));
-        assert_eq!(named.unwrap(), data);
     }
 
     #[test]

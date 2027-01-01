@@ -87,6 +87,8 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github
+      - name: Check the script that decides
+        run: .github/scripts/what-to-test.test.sh
       - id: changes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -109,7 +111,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
+      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,rust-analyzer,not-root
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
@@ -262,7 +264,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
-      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
+      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,rust-analyzer,not-root
     strategy:
       fail-fast: false
       matrix:
@@ -382,7 +384,9 @@ jobs:
   # The one check to require: the jobs above may be skipped, which alone would leave a required check waiting or
   # count as passed.
   passed:
-    name: CI passed
+    # A run that does nothing (the condition of the job `where`) must not report under this name: GitHub takes a
+    # skipped check for a passed one, over a run of the same commit that failed or is not through.
+    name: ${{ needs.where.result == 'skipped' && 'CI did not run' || 'CI passed' }}
     needs: [where, changes, linux, linux-rest, linux-gpui, app, macos, linux-targets]
     if: always() && needs.where.result != 'skipped'
     runs-on: ubuntu-24.04
