@@ -4,10 +4,10 @@
 use super::change_review::ChangeReview;
 use super::ui::{self, MenuEntry, RunCommand};
 use crate::backend::Backend;
-use crate::ctxpop::{self, Row as MenuRow};
-use crate::icons;
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::ctxpop::{self, Row as MenuRow};
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -479,7 +479,7 @@ impl PluginViewPanel {
                     }
                     let delete = match self.rows.len() {
                         0 | 1 => "Delete Row".to_owned(),
-                        n => crate::locale::message("Delete {count} Rows", "count", &n.to_string()),
+                        n => crate::app::locale::message("Delete {count} Rows", "count", &n.to_string()),
                     };
                     rows.extend([
                         MenuRow::item(0, "Insert Row Above"),
@@ -921,7 +921,7 @@ impl PluginViewPanel {
         match &content.body {
             ViewBody::Message(text) => note(text.clone()),
             ViewBody::Html(_) => {
-                note(crate::locale::text("This view is a web page, which cannot be shown here.").to_string())
+                note(crate::app::locale::text("This view is a web page, which cannot be shown here.").to_string())
             }
             ViewBody::Table(table) => self.table(table, cx),
             ViewBody::Form(fields) => {
@@ -1039,7 +1039,7 @@ impl Render for PluginViewPanel {
         let error = self.error.clone().map(|e| {
             let text = match content {
                 Some(_) => e,
-                None => format!("{}\n{e}", crate::locale::text("The plugin could not show this view")),
+                None => format!("{}\n{e}", crate::app::locale::text("The plugin could not show this view")),
             };
             div().flex_none().p(px(8.)).text_color(p.danger).children(text.lines().map(|l| div().child(l.to_owned())))
         });

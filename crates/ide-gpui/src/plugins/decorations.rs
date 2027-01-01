@@ -3,10 +3,10 @@
 
 use super::ui::{self, RunCommand};
 use crate::backend::Backend;
-use crate::ctxpop::{self, Row};
-use crate::editor::DocView;
-use crate::lsp::Slot;
-use crate::theme::{self, Palette, metrics};
+use crate::code::lsp::Slot;
+use crate::edit::editor::DocView;
+use crate::ui::ctxpop::{self, Row};
+use crate::ui::theme::{self, Palette, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{
     EditorState, InlayHint, Rope, RopeExt as _, TextDecoration, TextDecorationCollection,
@@ -133,15 +133,15 @@ fn notice_banner(at: usize, plugin: String, notice: PublishedNotice, cx: &mut Co
         "warning" => ("warning", p.feedback_warning),
         _ => ("info", p.feedback_info),
     };
-    let icon = content.icon.as_deref().filter(|name| crate::icons::known(name)).unwrap_or(level);
+    let icon = content.icon.as_deref().filter(|name| crate::ui::icons::known(name)).unwrap_or(level);
     let actions = content.actions.iter().enumerate().map(|(i, action)| {
         let (id, run) = (format!("plugin-notice-{at}-{i}"), command_of(&plugin, action));
-        let known = action.icon.as_deref().filter(|name| crate::icons::known(name));
+        let known = action.icon.as_deref().filter(|name| crate::ui::icons::known(name));
         Button::new(SharedString::from(id.clone()))
             .debug_selector(move || id)
             .small()
             .label(action.label.clone())
-            .when_some(known, |b, name| b.child(crate::icons::icon(name, metrics::ICON, cx)))
+            .when_some(known, |b, name| b.child(crate::ui::icons::icon(name, metrics::ICON, cx)))
             .when_some(action.tooltip.clone(), |b, tip| b.tooltip(tip))
             .on_click(move |_, window, cx| window.dispatch_action(run.boxed_clone(), cx))
     });
@@ -157,7 +157,7 @@ fn notice_banner(at: usize, plugin: String, notice: PublishedNotice, cx: &mut Co
         .py_1()
         .flex_none()
         .bg(background)
-        .child(crate::icons::icon(icon, metrics::ICON, cx))
+        .child(crate::ui::icons::icon(icon, metrics::ICON, cx))
         .child(
             div()
                 .flex_1()
@@ -173,8 +173,8 @@ fn notice_banner(at: usize, plugin: String, notice: PublishedNotice, cx: &mut Co
                 .debug_selector(move || close)
                 .ghost()
                 .small()
-                .child(crate::icons::icon("close", metrics::ICON, cx))
-                .tooltip(crate::locale::text("Dismiss"))
+                .child(crate::ui::icons::icon("close", metrics::ICON, cx))
+                .tooltip(crate::app::locale::text("Dismiss"))
                 .on_click(cx.listener(move |this, _, _, _| {
                     let Some(plugins) = this.backend.plugins() else { return };
                     commands::plugin_dismiss_editor_notice(&plugins, plugin.clone(), token.clone()).ok();
@@ -408,7 +408,8 @@ impl Marks {
             }
             let start = text.line_start_offset(row);
             let line = text.slice(start..text.line_end_offset(row)).to_string();
-            (pos.col as usize <= line.encode_utf16().count()).then(|| start + crate::lsp::utf16_to_byte(&line, pos.col))
+            (pos.col as usize <= line.encode_utf16().count())
+                .then(|| start + crate::code::lsp::utf16_to_byte(&line, pos.col))
         };
         let p = theme::palette(cx);
         self.marks = cx
@@ -481,7 +482,7 @@ impl Marks {
     pub fn paint_labels(&self, state: &Entity<EditorState>, cx: &App) -> impl IntoElement + use<> {
         let p = *theme::palette(cx);
         let (own, ui) = (cx.theme().mono_font_family.clone(), cx.theme().font_family.clone());
-        let size = crate::viewopts::code_size();
+        let size = crate::shell::viewopts::code_size();
         let labels: Vec<_> = self
             .marks
             .iter()
@@ -705,7 +706,7 @@ fn show_syntax(
             Some(own) => hex(Some(if dark { &own.dark } else { &own.light }))?,
             None => p.rainbow()[m.token.strip_prefix("rainbow-")?.parse::<usize>().ok()?.checked_sub(1)?],
         };
-        let range = crate::lsp::offset_of(text, m.range.start)..crate::lsp::offset_of(text, m.range.end);
+        let range = crate::code::lsp::offset_of(text, m.range.start)..crate::code::lsp::offset_of(text, m.range.end);
         Some(TextDecoration::new(range, HighlightStyle { color: Some(color), ..Default::default() }))
     });
     let marks = marks.collect();
@@ -723,8 +724,8 @@ fn snapshot(state: &Entity<EditorState>, cx: &App) -> Option<(Rope, ide_core::Ra
     let bytes = text.line_start_offset(line(rows.start))..text.line_end_offset(line(rows.end.saturating_sub(1)));
     let nodes = s.syntax_nodes(std::slice::from_ref(&bytes), MAX_SYNTAX_NODES)?;
     let at = |r: &Range<usize>| ide_core::Range {
-        start: crate::lsp::pos_at(text, r.start),
-        end: crate::lsp::pos_at(text, r.end),
+        start: crate::code::lsp::pos_at(text, r.start),
+        end: crate::code::lsp::pos_at(text, r.end),
     };
     // Plugins get the nodes by position.
     let mut order: Vec<usize> = (0..nodes.len()).collect();
@@ -769,7 +770,7 @@ fn action_row(card: &Card, more: &Rc<RefCell<Option<More>>>, state: &WeakEntity<
     let buttons = shown.iter().enumerate().map(|(i, action)| {
         let run = command_of(&card.plugin, action);
         let state = state.clone();
-        let icon = action.icon.as_deref().filter(|name| crate::icons::known(name)).map(str::to_owned);
+        let icon = action.icon.as_deref().filter(|name| crate::ui::icons::known(name)).map(str::to_owned);
         let tip = action.tooltip.clone().unwrap_or_else(|| action.label.clone());
         let button = Button::new(("plugin-card-action", i))
             .ghost()
@@ -780,7 +781,7 @@ fn action_row(card: &Card, more: &Rc<RefCell<Option<More>>>, state: &WeakEntity<
                 state.update(cx, |s, cx| s.replace_hover(None, cx)).ok();
             });
         let button = match icon {
-            Some(name) => button.child(crate::icons::IconChild(name)),
+            Some(name) => button.child(crate::ui::icons::IconChild(name)),
             None => button.label(action.label.clone()),
         };
         div().id(("plugin-card-tip", i)).tooltip(theme::tooltip_raw(tip)).child(button)
@@ -788,13 +789,13 @@ fn action_row(card: &Card, more: &Rc<RefCell<Option<More>>>, state: &WeakEntity<
     let overflow = (!rest.is_empty()).then(|| {
         let (more, state) = (more.clone(), state.clone());
         let (plugin, actions) = (card.plugin.clone(), rest.to_vec());
-        let name = crate::locale::text("More Actions");
+        let name = crate::app::locale::text("More Actions");
         let button = Button::new("plugin-card-more")
             .ghost()
             .xsmall()
             .debug_selector(|| "plugin-card-more".into())
             .accessibility_label(name.clone())
-            .child(crate::icons::IconChild("more".into()))
+            .child(crate::ui::icons::IconChild("more".into()))
             .on_click(move |e: &ClickEvent, window, cx| {
                 let (plugin, actions) = (plugin.clone(), actions.clone());
                 more.replace(Some(More { at: e.position(), plugin, actions }));

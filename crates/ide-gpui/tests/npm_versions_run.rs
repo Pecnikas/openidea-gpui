@@ -8,8 +8,8 @@ mod common;
 
 use common::rig_prepared;
 use gpui_kit::{Action as _, Modifiers, TestAppContext};
-use ide_gpui::npmversions::State;
-use ide_gpui::npmversionsview::{ExplainNpmVersions, KEY, NpmVersions};
+use ide_gpui::lang::web::npm::npmversions::State;
+use ide_gpui::lang::web::npm::npmversionsview::{ExplainNpmVersions, KEY, NpmVersions};
 use std::path::PathBuf;
 
 const FILES: &[(&str, &[u8])] = &[

@@ -5,7 +5,7 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::git::{CommitRequest, Git, RepoState};
+use ide_gpui::vcs::git::{CommitRequest, Git, RepoState};
 use std::path::Path;
 
 /// `common::git_cli`, which waits while the IDE's status holds `index.lock`, with local submodule URLs allowed.
@@ -448,14 +448,14 @@ fn the_project_view_shows_the_branch_of_each_repository_root_and_its_sync_detail
 fn set(rig: &mut Rig, key: &str, on: bool) {
     use gpui_kit::AppContext as _;
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    let draft = rig.cx.update(|_, cx| cx.new(|_| ide_gpui::settings::Draft::new(backend)));
+    let draft = rig.cx.update(|_, cx| cx.new(|_| ide_gpui::config::settings::Draft::new(backend)));
     rig.cx.update(|_, cx| {
-        draft.update(cx, |d, cx| d.set(key, serde_json::json!(on), ide_gpui::settings::PageScope::Global, cx))
+        draft.update(cx, |d, cx| d.set(key, serde_json::json!(on), ide_gpui::config::settings::PageScope::Global, cx))
     });
     let done = std::rc::Rc::new(std::cell::Cell::new(None));
     let flag = done.clone();
     rig.cx.update(|window, cx| {
-        let task = ide_gpui::settings::Draft::apply(&draft, window, cx);
+        let task = ide_gpui::config::settings::Draft::apply(&draft, window, cx);
         window.spawn(cx, async move |_| flag.set(Some(task.await))).detach();
     });
     rig.until("the write", |_| done.get().is_some());
@@ -463,14 +463,14 @@ fn set(rig: &mut Rig, key: &str, on: bool) {
 }
 
 /// Both repositories changed and ticked, and a hook of the primary one that refuses every commit.
-fn both_changed(rig: &mut Rig, git: &Entity<Git>) -> Entity<ide_gpui::git::CommitPanel> {
+fn both_changed(rig: &mut Rig, git: &Entity<Git>) -> Entity<ide_gpui::vcs::git::CommitPanel> {
     let dir = rig.project();
     std::fs::write(dir.join("a.txt"), "a2\n").unwrap();
     std::fs::write(dir.join("lib/x.txt"), "x2\n").unwrap();
     settle(rig, git, "both changes", |g| {
         ["a.txt", "x.txt"].iter().all(|n| g.changes.iter().any(|c| c.path.0.ends_with(n)))
     });
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Commit, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
     let probe = panel.clone();
     let files = [dir.join("a.txt"), dir.join("lib/x.txt")];
@@ -478,7 +478,7 @@ fn both_changed(rig: &mut Rig, git: &Entity<Git>) -> Entity<ide_gpui::git::Commi
     panel
 }
 
-fn tick_only(rig: &mut Rig, panel: &Entity<ide_gpui::git::CommitPanel>, file: &Path) {
+fn tick_only(rig: &mut Rig, panel: &Entity<ide_gpui::vcs::git::CommitPanel>, file: &Path) {
     rig.cx.update(|_, cx| {
         panel.update(cx, |p, cx| {
             p.set_checked(&p.checked(), false, cx);

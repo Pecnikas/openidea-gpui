@@ -4,8 +4,8 @@ mod common;
 
 use common::{Rig, git_cli, git_conflict, rig};
 use gpui_kit::{Entity, Modifiers, TestAppContext};
-use ide_gpui::difftab::{DiffTab, Highlight, Ignore, Options};
-use ide_gpui::git::{Git, RepoState};
+use ide_gpui::vcs::difftab::{DiffTab, Highlight, Ignore, Options};
+use ide_gpui::vcs::git::{Git, RepoState};
 use std::path::{Path, PathBuf};
 
 fn wait(rig: &mut Rig, git: &Entity<Git>, what: &str, mut done: impl FnMut(&Git) -> bool) {
@@ -48,7 +48,7 @@ fn repo(rig: &mut Rig) -> (Entity<Git>, PathBuf) {
 fn show_log(rig: &mut Rig, git: &Entity<Git>, select: bool) {
     rig.cx.update(|_, cx| {
         rig.ws.update(cx, |w, cx| {
-            w.show_tool(ide_gpui::workspace::ToolId::Git, cx);
+            w.show_tool(ide_gpui::shell::workspace::ToolId::Git, cx);
             w.git_bar().update(cx, |b, cx| b.toggle(cx));
         });
         git.update(cx, |g, cx| g.load_log(true, cx));
@@ -233,7 +233,7 @@ fn a_rename_shows_old_to_new_with_no_changes_when_the_content_is_the_same(cx: &m
     git_cli(&dir, &["mv", "b.txt", "moved.txt"]);
     refresh(&mut rig, &git);
     wait(&mut rig, &git, "the rename", |g| g.changes.iter().any(|c| c.renamed_from.is_some()));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Commit, cx)));
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("commit-file-moved.txt").is_some(), "the Commit tree has the row");
     let moved =
@@ -299,7 +299,7 @@ fn one_change_of_a_file_is_staged_from_the_diff_and_unstaged_again(cx: &mut Test
     rig.until("both parts offered", |cx| rig_has(cx, "diff-staging-staged"));
     click(&mut rig, "diff-staging-staged");
     rig.until("the staged part", |cx| {
-        tab.read_with(cx, |t, _| t.staging() == ide_gpui::git::Staging::Staged && !t.is_loading())
+        tab.read_with(cx, |t, _| t.staging() == ide_gpui::vcs::git::Staging::Staged && !t.is_loading())
     });
     rig.cx.run_until_parked();
     click(&mut rig, "diff-stage-0");
@@ -341,7 +341,7 @@ fn message_of(rig: &Rig) -> String {
 fn a_resolved_merge_offers_its_message_and_commits_with_nothing_ticked(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = conflicted(&mut rig);
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Commit, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
     rig.until("the prepared message", |cx| {
         panel.read_with(cx, |p, cx| p.message().read(cx).value().contains("Merge branch 'side'"))
@@ -359,7 +359,7 @@ fn a_resolved_merge_offers_its_message_and_commits_with_nothing_ticked(cx: &mut 
 fn commit_waits_until_the_conflicts_are_resolved(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = conflicted(&mut rig);
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Commit, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
     // Seen without a merge in between, the window offers the message of the next one.
     git_cli(&dir, &["merge", "--abort"]);
@@ -402,7 +402,7 @@ fn abort_merge_restores_the_branch(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = conflicted(&mut rig);
     let head = git_cli(&dir, &["rev-parse", "HEAD"]);
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Commit, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
     rig.until("the prepared message", |cx| {
         panel.read_with(cx, |p, cx| p.message().read(cx).value().contains("Merge branch 'side'"))
@@ -489,7 +489,7 @@ fn the_working_tree_side_is_an_editor_of_the_open_document_and_the_hunks_follow(
     hunks_follow(&mut rig, &tab, 2);
     assert_eq!(std::fs::read_to_string(&a).unwrap(), edited, "nothing is written before saving");
 
-    rig.cx.dispatch_action(ide_gpui::workspace::Save);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::Save);
     rig.until("the file on disk", |_| std::fs::read_to_string(&a).is_ok_and(|t| t == typed));
     assert_eq!(git_cli(&dir, &["diff", "--numstat"]), "2\t1\ta.txt\n");
 }
@@ -498,7 +498,7 @@ fn the_working_tree_side_is_an_editor_of_the_open_document_and_the_hunks_follow(
 fn the_save_shortcut_saves_the_working_tree_side_of_a_diff_tab(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (_git, _dir, a, tab) = editing(&mut rig);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let edited = std::fs::read_to_string(&a).unwrap();
     type_at_end(&mut rig, &tab, "ADDED\n");
     let doc = tab.read_with(&rig.cx, |t, _| t.doc().cloned().unwrap());
@@ -516,7 +516,7 @@ fn the_save_shortcut_saves_the_working_tree_side_of_a_diff_tab(cx: &mut TestAppC
 fn deleting_the_only_changed_line_keeps_the_editors_mounted(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (_git, _dir, _a, tab) = editing(&mut rig);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let doc = tab.read_with(&rig.cx, |t, _| t.doc().cloned().unwrap());
     rig.cx.update(|window, cx| {
         doc.update(cx, |d, cx| {
@@ -554,7 +554,7 @@ fn closing_the_tab_of_the_file_does_not_take_the_diff_editor_away(cx: &mut TestA
         |rig: &Rig| rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).tabs().iter().any(|t| t.read(cx).path == a));
     assert!(open(&rig), "the document stays while the diff shows it");
     type_at_end(&mut rig, &tab, "ADDED\n");
-    rig.cx.dispatch_action(ide_gpui::workspace::Save);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::Save);
     rig.until("the file on disk", |_| std::fs::read_to_string(&a).is_ok_and(|t| t.ends_with("ADDED\n")));
     let doc = tab.read_with(&rig.cx, |t, _| t.doc().cloned().unwrap());
     rig.until("a clean document", |cx| {
@@ -597,7 +597,7 @@ fn the_stage_arrow_takes_the_hunk_of_the_saved_text(cx: &mut TestAppContext) {
     click(&mut rig, "diff-stage-0");
     rig.cx.run_until_parked();
     assert_eq!(git_cli(&dir, &["diff", "--cached"]), "", "unsaved text never goes to the index");
-    rig.cx.dispatch_action(ide_gpui::workspace::Save);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::Save);
     rig.until("the file on disk", |_| std::fs::read_to_string(&a).is_ok_and(|t| t.starts_with("ADDED\n")));
     // The file was already unstaged before Save. Wait for a fresh status and the diff reload it triggers.
     let revision = git.read_with(&rig.cx, |g, _| g.revision);
@@ -644,7 +644,7 @@ fn a_stage_click_on_a_diff_that_changed_since_it_was_drawn_stages_nothing(cx: &m
     let drawn = tab.read_with(&rig.cx, |t, _| t.diff_version());
     // A new first hunk: what the button of hunk 0 was drawn for is hunk 1 now.
     type_at(&mut rig, &tab, 0, "TOP\n");
-    rig.cx.dispatch_action(ide_gpui::workspace::Save);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::Save);
     rig.until("the file on disk", |_| std::fs::read_to_string(&a).is_ok_and(|t| t.starts_with("TOP\n")));
     let doc = tab.read_with(&rig.cx, |t, _| t.doc().cloned().unwrap());
     rig.until("a clean buffer and the hunks of the saved text", |cx| {
@@ -689,7 +689,7 @@ fn answer(rig: &mut Rig, choice: &'static str) {
     rig.cx.run_until_parked();
 }
 
-fn file_tab(rig: &Rig, a: &Path) -> Option<Entity<ide_gpui::editor::DocView>> {
+fn file_tab(rig: &Rig, a: &Path) -> Option<Entity<ide_gpui::edit::editor::DocView>> {
     rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).tabs().iter().find(|t| t.read(cx).path == a).cloned())
 }
 
@@ -762,10 +762,14 @@ fn the_sides_and_the_hunks_always_belong_together(cx: &mut TestAppContext) {
     let coherent = |cx: &mut gpui_kit::VisualTestContext| {
         tab.read_with(cx, |t, _| {
             let (old, new) = t.sides().expect("sides");
-            assert_eq!(ide_gpui::difftab::hunk_ranges(old, new, Ignore::None), t.hunks(), "the hunks are of the sides");
+            assert_eq!(
+                ide_gpui::vcs::difftab::hunk_ranges(old, new, Ignore::None),
+                t.hunks(),
+                "the hunks are of the sides"
+            );
         })
     };
-    rig.cx.dispatch_action(ide_gpui::workspace::Save);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::Save);
     for _ in 0..40 {
         refresh(&mut rig, &git);
         coherent(&mut rig.cx);
@@ -826,12 +830,12 @@ fn typing_right_after_staging_diffs_against_the_new_index(cx: &mut TestAppContex
     let mut rig = rig(cx);
     let (git, dir, a, tab) = editing(&mut rig);
     type_at(&mut rig, &tab, 0, "ADDED\n");
-    rig.cx.dispatch_action(ide_gpui::workspace::Save);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::Save);
     rig.until("the file on disk", |_| std::fs::read_to_string(&a).is_ok_and(|t| t.starts_with("ADDED\n")));
     let doc = tab.read_with(&rig.cx, |t, _| t.doc().cloned().unwrap());
     rig.until("a clean buffer", |cx| !doc.read_with(cx, |d, _| d.is_dirty()));
     wait(&mut rig, &git, "the saved change", |g| g.unstaged().len() == 1);
-    rig.cx.update(|_, cx| tab.update(cx, |t, cx| t.set_staging(ide_gpui::git::Staging::Unstaged, cx)));
+    rig.cx.update(|_, cx| tab.update(cx, |t, cx| t.set_staging(ide_gpui::vcs::git::Staging::Unstaged, cx)));
     rig.until("the unstaged view", |cx| {
         tab.read_with(cx, |t, _| {
             !t.is_loading() && t.hunks().len() == 2 && t.sides().is_some_and(|s| !s.0.contains("TWO"))
@@ -853,7 +857,7 @@ fn typing_right_after_staging_diffs_against_the_new_index(cx: &mut TestAppContex
                 && t.sides().is_some_and(|s| {
                     s.0.contains("TWO")
                         && s.1.ends_with("X\n")
-                        && ide_gpui::difftab::hunk_ranges(&s.0, &s.1, Ignore::None) == t.hunks()
+                        && ide_gpui::vcs::difftab::hunk_ranges(&s.0, &s.1, Ignore::None) == t.hunks()
                 })
         })
     });
@@ -1046,7 +1050,7 @@ fn the_options_menu_wraps_both_sides_and_the_next_diff_keeps_the_choice(cx: &mut
     let (_git, _dir, a, tab) = editing(&mut rig);
     let wraps = |rig: &mut Rig, tab: &Entity<DiffTab>| {
         let right = tab.read_with(&rig.cx, |t, cx| t.doc().unwrap().read(cx).state.clone());
-        rig.cx.update(|_, cx| ide_gpui::viewopts::shown(&right, cx)[0])
+        rig.cx.update(|_, cx| ide_gpui::shell::viewopts::shown(&right, cx)[0])
     };
     assert!(!wraps(&mut rig, &tab), "long lines are not wrapped at first");
     click(&mut rig, "diff-options");
@@ -1092,7 +1096,7 @@ fn show_diff_of_the_editor_starts_at_the_caret(cx: &mut TestAppContext) {
         editors.read_with(cx, |a, cx| a.active().is_some_and(|v| v.read(cx).cursor(cx).line == 300))
     });
     rig.cx.run_until_parked();
-    rig.cx.dispatch_action(ide_gpui::menus::GitShowDiff);
+    rig.cx.dispatch_action(ide_gpui::shell::menus::GitShowDiff);
     let tab = diff_tab(&rig);
     rig.until("the editors", |cx| tab.read_with(cx, |t, _| t.doc().is_some() && !t.is_loading()));
     rig.cx.run_until_parked();
@@ -1113,7 +1117,7 @@ fn the_branch_selected_in_the_log_is_compared_with_the_current_one_by_an_action(
     wait(&mut rig, &git, "branches", |g| {
         g.branches.iter().any(|b| b.name == "topic") && g.branch_name().is_some_and(|b| b != "topic")
     });
-    rig.cx.dispatch_action(ide_gpui::menus::GitCompareSelectedBranch);
+    rig.cx.dispatch_action(ide_gpui::shell::menus::GitCompareSelectedBranch);
     rig.cx.run_until_parked();
     assert!(git.read_with(&rig.cx, |g, _| g.compare.is_none()), "no branch is selected");
 
@@ -1121,6 +1125,6 @@ fn the_branch_selected_in_the_log_is_compared_with_the_current_one_by_an_action(
     filter.set_branches(vec!["topic".into()]);
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.set_filter(filter, cx)));
     rig.cx.run_until_parked();
-    rig.cx.dispatch_action(ide_gpui::menus::GitCompareSelectedBranch);
+    rig.cx.dispatch_action(ide_gpui::shell::menus::GitCompareSelectedBranch);
     wait(&mut rig, &git, "the comparison", |g| g.compare.as_ref().is_some_and(|(other, _)| other == "topic"));
 }
