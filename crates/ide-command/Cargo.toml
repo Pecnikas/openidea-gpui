@@ -1,6 +1,6 @@
 [package]
 name = "ide-command"
-description = "Declares OpenIDEA's backend commands once and derives their adapters, trust class and placement"
+description = "Declares OpenIDEA's backend commands once and derives their RPC handler and trust class"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

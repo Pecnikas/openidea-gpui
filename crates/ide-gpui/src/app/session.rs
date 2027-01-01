@@ -169,6 +169,8 @@ pub fn ui_store<T: Serialize>(data: &Path, key: &str, value: &T) {
     let Ok(value) = serde_json::to_value(value) else { return };
     all.insert(key.to_owned(), value);
     let result = serde_json::to_vec(&all).map_err(std::io::Error::other).and_then(|bytes| {
+        type Values = serde_json::Map<String, serde_json::Value>;
+        ide_core::user_file::keep_damaged::<Values>(&file).map_err(|e| std::io::Error::other(e.message))?;
         std::fs::create_dir_all(data)?;
         let temp = file.with_extension("tmp");
         // Readable by this user only before anything is in it: it holds what was typed in the Python Console.
@@ -185,6 +187,16 @@ pub fn ui_store<T: Serialize>(data: &Path, key: &str, value: &T) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_ui_state_is_kept_beside_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(ui_file(dir.path()), "{\"filters\": [").unwrap();
+        ui_store(dir.path(), "zoom", &2);
+        assert_eq!(ui_load::<u32>(dir.path(), "zoom"), Some(2));
+        let kept = std::fs::read_to_string(dir.path().join("ui-state.json.damaged")).unwrap();
+        assert_eq!(kept, "{\"filters\": [");
+    }
 
     #[cfg(unix)]
     #[test]

@@ -16,10 +16,11 @@ pub fn is_terraform(rel: &str) -> bool {
 /// The line of the first block; none in a file without blocks.
 pub fn targets(text: &str) -> Vec<Target> {
     /// What precedes the first block: whitespace and comments.
-    static LEADING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\s|(?:#|//)[^\n]*|/\*(?s:.*?)\*/)+").unwrap());
+    static LEADING: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:\s|(?:#|//)[^\n]*|/\*(?s:.*?)\*/)+").expect("a valid pattern"));
     static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"^[\p{L}_][\p{L}\p{N}_-]*(?:[ \t]*"(?:[^"\\\n]|\\.)*"|[ \t]+[\p{L}_][\p{L}\p{N}_-]*)*[ \t]*\{"#)
-            .unwrap()
+            .expect("a valid pattern")
     });
     let lead = LEADING.find(text).map_or("", |m| m.as_str());
     if !BLOCK.is_match(&text[lead.len()..]) {
@@ -39,7 +40,8 @@ pub fn commands(target: &Target) -> Vec<Target> {
 
 /// The tool the files of `dir` tell: OpenTofu's own files, else whose `init` wrote the lock file, else Terraform.
 fn tool(dir: &Path) -> &'static str {
-    static LOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)^#.*"(terraform|tofu) init""#).unwrap());
+    static LOCK: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?m)^#.*"(terraform|tofu) init""#).expect("a valid pattern"));
     let own = |name: &str| name.ends_with(".tofu") || name.ends_with(".tofu.json");
     let mut files = std::fs::read_dir(dir).into_iter().flatten().flatten();
     if files.any(|f| f.file_name().to_str().is_some_and(own)) {

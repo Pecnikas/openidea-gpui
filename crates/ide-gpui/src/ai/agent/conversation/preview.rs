@@ -1,5 +1,5 @@
-//! The lines an edit changed, under its row in the conversation (`EditPreview.tsx`): a few of them around the first
-//! change, more on request, each opening the file where it is.
+//! The lines an edit changed, under its row in the conversation: a few of them around the first change, more on
+//! request, each opening the file where it is.
 
 use crate::ai::agent::{AgentPanel, AgentPanelEvent};
 use crate::edit::paint::syntax::LineStyles;
