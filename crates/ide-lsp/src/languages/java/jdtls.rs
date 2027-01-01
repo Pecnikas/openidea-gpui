@@ -9,6 +9,7 @@ use crate::LspManager;
 use crate::server::{Running, Server};
 use ide_core::error::{ErrorData, ErrorKind};
 use ide_core::event::LspRefreshKind;
+use ide_core::json::object_at;
 use ide_core::{CancellationToken, IdeError, IdeResult, LanguageId, Location, Pos};
 use lsp_types as lsp;
 use serde::{Deserialize, Serialize};
@@ -91,7 +92,7 @@ pub fn configure_source_paths(cfg: &mut ide_language::LanguageServerConfig, path
     }
     if let Some(paths) = paths {
         let mut settings = cfg.settings.take().unwrap_or_else(|| json!({}));
-        settings["java"]["project"]["sourcePaths"] = json!(paths);
+        object_at(&mut settings, &["java", "project"]).insert("sourcePaths".into(), json!(paths));
         cfg.settings = Some(settings);
     }
 }
@@ -191,11 +192,12 @@ pub fn configure_project_structure(
         return;
     }
     let mut settings = cfg.settings.take().unwrap_or_else(|| json!({}));
+    let project = object_at(&mut settings, &["java", "project"]);
     if let Some(output) = output_path {
-        settings["java"]["project"]["outputPath"] = json!(output);
+        project.insert("outputPath".into(), json!(output));
     }
     if !include.is_empty() {
-        let existing = &settings["java"]["project"]["referencedLibraries"];
+        let existing = project.get("referencedLibraries").unwrap_or(&Value::Null);
         let mut libraries = if existing.is_object() {
             existing.clone()
         } else if existing.is_array() {
@@ -216,7 +218,7 @@ pub fn configure_project_structure(
             attachments.extend(sources);
             libraries["sources"] = json!(attachments);
         }
-        settings["java"]["project"]["referencedLibraries"] = libraries;
+        project.insert("referencedLibraries".into(), libraries);
     }
     cfg.settings = Some(settings);
 }
