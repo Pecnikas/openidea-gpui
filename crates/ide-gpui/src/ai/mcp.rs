@@ -146,8 +146,11 @@ pub fn unload_background(backend: &Backend, root: ide_core::IpcPath, cx: &App) -
     backend.call(cx, move |host, _| async move { mcp::mcp_unload_background_project(&host, root).await })
 }
 
-/// The focused editor as the server reports it: the selection in lines and UTF-16 columns, and its text up to 65536
-/// UTF-16 units.
+/// Most UTF-16 units of a selection the server hands out.
+const SELECTION_LIMIT: usize = 65_536;
+
+/// The focused editor as the server reports it: the selection in lines and UTF-16 columns, and its text up to
+/// [`SELECTION_LIMIT`].
 pub fn focused_editor(path: &std::path::Path, text: &str, sel: std::ops::Range<usize>) -> ide_host::mcp::FocusedEditor {
     let at = |offset: usize| {
         let offset = offset.min(text.len());
@@ -162,7 +165,7 @@ pub fn focused_editor(path: &std::path::Path, text: &str, sel: std::ops::Range<u
         .chars()
         .scan(0usize, |units, c| {
             *units += c.len_utf16();
-            (*units <= 65536).then_some(c)
+            (*units <= SELECTION_LIMIT).then_some(c)
         })
         .collect();
     ide_host::mcp::FocusedEditor {

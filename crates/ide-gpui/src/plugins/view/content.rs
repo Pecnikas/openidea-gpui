@@ -43,6 +43,8 @@ fn output_change<'a>(shown: &str, next: &'a str) -> Option<(usize, &'a str)> {
     found.into_iter().find_map(|(at, _)| Some((at, next.strip_prefix(&shown[at..])?)))
 }
 
+/// How long a plugin may take to answer a button: the host forgets the action after that.
+const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
 const OUTPUT_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Writes only what changed of an output, so the selection and the lines on screen stay.
@@ -242,8 +244,7 @@ impl ContentView {
             (self.waiting, self.error) = (None, e.message);
         }
         cx.spawn(async move |this, cx| {
-            // The host forgets an action after this long.
-            cx.background_executor().timer(std::time::Duration::from_secs(15)).await;
+            cx.background_executor().timer(ANSWER_LIMIT).await;
             this.update(cx, |this, cx| {
                 if this.waiting.as_ref().is_some_and(|(_, s, _)| *s == serial) {
                     this.waiting = None;

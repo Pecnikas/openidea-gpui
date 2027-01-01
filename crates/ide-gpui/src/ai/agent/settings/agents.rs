@@ -325,7 +325,7 @@ pub fn update_text(update: &Update) -> (String, bool) {
     }
 }
 
-fn is_claude(agent: &AgentProvider) -> bool {
+pub(super) fn is_claude(agent: &AgentProvider) -> bool {
     agent.base.as_deref().unwrap_or(&agent.id) == "claude"
 }
 
