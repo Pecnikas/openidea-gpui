@@ -42,6 +42,7 @@ class Scene:
                 self.ide.app.wait(12)
             except Exception:
                 print(self.name, "did not close by itself")
+                self.shot("NOT-CLOSED")
         self.ide.close(3)
         print(self.name, "exit", self.ide.app.returncode, "pictures", self.n, flush=True)
         return True

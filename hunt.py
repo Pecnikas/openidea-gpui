@@ -1,5 +1,6 @@
 """hunt.py <exe> <work> <shots> [name...]: does things in the app and checks what came of them."""
 import os, re, shutil, subprocess, sys, time
+sys.stdout.reconfigure(encoding="utf-8")
 from pathlib import Path
 import scenes
 from scenes import Scene, work, shots
@@ -76,7 +77,7 @@ def rename():
         s.ui.key("shift+f6")
         time.sleep(1)
         s.shot("field")
-        s.ui.key("ctrl+a")
+        s.ui.key("back")
         s.ui.text("Установка")
         s.ui.key("enter")
         time.sleep(2.5)
@@ -177,7 +178,7 @@ def russian():
 
 def procs(mark):
     out = subprocess.run(["powershell", "-NoProfile", "-Command",
-                          f"Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*{mark}*' -and $_.Name -ne 'powershell.exe' }} | ForEach-Object {{ \"$($_.ProcessId) $($_.Name)\" }}"],
+                          f"Get-CimInstance Win32_Process | Where-Object {{ $_.CommandLine -like '*{mark}*' -and $_.Name -notin 'powershell.exe','openidea-gpui.exe' }} | ForEach-Object {{ \"$($_.ProcessId) $($_.Name)\" }}"],
                          capture_output=True, text=True, creationflags=0x08000000).stdout.split("\n")
     return [l.strip() for l in out if l.strip()]
 
