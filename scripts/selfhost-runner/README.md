@@ -1,6 +1,6 @@
 # The project's own GitHub Actions runner
 
-One persistent runner in a Docker container takes one job of `.github/workflows/ci.yml`, **Linux (build, ide-host and ide-lsp tests)**: the longest one on GitHub's runners, and mostly building, for which this runner keeps its build folder. All the other jobs run at the same time on GitHub's runners. This one takes a single job at a time, so sending it more would make a run longer.
+One persistent runner in a Docker container takes one job of `.github/workflows/ci.yml`, **Linux (ide-host and ide-lsp tests)**: the longest one on GitHub's runners, and mostly building, for which this runner keeps its build folder. All the other jobs run at the same time on GitHub's runners. This one takes a single job at a time, so sending it more would make a run longer.
 
 Every other workflow stays on GitHub's runners: `release.yml` (see below), `e2e.yml` (its languages use the binaries of its build job, and this runner hands out no artifacts), and the ones with a token that can write (`pr-check.yml`, `cancel-on-close.yml`).
 
