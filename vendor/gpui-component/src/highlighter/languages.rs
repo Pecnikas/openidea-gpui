@@ -627,10 +627,34 @@ fn declarations_and_calls<'a>(language: &str, query: &'a str) -> std::borrow::Co
         "java" => &[
             ("(method_declaration\n  name: (identifier) @function.method)", "(method_declaration\n  name: (identifier) @function)"),
             ("(method_invocation\n  name: (identifier) @function.method)", "(method_invocation\n  name: (identifier) @function.call)"),
+        // OpenIDEA: what the editor of IDEA colours apart: primitive types, `this` and `super` are keywords, the `@` is a
+        // part of the annotation, a constructor is declared like a method, and a field where it is declared is a field.
+            ("(super) @function.builtin", "(super) @keyword"),
+            ("(this) @variable.builtin", "(this) @keyword"),
+            ("\"@\" @operator", "(marker_annotation \"@\" @attribute)\n(annotation \"@\" @attribute)"),
+            ("(constructor_declaration\n  name: (identifier) @type)", "(constructor_declaration\n  name: (identifier) @function)\n(compact_constructor_declaration\n  name: (identifier) @function)\n(field_declaration declarator: (variable_declarator name: (identifier) @property))\n(field_access field: (identifier) @property)"),
+            ("] @type.builtin", "] @keyword"),
         ],
+        // OpenIDEA: a decorator is metadata, the word operators are keywords, the braces of an f-string are escapes, and the
+        // string a module, class or function starts with is its documentation.
         "python" => &[
+            ("(decorator) @function\n(decorator\n  (identifier) @function)", "(decorator \"@\" @attribute)\n(decorator (identifier) @attribute)\n(decorator (attribute (identifier) @attribute))\n(decorator (call function: (identifier) @attribute))\n(decorator (call function: (attribute (identifier) @attribute)))\n(module . (expression_statement (string) @comment.doc))\n(class_definition body: (block . (expression_statement (string) @comment.doc)))\n(function_definition body: (block . (expression_statement (string) @comment.doc)))"),
+            ("(escape_sequence) @escape", "(escape_sequence) @string.escape"),
+            ("  \"{\" @punctuation.special\n  \"}\" @punctuation.special", "  \"{\" @string.escape\n  \"}\" @string.escape"),
+            ("  \"and\"\n  \"in\"\n  \"is\"\n  \"not\"\n  \"or\"\n  \"is not\"\n  \"not in\"\n] @operator", "] @operator\n\n[\n  \"and\"\n  \"in\"\n  \"is\"\n  \"not\"\n  \"or\"\n  \"is not\"\n  \"not in\"\n] @keyword"),
             ("(call\n  function: (attribute attribute: (identifier) @function.method))", "(call\n  function: (attribute attribute: (identifier) @function.call))"),
             ("(call\n  function: (identifier) @function)", "(call\n  function: (identifier) @function.call)"),
+        ],
+        // OpenIDEA: a value without quotes is plain text.
+        "yaml" => &[
+            ("  (block_scalar)\n  (string_scalar)\n] @string", "] @string\n\n[\n  (block_scalar)\n  (string_scalar)\n] @variable"),
+        ],
+        // OpenIDEA: every word of the language is a keyword.
+        "sql" => &[
+            ("] @attribute", "] @keyword"),
+            ("] @storageclass", "] @keyword"),
+            ("] @conditional", "] @keyword"),
+            ("] @type.qualifier", "] @keyword"),
         ],
         "php" => &[
             ("(method_declaration\n  name: (name) @function.method)", "(method_declaration\n  name: (name) @function)"),

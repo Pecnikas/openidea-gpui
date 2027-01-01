@@ -137,6 +137,8 @@ pub mod httpmove;
 pub mod httpnav;
 pub mod humps;
 pub mod icons;
+#[cfg(test)]
+mod ideacolours;
 pub mod identcase;
 pub mod ignoredadd;
 pub mod importhint;

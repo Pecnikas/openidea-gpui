@@ -1,0 +1,14 @@
+# shellscript in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+polyglot/scripts/deploy.sh	#!/usr/bin/env bash	#!	BASH.SHEBANG	#7a7e85	#8c8c8c italic	
+polyglot/scripts/deploy.sh	# Deploys the API	Deploys	BASH.LINE_COMMENT	#7a7e85	#8c8c8c italic	
+polyglot/scripts/deploy.sh	set -euo pipefail	set	BASH.EXTERNAL_COMMAND	#bcbec4	#080808	
+polyglot/scripts/deploy.sh	set -euo pipefail	-euo	TEXT	#bcbec4	#080808	
+polyglot/scripts/deploy.sh	tag="$(git rev-parse	tag	BASH.VAR_DEF	#bcbec4	#080808	
+polyglot/scripts/deploy.sh	tag="$(git rev-parse	git	BASH.SUBSHELL_COMMAND	#bcbec4	#080808	
+polyglot/scripts/deploy.sh	echo "Building acme-api:${tag} for	"Building	BASH.STRING	#6aab73	#067d17	
+polyglot/scripts/deploy.sh	echo "Building acme-api:${tag} for	tag	BASH.VAR_USE_COMPOSED	#bcbec4	#080808	
+polyglot/scripts/deploy.sh	docker build -t	docker	BASH.EXTERNAL_COMMAND	#bcbec4	#080808	
+polyglot/scripts/deploy.sh	if [[ "$env" == "production" ]]; then	if	BASH.KEYWORD	#cf8e6d	#0033b3	
+polyglot/scripts/deploy.sh	if [[ "$env" == "production" ]]; then	then	BASH.KEYWORD	#cf8e6d	#0033b3	
+polyglot/scripts/deploy.sh	if [[ "$env" == "production" ]]; then	$env	BASH.VAR_USE	#bcbec4	#080808	

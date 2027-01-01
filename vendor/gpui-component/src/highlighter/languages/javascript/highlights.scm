@@ -72,8 +72,8 @@
 ; Literals
 ;---------
 
-(this) @variable.builtin
-(super) @variable.builtin
+(this) @keyword
+(super) @keyword
 
 [
   (true)
@@ -89,7 +89,7 @@
   (template_string)
 ] @string
 
-(regex) @string.special
+(regex) @string.regex
 (number) @number
 
 ; Tokens
