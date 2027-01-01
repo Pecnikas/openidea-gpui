@@ -957,7 +957,7 @@ impl<'t> Reader<'t> {
             let package = modern(star).into_owned();
             self.api.functions(name).iter().filter(move |f| f.package == package).filter(fits)
         });
-        let html = self.stars.iter().any(|star| *star == "kotlinx.html");
+        let html = self.stars.contains(&"kotlinx.html");
         let in_html = frames.iter().any(|f| f.receiver.is_some_and(|class| self.api.is_a(class, "Tag")));
         let mut starred: Vec<&Function> = starred
             .filter(|_| routed || !is_verb(name) || !plain)
@@ -1031,10 +1031,10 @@ impl<'t> Reader<'t> {
             Declared::Unclear => None,
         };
         for frame in frames.iter().rev() {
-            if receiver.is_none() {
-                if let Some(kind) = frame.locals.get(name) {
-                    return (*kind == Declared::Mutable).then_some(KotlinRole::MutableVariable);
-                }
+            if receiver.is_none()
+                && let Some(kind) = frame.locals.get(name)
+            {
+                return (*kind == Declared::Mutable).then_some(KotlinRole::MutableVariable);
             }
             let own = frame.class.and_then(|class| self.classes.get(&class)?.get(name));
             if let Some(kind) = own {
