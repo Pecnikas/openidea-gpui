@@ -861,11 +861,15 @@ mod tests {
     fn saved_after(text: &str, edits: &[(&str, &str)]) -> String {
         let mut doc = Document::new(text);
         for (find, replace) in edits {
-            let now = doc.text();
-            let at = now.find(find).unwrap_or_else(|| panic!("{find:?} in {now:?}")) as u32;
-            doc.apply(doc.version(), &cs(vec![tc(at, at + find.len() as u32, replace)])).unwrap();
+            edit(&mut doc, find, replace);
         }
         doc.text_for_save()
+    }
+
+    fn edit(doc: &mut Document, find: &str, replace: &str) {
+        let now = doc.text();
+        let at = now.find(find).unwrap_or_else(|| panic!("{find:?} in {now:?}")) as u32;
+        doc.apply(doc.version(), &cs(vec![tc(at, at + find.len() as u32, replace)])).unwrap();
     }
 
     #[test]
@@ -913,6 +917,64 @@ mod tests {
         assert_eq!(saved_after("a\rb\nc\n", &[("b", "")]), "a\r\rc\n");
         assert_eq!(saved_after("a\rb\nc\r\nd\r\n", &[("b", "")]), "a\r\r\nc\r\nd\r\n");
         assert_eq!(saved_after("a\rb\rc\nd\r", &[("c", "")]), "a\rb\r\rd\r");
+    }
+
+    /// 20 CRLF lines, of which those in `lf` end with LF.
+    fn mostly_crlf(lf: &[usize]) -> Vec<(String, &'static str)> {
+        (0..20).map(|i| (format!("line {i}"), if lf.contains(&i) { "\n" } else { "\r\n" })).collect()
+    }
+
+    fn file_of(lines: &[(String, &str)]) -> String {
+        lines.iter().map(|(text, ending)| format!("{text}{ending}")).collect()
+    }
+
+    #[test]
+    fn several_edits_far_apart_keep_the_line_breaks_between_them() {
+        let mut lines = mostly_crlf(&[3, 8, 10, 12, 16, 18]);
+        let mut edits = vec![("line 5", "five\nand a half"), ("line 10", "ten"), ("line 14\n", "")];
+        assert_eq!(saved_after(&file_of(&lines), &[]), file_of(&lines));
+        let text = file_of(&lines);
+
+        lines[10].0 = "ten".into();
+        lines.remove(14);
+        lines.splice(5..6, [("five".into(), "\r\n"), ("and a half".into(), "\r\n")]);
+        assert_eq!(saved_after(&text, &edits), file_of(&lines));
+        // The order of the edits does not matter.
+        edits.reverse();
+        assert_eq!(saved_after(&text, &edits), file_of(&lines));
+    }
+
+    #[test]
+    fn a_line_edited_away_and_typed_back_after_a_save_gets_its_line_break_back() {
+        let lines = mostly_crlf(&[3, 8, 12, 17]);
+        let (text, mut without) = (file_of(&lines), lines.clone());
+        without.remove(12);
+        let mut doc = Document::new(&text);
+        edit(&mut doc, "line 12\n", "");
+        let written = doc.text_for_save();
+        assert_eq!(written, file_of(&without));
+        doc.saved(&written);
+
+        let mut typed = without.clone();
+        edit(&mut doc, "line 15", "changed");
+        typed[14].0 = "changed".into();
+        edit(&mut doc, "line 13\n", "line 12\nline 13\n");
+        typed.insert(12, lines[12].clone());
+        assert_eq!(doc.text_for_save(), file_of(&typed));
+        edit(&mut doc, "changed", "line 15");
+        assert_eq!(doc.text_for_save(), text);
+    }
+
+    #[test]
+    fn a_new_line_keeps_the_line_break_it_was_saved_with() {
+        let mut doc = Document::new("a\r\nb\nc\r\n");
+        edit(&mut doc, "b", "b\nnew");
+        let written = doc.text_for_save();
+        assert_eq!(written, "a\r\nb\nnew\r\nc\r\n");
+        doc.saved(&written);
+        edit(&mut doc, "b\n", "");
+        edit(&mut doc, "c", "C");
+        assert_eq!(doc.text_for_save(), "a\r\nnew\r\nC\r\n");
     }
 
     #[test]
