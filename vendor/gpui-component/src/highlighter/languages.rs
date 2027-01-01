@@ -651,22 +651,20 @@ fn declarations_and_calls<'a>(language: &str, query: &'a str) -> std::borrow::Co
             ("  \"#\"\n  \",\"", "  \",\""),
             ("(color_value) @string.special", "(color_value) @string.special\n(color_value \"#\" @string.special)"),
         ],
-        // OpenIDEA: commands, their options and variables are plain text, as in IDEA.
+        // OpenIDEA: all the words that declare a variable.
         "bash" => &[
-            ("(command_name) @function", "(command_name) @function.call"),
-            ("(variable_name) @property", "(variable_name) @variable"),
-            ("(command (_) @constant)\n  (#match? @constant", "(command (_) @variable)\n  (#match? @variable"),
+            ("  \"export\"\n", "  \"declare\"\n  \"export\"\n  \"local\"\n  \"readonly\"\n  \"typeset\"\n  \"unsetenv\"\n"),
         ],
-        // OpenIDEA: a value without quotes is plain text.
-        "yaml" => &[
-            ("  (block_scalar)\n  (string_scalar)\n] @string", "] @string\n\n[\n  (block_scalar)\n  (string_scalar)\n] @variable"),
-        ],
+        // OpenIDEA: a date is a value like a number.
+        "yaml" => &[("  (float_scalar)\n] @number", "  (float_scalar)\n  (timestamp_scalar)\n] @number")],
         // OpenIDEA: every word of the language is a keyword.
         "sql" => &[
             ("] @attribute", "] @keyword"),
             ("] @storageclass", "] @keyword"),
             ("] @conditional", "] @keyword"),
             ("] @type.qualifier", "] @keyword"),
+            // A number matches the pattern of any literal too: the first one wins.
+            ("(literal) @string", "((literal) @number\n  (#match? @number \"^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$\"))\n(literal) @string"),
         ],
         "php" => &[
             ("(method_declaration\n  name: (name) @function.method)", "(method_declaration\n  name: (name) @function)"),

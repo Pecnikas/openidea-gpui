@@ -92,6 +92,11 @@ Configuration files without language servers, and toolkits for the libraries Kot
 
 - `get_file_problems` and `check_files` also report what the IDE finds without a language server, undefined names in GitLab CI and GitHub Actions among them, and check JSON Lines of any size. `check_files` says `tooLarge` for other files that are too long to be checked.
 
+### Editor
+
+- Java, Python, JavaScript, TypeScript, HTML, XML, CSS, YAML, TOML, Markdown, SQL and shell scripts have the colours of IntelliJ IDEA's Islands themes, with brighter values in YAML and TOML, commands and variables in shell scripts and fields in Python. Go has them in Islands Light.
+- `.properties` files are highlighted.
+
 ### Changed
 
 - These language servers are off by default, as the IDE does their work: vscode-json-language-server, yaml-language-server, taplo, lemminx, buf, dockerfile-language-server, graphql-lsp, marksman and markdown-oxide. Turn them back on in Settings › Languages & Frameworks › Language Servers. One that your settings already name stays on.
@@ -120,6 +125,7 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - Rust: Inline on a function adds the brackets that keep the value the same. Blocking calls are no longer marked in tests, examples and builders.
 - Rerunning a debug session no longer asks whether to stop the program that is just ending.
 - MCP tools wait for a window that is still opening its project, instead of finding nothing in it.
+- Java annotations and Python decorators keep their colour once the language server answers.
 
 ## [0.4.0] - 2026-12-31
 
