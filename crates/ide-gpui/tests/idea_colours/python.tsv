@@ -20,7 +20,7 @@ python-app/src/tasks/models.py	return not self.done and self.due is not None	not
 python-app/src/tasks/models.py	return not self.done and self.due is not None	and	PY.KEYWORD	#cf8e6d	#0033b3	
 python-app/src/tasks/models.py	return not self.done and self.due is not None	is not	PY.KEYWORD	#cf8e6d	#0033b3	
 python-app/src/tasks/models.py	return not self.done and self.due is not None	done	TEXT	#bcbec4	#080808	
-python-app/src/tasks/models.py	def __init__(self) -> None:	__init__	PY.PREDEFINED_DEFINITION	#bcbec4	#080808	
+python-app/src/tasks/models.py	def __init__(self) -> None:	__init__	PY.PREDEFINED_DEFINITION	#bcbec4	#080808	not ours: a function like any other, see DIFFERENCES.md
 python-app/src/tasks/models.py	for task in self._tasks:	in	PY.KEYWORD	#cf8e6d	#0033b3	
 python-app/src/tasks/models.py	for task in self._tasks:	_tasks	TEXT	#bcbec4	#080808	
 python-app/src/tasks/models.py	raise KeyError(title)	KeyError	PY.BUILTIN_NAME	#bcbec4	#080808	

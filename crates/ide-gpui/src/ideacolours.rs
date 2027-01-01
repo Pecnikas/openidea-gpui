@@ -8,7 +8,10 @@ use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Rgba};
 use std::path::Path;
 
 fn shown(style: Option<HighlightStyle>, plain: &str) -> String {
-    let hex = |c| format!("#{:06x}", u32::from(Rgba::from(c)) >> 8);
+    let hex = |c| {
+        let (c, byte) = (Rgba::from(c), |v: f32| (v * 255.).round() as u8);
+        format!("#{:02x}{:02x}{:02x}", byte(c.r), byte(c.g), byte(c.b))
+    };
     let style = style.unwrap_or_default();
     let mut out = vec![style.color.map_or(plain.to_owned(), hex)];
     if style.font_weight.is_some_and(|w| w > FontWeight::MEDIUM) {
@@ -75,9 +78,11 @@ fn differences(language: &str, table: &str) -> Vec<String> {
             }
             let theme = theme::config(is_dark).highlight.unwrap();
             let plain = shown(theme.syntax.style("variable"), "none");
-            let style = match note.strip_prefix("server: ") {
-                Some(token) => of_token(language, word, token, &theme),
-                None => {
+            let style = match note.split_once(": ") {
+                Some(("server", token)) => of_token(language, word, token, &theme),
+                // What another part of the editor paints.
+                Some(("role", name)) => theme.syntax.style_in(language, name),
+                _ => {
                     let found = styles(language, &text, &theme).into_iter().find(|(r, _)| r.contains(&at));
                     found.map(|(_, style)| style)
                 }

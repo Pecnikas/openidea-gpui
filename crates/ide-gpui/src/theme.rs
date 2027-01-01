@@ -1279,16 +1279,24 @@ fn islands_languages(id: &str, red_green: bool, out: &mut LanguageStyles) {
     set(&["kotlin"], &["type.builtin"], plain.clone());
     set(&["html", "xml"], &["attribute"], style(h(if dark { s.plain } else { 0x174ad4 })));
     if dark {
-        set(&["html", "xml"], &["punctuation.bracket", "punctuation.delimiter", "constant"], style(h(s.tag)));
+        set(
+            &["html", "xml"],
+            &["punctuation", "punctuation.bracket", "punctuation.delimiter", "constant"],
+            style(h(s.tag)),
+        );
     } else {
         set(&["html"], &["constant"], plain.clone());
     }
+    let attribute = style(h(if dark { s.plain } else { 0x174ad4 }));
+    set(&["xml"], &["property"], attribute);
+    set(&["xml"], &["number", "string.special"], style(h(s.string)));
+    set(&["markdown"], &["punctuation.special", "punctuation.list_marker"], style(h(s.keyword)));
+    let static_function = if dark && !red_green { 0x57aaf7 } else { s.function };
+    set(&["markdown"], &["link_uri"], italic(h(static_function)));
+    let link = h(if dark { s.function } else { s.link });
+    set(&["markdown"], &["link_text"], serde_json::json!({ "color": hex(link), "underline": true }));
     let call = style(h(s.function));
-    let static_call = match (dark, red_green) {
-        (true, false) => 0x57aaf7,
-        (true, true) => s.function,
-        (false, _) => s.plain,
-    };
+    let static_call = if dark { static_function } else { s.plain };
     set(&["java"], &["function.call.static"], italic(h(static_call)));
     set(&["java"], &["attribute.member"], if dark { plain } else { style(h(s.attribute)) });
     set(SCRIPT, &["function.call", "function.builtin"], call);
@@ -1300,8 +1308,8 @@ fn islands_languages(id: &str, red_green: bool, out: &mut LanguageStyles) {
     if dark {
         set(&["css"], &["string.special"], style(h(0x56a8f5)));
     }
-    set(&["yaml"], &["label"], style(h(if dark { 0xe8bf6a } else { 0x0000e6 })));
     if !dark {
+        set(&["yaml"], &["label"], style(h(0x0000e6)));
         set(&["properties"], &["property"], style(h(0x083080)));
         set(&["go"], &["boolean", "constant.builtin", "function.builtin", "type.builtin"], style(h(s.keyword)));
         for (name, color) in [
