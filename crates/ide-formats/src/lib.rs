@@ -3,14 +3,17 @@
 //! Nothing here keeps state: a document is parsed for a check or a completion and dropped afterwards. The only thing
 //! worth keeping is a [`schema::Schema`], which the caller owns.
 
+pub mod ci;
 mod complete;
 pub mod compose;
 mod conf;
 mod docker;
 pub mod graphql;
 pub mod json;
+pub mod jsonl;
 pub mod just;
 mod make;
+pub mod manifests;
 pub mod markdown;
 pub mod names;
 pub mod path_rules;
@@ -69,6 +72,8 @@ pub enum Format {
     Json,
     /// With comments and trailing commas.
     Jsonc,
+    /// A JSON document on every line.
+    JsonLines,
     Yaml,
     Dockerfile,
     Dockerignore,
@@ -105,6 +110,7 @@ impl Format {
             "json" if json_with_comments(path) => Self::Jsonc,
             "json" => Self::Json,
             "jsonc" => Self::Jsonc,
+            "jsonl" => Self::JsonLines,
             "yaml" => Self::Yaml,
             "dockerfile" => Self::Dockerfile,
             "ignore" => rules::format(path)?,
@@ -123,6 +129,7 @@ impl Format {
         match self {
             Self::Toml => "TOML",
             Self::Json | Self::Jsonc => "JSON",
+            Self::JsonLines => "JSON Lines",
             Self::Yaml => "YAML",
             Self::Dockerfile => "Dockerfile",
             Self::Dockerignore => ".dockerignore",
@@ -158,19 +165,19 @@ impl Format {
 
     /// Whether a JSON Schema can describe it.
     pub fn has_schemas(self) -> bool {
-        matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::Yaml)
+        matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::JsonLines | Self::Yaml)
     }
 
     /// Whether [`format`] lays it out.
     pub fn can_format(self) -> bool {
-        matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::Xml)
+        matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::JsonLines | Self::Xml)
             || self.support().is_some_and(Support::can_format)
     }
 
     /// How serious a value the schema does not accept is: what the format's server says.
     fn schema_severity(self) -> Severity {
         match self {
-            Self::Json | Self::Jsonc => Severity::Warning,
+            Self::Json | Self::Jsonc | Self::JsonLines => Severity::Warning,
             _ => Severity::Error,
         }
     }
@@ -179,7 +186,7 @@ impl Format {
     pub fn triggers(self) -> &'static [&'static str] {
         match self {
             Self::Toml => &[".", "=", "[", "\"", "{", ","],
-            Self::Json | Self::Jsonc => &["\"", ":"],
+            Self::Json | Self::Jsonc | Self::JsonLines => &["\"", ":"],
             Self::Yaml => &[":", "-"],
             Self::Dockerfile => &["$", "{", "-", "=", "/", ","],
             Self::Dockerignore | Self::Ignore => &["/"],
@@ -333,6 +340,7 @@ pub fn check(file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
         Format::Makefile => return make::check(text),
         Format::Proto => return proto::check(text, context),
         Format::Xml => return xml::check(text),
+        Format::JsonLines => return jsonl::check(text, context.schema, context.cancelled),
         Format::Dotenv | Format::Ini | Format::Properties => return plain::check(format, path, text),
         _ => {}
     }
@@ -351,6 +359,10 @@ pub fn check(file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
                 problems.extend(compose::check(text, document, context));
             }
         }
+        if manifests::npm::applies(file) {
+            problems.extend(manifests::npm::check(file, context));
+        }
+        problems.extend(manifests::links::check(file));
     }
     problems.sort_by_key(|p| (p.span.start, p.span.end));
     problems
@@ -369,6 +381,7 @@ pub fn format(format: Format, text: &str, indent: &str, config: Option<&str>) ->
     match format {
         Format::Toml => toml::format(text, indent, config),
         Format::Json | Format::Jsonc => json::format(text, indent),
+        Format::JsonLines => Some(jsonl::format(text)),
         Format::Xml => xml::format(text, indent),
         _ => None,
     }
@@ -381,6 +394,11 @@ pub fn definition(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<T
         Format::Dockerfile => docker::definition(file, offset, context),
         Format::Dockerignore | Format::Ignore | Format::CodeOwners => rules::definition(file, offset, context),
         Format::Yaml => in_compose(file, |d| compose::definition(file, d, offset, context)).unwrap_or_default(),
+        Format::Json if manifests::npm::applies(file) => {
+            let scripts = manifests::npm::definition(file.text, offset);
+            if scripts.is_empty() { manifests::links::definition(file, offset, context) } else { scripts }
+        }
+        Format::Toml | Format::Json | Format::Jsonc => manifests::links::definition(file, offset, context),
         format => format.support().map(|s| s.definition(file, offset, context)).unwrap_or_default(),
     }
 }
@@ -390,6 +408,7 @@ pub fn definition(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<T
 pub fn references(file: File<'_>, offset: usize, context: &Context<'_>, declaration: bool) -> Vec<Target> {
     match file.format {
         Format::Dockerfile | Format::Yaml => stages::references(file, offset, context, declaration),
+        Format::Toml => manifests::links::references(file, offset, context),
         format => format.support().map(|s| s.references(file, offset, context)).unwrap_or_default(),
     }
 }
@@ -423,8 +442,14 @@ pub fn complete(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Ite
         Format::Makefile => Vec::new(),
         Format::Proto => proto::complete(file.text, offset, context),
         Format::Xml => xml::complete(file.text, offset, context),
+        Format::JsonLines => jsonl::complete(file.text, offset, context.schema),
         Format::Dotenv | Format::Ini | Format::Properties => {
             plain::complete(file.format, file.path, file.text, offset, &(context.siblings)())
+        }
+        Format::Json if manifests::npm::applies(file) => {
+            let mut items = manifests::npm::complete(file.text, offset);
+            items.extend(complete::complete(file.format, file.text, offset, context.schema, context.indent));
+            items
         }
         format => {
             let mut items = in_compose(file, |d| compose::complete(file.text, d, offset, context)).unwrap_or_default();
@@ -447,9 +472,11 @@ pub fn hover(file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Sp
         Format::Makefile => None,
         Format::Proto => proto::hover(file.text, offset, context),
         Format::Xml => xml::hover(file.text, offset, context),
+        Format::JsonLines => jsonl::hover(file.text, offset, context.schema),
         Format::Dotenv | Format::Ini | Format::Properties => plain::hover(file.format, file.path, file.text, offset),
         format => in_compose(file, |d| compose::hover(file.text, d, offset, context))
             .flatten()
+            .or_else(|| manifests::npm::applies(file).then(|| manifests::npm::hover(file.text, offset))?)
             .or_else(|| complete::hover(format, file.text, offset, context.schema)),
     }
 }
@@ -471,6 +498,9 @@ const MAX_OUTLINE: usize = 20_000;
 
 /// The keys and items of a file whose format has them.
 pub fn outline(format: Format, text: &str) -> Vec<Outline> {
+    if format == Format::JsonLines {
+        return jsonl::outline(text);
+    }
     fn of(text: &str, node: &Node, left: &mut usize) -> Vec<Outline> {
         let mut out = Vec::new();
         let mut add = |name: String, name_span: Span, value: &Node| {
@@ -514,6 +544,8 @@ pub fn names(file: File<'_>) -> Vec<names::Names> {
         Format::Proto => proto::names(file.text),
         Format::Xml => xml::names(file.text),
         Format::Yaml if too_deep(file.text).is_none() => yaml::names(file.text),
+        Format::Json if manifests::npm::applies(file) => manifests::npm::names(file.text),
+        Format::Toml => manifests::links::names(file),
         Format::Dotenv => plain::names(file.format, file.path, file.text),
         _ => Vec::new(),
     }
@@ -537,7 +569,8 @@ pub fn fixes(file: File<'_>, context: &Context<'_>) -> Vec<Fix> {
     match file.format {
         Format::Dockerfile => docker::fixes(file.text, context),
         Format::Dockerignore => docker::ignore_fixes(file.text, context),
-        Format::Ignore | Format::CodeOwners => rules::fixes(file.format, file.text),
+        Format::Ignore | Format::CodeOwners => rules::fixes(file.format, file.text, context),
+        Format::Json if manifests::npm::applies(file) => manifests::npm::fixes(file, context),
         format => format.support().map(|s| s.fixes(file, context)).unwrap_or_default(),
     }
 }

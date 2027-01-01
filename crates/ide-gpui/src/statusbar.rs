@@ -168,7 +168,7 @@ pub fn overflowing(items: &[(Item, f32)], available: f32, gap: f32, more: f32) -
 
 /// Whether files of `language` are checked against JSON schemas, which the schema widget shows.
 fn has_schemas(language: &str) -> bool {
-    matches!(language, "yaml" | "json" | "jsonc")
+    matches!(language, "yaml" | "json" | "jsonc" | "jsonl")
 }
 
 /// The JSON Schema widget of a YAML or JSON document: the schemas its server validates it with.

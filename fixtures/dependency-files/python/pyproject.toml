@@ -1,0 +1,38 @@
+[project]
+name = "fixture-shop"
+version = "2.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]~=0.32",
+    "tomli>=2.0; python_version < '3.11' and sys_platform != 'win32'",
+    "pricing @ https://example.com/pricing-1.0-py3-none-any.whl",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg[binary,pool]==3.2.3"]
+
+[project.scripts]
+shop = "shop.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8.3", "ruff==0.8.*"]
+
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[tool.uv.sources]
+pricing = { git = "https://example.com/pricing", tag = "v1.0" }
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+addopts = "-ra --strict-markers"
+testpaths = ["tests"]

@@ -16,7 +16,7 @@ use serde_json::Value;
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DirectoryChange<'a> {
     Enter(&'a str),
-    Leave,
+    Leave(&'a str),
 }
 
 pub(crate) fn directory_change(line: &str) -> Option<DirectoryChange<'_>> {
@@ -33,7 +33,7 @@ pub(crate) fn directory_change(line: &str) -> Option<DirectoryChange<'_>> {
     if let Some(dir) = rest.strip_prefix("Entering directory ") {
         return quoted(dir).map(DirectoryChange::Enter);
     }
-    rest.strip_prefix("Leaving directory ").and_then(quoted).map(|_| DirectoryChange::Leave)
+    rest.strip_prefix("Leaving directory ").and_then(quoted).map(DirectoryChange::Leave)
 }
 
 /// Output dialect of a build step.
@@ -640,7 +640,10 @@ mod tests {
         assert_eq!(directory_change("make: Entering directory '/p/sub'"), enter("/p/sub"));
         assert_eq!(directory_change("make[2]: Entering directory `/p/a b'"), enter("/p/a b"));
         assert_eq!(directory_change("ninja: Entering directory `build'"), enter("build"));
-        assert_eq!(directory_change("/usr/bin/make[1]: Leaving directory '/p/sub'"), Some(DirectoryChange::Leave));
+        assert_eq!(
+            directory_change("/usr/bin/make[1]: Leaving directory '/p/sub'"),
+            Some(DirectoryChange::Leave("/p/sub"))
+        );
         assert_eq!(directory_change("cc: Entering directory '/p'"), None);
         assert_eq!(directory_change("src/a.c:1:2: error: Entering directory 'x'"), None);
     }

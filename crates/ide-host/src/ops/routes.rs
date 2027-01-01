@@ -1,5 +1,5 @@
 //! The HTTP endpoints a project declares: a scan for the files that could declare a route (Spring, Micronaut and
-//! JAX-RS, Ktor, Flask, FastAPI and Django, Laravel and Symfony, ASP.NET Core, Node.js, Go, Axum) and their list,
+//! JAX-RS, Ktor, Flask, FastAPI, Starlette and Django, Laravel and Symfony, ASP.NET Core, Node.js, Go, Axum) and their list,
 //! which Search Everywhere, the Endpoints tool window and the editor's endpoint icons show. Each framework has its
 //! parser in a module of its own.
 
@@ -24,6 +24,7 @@ mod matching;
 mod node;
 mod php;
 mod python;
+mod python_calls;
 pub(crate) mod reach;
 mod request;
 mod source;
@@ -106,7 +107,7 @@ pub(crate) const SPRING: RouteFiles = RouteFiles {
     generated: &["target/generated-sources", "build/generated"],
     constants: &[],
 };
-/// Flask, FastAPI and Django routes: Python sources that import either of the first two (blueprints, routers and
+/// Flask, FastAPI, Starlette and Django routes: Python sources that import one of the first three (blueprints, routers and
 /// the modules registering them all do), Django's URLconfs and the settings that name the root one, and the view sets
 /// and registrations of Django REST Framework.
 pub(crate) const PYTHON: RouteFiles = RouteFiles {
@@ -115,6 +116,7 @@ pub(crate) const PYTHON: RouteFiles = RouteFiles {
         words: &[
             "flask",
             "fastapi",
+            "starlette",
             "rest_framework",
             "ViewSet",
             ".register",
@@ -842,6 +844,35 @@ pub async fn routes_request(
     .await
 }
 
+/// Where the routes are that a call of an HTTP client in Python asks.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteCall {
+    /// The path of the call, without its quotes: bytes of the asked text.
+    pub from: u32,
+    pub to: u32,
+    pub endpoints: Vec<Endpoint>,
+}
+
+/// The routes that answer the call whose path the byte `at` of a Python file is in: `client.get("/items/1")`.
+#[command(trust = trusted)]
+pub async fn routes_python_call(host: &Host, window: &str, text: String, at: u32) -> IdeResult<Option<RouteCall>> {
+    let Some(call) = python_call_at(&text, at as usize) else { return Ok(None) };
+    let all = project_endpoints(host, window).await?;
+    let endpoints = python_calls::answering(&call, &all);
+    let (from, to) = (call.bytes.start as u32, call.bytes.end as u32);
+    Ok((!endpoints.is_empty()).then_some(RouteCall { from, to, endpoints }))
+}
+
+fn python_call_at(text: &str, at: usize) -> Option<python_calls::Call> {
+    text.is_char_boundary(at).then(|| python_calls::call_at(text, at)).flatten()
+}
+
+/// Whether the byte `at` of a Python file is in the path of a call that may ask a route of the project.
+pub fn is_python_call(text: &str, at: usize) -> bool {
+    python_call_at(text, at).is_some()
+}
+
 /// The full URL of an endpoint on its development server, for Copy Full URL.
 #[command(trust = trusted)]
 pub async fn routes_url(host: &Host, window: &str, endpoint: Endpoint) -> IdeResult<String> {
@@ -926,7 +957,7 @@ fn problems_in(sources: &[RouteSource], path: ide_core::IpcPath, text: String) -
         .collect()
 }
 
-ide_command::domain!(routes: routes_search, routes_list, routes_clients, routes_request, routes_url, routes_problems);
+ide_command::domain!(routes: routes_search, routes_list, routes_clients, routes_request, routes_url, routes_problems, routes_python_call);
 
 #[cfg(test)]
 mod tests {

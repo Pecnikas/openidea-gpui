@@ -110,7 +110,7 @@ pub fn from_make_output(lines: &[String], dir: &Path) -> Vec<Entry> {
                 dirs.push(normalize(&base.join(d)));
                 continue;
             }
-            Some(DirectoryChange::Leave) => {
+            Some(DirectoryChange::Leave(_)) => {
                 if dirs.len() > 1 {
                     dirs.pop();
                 }

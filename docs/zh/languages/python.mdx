@@ -46,8 +46,9 @@ Ruff 只为位于 Ruff 配置之下的文件启动：`ruff.toml`、`.ruff.toml`�
 1. **设置 › 语言和框架 › Python 解释器** 中选定的解释器。
 2. 项目里的虚拟环境：`.venv`、`venv`、`env` 或 `.env`（含 `pyvenv.cfg` 的目录），或 `.pixi/envs/` 下的 pixi 环境。
 3. 最近的 `Pipfile` 对应的 Pipenv 环境，包括通过 `.venv` 文件或 `PIPENV_CUSTOM_VENV_NAME` 指定的环境。
-4. 配置了 Hatch 的项目中已创建的 `default` 环境。
-5. 项目通过 mise 或 asdf 固定的 Python 版本（`mise.toml`、`.tool-versions` 等 mise 配置文件）。
+4. 含 `poetry.lock` 或 `[tool.poetry]` 表的项目中，Poetry 在其缓存目录里创建的环境。
+5. 配置了 Hatch 的项目中已创建的 `default` 环境。
+6. 项目通过 mise 或 asdf 固定的 Python 版本（`mise.toml`、`.tool-versions` 等 mise 配置文件）。
 
 该页面的解释器列表还会列出 IDE 在本机找到的解释器：当前激活的 `VIRTUAL_ENV`，virtualenvwrapper、pipenv 和 Poetry 创建的虚拟环境，Hatch 环境，pyenv 的各个版本，uv 安装的 Python，mise 和 asdf 的安装，conda 环境（Miniconda、Anaconda、Miniforge、Mambaforge、micromamba，以及 `conda env list` 能看到的所有环境），还有 `PATH` 上的 `python` 可执行文件。
 
@@ -141,9 +142,13 @@ Ruff 只为位于 Ruff 配置之下的文件启动：`ruff.toml`、`.ruff.toml`�
 - pytest 的 `test_*` 函数和 `Test*` 类；
 - `unittest.TestCase` 子类及其测试方法。
 
+没有以上内容的文件也可以使用 **运行上下文配置**：脚本直接运行，测试模块则整体运行。
+
 即使项目没有声明任何测试配置，测试文件也可以用 pytest 运行（用项目解释器执行 `python -m pytest`，因此该解释器里要装有 pytest）。在 Django 项目中，`TestCase` 测试也可以用 `manage.py test` 运行。pytest 和 Django unittest 运行器的结果显示在测试树中，**重新运行失败的测试** 只重跑失败的用例。`assertEqual` 失败时，**显示差异** 会并排对比它的两个值，分别标为 **第一个** 和 **第二个**。
 
 也可以在 **运行 › 编辑配置…** 中新建 **Python**（脚本或模块）、**pytest** 和 **Django 测试** 配置。详见[运行配置](/zh/guide/run)和[测试](/zh/guide/testing)。
+
+在测试中，fixture 名称可在参数、`usefixtures("…")` 和 `getfixturevalue("…")` 中补全，**转到声明**、**查找用法** 和 **重命名** 遵循 pytest 自身的规则：测试所在的类及其外层类、模块、上级的 `conftest.py`、`pytest_plugins`、已安装的插件（`mocker`、pytest-django 的 `client`）以及 pytest 本身。在 `pytest.mark.` 之后，可补全 pytest 配置中或 `conftest.py` 里用 `addinivalue_line("markers", …)` 注册的标记。
 
 | 操作           | macOS | Windows / Linux  |
 | -------------- | ----- | ---------------- |
@@ -186,11 +191,15 @@ Django 有 `manage.py runserver` 和 `manage.py test` 运行配置、**Django �
 
 ### Flask 和 FastAPI
 
-**Flask 服务器** 配置运行 `python -m flask run`，并设置所有 Flask 版本都能识别的 `FLASK_APP` 和 `FLASK_DEBUG`：**应用程序** 即 `FLASK_APP` 的值（模块或文件，可附带应用或工厂函数，如 `hello:create_app()`；留空时查找 `app.py` 或 `wsgi.py`），**调试模式** 设置 `FLASK_DEBUG=1`（自动重新加载和浏览器内调试器），**主机**、**端口** 和 **附加选项** 传给 `flask run`。**FastAPI** 配置运行 `python -m uvicorn <module:app>`，可设 **代码变更时重新加载**（`--reload`）、**主机**、**端口** 和其他 uvicorn 选项。两者都使用 Python 配置的解释器选择，并用 debugpy 调试；在 Flask 下 Jinja2 模板断点可用。
+**Flask 服务器** 配置运行 `python -m flask run`，并设置所有 Flask 版本都能识别的 `FLASK_APP` 和 `FLASK_DEBUG`：**应用程序** 即 `FLASK_APP` 的值（模块或文件，可附带应用或工厂函数，如 `hello:create_app()`；留空时查找 `app.py` 或 `wsgi.py`），**调试模式** 设置 `FLASK_DEBUG=1`（自动重新加载和浏览器内调试器），**主机**、**端口** 和 **附加选项** 传给 `flask run`。**FastAPI** 配置（也用于 Starlette）运行 `python -m uvicorn <module:app>`，可设 **代码变更时重新加载**（`--reload`）、**主机**、**端口** 和其他 uvicorn 选项。两者都使用 Python 配置的解释器选择，并用 debugpy 调试；在 Flask 下 Jinja2 模板断点可用。
 
 在调试器下，Flask 以 `--no-debugger` 运行，异常交给 debugpy 而不是浏览器内调试器。启用自动重新加载时，请求由子进程处理：**调试时自动附加到子进程**（默认开启，位于 **设置 › 构建、执行、部署 › Python 调试器**）开启时断点在子进程中生效；关闭时调试会去掉自动重新加载（`--no-reload`，不加 `--reload`）。
 
-顶层（或 `src/` 下）的 `app.py`、`wsgi.py`、`main.py` 或 `app/main.py` 若把 `Flask(...)` 或 `FastAPI(...)`（或 `flask.Flask(...)`、`fastapi.FastAPI(...)`）赋给模块级变量，会自动检测出对应配置（`FLASK_APP=app` 的 `flask run`、`uvicorn app.main:app --reload`）。在工厂函数里创建的应用不会被检测到，需要手动添加配置。检测不会检查 Flask 或 uvicorn 是否已安装。
+顶层（或 `src/` 下）的 `app.py`、`wsgi.py`、`main.py`、`api.py`，或 `app/main.py`、`app/app.py`、`app/api.py` 若把 `Flask(...)`、`FastAPI(...)` 或 `Starlette(...)`（或 `flask.Flask(...)`、`fastapi.FastAPI(...)`）赋给模块级变量，会自动检测出对应配置（`FLASK_APP=app` 的 `flask run`、`uvicorn app.main:app --reload`）。`pyproject.toml` 中 `[tool.fastapi]` 的 `entrypoint` 同样会被检测到。在工厂函数里创建的应用不会被检测到，需要手动添加配置。检测不会检查 Flask 或 uvicorn 是否已安装。
+
+FastAPI 路由的路径参数若不在函数的参数里（`@app.get("/items/{id}")` 下的 `def read()`），会显示警告，并提供添加该参数的修复。对应的检查为 **Path parameter missing from a FastAPI function**。带有依赖项、请求对象或文件中未定义的类型的函数不会检查，因为它们可能自己读取路径。
+
+路由列表、由路由生成请求以及从测试客户端调用跳转到路由，见 [HTTP 客户端](/zh/guide/http-client)。
 
 在 `url_for("…")`、`flask.url_for` 和 `current_app.url_for` 中，项目的 Flask 应用和蓝图的端点名称可以补全，**转到声明** 会打开对应的视图。
 
