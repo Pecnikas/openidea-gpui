@@ -534,6 +534,9 @@ impl DocView {
                 if let Some(factory) = crate::templatehl::factory_of(&language, &info.path) {
                     state.set_highlighter_factory(factory, cx);
                 }
+                if let Some(factory) = crate::paintedhl::factory(&language, &info.path) {
+                    state.set_highlighter_factory(factory, cx);
+                }
             }
             state
         });
