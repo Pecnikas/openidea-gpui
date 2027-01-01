@@ -8,26 +8,12 @@
 mod inline;
 
 use crate::backend::Backend;
-use gpui_kit::{AssetSource, Context, EventEmitter, SharedString, Task};
+use gpui_kit::{Context, EventEmitter, Task};
 use ide_dap::ExceptionClassBreakpoint;
 use ide_host::ops;
 use serde::{Deserialize, Serialize};
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-
-/// The kit's own icons.
-pub struct Assets;
-
-impl AssetSource for Assets {
-    fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
-        gpui_kit::assets::Assets.load(path)
-    }
-
-    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
-        gpui_kit::assets::Assets.list(path)
-    }
-}
 
 /// What the adapter said about a breakpoint of the live session.
 #[derive(Clone, Debug, PartialEq)]

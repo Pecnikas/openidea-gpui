@@ -1,9 +1,9 @@
 //! Configure Branches of a Subversion working copy: where its repository keeps trunk, branches and tags, for one that
 //! does not have the usual layout.
 
-use super::Git;
 use crate::app::locale;
 use crate::ui::theme::{self, metrics};
+use crate::vcs::git::Git;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;

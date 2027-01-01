@@ -49,7 +49,7 @@ const fn pattern(make: fn() -> Regex) -> Pattern {
 }
 
 fn re(text: &str) -> Regex {
-    Regex::new(text).unwrap()
+    Regex::new(text).expect("a valid pattern")
 }
 
 fn is(pattern: &Regex, text: &str) -> bool {

@@ -57,7 +57,7 @@ pub fn supported(language: &str) -> bool {
 
 macro_rules! regex {
     ($name:ident, $type:ident, $re:expr) => {
-        static $name: LazyLock<$type> = LazyLock::new(|| $type::new($re).unwrap());
+        static $name: LazyLock<$type> = LazyLock::new(|| $type::new($re).expect("a valid pattern"));
     };
 }
 
