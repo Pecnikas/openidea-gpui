@@ -5,7 +5,9 @@ go-app/internal/store/store.go	errors.New("note not found")	"note	DEFAULT_STRING
 go-app/internal/store/store.go	func New() *Store {	func	DEFAULT_KEYWORD	#cf8e6d	#0033b3	
 go-app/internal/store/store.go	func New() *Store {	Store	GO_TYPE_REFERENCE	?	#336ecc	
 go-app/internal/store/store.go	return nil, fmt.Errorf(	nil	GO_BUILTIN_CONSTANT	?	#0033b3	
+go-app/internal/store/store.go	return nil, fmt.Errorf(	nil	GO_BUILTIN_CONSTANT	?	#0033b3	server: variable+readonly+defaultLibrary
 go-app/internal/store/store.go	return nil, fmt.Errorf(	Errorf	GO_EXPORTED_FUNCTION_CALL	?	#36666b	
+go-app/internal/store/store.go	return nil, fmt.Errorf(	Errorf	GO_EXPORTED_FUNCTION_CALL	?	#36666b	server: function
 go-app/internal/store/store.go	ID      int	int	GO_BUILTIN_TYPE_REFERENCE	?	#0033b3	server: type+defaultLibrary
 go-app/internal/store/store.go	return nil, fmt.Errorf(	fmt	GO_PACKAGE	?	#805900	server: namespace
 go-app/internal/store/store.go	func (s *Store) Create(	Create	GO_EXPORTED_FUNCTION	?	#286d73	

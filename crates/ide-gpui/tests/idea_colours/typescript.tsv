@@ -11,5 +11,6 @@ ts-app/src/cart.ts	const line = this.lines.get(product.id);	get	JS.INSTANCE_MEMB
 ts-app/src/cart.ts	// TODO: validate	// 	DEFAULT_LINE_COMMENT	#7a7e85	#8c8c8c italic	
 ts-app/src/index.ts	console.log(`Total	console	JS.GLOBAL_VARIABLE	#c77dba italic	#830091	
 ts-app/src/index.ts	console.log(`Total	console	JS.GLOBAL_VARIABLE	#c77dba italic	#830091	server: variable+defaultLibrary
+ts-app/src/cart.ts	const line = this.lines.get(product.id);	get	JS.INSTANCE_MEMBER_FUNCTION	#56a8f5	?	server: method+defaultLibrary
 ts-app/src/index.ts	function main(): void {	main	DEFAULT_FUNCTION_DECLARATION	#56a8f5	#00627a	
 ts-app/src/index.ts	function main(): void {	void	DEFAULT_KEYWORD	#cf8e6d	#0033b3	

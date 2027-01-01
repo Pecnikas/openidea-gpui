@@ -2,7 +2,7 @@
 
 use crate::hints::{FileKind, TOKEN_TYPES, Token, token_name};
 use crate::theme;
-use gpui_kit::component::highlighter::{HighlightThemeStyle, SyntaxHighlighter};
+use gpui_kit::component::highlighter::{HighlightTheme, HighlightThemeStyle, SyntaxHighlighter};
 use gpui_kit::component::input::Rope;
 use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Rgba};
 use std::path::Path;
@@ -39,14 +39,11 @@ fn styles(language: &str, text: &str, theme: &HighlightThemeStyle) -> Vec<(std::
         let of = |(range, name): (_, &str)| (range, theme.syntax.style_in(language, name).unwrap_or_default());
         return crate::linehl::properties(text).2.into_iter().map(of).collect();
     }
-    let theme = gpui_kit::component::highlighter::HighlightTheme { style: theme.clone(), ..(*default()).clone() };
+    let mut own = (*HighlightTheme::default_dark()).clone();
+    own.style = theme.clone();
     let mut highlighter = SyntaxHighlighter::new(language);
     highlighter.update(None, &Rope::from_str(text), None);
-    highlighter.styles(&(0..text.len()), &theme)
-}
-
-fn default() -> std::sync::Arc<gpui_kit::component::highlighter::HighlightTheme> {
-    gpui_kit::component::highlighter::HighlightTheme::default_dark()
+    highlighter.styles(&(0..text.len()), &own)
 }
 
 /// The style of a token a server sends: `method+static`.
