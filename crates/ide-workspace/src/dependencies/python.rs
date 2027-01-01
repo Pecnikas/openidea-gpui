@@ -1,6 +1,6 @@
 //! Python requirements in requirements files, `pyproject.toml` and `Pipfile`. Whether one is
 //! satisfied is up to the interpreter (`ide-sdk`): markers and PEP 440 depend on it.
-use super::ManifestDependency;
+use super::{DependencyUpdate, ManifestDependency};
 use std::path::Path;
 use toml_edit::{Document, Item};
 
@@ -94,6 +94,77 @@ fn named(requirement: &str) -> Option<ManifestDependency> {
         return None;
     }
     Some(ManifestDependency { package: name.to_owned(), requirement: requirement.to_owned(), from: 0, to: 0 })
+}
+
+/// Whether the packages can come from another index than pypi.org, where nobody has to know of them.
+pub fn has_own_index(path: &Path, text: &str) -> bool {
+    if path.file_name().is_none_or(|name| name != "pyproject.toml") {
+        let options = ["--index-url", "--extra-index-url", "--find-links", "-i", "-f", "--no-index"];
+        return text.lines().any(|line| {
+            let mut words = line.trim_start().split(['=', ' ', '\t']);
+            words.next().is_some_and(|option| options.contains(&option))
+                && words.find(|word| !word.is_empty()).is_none_or(|url| !url.starts_with("https://pypi.org/"))
+        });
+    }
+    let Ok(doc) = text.parse::<Document<String>>() else { return false };
+    let tool = |name: &str, key: &str| doc.get("tool").and_then(|t| t.get(name)).is_some_and(|t| t.get(key).is_some());
+    tool("uv", "index")
+        || tool("uv", "index-url")
+        || tool("uv", "extra-index-url")
+        || tool("poetry", "source")
+        || tool("pdm", "source")
+}
+
+/// The version in each requirement that names one release (`==1.2`) or a series of it (`~=1.2`), with its own span.
+/// Empty for a file with hashes: they are of the versions it lists, and only the tool that wrote it can change both.
+pub fn pinned(path: &Path, root: Option<&Path>, text: &str) -> Vec<ManifestDependency> {
+    if text.contains("--hash") || has_own_index(path, text) {
+        return Vec::new();
+    }
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let found = requirements_of(path, root, text).into_iter();
+    found
+        .filter_map(|d| {
+            // Poetry's tables keep the name and the version apart.
+            let written = String::from_utf16(units.get(d.from as usize..d.to as usize)?).ok()?;
+            let clauses = written.split(';').next()?;
+            if clauses.contains([',', '@', '"', '\'', '\\']) {
+                return None;
+            }
+            let at = ["==", "~="].iter().find_map(|op| clauses.find(op))? + 2;
+            let version = clauses[at..].trim_matches([' ', '\t', '=', ')']);
+            let start = at + clauses[at..].find(version)?;
+            let plain = version.split('.').all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()));
+            let from = d.from + written[..start].encode_utf16().count() as u32;
+            plain.then(|| ManifestDependency {
+                package: d.package,
+                requirement: format!("{}{version}", &clauses[at - 2..at]),
+                from,
+                to: from + version.len() as u32,
+            })
+        })
+        .collect()
+}
+
+/// The newest release that `requirement`, one of [`pinned`], leaves out.
+pub fn update(requirement: &str, latest: &str) -> Option<DependencyUpdate> {
+    let numbers = |version: &str| version.split('.').map(|part| part.parse::<u64>().ok()).collect::<Option<Vec<_>>>();
+    let version = requirement.get(2..)?;
+    let (own, newest) = (numbers(version)?, numbers(latest)?);
+    let at = |parts: &[u64], n: usize| parts.get(n).copied().unwrap_or(0);
+    let compare = |len: usize| (0..len).map(|n| at(&newest, n).cmp(&at(&own, n))).find(|o| o.is_ne());
+    let series = requirement.starts_with("~=");
+    // `~=1.4.2` takes every 1.4, `~=1.4` every 1.
+    let len = if series { own.len().checked_sub(1)? } else { own.len().max(newest.len()) };
+    if compare(len) != Some(std::cmp::Ordering::Greater) {
+        return None;
+    }
+    let replacement = if series {
+        (0..own.len()).map(|n| at(&newest, n).to_string()).collect::<Vec<_>>().join(".")
+    } else {
+        latest.to_owned()
+    };
+    Some(DependencyUpdate { latest: latest.to_owned(), replacement })
 }
 
 /// UTF-16 offsets of byte offsets, going on from the last one: spans in the order of the file are one scan of it.
@@ -379,6 +450,52 @@ mod tests {
             ("latest", None),
         ] {
             assert_eq!(poetry_constraint(constraint).as_deref(), expected, "{constraint}");
+        }
+    }
+
+    #[test]
+    fn pinned_versions_have_their_own_span() {
+        let versions = |path: &str, text: &str| {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            let found = pinned(Path::new(path), None, text).into_iter();
+            found
+                .map(|d| {
+                    let written = String::from_utf16(&units[d.from as usize..d.to as usize]).unwrap();
+                    assert!(d.requirement.ends_with(&written), "{d:?}: {written}");
+                    format!("{} {}", d.package, d.requirement)
+                })
+                .collect::<Vec<_>>()
+        };
+        let text = "# список 😀\r\nflask==3.0.0\r\nuvicorn[standard] ~= 0.32  # c\r\ntomli==2.0 ; python_version < '3.11'\r\na>=1\r\nb==1.*\r\nc==1,<2\r\nd\r\n";
+        assert_eq!(versions("requirements.txt", text), ["flask ==3.0.0", "uvicorn ~=0.32", "tomli ==2.0"]);
+        assert!(versions("requirements.txt", "--extra-index-url https://a.b/simple\nflask==3.0\n").is_empty());
+        assert_eq!(versions("requirements.txt", "-i https://pypi.org/simple\nflask==3.0\n").len(), 1);
+        let own = "[project]\ndependencies = [\"a==1.0\"]\n[[tool.uv.index]]\nurl = \"https://a.b/simple\"\n";
+        assert!(versions("pyproject.toml", own).is_empty());
+        assert!(versions("requirements.txt", "flask==3.0 --hash=sha256:a\n").is_empty());
+        let text =
+            "[project]\ndependencies = [\"flask==3.0.0\", \"b>1\"]\n[dependency-groups]\ndev = ['ruff==0.8.0']\n";
+        assert_eq!(versions("pyproject.toml", text)[0], "flask ==3.0.0");
+        assert!(versions("pyproject.toml", "[tool.poetry.dependencies]\nflask = \"3.0\"\n").is_empty());
+    }
+
+    #[test]
+    fn a_newer_release_keeps_the_form_of_the_requirement() {
+        for (requirement, latest, expected) in [
+            ("==3.0.0", "3.1.0", Some("3.1.0")),
+            ("==3.0", "3.0.0", None),
+            ("==3.10", "3.9", None),
+            ("~=0.32", "1.0.2", Some("1.0")),
+            ("~=0.32", "0.40.0", None),
+            ("~=1.4.2", "1.5.0", Some("1.5.0")),
+            ("==1.0", "2.0rc1", None),
+            ("==1.0", "", None),
+        ] {
+            assert_eq!(
+                update(requirement, latest).map(|u| u.replacement).as_deref(),
+                expected,
+                "{requirement} {latest}"
+            );
         }
     }
 

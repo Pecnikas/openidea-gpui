@@ -5,10 +5,11 @@ use ide_command::command;
 use ide_core::{
     CancellationToken, DocId, FileEdit, IdeError, IdeResult, RequestId, WorkspaceEdit, WorkspaceEditPrecondition,
 };
+use ide_workspace::dependencies::about::About;
 use ide_workspace::dependencies::{
-    CargoCompletion, CargoCompletionItem, DependencyVersionSource, DependencyVersions, ManifestDependency,
-    PythonRequirements, RequirementsSync, UnsatisfiedRequirement, cargo, go, gradle, maven, npm, pypi, python,
-    python_sync,
+    CargoCompletion, CargoCompletionItem, DependencyUpdate, DependencyVersionSource, DependencyVersions,
+    ManifestDependency, PackageAbout, PythonRequirements, RequirementsSync, UnsatisfiedRequirement, cargo, go, gradle,
+    maven, npm, pypi, python, python_sync,
 };
 use ide_workspace::file_moves::read_text;
 use parking_lot::Mutex;
@@ -280,6 +281,187 @@ pub async fn maven_update_dependency_version(
     result
 }
 
+/// PyPI's releases of a project, the newest one that is not a pre-release first.
+struct Pypi;
+impl DependencyVersionSource for Pypi {
+    fn id(&self) -> &'static str {
+        "pypi"
+    }
+
+    fn cache_key(&self, package: &str) -> Option<String> {
+        Some(hashed_key(self.id(), &pypi::normalize(package)))
+    }
+
+    fn fetch(&self, package: &str, cancel: &CancellationToken) -> IdeResult<Vec<String>> {
+        let url = pypi::project_url(package).ok_or_else(|| IdeError::internal("invalid package name"))?;
+        let search_path = std::env::var_os("PATH").unwrap_or_default();
+        let text =
+            ide_tools::Http::new(&search_path)?.https_only().get_text_limited(&url, Some(16 * 1024 * 1024), cancel)?;
+        let found = pypi::parse_project(&text).ok_or_else(|| IdeError::internal("invalid PyPI response"))?;
+        // Without a latest release, every one is yanked.
+        Ok(if found.latest.is_empty() { Vec::new() } else { vec![found.latest] })
+    }
+}
+
+/// Asks for the versions of every dependency, a few at a time; those that get no answer are left out.
+fn updates(
+    cache: &ide_workspace::dependencies::VersionCache,
+    source: &dyn DependencyVersionSource,
+    dependencies: Vec<ManifestDependency>,
+    update: fn(&str, &[String]) -> Option<DependencyUpdate>,
+    cancel: &CancellationToken,
+) -> IdeResult<Vec<DependencyVersions>> {
+    const AT_ONCE: usize = 6;
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let found = Mutex::new(Vec::new());
+    // A fetch may start tasks of its own.
+    let runtime = tokio::runtime::Handle::try_current().ok();
+    std::thread::scope(|scope| {
+        for _ in 0..AT_ONCE.min(dependencies.len()) {
+            scope.spawn(|| {
+                let _entered = runtime.as_ref().map(|r| r.enter());
+                while !cancel.is_cancelled() {
+                    let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(dependency) = dependencies.get(at) else { break };
+                    let Ok(versions) = cache.versions(source, &dependency.package, cancel) else { continue };
+                    let update = update(&dependency.requirement, &versions);
+                    found.lock().push((at, DependencyVersions { dependency: dependency.clone(), versions, update }));
+                }
+            });
+        }
+    });
+    if cancel.is_cancelled() {
+        return Err(IdeError::cancelled());
+    }
+    let mut found = found.into_inner();
+    found.sort_by_key(|(at, _)| *at);
+    Ok(found.into_iter().map(|(_, versions)| versions).collect())
+}
+
+/// The `.npmrc` of the user and those from the folder of `manifest` up to the project's.
+fn npmrc(manifest: &Path, root: &Path) -> Vec<String> {
+    let folders = manifest.ancestors().skip(1).take_while(|dir| dir.starts_with(root)).map(Path::to_path_buf);
+    folders.chain(dirs::home_dir()).filter_map(|dir| std::fs::read_to_string(dir.join(".npmrc")).ok()).collect()
+}
+
+/// What a registry says of a package, kept like versions are.
+#[derive(Clone, Copy)]
+enum Registry {
+    Npm,
+    CratesIo,
+    Pypi,
+}
+
+impl Registry {
+    fn page(self, package: &str) -> String {
+        match self {
+            Self::Npm => format!("https://www.npmjs.com/package/{package}"),
+            Self::CratesIo => format!("https://crates.io/crates/{package}"),
+            Self::Pypi => format!("https://pypi.org/project/{package}/"),
+        }
+    }
+}
+
+impl DependencyVersionSource for Registry {
+    fn id(&self) -> &'static str {
+        match self {
+            Self::Npm => "about-npm",
+            Self::CratesIo => "about-crates-io",
+            Self::Pypi => "about-pypi",
+        }
+    }
+
+    fn cache_key(&self, package: &str) -> Option<String> {
+        Some(hashed_key(self.id(), package))
+    }
+
+    fn fetch(&self, package: &str, cancel: &CancellationToken) -> IdeResult<Vec<String>> {
+        let url = match self {
+            Self::Npm => npm::registry_path(package).map(|path| format!("https://registry.npmjs.org/{path}/latest")),
+            Self::CratesIo => cargo::index_path(package).map(|_| format!("https://crates.io/api/v1/crates/{package}")),
+            Self::Pypi => pypi::project_url(package),
+        };
+        let url = url.ok_or_else(|| IdeError::internal("invalid package name"))?;
+        let search_path = std::env::var_os("PATH").unwrap_or_default();
+        let text =
+            ide_tools::Http::new(&search_path)?.https_only().get_text_limited(&url, Some(16 * 1024 * 1024), cancel)?;
+        let about = match self {
+            Self::Npm => About::npm(&text),
+            Self::CratesIo => About::crates_io(&text),
+            Self::Pypi => About::pypi(&text),
+        };
+        about.map(|about| about.to_rows()).ok_or_else(|| IdeError::internal("invalid answer of the registry"))
+    }
+}
+
+/// The dependency whose declaration, from its name to its version, holds the UTF-16 `offset`.
+fn declared_at(text: &str, offset: u32, dependencies: Vec<ManifestDependency>) -> Option<(ManifestDependency, u32)> {
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let end = start + line.encode_utf16().count() as u32;
+        if offset < end || end == text.encode_utf16().count() as u32 {
+            let first = start + (line.len() - line.trim_start().len()) as u32;
+            // Several can share a line: the first one that does not end before the place.
+            let mut here = dependencies.into_iter().filter(|d| d.from >= first && d.from <= end);
+            return here.find(|d| offset <= d.to).filter(|_| offset >= first).map(|d| (d, first));
+        }
+        start = end;
+    }
+    None
+}
+
+/// What the registry says of the package at the UTF-16 `offset` of a manifest: nothing for packages of another registry.
+#[command(trust = trusted)]
+pub async fn package_about(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    offset: u32,
+    request: RequestId,
+) -> IdeResult<Option<PackageAbout>> {
+    let project = host.project(window)?;
+    if host.configured_registries_only() {
+        return Ok(None);
+    }
+    let cache = host.dependency_versions.clone();
+    let cancel = host.begin_project_read_request(window, request);
+    let result = host
+        .blocking(move || {
+            let snap = project.documents.snapshot(doc)?;
+            let path: &Path = snap.path.as_ref();
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            if snap.large {
+                return Ok(None);
+            }
+            let (registry, declared) = match name {
+                "package.json" => {
+                    let npmrc = npmrc(path, &project.root);
+                    let mut all = npm::dependencies(&snap.text);
+                    all.retain(|d| npm::is_public(&d.package, &npmrc));
+                    (Registry::Npm, all)
+                }
+                "Cargo.toml" => (Registry::CratesIo, cargo::dependencies(&snap.text)),
+                _ if name == "pyproject.toml" || python::is_requirements_path(path, Some(&project.root)) => {
+                    if python::has_own_index(path, &snap.text) {
+                        return Ok(None);
+                    }
+                    (Registry::Pypi, python::requirements_of(path, Some(&project.root), &snap.text))
+                }
+                _ => return Ok(None),
+            };
+            let Some((dependency, from)) = declared_at(&snap.text, offset, declared) else { return Ok(None) };
+            let rows = cache.versions(&registry, &dependency.package, &cancel)?;
+            Ok(About::from_rows(rows).map(|about| PackageAbout {
+                markdown: about.markdown(&registry.page(&dependency.package)),
+                from,
+                to: dependency.to,
+            }))
+        })
+        .await;
+    host.end_request(request);
+    result
+}
+
 struct NpmRegistry;
 impl DependencyVersionSource for NpmRegistry {
     fn id(&self) -> &'static str {
@@ -426,9 +608,16 @@ pub async fn dependency_versions(
                 return Ok(Vec::new());
             }
             if snap.path.file_name().is_some_and(|name| name == "go.mod") {
-                let Some(dependency) = offset.and_then(|offset| go::dependency_at(&snap.text, offset)) else {
-                    return Ok(Vec::new());
+                let Some(offset) = offset else {
+                    let dependencies = go::dependencies(&snap.text);
+                    if dependencies.is_empty() {
+                        return Ok(Vec::new());
+                    }
+                    project.require_trust()?;
+                    let source = go_source(&project, &config_dir, snap.path.as_ref())?;
+                    return updates(&cache, &source, dependencies, go::update, &cancel);
                 };
+                let Some(dependency) = go::dependency_at(&snap.text, offset) else { return Ok(Vec::new()) };
                 project.require_trust()?;
                 let source = go_source(&project, &config_dir, snap.path.as_ref())?;
                 let versions = cache.versions(&source, &dependency.package, &cancel)?;
@@ -478,14 +667,27 @@ pub async fn dependency_versions(
                 return Ok(out);
             }
             if snap.path.file_name().is_some_and(|name| name == "package.json") {
-                let Some(dependency) = offset.and_then(|offset| npm::dependency_at(&snap.text, offset)) else {
-                    return Ok(Vec::new());
+                let Some(offset) = offset else {
+                    let npmrc = npmrc(snap.path.as_ref(), &project.root);
+                    let mut dependencies = npm::dependencies(&snap.text);
+                    dependencies.retain(|d| npm::is_public(&d.package, &npmrc));
+                    return updates(&cache, &NpmRegistry, dependencies, npm::update, &cancel);
                 };
+                let Some(dependency) = npm::dependency_at(&snap.text, offset) else { return Ok(Vec::new()) };
                 let versions = cache.versions(&NpmRegistry, &dependency.package, &cancel)?;
                 return Ok(vec![DependencyVersions { dependency, versions, update: None }]);
             }
-            if snap.path.file_name().is_none_or(|name| name != "Cargo.toml") {
+            if offset.is_none() && (name == "pyproject.toml" || python::is_requirements_path(snap.path.as_ref(), None))
+            {
+                let pinned = python::pinned(snap.path.as_ref(), Some(&project.root), &snap.text);
+                let update = |requirement: &str, versions: &[String]| python::update(requirement, versions.first()?);
+                return updates(&cache, &Pypi, pinned, update, &cancel);
+            }
+            if name != "Cargo.toml" {
                 return Ok(Vec::new());
+            }
+            if offset.is_none() {
+                return updates(&cache, &CratesIo, cargo::dependencies(&snap.text), cargo::update, &cancel);
             }
             let mut out = Vec::new();
             for dependency in cargo::dependencies(&snap.text) {
@@ -1133,6 +1335,60 @@ mod tests {
         }
     }
 
+    /// Answers as a registry did, for the cache that is asked first: no test uses the network.
+    struct Known(&'static str, Vec<String>);
+    impl DependencyVersionSource for Known {
+        fn id(&self) -> &'static str {
+            self.0
+        }
+        fn cache_key(&self, package: &str) -> Option<String> {
+            Some(hashed_key(self.0, package))
+        }
+        fn fetch(&self, _: &str, _: &CancellationToken) -> IdeResult<Vec<String>> {
+            Ok(self.1.clone())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn packages_of_web_and_python_manifests_have_versions_and_a_description() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(temp.path()).unwrap();
+        let root = base.join("project");
+        std::fs::create_dir(&root).unwrap();
+        let host = Host::new(HostConfig { local_data_dir: base.join("local"), ..HostConfig::for_test(&base) });
+        let project = host.open_project("main", &root).unwrap();
+        let know = |id, package: &str, rows: &[&str]| {
+            let rows = rows.iter().map(|row| (*row).to_owned()).collect();
+            host.dependency_versions.versions(&Known(id, rows), package, &CancellationToken::new()).unwrap();
+        };
+        know("npm", "react", &["19.1.0", "18.2.0"]);
+        know("about-npm", "react", &["react", "A *library*", "19.1.0", "MIT", ""]);
+        know("pypi", "flask", &["3.1.0"]);
+        let open = |name: &str, text: &str| {
+            std::fs::write(root.join(name), text).unwrap();
+            project.documents.open(&root.join(name)).unwrap().id
+        };
+        std::fs::write(root.join(".npmrc"), "@acme:registry=https://npm.example.com/\n").unwrap();
+        let text = "{\r\n  \"description\": \"магазин 😀\",\r\n  \"dependencies\": {\r\n    \"react\": \"^18.0.0\",\r\n    \"@acme/ui\": \"^1.0.0\"\r\n  }\r\n}\r\n";
+        let doc = open("package.json", text);
+        let found = dependency_versions(&host, "main", doc, None, RequestId(510)).await.unwrap();
+        assert_eq!(found.len(), 1, "a private package is not asked for");
+        assert_eq!(found[0].update.as_ref().unwrap().replacement, "^19.1.0");
+        let at = |what: &str| text[..text.find(what).unwrap() + 1].encode_utf16().count() as u32;
+        let about = |offset| package_about(&host, "main", doc, offset, RequestId(511));
+        let shown = about(at("react")).await.unwrap().unwrap().markdown;
+        assert!(shown.contains("A \\*library\\*") && shown.contains("License: MIT"), "{shown}");
+        assert!(about(at("^18")).await.unwrap().is_some());
+        assert!(about(at("@acme")).await.unwrap().is_none() && about(3).await.unwrap().is_none());
+
+        let doc = open("requirements.txt", "# список\r\nflask==3.0.0\r\n");
+        let found = dependency_versions(&host, "main", doc, None, RequestId(512)).await.unwrap();
+        assert_eq!(found[0].update.as_ref().unwrap().replacement, "3.1.0");
+        let doc = open("requirements-own.txt", "--index-url https://a.b/simple\nflask==3.0.0\n");
+        assert!(dependency_versions(&host, "main", doc, None, RequestId(513)).await.unwrap().is_empty());
+        host.close_project("main");
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn host_uses_synced_document_cache_and_cursor_filter_without_network() {
         let temp = tempfile::tempdir().unwrap();
@@ -1522,6 +1778,7 @@ mod tests {
 
 ide_command::domain!(
     dependencies: dependency_versions,
+    package_about,
     maven_update_dependency_version,
     cargo_completion,
     cargo_dependency_features,
