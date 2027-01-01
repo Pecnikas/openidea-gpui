@@ -1,11 +1,11 @@
 //! Languages & Frameworks › Swift. The host applies the selected Xcode to trusted projects and
 //! restarts sourcekit-lsp when the developer directory changes.
 
-use super::sdk_picker;
+use crate::config::settings::pages::sdk_picker;
 use crate::config::settings::{Opt, PageSpec, Section, groups};
 use ide_sdk::SdkKind;
 
-pub(super) fn page() -> PageSpec {
+pub(in crate::config::settings::pages) fn page() -> PageSpec {
     const XCODE: &str = "languages.swift.xcode";
     PageSpec::new("languages.swift", groups::LANGUAGES, "Swift")
         .order(55)

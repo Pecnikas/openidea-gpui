@@ -101,7 +101,7 @@ fn write_custom_types(rows: Vec<Vec<String>>, _: &[Column], current: &Json) -> J
     Json::Object(types)
 }
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("editor.fileTypes", groups::EDITOR, "File Types")
             .order(50)

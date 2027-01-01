@@ -1,7 +1,7 @@
 //! The SDK registry discovers rustup toolchains and Go's module-cache toolchains.
 //! Let those managers verify their own downloads. Never run a project script or shell.
-use super::{Draft, forget_detected};
 use crate::app::locale::{message, text as tr};
+use crate::config::settings::pages::{Draft, forget_detected};
 use crate::config::settings::{Opt, PageScope};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};

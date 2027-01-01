@@ -13,7 +13,7 @@ use gpui_kit::*;
 const KEYWORDS: &[&str] = &["emmet", "abbreviation", "zen coding", "html", "css", "jsx", "markup", "stylesheet", "tab"];
 const KEYS: [Key; 2] = [Key::Tab, Key::Enter];
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     let custom = Opt::custom(
         "Emmet",
         &["enable emmet", "expand abbreviation with", "enable emmet for unknown css properties"],

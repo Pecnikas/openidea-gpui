@@ -2,11 +2,11 @@
 //! `GoModules.tsx`). Writing a `languages.*` key reconfigures the project's language servers:
 //! gopls restarts on the new GOROOT, build tags and environment.
 
-use super::sdk_picker;
+use crate::config::settings::pages::sdk_picker;
 use crate::config::settings::{Opt, PageSpec, Section, groups};
 use ide_sdk::SdkKind;
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("languages.go", groups::LANGUAGES, "Go")
             .order(40)

@@ -3461,7 +3461,8 @@ fn generate_commit_message_asks_the_chosen_provider_directly(cx: &mut TestAppCon
     until(a.cx(), "the saved provider", |_| done.get());
 
     // The page offers the provider's model.
-    use ide_gpui::config::settings::pages::{cmake::current, commit_agent::CommitAgentRow};
+    use ide_gpui::config::settings::pages::build::cmake::current;
+    use ide_gpui::config::settings::pages::vcs::commit_agent::CommitAgentRow;
     let offered = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let row = current::<CommitAgentRow>(cx)?;
