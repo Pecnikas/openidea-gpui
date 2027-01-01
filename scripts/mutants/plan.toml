@@ -40,6 +40,9 @@ reason = "starts and ends processes"
 glob = "**/process/**"
 reason = "the same, split into files"
 [[exclude]]
+glob = "**/kill.rs"
+reason = "ends processes"
+[[exclude]]
 glob = "**/cli_process.rs"
 reason = "starts and ends processes"
 [[exclude]]
