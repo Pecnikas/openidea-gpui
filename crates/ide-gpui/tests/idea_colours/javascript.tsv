@@ -1,0 +1,8 @@
+# javascript in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+js-app/src/main.js	const { Ledger } = require('./ledger');	const	DEFAULT_KEYWORD	#cf8e6d	#0033b3	
+js-app/src/main.js	const { Ledger } = require('./ledger');	'./ledger'	DEFAULT_STRING	#6aab73	#067d17	
+js-app/src/main.js	ledger.record('coffee', cents(450))	record	JS.INSTANCE_MEMBER_FUNCTION	#56a8f5	?	
+js-app/src/main.js	ledger.record('coffee', cents(450))	450	DEFAULT_NUMBER	#2aacb8	#1750eb	
+js-app/src/main.js	console.log(	console	JS.GLOBAL_VARIABLE	#c77dba italic	#830091	
+js-app/src/main.js	function unusedHelper() {	unusedHelper	DEFAULT_FUNCTION_DECLARATION	#56a8f5	#00627a	

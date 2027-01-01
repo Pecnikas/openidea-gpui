@@ -318,7 +318,7 @@ impl SyntaxColors {
             "comment" => self.comment,
             "comment.doc" => self.comment_doc,
             "constant" => self.constant,
-            "constant.builtin" => self.number,
+            "constant.builtin" => self.boolean, // OpenIDEA: `null` has the colour of `true`
             "constructor" => self.constructor,
             "embedded" => self.embedded,
             "emphasis" => self.emphasis,

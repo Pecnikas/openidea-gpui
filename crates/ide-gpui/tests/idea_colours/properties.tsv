@@ -1,0 +1,5 @@
+# properties in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+android-app/gradle.properties	android.useAndroidX=true	android.useAndroidX	PROPERTIES.KEY	#cf8e6d	#083080	
+android-app/gradle.properties	android.useAndroidX=true	=	PROPERTIES.KEY_VALUE_SEPARATOR	#bcbec4	text	
+android-app/gradle.properties	android.useAndroidX=true	true	PROPERTIES.VALUE	#6aab73	#067d17	

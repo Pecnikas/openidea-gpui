@@ -243,7 +243,7 @@ The full table is `UI_KEYS` in [`src/features/plugins/intellijTheme.ts`](../src/
 | `--bg-editor-gutter` | colour `EDITOR_GUTTER_BACKGROUND`, else the editor background (as the new UI paints it; `GUTTER_BACKGROUND` is the classic UI's) |
 | `--border-indent-guide`, `--border-right-margin`, `--fg-whitespace` | colour `INDENT_GUIDE`, `RIGHT_MARGIN_COLOR`, `WHITESPACES` |
 | `--vcs-*`, `--gutter-*` | colour `FILESTATUS_*`, `MODIFIED_LINES_COLOR`, `ADDED_LINES_COLOR`, `DELETED_LINES_COLOR` |
-| `--syn-keyword`, `--syn-string`, `--syn-number` | `DEFAULT_KEYWORD`, `DEFAULT_STRING`, `DEFAULT_NUMBER` |
+| `--syn-keyword`, `--syn-string`, `--syn-number` | `DEFAULT_KEYWORD`, `DEFAULT_STRING`, `DEFAULT_NUMBER` (`true`, `null` and primitive types have the keyword's colour, as in IntelliJ) |
 | `--syn-comment` (+ `--syn-comment-style`), `--syn-doc-comment` | `DEFAULT_LINE_COMMENT` (+ `FONT_TYPE`), `DEFAULT_DOC_COMMENT` |
 | `--syn-doc-comment-tag`, `--syn-doc-comment-tag-value`, `--syn-doc-markup` (+ `-bg`) | `DEFAULT_DOC_COMMENT_TAG`, `DEFAULT_DOC_COMMENT_TAG_VALUE`, `DEFAULT_DOC_MARKUP` |
 | `--syn-function`, `--syn-function-call` | `DEFAULT_FUNCTION_DECLARATION`, `DEFAULT_FUNCTION_CALL` |
@@ -453,7 +453,7 @@ when a token is added or renamed.
 |---|---|---|
 | `--syn-keyword` | `#cf8e6d` | `#0033b3` |
 | `--syn-string` | `#6aab73` | `#067d17` |
-| `--syn-type` | `#bcbec4` | `#000000` |
+| `--syn-type` | `#bcbec4` | `#080808` |
 | `--syn-function` | `#56a8f5` | `#00627a` |
 | `--syn-function-call` | `#bcbec4` | `#080808` |
 | `--syn-shell-command` | `#c57633` | `#0073bf` |
@@ -514,7 +514,7 @@ when a token is added or renamed.
 | `--syn-attribute` | `#bcbec4` | `#174ad4` |
 | `--syn-todo` | `#8bb33d` | `#008dde` |
 | `--syn-link` | `#548af7` | `#006dcc` |
-| `--syn-markup-heading` | `#cf8e6d` | `#871094` |
+| `--syn-markup-heading` | `#c77dbb` | `#871094` |
 | `--syn-markup-code` | `#6aab73` | `#067d17` |
 | `--syn-invalid` | `#f75464` | `#f50000` |
 | `--syn-inline-value` | `#868a91` | `#8c8c8c` |
