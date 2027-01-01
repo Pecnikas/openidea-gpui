@@ -2,14 +2,14 @@
 mod common;
 
 use gpui_kit::{AppContext as _, Focusable as _, TestAppContext};
-use ide_gpui::settings::pages::quick_lists::QuickListsView;
-use ide_gpui::settings::{Draft, SettingsView};
+use ide_gpui::config::settings::pages::quick_lists::QuickListsView;
+use ide_gpui::config::settings::{Draft, SettingsView};
 use serde_json::json;
 
 #[gpui_kit::test]
 fn a_list_from_settings_opens_by_its_shortcut_and_runs_the_picked_action(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let settings = rig.cx.update(|window, cx| cx.new(|cx| SettingsView::new(backend, window, cx)));
     let draft = settings.read_with(&rig.cx, |v, _| v.draft.clone());
@@ -29,7 +29,7 @@ fn a_list_from_settings_opens_by_its_shortcut_and_runs_the_picked_action(cx: &mu
     assert_eq!(list.actions, ["toolwindow.problems", "-", "toolwindow.hideAll", "navigate.gotoLine"]);
     rig.cx.update(|_, cx| {
         let keys = json!({ format!("quickList.{}", list.id): ["Ctrl+Alt+F8"] });
-        draft.update(cx, |d, cx| d.set("keymapOverrides", keys, ide_gpui::settings::PageScope::Global, cx))
+        draft.update(cx, |d, cx| d.set("keymapOverrides", keys, ide_gpui::config::settings::PageScope::Global, cx))
     });
     let done = std::rc::Rc::new(std::cell::Cell::new(None));
     let flag = done.clone();

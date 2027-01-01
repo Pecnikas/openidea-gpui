@@ -13,7 +13,7 @@ fn setup(
     selection: Option<std::ops::Range<usize>>,
 ) -> (Rig, gpui_kit::Entity<gpui_kit::component::input::EditorState>) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", TEXT)]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = dunce::canonicalize(rig.project()).unwrap().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -112,7 +112,7 @@ fn reformat_with_settings(cx: &mut TestAppContext, name: &str, bytes: &[u8], set
         std::fs::create_dir_all(root.join(".openidea")).unwrap();
         std::fs::write(root.join(".openidea/settings.toml"), settings).unwrap();
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     // As the host spells the project: `std` gives a `\\?\` path on Windows, outside the code style's globs.
     let file = dunce::canonicalize(rig.project()).unwrap().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
@@ -160,7 +160,7 @@ fn changed_text_formats_only_changed_hunks_in_one_undo(cx: &mut TestAppContext) 
             assert!(std::process::Command::new("git").current_dir(root).args(args).status().unwrap().success());
         }
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = dunce::canonicalize(rig.project()).unwrap().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -170,14 +170,14 @@ fn changed_text_formats_only_changed_hunks_in_one_undo(cx: &mut TestAppContext) 
     wait_for(&mut rig, "loaded text", |r| text(r, &state).as_bytes() == original);
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
     rig.cx.run_until_parked();
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::actions::ReformatChangedText), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::edit::actions::ReformatChangedText), cx));
     wait_for(&mut rig, "unchanged document", |r| notice(r).is_some_and(|n| n.starts_with("No lines changed")));
     assert_eq!(text(&rig, &state).as_bytes(), original);
     assert_eq!(rig.asked("textDocument/rangeFormatting"), 0);
     state.update(&mut rig.cx, |s, cx| s.set_selected_range(0..original.len(), cx));
     rig.cx.simulate_input(changed);
     assert_eq!(text(&rig, &state), changed);
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::actions::ReformatChangedText), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::edit::actions::ReformatChangedText), cx));
     wait_for(&mut rig, "both hunks", |r| text(r, &state) == "LET a = 4;\nlet  untouched=2;\nLET b = 5;\n");
     assert_eq!(rig.asked("textDocument/rangeFormatting"), 2);
     assert_eq!(rig.asked("textDocument/formatting"), 0);
@@ -189,7 +189,7 @@ fn changed_text_formats_only_changed_hunks_in_one_undo(cx: &mut TestAppContext) 
 fn reformat_file_asks_for_the_scope_and_optimizes_imports_first(cx: &mut TestAppContext) {
     let (mut rig, state) = setup(cx, Some(15..29));
     let shown =
-        |r: &Rig| r.ws.read_with(&r.cx, |w, _| w.deploy_dialog::<ide_gpui::reformat::ReformatDialog>().is_some());
+        |r: &Rig| r.ws.read_with(&r.cx, |w, _| w.deploy_dialog::<ide_gpui::code::reformat::ReformatDialog>().is_some());
     rig.cx.simulate_keystrokes("cmd-alt-shift-l");
     wait_for(&mut rig, "the dialog", |r| shown(r));
     rig.cx.update(|window, _| window.refresh());
@@ -228,7 +228,7 @@ fn reformat_code_keeps_to_the_changed_text_once_the_dialog_was_told_so(cx: &mut 
         }
         std::fs::write(root.join("a.fk"), "let a = 1;\nlet b = 5;\n").unwrap();
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = dunce::canonicalize(rig.project()).unwrap().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -240,7 +240,7 @@ fn reformat_code_keeps_to_the_changed_text_once_the_dialog_was_told_so(cx: &mut 
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("cmd-alt-shift-l");
     wait_for(&mut rig, "the dialog", |r| {
-        r.ws.read_with(&r.cx, |w, _| w.deploy_dialog::<ide_gpui::reformat::ReformatDialog>().is_some())
+        r.ws.read_with(&r.cx, |w, _| w.deploy_dialog::<ide_gpui::code::reformat::ReformatDialog>().is_some())
     });
     rig.cx.simulate_keystrokes("up enter");
     wait_for(&mut rig, "the changed line", |r| text(r, &state) == "let a = 1;\nLET b = 5;\n");
@@ -276,7 +276,7 @@ fn reformat_formats_the_result_of_a_merge_as_the_file_it_goes_to(cx: &mut TestAp
     let model = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
     rig.cx.update(|_, cx| model.update(cx, |g, cx| g.refresh(cx)));
     rig.until("the conflict", |cx| {
-        model.read_with(cx, |g, _| !ide_gpui::git::ConflictsDialog::conflicted(g).is_empty())
+        model.read_with(cx, |g, _| !ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty())
     });
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
@@ -287,7 +287,7 @@ fn reformat_formats_the_result_of_a_merge_as_the_file_it_goes_to(cx: &mut TestAp
     let notice = |rig: &Rig| dialog.read_with(&rig.cx, |d, _| d.notice().map(str::to_owned));
     assert_eq!(notice(&rig).as_deref(), Some("Resolve the conflicts to reformat the result."));
 
-    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(None, ide_gpui::git::How::Theirs, window, cx)));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(None, ide_gpui::vcs::git::How::Theirs, window, cx)));
     let result = dialog.read_with(&rig.cx, |d, _| d.result().unwrap().clone());
     result.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
     rig.cx.run_until_parked();

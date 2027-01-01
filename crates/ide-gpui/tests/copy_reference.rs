@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Action as _, TestAppContext};
-use ide_gpui::actions::CopyReference;
+use ide_gpui::edit::actions::CopyReference;
 
 const WORKFLOW: &[u8] =
     b"on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n";
@@ -43,7 +43,7 @@ fn json_copies_the_key_path_and_the_pointer(cx: &mut TestAppContext) {
     assert_eq!(copied_at(&mut rig, "a.json", ide_core::Pos::new(2, 9)).as_deref(), Some("d.e"));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     rig.cx.update(|window, cx| view.update(cx, |v, cx| v.goto(ide_core::Pos::new(1, 15), window, cx)));
-    rig.cx.update(|window, cx| window.dispatch_action(ide_gpui::actions::CopyJsonPointer.boxed_clone(), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(ide_gpui::edit::actions::CopyJsonPointer.boxed_clone(), cx));
     rig.cx.run_until_parked();
     let copied = rig.cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied.as_deref(), Some("/a~1b/1/c"));

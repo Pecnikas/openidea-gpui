@@ -35,9 +35,9 @@ Hard constraints future work must preserve:
 
 1. The default keymap and interaction habits stay the same as IDEA's.
 2. All user-visible text is written in English.
-3. Colours and metrics come from `crates/ide-gpui/src/theme.rs`, never colour literals in views. A new colour needs a value for every theme variant.
+3. Colours and metrics come from `crates/ide-gpui/src/ui/theme.rs`, never colour literals in views. A new colour needs a value for every theme variant.
 4. Every user operation is an action with a stable id, reachable from the keyboard and Find Action, not only by mouse.
-5. No emoji as icons or decoration, in the UI or in user-visible text. Icons come from `crates/ide-gpui/src/icons`.
+5. No emoji as icons or decoration, in the UI or in user-visible text. Icons come from `crates/ide-gpui/src/ui/icons`.
 6. Performance (startup, memory, idle CPU) is the core selling point. UI work must not slow it down.
 
 Other facts:
