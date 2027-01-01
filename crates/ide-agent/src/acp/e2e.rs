@@ -1,7 +1,9 @@
 //! A task against an ACP v2 agent that plays back a turn captured from `claude-agent-acp`.
 
 use super::tests::{TURN, frames};
-use crate::*;
+use crate::manager::hooks::Connector;
+use crate::manager::{AgentManager, AgentPaths};
+use crate::model::{AgentConfigChoice, AgentConfigVia, AgentEntry, AgentPrompt, AgentStatus, Isolation, NewAgentTask};
 use ide_jsonrpc::{Framing, Handler, Peer, codes};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
