@@ -1,8 +1,6 @@
 //! Languages & Frameworks › Python and its Interpreters, Testing, Profiler and Docstrings pages, and Tools › Ruff and
-//! Black (web: `PythonInterpreterPage.tsx`, `PythonInterpretersPage.tsx`, `InterpreterPathsDialog.tsx`,
-//! `PythonTestingPage.tsx`, `PythonProfilerPage.tsx`, `DocstringsPage.tsx`, `FormatterPage.tsx`). Writing
-//! `languages.python.interpreter` or an interpreter's paths restarts the Python language servers on the new
-//! interpreter; the status bar item follows the setting.
+//! Black. Writing `languages.python.interpreter` or an interpreter's paths restarts the Python language servers on the
+//! new interpreter; the status bar item follows the setting.
 
 use crate::app::locale::Note;
 use crate::config::settings::pages::sdk_picker;

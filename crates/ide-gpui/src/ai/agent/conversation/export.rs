@@ -1,6 +1,6 @@
-//! Export as Markdown… (`exportMarkdown.ts`): a task's conversation as a Markdown file: its title, agent, model and
-//! branch, the prompts and attachments, the agent's replies, answered questions, errors, and a line per tool call.
-//! Thoughts, notices, plans and tool output are left out.
+//! Export as Markdown…: a task's conversation as a Markdown file: its title, agent, model and branch, the prompts and
+//! attachments, the agent's replies, answered questions, errors, and a line per tool call. Thoughts, notices, plans and
+//! tool output are left out.
 
 use crate::ai::agent::AgentPanel;
 use crate::ai::agent::tasks::organize;

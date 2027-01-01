@@ -1,5 +1,5 @@
-//! The Stash tab of the Commit window (`StashesPanel.tsx`): the stashes of the repository, the files of the
-//! selected one, Stash Changes, Apply, Pop and Drop.
+//! The Stash tab of the Commit window: the stashes of the repository, the files of the selected one, Stash Changes,
+//! Apply, Pop and Drop.
 
 use super::tool;
 use crate::shell::workspace::Workspace;

@@ -1,7 +1,6 @@
-//! The image diff (`ImageDiff.tsx`): a changed PNG, JPEG, GIF, WebP, BMP or SVG shows as the two pictures, side by
-//! side, as a swipe between them, as an onion skin of the new one over the old, or as the pixels that changed. The
-//! chosen view is remembered. An added or deleted image has
-//! one side only.
+//! The image diff: a changed PNG, JPEG, GIF, WebP, BMP or SVG shows as the two pictures, side by side, as a swipe
+//! between them, as an onion skin of the new one over the old, or as the pixels that changed. The chosen view is
+//! remembered. An added or deleted image has one side only.
 
 use crate::ui::theme::{self, metrics};
 use base64::Engine as _;
