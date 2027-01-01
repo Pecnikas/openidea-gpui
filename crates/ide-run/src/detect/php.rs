@@ -5,8 +5,6 @@ use crate::RunConfig;
 use serde_json::Value as Json;
 use std::path::Path;
 
-// ---------------------------------------------------------------- php
-
 /// Composer script names that are lifecycle events Composer fires itself, not commands to run.
 fn is_composer_event(name: &str) -> bool {
     name.starts_with("pre-") || name.starts_with("post-") || name == "command"
