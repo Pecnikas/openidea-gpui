@@ -253,6 +253,8 @@ pub struct Backend {
     tx: UnboundedSender<Tagged>,
     /// The folders and archives (`<archive>!`) External Libraries lists, which hold Java packages.
     pub library_roots: Arc<parking_lot::Mutex<Vec<PathBuf>>>,
+    /// The files of the documents the editors opened; see [`Backend::doc_path`].
+    opened: Arc<parking_lot::Mutex<std::collections::HashMap<ide_core::DocId, PathBuf>>>,
 }
 
 type FileStamp = Option<(std::time::SystemTime, u64)>;
@@ -542,6 +544,22 @@ impl Backend {
         self.entry_kind(path) == Some(ide_vfs::EntryKind::Dir)
     }
 
+    /// An editor opened `doc` on the file `path`.
+    pub fn doc_opened(&self, doc: ide_core::DocId, path: PathBuf) {
+        if self.is_remote() {
+            self.opened.lock().insert(doc, path);
+        }
+    }
+
+    /// The file of the open document `doc`, at once: what an event names by its id. For a remote project only those of
+    /// this window's editors are known.
+    pub fn doc_path(&self, doc: ide_core::DocId) -> Option<PathBuf> {
+        match self.host.project(&self.window) {
+            Ok(project) => project.documents.identity(doc).ok().map(|(path, _)| path),
+            Err(_) => self.opened.lock().get(&doc).cloned(),
+        }
+    }
+
     /// The folder of what is kept by project path (breakpoints): apart for a remote project.
     pub fn project_store(&self) -> &Path {
         if self.is_remote() { &self.dirs.data } else { &self.dirs.config }
@@ -562,8 +580,18 @@ impl Backend {
             labels.insert(label.clone());
         }
         core.runtime.spawn(watch_settings(core.clone(), host.clone(), label.clone(), tx.clone()));
-        let backend =
-            Backend { host, recent, dirs, window: label, events, core, store, tx, library_roots: Arc::default() };
+        let backend = Backend {
+            host,
+            recent,
+            dirs,
+            window: label,
+            events,
+            core,
+            store,
+            tx,
+            library_roots: Arc::default(),
+            opened: Arc::default(),
+        };
         if !backend.is_remote() {
             backend.apply_recent_limit();
         }
@@ -749,6 +777,15 @@ pub fn read_text(host: &Host, path: &Path) -> IdeResult<String> {
     call.arg("window", ide_host::remote_link::SERVER_WINDOW);
     call.arg("path", path);
     call.wait()
+}
+
+/// The text of the file `path` of `window`'s project as its editors have it: with the unsaved changes of an open one.
+/// Blocks: for a background thread.
+pub fn text_of(host: &Host, window: &str, path: &Path) -> IdeResult<String> {
+    match host.project(window) {
+        Ok(project) => project.text_of(path),
+        Err(_) => read_text(host, path),
+    }
 }
 
 /// [`Backend::effective`] for a host call: the settings of `window`'s project, without the proxy password.

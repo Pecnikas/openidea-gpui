@@ -714,9 +714,9 @@ impl StatusBar {
         self.typescript_ask = None;
         let Some(view) = self.view(cx).filter(|v| v.read(cx).is_typescript()) else { return };
         let doc = view.read(cx).doc;
-        let task = self
-            .backend
-            .call_trusted(cx, move |host, w| async move { host.project(&w)?.lsp.typescript_version(doc).await });
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            ide_host::ops::lsp::lsp_typescript_version(&host, &w, doc).await
+        });
         self.typescript_ask = Some(cx.spawn(async move |this, cx| {
             if let Ok(version) = task.await {
                 this.update(cx, |this, cx| {

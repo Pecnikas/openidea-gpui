@@ -5,10 +5,12 @@
 use super::COMMAND_TIMEOUT;
 use crate::{LspManager, protocol::convert};
 use ide_core::{CancellationToken, DocId, IdeError, IdeResult, Pos, WorkspaceEdit};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// What Generate makes, and Override / Implement Methods.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum JavaGenerate {
     Constructor,
     Getter,
@@ -110,7 +112,8 @@ impl JavaGenerate {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum MemberKind {
     Field,
     Method,
@@ -118,7 +121,8 @@ pub enum MemberKind {
 }
 
 /// One row of the member chooser.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GenerateMember {
     pub label: String,
     /// Muted text after the label: the type of a field.
@@ -131,7 +135,8 @@ pub struct GenerateMember {
 }
 
 /// What can be generated for the class at the caret.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GenerateInfo {
     pub what: JavaGenerate,
     pub class_name: String,
