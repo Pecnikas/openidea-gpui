@@ -36,6 +36,11 @@ fn caret(rig: &mut Rig, view: &Entity<DocView>, at: usize) {
 #[gpui_kit::test]
 #[ignore = "asks Maven Central"]
 fn outdated_versions_catalog_aliases_and_coordinates_in_a_build_script(cx: &mut TestAppContext) {
+    // It answers 429 (Too Many Requests) to an address that downloads a lot.
+    let versions = "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/maven-metadata.xml";
+    if !ide_core::needs::works("maven-central", "curl", &["-fsS", "-o", "/dev/null", versions]) {
+        return;
+    }
     let files: &[(&str, &[u8])] = &[
         ("settings.gradle.kts", b"rootProject.name = \"shop\"\n"),
         ("gradle/libs.versions.toml", CATALOG),
