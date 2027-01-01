@@ -9,9 +9,9 @@ mod common;
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
 use ide_build::compile::BuildKind;
-use ide_gpui::build::BuildPanel;
-use ide_gpui::editor::DocView;
-use ide_gpui::run::Run;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::exec::build::BuildPanel;
+use ide_gpui::exec::run::Run;
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -33,6 +33,11 @@ fn until(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut gpui_kit::VisualTe
         cx.executor().advance_clock(std::time::Duration::from_millis(100));
         done(cx)
     });
+}
+
+/// Whether `file` has its content: a file is there before that.
+fn written(file: &Path) -> bool {
+    std::fs::metadata(file).is_ok_and(|m| m.len() > 0)
 }
 
 fn wait_config(rig: &mut Rig, kind: &str, name: &str) -> RunConfig {
@@ -77,6 +82,27 @@ fn a_cmake_project_configures_itself_and_follows_its_cmakelists(cx: &mut TestApp
         std::fs::read_to_string(&cache).is_ok_and(|c| c.contains("CMAKE_BUILD_TYPE:STRING=Debug"))
     });
     wait_config(&mut rig, "cmake-application", "second");
+}
+
+/// Takes its time, counts its runs in `build/runs` and writes a script of the project again each time.
+const SLOW_CMAKE: &[u8] = b"cmake_minimum_required(VERSION 3.16)\nproject(demo CXX)\nfile(APPEND ${CMAKE_BINARY_DIR}/runs x)\nfile(WRITE ${CMAKE_SOURCE_DIR}/generated.cmake \"set(A 1)\")\nexecute_process(COMMAND ${CMAKE_COMMAND} -E sleep 3)\nadd_executable(app main.cpp)\n";
+
+#[gpui_kit::test]
+#[ignore = "needs cmake and a C++ compiler"]
+fn an_edit_while_cmake_configures_configures_once_more(cx: &mut TestAppContext) {
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", SLOW_CMAKE), ("main.cpp", MAIN)]);
+    let root = rig.project();
+    let runs = root.join("build/runs");
+    until(&mut rig, "the first configure", |_| runs.is_file());
+    let edited = [SLOW_CMAKE, b"add_executable(second main.cpp)\n".as_slice()].concat();
+    std::fs::write(root.join("CMakeLists.txt"), edited).unwrap();
+    wait_config(&mut rig, "cmake-application", "second");
+
+    // What a configure writes itself does not configure for ever.
+    let quiet = Instant::now() + Duration::from_secs(12);
+    until(&mut rig, "the quiet time", |_| Instant::now() > quiet);
+    let count = std::fs::read_to_string(&runs).unwrap().len();
+    assert!((2..=3).contains(&count), "{count} configures");
 }
 
 const TWO_TARGETS: &[u8] = b"cmake_minimum_required(VERSION 3.16)\nproject(demo CXX)\nadd_executable(app main.cpp)\nadd_executable(other other.cpp)\n";
@@ -171,7 +197,7 @@ fn copy_dir(from: &Path, to: &Path) {
 fn fixture_project(cx: &mut TestAppContext) -> (Rig, PathBuf) {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/cpp-cmake");
     let mut rig = rig_prepared(cx, &[], false, |project| copy_dir(&fixture, project));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let root = dunce::canonicalize(rig.project()).unwrap();
     (rig, root)
@@ -269,7 +295,7 @@ fn caret_line(rig: &Rig) -> Option<(PathBuf, u32)> {
         let v = w.active_editor(cx)?;
         let v = v.read(cx);
         let s = v.state.read(cx);
-        Some((v.path.clone(), ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1))
+        Some((v.path.clone(), ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line + 1))
     })
 }
 
@@ -293,7 +319,7 @@ fn ask<T: Send + 'static, F: std::future::Future<Output = ide_core::IdeResult<T>
 #[ignore = "needs clangd, cmake and a C++ compiler"]
 fn clangd_completes_navigates_reports_fixes_formats_and_refactors_a_cmake_project(cx: &mut TestAppContext) {
     use ide_core::{Pos, RequestId};
-    use ide_gpui::lsp::IntelEvent;
+    use ide_gpui::code::lsp::IntelEvent;
     let (mut rig, root) = fixture_project(cx);
     let (main, header, shapes) =
         (root.join("src/main.cpp"), root.join("include/shapes/shapes.h"), root.join("src/shapes.cpp"));
@@ -321,7 +347,9 @@ fn clangd_completes_navigates_reports_fixes_formats_and_refactors_a_cmake_projec
     let (backend, intel, editors) =
         rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.intel().clone(), w.editors().clone()));
     let panel = rig.cx.update(|_, cx| {
-        gpui_kit::AppContext::new(cx, |cx| ide_gpui::problems::ProblemsPanel::new(backend, intel, editors, cx))
+        gpui_kit::AppContext::new(cx, |cx| {
+            ide_gpui::code::analysis::problems::ProblemsPanel::new(backend, intel, editors, cx)
+        })
     });
     let m = main.clone();
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.show_quick_fixes(m, at, cx)));
@@ -348,7 +376,7 @@ fn clangd_completes_navigates_reports_fixes_formats_and_refactors_a_cmake_projec
     // Refactor This on a selected expression lists clangd's Extract Variable.
     select_in(&mut rig, &shapes_view, "a.x - b.x", 0, "a.x - b.x".len());
     let st = shapes_state.clone();
-    ask_until(&mut rig, "clangd's refactorings", ide_gpui::lsp::RefactorThis, move |cx| {
+    ask_until(&mut rig, "clangd's refactorings", ide_gpui::code::lsp::RefactorThis, move |cx| {
         st.read_with(cx, |s, _| {
             s.code_action_menu_state().items.iter().any(|i| i.action.title == "Extract subexpression to variable")
         })
@@ -415,7 +443,7 @@ fn clangd_completes_navigates_reports_fixes_formats_and_refactors_a_cmake_projec
     // Reformat Code follows the project's `.clang-format`.
     let view = open_focused(&mut rig, &main);
     type_line(&mut rig, &view, "double length = square.perimeter();", "    double  doubled=length*2;");
-    rig.cx.dispatch_action(ide_gpui::lsp::FormatDocument);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::FormatDocument);
     let v = view.clone();
     until(&mut rig, "the formatted line", move |cx| {
         v.read_with(cx, |v, cx| v.text(cx).contains("\n    double doubled = length * 2;\n"))
@@ -438,7 +466,7 @@ fn clangd_completes_navigates_reports_fixes_formats_and_refactors_a_cmake_projec
     select_in(&mut rig, &header_view, "void add(Point point);", "void ".len(), 0);
     let test = root.join("tests/shapes_test.cpp");
     let (f, m, t) = (found.clone(), main.clone(), test.clone());
-    ask_until(&mut rig, "the usages", ide_gpui::lsp::FindReferences, move |_| {
+    ask_until(&mut rig, "the usages", ide_gpui::code::lsp::FindReferences, move |_| {
         f.borrow().as_ref().is_some_and(|p: &Vec<(PathBuf, ide_core::Range)>| {
             [&m, &t].iter().all(|file| p.iter().any(|(path, _)| path == *file))
         })
@@ -452,7 +480,7 @@ fn clangd_completes_navigates_reports_fixes_formats_and_refactors_a_cmake_projec
     // Rename in the header renames the definition and the call too.
     select_in(&mut rig, &header_view, "double perimeter() const;", "double ".len(), 0);
     let v = header_view.clone();
-    ask_until(&mut rig, "the rename session", ide_gpui::lsp::RenameSymbol, move |cx| {
+    ask_until(&mut rig, "the rename session", ide_gpui::code::lsp::RenameSymbol, move |cx| {
         v.read_with(cx, |v, _| v.rename_active())
     });
     let header_state = header_view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -474,7 +502,7 @@ fn clangd_completes_navigates_reports_fixes_formats_and_refactors_a_cmake_projec
 /// F10 in the active editor, until `want` is the active file.
 fn switch_to(rig: &mut Rig, want: &Path) {
     let (ws, want) = (rig.ws.clone(), want.to_path_buf());
-    ask_until(rig, "the counterpart", ide_gpui::lsp::SwitchHeaderSource, move |cx| {
+    ask_until(rig, "the counterpart", ide_gpui::code::lsp::SwitchHeaderSource, move |cx| {
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == want))
     });
 }
@@ -511,7 +539,7 @@ fn switch_header_source_asks_clangd(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn without_clangd_switch_header_source_and_related_symbol_find_files_of_the_same_name(cx: &mut TestAppContext) {
-    use ide_gpui::lsp::IntelEvent;
+    use ide_gpui::code::lsp::IntelEvent;
     let files: &[(&str, &[u8])] = &[
         (".openidea/settings.toml", b"[languageServers.clangd]\nenabled = false\n"),
         ("src/lib.cpp", b"#include \"lib.h\"\n\nint answer() { return 42; }\n"),
@@ -520,7 +548,7 @@ fn without_clangd_switch_header_source_and_related_symbol_find_files_of_the_same
         ("src/main.rs", b"fn main() {}\n"),
     ];
     let mut rig = rig_prepared(cx, files, false, |_| {});
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let root = dunce::canonicalize(rig.project()).unwrap();
     let (source, header) = (root.join("src/lib.cpp"), root.join("include/lib.h"));
@@ -540,7 +568,7 @@ fn without_clangd_switch_header_source_and_related_symbol_find_files_of_the_same
         })
     });
     let p = picked.clone();
-    ask_until(&mut rig, "the related files", ide_gpui::lsp::GotoRelated, move |_| p.borrow().is_some());
+    ask_until(&mut rig, "the related files", ide_gpui::code::lsp::GotoRelated, move |_| p.borrow().is_some());
     let (title, mut paths) = picked.borrow().clone().unwrap();
     paths.sort();
     assert_eq!(title, "Related Symbol");
@@ -548,7 +576,7 @@ fn without_clangd_switch_header_source_and_related_symbol_find_files_of_the_same
 
     // Not a C-family file: nothing to switch to.
     open_focused(&mut rig, &root.join("src/main.rs"));
-    rig.cx.dispatch_action(ide_gpui::lsp::SwitchHeaderSource);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::SwitchHeaderSource);
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let o = overlay.clone();
     until(&mut rig, "the message", move |cx| {
@@ -626,7 +654,7 @@ fn run_to_end(rig: &mut Rig, config: RunConfig) -> usize {
     tab.unwrap()
 }
 
-fn panel_of(rig: &Rig, tab: usize) -> Entity<ide_gpui::testtree::TestPanel> {
+fn panel_of(rig: &Rig, tab: usize) -> Entity<ide_gpui::testing::testtree::TestPanel> {
     run(rig).read_with(&rig.cx, |r, _| r.tests(tab).cloned().expect("a test tree"))
 }
 
@@ -637,10 +665,10 @@ fn path(names: &[&str]) -> Vec<String> {
 #[gpui_kit::test]
 #[ignore = "needs cmake, a C++ compiler, GoogleTest and Catch2"]
 fn googletest_catch2_and_ctest_runs_fill_the_test_tree_and_rerun_the_failed_test(cx: &mut TestAppContext) {
-    use ide_gpui::testtree::Status::{Failed, Passed};
+    use ide_gpui::testing::testtree::Status::{Failed, Passed};
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", TESTS_CMAKE), ("gt.cpp", GT), ("ct.cpp", CT)]);
     let root = dunce::canonicalize(rig.project()).unwrap();
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx)));
     let gt = wait_config(&mut rig, "cmake-application", "gt");
     assert_eq!(gt.extras.test_runner.as_deref(), Some("gtest"));
 
@@ -649,7 +677,7 @@ fn googletest_catch2_and_ctest_runs_fill_the_test_tree_and_rerun_the_failed_test
     let panel = panel_of(&rig, tab);
     let p = panel.clone();
     until(&mut rig, "the GoogleTest results", move |cx| p.read_with(cx, |p, _| p.counts().failed == 1));
-    let state = |rig: &Rig, panel: &Entity<ide_gpui::testtree::TestPanel>, names: &[&str]| {
+    let state = |rig: &Rig, panel: &Entity<ide_gpui::testing::testtree::TestPanel>, names: &[&str]| {
         panel.read_with(&rig.cx, |p, _| p.state_of(&path(names)))
     };
     assert_eq!(state(&rig, &panel, &["Math", "Adds"]), Some(Passed));
@@ -673,7 +701,9 @@ fn googletest_catch2_and_ctest_runs_fill_the_test_tree_and_rerun_the_failed_test
     // Rerun Failed Tests runs that test only.
     let failed = panel.read_with(&rig.cx, |p, _| p.failed());
     assert_eq!(failed, [path(&["Math", "Fails"])]);
-    let again = ide_gpui::testtree::rerun_failed(&ide_gpui::testtree::with_reporting(gt.clone()), &failed).unwrap();
+    let again =
+        ide_gpui::testing::testtree::rerun_failed(&ide_gpui::testing::testtree::with_reporting(gt.clone()), &failed)
+            .unwrap();
     assert!(again.args.iter().any(|a| a == "--gtest_filter=Math.Fails"), "{:?}", again.args);
     let tab = run_to_end(&mut rig, again);
     let text = run_text(&rig, tab);
@@ -745,9 +775,9 @@ fn the_play_icon_of_one_test_runs_only_it_through_its_cmake_target_and_turns_gre
     let view = open_focused(&mut rig, &root.join("gt.cpp"));
     wait_icon(&mut rig, &view, 2);
     let look = |rig: &Rig, row| rig.cx.read(|cx| view.read(cx).decor.marks.run_look(row, cx).0);
-    assert_eq!(look(&rig, 2), ide_gpui::icons::GUTTER_RUN);
+    assert_eq!(look(&rig, 2), ide_gpui::ui::icons::GUTTER_RUN);
     assert!(view.read_with(&rig.cx, |v, _| v.decor.marks.nth(4, 0).is_some() && v.decor.marks.nth(9, 0).is_some()));
-    rig.cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 2, 0, cx)));
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::edit::paint::decor::icon_click(v, 2, 0, cx)));
     click(&mut rig, "run-item");
     let run = run(&rig);
     let r = run.clone();
@@ -762,17 +792,19 @@ fn the_play_icon_of_one_test_runs_only_it_through_its_cmake_target_and_turns_gre
     assert!(text.contains("[ RUN      ] Math.Adds") && !text.contains("Math.Fails"), "{text}");
     let v = view.clone();
     until(&mut rig, "the green icon", move |cx| {
-        v.read_with(cx, |v, cx| v.decor.marks.run_look(2, cx).0 == ide_gpui::icons::GUTTER_RUN_PASSED)
+        v.read_with(cx, |v, cx| v.decor.marks.run_look(2, cx).0 == ide_gpui::ui::icons::GUTTER_RUN_PASSED)
     });
-    assert_eq!(look(&rig, 4), ide_gpui::icons::GUTTER_RUN, "the other tests did not run");
+    assert_eq!(look(&rig, 4), ide_gpui::ui::icons::GUTTER_RUN, "the other tests did not run");
 
     // Catch2: the test's escaped spec.
     let view = open_focused(&mut rig, &root.join("ct.cpp"));
     wait_icon(&mut rig, &view, 2);
     let config = rig.cx.read(|cx| {
         let v = view.read(cx);
-        let Some(ide_gpui::decor::MarkKind::Run(target)) = v.decor.marks.nth(2, 0).map(|m| m.kind) else { panic!() };
-        ide_gpui::decor::target_config(v, 2, &target, cx).unwrap()
+        let Some(ide_gpui::edit::paint::decor::MarkKind::Run(target)) = v.decor.marks.nth(2, 0).map(|m| m.kind) else {
+            panic!()
+        };
+        ide_gpui::edit::paint::decor::target_config(v, 2, &target, cx).unwrap()
     });
     assert_eq!(config.args.last().map(String::as_str), Some("adds\\, with \\[brackets\\]"));
 
@@ -781,8 +813,10 @@ fn the_play_icon_of_one_test_runs_only_it_through_its_cmake_target_and_turns_gre
     wait_icon(&mut rig, &view, 2);
     let config = rig.cx.read(|cx| {
         let v = view.read(cx);
-        let Some(ide_gpui::decor::MarkKind::Run(target)) = v.decor.marks.nth(2, 0).map(|m| m.kind) else { panic!() };
-        ide_gpui::decor::target_config(v, 2, &target, cx).unwrap()
+        let Some(ide_gpui::edit::paint::decor::MarkKind::Run(target)) = v.decor.marks.nth(2, 0).map(|m| m.kind) else {
+            panic!()
+        };
+        ide_gpui::edit::paint::decor::target_config(v, 2, &target, cx).unwrap()
     });
     assert_eq!(config, app);
     // A file no target builds runs alone.
@@ -790,8 +824,10 @@ fn the_play_icon_of_one_test_runs_only_it_through_its_cmake_target_and_turns_gre
     wait_icon(&mut rig, &view, 2);
     let config = rig.cx.read(|cx| {
         let v = view.read(cx);
-        let Some(ide_gpui::decor::MarkKind::Run(target)) = v.decor.marks.nth(2, 0).map(|m| m.kind) else { panic!() };
-        ide_gpui::decor::target_config(v, 2, &target, cx).unwrap()
+        let Some(ide_gpui::edit::paint::decor::MarkKind::Run(target)) = v.decor.marks.nth(2, 0).map(|m| m.kind) else {
+            panic!()
+        };
+        ide_gpui::edit::paint::decor::target_config(v, 2, &target, cx).unwrap()
     });
     assert_eq!((config.kind.as_str(), config.name.as_str()), ("cc", "other.cpp"));
 }
@@ -839,7 +875,7 @@ int main() {
 /// before launch build runs first, then a breakpoint, locals, Evaluate, step into the library, a breakpoint there, a
 /// watch, and the exit.
 fn debug_a_cmake_target(cx: &mut TestAppContext, gdb: Option<&str>) {
-    use ide_gpui::debug::Debugger;
+    use ide_gpui::debugger::debug::Debugger;
     let files: &[(&str, &[u8])] =
         &[("CMakeLists.txt", DEBUG_CMAKE), ("geo.h", GEO_H), ("geo.cpp", GEO_CPP), ("main.cpp", DEBUG_MAIN)];
     let mut rig = cmake_project(cx, files);
@@ -1055,7 +1091,7 @@ fn proc_state(pid: u32) -> (String, String) {
 #[ignore = "needs a C compiler and lldb-dap (or gdb)"]
 fn attach_to_process_pauses_a_running_program_in_its_source_and_stop_detaches(cx: &mut TestAppContext) {
     let mut rig = cmake_project(cx, &[("loop.c", LOOP_C.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let dir = dunce::canonicalize(rig.project()).unwrap();
     let exe = dir.join("spinner");
     let built = std::process::Command::new("cc").args(["-g", "-O0", "-o"]).arg(&exe).arg(dir.join("loop.c")).status();
@@ -1064,7 +1100,7 @@ fn attach_to_process_pauses_a_running_program_in_its_source_and_stop_detaches(cx
     let pid = child.id();
 
     let dbg = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
-    let dialog = rig.cx.update(|window, cx| ide_gpui::attachdlg::open(dbg.clone(), window, cx));
+    let dialog = rig.cx.update(|window, cx| ide_gpui::debugger::attachdlg::open(dbg.clone(), window, cx));
     rig.cx.simulate_input(&pid.to_string());
     let d = dialog.clone();
     until(&mut rig, "the process listed", move |cx| {
@@ -1099,7 +1135,7 @@ fn attach_to_process_pauses_a_running_program_in_its_source_and_stop_detaches(cx
     }
     // The debug actions are registered by the frame drawn while the session is live.
     rig.cx.update(|window, cx| _ = window.draw(cx));
-    rig.cx.dispatch_action(ide_gpui::debug::PauseDebug);
+    rig.cx.dispatch_action(ide_gpui::debugger::debug::PauseDebug);
     let d = dbg.clone();
     until(&mut rig, "the pause in loop.c", move |cx| {
         d.read_with(cx, |d, _| d.location().is_some_and(|(path, _)| path.ends_with("loop.c")))
@@ -1145,7 +1181,7 @@ int main() {
 #[ignore = "needs cmake and a C++ compiler with AddressSanitizer"]
 fn a_use_after_free_shows_one_address_sanitizer_report_whose_frames_open_their_lines(cx: &mut TestAppContext) {
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", SANITIZED_CMAKE), ("main.cpp", USE_AFTER_FREE)]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let main = dunce::canonicalize(rig.project()).unwrap().join("main.cpp");
     let app = wait_config(&mut rig, "cmake-application", "app");
     let tab = run_to_end(&mut rig, app);
@@ -1154,7 +1190,7 @@ fn a_use_after_free_shows_one_address_sanitizer_report_whose_frames_open_their_l
     let reports = panel.read_with(&rig.cx, |p, _| p.reports());
     assert_eq!(reports.len(), 1, "{reports:#?}\n{}", run_text(&rig, tab));
     let report = &reports[0];
-    assert_eq!(report.sanitizer, ide_gpui::sanitizers::Sanitizer::Address);
+    assert_eq!(report.sanitizer, ide_gpui::lang::native::sanitizers::Sanitizer::Address);
     assert!(report.title.starts_with("heap-use-after-free"), "{}", report.title);
     let titles: Vec<&str> = report.traces.iter().map(|t| t.title.as_str()).collect();
     assert!(titles[0].starts_with("READ of size 4"), "{titles:?}");
@@ -1165,7 +1201,7 @@ fn a_use_after_free_shows_one_address_sanitizer_report_whose_frames_open_their_l
     assert!(report.traces[0].frames.iter().any(|f| !f.project), "the runtime's frames are not the project's");
 
     // The tab is marked, and its Sanitizers view replaces the console.
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx)));
     rig.cx.update(|window, cx| _ = window.draw(cx));
     assert!(rig.cx.debug_bounds(Box::leak(format!("run-tab-sanitizers-{tab}").into_boxed_str())).is_some());
     click(&mut rig, "run-pane-sanitizers");
@@ -1175,7 +1211,7 @@ fn a_use_after_free_shows_one_address_sanitizer_report_whose_frames_open_their_l
     let (ws, m) = (rig.ws.clone(), main.clone());
     until(&mut rig, "the use of freed memory", move |cx| caret_in(&ws, cx) == Some((m.clone(), 8)));
     // The keyboard: down the report to the free's frame in main, Enter opens it.
-    use ide_gpui::sanitizers::Row;
+    use ide_gpui::lang::native::sanitizers::Row;
     rig.cx.update(|window, cx| _ = window.draw(cx));
     click(&mut rig, "san-report-0");
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.selected()), Some(Row::Report(0)));
@@ -1196,14 +1232,14 @@ fn a_use_after_free_shows_one_address_sanitizer_report_whose_frames_open_their_l
 
 /// The file and 1-based line of the caret.
 fn caret_in(
-    ws: &Entity<ide_gpui::workspace::Workspace>,
+    ws: &Entity<ide_gpui::shell::workspace::Workspace>,
     cx: &mut gpui_kit::VisualTestContext,
 ) -> Option<(PathBuf, u32)> {
     ws.read_with(cx, |w, cx| {
         let v = w.active_editor(cx)?;
         let v = v.read(cx);
         let s = v.state.read(cx);
-        Some((v.path.clone(), ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1))
+        Some((v.path.clone(), ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line + 1))
     })
 }
 
@@ -1225,11 +1261,13 @@ fn a_lone_c_file_runs_from_its_play_icon_and_debugs_with_a_breakpoint(cx: &mut T
     wait_icon(&mut rig, &view, 2);
     let config = rig.cx.read(|cx| {
         let v = view.read(cx);
-        let Some(ide_gpui::decor::MarkKind::Run(target)) = v.decor.marks.nth(2, 0).map(|m| m.kind) else { panic!() };
-        ide_gpui::decor::target_config(v, 2, &target, cx).unwrap()
+        let Some(ide_gpui::edit::paint::decor::MarkKind::Run(target)) = v.decor.marks.nth(2, 0).map(|m| m.kind) else {
+            panic!()
+        };
+        ide_gpui::edit::paint::decor::target_config(v, 2, &target, cx).unwrap()
     });
     assert_eq!((config.kind.as_str(), config.name.as_str()), ("cc", "hello.c"));
-    assert_eq!(config.command, ide_gpui::runtypes::cc_output(&file.to_string_lossy()));
+    assert_eq!(config.command, ide_gpui::exec::runtypes::cc_output(&file.to_string_lossy()));
     let _ = std::fs::remove_file(&config.command);
 
     let tab = run_to_end(&mut rig, config.clone());
@@ -1274,7 +1312,7 @@ int main() {
 fn an_include_opens_on_click_a_macro_shows_its_expansion_and_inactive_code_is_greyed(cx: &mut TestAppContext) {
     use gpui_kit::{Modifiers, MouseButton};
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", MACROS_CMAKE), ("main.cpp", MACROS_MAIN), ("lib.h", LIB_H)]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let root = dunce::canonicalize(rig.project()).unwrap();
     let (main, lib) = (root.join("main.cpp"), root.join("lib.h"));
     wait_config(&mut rig, "cmake-application", "app");
@@ -1298,7 +1336,7 @@ fn an_include_opens_on_click_a_macro_shows_its_expansion_and_inactive_code_is_gr
     // Show Macro Expansion on the use of SQUARE shows clangd's expansion.
     select_in(&mut rig, &view, "SQUARE(3)", 2, 0);
     let v = view.clone();
-    ask_until(&mut rig, "the expansion", ide_gpui::lsp::ShowMacroExpansion, move |cx| {
+    ask_until(&mut rig, "the expansion", ide_gpui::code::lsp::ShowMacroExpansion, move |cx| {
         v.read_with(cx, |v, _| v.quick_doc().is_some_and(|(_, t)| t.contains("((3) * (3))")))
     });
 
@@ -1364,7 +1402,7 @@ fn create_definition_writes_the_missing_function_into_the_source_file_and_genera
         cx,
         &[("CMakeLists.txt", GEO_CMAKE), ("geo.h", BOX_H), ("geo.cpp", BOX_CPP), ("main.cpp", BOX_MAIN)],
     );
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let root = dunce::canonicalize(rig.project()).unwrap();
     let (header, source) = (root.join("geo.h"), root.join("geo.cpp"));
     wait_config(&mut rig, "cmake-application", "app");
@@ -1379,7 +1417,9 @@ fn create_definition_writes_the_missing_function_into_the_source_file_and_genera
     let (backend, intel, editors) =
         rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.intel().clone(), w.editors().clone()));
     let panel = rig.cx.update(|_, cx| {
-        gpui_kit::AppContext::new(cx, |cx| ide_gpui::problems::ProblemsPanel::new(backend, intel, editors, cx))
+        gpui_kit::AppContext::new(cx, |cx| {
+            ide_gpui::code::analysis::problems::ProblemsPanel::new(backend, intel, editors, cx)
+        })
     });
     let h = header.clone();
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.show_quick_fixes(h, at, cx)));
@@ -1410,7 +1450,7 @@ fn create_definition_writes_the_missing_function_into_the_source_file_and_genera
     let view = open_focused(&mut rig, &header);
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     select_in(&mut rig, &view, "double h_ = 2;", 14, 0);
-    rig.cx.dispatch_action(ide_gpui::lsp::GenerateCode);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::GenerateCode);
     choose_action(&mut rig, &state, "Getter\u{2026}");
     let v = view.clone();
     until(&mut rig, "the chooser", move |cx| v.read_with(cx, |v, _| v.offered_fields().is_some()));
@@ -1463,24 +1503,24 @@ fn enter_after_a_doc_comment_opener_writes_the_functions_doxygen_stub(cx: &mut T
 /// Opens Settings at `page` and waits for the page's view `V`.
 fn open_settings<V: 'static>(rig: &mut Rig, page: &str) -> Entity<V> {
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    rig.cx.update(|window, cx| ide_gpui::settings::open(backend, Some(page), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::config::settings::open(backend, Some(page), window, cx));
     until(rig, "the settings page", |cx| {
         cx.update(|window, cx| {
             window.refresh();
-            ide_gpui::settings::pages::cmake::current::<V>(cx).is_some()
+            ide_gpui::config::settings::pages::build::cmake::current::<V>(cx).is_some()
         })
     });
-    rig.cx.update(|_, cx| ide_gpui::settings::pages::cmake::current::<V>(cx)).unwrap()
+    rig.cx.update(|_, cx| ide_gpui::config::settings::pages::build::cmake::current::<V>(cx)).unwrap()
 }
 
 /// Settings › Apply, waiting until every edit is written.
 fn apply_settings(rig: &mut Rig) {
-    let view = rig.cx.update(|_, cx| ide_gpui::settings::dialog_view(cx)).expect("Settings is open");
+    let view = rig.cx.update(|_, cx| ide_gpui::config::settings::dialog_view(cx)).expect("Settings is open");
     let draft = view.read_with(&rig.cx, |v, _| v.draft.clone());
     let done = std::rc::Rc::new(std::cell::Cell::new(None));
     let flag = done.clone();
     rig.cx.update(|window, cx| {
-        let task = ide_gpui::settings::Draft::apply(&draft, window, cx);
+        let task = ide_gpui::config::settings::Draft::apply(&draft, window, cx);
         window.spawn(cx, async move |_| flag.set(Some(task.await))).detach();
     });
     rig.until("the settings written", |_| done.get().is_some());
@@ -1497,7 +1537,7 @@ fn redraw(rig: &mut Rig) {
 fn a_release_profile_added_in_settings_is_offered_by_the_switcher_and_configures_its_directory(
     cx: &mut TestAppContext,
 ) {
-    use ide_gpui::settings::pages::cmake::{Edit, ProfilesView};
+    use ide_gpui::config::settings::pages::build::cmake::{Edit, ProfilesView};
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
     let root = rig.project();
     wait_config(&mut rig, "cmake-application", "app");
@@ -1558,7 +1598,7 @@ fn a_release_profile_added_in_settings_is_offered_by_the_switcher_and_configures
 
 #[gpui_kit::test]
 fn a_profile_written_by_the_web_app_is_shown_and_kept_when_another_field_is_edited(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::cmake::ProfilesView;
+    use ide_gpui::config::settings::pages::build::cmake::ProfilesView;
     let web = b"[cmake]\nactiveProfile = \"Opt\"\n\n[[cmake.profiles]]\nname = \"Opt\"\nbuildType = \"RelWithDebInfo\"\n\
 generator = \"Ninja\"\ncmakeArgs = [\"-DFOO=1\", \"-DNAME=a b\"]\nbuildDir = \"out/opt\"\nbuildArgs = []\nenabled = true\n\
 toolchain = \"clang\"\n\n[cmake.profiles.env]\nCC = \"clang\"\n";
@@ -1595,7 +1635,7 @@ toolchain = \"clang\"\n\n[cmake.profiles.env]\nCC = \"clang\"\n";
 #[gpui_kit::test]
 #[ignore = "needs cmake and a C++ compiler"]
 fn the_toolchains_page_shows_each_tools_executable_and_saves_a_new_toolchain_for_the_ide(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::cmake::{Edit, ToolchainsView};
+    use ide_gpui::config::settings::pages::build::cmake::{Edit, ToolchainsView};
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
     let page = open_settings::<ToolchainsView>(&mut rig, "build.toolchains");
     let p = page.clone();
@@ -1621,7 +1661,7 @@ fn the_toolchains_page_shows_each_tools_executable_and_saves_a_new_toolchain_for
 /// A Docker toolchain has an image and `docker run` options, and no debugger.
 #[gpui_kit::test]
 fn a_docker_toolchain_is_set_up_with_its_image(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::cmake::ToolchainsView;
+    use ide_gpui::config::settings::pages::build::cmake::ToolchainsView;
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
     let page = open_settings::<ToolchainsView>(&mut rig, "build.toolchains");
     assert!(rig.cx.debug_bounds("toolchain-debugger").is_some() && rig.cx.debug_bounds("toolchain-image").is_none());
@@ -1650,14 +1690,14 @@ fn a_docker_toolchain_is_set_up_with_its_image(cx: &mut TestAppContext) {
 fn new_cpp_class_writes_a_header_and_a_source_that_compiles(cx: &mut TestAppContext) {
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
     let root = rig.project();
-    let cpp = ide_gpui::newfile::TEMPLATES.iter().position(|t| t.name == "C/C++ File").unwrap();
+    let cpp = ide_gpui::project::newfile::TEMPLATES.iter().position(|t| t.name == "C/C++ File").unwrap();
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
     rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.new_from_template(cpp, 0, window, cx)));
     let input = tree.read_with(&rig.cx, |t, _| t.inline_input()).expect("the name editor");
     rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value("Point".to_owned(), window, cx)));
     rig.cx.simulate_keystrokes("enter");
     let source = root.join("Point.cpp");
-    until(&mut rig, "the class files", |_| source.is_file());
+    until(&mut rig, "the class files", |_| written(&source));
     let header = std::fs::read_to_string(root.join("Point.h")).unwrap();
     assert_eq!(header, "#pragma once\n\nclass Point {\n\n};\n");
     assert_eq!(std::fs::read_to_string(&source).unwrap(), "#include \"Point.h\"\n");
@@ -1716,7 +1756,7 @@ fn build_project_on_a_makefile_project_shows_its_error_and_generates_a_compilati
     wait_config(&mut rig, "make", "make all");
 
     // Build Project runs make; the error of the make it recursed into points at lib/util.c.
-    rig.cx.dispatch_action(ide_gpui::menus::BuildProject);
+    rig.cx.dispatch_action(ide_gpui::shell::menus::BuildProject);
     let outcome = wait_build(&mut rig);
     assert!(outcome.contains("error"), "{outcome}");
     let b = build(&rig);
@@ -1725,9 +1765,9 @@ fn build_project_on_a_makefile_project_shows_its_error_and_generates_a_compilati
     assert!(files.iter().any(|f| f.0.canonicalize().is_ok_and(|f| f == util)), "{files:?}");
 
     // Build › Generate Compilation Database records the compilation for clangd, building nothing.
-    rig.cx.dispatch_action(ide_gpui::menus::GenerateCompilationDatabase);
+    rig.cx.dispatch_action(ide_gpui::shell::menus::GenerateCompilationDatabase);
     let database = root.join("compile_commands.json");
-    until(&mut rig, "the compilation database", |_| database.is_file());
+    until(&mut rig, "the compilation database", |_| written(&database));
     let text = std::fs::read_to_string(&database).unwrap();
     assert!(text.contains("util.c") && text.contains("-I../include"), "{text}");
     assert!(!root.join("lib/util.o").exists());
@@ -1739,7 +1779,7 @@ test('fails', executable('check', 'check.c'))\n";
 #[gpui_kit::test]
 #[ignore = "needs meson, ninja and a C compiler"]
 fn a_meson_project_sets_itself_up_and_its_executable_runs_and_its_tests_fill_the_tree(cx: &mut TestAppContext) {
-    use ide_gpui::testtree::Status::{Failed, Passed};
+    use ide_gpui::testing::testtree::Status::{Failed, Passed};
     let files: &[(&str, &[u8])] = &[
         ("meson.build", MESON),
         ("main.c", b"#include <stdio.h>\nint main(void) { puts(\"hello from meson\"); return 0; }\n"),
@@ -1788,7 +1828,7 @@ int main() {
 /// The Memory and Disassembly tabs, Step Over Instruction, a function (symbolic) breakpoint and, where the adapter
 /// has data breakpoints, a write watchpoint, on a C++ program under lldb-dap or GDB.
 fn low_level_debugging(cx: &mut TestAppContext, gdb: Option<&str>) {
-    use ide_gpui::debug::{DebugTab, Debugger};
+    use ide_gpui::debugger::debug::{DebugTab, Debugger};
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", LOW_CMAKE), ("main.cpp", LOW_MAIN)]);
     let main = dunce::canonicalize(rig.project()).unwrap().join("main.cpp");
     let mut app = wait_config(&mut rig, "cmake-application", "app");
@@ -1913,9 +1953,9 @@ int main() {
 #[gpui_kit::test]
 #[ignore = "needs cmake, a C++ compiler and valgrind"]
 fn run_with_valgrind_memcheck_lists_a_definite_leak_whose_frame_opens_the_malloc_line(cx: &mut TestAppContext) {
-    use ide_gpui::sanitizers::Sanitizer;
+    use ide_gpui::lang::native::sanitizers::Sanitizer;
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", LOW_CMAKE), ("main.cpp", LEAK_MAIN)]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let main = dunce::canonicalize(rig.project()).unwrap().join("main.cpp");
     let app = wait_config(&mut rig, "cmake-application", "app");
     let run = run(&rig);
@@ -1947,7 +1987,7 @@ fn run_with_valgrind_memcheck_lists_a_definite_leak_whose_frame_opens_the_malloc
     assert!(run.read_with(&rig.cx, |r, _| r.shows_sanitizers(tab)), "the report shows by itself");
 
     // The pane is Memcheck's, and a double click on the leak opens the malloc line.
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx)));
     rig.cx.update(|window, cx| _ = window.draw(cx));
     assert!(rig.cx.debug_bounds("run-pane-sanitizers").is_some());
     double_click(&mut rig, format!("san-report-{leak}"));
@@ -1970,7 +2010,7 @@ int main(void) {
 
 /// A typed configuration of `kind` with `params`, as the Run/Debug Configurations form saves it.
 fn typed(kind: &str, params: &[(&str, &str)]) -> RunConfig {
-    let ty = ide_gpui::runtypes::type_for(kind).unwrap();
+    let ty = ide_gpui::exec::runtypes::type_for(kind).unwrap();
     let mut q = ty.new_params();
     q.extend(params.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
     let blank = RunConfig {
@@ -1993,7 +2033,7 @@ fn typed(kind: &str, params: &[(&str, &str)]) -> RunConfig {
 #[gpui_kit::test]
 #[ignore = "needs a C compiler, gdb (to write the dump) and lldb-dap"]
 fn a_core_dump_opens_stopped_at_the_crash_with_its_locals(cx: &mut TestAppContext) {
-    use ide_gpui::debug::Debugger;
+    use ide_gpui::debugger::debug::Debugger;
     let mut rig = cmake_project(cx, &[("crash.c", CRASH_C.as_bytes())]);
     let dir = dunce::canonicalize(rig.project()).unwrap();
     let built =
@@ -2041,7 +2081,7 @@ int main(void) {
 
 /// Remote Debug of a program a gdbserver (`server`: its command before the address) runs, with `debugger`.
 fn remote_debug(cx: &mut TestAppContext, server: &[&str], debugger: &str) {
-    use ide_gpui::debug::Debugger;
+    use ide_gpui::debugger::debug::Debugger;
     let mut rig = cmake_project(cx, &[("remote.c", REMOTE_C.as_bytes())]);
     let dir = dunce::canonicalize(rig.project()).unwrap();
     let built =
@@ -2131,7 +2171,7 @@ fn cmake_install_preview_preserves_a_prefix_with_spaces(cx: &mut TestAppContext)
     let prefix = rig.dir.path().join("prefix with spaces");
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.cx.run_until_parked();
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::menus::InstallCMake), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::shell::menus::InstallCMake), cx));
     until(&mut rig, "CMake Install", |cx| overlay.read_with(cx, |o, _| o.title() == Some("CMake Install")));
     let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned().unwrap());
     rig.cx.update(|window, cx| {
@@ -2139,7 +2179,7 @@ fn cmake_install_preview_preserves_a_prefix_with_spaces(cx: &mut TestAppContext)
         overlay.update(cx, |o, cx| o.choose("Save and Install", window, cx));
     });
     let artifact = prefix.join("share/main.cpp");
-    until(&mut rig, "the installed source", |_| artifact.is_file());
+    until(&mut rig, "the installed source", |_| written(&artifact));
     assert_eq!(std::fs::read(artifact).unwrap(), MAIN);
     let run = run(&rig);
     until(&mut rig, "a saved prefix argument", |cx| {

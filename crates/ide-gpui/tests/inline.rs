@@ -5,7 +5,7 @@ mod common;
 
 use common::{Rig, rig_fake_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -100,11 +100,15 @@ fn an_inlined_rust_call_gets_its_brackets(cx: &mut TestAppContext) {
     let expected = "\nfn f(y: i32) -> i32 { (y + 1) * 3 - (y + 1) }\n";
     inline(&mut rig, &view, "Inline into all callers", main.find("next").unwrap(), expected);
     let file = rig.project().join("other.rs");
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), other, "the other file is undone too");
+    // It is written after the editor shows the change.
+    let other_file = |rig: &mut Rig, what: &str, wanted: &str| {
+        let executor = rig.cx.executor();
+        rig.until(what, |_| {
+            executor.advance_clock(Duration::from_millis(50));
+            std::fs::read_to_string(&file).unwrap() == wanted
+        });
+    };
+    other_file(&mut rig, "the undo of the other file", other);
     rig.cx.dispatch_action(gpui_kit::component::input::Redo);
-    let executor = rig.cx.executor();
-    rig.until("the other file", |_| {
-        executor.advance_clock(Duration::from_millis(50));
-        std::fs::read_to_string(&file).unwrap() == "fn g(y: i32) -> i32 { -(y + 1) }\n"
-    });
+    other_file(&mut rig, "the redo of the other file", "fn g(y: i32) -> i32 { -(y + 1) }\n");
 }

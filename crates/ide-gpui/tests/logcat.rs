@@ -6,8 +6,8 @@ mod common;
 use common::{Rig, rig, rig_with};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use ide_android::{LogcatLevel, LogcatLine};
-use ide_gpui::logcat::{LogcatPanel, MAX_LINES, Status};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::lang::mobile::logcat::{LogcatPanel, MAX_LINES, Status};
+use ide_gpui::shell::workspace::ToolId;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
@@ -42,7 +42,7 @@ fn lock() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
     // The stream of the test before may still be starting: it would write its pid after the files are cleared.
-    ide_gpui::logcat::stop_streams(Duration::from_secs(10));
+    ide_gpui::lang::mobile::logcat::stop_streams(Duration::from_secs(10));
     let dir = fake();
     if let Ok(pid) = std::fs::read_to_string(dir.join("emulator.pid")) {
         kill(pid.trim());
@@ -256,7 +256,7 @@ fn an_exit_on_a_signal_stops_adb_logcat(cx: &mut TestAppContext) {
     let panel = open(&mut rig);
     let pid = stream_pid(&mut rig, "0a1b2c3d");
     assert!(alive(pid));
-    ide_gpui::logcat::stop_streams(std::time::Duration::from_secs(5));
+    ide_gpui::lang::mobile::logcat::stop_streams(std::time::Duration::from_secs(5));
     gone(pid);
     drop(panel);
 }
@@ -406,7 +406,7 @@ fn filters_are_remembered_across_restarts_and_walked_with_the_arrows(cx: &mut Te
     assert_eq!(text(&mut rig), "pid:7", "back to what was typed");
 
     // ↑ in the box of the window on screen.
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let shown = open(&mut rig);
     rig.cx.update(|window, cx| shown.update(cx, |p, cx| p.focus_filter(window, cx)));
     rig.cx.update(|window, _| window.refresh());
@@ -440,7 +440,7 @@ fn simctl(name: &str) -> String {
 
 #[gpui_kit::test]
 fn booted_simulators_join_the_picker_and_their_log_reads_like_logcat(cx: &mut TestAppContext) {
-    use ide_gpui::ctxpop::Row as Item;
+    use ide_gpui::ui::ctxpop::Row as Item;
     let _guard = lock();
     let mut rig = rig(cx);
     let panel = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
@@ -554,7 +554,7 @@ fn a_package_filter_keeps_the_lines_of_that_apps_processes(cx: &mut TestAppConte
 
 #[test]
 fn lines_are_written_as_adb_logcat_prints_them() {
-    use ide_gpui::logcat::format_line;
+    use ide_gpui::lang::mobile::logcat::format_line;
     let crash = LogcatLine {
         time: "11-04 12:52:39.123".into(),
         pid: 4242,
@@ -581,7 +581,7 @@ fn lines_are_written_as_adb_logcat_prints_them() {
 
 #[gpui_kit::test]
 fn the_shown_lines_are_saved_and_the_selected_ones_copied(cx: &mut TestAppContext) {
-    use ide_gpui::logcat::format_lines;
+    use ide_gpui::lang::mobile::logcat::format_lines;
     let _guard = lock();
     let mut rig = rig(cx);
     let panel = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
@@ -630,7 +630,7 @@ fn saving_over_a_log_replaces_the_file_rather_than_truncating_it() {
     let file = dir.path().join("log.txt");
     std::fs::write(&file, "old").unwrap();
     let before = std::fs::metadata(&file).unwrap().ino();
-    ide_gpui::logcat::write_replacing(&file, "new").unwrap();
+    ide_gpui::lang::mobile::logcat::write_replacing(&file, "new").unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
     assert_ne!(std::fs::metadata(&file).unwrap().ino(), before, "written aside, then renamed over the old one");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "no temporary file is left");
@@ -651,10 +651,10 @@ fn a_device_list_without_adb_repaints_the_panel(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn select_all_and_copy_work_from_the_keyboard(cx: &mut TestAppContext) {
-    use ide_gpui::logcat::format_lines;
+    use ide_gpui::lang::mobile::logcat::format_lines;
     let _guard = lock();
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let panel = open(&mut rig);
     let p = panel.clone();
     rig.until("the phone's lines", move |cx| p.read_with(cx, |p, _| p.lines().len() == 2));
@@ -685,7 +685,7 @@ fn soft_wrap_is_on_by_default_and_remembered(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_picker_starts_an_avd_and_watches_its_emulator_once_online(cx: &mut TestAppContext) {
-    use ide_gpui::ctxpop::Row as Item;
+    use ide_gpui::ui::ctxpop::Row as Item;
     let _guard = lock();
     let mut rig = rig(cx);
     let panel = open(&mut rig);
@@ -748,13 +748,13 @@ fn the_picker_starts_an_avd_and_watches_its_emulator_once_online(cx: &mut TestAp
 
 #[test]
 fn an_avd_is_named_as_android_studio_names_it() {
-    assert_eq!(ide_gpui::logcat::avd_label("Pixel_7_API_35"), "Pixel 7 API 35");
+    assert_eq!(ide_gpui::lang::mobile::logcat::avd_label("Pixel_7_API_35"), "Pixel 7 API 35");
 }
 
 #[gpui_kit::test]
 fn a_stack_frame_in_a_message_opens_its_source(cx: &mut TestAppContext) {
     let frame = "\tat com.acme.ui.Cart.total(Cart.kt:3)";
-    let found = ide_gpui::logcat::frames(&format!("Ошибка: boom\n{frame}\nsee Cart.kt"));
+    let found = ide_gpui::lang::mobile::logcat::frames(&format!("Ошибка: boom\n{frame}\nsee Cart.kt"));
     assert_eq!(found.len(), 1);
     assert_eq!(&format!("Ошибка: boom\n{frame}")[found[0].0.clone()], "Cart.kt:3");
 
@@ -763,7 +763,7 @@ fn a_stack_frame_in_a_message_opens_its_source(cx: &mut TestAppContext) {
         common::rig_with(cx, &[("app/src/main/java/com/acme/ui/Cart.kt", b"package com.acme.ui\n\nclass Cart\n")]);
     let panel = open(&mut rig);
     let link = found[0].1.clone();
-    rig.cx.update(|_, cx| panel.update(cx, |_, cx| cx.emit(ide_gpui::logcat::FrameClicked(link))));
+    rig.cx.update(|_, cx| panel.update(cx, |_, cx| cx.emit(ide_gpui::lang::mobile::logcat::FrameClicked(link))));
     let (ws, source) = (rig.ws.clone(), rig.project().join("app/src/main/java/com/acme/ui/Cart.kt"));
     rig.until("the source", |cx| {
         ws.read_with(cx, |w, cx| {
@@ -779,7 +779,7 @@ fn a_stack_frame_in_a_message_opens_its_source(cx: &mut TestAppContext) {
 fn the_filter_completes_its_keys_and_the_values_of_the_log(cx: &mut TestAppContext) {
     let _guard = lock();
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let panel = open(&mut rig);
     let p = panel.clone();
     rig.until("the phone's lines", move |cx| p.read_with(cx, |p, _| p.lines().len() == 2));

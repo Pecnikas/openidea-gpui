@@ -6,8 +6,8 @@ mod common;
 use common::{Rig, rig_prepared};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::git::{Git, svn::open_properties, svnview};
-use ide_gpui::tree::cmd;
+use ide_gpui::project::tree::cmd;
+use ide_gpui::vcs::git::{Git, svn::open_properties, svnview};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,7 +22,7 @@ fn checkout(cx: &mut TestAppContext) -> Option<(Rig, Entity<Git>, PathBuf, Strin
     if Command::new("svnadmin").arg("--version").output().is_err()
         || Command::new("svn").arg("--version").output().is_err()
     {
-        common::skipped("Subversion is not installed");
+        common::skipped("svn", "Subversion is not installed");
         return None;
     }
     let server = tempfile::tempdir().unwrap();
@@ -74,8 +74,11 @@ fn a_working_copy_lists_its_changes_and_commits_them(cx: &mut TestAppContext) {
     std::fs::write(&a, "two\n").unwrap();
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
     wait(&mut rig, &git, "the change", |g| g.changes.len() == 1 && g.changes[0].path.0 == a);
-    let request =
-        ide_gpui::git::CommitRequest { message: "second".into(), include: Some(vec![a.clone()]), ..Default::default() };
+    let request = ide_gpui::vcs::git::CommitRequest {
+        message: "second".into(),
+        include: Some(vec![a.clone()]),
+        ..Default::default()
+    };
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.commit_with(request, cx)));
     wait(&mut rig, &git, "the commit", |g| g.changes.is_empty());
     assert_eq!(svn(&dir, &["cat", &format!("{url}/trunk/a.txt")]), "two\n");
@@ -86,7 +89,7 @@ fn a_working_copy_lists_its_changes_and_commits_them(cx: &mut TestAppContext) {
 fn a_working_copy_shows_no_controls_of_git(cx: &mut TestAppContext) {
     let Some((mut rig, git, _, _, _server)) = checkout(cx) else { return };
     git.read_with(&rig.cx, |g, _| assert!(g.only_svn()));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Commit, cx)));
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.git_bar().update(cx, |b, cx| b.toggle(cx))));
     rig.cx.run_until_parked();
     rig.cx.update(|window, _| window.refresh());
@@ -108,8 +111,11 @@ fn a_working_copy_shows_no_controls_of_git(cx: &mut TestAppContext) {
     }
     let available =
         |rig: &mut Rig, a: &dyn gpui_kit::Action| rig.cx.update(|window, cx| window.is_action_available(a, cx));
-    assert!(available(&mut rig, &ide_gpui::menus::GitCommit));
-    assert!(!available(&mut rig, &ide_gpui::menus::GitPush) && !available(&mut rig, &ide_gpui::menus::GitFetch));
+    assert!(available(&mut rig, &ide_gpui::shell::menus::GitCommit));
+    assert!(
+        !available(&mut rig, &ide_gpui::shell::menus::GitPush)
+            && !available(&mut rig, &ide_gpui::shell::menus::GitFetch)
+    );
 }
 
 #[gpui_kit::test]
@@ -389,7 +395,7 @@ fn the_repository_browser_opens_folders_shows_history_and_text_and_changes_the_r
 #[cfg(unix)]
 #[gpui_kit::test]
 fn configured_branches_replace_the_layout_of_the_repository(cx: &mut TestAppContext) {
-    use ide_gpui::git::svnbranches::open_branches;
+    use ide_gpui::vcs::git::svnbranches::open_branches;
     let Some((mut rig, git, dir, url, server)) = checkout(cx) else { return };
     svn(server.path(), &["mkdir", "-q", "-m", "work", &format!("{url}/work")]);
     let work = format!("{url}/work/feature");

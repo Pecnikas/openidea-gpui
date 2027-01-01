@@ -290,6 +290,20 @@ async fn reports_what_it_leaves_alone() {
     assert_eq!(p.text("b.py").await, "def f():\n    return __name__\n");
 }
 
+/// The project is read in parallel, yet Continue accepts the warnings shown: the order they come in is part of the token.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs python3"]
+async fn warnings_of_many_files_keep_their_order() {
+    let names: Vec<String> = (0..60).map(|i| format!("pkg{}/broken{i:02}.py", i % 6)).collect();
+    let mut files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "import a\ndef (:\n")).collect();
+    files.push(("a.py", "def f():\n    return 1\n"));
+    let p = Project::new(&files).await;
+    // `try_move` sends the token of the first answer back and expects the edit.
+    let warnings = p.try_move("a.py", &["f"], "b.py").await.unwrap();
+    assert_eq!(warnings.len(), 60);
+    assert!(warnings.is_sorted(), "{warnings:?}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 #[ignore = "needs python3"]
 async fn lists_the_movable_names_and_marks_the_one_at_the_caret() {

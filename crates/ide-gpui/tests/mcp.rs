@@ -67,7 +67,7 @@ fn serve(rig: &mut common::Rig) -> (String, String) {
     rig.until("the server", |_| {
         status =
             ide_host::mcp::service::mcp_server_status(&host, &window).ok().filter(|s| s.running && s.url.is_some());
-        status.is_some() && ide_gpui::mcp::is_on()
+        status.is_some() && ide_gpui::ai::mcp::is_on()
     });
     let status = status.unwrap();
     (status.url.unwrap(), status.token.unwrap())
@@ -79,7 +79,7 @@ fn stop(rig: &mut common::Rig) {
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_mcp_server(cx)));
     rig.until("the server to stop", |_| {
         ide_host::mcp::service::mcp_server_status(&backend.host, &backend.window).is_ok_and(|s| !s.running)
-            && !ide_gpui::mcp::is_on()
+            && !ide_gpui::ai::mcp::is_on()
     });
 }
 
@@ -230,7 +230,8 @@ fn every_window_shows_the_server_turned_on_in_one_of_them(cx: &mut TestAppContex
     let _server = SERVER.lock().unwrap_or_else(|e| e.into_inner());
     let mut rig = rig_with(cx, &[("a.txt", b"one\n")]);
     rig.trust();
-    let other = rig.cx.update(|_, cx| ide_gpui::workspace::Workspace::open_new(None, cx)).expect("a second window");
+    let other =
+        rig.cx.update(|_, cx| ide_gpui::shell::workspace::Workspace::open_new(None, cx)).expect("a second window");
     let bar = other.read_with(&rig.cx, |w, _| w.status_bar().clone()).unwrap();
     rig.cx.run_until_parked();
     assert!(!bar.read_with(&rig.cx, |b, _| b.follows_mcp()));
@@ -333,7 +334,7 @@ fn run_configurations_breakpoints_and_open_editors_go_through_the_window(cx: &mu
     assert_eq!(visible["visible"], true);
     assert_eq!(visible["selectedText"], "echo one");
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_agent_tab("test-task".into(), window, cx)));
-    let key = ide_gpui::agent::tab::tab_key("test-task");
+    let key = ide_gpui::ai::agent::tasks::tab::tab_key("test-task");
     assert!(ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key).is_some()));
     let behind = current(&mut rig, 400, &|f| f["visible"] == false);
     assert_eq!((&behind["filePath"], &behind["selectedText"]), (&"main.sh".into(), &"echo one".into()), "{behind}");
@@ -408,7 +409,7 @@ fn an_agent_shows_a_range_in_a_preview_tab_without_taking_the_focus(cx: &mut Tes
     let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).expect("the file is in front");
     let selected = view.read_with(&rig.cx, |v, cx| {
         let state = v.state.read(cx);
-        let range = ide_gpui::actions::selections(state)[0].range();
+        let range = ide_gpui::edit::actions::selections(state)[0].range();
         state.text().to_string()[range].to_owned()
     });
     assert_eq!(selected, "ne\ntwo\n");
@@ -427,7 +428,7 @@ fn an_agent_shows_a_range_in_a_preview_tab_without_taking_the_focus(cx: &mut Tes
     assert_eq!(paths(&rig), ["b.txt"]);
 
     // An agent's tab stays in view: the file opens beside it.
-    let key = ide_gpui::agent::tab::tab_key("test-task");
+    let key = ide_gpui::ai::agent::tasks::tab::tab_key("test-task");
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_agent_tab("test-task".into(), window, cx)));
     let agent_group = ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).focused_id());
     assert_eq!(open(&mut rig, 3, serde_json::json!({"filePath": "a.txt", "line": 2})), "[success]");

@@ -7,7 +7,7 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, Modifiers, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::path::{Path, PathBuf};
 
 const CONTROLLER: &str = "package shop.web\n\nimport shop.model.NewItem\nimport shop.model.Order\n\n@RestController\n@RequestMapping(\"/api/orders\")\nclass OrderController(private val orders: OrderService) {\n    @PostMapping(\"/{id}/items\")\n    fun addItem(@PathVariable id: Long, @RequestBody item: NewItem): Order = orders.add(id, item)\n\n    fun helper(): Int = 1\n}\n";
@@ -55,7 +55,7 @@ fn click(rig: &mut Rig, selector: &'static str) {
 fn preview(rig: &mut Rig, open_client: bool) -> (Entity<DocView>, PathBuf) {
     let line_of = "fun addItem";
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let root = rig.project();
     if open_client {
         open(rig, &root.join(CLIENT));
@@ -68,7 +68,9 @@ fn preview(rig: &mut Rig, open_client: bool) -> (Entity<DocView>, PathBuf) {
         s.set_cursor_position(Position::new(row, 8), window, cx);
     });
     rig.cx.run_until_parked();
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::tsclient::GenerateTypeScriptClient), cx));
+    rig.cx.update(|window, cx| {
+        window.dispatch_action(Box::new(ide_gpui::lang::web::tsclient::GenerateTypeScriptClient), cx)
+    });
     rig.until("the destination prompt", |cx| cx.debug_bounds("prompt-card").is_some());
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Preview", window, cx)));
@@ -80,7 +82,7 @@ fn preview(rig: &mut Rig, open_client: bool) -> (Entity<DocView>, PathBuf) {
 fn a_caret_outside_a_handler_says_why_and_opens_nothing(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &files(None));
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let root = rig.project();
     let controller = open(&mut rig, &root.join("src/main/kotlin/shop/web/OrderController.kt"));
     let row = CONTROLLER.lines().position(|l| l.contains("fun helper")).unwrap() as u32;
@@ -89,7 +91,9 @@ fn a_caret_outside_a_handler_says_why_and_opens_nothing(cx: &mut TestAppContext)
         s.focus(window, cx);
         s.set_cursor_position(Position::new(row, 8), window, cx);
     });
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::tsclient::GenerateTypeScriptClient), cx));
+    rig.cx.update(|window, cx| {
+        window.dispatch_action(Box::new(ide_gpui::lang::web::tsclient::GenerateTypeScriptClient), cx)
+    });
     let ws = rig.ws.clone();
     rig.until("the reason", |cx| {
         ws.read_with(cx, |w, cx| {
