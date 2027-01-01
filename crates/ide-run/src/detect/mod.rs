@@ -418,15 +418,11 @@ fn relative(root: &Path, dir: &Path) -> PathBuf {
     dir.strip_prefix(root).map(Path::to_path_buf).unwrap_or_else(|_| dir.to_path_buf())
 }
 
-// ---------------------------------------------------------------- cargo
-
 fn string_list(v: Option<&toml::Value>) -> Vec<String> {
     v.and_then(toml::Value::as_array)
         .map(|a| a.iter().filter_map(toml::Value::as_str).map(str::to_owned).collect())
         .unwrap_or_default()
 }
-
-// ---------------------------------------------------------------- gradle / maven
 
 pub(crate) fn wrapper(root: &Path, unix: &str, windows: &str, fallback: &str) -> String {
     if cfg!(windows) {
