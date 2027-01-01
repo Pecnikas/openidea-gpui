@@ -52,8 +52,14 @@ pub fn register_grammars() {
                         ide_language::Generic::Type => (range, "type.parameter".into()),
                         ide_language::Generic::Const => (range, "constant".into()),
                     }));
-                    found.sort_by_key(|(range, _)| range.start);
                 }
+                let declared = ide_language::declared_names(language, root, text).into_iter();
+                found.extend(declared.map(|(range, kind)| match kind {
+                    ide_language::Declared::TypeParameter => (range, "type.parameter".into()),
+                    ide_language::Declared::Constant => (range, "constant".into()),
+                    ide_language::Declared::StaticField => (range, "property.static".into()),
+                }));
+                found.sort_by_key(|(range, _)| range.start);
                 found
             },
         });

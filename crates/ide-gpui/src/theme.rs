@@ -1310,13 +1310,17 @@ fn islands_languages(id: &str, red_green: bool, out: &mut LanguageStyles) {
         }
     };
     let (keyword, plain) = (style(h(s.keyword)), style(h(s.plain)));
-    // IDEA colours neither the attributes of an object nor constants and built-in functions of Python.
-    set(&["python"], &["property", "constant", "function.builtin"], plain.clone());
+    // IDEA colours neither constants nor built-in functions of Python.
+    set(&["python"], &["constant", "function.builtin"], plain.clone());
     set(&["yaml", "toml", "properties"], &["property"], keyword.clone());
     set(&["toml"], &["type"], keyword);
-    set(&["yaml", "toml"], &["boolean", "constant.builtin"], plain.clone());
-    set(&["yaml"], &["number", "type"], plain.clone());
-    set(&["yaml"], &["comment"], italic(h(s.doc)));
+    // Values keep the colours of their kind, which IDEA leaves plain.
+    let number = style(h(s.number));
+    set(&["yaml", "toml"], &["boolean", "constant.builtin"], number.clone());
+    set(&["toml"], &["string.special"], number);
+    // An option is no constant of the script.
+    set(&["bash"], &["constant"], serde_json::json!({ "color": hex(h(s.property)), "font_style": "normal" }));
+    set(&["yaml"], &["type"], plain.clone());
     // The open sources have no dark colours for Go's own names.
     set(&["go"], &["type.builtin", "function.builtin"], plain.clone());
     // `Int` is a class of Kotlin.
@@ -1334,11 +1338,11 @@ fn islands_languages(id: &str, red_green: bool, out: &mut LanguageStyles) {
     let attribute = style(h(if dark { s.plain } else { 0x174ad4 }));
     set(&["xml"], &["property"], attribute);
     set(&["xml"], &["number", "string.special"], style(h(s.string)));
-    set(&["markdown"], &["punctuation.special", "punctuation.list_marker"], style(h(s.keyword)));
+    set(&["markdown", "markdown_inline"], &["punctuation.special", "punctuation.list_marker"], style(h(s.keyword)));
     let static_function = if dark && !red_green { 0x57aaf7 } else { s.function };
-    set(&["markdown"], &["link_uri"], italic(h(static_function)));
+    set(&["markdown", "markdown_inline"], &["link_uri"], italic(h(static_function)));
     let link = h(if dark { s.function } else { s.link });
-    set(&["markdown"], &["link_text"], serde_json::json!({ "color": hex(link), "underline": true }));
+    set(&["markdown", "markdown_inline"], &["link_text"], serde_json::json!({ "color": hex(link), "underline": true }));
     let call = style(h(s.function));
     let static_call = if dark { static_function } else { s.plain };
     set(&["java"], &["function.call.static"], italic(h(static_call)));
@@ -1349,11 +1353,11 @@ fn islands_languages(id: &str, red_green: bool, out: &mut LanguageStyles) {
     }
     let global = if dark { italic(h(0xc77dba)) } else { style(h(0x830091)) };
     set(SCRIPT, &["variable.builtin"], global);
+    set(&["yaml"], &["label"], style(h(if dark { 0x32b8af } else { 0x0000e6 })));
     if dark {
         set(&["css"], &["string.special"], style(h(0x56a8f5)));
     }
     if !dark {
-        set(&["yaml"], &["label"], style(h(0x0000e6)));
         set(&["properties"], &["property"], style(h(0x083080)));
         set(&["go"], &["boolean", "constant.builtin", "function.builtin", "type.builtin"], style(h(s.keyword)));
         for (name, color) in [
