@@ -2527,11 +2527,14 @@ mod job_tests {
     use std::process::Stdio;
     use std::time::Instant;
 
+    /// By its path: `cargo test` adds a folder per native library to PATH, and cmd reads none longer than 8191.
+    const PING: &str = r"%SystemRoot%\System32\ping.exe -n 60 127.0.0.1 >NUL";
+
     /// `cmd` that keeps a `ping` grandchild for a minute, like a launcher that started an
     /// application: the job must reach both.
     fn launch_tree() -> (std::process::Child, Job, ProcessTree) {
         let mut cmd = Command::new("cmd");
-        cmd.args(["/D", "/S", "/C", "ping -n 60 127.0.0.1 >NUL"]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+        cmd.args(["/D", "/S", "/C", PING]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
         let child = cmd.spawn().unwrap();
         let job = Job::for_child(&child).expect("the job takes the launch");
         let tree = ProcessTree::capture(child.id());
@@ -2565,7 +2568,7 @@ mod job_tests {
     fn a_later_spawned_root_joins_the_job() {
         let (mut first, job, _) = launch_tree();
         let mut cmd = Command::new("cmd");
-        cmd.args(["/D", "/S", "/C", "ping -n 60 127.0.0.1 >NUL"]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+        cmd.args(["/D", "/S", "/C", PING]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
         let mut second = cmd.spawn().unwrap();
         let second_tree = ProcessTree::capture(second.id());
         assert!(job.assign_pid(second.id()), "the follow-up run joins the job");
