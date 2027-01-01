@@ -24,6 +24,30 @@ fn version(word: &str, at: usize, out: &mut Paints) {
     out.push((at + tail..at + word.len(), Role::Muted));
 }
 
+/// A module path: its host, and the owner where the host has many, are apart from the name.
+fn path(word: &str, at: usize, out: &mut Paints) {
+    const WITH_OWNERS: &[&str] =
+        &["github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "golang.org", "gitee.com"];
+    let bare = word.trim_start_matches(['"', '`']);
+    let lead = word.len() - bare.len();
+    let host = bare.split('/').next().unwrap_or_default();
+    let parts = if WITH_OWNERS.contains(&host) { 2 } else { 1 };
+    let group =
+        bare.match_indices('/').nth(parts - 1).filter(|_| host.contains('.')).map_or(0, |(end, _)| lead + end + 1);
+    out.push((at..at + group, Role::Group));
+    out.push((at + group..at + word.len(), Role::Package));
+}
+
+/// The place of `module` in the text of a go.mod.
+pub(super) fn place(text: &str, module: &str) -> Option<crate::value::Span> {
+    lines(text).find_map(|(start, line)| {
+        let code = line.split("//").next().unwrap_or_default();
+        let word = code.split_whitespace().find(|word| word.trim_matches(['"', '`']) == module)?;
+        let at = start + (word.as_ptr() as usize - line.as_ptr() as usize);
+        Some(at..at + word.len())
+    })
+}
+
 /// Directives (`tool` since Go 1.24, `ignore` since Go 1.25), module paths and versions.
 pub(super) fn module(text: &str, out: &mut Paints) {
     const KEYWORDS: &[&str] =
@@ -87,7 +111,10 @@ pub(super) fn module(text: &str, out: &mut Paints) {
                         match word_of {
                             "godebug" | "toolchain" => Some(Role::Text),
                             _ if folder || matches!(word_of, "use" | "ignore") => Some(Role::Source),
-                            _ => Some(Role::Package),
+                            _ => {
+                                self::path(word, here, out);
+                                None
+                            }
                         }
                     };
                     out.extend(role.map(|role| (here..here + len, role)));
@@ -109,7 +136,11 @@ pub(super) fn sums(text: &str, out: &mut Paints) {
             at += word.len() + 1;
             match n {
                 0 => {
-                    out.push((here..here + word.len(), if word == last { Role::Muted } else { Role::Package }));
+                    if word == last {
+                        out.push((here..here + word.len(), Role::Muted));
+                    } else {
+                        path(word, here, out);
+                    }
                     last = word;
                 }
                 1 => {

@@ -39,7 +39,11 @@ impl Session {
 
     /// The value of `n` behind its object's label.
     pub(super) fn labelled(&self, n: &Node) -> String {
-        prefixed(self.mark(&n.value, n.type_name.as_deref()), n.value.clone())
+        let value = match n.shape.as_deref().filter(|s| !s.is_empty()) {
+            Some(shape) => format!("{shape} {}", n.value),
+            None => n.value.clone(),
+        };
+        prefixed(self.mark(&n.value, n.type_name.as_deref()), value)
     }
 }
 

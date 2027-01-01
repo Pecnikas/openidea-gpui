@@ -280,6 +280,9 @@ Kotlin 中的 Ktor 路由也会建立索引，来源是项目里的 `routing { �
 - 路径可以是字符串字面量，文件、对象或伴生对象中的 `const val` 或 `val`，由调用处传入上述值的函数参数，或用 `+` 和字符串模板拼成的组合。路径、方法或前缀只有运行时才能确定，或名称可能对应多个声明的路由不会列出，以免显示错误的 URL。
 - 路径按 Ktor 的写法显示：`{id?}`、`{path...}`、`*` 和 `Regex(…)`，在生成的请求中会变成变量。请求发往该模块 `application.conf` 中的 `ktor.deployment.port` 和 `ktor.deployment.rootPath`（取 `${?PORT}` 之前写出的值，不看各环境的文件），没有时发往 `http://localhost:8080`。不读取 `application.yaml`、传给 `embeddedServer` 的端口和类型安全的 `@Resource` 路由。
 - 每个路由都有边栏图标，提供 **在 HTTP 客户端中生成请求**、**查找客户端** 和 **复制完整 URL**。可在 **设置 › 编辑器** 的 **边栏图标** 中关闭。
+- 如果路由所在行没有写出完整路径，行尾会以灰色显示完整路径：`route("/orders")` 中的 `get("/{id}") {` 显示 `/orders/{id}`。挂载多次的函数显示其中两个路径和其余的数量。路径来自已保存的文件。**设置 › 编辑器 › 嵌入提示** 中的 **其他提示** 可以关闭它们，关闭路由图标时也不显示。
+- **结构** 工具窗口和痕迹导航按方法和路径列出文件中的路由，位于其所在的 `route` 之下。
+- `/{sku}` 的处理函数中的 `call.parameters["skuu"]` 会被标出，按 `Alt+Enter` 可改为路径中的名称。可能是查询参数的名称不会标出。如果文件中写出了完整路径且其中没有该名称，`call.pathParameters` 中的名称会被标出。该检查为 **Kotlin** 下的 **Ktor path parameter that the route does not have**。
 - **端点** 工具窗口右键菜单中的 **查找客户端** 除 Feign、`RestTemplate`、`WebClient` 和 `RestClient` 之外，还会列出 Ktor HTTP 客户端的调用，并计入客户端 `defaultRequest` 中的基础 URL。只有同一模块的 `testApplication` 测试中，方法和路径都完整写出且只对应一个路由的调用才算确定，其余都标为 **可能的匹配**。
 - 在客户端调用的 URL 上使用 **转到声明** 会打开它到达的路由（`testApplication` 测试中也可以），以及响应它的 [WireMock](https://wiremock.org) 桩：Java 和 Kotlin 中的 `urlEqualTo`、`urlPathEqualTo`、`urlPathMatching` 和 `urlPathTemplate`。在桩的 URL 上则打开它所响应的 Ktor 客户端、Feign、`RestTemplate`、`WebClient` 和 `RestClient` 调用。有多个位置时会显示列表。公共主机的 URL 在这里没有路由。
 
@@ -299,9 +302,9 @@ Flask、FastAPI 和 Starlette 的路由也会建立索引，来源是导入了�
 - 在其他模块注册的蓝图和路由器会顺着导入找到，经由包的 `__init__.py` 转手导入的也一样。路径、前缀或方法列表可以是模块常量或配置属性（`settings = Settings()` 时的 `settings.API_V1_STR`），用 `+` 拼接或写在 f-string 里（`f"{settings.API_V1_STR}/users"`）也可以；只有运行时才能确定路径或前缀的路由（计算出的值）不会列出，以免显示错误的 URL。
 - 只有已知应用、蓝图或路由器上的装饰器才算路由，测试里的 `@mock.patch(...)` 不算。
 - 路径参数写成 `{name}`（Flask 的 `<int:id>` 变成 `{id}`）。这些路由会出现在随处搜索的 **端点** 标签页中，在 `.http` 文件里参与补全，请求 URL 也能跳转到对应的视图函数。
-- 每个路由旁有生成请求的边栏图标，保存文件时更新，请求发往 `http://127.0.0.1:5000`（Flask）或 `http://127.0.0.1:8000`（FastAPI、Starlette、Django）。FastAPI 的请求带有函数的查询参数及其默认值，函数接收模型时还带有 JSON 请求体。可在 **设置 › 编辑器 › 常规 › 边栏图标** 中用 **Python web routes** 关闭。
+- 每个路由旁有生成请求的边栏图标，保存文件时更新，请求发往 `http://127.0.0.1:5000`（Flask）或 `http://127.0.0.1:8000`（FastAPI、Starlette、Django）。FastAPI 的请求带有函数的查询参数及其默认值，函数接收 Pydantic 模型时还带有包含其字段的 JSON 请求体：有默认值的用默认值，否则用该类型的示例值；继承的字段、别名、枚举和嵌套模型会顺着项目的导入查找。可在 **设置 › 编辑器 › 常规 › 边栏图标** 中用 **Python web routes** 关闭。
 - WebSocket 路由的方法显示为 `WS`，生成的请求是握手请求。
-- 在 Python 客户端调用的路径上（`client.get("/items/1")`、`await ac.post(f"/items/{id}")`、`client.websocket_connect("/ws")`）使用 **转到声明**，会打开响应它的路由。完整 URL 支持 `localhost`、`127.0.0.1`、`testserver` 和 `test`。
+- 在 Python 客户端调用的路径上（`client.get("/items/1")`、`await ac.post(f"/items/{id}")`、`client.websocket_connect("/ws")`）使用 **转到声明**，会打开响应它的路由。完整 URL 支持 `localhost`、`127.0.0.1`、`testserver` 和 `test`。反过来，在这些框架的路由上使用 **查找客户端** 会列出它响应的调用及其所在的测试。
 
 ### Django
 
