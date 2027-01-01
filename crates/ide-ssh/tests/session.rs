@@ -379,6 +379,10 @@ async fn key_pair_authentication_with_and_without_passphrase() {
     // An encrypted key the server does not accept: passphrase first, then the key is refused.
     let locked = SshTarget { key_file: fixture("locked").to_string_lossy().into(), ..target.clone() };
     assert!(denied(env.connect(&locked, None).await).starts_with("SSH key passphrase required"));
+    for (passphrase, rejected) in [(None, false), (Some("not the passphrase"), true)] {
+        let Err(ConnectError::Other(e)) = env.connect(&locked, passphrase).await else { panic!("expected an error") };
+        assert_eq!(e.data, Some(ErrorData::Credential { rejected }), "{}", e.message);
+    }
     assert!(denied(env.connect(&locked, Some("nope")).await).contains("wrong passphrase"));
     assert!(denied(env.connect(&locked, Some("pw")).await).starts_with("SSH authentication failed"));
 }
