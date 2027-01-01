@@ -6,13 +6,13 @@
 
 use crate::backend::{Backend, BackendEvent};
 use crate::edit::editor::DocView;
-use crate::edit::snippets::snippet::{self, Snippet};
 use crate::shell::workspace::ToolId;
 use futures::future::{Either, Future};
 use gpui_kit::component::input::{CompletionProvider, DefinitionProvider, HoverProvider, Rope, RopeExt as _};
 use gpui_kit::*;
 use ide_core::event::ServerStatus;
 use ide_core::{DocId, IdeEvent, Location, Pos, RequestId, Severity};
+use ide_edit::snippet::{self, Snippet};
 use ide_host::Host;
 use ide_language::InheritDoc;
 use ide_lsp::types::{CompletionItem, GotoKind, Hover};
@@ -2757,7 +2757,7 @@ impl Provider {
             let mut found = found;
             if let Ok((path, language)) = view.read_with(cx, |v, _| (v.path.clone(), v.language.clone())) {
                 let source = text.to_string();
-                crate::lang::web::shorthand::without_itself(&mut found, &language, &path, &source, offset, pos);
+                ide_edit::shorthand::without_itself(&mut found, &language, &path, &source, offset, pos);
             }
             // The whole path of an `#include` line is its link, as clangd's document link is.
             let row = text.offset_to_point(offset).row;

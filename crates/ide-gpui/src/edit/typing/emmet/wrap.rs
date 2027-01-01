@@ -43,8 +43,8 @@ fn balanced(text: &str) -> bool {
 pub fn syntax(language: &str, text: &str, range: Range<usize>, whole: bool) -> Option<&'static str> {
     static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{(?s:.*?)(?:\}\}|$)").unwrap());
     static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{(?:[#:/]|%)").unwrap());
-    if crate::lang::web::jsxtags::is_jsx(language) {
-        return crate::lang::web::jsxtags::is_part(language, text, range).then_some("jsx");
+    if ide_edit::jsxtags::is_jsx(language) {
+        return ide_edit::jsxtags::is_part(language, text, range).then_some("jsx");
     }
     if !is_markup(language) {
         return None;
@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn the_text_is_not_read_as_a_snippet() {
         let text = "${1:x} \\ $y";
-        assert_eq!(crate::edit::snippets::snippet::parse(&html("p", text).unwrap()).text, format!("<p>{text}</p>"));
+        assert_eq!(ide_edit::snippet::parse(&html("p", text).unwrap()).text, format!("<p>{text}</p>"));
     }
 
     #[test]

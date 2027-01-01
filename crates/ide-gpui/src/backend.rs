@@ -120,7 +120,7 @@ pub enum BackendEvent {
     /// What Settings › Files cleans in the text about to be written.
     SaveClean {
         doc: DocId,
-        found: crate::edit::saveclean::Cleaning,
+        found: ide_edit::saveclean::Cleaning,
     },
     /// The host undid (or redid) the refactoring `id` over all its files.
     Refactored {

@@ -1404,7 +1404,7 @@ fn in_cfml_script(text: &str, sels: &[Sel], language: &str) -> bool {
     if text.len() > 1 << 20 || language != "cfml" {
         return false;
     }
-    let regions = crate::edit::literals::SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
+    let regions = ide_edit::literals::SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
     let inside = |r: Range<usize>| regions.iter().any(|s| s.base <= r.start && r.end <= s.base + s.text.len());
     sels.iter().all(|s| inside(s.range()))
 }
@@ -1414,7 +1414,7 @@ fn in_cfml_script(text: &str, sels: &[Sel], language: &str) -> bool {
 fn jsx_children(text: &str, starts: &[usize], language: &str) -> Vec<bool> {
     let none = vec![false; starts.len()];
     // shortcut: the buffer is parsed again, so a big one keeps `//`; reuse the editor's tree if it gets one here.
-    if text.len() > 1 << 20 || !crate::lang::web::jsxtags::is_jsx(language) {
+    if text.len() > 1 << 20 || !ide_edit::jsxtags::is_jsx(language) {
         return none;
     }
     let child = |root: tree_sitter::Node<'_>, at: usize| {
@@ -1430,7 +1430,7 @@ fn jsx_children(text: &str, starts: &[usize], language: &str) -> Vec<bool> {
         }
         matches!(node.kind(), "jsx_text" | "jsx_element" | "jsx_fragment")
     };
-    crate::edit::literals::SYNTAX
+    ide_edit::literals::SYNTAX
         .with_parsed(&ide_core::LanguageId::new(language), text, &|| false, |p| {
             starts.iter().map(|&at| child(p.tree.root_node(), at)).collect()
         })
@@ -1445,7 +1445,7 @@ fn comment_language<'a>(language: &'a str, path: &std::path::Path) -> &'a str {
 }
 
 fn comment(text: &str, sels: &[Sel], language: &str, block: bool) -> Option<Out> {
-    if crate::lang::web::jsxtags::is_jsx(language) {
+    if ide_edit::jsxtags::is_jsx(language) {
         const CHILD: (&str, &str) = ("{/*", "*/}");
         // cmd-/ takes the whole lines, and goes by where the first one starts.
         let ranges: Vec<Sel> = sels
