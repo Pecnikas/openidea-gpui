@@ -179,9 +179,11 @@ pub(crate) fn check_boxes(backend: &Backend, cx: &App) -> Vec<AnyElement> {
                         )
                         .map(drop)
                     });
-                    let window = window.window_handle();
+                    let (window, workspace) = (window.window_handle(), backend.window.clone());
                     cx.spawn(async move |cx| {
-                        saved.await.ok();
+                        if let Err(e) = saved.await {
+                            cx.update(|cx| super::notify_window(&workspace, e.message, cx));
+                        }
                         window.update(cx, |_, window, _| window.refresh()).ok();
                     })
                     .detach();
