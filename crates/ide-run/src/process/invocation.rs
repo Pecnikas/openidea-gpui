@@ -6,7 +6,7 @@ use crate::{OutputChunk, RunConfig};
 use ide_core::{IdeError, IdeResult};
 use parking_lot::Mutex;
 use std::ffi::OsStr;
-use std::io::{Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 

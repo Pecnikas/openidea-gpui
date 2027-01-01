@@ -1,9 +1,7 @@
 //! Opening and closing documents.
 
 use super::{DocumentEncoding, DocumentInfo, Documents};
-use crate::documents::state::{
-    DocState, Opened, RegEntry, Slot, absolute, clean_snapshot, is_untitled, keys_for,
-};
+use crate::documents::state::{DocState, Opened, RegEntry, Slot, absolute, clean_snapshot, is_untitled, keys_for};
 use crate::settings::file_defaults::EncodingSource;
 use ide_core::{DocId, IdeError, IdeResult, LanguageId};
 use ide_text::{Document, LineEnding};
