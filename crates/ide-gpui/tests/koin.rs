@@ -8,7 +8,6 @@ use ide_gpui::lsp::{GotoRelated, IntelEvent};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
 
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -26,10 +25,7 @@ fn copy_dir(from: &Path, to: &Path) {
 }
 
 fn until(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut gpui_kit::VisualTestContext) -> bool) {
-    rig.until(what, |cx| {
-        cx.executor().advance_clock(Duration::from_millis(100));
-        done(cx)
-    });
+    rig.until_clocked(what, |cx| done(cx));
 }
 
 /// Puts the caret behind `before` in `file` and asks for the related symbol.

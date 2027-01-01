@@ -25,9 +25,7 @@ fn asking(cx: &mut TestAppContext) -> (Rig, Entity<DocView>) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let fixes = state.read_with(&rig.cx, |s, _| s.lsp().code_action_providers[0].clone());
     let found = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let executor = rig.cx.executor();
-    rig.until("the action", |cx| {
-        executor.advance_clock(Duration::from_millis(100));
+    rig.until_clocked("the action", |cx| {
         if found.borrow().is_none() {
             let (fixes, state, found) = (fixes.clone(), state.clone(), found.clone());
             cx.update(|window, cx| {
@@ -49,9 +47,7 @@ fn asking(cx: &mut TestAppContext) -> (Rig, Entity<DocView>) {
 
 fn chooser_open(rig: &mut Rig, title: &str) {
     let ws = rig.ws.clone();
-    let executor = rig.cx.executor();
-    rig.until(title, |cx| {
-        executor.advance_clock(Duration::from_millis(50));
+    rig.until_clocked(title, |cx| {
         ws.read_with(cx, |w, cx| {
             let c = w.chooser().read(cx);
             c.is_open() && c.title() == title && !c.labels().is_empty()
@@ -65,9 +61,7 @@ fn labels(rig: &Rig) -> Vec<String> {
 
 fn prompt(rig: &mut Rig, body: &str) {
     let ws = rig.ws.clone();
-    let executor = rig.cx.executor();
-    rig.until("the text question", |cx| {
-        executor.advance_clock(Duration::from_millis(50));
+    rig.until_clocked("the text question", |cx| {
         ws.read_with(cx, |w, cx| {
             let o = w.overlay().read(cx);
             o.title() == Some("New name") && o.body() == Some(body)
@@ -96,10 +90,7 @@ fn every_field_is_asked_and_the_command_runs_with_the_answers(cx: &mut TestAppCo
     let chooser = rig.ws.read_with(&rig.cx, |w, _| w.chooser().clone());
     rig.cx.update(|window, cx| chooser.update(cx, |c, cx| c.set_query("writ", window, cx)));
     let (executor, c) = (rig.cx.executor(), chooser.clone());
-    rig.until("the searched entry", |cx| {
-        executor.advance_clock(Duration::from_millis(50));
-        c.read_with(cx, |c, _| c.labels() == ["interface io.Writer"])
-    });
+    rig.until_clocked("the searched entry", |cx| c.read_with(cx, |c, _| c.labels() == ["interface io.Writer"]));
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("enter");
 
@@ -121,11 +112,7 @@ fn every_field_is_asked_and_the_command_runs_with_the_answers(cx: &mut TestAppCo
             .lines()
             .find_map(|l| l.strip_prefix("workspace/executeCommand ").map(str::to_owned))
     };
-    let executor = rig.cx.executor();
-    rig.until("the command", |_| {
-        executor.advance_clock(Duration::from_millis(50));
-        ran().is_some()
-    });
+    rig.until_clocked("the command", |_| ran().is_some());
     let sent: serde_json::Value = serde_json::from_str(&ran().unwrap()).unwrap();
     let root = rig.project().canonicalize().unwrap();
     let to = ide_lsp::path_to_uri_string(&root.join("sub dir/new.fk"));

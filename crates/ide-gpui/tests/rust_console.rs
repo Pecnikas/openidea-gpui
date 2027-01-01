@@ -146,8 +146,7 @@ fn console_shows(rig: &mut Rig, tab: usize, what: &'static str) {
 
 fn console_shows_times(rig: &mut Rig, tab: usize, what: &'static str, times: usize) {
     let run = run(rig);
-    rig.until(what, move |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+    rig.until_clocked(what, move |cx| {
         run.read_with(cx, |r, cx| r.view(tab).is_some_and(|v| v.read(cx).text().matches(what).count() >= times))
     });
 }
@@ -249,8 +248,7 @@ fn the_real_evcxr_evaluates_a_value_defined_before(cx: &mut TestAppContext) {
     let (tab, _) = console_ready(&mut rig, None);
     let on_a_line = |rig: &mut Rig, what: &'static str| {
         let run = run(rig);
-        rig.until(what, move |cx| {
-            cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        rig.until_clocked(what, move |cx| {
             run.read_with(cx, |r, cx| r.view(tab).is_some_and(|v| v.read(cx).text().lines().any(|l| l.trim() == what)))
         });
     };

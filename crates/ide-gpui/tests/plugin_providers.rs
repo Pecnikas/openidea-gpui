@@ -59,10 +59,7 @@ fn a_plugins_line_markers_come_when_it_asks(cx: &mut TestAppContext) {
         view.read_with(cx, |v, _| v.decor.marks.plugins().iter().map(|m| m.row).collect::<Vec<_>>())
     };
     command(&mut rig, "schedule", Some("markers:markers.txt 300"));
-    rig.until("the marker", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(100));
-        rows(cx) == [0]
-    });
+    rig.until_clocked("the marker", |cx| rows(cx) == [0]);
     refresh(&mut rig);
 
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -89,10 +86,7 @@ fn a_plugins_line_markers_come_when_it_asks(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert_eq!(rows(&rig.cx), [1], "it follows its line until the plugin answers again");
     command(&mut rig, "refresh-markers", None);
-    rig.until("no markers", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(100));
-        rows(cx).is_empty()
-    });
+    rig.until_clocked("no markers", |cx| rows(cx).is_empty());
 }
 
 /// A plugin's button in the gutter runs its command, not while its line may have changed under it.
@@ -113,18 +107,14 @@ fn a_plugins_gutter_button_runs_its_command(cx: &mut TestAppContext) {
     };
     let click =
         |rig: &mut Rig| rig.cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 0, 0, cx)));
-    rig.until("the button", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(100));
-        rows(cx) == [0]
-    });
+    rig.until_clocked("the button", |cx| rows(cx) == [0]);
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
     rig.cx.simulate_input("x");
     assert!(click(&mut rig));
     rig.settle(std::time::Duration::from_millis(200));
     assert_eq!(ran(), None, "the text has changed since the plugin placed it");
-    rig.until("the command", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(100));
+    rig.until_clocked("the command", |cx| {
         cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 0, 0, cx)));
         ran().is_some()
     });
@@ -158,8 +148,7 @@ fn a_plugin_adds_to_an_open_hover(cx: &mut TestAppContext) {
         cx.executor().advance_clock(std::time::Duration::from_millis(600));
         shown(cx).is_some()
     });
-    rig.until("the plugin's part", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(50));
+    rig.until_clocked("the plugin's part", |cx| {
         shown(cx)
             .is_some_and(|t| t.contains("docs of widget") && t.ends_with("\n\n---\n\nDelayed documentation fixture"))
     });
@@ -191,10 +180,7 @@ fn run_configurations_are_listed_again_when_a_plugin_asks(cx: &mut TestAppContex
         ..RunCommand::default()
     };
     rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
-    rig.until("the new list", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(100));
-        configs(cx).iter().any(|n| n == "Target two")
-    });
+    rig.until_clocked("the new list", |cx| configs(cx).iter().any(|n| n == "Target two"));
 }
 
 /// A plugin's index of the project: found when it is installed, kept up by edits and by changes on disk. It puts icons
@@ -221,10 +207,7 @@ fn a_plugins_index_leads_from_a_reference_to_its_definition(cx: &mut TestAppCont
         view.read_with(cx, |v, _| v.decor.marks.plugins().iter().map(|m| m.row).collect::<Vec<_>>())
     };
     let wait = |rig: &mut Rig, want: &[u32]| {
-        rig.until("the icons", |cx| {
-            cx.executor().advance_clock(std::time::Duration::from_millis(50));
-            rows(cx) == want
-        });
+        rig.until_clocked("the icons", |cx| rows(cx) == want);
     };
     wait(&mut rig, &[0, 1]);
 

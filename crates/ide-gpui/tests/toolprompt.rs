@@ -31,6 +31,7 @@ fn actions(rig: &common::Rig) -> Vec<(String, Vec<&'static str>)> {
 fn a_missing_server_offers_its_install_and_a_missing_jdk_offers_the_download(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
+    common::show_install_offers(&mut rig);
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let listed = Rc::new(RefCell::new(None));
     let sink = listed.clone();

@@ -12,7 +12,6 @@ use ide_gpui::workspace::Workspace;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
 
 const CODE: &str = "src/main/kotlin/com/example/orders";
 const TESTS: &str = "src/test/kotlin/com/example/orders/OrderRoutesTest.kt";
@@ -40,10 +39,7 @@ fn shop(cx: &mut TestAppContext) -> Rig {
 }
 
 fn until(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
-    rig.until(what, |cx| {
-        cx.executor().advance_clock(Duration::from_millis(100));
-        done(cx)
-    });
+    rig.until_clocked(what, |cx| done(cx));
 }
 
 /// The file of the active editor below the project and the line of its caret.

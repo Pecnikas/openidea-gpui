@@ -406,8 +406,7 @@ fn the_kotlin_superclass_card_moves_the_chosen_members_to_a_new_class(cx: &mut T
     let base = rig.project().join("AbstractShop.kt");
     // The host writes the new class off the UI thread: wait for it in real time, as `Rig::until` does.
     let (executor, v) = (rig.cx.executor(), view.clone());
-    rig.until("the members moved to AbstractShop", move |cx| {
-        executor.advance_clock(std::time::Duration::from_millis(50));
+    rig.until_clocked("the members moved to AbstractShop", move |cx| {
         v.read_with(cx, |v, cx| v.text(cx)).contains("class Shop : AbstractShop() {")
     });
     let text = view.read_with(&rig.cx, |v, cx| v.text(cx));
@@ -837,11 +836,7 @@ fn a_failed_apply_gives_the_card_back_to_the_user(cx: &mut TestAppContext) {
 /// Waits for the notification `text`; one about a missing language server may come before or after it.
 fn told(rig: &mut Rig, text: &str) {
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
-    let executor = rig.cx.executor();
-    rig.until(text, |cx| {
-        executor.advance_clock(std::time::Duration::from_millis(50));
-        overlay.read_with(cx, |o, _| o.log().iter().any(|n| n.text == text))
-    });
+    rig.until_clocked(text, |cx| overlay.read_with(cx, |o, _| o.log().iter().any(|n| n.text == text)));
 }
 
 /// What the host answers is told in its own words, without the kind of the error.
@@ -873,13 +868,11 @@ fn change_signature_asks_for_the_go_function(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(17..17, cx)));
     rig.cx.dispatch_action(ide_gpui::lsp::RefactorSignature);
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
-    let executor = rig.cx.executor();
     let says = |cx: &gpui_kit::VisualTestContext, what: &str| {
         overlay.read_with(cx, |o, _| o.log().iter().any(|n| n.text.contains(what)))
     };
     let not_offered = "The language server does not offer it here";
-    rig.until("the card or its error", |cx| {
-        executor.advance_clock(std::time::Duration::from_millis(50));
+    rig.until_clocked("the card or its error", |cx| {
         view.read_with(cx, |v, _| v.sig.is_some()) || says(cx, "requires gopls 0.17") || says(cx, not_offered)
     });
     assert!(!says(&rig.cx, not_offered));

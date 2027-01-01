@@ -31,8 +31,7 @@ fn runs(rig: &Rig) -> usize {
 }
 
 fn settled(rig: &mut Rig, panel: &Entity<GradlePanel>, what: &str) {
-    rig.until(what, |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
+    rig.until_clocked(what, |cx| {
         panel.read_with(cx, |p, _| !p.is_syncing() && p.models().iter().all(|m| m.synced_at.is_some() && !m.stale))
     });
 }
@@ -50,10 +49,7 @@ fn a_change_outside_the_editor_reloads_a_loaded_build(cx: &mut TestAppContext) {
     reload(&mut rig, &panel);
     std::fs::write(&hold, "").unwrap();
     std::fs::write(&script, "ext.pulled = 1\n").unwrap();
-    rig.until("the automatic reload", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
-        panel.read_with(cx, |p, _| p.is_syncing())
-    });
+    rig.until_clocked("the automatic reload", |cx| panel.read_with(cx, |p, _| p.is_syncing()));
 
     // One that comes while the reload runs is loaded after it.
     std::fs::write(&script, "ext.pulled = 2\n").unwrap();
@@ -80,10 +76,7 @@ fn an_edit_saved_in_the_editor_only_offers_the_reload(cx: &mut TestAppContext) {
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
     rig.cx.simulate_input("ext.typed = 1");
     editor.update(&mut rig.cx, |v, cx| v.save(cx));
-    rig.until("the stale model", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
-        panel.read_with(cx, |p, _| p.models().iter().any(|m| m.stale))
-    });
+    rig.until_clocked("the stale model", |cx| panel.read_with(cx, |p, _| p.models().iter().any(|m| m.stale)));
     rig.cx.run_until_parked();
     assert_eq!(runs(&rig), 1);
     assert!(rig.cx.debug_bounds("load-changes").is_some());

@@ -8,7 +8,6 @@ use gpui_kit::{Entity, Hsla, TestAppContext};
 use ide_gpui::decor;
 use ide_gpui::editor::DocView;
 use std::path::Path;
-use std::time::Duration;
 
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -34,10 +33,7 @@ fn rig_of(cx: &mut TestAppContext, name: &str) -> Rig {
 
 fn until(rig: &mut Rig, what: &str, view: &Entity<DocView>, mut done: impl FnMut(&DocView, &gpui_kit::App) -> bool) {
     let view = view.clone();
-    rig.until(what, |cx| {
-        cx.executor().advance_clock(Duration::from_millis(100));
-        view.read_with(cx, |v, cx| done(v, cx))
-    });
+    rig.until_clocked(what, |cx| view.read_with(cx, |v, cx| done(v, cx)));
 }
 
 /// The row of the first line with `part`.

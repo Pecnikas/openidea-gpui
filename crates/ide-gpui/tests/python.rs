@@ -2024,10 +2024,7 @@ fn the_python_console_runs_statements_and_blocks_lists_variables_and_survives_a_
     rig.cx.simulate_input("Tasks().a");
     rig.cx.simulate_keystrokes("ctrl-space");
     let c = console.clone();
-    rig.until("the completions", move |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(200));
-        c.read_with(cx, |c, _| !c.completions.is_empty())
-    });
+    rig.until_clocked("the completions", move |cx| c.read_with(cx, |c, _| !c.completions.is_empty()));
     let offered: Vec<String> =
         console.read_with(&rig.cx, |c, _| c.completions.iter().map(|i| i.name.clone()).collect());
     assert_eq!(offered, ["add", "all"]);
@@ -2212,10 +2209,8 @@ fn stub_marks(rig: &Rig, view: &Entity<ide_gpui::editor::DocView>) -> Vec<(u32, 
 }
 
 fn wait_marks(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, what: &str, count: usize) {
-    let executor = rig.cx.executor();
     let v = view.clone();
-    rig.until(what, move |cx| {
-        executor.advance_clock(std::time::Duration::from_millis(100));
+    rig.until_clocked(what, move |cx| {
         v.read_with(cx, |v, _| {
             let mut n = 0;
             v.decor

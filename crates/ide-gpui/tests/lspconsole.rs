@@ -6,7 +6,6 @@ use common::rig_fake;
 use gpui_kit::{Modifiers, TestAppContext};
 use ide_core::{Pos, Range};
 use ide_gpui::workspace::ToolId;
-use std::time::Duration;
 
 #[gpui_kit::test]
 fn the_console_opens_from_the_servers_popup_and_traces_when_asked(cx: &mut TestAppContext) {
@@ -37,9 +36,7 @@ fn the_console_opens_from_the_servers_popup_and_traces_when_asked(cx: &mut TestA
     let rt = tokio::runtime::Runtime::new().unwrap();
     let range = Range { start: Pos::new(0, 0), end: Pos::new(0, 5) };
     rt.block_on(ide_host::ops::lsp::lsp_inlay_hints(&backend.host, &backend.window, doc, range)).unwrap();
-    let executor = rig.cx.executor();
-    rig.until("a request in the trace", |cx| {
-        executor.advance_clock(Duration::from_millis(600));
+    rig.until_clocked("a request in the trace", |cx| {
         panel.read_with(cx, |p, _| {
             p.trace.as_ref().is_some_and(|t| t.rows.iter().any(|r| r.method == "textDocument/inlayHint"))
         })
@@ -52,10 +49,7 @@ fn the_console_opens_from_the_servers_popup_and_traces_when_asked(cx: &mut TestA
 
     // Hidden, the window stops reading.
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_tool(ToolId::Problems, window, cx)));
-    rig.until("the poll to stop", |cx| {
-        executor.advance_clock(Duration::from_millis(600));
-        !panel.read_with(cx, |p, _| p.polling())
-    });
+    rig.until_clocked("the poll to stop", |cx| !panel.read_with(cx, |p, _| p.polling()));
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_tool(ToolId::LspConsole, window, cx)));
 
     let old: Vec<u64> = panel.read_with(&rig.cx, |p, _| {

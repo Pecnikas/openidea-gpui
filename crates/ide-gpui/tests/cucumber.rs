@@ -5,7 +5,6 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
 use ide_gpui::editor::DocView;
-use std::time::Duration;
 
 const FEATURE: &[u8] = b"Feature: Cart
   Scenario: Add
@@ -43,8 +42,7 @@ fn open_at(rig: &mut Rig, name: &str, before: &str) -> Entity<DocView> {
 fn arrived(rig: &mut Rig, name: &str, line: Option<u32>) -> Entity<DocView> {
     let file = rig.project().join(name);
     let ws = rig.ws.clone();
-    rig.until("the editor", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
+    rig.until_clocked("the editor", |cx| {
         ws.read_with(cx, |w, cx| {
             w.active_editor(cx).is_some_and(|v| {
                 let v = v.read(cx);
@@ -77,10 +75,7 @@ fn an_undefined_step_is_marked_and_its_definition_created(cx: &mut TestAppContex
             intel.diagnostics_for(&path).iter().map(|d| d.message.clone()).collect::<Vec<_>>()
         })
     };
-    rig.until("the warning", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(400));
-        !messages(cx).is_empty()
-    });
+    rig.until_clocked("the warning", |cx| !messages(cx).is_empty());
     assert_eq!(messages(&rig.cx), ["Undefined step reference: I pay 5 EUR"]);
     context_action(&mut rig, &view, "Create step definition 'I pay 5 EUR'");
     let steps = arrived(&mut rig, "features/steps/cart.steps.js", Some(7));
@@ -89,10 +84,7 @@ fn an_undefined_step_is_marked_and_its_definition_created(cx: &mut TestAppContex
         "\n\nThen('I pay {int} EUR', async function (int) {\n  // Write code here that turns the phrase above into concrete actions\n  return 'pending';\n});\n"
     ), "{text}");
     rig.cx.simulate_keystrokes("cmd-s");
-    rig.until("no warning", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(400));
-        messages(cx).is_empty()
-    });
+    rig.until_clocked("no warning", |cx| messages(cx).is_empty());
 }
 fn context_action(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, title: &'static str) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());

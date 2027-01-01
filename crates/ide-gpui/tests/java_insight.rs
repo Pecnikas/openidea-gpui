@@ -5,7 +5,6 @@ mod common;
 use common::Rig;
 use gpui_kit::{Entity, TestAppContext};
 use ide_gpui::decor::MarkKind;
-use std::time::Duration;
 
 /// A trusted project whose Java files the fake server answers for.
 fn rig_java(cx: &mut TestAppContext, files: &[(&str, &[u8])]) -> Rig {
@@ -270,17 +269,11 @@ fn a_dependency_declared_twice_is_marked_and_removed_from_the_context_actions(cx
             intel.diagnostics_for(&path).iter().map(|d| d.message.clone()).collect::<Vec<_>>()
         })
     };
-    rig.until("the warnings", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(400));
-        messages(cx).len() == 2
-    });
+    rig.until_clocked("the warnings", |cx| messages(cx).len() == 2);
     assert_eq!(messages(&rig.cx)[1], "Duplicate dependency 'org.projectlombok:lombok' (also declared on line 7)");
     context_action(&mut rig, &view, "Remove duplicate dependency");
     assert_eq!(text_of(&rig, &view), pom(&first));
-    rig.until("no warnings", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(400));
-        messages(cx).is_empty()
-    });
+    rig.until_clocked("no warnings", |cx| messages(cx).is_empty());
 }
 
 #[gpui_kit::test]
@@ -294,8 +287,7 @@ fn mistakes_in_a_pom_are_marked_and_what_is_missing_is_added(cx: &mut TestAppCon
     let view = open_at(&mut rig, "pom.xml", "${li");
     let (ws, path) = (rig.ws.clone(), view.read_with(&rig.cx, |v, _| v.path.clone()));
     let until = |rig: &mut Rig, wanted: &[&str]| {
-        rig.until(&format!("{wanted:?}"), |cx| {
-            cx.executor().advance_clock(Duration::from_millis(400));
+        rig.until_clocked(&format!("{wanted:?}"), |cx| {
             let mut found: Vec<_> = ws.read_with(cx, |w, cx| {
                 w.intel().read(cx).diagnostics_for(&path).iter().map(|d| d.message.clone()).collect()
             });
@@ -388,8 +380,7 @@ fn spaces_empty_elements_and_unknown_versions_are_marked(cx: &mut TestAppContext
     for (name, _, message) in files {
         let view = open_at(&mut rig, name, if name == "a.xml" { "<b>" } else { "=" });
         let (ws, path) = (rig.ws.clone(), view.read_with(&rig.cx, |v, _| v.path.clone()));
-        rig.until(message, |cx| {
-            cx.executor().advance_clock(Duration::from_millis(400));
+        rig.until_clocked(message, |cx| {
             ws.read_with(cx, |w, cx| w.intel().read(cx).diagnostics_for(&path).iter().any(|d| d.message == message))
         });
         if name == "a.properties" {
@@ -407,8 +398,7 @@ fn a_java_inspection_marks_and_fixes_without_the_server(cx: &mut TestAppContext)
     let view = open_at(&mut rig, "A.java", "for (");
     let (ws, path) = (rig.ws.clone(), view.read_with(&rig.cx, |v, _| v.path.clone()));
     let marked = |rig: &mut Rig, wanted: &[&str]| {
-        rig.until(&format!("{wanted:?}"), |cx| {
-            cx.executor().advance_clock(Duration::from_millis(400));
+        rig.until_clocked(&format!("{wanted:?}"), |cx| {
             ws.read_with(cx, |w, cx| {
                 let found = w.intel().read(cx).diagnostics_for(&path);
                 let own = found.iter().filter(|d| d.source.as_deref() == Some("Java"));
@@ -448,8 +438,7 @@ fn a_dependency_is_typed_with_completion_and_an_artifact_brings_its_group_and_ve
     let view = open_at(&mut rig, "pom.xml", "<dependencies>\n    ");
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let offered = |rig: &mut Rig, label: &'static str| {
-        rig.until(label, |cx| {
-            cx.executor().advance_clock(Duration::from_millis(50));
+        rig.until_clocked(label, |cx| {
             state.read_with(cx, |s, _| {
                 let menu = s.completion_menu_state();
                 menu.open && menu.items.first().is_some_and(|i| i.label == label)

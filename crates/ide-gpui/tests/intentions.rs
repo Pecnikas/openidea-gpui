@@ -133,10 +133,7 @@ fn marked(rig: &mut Rig, expected: &[&str]) {
             w.intel().read(cx).diagnostics_for(&path).iter().map(|d| d.message.clone()).collect::<Vec<_>>()
         })
     };
-    rig.until("the problems", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(400));
-        messages(cx) == expected
-    });
+    rig.until_clocked("the problems", |cx| messages(cx) == expected);
 }
 
 #[gpui_kit::test]

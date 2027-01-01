@@ -35,10 +35,7 @@ fn run(rig: &Rig) -> Entity<Run> {
 }
 
 fn until(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut gpui_kit::VisualTestContext) -> bool) {
-    rig.until(what, |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(100));
-        done(cx)
-    });
+    rig.until_clocked(what, |cx| done(cx));
 }
 
 fn project(rig: &Rig) -> PathBuf {

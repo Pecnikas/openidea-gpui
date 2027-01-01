@@ -29,6 +29,7 @@ fn installing_gopls_from_the_balloon_starts_it_for_the_open_file(cx: &mut TestAp
         unsafe { std::env::set_var("PATH", ide_tools::path_with_tools(&data, &path)) };
     });
     rig.trust();
+    common::show_install_offers(&mut rig);
     let file = rig.project().join("shop/pkg/money/money.go");
     let opened = file.clone();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(opened, None, window, cx)));

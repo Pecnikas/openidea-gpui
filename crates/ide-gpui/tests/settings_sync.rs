@@ -122,10 +122,7 @@ fn a_question_after_a_sync_from_settings_is_told_again(cx: &mut TestAppContext) 
     assert_eq!(done.get(), Some(true));
     // The settings watcher (once a second, real time) reports the write too, and that starts the delay again,
     // also while the sync the write started runs: keep the test clock moving until the question comes.
-    rig.until("the second question", |cx| {
-        cx.executor().advance_clock(Duration::from_secs(1));
-        asked(cx) == 2
-    });
+    rig.until_clocked("the second question", |cx| asked(cx) == 2);
     assert_eq!(font_size(&mut rig.cx), 25.0, "nothing is applied before the user answers");
 }
 

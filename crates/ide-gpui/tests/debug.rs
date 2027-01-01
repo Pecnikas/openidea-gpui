@@ -1907,10 +1907,7 @@ fn attach_rows(
     done: impl Fn(&[ide_dap::attach::AttachableProcess]) -> bool,
 ) -> Vec<ide_dap::attach::AttachableProcess> {
     let d = dialog.clone();
-    rig.until(what, |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_secs(2));
-        d.read_with(cx, |d, cx| done(&d.rows(cx)))
-    });
+    rig.until_clocked(what, |cx| d.read_with(cx, |d, cx| done(&d.rows(cx))));
     dialog.read_with(&rig.cx, |d, cx| d.rows(cx))
 }
 

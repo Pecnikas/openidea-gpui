@@ -75,11 +75,7 @@ fn the_editor_menu_opens_the_history_and_revert_writes_a_revision_back(cx: &mut 
     let chosen = |cx: &gpui_kit::VisualTestContext| {
         tab.read_with(cx, |t, _| t.history.as_ref().map(|h| (h.entries.len(), h.entries[h.active].id.clone())).unwrap())
     };
-    let executor = rig.cx.executor();
-    rig.until("the revert in the list", |cx| {
-        executor.advance_clock(std::time::Duration::from_millis(50));
-        chosen(cx).0 > n
-    });
+    rig.until_clocked("the revert in the list", |cx| chosen(cx).0 > n);
     let (len, reverted) = chosen(&rig.cx);
     tab.read_with(&rig.cx, |t, _| {
         let h = t.history.as_ref().unwrap();

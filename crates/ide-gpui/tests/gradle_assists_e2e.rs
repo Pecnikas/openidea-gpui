@@ -10,7 +10,6 @@ mod common;
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
 use ide_gpui::editor::DocView;
-use std::time::Duration;
 
 const CATALOG: &[u8] = b"[versions]\nktor = \"2.3.4\"\n\n[libraries]\nktor-client = { module = \"io.ktor:ktor-client-core\", version.ref = \"ktor\" }\n";
 const SCRIPT: &str = "plugins { java }\nrepositories { mavenCentral() }\ndependencies {\n    implementation(libs.ktor.client)\n    implementation(\"org.slf4j:slf4j-api:1.7.36\")\n    implementation(\"org.jetbrains.kotlinx:kotlinx-coroutines-\")\n}\n";
@@ -59,8 +58,7 @@ fn outdated_versions_catalog_aliases_and_coordinates_in_a_build_script(cx: &mut 
     let view = open(&mut rig, "build.gradle.kts");
 
     // The hint on 1.7.36.
-    rig.until("the versions", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(50));
+    rig.until_clocked("the versions", |cx| {
         view.read_with(cx, |v, _| v.updates.items.iter().any(|u| u.package == "org.slf4j:slf4j-api"))
     });
     let update = view.read_with(&rig.cx, |v, _| {
@@ -87,8 +85,7 @@ fn outdated_versions_catalog_aliases_and_coordinates_in_a_build_script(cx: &mut 
     let at = text.find("kotlinx-coroutines-\"").unwrap() + "kotlinx-coroutines-".len();
     caret(&mut rig, &view, at);
     rig.cx.simulate_keystrokes("c");
-    rig.until("the artifacts", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(50));
+    rig.until_clocked("the artifacts", |cx| {
         state.read_with(cx, |s, _| s.completion_menu_state().items.iter().any(|i| i.label == "kotlinx-coroutines-core"))
     });
     let labels: Vec<String> =

@@ -153,10 +153,7 @@ fn changes_during_a_pass_start_one_more_and_not_one_each(cx: &mut TestAppContext
         change(&mut rig);
     }
     assert_eq!(passes(&rig), start + 1, "the changes wait for the pass");
-    rig.until("the pass after them", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(100));
-        panel.read_with(cx, |p, _| p.passes() == start + 2)
-    });
+    rig.until_clocked("the pass after them", |cx| panel.read_with(cx, |p, _| p.passes() == start + 2));
     rig.settle(Duration::from_millis(300));
     assert_eq!(passes(&rig), start + 2, "one pass for all of them");
 }
@@ -181,8 +178,7 @@ fn axum_routes_have_icons_and_the_ones_that_panic_are_marked_and_fixed(cx: &mut 
         ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap()
     };
     let marked = |rig: &mut Rig, wanted: &[(u32, &str)]| {
-        rig.until(&format!("{wanted:?}"), |cx| {
-            cx.executor().advance_clock(std::time::Duration::from_millis(500));
+        rig.until_clocked(&format!("{wanted:?}"), |cx| {
             ws.read_with(cx, |w, cx| {
                 let path = w.active_editor(cx).unwrap().read(cx).path.clone();
                 let found = w.intel().read(cx).diagnostics_for(&path);
@@ -241,8 +237,7 @@ fn python_routes_have_icons_and_a_client_s_call_leads_to_its_route(cx: &mut Test
         ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap()
     };
     let view = open(&mut rig, "app/main.py");
-    rig.until("the icons", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(500));
+    rig.until_clocked("the icons", |cx| {
         let marks = view.read_with(cx, |v, _| v.decor.marks.endpoints());
         marks.into_iter().map(|(row, e)| (row, e.method)).collect::<Vec<_>>() == [(5, "GET".into()), (10, "WS".into())]
     });

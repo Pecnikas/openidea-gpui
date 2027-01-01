@@ -30,8 +30,7 @@ fn a_hand_edited_schema_mapping_validates_the_open_file(cx: &mut TestAppContext)
         "[[jsonSchemas]]\nname = \"config\"\nschema = \"schema.json\"\nfiles = [\"config.yaml\"]\n",
     )
     .unwrap();
-    rig.until("the schema's diagnostic", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
+    rig.until_clocked("the schema's diagnostic", |cx| {
         std::thread::sleep(Duration::from_millis(20));
         intel.read_with(cx, |i, _| i.diagnostics_for(&file).iter().any(|d| d.message.contains("Incorrect type")))
     });

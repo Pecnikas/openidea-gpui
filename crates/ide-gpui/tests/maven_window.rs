@@ -6,7 +6,6 @@ use common::rig_with;
 use gpui_kit::TestAppContext;
 use ide_gpui::loadchanges::LoadTool;
 use ide_gpui::workspace::ToolId;
-use std::time::Duration;
 
 const FILES: &[(&str, &[u8])] = &[
     (
@@ -141,10 +140,7 @@ fn a_pom_under_another_name_is_a_build_file_too(cx: &mut TestAppContext) {
     rig.until("the module", |cx| listed(cx, "before"));
     let pom = rig.project().join("tool/build.xml");
     std::fs::write(&pom, tool("after")).unwrap();
-    rig.until("the changed module", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
-        listed(cx, "after")
-    });
+    rig.until_clocked("the changed module", |cx| listed(cx, "after"));
 
     let changes = rig.ws.read_with(&rig.cx, |w, _| w.load_changes().clone());
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(pom.clone(), None, window, cx)));
@@ -195,10 +191,7 @@ fn a_reload_reads_the_build_and_an_edit_makes_it_stale(cx: &mut TestAppContext) 
     assert!(changes.read_with(&rig.cx, |c, _| c.of(&pom)).is_none());
     let text = std::fs::read_to_string(&pom).unwrap().replace("4.13.2", "4.13.1");
     std::fs::write(&pom, text).unwrap();
-    rig.until("the change", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
-        changes.read_with(cx, |c, _| c.of(&pom).is_some())
-    });
+    rig.until_clocked("the change", |cx| changes.read_with(cx, |c, _| c.of(&pom).is_some()));
 }
 
 #[cfg(unix)]

@@ -45,9 +45,7 @@ fn the_gutter_run_of_a_module_test_goes_through_the_wrapper_of_the_build(cx: &mu
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
-    let executor = rig.cx.executor();
-    rig.until("the run targets", |cx| {
-        executor.advance_clock(std::time::Duration::from_millis(100));
+    rig.until_clocked("the run targets", |cx| {
         cx.update(|window, _| window.refresh());
         view.read_with(cx, |v, _| v.decor.marks.nth(4, 0).is_some())
     });

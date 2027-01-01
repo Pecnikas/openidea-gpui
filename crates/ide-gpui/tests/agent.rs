@@ -4132,10 +4132,8 @@ fn a_background_commands_output_is_followed_until_it_is_closed(cx: &mut TestAppC
     assert!(!rig::shown(a.cx(), "agent-background-output"));
     click(a.cx(), "agent-background-output-bg1");
     let read = |a: &mut AgentRig, want: &str| {
-        let executor = a.cx().executor();
         let panel = a.panel.clone();
-        rig::until(a.cx(), want, |cx| {
-            executor.advance_clock(std::time::Duration::from_millis(500));
+        rig::until_clocked(a.cx(), want, |cx| {
             panel.read_with(cx, |p, _| p.output.as_ref().is_some_and(|o| o.text().ends_with(want)))
         });
     };

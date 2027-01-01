@@ -87,12 +87,27 @@ pub fn agent_rig(cx: &mut TestAppContext, files: &[(&str, &[u8])], git: bool) ->
     AgentRig { rig, panel, log }
 }
 
-pub fn until(cx: &mut VisualTestContext, what: &str, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
+pub fn until(cx: &mut VisualTestContext, what: &str, done: impl FnMut(&mut VisualTestContext) -> bool) {
+    wait(cx, Clock::still_for(STILL), what, done);
+}
+
+/// `until` with the test clock running from the start, as `Rig::until_clocked`.
+pub fn until_clocked(cx: &mut VisualTestContext, what: &str, done: impl FnMut(&mut VisualTestContext) -> bool) {
+    wait(cx, Clock::still_for(Duration::ZERO), what, done);
+}
+
+fn wait(
+    cx: &mut VisualTestContext,
+    mut clock: Clock,
+    what: &str,
+    mut done: impl FnMut(&mut VisualTestContext) -> bool,
+) {
     let end = Instant::now() + Duration::from_secs(60);
     while !done(cx) {
         assert!(Instant::now() < end, "timed out waiting for {what}");
         cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
+        clock.follow(cx);
     }
 }
 

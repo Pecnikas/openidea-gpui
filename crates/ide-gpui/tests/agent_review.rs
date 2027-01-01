@@ -8,7 +8,7 @@ mod rig;
 use gpui_kit::{Entity, Modifiers, TestAppContext, px};
 use ide_gpui::agent::review::{self, Answer, button_bounds};
 use ide_gpui::editor::DocView;
-use rig::{AgentRig, agent_rig, click, shown, until};
+use rig::{AgentRig, agent_rig, click, shown, until, until_clocked};
 use std::path::PathBuf;
 
 const BASE: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
@@ -88,9 +88,7 @@ fn front(a: &mut AgentRig, file: &PathBuf) -> Entity<DocView> {
 /// Waits until `view` shows `n` edits, laid out.
 fn edits(a: &mut AgentRig, view: &Entity<DocView>, n: usize) {
     let view = view.clone();
-    let executor = a.cx().executor();
-    until(a.cx(), &format!("{n} edits"), |cx| {
-        executor.advance_clock(std::time::Duration::from_millis(100));
+    until_clocked(a.cx(), &format!("{n} edits"), |cx| {
         cx.update(|window, _| window.refresh());
         view.read_with(cx, |v, _| v.review.count()) == n
     });

@@ -9,7 +9,6 @@ use ide_gpui::editor::DocView;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
-use std::time::Duration;
 
 fn open(cx: &mut TestAppContext, files: &[(&str, &str)], server: &str) -> (Rig, Entity<DocView>) {
     let bytes: Vec<_> = files.iter().map(|(name, text)| (*name, text.as_bytes())).collect();
@@ -38,8 +37,7 @@ fn inline(rig: &mut Rig, view: &Entity<DocView>, title: &'static str, at: usize,
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let fixes = state.read_with(&rig.cx, |s, _| s.lsp().code_action_providers[0].clone());
     let (found, executor) = (Rc::new(RefCell::new(None)), rig.cx.executor());
-    rig.until("the action", |cx| {
-        executor.advance_clock(Duration::from_millis(100));
+    rig.until_clocked("the action", |cx| {
         let (fixes, state, into) = (fixes.clone(), state.clone(), found.clone());
         cx.update(|window, cx| {
             let asked = fixes.code_actions(state, at..at, window, cx);
@@ -61,8 +59,7 @@ fn inline(rig: &mut Rig, view: &Entity<DocView>, title: &'static str, at: usize,
     });
     let text = |rig: &mut Rig, what: &str, wanted: &str| {
         let (executor, view) = (rig.cx.executor(), view.clone());
-        rig.until(what, |cx| {
-            executor.advance_clock(Duration::from_millis(50));
+        rig.until_clocked(what, |cx| {
             view.read_with(cx, |v, cx| v.text(cx)) != if what == "the edit" { before.as_str() } else { expected }
         });
         assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), wanted, "{what}");
@@ -102,9 +99,7 @@ fn an_inlined_rust_call_gets_its_brackets(cx: &mut TestAppContext) {
     let file = rig.project().join("other.rs");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), other, "the other file is undone too");
     rig.cx.dispatch_action(gpui_kit::component::input::Redo);
-    let executor = rig.cx.executor();
-    rig.until("the other file", |_| {
-        executor.advance_clock(Duration::from_millis(50));
+    rig.until_clocked("the other file", |_| {
         std::fs::read_to_string(&file).unwrap() == "fn g(y: i32) -> i32 { -(y + 1) }\n"
     });
 }

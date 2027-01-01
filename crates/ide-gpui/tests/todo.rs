@@ -96,16 +96,10 @@ fn a_file_changed_on_disk_is_scanned_again_and_the_scope_tab_lists_the_open_file
     scanned(&mut rig, &panel);
     std::fs::write(rig.project().join("b.rs"), b"// FIXME: later\n").unwrap();
     let p = panel.clone();
-    rig.until("the rescan", move |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
-        p.read_with(cx, |p, cx| p.shown(cx).len() == 2)
-    });
+    rig.until_clocked("the rescan", move |cx| p.read_with(cx, |p, cx| p.shown(cx).len() == 2));
     std::fs::remove_file(rig.project().join("a.rs")).unwrap();
     let p = panel.clone();
-    rig.until("the removal", move |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
-        p.read_with(cx, |p, cx| p.shown(cx).len() == 1)
-    });
+    rig.until_clocked("the removal", move |cx| p.read_with(cx, |p, cx| p.shown(cx).len() == 1));
 
     let file = rig.project().join("b.rs");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
@@ -204,8 +198,7 @@ fn a_save_that_keeps_the_todo_comments_does_not_redraw_the_list(cx: &mut TestApp
     assert_eq!(drawn.get(), 0, "nothing changed");
     std::fs::write(rig.project().join("a.rs"), b"// TODO: two\nfn a() { work(); }\n").unwrap();
     let p = panel.clone();
-    rig.until("the new text", move |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
+    rig.until_clocked("the new text", move |cx| {
         p.read_with(cx, |p, cx| p.shown(cx)[0].1 == [item(0, "TODO", "TODO: two")])
     });
     assert!(drawn.get() > 0);

@@ -232,8 +232,7 @@ fn methods(log: &Path) -> BTreeMap<String, usize> {
 /// Until the fake server's log has stayed the same through several rounds of time passing.
 fn settle(rig: &mut common::Rig, log: &Path) {
     let (mut seen, mut quiet) = (methods(log), 0);
-    rig.until("the server to be quiet", |cx| {
-        cx.executor().advance_clock(Duration::from_secs(1));
+    rig.until_clocked("the server to be quiet", |cx| {
         std::thread::sleep(Duration::from_millis(150));
         let now = methods(log);
         quiet = if now == seen { quiet + 1 } else { 0 };

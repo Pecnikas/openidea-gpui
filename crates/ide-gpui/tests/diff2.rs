@@ -460,8 +460,7 @@ fn type_at(rig: &mut Rig, tab: &Entity<DiffTab>, at: usize, text: &str) {
 
 fn hunks_follow(rig: &mut Rig, tab: &Entity<DiffTab>, n: usize) {
     let tab = tab.clone();
-    rig.until("the hunks to follow the text", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    rig.until_clocked("the hunks to follow the text", |cx| {
         tab.read_with(cx, |t, _| !t.is_loading() && t.hunks().len() == n)
     });
 }
@@ -604,8 +603,7 @@ fn the_stage_arrow_takes_the_hunk_of_the_saved_text(cx: &mut TestAppContext) {
     refresh(&mut rig, &git);
     wait(&mut rig, &git, "the saved change", |g| g.revision > revision && g.unstaged().len() == 1);
     let doc = tab.read_with(&rig.cx, |t, _| t.doc().cloned().unwrap());
-    rig.until("a clean buffer and the hunks of the saved text", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    rig.until_clocked("a clean buffer and the hunks of the saved text", |cx| {
         !doc.read_with(cx, |d, _| d.is_dirty())
             && tab.read_with(cx, |t, _| {
                 !t.is_loading() && t.hunks().len() == 2 && t.sides().is_some_and(|s| s.1.starts_with("ADDED\n"))
@@ -647,8 +645,7 @@ fn a_stage_click_on_a_diff_that_changed_since_it_was_drawn_stages_nothing(cx: &m
     rig.cx.dispatch_action(ide_gpui::workspace::Save);
     rig.until("the file on disk", |_| std::fs::read_to_string(&a).is_ok_and(|t| t.starts_with("TOP\n")));
     let doc = tab.read_with(&rig.cx, |t, _| t.doc().cloned().unwrap());
-    rig.until("a clean buffer and the hunks of the saved text", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    rig.until_clocked("a clean buffer and the hunks of the saved text", |cx| {
         !doc.read_with(cx, |d, _| d.is_dirty())
             && tab.read_with(cx, |t, _| !t.is_loading() && t.hunks().len() == 2 && t.diff_version() != drawn)
     });
@@ -846,8 +843,7 @@ fn typing_right_after_staging_diffs_against_the_new_index(cx: &mut TestAppContex
     type_at_end(&mut rig, &tab, "X\n");
     wait(&mut rig, &git, "TWO staged", |g| g.staged().len() == 1);
     assert!(git_cli(&dir, &["diff", "--cached"]).contains("+TWO"));
-    rig.until("hunks against the new index", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(200));
+    rig.until_clocked("hunks against the new index", |cx| {
         tab.read_with(cx, |t, _| {
             !t.is_loading()
                 && t.sides().is_some_and(|s| {

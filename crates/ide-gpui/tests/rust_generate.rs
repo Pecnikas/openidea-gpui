@@ -189,8 +189,7 @@ fn optimize_imports_drops_an_unused_one_and_completion_imports_what_it_inserts(c
     });
     // Enter at once, before the item's resolve (which brings the import) has answered.
     rig.cx.simulate_keystrokes("enter");
-    rig.until("the import", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(20));
+    rig.until_clocked("the import", |cx| {
         let t = text(cx);
         t.contains("use std::collections::{BTreeMap, HashSet};\n") || t.contains("use std::collections::HashSet;\n")
     });

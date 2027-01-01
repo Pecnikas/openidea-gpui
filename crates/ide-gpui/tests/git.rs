@@ -1264,9 +1264,7 @@ fn a_file_changed_outside_the_editor_shows_up_as_a_change(cx: &mut TestAppContex
     }
     std::fs::write(dir.join("a.txt"), "changed outside\n").unwrap();
     std::fs::write(dir.join("new.txt"), "n\n").unwrap();
-    let executor = rig.cx.executor();
-    rig.until("both files in the changes", |cx| {
-        executor.advance_clock(std::time::Duration::from_millis(100));
+    rig.until_clocked("both files in the changes", |cx| {
         git.read_with(cx, |g, _| ["a.txt", "new.txt"].iter().all(|n| g.changes.iter().any(|c| c.path.ends_with(n))))
     });
 }
@@ -2517,8 +2515,7 @@ fn made(rig: &mut Rig, git: &Entity<Git>, paths: &[std::path::PathBuf]) {
 /// The Project view lists a file written after it loaded once its watcher has run.
 fn listed(rig: &mut Rig, tree: &Entity<ide_gpui::tree::Tree>, names: &[&str]) {
     let tree = tree.clone();
-    rig.until("the Project view listing", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(300));
+    rig.until_clocked("the Project view listing", |cx| {
         tree.read_with(cx, |t, _| names.iter().all(|n| t.visible().iter().any(|v| v == n)))
     });
 }

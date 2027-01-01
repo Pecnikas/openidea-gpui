@@ -28,7 +28,18 @@ impl Rig {
         self.dir.path().join("project")
     }
 
+    /// Waits until `done`. The test clock stands still at first, so what just appeared stays as it is; a wait that
+    /// takes longer than `STILL` runs it, as [`Clock`] does: product code that looks again after a pause gets there
+    /// too on a slow machine.
     pub fn until(&mut self, what: &str, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
+        let mut clock = Clock::still_for(STILL);
+        self.wait(what, |cx| {
+            clock.follow(cx);
+            done(cx)
+        });
+    }
+
+    fn wait(&mut self, what: &str, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
         let end = Instant::now() + Duration::from_secs(120);
         while !done(&mut self.cx) {
             if Instant::now() >= end {
@@ -46,11 +57,9 @@ impl Rig {
     /// `until` with the test clock running as fast as the wall clock, so the timers of retrying code (`when_synced`)
     /// fire as they would in the app, and no sooner than the host can answer.
     pub fn until_clocked(&mut self, what: &str, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
-        let mut last = Instant::now();
-        self.until(what, |cx| {
-            let now = Instant::now();
-            cx.executor().advance_clock((now - last).min(Duration::from_millis(50)));
-            last = now;
+        let mut clock = Clock::still_for(Duration::ZERO);
+        self.wait(what, |cx| {
+            clock.follow(cx);
             done(cx)
         });
     }
@@ -65,6 +74,42 @@ impl Rig {
         self.cx.update(|_, cx| self.ws.update(cx, |w, cx| w.trust_project(cx)));
         let ws = self.ws.clone();
         self.until("trust", |cx| ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.trusted)));
+    }
+}
+
+/// How long the test clock stands still in [`Rig::until`].
+pub const STILL: Duration = Duration::from_secs(1);
+
+/// The test clock while a test waits: it goes as fast as the wall clock, so timers of the product fire as they would
+/// in the app, and no sooner than a thread or a process can answer.
+pub struct Clock {
+    /// Up to where the test clock has followed.
+    followed: Instant,
+}
+
+impl Clock {
+    pub fn still_for(span: Duration) -> Self {
+        Self { followed: Instant::now() + span }
+    }
+
+    /// Catches up with the wall clock in steps, so the answers that are in already are seen between two timers. After
+    /// a turn that took longer than `MOST` (the machine was busy elsewhere) the rest is left out: a time limit of the
+    /// product is not used up by a pause in which nobody could answer.
+    pub fn follow(&mut self, cx: &mut VisualTestContext) {
+        const STEP: Duration = Duration::from_millis(50);
+        const MOST: Duration = Duration::from_millis(500);
+        let now = Instant::now();
+        let mut left = now.saturating_duration_since(self.followed).min(MOST);
+        if left.is_zero() {
+            return;
+        }
+        self.followed = now;
+        while !left.is_zero() {
+            let step = left.min(STEP);
+            cx.executor().advance_clock(step);
+            cx.run_until_parked();
+            left -= step;
+        }
     }
 }
 
@@ -90,7 +135,35 @@ pub fn settled(cx: &mut VisualTestContext, selector: &'static str) -> Option<Bou
         }
         last = now;
     }
+    if let Some(at) = last {
+        assert_uncovered(cx, selector, at);
+    }
     last
+}
+
+/// The workspace of the rig, for what has only the window.
+struct Opened(gpui_kit::WeakEntity<Workspace>);
+
+impl gpui_kit::Global for Opened {}
+
+/// Notifications come when something in the background ends, and lie over the window: a click on what one covers does
+/// nothing. It fails here, and says what is in the way.
+fn assert_uncovered(cx: &mut VisualTestContext, selector: &str, at: Bounds<Pixels>) {
+    if selector.starts_with("balloon") {
+        return;
+    }
+    let balloons = cx.update(|_, cx| {
+        let ws = cx.try_global::<Opened>().and_then(|o| o.0.upgrade())?;
+        let overlay = ws.read(cx).overlay().read(cx);
+        Some(overlay.balloons().iter().map(|b| (b.id, b.text.clone())).collect::<Vec<_>>())
+    });
+    for (id, text) in balloons.unwrap_or_default() {
+        let over = cx.debug_bounds(Box::leak(format!("balloon-{id}").into_boxed_str()));
+        assert!(
+            !over.is_some_and(|over| over.contains(&at.center())),
+            "{selector} at {at:?} is covered by the notification at {over:?}: {text}"
+        );
+    }
 }
 
 /// Presses `button` on `selector` and releases it where the element is by then: what is laid out again while it is
@@ -248,7 +321,9 @@ pub fn rig_opened(
         })
         .unwrap()
     });
+    cx.update(|cx| cx.set_global(Opened(ws.downgrade())));
     dismiss_slow_sync(&ws, cx);
+    dismiss_install_offers(&ws, cx);
     let mut rig = Rig { dir, ws, cx: VisualTestContext::from_window(handle, cx) };
     let ws = rig.ws.clone();
     rig.until("the project", |cx| ws.read_with(cx, |w, _| w.project().is_some()));
@@ -292,15 +367,35 @@ fn stand_in_for_adb() {
 /// The other tests can use up the machine's inotify instances. The balloon that says so covers part of the window,
 /// and with the clock standing still it would stay: it goes as soon as it shows and keeps its log entry.
 pub fn dismiss_slow_sync(ws: &Entity<Workspace>, cx: &mut TestAppContext) {
+    dismiss(ws, cx, |text, _| text.starts_with("External file changes sync may be slow") && text.contains("inotify"));
+}
+
+/// Which language servers a machine lacks decides which of them the IDE offers to install, and the search for them
+/// ends at any time: the offers go as they come, unless the test [wants them](show_install_offers).
+fn dismiss_install_offers(ws: &Entity<Workspace>, cx: &mut TestAppContext) {
+    dismiss(ws, cx, |text, cx| {
+        text.contains(" is not installed: ") && text.contains("code insight for ") && !cx.has_global::<InstallOffers>()
+    });
+}
+
+struct InstallOffers;
+
+impl gpui_kit::Global for InstallOffers {}
+
+/// For a test about the offers to install a language server.
+pub fn show_install_offers(rig: &mut Rig) {
+    rig.cx.update(|_, cx| cx.set_global(InstallOffers));
+}
+
+fn dismiss(ws: &Entity<Workspace>, cx: &mut TestAppContext, unwanted: fn(&str, &gpui_kit::App) -> bool) {
     let overlay = ws.read_with(cx, |w, _| w.overlay().clone());
     cx.update(|cx| {
-        cx.observe(&overlay, |overlay, cx| {
-            let slow =
-                |text: &str| text.starts_with("External file changes sync may be slow") && text.contains("inotify");
-            overlay.update(cx, |o, cx| {
-                let ids: Vec<_> = o.balloons().iter().filter(|b| slow(&b.text)).map(|b| b.id).collect();
-                ids.into_iter().for_each(|id| o.dismiss_balloon(id, cx));
-            });
+        cx.observe(&overlay, move |overlay, cx| {
+            let shown = overlay.read(cx).balloons();
+            let ids: Vec<_> = shown.iter().filter(|b| unwanted(&b.text, cx)).map(|b| b.id).collect();
+            if !ids.is_empty() {
+                overlay.update(cx, |o, cx| ids.into_iter().for_each(|id| o.dismiss_balloon(id, cx)));
+            }
         })
         .detach();
     });

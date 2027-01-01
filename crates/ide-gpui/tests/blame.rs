@@ -8,12 +8,9 @@ use gpui_kit::{Entity, TestAppContext};
 use ide_gpui::editor::DocView;
 use std::path::Path;
 use std::process::Command;
-use std::time::Duration;
 
 fn wait(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut gpui_kit::VisualTestContext) -> bool) {
-    let executor = rig.cx.executor();
-    rig.until(what, |cx| {
-        executor.advance_clock(Duration::from_millis(100));
+    rig.until_clocked(what, |cx| {
         cx.update(|window, _| window.refresh());
         done(cx)
     });

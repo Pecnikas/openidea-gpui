@@ -29,10 +29,7 @@ fn configs(rig: &Rig) -> Vec<RunConfig> {
 
 /// `Rig::until` that lets the IDE's debounce timers fire (the test clock only moves when told to).
 fn until(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut gpui_kit::VisualTestContext) -> bool) {
-    rig.until(what, |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(100));
-        done(cx)
-    });
+    rig.until_clocked(what, |cx| done(cx));
 }
 
 fn wait_config(rig: &mut Rig, kind: &str, name: &str) -> RunConfig {
@@ -1065,10 +1062,7 @@ fn attach_to_process_pauses_a_running_program_in_its_source_and_stop_detaches(cx
     let dialog = rig.cx.update(|window, cx| ide_gpui::attachdlg::open(dbg.clone(), window, cx));
     rig.cx.simulate_input(&pid.to_string());
     let d = dialog.clone();
-    until(&mut rig, "the process listed", move |cx| {
-        cx.executor().advance_clock(Duration::from_secs(2));
-        d.read_with(cx, |d, cx| d.rows(cx).iter().any(|p| p.pid == pid))
-    });
+    until(&mut rig, "the process listed", move |cx| d.read_with(cx, |d, cx| d.rows(cx).iter().any(|p| p.pid == pid)));
     let row = dialog.read_with(&rig.cx, |d, cx| d.rows(cx).iter().position(|p| p.pid == pid).unwrap());
     let process = dialog.read_with(&rig.cx, |d, cx| d.rows(cx).remove(row));
     assert_eq!(process.kind, ide_dap::attach::AttachKind::Native);
@@ -1282,7 +1276,6 @@ fn an_include_opens_on_click_a_macro_shows_its_expansion_and_inactive_code_is_gr
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let s = state.clone();
     until(&mut rig, "the inactive region", move |cx| {
-        cx.executor().advance_clock(Duration::from_millis(700));
         s.read_with(cx, |s, _| {
             s.lsp().semantic_tokens_cache().iter().any(|(r, t)| r.start.line == 7 && t.as_ref() == "comment.inactive")
         })

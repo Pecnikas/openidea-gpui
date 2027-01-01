@@ -9,7 +9,6 @@ use gpui_kit::{Focusable, TestAppContext};
 use ide_gpui::backend::BackendEvent;
 use ide_gpui::workspace::ToolId;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 const QUERIES: &str = r#"async fn load(pool: &Pool) {
     sqlx::query("SELECT p.id, p.nme FROM people p").fetch_all(pool).await;
@@ -24,8 +23,7 @@ const SCHEMA: &str = "diesel::table! {\n    people (id) {\n        id -> Integer
 /// Waits until the problems of the file, by the text they are at, are `wanted`.
 fn marked(rig: &mut Rig, path: &Path, text: &str, wanted: &[&str]) {
     let ws = rig.ws.clone();
-    rig.until(&format!("{wanted:?}"), |cx| {
-        cx.executor().advance_clock(Duration::from_millis(500));
+    rig.until_clocked(&format!("{wanted:?}"), |cx| {
         ws.read_with(cx, |w, cx| {
             let found = w.intel().read(cx).diagnostics_for(path);
             let mut at: Vec<_> = found.iter().map(|d| (d.range.start, d.range.end)).collect();

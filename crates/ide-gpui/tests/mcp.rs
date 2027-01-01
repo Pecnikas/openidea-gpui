@@ -385,8 +385,7 @@ fn an_agent_shows_a_range_in_a_preview_tab_without_taking_the_focus(cx: &mut Tes
         let answer = call(&url, &token, id, "open_file_in_editor", args);
         // The window answers once the host holds the text, which it looks for on a timer.
         let mut got = None;
-        rig.until("the opened file", |cx| {
-            cx.executor().advance_clock(Duration::from_millis(50));
+        rig.until_clocked("the opened file", |cx| {
             got = answer.try_recv().ok();
             got.is_some()
         });

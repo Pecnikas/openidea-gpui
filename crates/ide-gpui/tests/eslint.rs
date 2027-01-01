@@ -270,6 +270,7 @@ fn a_missing_eslint_server_is_offered_and_fix_eslint_problems_says_it_is_not_run
         std::fs::write(project.join(".openidea/settings.toml"), settings).unwrap();
     });
     rig.trust();
+    common::show_install_offers(&mut rig);
     open(&mut rig, "src/legacy.js");
     let ws = rig.ws.clone();
     rig.until("the install offer", move |cx| {

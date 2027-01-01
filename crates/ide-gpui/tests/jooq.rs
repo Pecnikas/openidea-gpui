@@ -49,10 +49,7 @@ fn shop(cx: &mut TestAppContext, tasks: &str) -> Rig {
 }
 
 fn until(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut gpui_kit::VisualTestContext) -> bool) {
-    rig.until(what, |cx| {
-        cx.executor().advance_clock(Duration::from_millis(100));
-        done(cx)
-    });
+    rig.until_clocked(what, |cx| done(cx));
 }
 
 fn load_build(rig: &mut Rig) {

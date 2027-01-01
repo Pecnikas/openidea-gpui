@@ -12,7 +12,6 @@ use ide_lsp::types::{ProblemSeverity, RefactoringProblem, ServerRefactored};
 use serde_json::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 /// `moved.fk` open: the server offers a move of a nested type and an Inline Method it refuses.
 fn open(cx: &mut TestAppContext) -> (Rig, Entity<DocView>) {
@@ -29,9 +28,7 @@ fn choose(rig: &mut Rig, view: &Entity<DocView>, title: &'static str) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let fixes = state.read_with(&rig.cx, |s, _| s.lsp().code_action_providers[0].clone());
     let found = Rc::new(RefCell::new(None));
-    let executor = rig.cx.executor();
-    rig.until("the action", |cx| {
-        executor.advance_clock(Duration::from_millis(100));
+    rig.until_clocked("the action", |cx| {
         let (fixes, state, into) = (fixes.clone(), state.clone(), found.clone());
         cx.update(|window, cx| {
             let asked = fixes.code_actions(state, 0..0, window, cx);
@@ -60,10 +57,7 @@ fn moving_a_nested_type_asks_where_to(cx: &mut TestAppContext) {
     let list = move |cx: &gpui_kit::VisualTestContext| {
         ws.read_with(cx, |w, cx| Some(w.chooser().read(cx)).filter(|c| c.is_open()).map(|c| c.labels()))
     };
-    rig.until("the destinations", |cx| {
-        executor.advance_clock(Duration::from_millis(50));
-        list(cx).is_some()
-    });
+    rig.until_clocked("the destinations", |cx| list(cx).is_some());
     assert_eq!(list(&rig.cx).unwrap(), ["Move Line to a new file", "Move Line to another class"]);
 }
 
@@ -128,8 +122,7 @@ fn the_tab_follows_a_moved_file_through_undo_and_redo(cx: &mut TestAppContext) {
     });
     let (ws, executor) = (rig.ws.clone(), rig.cx.executor());
     let shown = |rig: &mut Rig, path: &std::path::Path, text: &str| {
-        rig.until("the tab of the file", |cx| {
-            executor.advance_clock(Duration::from_millis(50));
+        rig.until_clocked("the tab of the file", |cx| {
             ws.read_with(cx, |w, cx| {
                 let tabs = w.editors().read(cx).tabs();
                 let active = w.active_editor(cx);
@@ -155,8 +148,7 @@ fn a_refactoring_the_server_refuses_says_so(cx: &mut TestAppContext) {
     let (overlay, executor) = (rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone()), rig.cx.executor());
     let said =
         "Cannot apply \u{201c}Inline Method\u{201d}: the language server did not do the refactoring and gave no reason";
-    rig.until("the reason", |cx| {
-        executor.advance_clock(Duration::from_millis(50));
+    rig.until_clocked("the reason", |cx| {
         overlay.read_with(cx, |o, _| o.notice().is_some_and(|(_, text)| text == said))
     });
 }

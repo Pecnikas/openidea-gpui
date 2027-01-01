@@ -190,10 +190,7 @@ fn a_flood_stays_bounded(cx: &mut TestAppContext) {
     type_line(&mut rig, &view, flood);
     // TermView yields to a frame timer between full batches. Waiting for the PTY
     // alone never advances that timer in the deterministic test executor.
-    rig.until("FLOOD-2", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(16));
-        view.read_with(cx, |v, _| v.text().contains("FLOOD-2"))
-    });
+    rig.until_clocked("FLOOD-2", |cx| view.read_with(cx, |v, _| v.text().contains("FLOOD-2")));
     view.read_with(&rig.cx, |v, _| {
         assert_eq!(v.history(), SCROLLBACK);
         assert!(v.text().len() < 4_000_000);

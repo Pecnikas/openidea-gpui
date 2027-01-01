@@ -6,7 +6,6 @@ use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;
 use ide_gpui::javadoc::JavadocDialog;
 use ide_gpui::jshell::ShowJshellConsole;
-use std::time::Duration;
 
 const PARENT: &[u8] = b"<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>shop</artifactId><version>1</version><packaging>pom</packaging><modules><module>app</module><module>core</module></modules></project>";
 const APP: &[u8] = b"<project><modelVersion>4.0.0</modelVersion><parent><groupId>t</groupId><artifactId>shop</artifactId><version>1</version></parent><artifactId>app</artifactId></project>";
@@ -44,8 +43,7 @@ fn open(rig: &mut Rig, name: &str) {
 
 fn console_shows(rig: &mut Rig, what: &'static str) {
     let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
-    rig.until(what, move |cx| {
-        cx.executor().advance_clock(Duration::from_millis(100));
+    rig.until_clocked(what, move |cx| {
         run.read_with(cx, |r, cx| r.view(0).is_some_and(|v| v.read(cx).text().contains(what)))
     });
 }
@@ -118,10 +116,7 @@ fn javadoc_documents_the_open_files_module_and_opens_its_pages(cx: &mut TestAppC
     rig.cx.simulate_keystrokes("enter");
     assert!(rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<JavadocDialog>().is_none()));
 
-    rig.until("the browser", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(100));
-        cx.opened_url().is_some()
-    });
+    rig.until_clocked("the browser", |cx| cx.opened_url().is_some());
     let page = rig.project().join("out/api docs/index.html");
     assert_eq!(rig.cx.opened_url().unwrap(), ide_lsp::path_to_uri_string(&page));
     assert!(page.is_file() && rig.project().join("out/api docs/shop/Price.html").is_file());

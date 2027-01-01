@@ -801,9 +801,7 @@ fn a_finished_test_run_recolours_the_play_icons_of_open_files(cx: &mut TestAppCo
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
-    let executor = rig.cx.executor();
-    rig.until("the targets", |cx| {
-        executor.advance_clock(std::time::Duration::from_millis(100));
+    rig.until_clocked("the targets", |cx| {
         cx.update(|window, _| window.refresh());
         view.read_with(cx, |v, _| v.decor.marks.nth(4, 0).is_some())
     });
@@ -2232,9 +2230,7 @@ fn a_makefile_rule_runs_from_its_gutter_icon(cx: &mut TestAppContext) {
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
-    let executor = rig.cx.executor();
-    rig.until("the run icon", |cx| {
-        executor.advance_clock(std::time::Duration::from_millis(100));
+    rig.until_clocked("the run icon", |cx| {
         cx.update(|window, _| window.refresh());
         view.read_with(cx, |v, _| v.decor.marks.run_rows() == [2])
     });
@@ -2284,10 +2280,8 @@ fn a_gleam_projects_main_and_tests_run_from_the_gutter(cx: &mut TestAppContext) 
             ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == file))
         });
         let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
-        let executor = rig.cx.executor();
         let wanted: Vec<u32> = row.into_iter().collect();
-        rig.until("the scan", |cx| {
-            executor.advance_clock(std::time::Duration::from_millis(100));
+        rig.until_clocked("the scan", |cx| {
             cx.update(|window, _| window.refresh());
             view.read_with(cx, |v, cx| v.context_target(cx).is_some() && v.decor.marks.run_rows() == wanted)
         });

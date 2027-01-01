@@ -17,10 +17,7 @@ fn a_hand_edit_of_settings_toml_shows_whitespace_in_an_open_editor(cx: &mut Test
     assert!(!rig.cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx))[1]);
 
     std::fs::write(rig.dir.path().join("config/settings.toml"), "[editor]\nshowWhitespace = true\n").unwrap();
-    rig.until("the edit", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
-        cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx))[1]
-    });
+    rig.until_clocked("the edit", |cx| cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx))[1]);
 }
 
 #[gpui_kit::test]
@@ -255,13 +252,7 @@ fn the_recent_projects_limit_trims_the_list_and_zero_keeps_the_default(cx: &mut 
     assert!(recent.list().len() >= 8);
     let config = rig.dir.path().join("config/settings.toml");
     std::fs::write(&config, "[general]\nrecentProjectsLimit = 3\n").unwrap();
-    rig.until("the shorter list", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
-        recent.list().len() == 3
-    });
+    rig.until_clocked("the shorter list", |cx| recent.list().len() == 3);
     std::fs::write(&config, "[general]\nrecentProjectsLimit = 0\n").unwrap();
-    rig.until("the default", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(200));
-        recent.max() == 30
-    });
+    rig.until_clocked("the default", |cx| recent.max() == 30);
 }

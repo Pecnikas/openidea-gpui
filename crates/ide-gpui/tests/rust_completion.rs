@@ -25,8 +25,7 @@ fn take(rig: &mut Rig, state: &Entity<EditorState>, at: Position, typed: &str, l
         state.read_with(cx, |s, _| s.completion_menu_state().items.iter().map(|i| i.label.clone()).collect())
     };
     let mut asked = Instant::now() - Duration::from_secs(60);
-    rig.until(label, |cx| {
-        cx.executor().advance_clock(Duration::from_millis(100));
+    rig.until_clocked(label, |cx| {
         cx.update(|window, _| window.refresh());
         if labels(cx).iter().any(|l| l.starts_with(label)) {
             return true;
@@ -51,16 +50,10 @@ fn take(rig: &mut Rig, state: &Entity<EditorState>, at: Position, typed: &str, l
     }
     let before = state.read_with(&rig.cx, |s, _| s.text().to_string());
     rig.cx.simulate_keystrokes("enter");
-    rig.until("the inserted item", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(100));
-        state.read_with(cx, |s, _| *s.text() != before)
-    });
+    rig.until_clocked("the inserted item", |cx| state.read_with(cx, |s, _| *s.text() != before));
     // An import may come a moment after the name.
     let deadline = Instant::now() + Duration::from_secs(1);
-    rig.until("the edits", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(100));
-        Instant::now() > deadline
-    });
+    rig.until_clocked("the edits", |cx| Instant::now() > deadline);
     state.read_with(&rig.cx, |s, _| s.text().to_string())
 }
 

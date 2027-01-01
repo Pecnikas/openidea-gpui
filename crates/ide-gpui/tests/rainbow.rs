@@ -12,9 +12,7 @@ const RUST: &str =
     "fn one() {\n    let v = f(g(h(1)));\n}\n\nfn two() {\n    // (not a bracket\n    let s = \"(\";\n}\n";
 
 fn wait(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut gpui_kit::VisualTestContext) -> bool) {
-    let executor = rig.cx.executor();
-    rig.until(what, |cx| {
-        executor.advance_clock(std::time::Duration::from_millis(100));
+    rig.until_clocked(what, |cx| {
         cx.update(|window, _| window.refresh());
         done(cx)
     });

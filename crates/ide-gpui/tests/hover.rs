@@ -22,10 +22,7 @@ fn hover_is_asked_after_half_a_second(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert_eq!(rig.asked("textDocument/hover"), 0);
     let r = &mut rig;
-    r.until("the hover", |cx| {
-        cx.executor().advance_clock(Duration::from_millis(250));
-        true
-    });
+    r.until_clocked("the hover", |cx| true);
     let mut waited = 0;
     while rig.asked("textDocument/hover") == 0 && waited < 500 {
         rig.cx.executor().advance_clock(Duration::from_millis(20));
