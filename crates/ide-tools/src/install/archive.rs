@@ -694,7 +694,8 @@ mod tests {
             assert_eq!(fs::read_to_string(&victim).unwrap(), "original");
             assert_eq!(fs::metadata(&victim).unwrap().permissions().mode() & 0o7777, 0o600);
             assert!(!tmp.path().join("escaped").exists());
-            assert!(fs::symlink_metadata(dest.join("link")).is_err());
+            // A hardened `tar` leaves a plain file with the name of the target instead.
+            assert!(!dest.join("link").is_symlink());
             if let Ok(meta) = fs::metadata(dest.join("special")) {
                 assert_eq!(meta.permissions().mode() & 0o7000, 0);
             }

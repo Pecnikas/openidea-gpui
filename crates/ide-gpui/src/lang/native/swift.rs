@@ -27,7 +27,7 @@ pub fn method_at(path: &Path, text: &str, row: u32) -> Option<String> {
     if !line.contains("func") {
         return None;
     }
-    crate::edit::literals::SYNTAX
+    ide_edit::literals::SYNTAX
         .with_parsed(&ide_core::LanguageId::new("swift"), text, &|| false, |p| {
             line.match_indices("func").find_map(|(col, _)| {
                 let point = tree_sitter::Point::new(row as usize, col);
