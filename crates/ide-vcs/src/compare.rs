@@ -673,7 +673,7 @@ mod tests {
         git(&root, &["config", "hook.marker.command", &command]);
         let listed = Command::new("git").current_dir(&root).args(["hook", "list", "post-index-change"]).output();
         if !String::from_utf8_lossy(&listed.unwrap().stdout).contains("marker") {
-            return; // This git has no hooks named by a config.
+            return ide_core::needs::skipped("git-config-hooks", "this git has no hooks named by a config");
         }
         // The content it has in the index, with a time of its own that is not the index's.
         let touch = |seconds: u64| {

@@ -34,7 +34,7 @@ fn quitting_waits_until_the_language_server_is_gone(cx: &mut TestAppContext) {
 /// The test binary asked to run only this test, which sleeps; its command line also names the daemon class, as a
 /// filter that matches no test.
 #[test]
-#[ignore = "the body of a fake daemon process"]
+#[ignore = "helper process, not a test: a fake daemon"]
 fn fake_daemon_sleeps() {
     std::thread::sleep(std::time::Duration::from_secs(300));
 }

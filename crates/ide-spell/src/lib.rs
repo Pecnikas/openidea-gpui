@@ -5,6 +5,8 @@
 //! Regular agent nouns of known words (`checkpointer`) pass everywhere; in
 //! identifiers so do closed compounds of known words (`codebase`).
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod generated;
 mod words;
 

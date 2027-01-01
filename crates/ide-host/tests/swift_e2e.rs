@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn has_swift() -> bool {
-    ide_core::process::find_executable("swift", &ide_core::tool_path::search_path()).is_some()
+    ide_core::needs::program("swift").is_some()
 }
 
 /// What `swift --version` prints for the `swift` the tests find.
@@ -87,7 +87,6 @@ async fn build(host: &Host, kind: BuildKind) -> ide_build::compile::BuildResult 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn build_project_reports_swiftc_errors_at_their_line() {
     if !has_swift() {
-        eprintln!("skipped: needs swift");
         return;
     }
     let temp = tempfile::tempdir().unwrap();
@@ -130,9 +129,12 @@ impl ide_core::EventSink for Events {
 /// windows open (`IdeEvent::LspShowDocument`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn expand_macro_shows_the_expansion() {
-    let has_server = ide_core::process::find_executable("sourcekit-lsp", &ide_core::tool_path::search_path()).is_some();
-    if !has_swift() || !has_server {
-        eprintln!("skipped: needs swift and sourcekit-lsp");
+    if !has_swift() || ide_core::needs::program("sourcekit-lsp").is_none() {
+        return;
+    }
+    let version = swift_version();
+    if lacks_expand_macro_on_expect(&version) {
+        ide_core::needs::skipped("swift-expand-macro", &format!("{version:?} offers no Expand Macro on #expect"));
         return;
     }
     let temp = tempfile::tempdir().unwrap();
@@ -155,24 +157,16 @@ async fn expand_macro_shows_the_expansion() {
     let at = ide_core::Pos::new(line, col);
     let range = ide_core::Range { start: at, end: at };
 
-    // The first answers come before the package is loaded and the macro plugin is known. sourcekit-lsp offers
-    // Expand Macro where sourcekitd can inline the macro, which Xcode 16.4's cannot for `#expect`: there, once a
-    // hover on `total` shows the package loaded, a minute of answers without the action skips the test, and so
-    // does the end of the wait (the hover, inside `#expect` too, may never answer there). Every other toolchain
-    // has to offer it.
-    let version = swift_version();
-    let known_without = lacks_expand_macro_on_expect(&version);
+    // The first answers come before the package is loaded and the macro plugin is known; a hover on `total` shows
+    // that it is loaded.
     let total_at = ide_core::Pos::new(line, col + "expect(".len() as u32);
     let end = std::time::Instant::now() + std::time::Duration::from_secs(300);
-    let mut loaded: Option<std::time::Instant> = None;
-    // Whether code actions were answered once the package was loaded, not only refused.
-    let mut answered = false;
+    let mut loaded = false;
     let mut offered = std::collections::BTreeSet::new();
     let mut last_error: Option<String> = None;
     let action = loop {
         match ops::lsp::lsp_code_actions(&host, "main", doc, range, Vec::new()).await {
             Ok(actions) => {
-                answered |= loaded.is_some();
                 offered.extend(actions.iter().map(|a| a.title.clone()));
                 if let Some(a) = actions.into_iter().find(|a| a.title == "Expand Macro") {
                     break a;
@@ -180,27 +174,16 @@ async fn expand_macro_shows_the_expansion() {
             }
             Err(e) => last_error = Some(e.message),
         }
-        if loaded.is_none()
+        if !loaded
             && let Ok(Some(hover)) = ops::lsp::lsp_hover(&host, "main", RequestId::next(), doc, total_at).await
             && hover.contents.value.contains("func total")
         {
-            loaded = Some(std::time::Instant::now());
-        }
-        let waited = answered && loaded.is_some_and(|at| at.elapsed() > std::time::Duration::from_secs(60));
-        if known_without && (waited || std::time::Instant::now() >= end) {
-            eprintln!(
-                "skipped: {version:?}: sourcekit-lsp offers no Expand Macro on #expect, package loaded: {}, \
-                 actions: {offered:?}, last code-action error: {last_error:?}",
-                loaded.is_some()
-            );
-            host.shutdown().await;
-            return;
+            loaded = true;
         }
         assert!(
             std::time::Instant::now() < end,
-            "{version:?}: no Expand Macro action, package loaded: {}, actions: {offered:?}, last code-action error: \
-             {last_error:?}",
-            loaded.is_some()
+            "{version:?}: no Expand Macro action, package loaded: {loaded}, actions: {offered:?}, last code-action \
+             error: {last_error:?}"
         );
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     };

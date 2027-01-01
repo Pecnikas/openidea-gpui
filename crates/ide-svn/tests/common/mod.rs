@@ -1,7 +1,7 @@
 //! Shared by the integration tests (each declares `mod common;`).
 #![allow(dead_code)]
 
-use ide_core::CancellationToken;
+use ide_core::{CancellationToken, needs};
 use ide_svn::{Settings, SvnContext, WorkingCopy};
 use ide_vcs::{Backend, ChangeKind, CommitOptions, LogQuery, TextEncoding};
 use std::path::{Path, PathBuf};
@@ -16,18 +16,9 @@ pub fn which(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Whether `tools` (`svn`, `svnadmin`, `svnserve`) are installed. Locally a test without
-/// them is skipped; in CI (`CI` set) it fails, so a runner without svn cannot pass silently.
+/// Whether `tools` (`svn`, `svnadmin`, `svnserve`) are installed; says so where the test has to skip itself.
 pub fn have(tools: &[&str]) -> bool {
-    let missing: Vec<&str> = tools.iter().copied().filter(|t| which(t).is_none()).collect();
-    if missing.is_empty() {
-        return true;
-    }
-    // Windows CI runners have no Subversion from a trusted source: the tests skip there.
-    if !cfg!(windows) && std::env::var_os("CI").is_some_and(|v| !v.is_empty() && v != "false") {
-        panic!("CI must install {missing:?} for the Subversion tests");
-    }
-    false
+    tools.iter().all(|t| needs::on_path(t).is_some())
 }
 
 /// `path` as a `file://` URL: `file:///srv/repo`, `file:///C:/srv/repo` on Windows.
