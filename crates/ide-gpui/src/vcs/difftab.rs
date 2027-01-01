@@ -450,7 +450,7 @@ pub struct DiffTab {
     /// The comment threads of a review.
     review: Option<review::Review>,
     /// The task's change it shows, whose lines take review comments.
-    pub agent_diff: Option<crate::ai::agent::diffcomments::DiffOf>,
+    pub agent_diff: Option<crate::ai::agent::changes::diffcomments::DiffOf>,
     _subscriptions: Vec<Subscription>,
 }
 

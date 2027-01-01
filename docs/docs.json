@@ -228,7 +228,7 @@
               },
               {
                 "group": "Testing",
-                "pages": ["en/contribute/testing/smoke"]
+                "pages": ["en/contribute/testing/smoke", "en/contribute/testing/mutants"]
               }
             ]
           },

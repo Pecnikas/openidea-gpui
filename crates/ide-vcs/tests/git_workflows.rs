@@ -3491,6 +3491,20 @@ fn rollback_branch_creation_restores_the_checkout_and_overwritten_branch() {
 }
 
 #[test]
+fn undoing_a_new_branch_is_refused_after_a_switch_to_another_one() {
+    let fx = Fixture::new();
+    fx.write("a.txt", "base\n");
+    let base = fx.commit_all("base");
+    let repo = fx.repo();
+    let before = ide_vcs::HistoryTip { branch: Some("main".into()), commit: base };
+    let created = repo.create_branch_recorded("topic", None, true, false, None).unwrap();
+    fx.git(&["switch", "-q", "-c", "elsewhere"]);
+    assert!(repo.undo_branch_creation("topic", &created, Some(&before)).is_err());
+    assert_eq!(repo.branch_info().unwrap().head.as_deref(), Some("elsewhere"));
+    assert_eq!(fx.git(&["rev-parse", "topic"]), created.tip);
+}
+
+#[test]
 fn new_branch_smart_checkout_preserves_local_edits_in_both_directions() {
     let fx = Fixture::new();
     fx.write("f.txt", "1\n2\n3\n4\n5\n");
@@ -3684,6 +3698,27 @@ fn shelve_and_unshelve_new_and_modified_files() {
     assert_eq!(fx.read("a.txt"), "changed\n");
     assert_eq!(fx.read("n.txt"), "new\n");
     assert!(shelf::list(&shelf).unwrap().is_empty());
+}
+
+#[test]
+fn a_shelf_whose_description_is_damaged_is_still_listed_and_restored() {
+    let fx = Fixture::new();
+    fx.write("a.txt", "1\n");
+    fx.commit_all("base");
+    fx.write("a.txt", "shelved\n");
+    let shelf = fx.tmp.path().join("shelf");
+    let repo = fx.repo();
+    let id = repo.shelve(&shelf, "wip", &[fx.path("a.txt")]).unwrap().id;
+    let description = shelf.join(&id).join("shelf.json");
+    assert!(description.is_file());
+    std::fs::write(description, "{ cut sho").unwrap();
+
+    let entries = shelf::list(&shelf).unwrap();
+    let [entry] = entries.as_slice() else { panic!("{entries:?}") };
+    assert_eq!(entry.id, id);
+    assert_eq!(entry.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
+    repo.unshelve(&shelf, &id, true).unwrap();
+    assert_eq!(fx.read("a.txt"), "shelved\n");
 }
 
 #[test]

@@ -117,9 +117,9 @@ kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	@file:Suppress("u
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	typealias Loader<T>	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	(id: String) -> T	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	typealias Loader<T> = suspend	suspend	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
-kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	value class Cents	value	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
-kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	Cents(val amount: Long)	amount	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	declared in the constructor
-kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	Cents(amount + other.amount)	amount	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	value class Pence	value	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	Pence(val amount: Long)	amount	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	declared in the constructor
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	Pence(amount + other.amount)	amount	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	data class Box<T : Any, K>	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	data class Box<T : Any, K>	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	(val item: T,	item	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	

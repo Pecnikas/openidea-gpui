@@ -1,0 +1,242 @@
+//! `cargo` launch integration (what the CodeLLDB VS Code extension does):
+//! a launch request may carry `"cargo": {"args": ["build", …], "filter": {…}}`
+//! instead of `program`; we run the build with JSON messages and launch the
+//! produced executable.
+
+use crate::adapter::find_binary;
+use ide_core::{IdeError, IdeResult};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use tokio::io::{AsyncBufReadExt, BufReader};
+
+#[derive(Debug, Default, Clone)]
+pub struct CargoFilter {
+    pub name: Option<String>,
+    pub kind: Option<String>,
+}
+
+impl CargoFilter {
+    pub fn from_json(v: Option<&Value>) -> Self {
+        let get = |k: &str| v.and_then(|v| v.get(k)).and_then(Value::as_str).map(str::to_owned);
+        Self { name: get("name"), kind: get("kind") }
+    }
+}
+
+/// Picks the executable from one `cargo --message-format=json` stdout line.
+pub fn artifact_executable(line: &str, filter: &CargoFilter) -> Option<PathBuf> {
+    let msg: Value = serde_json::from_str(line).ok()?;
+    if msg.get("reason")?.as_str()? != "compiler-artifact" {
+        return None;
+    }
+    let exe = msg.get("executable")?.as_str()?;
+    let target = msg.get("target");
+    if let Some(name) = &filter.name
+        && target.and_then(|t| t.get("name")).and_then(Value::as_str) != Some(name.as_str())
+    {
+        return None;
+    }
+    if let Some(kind) = &filter.kind {
+        let kinds = target.and_then(|t| t.get("kind")).and_then(Value::as_array);
+        if !kinds.is_some_and(|k| k.iter().any(|x| x.as_str() == Some(kind.as_str()))) {
+            return None;
+        }
+    }
+    Some(PathBuf::from(exe))
+}
+
+/// The crate a cargo-built executable is the root of: its file name without a test build's `-<hash>`, with `-`
+/// read as `_` (`my-app` → `my_app`, `demo-0123456789abcdef` → `demo`).
+pub fn crate_name(program: &Path) -> Option<String> {
+    let stem = program.file_stem()?.to_str()?;
+    let stem = match stem.rsplit_once('-') {
+        Some((head, hash)) if hash.len() == 16 && hash.chars().all(|c| c.is_ascii_hexdigit()) => head,
+        _ => stem,
+    };
+    Some(stem.replace('-', "_"))
+}
+
+/// Runs cargo and returns the (last matching) executable artifact. Human
+/// readable compiler output is passed to `on_output` line by line.
+pub async fn build(
+    cwd: &Path,
+    args: &[String],
+    filter: &CargoFilter,
+    cancel: &ide_core::CancellationToken,
+    on_output: impl Fn(String) + Send + Sync + 'static,
+) -> IdeResult<PathBuf> {
+    if cancel.is_cancelled() {
+        return Err(IdeError::cancelled());
+    }
+    let cargo = find_binary("cargo", cwd).ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
+    let mut cmd = tokio::process::Command::new(cargo);
+    cmd.current_dir(cwd);
+    ide_core::process::prepare(cmd.as_std_mut());
+    ide_core::process::own_group(cmd.as_std_mut());
+    cmd.args(args)
+        .arg("--message-format=json-render-diagnostics")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    on_output(format!("> cargo {}\n", args.join(" ")));
+    let mut child = cmd.spawn().map_err(|e| IdeError::unavailable(format!("failed to run cargo: {e}")))?;
+    #[cfg(windows)]
+    let job = child.id().and_then(ide_core::process::Job::for_pid);
+    let stderr = child.stderr.take().ok_or_else(|| IdeError::internal("cargo stderr unavailable"))?;
+    let stdout = child.stdout.take().ok_or_else(|| IdeError::internal("cargo stdout unavailable"))?;
+    let on_output = std::sync::Arc::new(on_output);
+    let err_out = on_output.clone();
+    let mut err_task = tokio::spawn(async move {
+        let mut lines = BufReader::new(stderr).split(b'\n');
+        while let Ok(Some(line)) = lines.next_segment().await {
+            let line = ide_core::output_encoding::decode_tool_output(&line);
+            let line = line.trim_end_matches('\r');
+            err_out(format!("{line}\n"));
+        }
+    });
+    let outcome = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => None,
+        result = async {
+            let mut found = None;
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Some(exe) = artifact_executable(&line, filter) {
+                    found = Some(exe);
+                }
+            }
+            let _ = (&mut err_task).await;
+            let status = child.wait().await?;
+            if !status.success() {
+                return Err(IdeError::invalid(format!("cargo {} failed ({status})", args.first().map_or("", |s| s))));
+            }
+            found.ok_or_else(|| IdeError::invalid("cargo produced no executable to debug"))
+        } => Some(result),
+    };
+    match outcome {
+        Some(result) => result,
+        None => {
+            err_task.abort();
+            if let Some(pid) = child.id() {
+                let _ = tokio::task::spawn_blocking(move || {
+                    #[cfg(windows)]
+                    if let Some(job) = job {
+                        job.terminate();
+                        return;
+                    }
+                    ide_core::process::kill_tree_of(pid);
+                })
+                .await;
+            }
+            let _ = child.kill().await;
+            Err(IdeError::cancelled())
+        }
+    }
+}
+
+/// The test binary to debug and what its harness gets to run the tests that nextest selects.
+#[derive(Debug, PartialEq)]
+pub struct Selected {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    /// Other test binaries with selected tests: one program is debugged at a time.
+    pub others: Vec<String>,
+}
+
+/// Reads the output of `cargo nextest list --message-format json`; `None` when no test is selected.
+fn selected(list: &Value) -> Option<Selected> {
+    let suites = list.get("rust-suites")?.as_object()?;
+    let mut found: Option<Selected> = None;
+    for (id, suite) in suites {
+        let Some(tests) = suite.get("testcases").and_then(Value::as_object) else { continue };
+        let matches = |t: &Value| t.pointer("/filter-match/status").and_then(Value::as_str) == Some("matches");
+        let chosen: Vec<_> = tests.iter().filter(|(_, t)| matches(t)).collect();
+        if chosen.is_empty() {
+            continue;
+        }
+        if let Some(found) = &mut found {
+            found.others.push(id.clone());
+            continue;
+        }
+        let Some(program) = suite.get("binary-path").and_then(Value::as_str) else { continue };
+        let mut args = Vec::new();
+        // Thousands of names may not fit on a command line; all of them need none.
+        if chosen.len() < tests.len() {
+            args.extend(chosen.iter().map(|(name, _)| (*name).clone()));
+            args.push("--exact".to_owned());
+        }
+        if chosen.iter().any(|(_, t)| t.get("ignored").and_then(Value::as_bool) == Some(true)) {
+            args.push("--include-ignored".to_owned());
+        }
+        found = Some(Selected { program: program.into(), args, others: Vec::new() });
+    }
+    found
+}
+
+/// Asks nextest which tests its filters select: `args` is the whole `nextest list … --message-format json` line.
+pub async fn nextest_selection(
+    cwd: &Path,
+    args: &[String],
+    cancel: &ide_core::CancellationToken,
+) -> IdeResult<Selected> {
+    let cargo = find_binary("cargo", cwd).ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
+    let mut cmd = tokio::process::Command::new(cargo);
+    cmd.current_dir(cwd).args(args).stdin(Stdio::null()).kill_on_drop(true);
+    ide_core::process::prepare(cmd.as_std_mut());
+    let out = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(IdeError::cancelled()),
+        out = cmd.output() => out.map_err(|e| IdeError::unavailable(format!("failed to run cargo: {e}")))?,
+    };
+    if !out.status.success() {
+        let said = ide_core::output_encoding::decode_tool_output(&out.stderr);
+        return Err(IdeError::invalid(format!("cargo nextest list failed ({}):\n{}", out.status, said.trim())));
+    }
+    let list: Value =
+        serde_json::from_slice(&out.stdout).map_err(|e| IdeError::internal(format!("cargo nextest list: {e}")))?;
+    selected(&list).ok_or_else(|| IdeError::invalid("No test matches the filter of this nextest configuration"))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_crate_of_an_executable() {
+        assert_eq!(super::crate_name(Path::new("/t/debug/my-app")).as_deref(), Some("my_app"));
+        assert_eq!(super::crate_name(Path::new("/t/debug/deps/demo-0123456789abcdef")).as_deref(), Some("demo"));
+        assert_eq!(super::crate_name(Path::new("/t/debug/app.exe")).as_deref(), Some("app"));
+    }
+
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn picks_executables_with_filters() {
+        let line =
+            r#"{"reason":"compiler-artifact","target":{"name":"app","kind":["bin"]},"executable":"/t/debug/app"}"#;
+        let lib = r#"{"reason":"compiler-artifact","target":{"name":"core","kind":["lib"]},"executable":null}"#;
+        let any = CargoFilter::default();
+        assert_eq!(artifact_executable(line, &any), Some(PathBuf::from("/t/debug/app")));
+        assert_eq!(artifact_executable(lib, &any), None);
+        assert_eq!(artifact_executable("not json", &any), None);
+        let other = CargoFilter { name: Some("other".into()), kind: None };
+        assert_eq!(artifact_executable(line, &other), None);
+        let bin = CargoFilter { name: None, kind: Some("bin".into()) };
+        assert!(artifact_executable(line, &bin).is_some());
+    }
+    #[test]
+    fn the_tests_nextest_selects_reach_the_harness_by_name() {
+        let test = |ignored: bool, status: &str| json!({ "ignored": ignored, "filter-match": { "status": status } });
+        let suite = |path: &str, tests: Value| json!({ "binary-path": path, "testcases": tests });
+        let list = |suites: Value| json!({ "rust-suites": suites });
+        let none = suite("/t/none", json!({ "x": test(false, "mismatch") }));
+        let some = suite("/t/app", json!({ "a": test(false, "matches"), "b": test(false, "mismatch") }));
+        let all = suite("/t/it", json!({ "c": test(true, "matches"), "d": test(false, "matches") }));
+        let found = selected(&list(json!({ "app": none, "app::bin/app": some, "app::it": all }))).unwrap();
+        assert_eq!((found.program, found.args), ("/t/app".into(), vec!["a".to_owned(), "--exact".to_owned()]));
+        assert_eq!(found.others, ["app::it"]);
+        let found = selected(&list(json!({ "app::it": all }))).unwrap();
+        assert_eq!(found.args, ["--include-ignored"], "every test of the binary");
+        assert_eq!(selected(&list(json!({ "app": none }))), None);
+    }
+}

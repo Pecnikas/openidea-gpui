@@ -257,8 +257,6 @@ pub fn unpack(archive: &Path, dest: &Path) -> Result<Unpacked, String> {
     Ok(Unpacked { files, signature })
 }
 
-// ---- index -------------------------------------------------------------------
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Index {
@@ -779,6 +777,8 @@ mod tests {
         revoked.publishers[0].keys[0].revoked = true;
         assert!(revoked.verify(&sig, "acme.tools", "1.0.0", &digest).unwrap_err().contains("revoked"));
         assert!(revoked.key_revoked(&sig.key));
+        assert!(!revoked.key_revoked(&other.key));
+        assert!(!index.key_revoked(&sig.key));
         assert_eq!(index.revocation("acme.bad", "1.0.0").unwrap().reason, "malware");
         assert!(index.revocation("acme.bad", "1.0.1").is_none());
         assert_eq!(PublisherKey::from_base64(&key.seed_base64()).unwrap().public_base64(), key.public_base64());
@@ -1022,6 +1022,39 @@ mod tests {
             zip.write_all(body.as_bytes()).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    #[test]
+    fn the_digest_depends_on_every_file_the_manifest_and_the_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = package(tmp.path());
+        let digest = || package_digest(tmp.path(), &files).unwrap();
+        let signed = digest();
+        for file in [&files[0], Path::new(MANIFEST_FILE)] {
+            let path = tmp.path().join(file);
+            let content = std::fs::read(&path).unwrap();
+            std::fs::write(&path, [&content[..], b" "].concat()).unwrap();
+            assert_ne!(digest(), signed, "{file:?}");
+            std::fs::write(&path, content).unwrap();
+            assert_eq!(digest(), signed);
+        }
+        std::fs::rename(tmp.path().join(&files[0]), tmp.path().join("dist/other.wasm")).unwrap();
+        assert_ne!(package_digest(tmp.path(), &[PathBuf::from("dist/other.wasm")]).unwrap(), signed);
+    }
+
+    #[test]
+    fn a_package_has_a_limited_number_of_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (out, dest) = (tmp.path().join("many.oiplugin"), tmp.path().join("dest"));
+        let names: Vec<String> = (1..=MAX_ENTRIES).map(|i| format!("f{i}")).collect();
+        let mut entries = vec![(MANIFEST_FILE, "id = \"x\"")];
+        entries.extend(names.iter().map(|n| (n.as_str(), "")));
+        zip_of(&out, &entries);
+        assert!(unpack(&out, &dest).unwrap_err().contains("files"));
+        assert!(!dest.exists(), "nothing is written before the check");
+        entries.pop();
+        zip_of(&out, &entries);
+        assert_eq!(unpack(&out, &dest).unwrap().files.len(), MAX_ENTRIES - 1);
     }
 
     #[test]

@@ -154,7 +154,7 @@ fn find_usages_of_a_file_lists_the_files_that_import_it(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn the_usages_list_filters_groups_by_file_and_previews_the_unsaved_text(cx: &mut TestAppContext) {
-    use ide_gpui::ui::quick::Item;
+    use ide_gpui::navigate::quick::Item;
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"one\ntwo\n"), ("b.fk", b"red\nblue\n")]);
     open(&mut rig, "a.fk");
     let state =
@@ -224,8 +224,8 @@ fn references_open_without_the_find_form_and_rerun_in_place(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn cmd_e_opens_recent_files_with_the_tool_windows_at_the_left(cx: &mut TestAppContext) {
+    use ide_gpui::navigate::quick::Mode;
     use ide_gpui::shell::workspace::ToolId;
-    use ide_gpui::ui::quick::Mode;
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"x\n")]);
     rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.fk");

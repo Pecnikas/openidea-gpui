@@ -104,7 +104,7 @@ impl Task {
                             &mut s.task.config[i]
                         } else {
                             s.task.config.push(target.clone());
-                            s.task.config.last_mut().unwrap()
+                            s.task.config.last_mut().expect("just pushed")
                         };
                     if !model.values.iter().any(|v| v.value == value) {
                         model.values.push(candidate);

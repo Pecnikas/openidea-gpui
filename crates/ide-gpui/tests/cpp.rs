@@ -35,6 +35,11 @@ fn until(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut gpui_kit::VisualTe
     });
 }
 
+/// Whether `file` has its content: a file is there before that.
+fn written(file: &Path) -> bool {
+    std::fs::metadata(file).is_ok_and(|m| m.len() > 0)
+}
+
 fn wait_config(rig: &mut Rig, kind: &str, name: &str) -> RunConfig {
     let run = run(rig);
     let what = format!("the {kind} configuration '{name}'");
@@ -77,6 +82,27 @@ fn a_cmake_project_configures_itself_and_follows_its_cmakelists(cx: &mut TestApp
         std::fs::read_to_string(&cache).is_ok_and(|c| c.contains("CMAKE_BUILD_TYPE:STRING=Debug"))
     });
     wait_config(&mut rig, "cmake-application", "second");
+}
+
+/// Takes its time, counts its runs in `build/runs` and writes a script of the project again each time.
+const SLOW_CMAKE: &[u8] = b"cmake_minimum_required(VERSION 3.16)\nproject(demo CXX)\nfile(APPEND ${CMAKE_BINARY_DIR}/runs x)\nfile(WRITE ${CMAKE_SOURCE_DIR}/generated.cmake \"set(A 1)\")\nexecute_process(COMMAND ${CMAKE_COMMAND} -E sleep 3)\nadd_executable(app main.cpp)\n";
+
+#[gpui_kit::test]
+#[ignore = "needs cmake and a C++ compiler"]
+fn an_edit_while_cmake_configures_configures_once_more(cx: &mut TestAppContext) {
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", SLOW_CMAKE), ("main.cpp", MAIN)]);
+    let root = rig.project();
+    let runs = root.join("build/runs");
+    until(&mut rig, "the first configure", |_| runs.is_file());
+    let edited = [SLOW_CMAKE, b"add_executable(second main.cpp)\n".as_slice()].concat();
+    std::fs::write(root.join("CMakeLists.txt"), edited).unwrap();
+    wait_config(&mut rig, "cmake-application", "second");
+
+    // What a configure writes itself does not configure for ever.
+    let quiet = Instant::now() + Duration::from_secs(12);
+    until(&mut rig, "the quiet time", |_| Instant::now() > quiet);
+    let count = std::fs::read_to_string(&runs).unwrap().len();
+    assert!((2..=3).contains(&count), "{count} configures");
 }
 
 const TWO_TARGETS: &[u8] = b"cmake_minimum_required(VERSION 3.16)\nproject(demo CXX)\nadd_executable(app main.cpp)\nadd_executable(other other.cpp)\n";
@@ -1481,10 +1507,10 @@ fn open_settings<V: 'static>(rig: &mut Rig, page: &str) -> Entity<V> {
     until(rig, "the settings page", |cx| {
         cx.update(|window, cx| {
             window.refresh();
-            ide_gpui::config::settings::pages::cmake::current::<V>(cx).is_some()
+            ide_gpui::config::settings::pages::build::cmake::current::<V>(cx).is_some()
         })
     });
-    rig.cx.update(|_, cx| ide_gpui::config::settings::pages::cmake::current::<V>(cx)).unwrap()
+    rig.cx.update(|_, cx| ide_gpui::config::settings::pages::build::cmake::current::<V>(cx)).unwrap()
 }
 
 /// Settings › Apply, waiting until every edit is written.
@@ -1511,7 +1537,7 @@ fn redraw(rig: &mut Rig) {
 fn a_release_profile_added_in_settings_is_offered_by_the_switcher_and_configures_its_directory(
     cx: &mut TestAppContext,
 ) {
-    use ide_gpui::config::settings::pages::cmake::{Edit, ProfilesView};
+    use ide_gpui::config::settings::pages::build::cmake::{Edit, ProfilesView};
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
     let root = rig.project();
     wait_config(&mut rig, "cmake-application", "app");
@@ -1572,7 +1598,7 @@ fn a_release_profile_added_in_settings_is_offered_by_the_switcher_and_configures
 
 #[gpui_kit::test]
 fn a_profile_written_by_the_web_app_is_shown_and_kept_when_another_field_is_edited(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::cmake::ProfilesView;
+    use ide_gpui::config::settings::pages::build::cmake::ProfilesView;
     let web = b"[cmake]\nactiveProfile = \"Opt\"\n\n[[cmake.profiles]]\nname = \"Opt\"\nbuildType = \"RelWithDebInfo\"\n\
 generator = \"Ninja\"\ncmakeArgs = [\"-DFOO=1\", \"-DNAME=a b\"]\nbuildDir = \"out/opt\"\nbuildArgs = []\nenabled = true\n\
 toolchain = \"clang\"\n\n[cmake.profiles.env]\nCC = \"clang\"\n";
@@ -1609,7 +1635,7 @@ toolchain = \"clang\"\n\n[cmake.profiles.env]\nCC = \"clang\"\n";
 #[gpui_kit::test]
 #[ignore = "needs cmake and a C++ compiler"]
 fn the_toolchains_page_shows_each_tools_executable_and_saves_a_new_toolchain_for_the_ide(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::cmake::{Edit, ToolchainsView};
+    use ide_gpui::config::settings::pages::build::cmake::{Edit, ToolchainsView};
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
     let page = open_settings::<ToolchainsView>(&mut rig, "build.toolchains");
     let p = page.clone();
@@ -1635,7 +1661,7 @@ fn the_toolchains_page_shows_each_tools_executable_and_saves_a_new_toolchain_for
 /// A Docker toolchain has an image and `docker run` options, and no debugger.
 #[gpui_kit::test]
 fn a_docker_toolchain_is_set_up_with_its_image(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::cmake::ToolchainsView;
+    use ide_gpui::config::settings::pages::build::cmake::ToolchainsView;
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
     let page = open_settings::<ToolchainsView>(&mut rig, "build.toolchains");
     assert!(rig.cx.debug_bounds("toolchain-debugger").is_some() && rig.cx.debug_bounds("toolchain-image").is_none());
@@ -1671,7 +1697,7 @@ fn new_cpp_class_writes_a_header_and_a_source_that_compiles(cx: &mut TestAppCont
     rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value("Point".to_owned(), window, cx)));
     rig.cx.simulate_keystrokes("enter");
     let source = root.join("Point.cpp");
-    until(&mut rig, "the class files", |_| source.is_file());
+    until(&mut rig, "the class files", |_| written(&source));
     let header = std::fs::read_to_string(root.join("Point.h")).unwrap();
     assert_eq!(header, "#pragma once\n\nclass Point {\n\n};\n");
     assert_eq!(std::fs::read_to_string(&source).unwrap(), "#include \"Point.h\"\n");
@@ -1741,7 +1767,7 @@ fn build_project_on_a_makefile_project_shows_its_error_and_generates_a_compilati
     // Build › Generate Compilation Database records the compilation for clangd, building nothing.
     rig.cx.dispatch_action(ide_gpui::shell::menus::GenerateCompilationDatabase);
     let database = root.join("compile_commands.json");
-    until(&mut rig, "the compilation database", |_| database.is_file());
+    until(&mut rig, "the compilation database", |_| written(&database));
     let text = std::fs::read_to_string(&database).unwrap();
     assert!(text.contains("util.c") && text.contains("-I../include"), "{text}");
     assert!(!root.join("lib/util.o").exists());
@@ -2153,7 +2179,7 @@ fn cmake_install_preview_preserves_a_prefix_with_spaces(cx: &mut TestAppContext)
         overlay.update(cx, |o, cx| o.choose("Save and Install", window, cx));
     });
     let artifact = prefix.join("share/main.cpp");
-    until(&mut rig, "the installed source", |_| artifact.is_file());
+    until(&mut rig, "the installed source", |_| written(&artifact));
     assert_eq!(std::fs::read(artifact).unwrap(), MAIN);
     let run = run(&rig);
     until(&mut rig, "a saved prefix argument", |cx| {
