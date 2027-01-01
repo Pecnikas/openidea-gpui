@@ -9,7 +9,7 @@ Fuzzing runs on your machine only, never in CI. What it once found stays covered
 
 ## Run it
 
-You need [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz), a C++ compiler and Python 3.11 or newer, on Linux or macOS (on Windows, in WSL). The pinned stable Rust toolchain will do:
+You need a C++ compiler and Python 3.11 or newer, on Linux or macOS (on Windows, in WSL). The pinned stable Rust toolchain will do. mise installs [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz); without mise:
 
 ```sh
 cargo install cargo-fuzz --version 0.13.2 --locked
@@ -24,7 +24,7 @@ cargo install cargo-fuzz --version 0.13.2 --locked
 | `mise run fuzz --repro <file> jfr`     | One saved input, with the full output                      |
 | `mise run fuzz --list`                 | The names of the targets                                   |
 
-Without mise, run `python3 scripts/fuzz.py` with the same arguments.
+Without mise, `python3 scripts/fuzz.py` takes the same arguments.
 
 The first build takes several minutes. The summary shows for each target how many inputs it read, how fast, how much code it reached, how much the previous run reached, and the file of an input that failed.
 

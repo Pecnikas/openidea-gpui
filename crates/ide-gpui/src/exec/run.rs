@@ -402,6 +402,8 @@ pub struct Run {
     cmake_files: std::collections::HashMap<PathBuf, Option<u64>>,
     /// The configures since the last change that no configure can have made.
     cmake_follow_ups: u8,
+    /// A project file was edited while a configure ran: the next one is a follow-up, or still due after the last.
+    cmake_edited: bool,
     /// The configures that ran by themselves (`cmake::NEEDS_CONFIGURE`), so a failed one is not repeated.
     configured: std::collections::HashSet<String>,
     /// The compilation database clangd reads (the active CMake profile's build directory).
@@ -567,6 +569,7 @@ impl Run {
             configure_ended: None,
             cmake_files: Default::default(),
             cmake_follow_ups: 0,
+            cmake_edited: false,
             configured: Default::default(),
             clangd_db: cmake::Database::default(),
             clangd_restarts: 0,
@@ -1318,9 +1321,9 @@ impl Run {
                     edited |= this.cmake_files.insert(path, content) != Some(content);
                 }
                 if !own {
-                    this.cmake_follow_ups = 0;
-                } else if edited && this.cmake_follow_ups < CMAKE_FOLLOW_UPS {
-                    this.cmake_follow_ups += 1;
+                    (this.cmake_follow_ups, this.cmake_edited) = (0, false);
+                } else if edited {
+                    this.cmake_edited = true;
                 } else {
                     return;
                 }
@@ -1349,6 +1352,18 @@ impl Run {
             this.update(cx, |this, cx| {
                 if this.cmake_serial != serial || !this.trusted(cx) {
                     return;
+                }
+                if this.cmake_edited {
+                    if this.cmake_follow_ups == CMAKE_FOLLOW_UPS {
+                        let text = "The CMake files changed during each of the last configures. Reload the CMake project to use the last change.";
+                        let warn = |w: &mut Workspace, cx: &mut Context<Workspace>| {
+                            w.notify(crate::ui::prompt::Level::Warning, text, cx)
+                        };
+                        this.workspace.update(cx, warn).ok();
+                        return;
+                    }
+                    this.cmake_follow_ups += 1;
+                    this.cmake_edited = false;
                 }
                 let configures: Vec<RunConfig> = cmake::configure_configs(&this.configs)
                     .into_iter()

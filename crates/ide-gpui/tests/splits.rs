@@ -87,7 +87,7 @@ fn rig(cx: &mut TestAppContext, base: &Path, files: &[(&str, &str)]) -> Rig {
     }
     let project = dunce::canonicalize(&project).unwrap();
     let (start, dirs) = (project.clone(), Dirs::under(base));
-    ide_gpui::app::trust::record_restricted(&Dirs::under(base).data, &project);
+    ide_gpui::shell::entry::trust::record_restricted(&Dirs::under(base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         ide_gpui::shell::keymap::bind(cx);

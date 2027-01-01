@@ -132,7 +132,7 @@ pub fn simulator_log(
 ) -> IdeResult<()> {
     let mut cmd = Command::new("xcrun");
     cmd.args(["simctl", "spawn", udid, "log", "stream", "--style", "ndjson", "--level", "debug"]);
-    match process::stream_batched_with(&process::XCRUN, cmd, cancel, BATCH_IDLE, BATCH_MAX, parse_ndjson, on_batch) {
+    match process::stream_batched(process::XCRUN, cmd, cancel, BATCH_IDLE, BATCH_MAX, parse_ndjson, on_batch) {
         Ok((ok, _)) if ok || cancel.is_cancelled() => Ok(()),
         // `log stream` is killed when the simulator shuts down: that is an end, not a failure.
         Ok((_, stderr)) if stderr.iter().any(|l| l.contains("terminated with signal")) => Ok(()),

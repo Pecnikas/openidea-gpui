@@ -698,8 +698,15 @@ fn shelf_groups(
     prefix: &str,
 ) -> IdeResult<ShelfGroups> {
     let mut groups = ShelfGroups::new();
-    let state =
-        root.map(|path| crate::changelist::changelists::load(&ide_core::project_dir::path(path, "changelists.json")));
+    let state = root.map(|path| {
+        // Only names the groups: the changes are shelved also when the lists cannot be read.
+        crate::changelist::changelists::load(&ide_core::project_dir::path(path, "changelists.json")).unwrap_or_else(
+            |e| {
+                tracing::warn!("shelving without the changelists: {}", e.message);
+                crate::model::changelist::ChangelistState::initial()
+            },
+        )
+    });
     let mut renamed = HashMap::new();
     if root.is_some() {
         for tree in [format!("{}^2", stash.id), stash.id.clone()] {
