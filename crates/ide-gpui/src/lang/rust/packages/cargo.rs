@@ -551,12 +551,7 @@ impl CargoPanel {
     }
 
     fn store(&self, key: &'static str, value: String, cx: &mut Context<Self>) {
-        self.backend
-            .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Project;
-                ops::project::settings_set(&host, &w, Project, key.into(), value).map(drop)
-            })
-            .detach();
+        self.backend.save_setting(ide_workspace::SettingsScope::Project, key, value, cx);
     }
 
     fn toggle_feature(&mut self, p: usize, f: usize, cx: &mut Context<Self>) {

@@ -506,6 +506,58 @@ fn a_failed_assertion_opens_its_values_side_by_side(cx: &mut TestAppContext) {
     assert_eq!(sides, Some(("3".to_owned(), "4".to_owned())));
 }
 
+fn notice(rig: &Rig) -> Option<String> {
+    rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).notice().map(|(_, text)| text.clone()))
+}
+
+#[gpui_kit::test]
+fn a_test_report_that_cannot_be_written_says_so(cx: &mut TestAppContext) {
+    let report = br#"<testsuite name="cart"><testcase name="sums" classname="Cart"/></testsuite>"#;
+    let mut rig = common::rig_with(cx, &[("report.xml", report)]);
+    rig.trust();
+    let run = run(&rig);
+    let path = rig.project().join("report.xml");
+    run.update(&mut rig.cx, |r, cx| r.import_tests(vec![path.clone()], cx));
+    let r = run.clone();
+    rig.until("the tab", |cx| r.read_with(cx, |r, _| r.tab_count() == 1));
+    show_run(&mut rig);
+    click(&mut rig, "tests-export");
+    click(&mut rig, "tests-export-menu-0");
+    rig.until("the dialog", |cx| cx.did_prompt_for_new_path());
+    // A file where a folder is needed: no user can write there.
+    rig.cx.simulate_new_path_selection(move |_| Some(path.join("out.html")));
+    for _ in 0..4000 {
+        rig.cx.run_until_parked();
+        if notice(&rig).is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let told = notice(&rig).expect("a notice");
+    assert!(told.starts_with("Cannot export the test results: "), "{told}");
+}
+
+#[gpui_kit::test]
+fn a_switch_whose_setting_cannot_be_saved_says_so(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let settings = rig.dir.path().join("config/settings.toml");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::write(&settings, "[console\n").unwrap();
+    let run = run(&rig);
+    run.update(&mut rig.cx, |r, cx| r.set_soft_wrap(true, cx));
+    for _ in 0..4000 {
+        rig.cx.run_until_parked();
+        if notice(&rig).is_some_and(|n| n.starts_with("Cannot save the setting: ")) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let told = notice(&rig).expect("a notice");
+    assert!(told.contains("is not valid TOML"), "{told}");
+    assert_eq!(std::fs::read_to_string(&settings).unwrap(), "[console\n");
+}
+
 #[gpui_kit::test]
 fn the_output_of_a_failed_assertion_links_to_its_diff(cx: &mut TestAppContext) {
     let report = br#"<testsuite name="cart"><testcase name="sums" classname="Cart">
