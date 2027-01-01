@@ -6,10 +6,14 @@
 //! QuickJS with no filesystem or network host APIs beyond loading the script
 //! file itself. `crypto` exists only in pre-request scripts.
 
-#[path = "pre_request.rs"]
-mod pre_request;
+pub(crate) mod budget;
+mod crypto;
 
-pub(crate) use pre_request::{PreRequestError, PreRequestInput, run_pre_request};
+pub(crate) mod pre_request;
+
+#[cfg(test)]
+pub(crate) use pre_request::PreRequestError;
+pub(crate) use pre_request::{PreRequestInput, run_pre_request};
 #[cfg(test)]
 pub(crate) use pre_request::{PreRequestOutcome, run_http_pre_request};
 
@@ -27,7 +31,7 @@ use std::time::{Duration, Instant};
 /// Wall-clock budget of one handler, tests included.
 pub(crate) const HANDLER_BUDGET: Duration = Duration::from_millis(500);
 /// Heap and stack limits of one handler's runtime.
-const HANDLER_MEMORY: usize = crate::budget::MAX_BYTES;
+const HANDLER_MEMORY: usize = budget::MAX_BYTES;
 const HANDLER_STACK: usize = 1 << 20;
 
 /// Outcome of one `client.test(name, fn)`.
