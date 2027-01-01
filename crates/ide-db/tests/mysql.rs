@@ -7,7 +7,7 @@ use ide_db::{CellValue, ConsoleId, DataSource, DbDriver, DbManager, DbOptions, D
 const SCHEMAS: [&str; 2] = ["oi_bin_meta", "oi_数据"];
 
 fn server() -> Option<(String, u16, String, String)> {
-    let v = std::env::var("OPENIDEA_TEST_MYSQL").ok()?;
+    let v = ide_core::needs::variable("OPENIDEA_TEST_MYSQL", "mysql")?;
     let mut it = v.splitn(4, ':');
     Some((it.next()?.into(), it.next()?.parse().ok()?, it.next()?.into(), it.next().unwrap_or("").into()))
 }
@@ -246,6 +246,7 @@ async fn dumps_and_restores_with_the_client_tools() -> IdeResult<()> {
     let (Some(dump), Some(client)) =
         (find_installs(DbTool::Mysqldump).into_iter().next(), find_installs(DbTool::Mysql).into_iter().next())
     else {
+        ide_core::needs::skipped("mysql-client", "mysqldump or mysql is not installed");
         return Ok(());
     };
     let c = CancellationToken::new();

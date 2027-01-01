@@ -868,8 +868,12 @@ fn lists_calls_nobody_resolved_and_leaves_calls_of_other_functions_alone() {
 /// The ast half of the unresolved-call search, run with python3 alone: rope is replaced by empty modules.
 #[test]
 fn candidate_calls_of_the_unresolved_search_need_no_rope() {
-    let Ok(out) = Command::new("python3").arg("-c").arg(AST_CHECK).arg(HELPER).output() else { return };
+    if ide_core::needs::on_path("python3").is_none() {
+        return;
+    }
+    let out = Command::new("python3").arg("-c").arg(AST_CHECK).arg(HELPER).output().unwrap();
     if out.status.code() == Some(77) {
+        ide_core::needs::skipped("python3.9", "python3 is older than 3.9");
         return;
     }
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));

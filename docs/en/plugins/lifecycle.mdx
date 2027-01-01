@@ -107,7 +107,7 @@ schema = "settings.schema.json"
 
 Types are `boolean`, `string` (optionally with `enum` or `multiline`), `number` and `integer`, each with a `default`. Read values with `host::setting`, `setting_bool`, `setting_string` or `setting_number`: you get the user's value (project over global) or the schema's default, and a stored value of the wrong type falls back to the default. Subscribe to `settings-changed` (API 1.4) to react to changes. To send the user to a setting, `host::open_settings(page)` (API 1.19) opens Settings at the plugin's node (`None`) or one of its pages, from a command or event.
 
-API 1.3 adds multiple pages (`[[contributes.settings.pages]]`), groups, string lists, tables and action buttons that run one of the plugin's commands. See [`plugins/README.md`](https://github.com/l0ng-ai/openidea/blob/main/plugins/README.md#multiple-pages-groups-lists-and-tables-api-13) and the [`settings-pages` fixture](https://github.com/l0ng-ai/openidea/tree/main/crates/ide-plugin/tests/fixtures/settings-pages).
+API 1.3 adds multiple pages (`[[contributes.settings.pages]]`), groups, string lists, tables and action buttons that run one of the plugin's commands. See [`plugins/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/plugins/README.md#multiple-pages-groups-lists-and-tables-api-13) and the [`settings-pages` fixture](https://github.com/Pecnikas/openidea-gpui/tree/main/crates/ide-plugin/tests/fixtures/settings-pages).
 
 Secrets are not settings: declare them with `[[contributes.secrets]]` (see [Permissions and capabilities](/en/plugins/capabilities#secrets)).
 
@@ -176,7 +176,7 @@ With `engines.openidea = "^1.21"`, a setting can choose its control, label its `
 - `when` hides the setting (rather than disabling it) unless the setting `key` of the same page `equals` a value, or has one of the values listed in `in`. It names a boolean, string or number setting; a setting hidden by its own condition hides the ones that depend on it.
 - Installing and `openidea-plugin check` refuse a `presentation` that doesn't fit the setting, `enumOptions` that don't match `enum`, a `when` that names no setting of the page or forms a cycle, and these fields in a manifest that admits an older API. Older manifests still ignore `minimum`, `maximum` and `step`, as earlier IDEs did.
 
-The [`settings-controls` fixture](https://github.com/l0ng-ai/openidea/tree/main/crates/ide-plugin/tests/fixtures/settings-controls) uses every control.
+The [`settings-controls` fixture](https://github.com/Pecnikas/openidea-gpui/tree/main/crates/ide-plugin/tests/fixtures/settings-controls) uses every control.
 
 ## Reload, update and roll back
 

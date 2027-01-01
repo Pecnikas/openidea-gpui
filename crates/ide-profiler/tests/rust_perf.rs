@@ -114,7 +114,7 @@ fn names(p: &Profile) -> Vec<&str> {
 #[test]
 fn a_cargo_run_profile_names_rust_functions_and_opens_their_source() {
     if !cfg!(target_os = "linux") || !perf() {
-        return eprintln!("skipped: perf cannot record here");
+        return ide_core::needs::skipped("perf", "perf cannot record here");
     }
     let (_dir, root) = project();
     let main = root.join("src/main.rs");

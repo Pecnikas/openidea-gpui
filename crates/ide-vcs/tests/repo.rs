@@ -2587,9 +2587,9 @@ fn linked_worktree_and_submodule() {
 
 /// Manual benchmark: `OPENIDEA_VCS_BENCH_REPO=/path/to/large/repo cargo test -p ide-vcs --release -- --ignored bench`.
 #[test]
-#[ignore]
+#[ignore = "measurement: set OPENIDEA_VCS_BENCH_REPO to a repository"]
 fn bench_status_on_large_repo() {
-    let Some(path) = std::env::var_os("OPENIDEA_VCS_BENCH_REPO") else { return };
+    let path = std::env::var_os("OPENIDEA_VCS_BENCH_REPO").expect("OPENIDEA_VCS_BENCH_REPO names a repository");
     let repo = Repo::discover(Path::new(&path)).unwrap().unwrap();
     for i in 0..3 {
         let t = Instant::now();
@@ -3717,11 +3717,15 @@ fn status_skips_a_directory_it_cannot_read() {
     std::fs::create_dir(&locked).unwrap();
     std::fs::write(locked.join("inside.txt"), "x").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::read_dir(&locked).is_ok();
     let st = fx.repo().status();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     let st = st.unwrap();
     assert_eq!(status_of(&st, "a.txt").unstaged, Some(ChangeKind::Modified));
     assert_eq!(status_of(&st, "new.txt").unstaged, Some(ChangeKind::Untracked));
+    if readable {
+        ide_core::needs::skipped("not-root", "root reads any folder");
+    }
 }
 
 #[test]
@@ -3732,7 +3736,9 @@ fn a_case_only_directory_rename_keeps_status_and_head_content() {
     std::fs::rename(fx.path("src/financial"), fx.path("src/tmp")).unwrap();
     std::fs::rename(fx.path("src/tmp"), fx.path("src/Financial")).unwrap();
     if !fx.path("src/financial/table/index.vue").exists() {
-        return; // A case-sensitive file system: these are different directories.
+        // These are different directories.
+        ide_core::needs::skipped("case-insensitive-disk", "the temporary folder is on a case-sensitive disk");
+        return;
     }
     fx.git(&["config", "core.ignorecase", "true"]);
     fx.write("src/Financial/table/index.vue", "<template>x</template>\n");
