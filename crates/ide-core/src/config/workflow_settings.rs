@@ -817,7 +817,7 @@ pub struct TerminalSettings {
     /// `block` | `underline` | `bar`.
     pub cursor_shape: String,
     pub cursor_blink: bool,
-    /// Cap PTY→xterm paint rate: `unlimited` | `60` | `30` | `15` | `10`.
+    /// Cap of the paint rate of terminal output: `unlimited` | `60` | `30` | `15` | `10`.
     pub max_fps: String,
     pub use_editor_font: bool,
     pub font_family: String,

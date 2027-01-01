@@ -121,7 +121,7 @@ fn pick_best_account(candidates: &[(GhAuthAccount, RepoAccess)]) -> Option<(&GhA
 }
 
 /// Parses `github.com` `(owner, repo)` from HTTPS, git, SSH or SCP-style remote URLs: any `user@`, an optional
-/// port, a `www.` or `ssh.` host prefix and any letter case, as the web version's `parseGitHubRemote` does.
+/// port, a `www.` or `ssh.` host prefix and any letter case.
 pub fn parse_github_owner_repo(url: &str) -> Option<(String, String)> {
     let url = url.trim();
     let (authority, path) = if let Some((scheme, rest)) = url.split_once("://") {

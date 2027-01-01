@@ -1,4 +1,4 @@
-//! `uses:` in GitHub workflows and action files (`githubWorkflows.ts` of the web), for Go to Declaration where the
+//! `uses:` in GitHub workflows and action files, for Go to Declaration where the
 //! YAML server has no answer: `./path` leads to the action or reusable workflow in the repository,
 //! `owner/repo/path@ref` to that version on GitHub.
 

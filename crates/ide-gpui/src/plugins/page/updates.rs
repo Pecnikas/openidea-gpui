@@ -181,7 +181,7 @@ impl Workspace {
     }
 
     /// [`Self::install_downloaded_updates`] as another start does it.
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn restart_plugin_updates(&mut self, cx: &mut Context<Self>) {
         if self.plugin_update_settings().1 {
             self.install_downloaded_now(cx);

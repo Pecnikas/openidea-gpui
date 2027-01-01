@@ -1,8 +1,7 @@
 //! Every SQL command of Snowflake's reference
 //! (<https://docs.snowflake.com/en/sql-reference/sql-all>) through the parts of the client a
 //! statement passes: the script splitter, the read-only guard and the wire. The samples are in
-//! `tests/fixtures/snowflake/commands.json`, one per documented command; the SQL assistance of
-//! the UI reads the same file (`src/features/database/sql/snowflakeCommands.test.ts`).
+//! `tests/fixtures/snowflake/commands.json`, one per documented command.
 //!
 //! The samples exercise the client, not Snowflake's grammar: a server is needed to prove a
 //! statement valid, which the ignored live test does for the commands that only read.

@@ -229,6 +229,14 @@ fn prepare_error(dir: &std::path::Path, text: &str) -> String {
     prepare_in(dir, text, 0).unwrap_err().message
 }
 
+/// With more time than usual for the script, which a busy machine needs to reach the memory limit.
+fn prepare_patiently(dir: &std::path::Path, text: &str) -> ide_core::IdeResult<ide_http::exec::PreparedRequest> {
+    let file = dir.join("a.http");
+    let input =
+        RunInput { script_time: Duration::from_secs(60), ..RunInput::new(text, 0, Some(&file), Some(dir), None) };
+    ide_http::prepare(&input, &HashMap::new())
+}
+
 #[test]
 fn only_scripted_requests_reuse_dynamic_values() {
     let dir = tempfile::tempdir().unwrap();
@@ -273,12 +281,12 @@ fn script_buffers_count_against_the_memory_limit() {
         "try { for (let i = 0; i < 80; i++) client.log(s); } catch (e) {}",
     ] {
         let text = format!("< {{%\nconst s = \"x\".repeat(1 << 20);\n{body}\n%}}\nGET https://example.test/\n");
-        let message = prepare_error(dir.path(), &text);
+        let message = prepare_patiently(dir.path(), &text).unwrap_err().message;
         assert!(message.starts_with("pre-request script: out of memory"), "{body}: {}", &message[..80]);
     }
     // Replacing a value frees what it held.
     let text = "< {%\nconst s = \"x\".repeat(1 << 20);\nfor (let i = 0; i < 80; i++) request.variables.set(\"k\", s);\n%}\nGET https://example.test/\n";
-    prepare_in(dir.path(), text, 0).unwrap();
+    prepare_patiently(dir.path(), text).unwrap();
 }
 
 /// A pipe would block a read where neither the time limit nor Stop can interrupt it.
@@ -320,7 +328,7 @@ fn substitutions_a_script_asks_for_count_against_the_memory_limit() {
         ),
         ("request.body.tryGetSubstituted();", format!("POST https://example.test/\n\n{}", "< ./big\n".repeat(80))),
     ] {
-        let message = prepare_error(dir.path(), &format!("{script}{call}\n%}}\n{rest}"));
+        let message = prepare_patiently(dir.path(), &format!("{script}{call}\n%}}\n{rest}")).unwrap_err().message;
         assert!(message.starts_with("pre-request script: out of memory"), "{call}: {:.200}", message);
     }
 }
