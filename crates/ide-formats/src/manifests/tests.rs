@@ -144,6 +144,17 @@ fn package<'a>(text: &'a str) -> File<'a> {
     File { format: Format::Json, path: Path::new("/p/package.json"), text }
 }
 
+#[test]
+fn a_misspelled_script_has_a_fix() {
+    let text = r#"{"scripts": {"build": "a", "ci": "npm run biuld && npm run other"}}"#;
+    let found = crate::fixes(package(text), &Context::NONE);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].title.as_str(), &text[found[0].span.clone()], found[0].text.as_str()),
+        ("Change to build", "biuld", "build")
+    );
+}
+
 fn problems(text: &str, programs: &[&str]) -> Vec<String> {
     let list = |folder: &Path| {
         let known = folder == Path::new("/p/node_modules/.bin");
@@ -268,10 +279,10 @@ fn python_requirements_inside_toml() {
         "Range !=",
         "Version 0.31",
         "Separator ;",
-        "Variable python_version",
+        "Marker python_version",
         "Range <",
         "Keyword and",
-        "Variable extra",
+        "Marker extra",
         "Range ==",
     ];
     for table in ["[project]\ndependencies", "[dependency-groups]\ndev", "[project.optional-dependencies]\ndev"] {

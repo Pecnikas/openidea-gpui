@@ -38,6 +38,7 @@ pub fn factory(language: &str, path: &Path) -> Option<InputHighlighterFactory> {
 fn name_of(role: Role) -> &'static str {
     match role {
         Role::Package | Role::Variable => "property",
+        Role::Marker => "variable",
         Role::Text | Role::Source => "string",
         Role::Version => "number",
         Role::Range => "operator",
@@ -169,7 +170,6 @@ fn over<S: Clone>(
 mod tests {
     use super::*;
     use core::prelude::v1::test;
-    use gpui_kit::component::highlighter::HighlightTheme;
 
     #[test]
     fn paints_replace_what_is_under_them_and_keep_the_rest() {
@@ -216,12 +216,13 @@ mod tests {
     fn every_role_has_a_colour_in_every_scheme() {
         use Role::*;
         let roles = [
-            Package, Text, Version, Range, Extra, Source, Muted, Keyword, Separator, Comment, Variable, Program, Flag,
-            Scope, ScopeApi, ScopeTest,
+            Package, Text, Version, Range, Extra, Source, Muted, Keyword, Separator, Comment, Variable, Marker,
+            Program, Flag, Scope, ScopeApi, ScopeTest,
         ];
-        for theme in [HighlightTheme::default_light(), HighlightTheme::default_dark()] {
+        for id in ["light", "dark", "dark-hc", "solarized-light", "solarized-dark"] {
+            let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
             for role in roles {
-                assert!(theme.style(name_of(role)).is_some_and(|s| s.color.is_some()), "{role:?}");
+                assert!(theme.style(name_of(role)).is_some_and(|s| s.color.is_some()), "{role:?} in {id}");
             }
         }
     }
