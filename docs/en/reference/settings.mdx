@@ -11,9 +11,9 @@ Settings are combined from three layers, each overriding the one before:
 
 1. Built-in defaults.
 2. The global file, `settings.toml` in the configuration directory:
-   - macOS: `~/Library/Application Support/ai.l0ng.openidea/settings.toml`
-   - Windows: `%APPDATA%\ai.l0ng.openidea\settings.toml`
-   - Linux: `~/.config/ai.l0ng.openidea/settings.toml`
+   - macOS: `~/Library/Application Support/io.github.pecnikas.openidea-gpui/settings.toml`
+   - Windows: `%APPDATA%\io.github.pecnikas.openidea-gpui\settings.toml`
+   - Linux: `~/.config/io.github.pecnikas.openidea-gpui/settings.toml`
 3. The project file, `<project>/.openidea/settings.toml`, written when you save a page with **This project** selected.
 
 A file holds only the values that differ from the layer below. Tables merge key by key; a value or array in a higher layer replaces the lower one entirely (for example, setting `files.exclude` in a project replaces the global list).

@@ -13,9 +13,9 @@ OpenIDEA 认识的每种语言都是一个 TOML 文件，格式如本页所述�
 
 | 系统    | 文件夹                                                      |
 | ------- | ----------------------------------------------------------- |
-| macOS   | `~/Library/Application Support/ai.l0ng.openidea/languages/` |
-| Windows | `%APPDATA%\ai.l0ng.openidea\languages\`                     |
-| Linux   | `~/.config/ai.l0ng.openidea/languages/`                     |
+| macOS   | `~/Library/Application Support/io.github.pecnikas.openidea-gpui/languages/` |
+| Windows | `%APPDATA%\io.github.pecnikas.openidea-gpui\languages\`                     |
+| Linux   | `~/.config/io.github.pecnikas.openidea-gpui/languages/`                     |
 
 这个文件夹只在启动时读取一次，修改后需要重启 IDE。无法解析的文件会被跳过，原因写在日志里。
 
@@ -177,8 +177,8 @@ formatter = { tool = "prettier", parser = "typescript", range = true }
 path = "languages/solidity.toml"
 ```
 
-定义里启动的每个程序（`language-servers.command`、`debugger.command`）都需要 `process:<program>` 权限；未获授权的服务器会被忽略，但语言本身仍然可用。内置定义和用户定义优先：插件不能占用它们的 id、扩展名或文件名。插件侧的写法见 [语言功能](/zh/plugins/guides/language-features)，完整示例见 [`plugins/official/solidity`](https://github.com/l0ng-ai/openidea/blob/main/plugins/official/solidity)。
+定义里启动的每个程序（`language-servers.command`、`debugger.command`）都需要 `process:<program>` 权限；未获授权的服务器会被忽略，但语言本身仍然可用。内置定义和用户定义优先：插件不能占用它们的 id、扩展名或文件名。插件侧的写法见 [语言功能](/zh/plugins/guides/language-features)，完整示例见 [`plugins/official/solidity`](https://github.com/Pecnikas/openidea-gpui/blob/main/plugins/official/solidity)。
 
 ## 添加内置语言
 
-要把语言加入 OpenIDEA 本身，新增 `languages/<id>.toml`，并在 [`crates/ide-language/src/registry.rs`](https://github.com/l0ng-ai/openidea/blob/main/crates/ide-language/src/registry.rs) 的 `BUILTIN` 表中注册（这些文件在构建时嵌入）。要让它的服务器支持一键安装，还需要在 [`crates/ide-tools/src/registry.rs`](https://github.com/l0ng-ai/openidea/blob/main/crates/ide-tools/src/registry.rs) 中添加同名条目。
+要把语言加入 OpenIDEA 本身，新增 `languages/<id>.toml`，并在 [`crates/ide-language/src/registry.rs`](https://github.com/Pecnikas/openidea-gpui/blob/main/crates/ide-language/src/registry.rs) 的 `BUILTIN` 表中注册（这些文件在构建时嵌入）。要让它的服务器支持一键安装，还需要在 [`crates/ide-tools/src/registry.rs`](https://github.com/Pecnikas/openidea-gpui/blob/main/crates/ide-tools/src/registry.rs) 中添加同名条目。
