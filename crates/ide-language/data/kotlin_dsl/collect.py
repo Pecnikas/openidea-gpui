@@ -289,7 +289,7 @@ class Library:
                 listed = re.search(r"Plugin\s*<(.*)>", args, re.S)
                 kind = next((t for t in map(simple, split_top(listed[1])) if t.endswith(("Config", "Configuration", "Options", "Application"))), "") if listed else ""
             flags = ("e" if receiver else "") + ("v" if word == "var" else "")
-            if name and not hidden:
+            if name and not hidden and "const" not in before:
                 self.properties.append((package, owner, name, flags, kind))
             # What it is set to, with its braces; accessors have bodies of their own.
             line = text.find("\n", at)
@@ -412,7 +412,7 @@ def table(root, libraries):
         if not owner or owner in used:
             out.append(("F", package, owner, name, *found))
     for (package, owner, name), (flags, kind) in properties.items():
-        if (not owner or owner in used) and not re.fullmatch(r"[A-Z0-9_]+", name):
+        if (not owner or owner in used):
             out.append(("P", package, owner, name, flags, kind))
     for own in used:
         supers = sorted(classes.get(own, set()) & used)

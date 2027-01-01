@@ -221,6 +221,10 @@ pub(crate) fn token_name(t: &Token<'_>, file: &FileKind) -> Option<usize> {
     if file.grammar == "rust" && (t.kind == "selfKeyword" || (t.kind == "macro" && t.word == "!")) {
         return None;
     }
+    // kotlin-lsp calls `in`, `is` and infix functions operators: they keep what the grammar knows them as.
+    if file.grammar == "kotlin" && t.kind == "operator" && t.word.starts_with(char::is_alphabetic) {
+        return None;
+    }
     let declaration = (t.modifiers)("declaration") || (t.modifiers)("definition");
     let c_family = file.c_family;
     let name = refined(t, file).or_else(|| common(t.kind, declaration, c_family))?;
@@ -1966,6 +1970,8 @@ mod tests {
             ("rust", "into", "method", &["trait", "declaration"], "function"),
             ("rust", "/// a", "comment", &["documentation"], "comment.doc"),
             ("rust", "// a", "comment", &[], "comment"),
+            ("kotlin", "in", "operator", &[], "none"),
+            ("kotlin", "==", "operator", &[], "operator"),
         ] {
             assert_eq!(kind_in(grammar, word, kind, modifiers), want, "{grammar} {kind} {word}");
         }

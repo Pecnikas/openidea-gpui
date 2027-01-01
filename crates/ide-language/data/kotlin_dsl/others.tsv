@@ -1334,6 +1334,7 @@ F	util.tasks		registerChangelogTask	0	e		Project
 F	util.tasks		registerDumpPlatformTableTask	0	e		Project
 F	util.tasks		registerPublicationGroup	0	e		Project
 F	util.tasks		setupProtobufConformanceResources	0	e		Project
+P	kotlinx.coroutines		IO	e	
 P	kotlinx.coroutines		coroutineId		
 P	kotlinx.coroutines		coroutineName		
 P	kotlinx.coroutines		isActive	e	
@@ -1352,12 +1353,14 @@ P	kotlinx.coroutines.channels	ReceiveChannel	onReceiveCatching
 P	kotlinx.coroutines.channels	ReceiveChannel	onReceiveOrNull		
 P	kotlinx.coroutines.channels	SendChannel	isClosedForSend		
 P	kotlinx.coroutines.channels	SendChannel	onSend		
+P	kotlinx.coroutines.flow		DEFAULT_CONCURRENCY		
 P	kotlinx.coroutines.flow		coroutineContext	e	
 P	kotlinx.coroutines.flow		isActive	e	
 P	kotlinx.coroutines.test		currentTime	e	
 P	kotlinx.coroutines.test		testTimeSource	e	
 P	kotlinx.coroutines.test	TestScope	backgroundScope		
 P	kotlinx.coroutines.test	TestScope	testScheduler		
+P	kotlinx.coroutines.testing		VERBOSE		
 P	kotlinx.coroutines.testing		isBoundByJsTestTimeout		
 P	kotlinx.coroutines.testing		isJavaAndWindows		
 P	kotlinx.coroutines.testing		isNative		
@@ -1834,6 +1837,9 @@ P	kotlinx.html	VIDEO	poster	v
 P	kotlinx.html	VIDEO	src	v	
 P	kotlinx.html	VIDEO	width	v	
 P	kotlinx.html.consumers		out	e	
+P	kotlinx.html.consumers	PredicateResults	DROP		
+P	kotlinx.html.consumers	PredicateResults	PASS		
+P	kotlinx.html.consumers	PredicateResults	SKIP		
 P	kotlinx.html.dom		append	e	
 P	kotlinx.html.dom		create	e	
 P	kotlinx.html.dom		gettingElementById	e	

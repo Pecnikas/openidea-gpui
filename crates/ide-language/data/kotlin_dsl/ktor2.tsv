@@ -1231,6 +1231,8 @@ P	io.ktor.client	HttpClientConfig	developmentMode	v
 P	io.ktor.client	HttpClientConfig	expectSuccess	v	
 P	io.ktor.client	HttpClientConfig	followRedirects	v	
 P	io.ktor.client	HttpClientConfig	useDefaultTransformers	v	
+P	io.ktor.client.engine		DEFAULT_CAPABILITIES		
+P	io.ktor.client.engine		KTOR_DEFAULT_USER_AGENT		
 P	io.ktor.client.engine		type	e	
 P	io.ktor.client.engine	HttpClientEngineConfig	pipelining	v	
 P	io.ktor.client.engine	HttpClientEngineConfig	proxy	v	
@@ -1321,6 +1323,10 @@ P	io.ktor.client.plugins.json		serializersStore
 P	io.ktor.client.plugins.json	Config	acceptContentTypes	v	
 P	io.ktor.client.plugins.json	Config	receiveContentTypeMatchers	v	
 P	io.ktor.client.plugins.json	Config	serializer	v	
+P	io.ktor.client.plugins.logging		ANDROID	e	
+P	io.ktor.client.plugins.logging		DEFAULT	e	
+P	io.ktor.client.plugins.logging		EMPTY	e	
+P	io.ktor.client.plugins.logging		SIMPLE	e	
 P	io.ktor.client.plugins.logging	Config	level	v	
 P	io.ktor.client.plugins.logging	Config	logger	v	
 P	io.ktor.client.plugins.websocket		converter	e	
@@ -1487,7 +1493,6 @@ P	io.ktor.server.application	RouteScopedPluginBuilder	route
 P	io.ktor.server.application	TransformBodyContext	requestedType		
 P	io.ktor.server.auth		AuthenticationInterceptors		RouteAuthenticationConfig
 P	io.ktor.server.auth		OAuthKey		
-P	io.ktor.server.auth		SessionAuthChallengeKey		
 P	io.ktor.server.auth		authentication	e	
 P	io.ktor.server.auth	Config	name		
 P	io.ktor.server.auth	Config	realm	v	
@@ -1607,6 +1612,7 @@ P	io.ktor.server.plugins.conditionalheaders		defaultVersions	e
 P	io.ktor.server.plugins.conditionalheaders		extensionVersions		
 P	io.ktor.server.plugins.contentnegotiation		ContentNegotiation		ContentNegotiationConfig
 P	io.ktor.server.plugins.contentnegotiation	ContentNegotiationConfig	checkAcceptHeaderCompliance	v	
+P	io.ktor.server.plugins.cors		CORS		CORSConfig
 P	io.ktor.server.plugins.cors		maxAgeDuration	ev	
 P	io.ktor.server.plugins.cors	CORSConfig	allowCredentials	v	
 P	io.ktor.server.plugins.cors	CORSConfig	allowNonSimpleContentTypes	v	
@@ -1617,11 +1623,13 @@ P	io.ktor.server.plugins.cors	CORSConfig	headers
 P	io.ktor.server.plugins.cors	CORSConfig	hosts		
 P	io.ktor.server.plugins.cors	CORSConfig	maxAgeInSeconds	v	
 P	io.ktor.server.plugins.cors	CORSConfig	methods		
+P	io.ktor.server.plugins.cors.routing		CORS		CORSConfig
 P	io.ktor.server.plugins.dataconversion		conversionService	e	
 P	io.ktor.server.plugins.defaultheaders		DefaultHeaders		DefaultHeadersConfig
 P	io.ktor.server.plugins.defaultheaders	DefaultHeadersConfig	clock	v	
 P	io.ktor.server.plugins.doublereceive		DoubleReceive		DoubleReceiveConfig
 P	io.ktor.server.plugins.doublereceive	DoubleReceiveConfig	cacheRawRequest	v	
+P	io.ktor.server.plugins.forwardedheaders		FORWARDED_PARSED_KEY		
 P	io.ktor.server.plugins.forwardedheaders		ForwardedHeaders		ForwardedHeadersConfig
 P	io.ktor.server.plugins.forwardedheaders		XForwardedHeaders		XForwardedHeadersConfig
 P	io.ktor.server.plugins.forwardedheaders	XForwardedHeadersConfig	forHeaders		
@@ -1629,6 +1637,7 @@ P	io.ktor.server.plugins.forwardedheaders	XForwardedHeadersConfig	hostHeaders
 P	io.ktor.server.plugins.forwardedheaders	XForwardedHeadersConfig	httpsFlagHeaders		
 P	io.ktor.server.plugins.forwardedheaders	XForwardedHeadersConfig	portHeaders		
 P	io.ktor.server.plugins.forwardedheaders	XForwardedHeadersConfig	protoHeaders		
+P	io.ktor.server.plugins.hsts		HSTS		HSTSConfig
 P	io.ktor.server.plugins.hsts		maxAgeDuration	ev	
 P	io.ktor.server.plugins.hsts	HSTSHostConfig	customDirectives		
 P	io.ktor.server.plugins.hsts	HSTSHostConfig	includeSubDomains	v	
@@ -1776,6 +1785,7 @@ P	io.ktor.utils.io	ReaderScope	channel
 P	io.ktor.utils.io	WriterScope	channel		
 P	io.ktor.utils.io.charsets		charset	e	
 P	io.ktor.utils.io.charsets		name	e	
+P	io.ktor.utils.io.core		PACKET_MAX_COPY_SIZE		
 P	io.ktor.utils.io.core		isEmpty	e	
 P	io.ktor.utils.io.core		isNotEmpty	e	
 P	io.ktor.utils.io.core	Buffer	capacity		

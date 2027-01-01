@@ -1453,6 +1453,8 @@ P	io.ktor.client	HttpClientConfig	developmentMode	v
 P	io.ktor.client	HttpClientConfig	expectSuccess	v	
 P	io.ktor.client	HttpClientConfig	followRedirects	v	
 P	io.ktor.client	HttpClientConfig	useDefaultTransformers	v	
+P	io.ktor.client.engine		DEFAULT_CAPABILITIES		
+P	io.ktor.client.engine		KTOR_DEFAULT_USER_AGENT		
 P	io.ktor.client.engine		type	e	
 P	io.ktor.client.engine	HttpClientEngineConfig	dispatcher	v	
 P	io.ktor.client.engine	HttpClientEngineConfig	pipelining	v	
@@ -1594,18 +1596,25 @@ P	io.ktor.client.plugins.json		serializersStore
 P	io.ktor.client.plugins.json	Config	acceptContentTypes	v	
 P	io.ktor.client.plugins.json	Config	receiveContentTypeMatchers	v	
 P	io.ktor.client.plugins.json	Config	serializer	v	
+P	io.ktor.client.plugins.logging		ANDROID	e	
 P	io.ktor.client.plugins.logging		BinaryLogBodyFilter		
+P	io.ktor.client.plugins.logging		DEFAULT	e	
+P	io.ktor.client.plugins.logging		EMPTY	e	
 P	io.ktor.client.plugins.logging		Logging		LoggingConfig
+P	io.ktor.client.plugins.logging		SIMPLE	e	
 P	io.ktor.client.plugins.logging	LoggingConfig	bodyFilter	v	
 P	io.ktor.client.plugins.logging	LoggingConfig	format	v	
 P	io.ktor.client.plugins.logging	LoggingConfig	level	v	
 P	io.ktor.client.plugins.logging	LoggingConfig	logger	v	
 P	io.ktor.client.plugins.observer		ResponseObserver		ResponseObserverConfig
+P	io.ktor.client.plugins.resources		RESOURCE		
+P	io.ktor.client.plugins.sse		SSE		SSEConfig
 P	io.ktor.client.plugins.sse	ClientSSESession	call		
 P	io.ktor.client.plugins.sse	SSEConfig	bufferPolicy	v	
 P	io.ktor.client.plugins.sse	SSEConfig	maxReconnectionAttempts	v	
 P	io.ktor.client.plugins.sse	SSEConfig	reconnectionTime	v	
 P	io.ktor.client.plugins.sse	SSESession	incoming		
+P	io.ktor.client.plugins.websocket		WEBSOCKETS_KEY		
 P	io.ktor.client.plugins.websocket		converter	e	
 P	io.ktor.client.plugins.websocket		pingInterval	e	
 P	io.ktor.client.plugins.websocket	ClientWebSocketSession	call		
@@ -1902,7 +1911,6 @@ P	io.ktor.server.application	TransformBodyContext	requestedType
 P	io.ktor.server.auth		AuthenticateProvidersKey		
 P	io.ktor.server.auth		AuthenticationInterceptors		RouteAuthenticationConfig
 P	io.ktor.server.auth		OAuthKey		
-P	io.ktor.server.auth		SessionAuthChallengeKey		
 P	io.ktor.server.auth		authentication	e	
 P	io.ktor.server.auth		principal	e	
 P	io.ktor.server.auth		principalOrNull	e	
@@ -2123,6 +2131,7 @@ P	io.ktor.server.plugins.compression	ConditionsHolderBuilder	conditions
 P	io.ktor.server.plugins.conditionalheaders		ConditionalHeaders		ConditionalHeadersConfig
 P	io.ktor.server.plugins.contentnegotiation		ContentNegotiation		ContentNegotiationConfig
 P	io.ktor.server.plugins.contentnegotiation	ContentNegotiationConfig	checkAcceptHeaderCompliance	v	
+P	io.ktor.server.plugins.cors		CORS		CORSConfig
 P	io.ktor.server.plugins.cors		maxAgeDuration	ev	
 P	io.ktor.server.plugins.cors	CORSConfig	allowCredentials	v	
 P	io.ktor.server.plugins.cors	CORSConfig	allowNonSimpleContentTypes	v	
@@ -2133,9 +2142,12 @@ P	io.ktor.server.plugins.cors	CORSConfig	headers
 P	io.ktor.server.plugins.cors	CORSConfig	hosts		
 P	io.ktor.server.plugins.cors	CORSConfig	maxAgeInSeconds	v	
 P	io.ktor.server.plugins.cors	CORSConfig	methods		
+P	io.ktor.server.plugins.cors.routing		CORS		CORSConfig
+P	io.ktor.server.plugins.csrf		CSRF		CSRFConfig
 P	io.ktor.server.plugins.dataconversion		conversionService	e	
 P	io.ktor.server.plugins.defaultheaders		DefaultHeaders		DefaultHeadersConfig
 P	io.ktor.server.plugins.defaultheaders	DefaultHeadersConfig	clock	v	
+P	io.ktor.server.plugins.di		DI		DependencyInjectionConfig
 P	io.ktor.server.plugins.di		DefaultConflictPolicy		
 P	io.ktor.server.plugins.di		DefaultKeyCovariance		
 P	io.ktor.server.plugins.di		DefaultReflection		
@@ -2158,6 +2170,7 @@ P	io.ktor.server.plugins.di	DependencyResolver	reflection
 P	io.ktor.server.plugins.di	KeyContext	key		
 P	io.ktor.server.plugins.doublereceive		DoubleReceive		DoubleReceiveConfig
 P	io.ktor.server.plugins.doublereceive	DoubleReceiveConfig	cacheRawRequest	v	
+P	io.ktor.server.plugins.forwardedheaders		FORWARDED_PARSED_KEY		
 P	io.ktor.server.plugins.forwardedheaders		ForwardedHeaders		ForwardedHeadersConfig
 P	io.ktor.server.plugins.forwardedheaders		XForwardedHeaders		XForwardedHeadersConfig
 P	io.ktor.server.plugins.forwardedheaders	XForwardedHeadersConfig	forHeaders		
@@ -2165,6 +2178,7 @@ P	io.ktor.server.plugins.forwardedheaders	XForwardedHeadersConfig	hostHeaders
 P	io.ktor.server.plugins.forwardedheaders	XForwardedHeadersConfig	httpsFlagHeaders		
 P	io.ktor.server.plugins.forwardedheaders	XForwardedHeadersConfig	portHeaders		
 P	io.ktor.server.plugins.forwardedheaders	XForwardedHeadersConfig	protoHeaders		
+P	io.ktor.server.plugins.hsts		HSTS		HSTSConfig
 P	io.ktor.server.plugins.hsts		maxAgeDuration	ev	
 P	io.ktor.server.plugins.hsts	HSTSHostConfig	customDirectives		
 P	io.ktor.server.plugins.hsts	HSTSHostConfig	includeSubDomains	v	
@@ -2254,6 +2268,7 @@ P	io.ktor.server.sessions		type
 P	io.ktor.server.sessions		typeInfo		
 P	io.ktor.server.sessions	CookieIdSessionBuilder	sessionIdProvider	v	
 P	io.ktor.server.sessions	SessionsConfig	providers		
+P	io.ktor.server.sse		SSE		
 P	io.ktor.server.sse	Heartbeat	event	v	
 P	io.ktor.server.sse	Heartbeat	eventProvider	v	
 P	io.ktor.server.sse	Heartbeat	period	v	
@@ -2282,6 +2297,7 @@ P	io.ktor.server.websocket	WebSocketOptions	maxFrameSize	v
 P	io.ktor.server.websocket	WebSocketOptions	pingPeriodMillis	v	
 P	io.ktor.server.websocket	WebSocketOptions	timeoutMillis	v	
 P	io.ktor.server.websocket	WebSocketServerSession	call		
+P	io.ktor.sse		END_OF_LINE_VARIANTS		
 P	io.ktor.util		Deflate		
 P	io.ktor.util		GZip		
 P	io.ktor.util		platform	e	
