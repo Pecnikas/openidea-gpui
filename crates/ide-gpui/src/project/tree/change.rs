@@ -1,0 +1,707 @@
+//! Changes to what exists: rename, delete, move, copy, paste, drop and convert.
+
+use super::*;
+
+impl Tree {
+    /// Tells the window about new files; none of them is left in a closed parent.
+    pub(super) fn announce(&mut self, created: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.nesting {
+            self.fresh.extend(created.iter().cloned());
+            self.rebuild();
+        }
+        cx.emit(TreeEvent::Created(created));
+    }
+
+    pub(super) fn after(
+        &mut self,
+        task: Task<ide_core::IdeResult<()>>,
+        reload: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        self.after_with(task, reload, window, cx, move |this, (), window, cx| done(this, window, cx));
+    }
+
+    pub(super) fn after_with<T: 'static>(
+        &mut self,
+        task: Task<ide_core::IdeResult<T>>,
+        reload: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        done: impl FnOnce(&mut Self, T, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok(value) => done(this, value, window, cx),
+                Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
+                Err(e) => {
+                    this.overlay.update(cx, |o, cx| o.notify(Level::Error, e.message, cx));
+                    this.load(reload, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// The project root and the extra top-level folders cannot be renamed, moved or deleted from the tree.
+    pub(super) fn is_fixed(&self, path: &Path) -> bool {
+        self.root.as_deref() == Some(path)
+            || self.panes.virtuals.contains_key(path)
+            || self.extras.iter().any(|e| e.path == path)
+            || path.starts_with(libraries_node())
+            || self.libs.iter().flatten().any(|(l, _)| path == l)
+            || self.is_read_only(path)
+    }
+
+    /// Whether `path` is, or lies in, an archive, a library or an SDK, which nothing is written to. An SDK folder
+    /// that holds the project itself is what the user develops.
+    pub fn is_read_only(&self, path: &Path) -> bool {
+        let holds_project = |dir: &Path| self.root.as_ref().is_some_and(|root| root.starts_with(dir));
+        let mut sdk_roots = self.sdks.iter().flatten().flat_map(|g| &g.roots).map(|r| &*r.path);
+        path.starts_with(libraries_node())
+            || ide_vfs::is_archive_path(path)
+            || sdk_roots.any(|r| path.starts_with(r) && !holds_project(r))
+            || self.library_roots.contains(path)
+    }
+
+    /// Whether Copy takes `path`: a file or folder on disk below the project's folder or in a library.
+    fn is_copyable(&self, path: &Path) -> bool {
+        let row = self.root.as_deref() == Some(path) || self.panes.virtuals.contains_key(path);
+        !row && !path.starts_with(libraries_node()) && !ide_vfs::is_archive_path(path)
+    }
+
+    pub(super) fn deny_write(&self, dir: &Path, cx: &mut Context<Self>) -> bool {
+        let denied = self.is_read_only(dir);
+        if denied {
+            self.overlay.update(cx, |o, cx| o.notify(Level::Error, "External libraries are read-only", cx));
+        }
+        denied
+    }
+
+    fn selected_item(&self, cx: &mut Context<Self>) -> Option<PathBuf> {
+        let path = self.selected.clone().filter(|p| !self.is_fixed(p));
+        if path.is_none() {
+            self.overlay.update(cx, |o, cx| o.notify(Level::Info, "Select a file or folder first", cx));
+        }
+        path
+    }
+
+    pub(super) fn blocked_by_unsaved(&self, path: &Path, cx: &mut Context<Self>) -> bool {
+        let blocked = self.editors.read(cx).dirty_under(path, cx);
+        if blocked {
+            self.overlay
+                .update(cx, |o, cx| o.notify(Level::Warning, "Save or close the unsaved files in it first", cx));
+        }
+        blocked
+    }
+
+    pub fn rename_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.selected_item(cx) else { return };
+        if self.blocked_by_unsaved(&path, cx) {
+            return;
+        }
+        let folder = self.rows.iter().any(|r| r.path == path && r.dir);
+        let this = cx.entity();
+        let current = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let prompt = Prompt {
+            title: "Rename".into(),
+            body: path.display().to_string(),
+            input: Some(current),
+            choices: vec![
+                Choice::new("Rename", move |name, window, cx| {
+                    let name = name.unwrap_or_default().trim().to_owned();
+                    this.update(cx, |t, cx| t.rename(path, name, window, cx));
+                })
+                .primary(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| match folder {
+            true => o.ask(prompt, window, cx),
+            false => o.ask_file_name(prompt, window, cx),
+        });
+    }
+
+    fn rename(&mut self, from: PathBuf, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(message) = valid_name(&name) {
+            return self.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx));
+        }
+        let Some(parent) = from.parent().map(Path::to_path_buf) else { return };
+        let to = parent.join(&name);
+        if to == from {
+            return;
+        }
+        // Asked now: a file system event about the move may close the tab before the move reports back.
+        let was_open = self.editors.read(cx).tabs().iter().any(|v| v.read(cx).path == from);
+        // As a move: the language servers update what refers to the file (imports), and one Undo (in the tab of the
+        // renamed file or of a file whose imports changed, or in the tree) takes back both.
+        let task = self.backend.call(cx, {
+            let (from, to) = (from.clone(), to.clone());
+            move |host, w| async move {
+                // A change of case only, on a disk that ignores case, names the file itself.
+                ide_vfs::validate_rename(&from, &to)?;
+                let list = vec![ide_core::FileMove { from: from.into(), to: to.into() }];
+                let request = ide_core::RequestId::next();
+                ops::refactor::refactor_file_move_edits(&host, &w, request, list).await
+            }
+        });
+        self.after_with(task, parent, window, cx, move |this, found, window, cx| {
+            if found.errors.is_empty() {
+                return this.finish_rename(from, to, was_open, found.edit, window, cx);
+            }
+            // A failed server may have missed references. Do not move anything until the user
+            // decides. Retry asks every server again and discards the previous partial edits.
+            let retry = cx.weak_entity();
+            let proceed = retry.clone();
+            let source = from.clone();
+            let prompt = Prompt {
+                title: "Import updates incomplete".into(),
+                body: crate::app::locale::messages(
+                    "{errors}\n\nNothing has been renamed. Retry checking references for {path} or rename with the available updates?",
+                    &[("errors", &found.errors.join("\n")), ("path", &from.display().to_string())],
+                ),
+                input: None,
+                choices: vec![
+                    Choice::new("Retry", move |_, window, cx| {
+                        retry.update(cx, |tree, cx| tree.rename(source, name, window, cx)).ok();
+                    })
+                    .primary(),
+                    Choice::new("Rename Anyway", move |_, window, cx| {
+                        proceed.update(cx, |tree, cx| {
+                            tree.finish_rename(from, to, was_open, found.edit, window, cx);
+                        }).ok();
+                    }),
+                    Choice::cancel(),
+                ],
+            };
+            this.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        });
+    }
+
+    fn finish_rename(
+        &mut self,
+        from: PathBuf,
+        to: PathBuf,
+        was_open: bool,
+        edit: ide_core::WorkspaceEdit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(parent) = from.parent().map(Path::to_path_buf) else { return };
+        let task = self.backend.call(cx, {
+            let list = vec![ide_core::FileMove { from: from.clone().into(), to: to.clone().into() }];
+            move |host, w| async move {
+                ide_vfs::validate_rename(&list[0].from, &list[0].to)?;
+                let edited: Vec<PathBuf> = edit
+                    .files
+                    .iter()
+                    .filter_map(|f| match f {
+                        ide_core::FileEdit::Edit { path, .. } => {
+                            Some(ide_workspace::file_moves::moved_path(path, &list))
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                let id = ops::refactor::refactor_move_files(&host, &w, list, edit, "Rename".into()).await?;
+                Ok((id, edited))
+            }
+        });
+        let editors = self.editors.clone();
+        self.after_with(task, parent.clone(), window, cx, move |this, (id, edited), window, cx| {
+            let open = |cx: &mut Context<Self>| editors.read(cx).tabs().iter().any(|v| v.read(cx).path == from);
+            // A tab typed in since the check stays as it is; a clean one comes back under the new name.
+            editors.update(cx, |a, cx| a.forget_under(&from, window, cx));
+            let reopen = was_open && !open(cx) && this.backend.is_file(&to);
+            if reopen {
+                editors.update(cx, |a, cx| a.open(to.clone(), None, window, cx));
+            }
+            editors.update(cx, |a, cx| a.file_moved(id, &edited, reopen.then(|| to.clone()), cx));
+            this.renamed = Some(Renamed { id, restored: from.clone(), from, to: to.clone(), reload: parent.clone() });
+            this.selected = Some(to);
+            this.load(parent, window, cx);
+        });
+    }
+
+    /// Undo of the last rename (`id`, when it comes from a tab the rename left): the file gets its name back and the
+    /// references it updated their text, through the host's file move undo; its tab follows it.
+    pub(super) fn undo_rename(&mut self, id: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Renamed { id, from, to, reload: parent, restored }) =
+            self.renamed.take_if(|r| id.is_none_or(|id| r.id == id))
+        else {
+            return;
+        };
+        // Asked now: the watcher may close the tab of the file that goes before the undo reports back.
+        let open = self.editors.read(cx).tabs().iter().any(|v| v.read(cx).path == to);
+        self.editors.update(cx, |a, cx| a.pause_for(id, true, cx));
+        let task = self
+            .backend
+            .call(cx, move |host, w| async move { ops::refactor::refactor_undo_file_move(&host, &w, id).await });
+        let (editors, events) = (self.editors.clone(), self.backend.events.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| {
+                match &result {
+                    Ok(outcome) => {
+                        editors.update(cx, |a, cx| a.forget_under(&to, window, cx));
+                        if open && this.backend.is_file(&from) {
+                            editors.update(cx, |a, cx| a.open(from.clone(), None, window, cx));
+                        }
+                        if !outcome.conflicts.is_empty() {
+                            let files: Vec<String> =
+                                outcome.conflicts.iter().map(|p| p.0.display().to_string()).collect();
+                            let text = format!("Changed since the rename, so kept as they are:\n{}", files.join("\n"));
+                            this.overlay.update(cx, |o, cx| o.notify(Level::Warning, text, cx));
+                        }
+                        this.selected = Some(restored);
+                    }
+                    Err(e) => this.overlay.update(cx, |o, cx| o.notify(Level::Error, e.message.clone(), cx)),
+                }
+                this.load(parent, window, cx);
+                let result = result.map(drop);
+                events
+                    .update(cx, |_, cx| cx.emit(BackendEvent::Refactored { id, redo: false, file_move: true, result }));
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// What the context menu offers for `path`: `Some(true)` converts a Python module to a package, `Some(false)` a
+    /// package to a module.
+    pub(super) fn python_conversion(&self, path: &Path) -> Option<bool> {
+        if self.is_fixed(path) {
+            return None;
+        }
+        let row = self.rows.iter().find(|r| r.path.as_path() == path)?;
+        if row.dir {
+            return self.backend.is_file(&path.join("__init__.py")).then_some(false);
+        }
+        let stem = path.file_name()?.to_str()?.strip_suffix(".py")?;
+        let name = !stem.is_empty() && !stem.starts_with(|c: char| c.is_ascii_digit());
+        let name = name && stem.chars().all(|c| c == '_' || c.is_alphanumeric());
+        (name && !matches!(stem, "__init__" | "__main__" | "conftest")).then_some(true)
+    }
+
+    /// The conversion actions act on a single selected item the menu would offer that conversion for.
+    pub(super) fn convert_action(&mut self, to_package: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let [path] = self.selection().as_slice()
+            && self.python_conversion(path) == Some(to_package)
+        {
+            self.convert_python(path.clone(), window, cx);
+        }
+    }
+
+    /// Converts a Python module to a package or back: asks the host what it would do, shows that, and moves the file
+    /// as one step that Undo takes back like a rename.
+    pub(super) fn convert_python(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.blocked_by_unsaved(&path, cx) {
+            return;
+        }
+        let Some(parent) = path.parent().map(Path::to_path_buf) else { return };
+        let task = self.backend.call(cx, {
+            let path = path.clone();
+            move |host, w| async move { ops::refactor::refactor_check_python_conversion(&host, &w, path).await }
+        });
+        self.after_with(task, parent, window, cx, move |this, plan, window, cx| {
+            if let Some(why) = &plan.refusal {
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let text = format!("Cannot convert {name}: {why}");
+                return this.overlay.update(cx, |o, cx| o.notify(Level::Warning, text, cx));
+            }
+            let body = conversion_body(&plan, this.root.as_deref());
+            let (title, go) = match (plan.to_package, plan.unsafe_imports.is_empty()) {
+                (true, _) => ("Convert to Python Package", "Convert"),
+                (false, true) => ("Convert to Python Module", "Convert"),
+                (false, false) => ("Convert to Python Module", "Convert Anyway"),
+            };
+            let this_entity = cx.entity();
+            let prompt = Prompt {
+                title: title.into(),
+                body,
+                input: None,
+                choices: vec![
+                    Choice::new(go, move |_, window, cx| {
+                        this_entity.update(cx, |t, cx| t.finish_convert(path, plan, window, cx));
+                    })
+                    .primary(),
+                    Choice::cancel(),
+                ],
+            };
+            this.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        });
+    }
+
+    fn finish_convert(
+        &mut self,
+        path: PathBuf,
+        plan: ops::refactor::PythonConversion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // The prompt may have been open while the user typed.
+        if self.blocked_by_unsaved(&path, cx) {
+            return;
+        }
+        let Some(m) = plan.moves.first() else { return };
+        let (from, to) = (m.from.to_path_buf(), m.to.to_path_buf());
+        let Some(reload) = path.parent().map(Path::to_path_buf) else { return };
+        let was_open = self.editors.read(cx).tabs().iter().any(|v| v.read(cx).path == from);
+        let edited = if plan.edit.files.is_empty() { Vec::new() } else { vec![to.clone()] };
+        let task = self.backend.call(cx, {
+            let path = path.clone();
+            move |host, w| async move { ops::refactor::refactor_convert_python(&host, &w, path).await }
+        });
+        let editors = self.editors.clone();
+        let shown = to.parent().filter(|_| plan.to_package).unwrap_or(&to).to_path_buf();
+        self.after_with(task, reload.clone(), window, cx, move |this, id, window, cx| {
+            let open = |cx: &mut Context<Self>| editors.read(cx).tabs().iter().any(|v| v.read(cx).path == from);
+            editors.update(cx, |a, cx| a.forget_under(&from, window, cx));
+            let reopen = was_open && !open(cx) && this.backend.is_file(&to);
+            if reopen {
+                editors.update(cx, |a, cx| a.open(to.clone(), None, window, cx));
+            }
+            editors.update(cx, |a, cx| a.file_moved(id, &edited, reopen.then(|| to.clone()), cx));
+            this.renamed = Some(Renamed { id, from, to, reload: reload.clone(), restored: path });
+            this.selected = Some(shown);
+            this.load(reload, window, cx);
+        });
+    }
+
+    pub fn delete_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths: Vec<PathBuf> = self.selection().into_iter().filter(|p| !self.is_fixed(p)).collect();
+        if paths.is_empty() {
+            return self.overlay.update(cx, |o, cx| o.notify(Level::Info, "Select a file or folder first", cx));
+        }
+        if paths.iter().any(|p| self.blocked_by_unsaved(p, cx)) {
+            return;
+        }
+        let this = cx.entity();
+        let title = match paths.as_slice() {
+            [one] => crate::app::locale::message(
+                "Delete {name}?",
+                "name",
+                &one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            ),
+            many => crate::app::locale::message("Delete {count} items?", "count", &many.len().to_string()),
+        };
+        let prompt = Prompt {
+            title,
+            body: "They move to the trash.".into(),
+            input: None,
+            choices: vec![
+                Choice::new("Delete", move |_, window, cx| this.update(cx, |t, cx| t.delete(paths, false, window, cx)))
+                    .danger(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// Moves `paths` to the Trash; `permanently`, chosen after the Trash refused them, deletes them.
+    fn delete(&mut self, paths: Vec<PathBuf>, permanently: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let task = self.backend.call(cx, {
+            let paths = paths.clone();
+            move |host, w| async move {
+                let errors = ops::fs::fs_delete_files(&host, &w, paths.clone(), permanently).await?;
+                let mut gone = Vec::new();
+                let mut failures = Vec::new();
+                for (path, error) in paths.into_iter().zip(errors) {
+                    match error {
+                        None => gone.push(path),
+                        Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
+                        Some(e) => failures.push((path, e)),
+                    }
+                }
+                Ok((gone, failures))
+            }
+        });
+        let editors = self.editors.clone();
+        let reload = paths.first().and_then(|p| p.parent()).map(Path::to_path_buf).unwrap_or_default();
+        self.after_with(task, reload, window, cx, move |this, (gone, failures), window, cx| {
+            let (refused, failures): (Vec<_>, Vec<_>) = failures.into_iter().partition(|(_, e)| no_trash(e));
+            // What the Trash refused is still there, and stays selected.
+            this.selected = refused.first().map(|(path, _)| path.clone());
+            for path in gone.iter() {
+                editors.update(cx, |a, cx| a.forget_under(path, window, cx));
+            }
+            for parent in paths.iter().filter_map(|p| p.parent()).collect::<std::collections::BTreeSet<_>>() {
+                this.load(parent.to_path_buf(), window, cx);
+            }
+            for (_, e) in failures {
+                this.overlay.update(cx, |o, cx| o.notify(Level::Error, e.message, cx));
+            }
+            cx.emit(TreeEvent::Deleted(gone));
+            if let Some((_, e)) = refused.first() {
+                let reason = e.message.clone();
+                let paths: Vec<PathBuf> = refused.into_iter().map(|(path, _)| path).collect();
+                let tree = cx.entity();
+                let prompt = delete_permanently_prompt(paths, &reason, move |paths, window, cx| {
+                    tree.update(cx, |t, cx| t.delete(paths, true, window, cx))
+                });
+                this.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+            }
+        });
+    }
+}
+
+/// Whether a delete failed because the item cannot go to a Trash; the item is still in place.
+pub(crate) fn no_trash(e: &ide_core::IdeError) -> bool {
+    e.data == Some(ide_core::error::ErrorData::TrashUnavailable)
+}
+
+/// Asks whether to delete `paths`, which the Trash refused for `reason`, for good.
+pub(crate) fn delete_permanently_prompt(
+    paths: Vec<PathBuf>,
+    reason: &str,
+    delete: impl FnOnce(Vec<PathBuf>, &mut Window, &mut App) + 'static,
+) -> Prompt {
+    let title = match paths.as_slice() {
+        [one] => crate::app::locale::message(
+            "Delete {name} permanently?",
+            "name",
+            &one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+        ),
+        many => crate::app::locale::message("Delete {count} items permanently?", "count", &many.len().to_string()),
+    };
+    Prompt {
+        title,
+        body: crate::app::locale::message(
+            "They could not be moved to the Trash: {reason}\nThis cannot be undone.",
+            "reason",
+            reason,
+        ),
+        input: None,
+        choices: vec![
+            Choice::new("Delete Permanently", move |_, window, cx| delete(paths, window, cx)).danger(),
+            Choice::cancel(),
+        ],
+    }
+}
+
+impl Tree {
+    /// The shortcuts of Cut, Copy and Paste; in the name editor they belong to its text.
+    pub(super) fn clipboard(&mut self, command: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inline.is_some() {
+            return cx.propagate();
+        }
+        self.run_command(command, window, cx);
+    }
+
+    /// Copies or moves what Copy or Cut took into the selected folder; a name that is taken is never overwritten.
+    pub(super) fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((paths, cut)) = self.clip.clone() else { return };
+        let Some(dir) = self.target_dir() else { return };
+        self.transfer(paths, dir, cut, window, cx);
+        if cut {
+            self.clip = None;
+        }
+    }
+
+    /// The Move / Copy dialog: asks for the folder the selection goes to (relative paths start at the project root).
+    pub(super) fn ask_destination(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let movable = |p: &PathBuf| if cut { !self.is_fixed(p) } else { self.is_copyable(p) };
+        let paths: Vec<PathBuf> = self.selection().into_iter().filter(movable).collect();
+        let Some(mut dir) = paths.first().and_then(|p| p.parent()).map(Path::to_path_buf) else { return };
+        // A library's file is copied into the project.
+        if !cut
+            && self.is_read_only(&dir)
+            && let Some(root) = &self.root
+        {
+            dir = root.clone();
+        }
+        self.ask_move(paths, dir, cut, window, cx);
+    }
+
+    /// The Move / Copy dialog for `paths`, with `dir` as the first answer.
+    fn ask_move(&mut self, paths: Vec<PathBuf>, dir: PathBuf, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if cut && paths.iter().any(|p| self.blocked_by_unsaved(p, cx)) {
+            return;
+        }
+        let this = cx.entity();
+        let root = self.root.clone().unwrap_or_default();
+        let initial = dir.strip_prefix(&root).unwrap_or(&dir).display().to_string();
+        let what = match paths.as_slice() {
+            [one] => crate::app::locale::message(
+                if self.rows.iter().any(|r| &r.path == one && r.dir) { "directory '{name}'" } else { "file '{name}'" },
+                "name",
+                &one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+            ),
+            many => crate::app::locale::message("{count} items", "count", &many.len().to_string()),
+        };
+        let prompt = Prompt {
+            title: crate::app::locale::message(if cut { "Move {what}" } else { "Copy {what}" }, "what", &what),
+            body: "To directory:".into(),
+            input: Some(initial),
+            choices: vec![
+                Choice::new(if cut { "Refactor" } else { "OK" }, move |typed, window, cx| {
+                    let typed = typed.unwrap_or_default();
+                    let typed = typed.trim();
+                    let dir = if typed.is_empty() { root.clone() } else { root.join(typed) };
+                    let dir = crate::exec::links::join_path(&dir, "");
+                    this.update(cx, |t, cx| {
+                        if let Some(p) = paths.iter().find(|p| dir.starts_with(p)) {
+                            let message = format!("Cannot place '{}' inside itself", p.display());
+                            return t.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx));
+                        }
+                        t.transfer(paths.clone(), dir, cut, window, cx)
+                    });
+                })
+                .primary(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// A drop of tree rows on a folder: the Move dialog (Copy with alt) opens for them, as for Cut and Paste.
+    pub(super) fn drop_on(
+        &mut self,
+        dir: Option<PathBuf>,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dir) = dir else { return };
+        if self.deny_write(&dir, cx) {
+            return;
+        }
+        let paths: Vec<PathBuf> =
+            paths.into_iter().filter(|p| !self.is_fixed(p) && p.parent() != Some(dir.as_path())).collect();
+        if !paths.is_empty() {
+            self.ask_move(paths, dir, !window.modifiers().alt, window, cx);
+        }
+    }
+
+    /// Files dropped from outside the window (Finder) are copied into the folder.
+    pub(super) fn drop_external(
+        &mut self,
+        dir: Option<PathBuf>,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(dir) = dir {
+            self.transfer(paths, dir, false, window, cx);
+        }
+    }
+
+    fn transfer(&mut self, paths: Vec<PathBuf>, dir: PathBuf, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.deny_write(&dir, cx) {
+            return;
+        }
+        let paths: Vec<PathBuf> = paths.into_iter().filter(|p| !cut || !self.is_fixed(p)).collect();
+        if cut && paths.iter().any(|p| self.blocked_by_unsaved(p, cx)) {
+            return;
+        }
+        let mut moves = Vec::new();
+        for from in paths {
+            let Some(name) = from.file_name().map(|n| n.to_owned()) else { continue };
+            let to = dir.join(name);
+            if self.backend.exists(&to) || to.starts_with(&from) {
+                let message = format!("{} already exists", to.display());
+                self.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx));
+                continue;
+            }
+            moves.push((from, to));
+        }
+        if moves.is_empty() {
+            return;
+        }
+        let task = self.backend.call(cx, {
+            move |host, w| async move {
+                let list: Vec<_> = moves
+                    .iter()
+                    .map(|(f, t)| ide_core::FileMove { from: f.clone().into(), to: t.clone().into() })
+                    .collect();
+                if cut {
+                    let request = ide_core::RequestId::next();
+                    let found = ops::refactor::refactor_file_move_edits(&host, &w, request, list.clone()).await?;
+                    ops::refactor::refactor_move_files(&host, &w, list, found.edit, "Move".into()).await?;
+                    Ok((moves, found.errors))
+                } else {
+                    let failed = ops::refactor::refactor_copy_files(&host, &w, list).await?;
+                    let (mut copied, mut errors) = (Vec::new(), Vec::new());
+                    for (paths, error) in moves.into_iter().zip(failed) {
+                        match error {
+                            None => copied.push(paths),
+                            Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
+                            Some(e) => errors.push(e.message),
+                        }
+                    }
+                    Ok((copied, errors))
+                }
+            }
+        });
+        let (editors, dir) = (self.editors.clone(), dir.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await;
+            this.update_in(cx, |this, window, cx| match result {
+                Ok((moves, errors)) => {
+                    if !errors.is_empty() && !cut {
+                        this.overlay.update(cx, |o, cx| o.notify(Level::Error, errors.join("\n"), cx));
+                    } else if !errors.is_empty() {
+                        let message = format!("Some references may not have been updated\n{}", errors.join("\n"));
+                        this.overlay.update(cx, |o, cx| o.notify(Level::Warning, message, cx));
+                    }
+                    if cut {
+                        for (from, _) in &moves {
+                            editors.update(cx, |a, cx| a.forget_under(from, window, cx));
+                            if let Some(parent) = from.parent() {
+                                this.load(parent.to_path_buf(), window, cx);
+                            }
+                        }
+                    }
+                    this.load(dir, window, cx);
+                    if !cut && !moves.is_empty() {
+                        this.announce(moves.into_iter().map(|(_, to)| to).collect(), cx);
+                    }
+                }
+                Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
+                Err(e) => {
+                    this.overlay.update(cx, |o, cx| o.notify(Level::Error, e.message, cx));
+                    this.load(dir, window, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+}
+
+/// The folder a drop on a row lands in: the folder itself, the parent folder of a file.
+pub fn drop_dir(path: &Path, is_dir: bool) -> Option<PathBuf> {
+    if is_dir { Some(path.to_path_buf()) } else { path.parent().map(Path::to_path_buf) }
+}
+
+/// The prompt text of a Python conversion: what moves where, which relative imports change and which cannot.
+fn conversion_body(plan: &ops::refactor::PythonConversion, root: Option<&Path>) -> String {
+    const SHOWN: usize = 8;
+    let show = |p: &Path| root.and_then(|r| p.strip_prefix(r).ok()).unwrap_or(p).display().to_string();
+    let lines = |list: &[ops::refactor::ImportLine]| {
+        let mut out: String = list.iter().take(SHOWN).map(|l| format!("\n  line {}: {}", l.line + 1, l.text)).collect();
+        if list.len() > SHOWN {
+            out += &format!("\n  and {} more", list.len() - SHOWN);
+        }
+        out
+    };
+    let moves = plan.moves.iter().map(|m| format!("{} \u{2192} {}", show(&m.from), show(&m.to)));
+    let mut out: Vec<String> = moves.collect();
+    if !plan.rewritten.is_empty() {
+        out.push(format!("\nRelative imports that are rewritten:{}", lines(&plan.rewritten)));
+    }
+    if !plan.unsafe_imports.is_empty() {
+        let head = "\nImports of the package itself cannot be rewritten and may stop working:";
+        out.push(format!("{head}{}", lines(&plan.unsafe_imports)));
+    }
+    out.join("\n")
+}
+
+pub(super) fn valid_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\\']) {
+        return Err("Enter a name without slashes".into());
+    }
+    Ok(())
+}
