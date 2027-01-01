@@ -1,22 +1,22 @@
 # The project's own GitHub Actions runner
 
-One persistent runner in a Docker container runs all Linux tests of `.github/workflows/ci.yml`, one after another in a single job, **Linux (all tests, project's runner)**. It takes one job at a time and keeps its build folder, so one job builds everything once; each part runs whatever became of the ones before it. Without the runner the same tests run side by side in five jobs on GitHub's runners.
+One persistent runner in a Docker container takes one job of `.github/workflows/ci.yml`, **Linux (build, ide-host and ide-lsp tests)**: the longest one on GitHub's runners, and mostly building, for which this runner keeps its build folder. All the other jobs run at the same time on GitHub's runners. This one takes a single job at a time, so sending it more would make a run longer.
 
-The macOS job and every other workflow stay on GitHub's runners: `release.yml` (see below), `e2e.yml` (its languages use the binaries of its build job, and this runner hands out no artifacts), and the ones with a token that can write (`pr-check.yml`, `cancel-on-close.yml`).
+Every other workflow stays on GitHub's runners: `release.yml` (see below), `e2e.yml` (its languages use the binaries of its build job, and this runner hands out no artifacts), and the ones with a token that can write (`pr-check.yml`, `cancel-on-close.yml`).
 
 ## Switch
 
-The job runs, on a runner with the labels `self-hosted`, `Linux`, `X64` and `home`, while the repository variable `SELFHOSTED_RUNNERS` is `true` (**Settings → Secrets and variables → Actions → Variables**). Without the variable the tests run on `ubuntu-24.04`. The job **Choose the runner** decides.
+The job asks for a runner with the labels `self-hosted`, `Linux`, `X64` and `home` while the repository variable `SELFHOSTED_RUNNERS` is `true` (**Settings → Secrets and variables → Actions → Variables**). Without the variable it runs on `ubuntu-24.04` too. The job **Choose the runner** decides.
 
 To try one way or the other without touching the variable, run **CI** by hand and choose `runner`: `auto` (as the variable says), `self-hosted` or `github`.
 
-> **Availability:** `runs-on` cannot fall back to GitHub's runners. While the runner is offline, its job stays queued for up to 24 hours. Set the variable only once the runner is up, and delete it before taking the machine down.
+> **Availability:** `runs-on` cannot fall back to GitHub's runners, and a job for a runner that is offline would wait for 24 hours. When every other job is done, after about an hour, and this one is still in the queue, **Give up on an absent runner** cancels the run, which so never counts as passed. Run it again on GitHub's runners: `gh workflow run ci.yml --ref <branch> -f runner=github`. Delete the variable before taking the machine down for longer.
 
 ## Security
 
 The repository is public and the runner keeps its files between jobs:
 
-- **Forks never run here.** The tests go to this runner only for `push`, `workflow_dispatch`, `schedule`, and pull requests whose branch is in this repository. That condition is in the workflow file, and **a pull request from a fork brings its own copy of that file**, so two more things have to hold:
+- **Forks never run here.** The job goes to this runner only for `push`, `workflow_dispatch`, `schedule`, and pull requests whose branch is in this repository. That condition is in the workflow file, and **a pull request from a fork brings its own copy of that file**, so two more things have to hold:
   - **Settings → Actions → General → Approval for running fork pull request workflows from contributors** is set to **Require approval for all external contributors**, and nobody approves a run of a fork that changes `.github/` without reading it.
   - The runner starts `job-started.sh` before every job (`ACTIONS_RUNNER_HOOK_JOB_STARTED`), which refuses every other event. `docker-compose.yml` sets that up; a container started another way needs it too.
 - **Read-only token, no secrets:** jobs for this runner have `permissions: contents: read`, check out with `persist-credentials: false` and get no `secrets.*`.
@@ -42,7 +42,7 @@ Everything a job keeps is in `/var/lib/openidea-ci`, or in `$OPENIDEA_CI_ROOT`:
 A folder over its limit is emptied at the start of the next job, which then builds from scratch.
 
 - **Memory:** Cargo starts one compiler per 1.5 GB of memory.
-- **Debugger:** `ptrace_scope` stays at Ubuntu's default, 1. The debug session in `everything.rs` starts its program itself, which that allows.
+- **Debugger:** `ptrace_scope` stays at Ubuntu's default, 1. A debugger may still start a program itself, and the debug session of `everything.rs` passes with it.
 - **After a job**, `cleanup.sh` ends every process of the test user and deletes its temporary files. It also runs before the next job, in case the last one was cut off.
 - **Docker** is not available to the tests. The ones that need it skip themselves here; on GitHub's runners they run.
 
@@ -69,7 +69,8 @@ The container saves its credentials in the volume `runner-persist` and needs no 
 
 ## Troubleshooting
 
-- **The job stays queued:** the runner is offline, or busy with another run. GitHub removes a runner that was offline for 14 days; delete its saved credentials and register it again:
+- **The job stays queued:** the runner is offline, or busy with another run.
+- **The runner is gone from the list:** GitHub removes a runner that was offline for 14 days; delete its saved credentials and register it again:
 
   ```bash
   docker compose run --rm --entrypoint /bin/bash github-runner -c "rm -rf /persist/slot-1/runner-data/*"
