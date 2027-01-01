@@ -36,6 +36,8 @@ pub(crate) enum Mistake {
     NestAtRoot,
     /// The method and path of a route that is there already: its URL, file and line.
     Overlap { route: String, file: PathBuf, line: u32 },
+    /// The path has more parameters than the handler's `Path<…>` takes, which fails every request.
+    Captures { path: usize, handler: usize },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -52,6 +54,18 @@ pub(crate) struct Problem {
 pub(super) struct Axum {
     pub endpoints: Vec<Endpoint>,
     pub problems: Vec<Problem>,
+    pub links: Vec<Link>,
+}
+
+/// A registration and the function that answers it, each a file and a range in bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Link {
+    /// The path as it is written.
+    pub route: (PathBuf, Range<usize>),
+    /// The function's name.
+    pub handler: (PathBuf, Range<usize>),
+    /// From the start of the function to its body.
+    pub header: Range<usize>,
 }
 
 pub(super) fn read(sources: &[RouteSource]) -> Axum {
@@ -136,19 +150,24 @@ impl<'t> Reader<'t> {
         let inner: HashSet<_> = self.inner.take().into_iter().collect();
         let mut endpoints = Vec::new();
         let mut listed = HashSet::new();
+        let mut links = Vec::new();
         for (_, routes) in whole.iter().filter(|(id, _)| !inner.contains(id)) {
             self.overlaps(routes);
             for route in routes {
                 let key = (route.at.file, route.at.node.start_byte(), route.method.clone(), route.url.clone());
+                self.check_captures(route);
                 if listed.insert(key) {
                     endpoints.push(self.endpoint(route));
+                    links.extend(self.link(route));
                 }
             }
         }
         let mut problems = self.problems.take();
         let mut seen = HashSet::new();
         problems.retain(|p| seen.insert(p.clone()));
-        Axum { endpoints, problems }
+        let mut seen = HashSet::new();
+        links.retain(|l| seen.insert(l.clone()));
+        Axum { endpoints, problems, links }
     }
 
     // Routers
@@ -701,7 +720,51 @@ impl<'t> Reader<'t> {
         }
     }
 
+    /// Reports a path with more parameters than the handler takes. Fewer are none of its business: the router may be
+    /// nested where nobody sees, and the prefix have the others.
+    fn check_captures(&self, route: &Route<'t>) {
+        let path = route
+            .url
+            .split('/')
+            .filter(|s| s.contains('{') && !s.contains("{{") || s.len() > 1 && s.starts_with([':', '*']));
+        let (path, literal) = (path.count(), route.at.node.kind() == "string_literal");
+        let Some(handler) = route.handler.filter(|_| literal && path > 1 && !route.maybe) else { return };
+        let taken = self.extracted(handler).into_iter().find_map(|(at, _)| path_parameters(at, self.program.text(at)));
+        if let Some(handler) = taken.filter(|n| *n < path) {
+            self.problems.borrow_mut().push(Problem {
+                path: self.program.file(route.at.file).path.to_path_buf(),
+                range: route.at.node.byte_range(),
+                mistake: Mistake::Captures { path, handler },
+                fix: None,
+            });
+        }
+    }
+
     // Endpoints
+
+    /// The function a handler names.
+    fn handler(&self, handler: At<'t>) -> Option<At<'t>> {
+        match handler.node.kind() {
+            "function_item" | "closure_expression" => Some(handler),
+            "identifier" | "scoped_identifier" | "generic_function" => {
+                let path = segments(self.program.text(handler)).join("::");
+                self.program.function(&path, handler).map(|func| self.program.funcs[func].at)
+            }
+            _ => None,
+        }
+    }
+
+    fn link(&self, route: &Route<'t>) -> Option<Link> {
+        let at = self.handler(route.handler?).filter(|at| at.node.kind() == "function_item")?;
+        let name = at.node.child_by_field_name("name")?;
+        let end = at.node.child_by_field_name("body").map_or(at.node.end_byte(), |b| b.start_byte());
+        let path = |at: At<'t>| self.program.file(at.file).path.to_path_buf();
+        Some(Link {
+            route: (path(route.at), route.at.node.byte_range()),
+            handler: (path(at), name.byte_range()),
+            header: at.node.start_byte()..end,
+        })
+    }
 
     fn endpoint(&self, route: &Route<'t>) -> Endpoint {
         let file = self.program.file(route.at.file);
@@ -742,17 +805,7 @@ impl<'t> Reader<'t> {
 
     /// The types of a handler's parameters, and where they are written.
     fn extracted(&self, handler: At<'t>) -> Vec<(At<'t>, &'t str)> {
-        let at = match handler.node.kind() {
-            "function_item" | "closure_expression" => handler,
-            "identifier" | "scoped_identifier" | "generic_function" => {
-                let path = segments(self.program.text(handler)).join("::");
-                match self.program.function(&path, handler) {
-                    Some(func) => self.program.funcs[func].at,
-                    None => return Vec::new(),
-                }
-            }
-            _ => return Vec::new(),
-        };
+        let Some(at) = self.handler(handler) else { return Vec::new() };
         let Some(parameters) = at.node.child_by_field_name("parameters") else { return Vec::new() };
         let mut cursor = parameters.walk();
         let types = parameters.named_children(&mut cursor).filter_map(|p| p.child_by_field_name("type"));
@@ -779,6 +832,24 @@ impl<'t> Reader<'t> {
                 Some(renamed(field, "rename").unwrap_or_else(|| cased(name, case.as_deref())))
             })
             .collect()
+    }
+}
+
+/// How many parameters of the path the extractor `Path<…>` takes, when its type says so: a tuple, or one value. A
+/// struct, a map and a type of the program's own take what they like.
+fn path_parameters(ty: At, text: &str) -> Option<usize> {
+    let name = text.split('<').next()?.trim();
+    if ty.node.kind() != "generic_type" || name.rsplit("::").next() != Some("Path") {
+        return None;
+    }
+    let arguments = ty.node.child_by_field_name("type_arguments")?;
+    let inner = arguments.named_child(0).filter(|_| arguments.named_child_count() == 1)?;
+    let own = &text[inner.start_byte() - ty.node.start_byte()..inner.end_byte() - ty.node.start_byte()];
+    match inner.kind() {
+        "tuple_type" => Some(inner.named_child_count()),
+        "primitive_type" => Some(1),
+        "type_identifier" | "scoped_type_identifier" if matches!(own, "String" | "Uuid" | "uuid::Uuid") => Some(1),
+        _ => None,
     }
 }
 

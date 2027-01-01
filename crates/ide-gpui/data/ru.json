@@ -2142,6 +2142,7 @@
   "Axum panics at startup: a path must start with '/'": "Axum упадёт при запуске: путь должен начинаться с «/»",
   "Axum 0.8 panics at startup: parameters are written '{name}' and '{*rest}'": "Axum 0.8 упадёт при запуске: параметры пишутся «{name}» и «{*rest}»",
   "Axum 0.8 panics at startup: use 'merge' to nest at the root": "Axum 0.8 упадёт при запуске: для вложения в корень нужен «merge»",
+  "Axum fails every request: the path has {path} parameters, and the handler's 'Path' takes {handler}": "Axum отвечает ошибкой на каждый запрос: параметров в пути {path}, а 'Path' обработчика берёт {handler}",
   "Axum panics at startup: conflicts with {route} at {place}": "Axum упадёт при запуске: конфликт с {route} в {place}",
   "Scroll to End": "Прокручивать до конца",
   "Add Group": "Добавить группу",

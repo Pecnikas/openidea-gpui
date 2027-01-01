@@ -40,6 +40,10 @@ fn message(mistake: &RouteMistake, root: Option<&Path>) -> String {
             tr("Axum 0.8 panics at startup: parameters are written '{name}' and '{*rest}'").to_string()
         }
         RouteMistake::NestAtRoot => tr("Axum 0.8 panics at startup: use 'merge' to nest at the root").to_string(),
+        RouteMistake::Captures { path, handler } => messages(
+            "Axum fails every request: the path has {path} parameters, and the handler's 'Path' takes {handler}",
+            &[("path", &path.to_string()), ("handler", &handler.to_string())],
+        ),
         RouteMistake::Overlap { route, path, line } => {
             let path = root.and_then(|root| path.0.strip_prefix(root).ok()).unwrap_or(&path.0);
             let place = format!("{}:{}", path.to_string_lossy().replace('\\', "/"), line + 1);
