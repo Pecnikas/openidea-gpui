@@ -712,7 +712,7 @@ fn one_test_of_the_library_or_of_tests_is_debugged_from_the_gutter(cx: &mut Test
         assert!(frames.contains("second"), "{rel}: {frames}");
         rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
         let d = dbg.clone();
-        rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_stopped() && !d.is_active()));
+        rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
     }
 }
 
