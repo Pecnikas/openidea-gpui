@@ -256,4 +256,12 @@ fn python_routes_have_icons_and_a_client_s_call_leads_to_its_route(cx: &mut Test
     let (found, bytes) = host.runtime.block_on(asked).expect("the route");
     assert!(found[0].path.ends_with("app/main.py"), "{found:?}");
     assert_eq!((found[0].range.start.line, bytes.len()), (5, "/items/5".len()));
+
+    // And back: the route lists the test that calls it.
+    use ide_host::ops::routes;
+    let all = host.runtime.block_on(routes::routes_list(&host, &window)).unwrap();
+    let one = all.into_iter().find(|e| e.url == "/items/{id}").unwrap();
+    let clients = host.runtime.block_on(routes::routes_clients(&host, &window, one)).unwrap();
+    let shown: Vec<_> = clients.iter().map(|c| (c.name.as_str(), c.url.as_str(), c.line)).collect();
+    assert_eq!(shown, [("test_one", "/items/5", 1)]);
 }
