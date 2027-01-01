@@ -37,20 +37,26 @@ struct Lexer<'t> {
     at: usize,
     first: bool,
     tokens: Vec<Token>,
+    comments: Vec<Range<usize>>,
     open: Vec<usize>,
 }
 
 pub(super) fn tokens(text: &str) -> Vec<Token> {
+    tokens_and_comments(text).0
+}
+
+pub(super) fn tokens_and_comments(text: &str) -> (Vec<Token>, Vec<Range<usize>>) {
     let mut lexer = Lexer {
         text,
         bytes: text.as_bytes(),
         at: 0,
         first: true,
         tokens: Vec::with_capacity(text.len() / 5),
+        comments: Vec::new(),
         open: Vec::new(),
     };
     lexer.run();
-    lexer.tokens
+    (lexer.tokens, lexer.comments)
 }
 
 fn is_word(b: u8) -> bool {
@@ -81,8 +87,14 @@ impl Lexer<'_> {
                     self.at += 1;
                 }
                 b if b.is_ascii_whitespace() => self.at += 1,
-                b'/' if rest.starts_with(b"//") => self.at = self.line_end(start),
-                b'/' if rest.starts_with(b"/*") => self.comment(),
+                b'/' if rest.starts_with(b"//") => {
+                    self.at = self.line_end(start);
+                    self.comments.push(start..self.at);
+                }
+                b'/' if rest.starts_with(b"/*") => {
+                    self.comment();
+                    self.comments.push(start..self.at);
+                }
                 b'#' if start == 0 && rest.starts_with(b"#!") => self.at = self.line_end(start),
                 b'"' | b'$' => {
                     let dollars = rest.iter().take_while(|b| **b == b'$').count();

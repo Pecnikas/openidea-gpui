@@ -27,7 +27,7 @@ ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	            get {	get
 ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	val word = call.request.queryParameters["q"].orEmpty()	call	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	
 ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	val word = call.request.queryParameters["q"].orEmpty()	request	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	
 ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	val word = call.request.queryParameters["q"].orEmpty()	orEmpty	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
-ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	call.respondText(orders.all()	respondText	KOTLIN_SUSPEND_FUNCTION_CALL	#bcbec4	text	suspend wins over extension
+ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	call.respondText(orders.all()	respondText	KOTLIN_SUSPEND_FUNCTION_CALL	#57aaf7	#00627a	on purpose: IDEA leaves it plain (#bcbec4)
 ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	.joinToString("\n")	\n	KOTLIN_STRING_ESCAPE	#cf8e6d	#0037a6	
 ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	orders.all().filter { word in it }	all	KOTLIN_FUNCTION_CALL	#bcbec4	text	
 ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	orders.all().filter { word in it }	filter	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
@@ -42,7 +42,7 @@ ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	private fun Route.sta
 ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	private fun Route.staffOnly(build: Route.() -> Unit)	build	KOTLIN_PARAMETER	#bcbec4	#080808	
 ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	if (order == null) call.respond(	order	KOTLIN_LOCAL_VARIABLE	#bcbec4	#080808	
 ktor-app/src/main/kotlin/com/example/orders/OrderRoutes.kt	else call.respondText(order)	order	KOTLIN_LOCAL_VARIABLE+KOTLIN_SMART_CAST_VALUE	#bcbec4 bg #1a3b2d	#080808 bg #dbffdb	smart cast to String: a green background
-ktor-app/src/main/kotlin/com/example/orders/OrdersClient.kt	suspend fun all(): String = client.get("orders").bodyAsText()	get	KOTLIN_SUSPEND_FUNCTION_CALL	#bcbec4	text	
+ktor-app/src/main/kotlin/com/example/orders/OrdersClient.kt	suspend fun all(): String = client.get("orders").bodyAsText()	get	KOTLIN_SUSPEND_FUNCTION_CALL	#57aaf7	#00627a	on purpose: IDEA leaves it plain (#bcbec4)
 ktor-app/src/main/kotlin/com/example/orders/OrdersClient.kt	defaultRequest { url(	defaultRequest	CUSTOM_KEYWORD1_ATTRIBUTES	#cf8e6d	#0033b3	
 ktor-app/src/main/kotlin/com/example/orders/OrdersClient.kt	defaultRequest { url(	url	CUSTOM_KEYWORD1_ATTRIBUTES	#cf8e6d	#0033b3	
 ktor-app/src/main/kotlin/com/example/orders/OrdersClient.kt	method = HttpMethod.Post	method	KOTLIN_INSTANCE_PROPERTY+KOTLIN_MUTABLE_VARIABLE	#c77dbb underline #84868c	#871094 underline #000000	
@@ -66,22 +66,50 @@ kotlin-koin/src/main/kotlin/com/example/library/Library.kt	forEach(::println)	pr
 kotlin-koin/src/main/kotlin/com/example/library/Notices.kt	@Single	@Single	KOTLIN_ANNOTATION	#b3ae60	#9e880d	
 kotlin-koin/src/main/kotlin/com/example/library/Notices.kt	override fun send(text: String) = println("mail: $text")	override	KOTLIN_BUILTIN_ANNOTATION	#cf8e6d	#0033b3	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	suspend fun fetchPrice(item: String): Int {	suspend	KOTLIN_BUILTIN_ANNOTATION	#cf8e6d	#0033b3	
-kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	delay(60_000) // suspension	delay	KOTLIN_SUSPEND_FUNCTION_CALL	#bcbec4	text	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	delay(60_000) // suspension	delay	KOTLIN_SUSPEND_FUNCTION_CALL	#57aaf7	#00627a	on purpose: IDEA leaves it plain (#bcbec4)
 kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	delay(60_000) // suspension	// suspension	KOTLIN_LINE_COMMENT	#7a7e85	#8c8c8c italic	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	return item.length * 10	length	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	total += fetchPrice(item)	total	KOTLIN_LOCAL_VARIABLE+KOTLIN_MUTABLE_VARIABLE	#bcbec4 underline #84868c	#080808 underline #000000	
-kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	total += fetchPrice(item)	fetchPrice	KOTLIN_SUSPEND_FUNCTION_CALL	#bcbec4	text	
-kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	suspend fun audit() = coroutineScope {	coroutineScope	KOTLIN_SUSPEND_FUNCTION_CALL	#bcbec4	text	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	total += fetchPrice(item)	fetchPrice	KOTLIN_SUSPEND_FUNCTION_CALL	#57aaf7	#00627a	on purpose: IDEA leaves it plain (#bcbec4)
+kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	suspend fun audit() = coroutineScope {	coroutineScope	KOTLIN_SUSPEND_FUNCTION_CALL	#57aaf7	#00627a	on purpose: IDEA leaves it plain (#bcbec4)
 kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	fun main() = runBlocking(CoroutineName("main")) {	runBlocking	KOTLIN_PACKAGE_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	launch(CoroutineName("audit")) { audit() }	launch	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	val report = async(	async	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	start = kotlinx	start =	KOTLIN_NAMED_ARGUMENT	#56c1d6	#4a86e8	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	CoroutineStart.LAZY	LAZY	KOTLIN_ENUM_ENTRY	#c77dbb italic	#871094 italic	
-kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	withContext(Dispatchers.IO) {	withContext	KOTLIN_SUSPEND_FUNCTION_CALL	#bcbec4	text	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	withContext(Dispatchers.IO) {	withContext	KOTLIN_SUSPEND_FUNCTION_CALL	#57aaf7	#00627a	on purpose: IDEA leaves it plain (#bcbec4)
 kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	withContext(Dispatchers.IO) {	IO	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	
-kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	println(report.await())	await	KOTLIN_SUSPEND_FUNCTION_CALL	#bcbec4	text	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt	println(report.await())	await	KOTLIN_SUSPEND_FUNCTION_CALL	#57aaf7	#00627a	on purpose: IDEA leaves it plain (#bcbec4)
 kotlin-coroutines/src/main/kotlin/com/example/orders/Basket.kt	@JvmInline	@JvmInline	KOTLIN_ANNOTATION	#b3ae60	#9e880d	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Basket.kt	value class Cents(val amount: Long)	Cents	KOTLIN_CLASS	#bcbec4	#080808	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Basket.kt	value class Cents(val amount: Long)	amount	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Basket.kt	val failed = runCatching<Int>	runCatching	KOTLIN_PACKAGE_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Basket.kt	Cents(250)	Cents	KOTLIN_CONSTRUCTOR	#bcbec4	text	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	@file:Suppress("unused")	@file:Suppress	KOTLIN_ANNOTATION	#b3ae60	#9e880d	from the sign to the end of the name
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	annotation class Season	annotation	KOTLIN_BUILTIN_ANNOTATION	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	annotation class Season	class	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	interface Rule<in T	interface	KOTLIN_KEYWORD	#cf8e6d	#0033b3	below an empty `[]`
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	<in T, out R	in	KOTLIN_BUILTIN_ANNOTATION	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	<in T, out R	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	out R : Any	out	KOTLIN_BUILTIN_ANNOTATION	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	fun apply(order: T): R	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	@Season(months = ["June"	@Season	KOTLIN_ANNOTATION	#b3ae60	#9e880d	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	["June", "July"]	"July"	KOTLIN_STRING	#6aab73	#067d17	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	class Discounts<T>	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	@get:JvmName("limits")	@get:JvmName	KOTLIN_ANNOTATION	#b3ae60	#9e880d	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	Map<T, Int>	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	List<@UnsafeVariance Int>	@UnsafeVariance	KOTLIN_ANNOTATION	#b3ae60	#9e880d	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	where T : Any {	where	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	where T : Any {	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	fun best(key: T	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	it percentOf total	percentOf	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	labels zip flags	zip	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	"summer" to 10	to	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	1 shl 3 or 1	shl	KOTLIN_FUNCTION_CALL	#bcbec4	text	a member of Int
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	1 shl 3 or 1	or	KOTLIN_FUNCTION_CALL	#bcbec4	text	a member of Int
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	inline fun <reified K, V>	inline	KOTLIN_BUILTIN_ANNOTATION	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	<reified K, V>	reified	KOTLIN_BUILTIN_ANNOTATION	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	<reified K, V>	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	it.key is K	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	where K : Any =	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	.firstValue(): V?	V	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	

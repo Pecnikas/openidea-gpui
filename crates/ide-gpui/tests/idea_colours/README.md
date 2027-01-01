@@ -19,4 +19,6 @@ Kotlin calls of a DSL have one of four styles, `abs(hashCode(marker's qualified 
 | `org.gradle.kotlin.dsl.GradleDsl` (`plugins`, `id`, `alias`) | 4 | `#b3ae60` | `#800000` |
 
 kotlinx.coroutines has no marker: `launch` and `async` are extensions, `runBlocking` a package function, and every call
-of a `suspend` function (`delay`, `withContext`, `call.respond`) is plain text.
+of a `suspend` function (`delay`, `withContext`, `call.respond`) is plain text. The editor differs there on purpose: such
+a call has the colour of an extension without its italics, and the tables have that colour. **Suspend function call** in the
+colour scheme settings brings IDEA's look back.
