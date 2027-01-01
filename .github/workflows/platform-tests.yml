@@ -130,7 +130,11 @@ jobs:
               if [ "$name" = lib ]; then name=--lib; else name="--test=$name"; fi
               for ((i = 1; i <= REPEAT; i++)); do
                 echo "::group::${target%%:*} $name, run $i"
-                cargo test --locked -p "${target%%:*}" "$name" || failed=1
+                export AGENT_PROBE="$RUNNER_TEMP/probe.txt"
+                local test=deleting_a_task_waits
+                for alone in 1 2 3; do echo "alone $alone" >> "$AGENT_PROBE"; timeout 1500 cargo test --locked -p ide-agent --lib -- "$test" || failed=1; done
+                for full in 1 2; do echo "full $full" >> "$AGENT_PROBE"; timeout 420 cargo test --locked -p ide-agent --lib || failed=1; done
+                echo "PROBE"; cat "$AGENT_PROBE"; echo "PROBE END"
                 echo "::endgroup::"
               done
             done
