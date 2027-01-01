@@ -3353,6 +3353,7 @@ dependencies = [
  "dunce",
  "encoding_rs",
  "ide-core",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "rayon",
  "roxmltree",
