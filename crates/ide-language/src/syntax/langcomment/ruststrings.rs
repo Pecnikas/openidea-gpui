@@ -2,9 +2,9 @@
 //! macro calls, and the code of a documentation example. Rust's own grammar sees a call of a macro as loose tokens and
 //! a comment as one piece.
 
-use super::super::highlight::SyntaxHighlightKind as K;
-use super::super::java_embedded::Tokens;
 use super::children;
+use crate::syntax::java::embedded::Tokens;
+use crate::syntax::structure::highlight::SyntaxHighlightKind as K;
 use std::ops::Range;
 use tree_sitter::Node;
 
