@@ -18,6 +18,9 @@ pub fn fetch_maven_file(http: &Http, url: &str, dest: &Path, cancel: &Cancellati
     let (kind, expected) = if sha256.trim() == MISSING {
         // `<hex>`, in some repositories followed by the name.
         let sha1 = published("sha1")?;
+        if sha1.trim() == MISSING {
+            return Err(IdeError::not_found("the repository has no such file, or no checksum for it"));
+        }
         let sha1 = sha1.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
         if sha1.len() != 40 || !sha1.chars().all(|c| c.is_ascii_hexdigit()) {
             return Err(unreadable("checksum"));
@@ -98,5 +101,18 @@ mod tests {
             assert_eq!((result.is_ok(), dest.exists()), (kept, kept), "{jar} {checksums:?}: {result:?}");
             assert!(!dir.path().join("lib.jar.part").exists(), "{jar} {checksums:?}");
         }
+    }
+
+    /// A version of the project that the repository never had.
+    #[test]
+    fn a_file_that_is_not_there_is_reported_as_that() {
+        if which::which("curl").is_err() {
+            return ide_core::needs::skipped("curl", "curl is not installed");
+        }
+        let http = Http::new(&ide_core::tool_path::search_path()).unwrap().any_protocol();
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("lib.jar");
+        let error = fetch_maven_file(&http, &serve(Vec::new()), &dest, &CancellationToken::new()).unwrap_err();
+        assert_eq!(error.kind, ide_core::error::ErrorKind::NotFound, "{error:?}");
     }
 }

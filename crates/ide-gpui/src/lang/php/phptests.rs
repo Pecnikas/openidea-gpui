@@ -13,19 +13,22 @@ use std::sync::LazyLock;
 /// Starts the lines the console hides.
 pub const MARK: &str = "##teamcity[";
 
-static HINT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:php|pest)_qn://(.+?\.php)(?:::|$)").unwrap());
-static FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:at )?((?:[A-Za-z]:)?[^:]+\.php):(\d+)$").unwrap());
-static VENDOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[/\\])vendor[/\\]").unwrap());
+static HINT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:php|pest)_qn://(.+?\.php)(?:::|$)").expect("a valid pattern"));
+static FRAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:at )?((?:[A-Za-z]:)?[^:]+\.php):(\d+)$").expect("a valid pattern"));
+static VENDOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:^|[/\\])vendor[/\\]").expect("a valid pattern"));
 /// Prose before a path: a word, then a space or an absolute path.
-static PROSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^/\\\s]+\s|\s[/\\]").unwrap());
+static PROSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^/\\\s]+\s|\s[/\\]").expect("a valid pattern"));
 static RUNNER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:^|[/\\])(?:phpunit|pest)(?:\.phar|\.bat)?$").unwrap());
-static PHP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:^|[/\\])php[\d.]*(?:\.exe)?$").unwrap());
+    LazyLock::new(|| Regex::new(r"(?:^|[/\\])(?:phpunit|pest)(?:\.phar|\.bat)?$").expect("a valid pattern"));
+static PHP: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:^|[/\\])php[\d.]*(?:\.exe)?$").expect("a valid pattern"));
 /// Options that choose what PHPUnit prints; the ones writing a report to a file go along with `--teamcity`.
 const OUTPUT_OPTIONS: [&str; 3] = ["--teamcity", "--testdox", "--no-output"];
 /// `--log-teamcity` to a stream (`php://stdout`, `/dev/stderr`) already prints the service messages.
 static TEAMCITY_TO_STREAM: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^--log-teamcity[= ](?:php://|/dev/)").unwrap());
+    LazyLock::new(|| Regex::new(r"^--log-teamcity[= ](?:php://|/dev/)").expect("a valid pattern"));
 const DATA_SET: &str = " with data set ";
 
 pub fn is_test_run(config: &RunConfig) -> bool {

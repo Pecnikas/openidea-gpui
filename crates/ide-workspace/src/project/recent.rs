@@ -1,4 +1,4 @@
-use ide_core::{IdeError, IdeResult};
+use ide_core::{IdeError, IdeResult, user_file};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -48,24 +48,21 @@ pub struct RecentProjects {
     max: AtomicUsize,
 }
 
-fn read_json<T: serde::de::DeserializeOwned>(file: &Path) -> Option<T> {
-    match std::fs::read(file) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map_err(|e| tracing::warn!("{} is invalid, ignoring: {e}", file.display()))
-            .ok(),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => {
-            tracing::warn!("cannot read {}: {e}", file.display());
+fn read_json<T: serde::de::DeserializeOwned + Default>(file: &Path) -> T {
+    user_file::read_json(file)
+        .unwrap_or_else(|e| {
+            tracing::warn!("{}", e.message);
             None
-        }
-    }
+        })
+        .unwrap_or_default()
 }
 
-fn write_json<T: Serialize + ?Sized>(file: &Path, value: &T) -> IdeResult<()> {
+fn write_json<T: Serialize + serde::de::DeserializeOwned>(file: &Path, value: &[T]) -> IdeResult<()> {
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let json = serde_json::to_vec_pretty(value).map_err(|e| IdeError::internal(e.to_string()))?;
+    user_file::keep_damaged::<Vec<T>>(file)?;
     ide_vfs::write_atomic(file, &json)?;
     Ok(())
 }
@@ -291,8 +288,8 @@ impl RecentProjects {
     pub fn load(config_dir: &Path) -> Self {
         let file = config_dir.join("recent.json");
         let groups_file = config_dir.join("recent-groups.json");
-        let mut items: Vec<RecentProject> = read_json(&file).unwrap_or_default();
-        let mut groups = normalize(read_json(&groups_file).unwrap_or_default());
+        let mut items: Vec<RecentProject> = read_json(&file);
+        let mut groups = normalize(read_json(&groups_file));
         items.sort_by(|a, b| b.opened_at_ms.total_cmp(&a.opened_at_ms));
         let mut seen = std::collections::HashSet::new();
         items.retain(|p| seen.insert(p.path.clone()));
@@ -388,7 +385,7 @@ impl RecentProjects {
             for g in groups.iter_mut() {
                 g.paths.retain(|p| p != path);
             }
-            write_json(&self.groups_file, &*groups)?;
+            write_json(&self.groups_file, &groups)?;
         }
         Ok(())
     }
@@ -802,5 +799,22 @@ mod tests {
         let recent = RecentProjects::load(tmp.path().join("config").as_path());
         recent.touch(&wt, Some("old-branch".into())).unwrap();
         assert_eq!(recent.list_live()[0].branch.as_deref(), Some("abcdefg"));
+    }
+
+    #[test]
+    fn damaged_lists_are_kept_beside_the_new_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["recent.json", "recent-groups.json"] {
+            std::fs::write(tmp.path().join(name), "[{\"name\": \"Work\"").unwrap();
+        }
+        let recent = RecentProjects::load(tmp.path());
+        recent.touch(tmp.path(), None).unwrap();
+        recent
+            .set_groups(vec![RecentProjectGroup { name: "New".into(), paths: vec![tmp.path().into()], expanded: true }])
+            .unwrap();
+        for name in ["recent.json.damaged", "recent-groups.json.damaged"] {
+            assert_eq!(std::fs::read_to_string(tmp.path().join(name)).unwrap(), "[{\"name\": \"Work\"", "{name}");
+        }
+        assert_eq!(RecentProjects::load(tmp.path()).groups()[0].name, "New");
     }
 }
