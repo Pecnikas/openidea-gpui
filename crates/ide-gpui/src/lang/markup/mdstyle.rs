@@ -3,9 +3,9 @@
 //! styled on its own.
 
 use crate::edit::actions::{Out, Sel};
-use crate::edit::actions::{line_end, line_start};
 use crate::edit::editor::DocView;
 use gpui_kit::*;
+use ide_text::{line_end, line_start};
 use std::ops::Range;
 
 actions!(markdown, [ToggleBold, ToggleItalic, ToggleStrikethrough, ToggleCodeSpan, CreateLink]);

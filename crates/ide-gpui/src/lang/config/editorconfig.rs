@@ -3,13 +3,13 @@
 //! read, properties a later line of the same section overrides, and `root` inside a section.
 
 use crate::app::locale::{message, messages, text as tr};
-use crate::edit::actions::{line_end, line_start};
 use crate::edit::editor::DocView;
 use crate::infra::compose::Item;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::{Diagnostic, Pos, Severity};
+use ide_text::{line_end, line_start};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;

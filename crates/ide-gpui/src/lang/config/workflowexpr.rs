@@ -2,8 +2,8 @@
 //! server knows only as text: contexts, their properties from the file itself, and functions; and where the file itself
 //! declares what a name in them stands for.
 
-use crate::edit::actions::line_start;
 use ide_formats::ci::github::PROPERTIES;
+use ide_text::line_start;
 use regex::Regex;
 use std::ops::Range;
 use std::path::Path;

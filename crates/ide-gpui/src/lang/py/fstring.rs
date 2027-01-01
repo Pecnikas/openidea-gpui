@@ -2,9 +2,9 @@
 //! completed from the scope, and accepting it turns the literal into `f"hello {name}"`. The server is asked about a
 //! copy of the text in which that already happened.
 
-use crate::edit::actions::pos_of;
 use ide_core::{Pos, Range, TextEdit};
 use ide_lsp::types::CompletionItem;
+use ide_text::pos_of;
 
 /// Prefixes Python accepts before a string quote (lowercase).
 const PREFIXES: [&str; 13] = ["r", "u", "b", "f", "t", "br", "rb", "fr", "rf", "tr", "rt", "ur", "ru"];

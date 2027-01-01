@@ -3,7 +3,6 @@
 //! and profiles; Show Context Actions adds what is missing or removes an exact repetition.
 
 use crate::code::lsp::Slot;
-use crate::edit::actions::line_start;
 use crate::edit::editor::DocView;
 use crate::lang::jvm::build::pomdup::{offset, removal};
 use crate::lang::py::pyintent::{Carried, stamp};
@@ -11,6 +10,7 @@ use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_build::maven::{PomModelProblem, PomModelProblemKind as Kind, PomUndefinedProperty};
 use ide_core::{Diagnostic, Severity};
+use ide_text::line_start;
 use std::ops::Range;
 
 /// The producers of the problems, as the inspection profile names them.
