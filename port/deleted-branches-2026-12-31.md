@@ -152,3 +152,8 @@ qaa/w2-run-a d6baed4be7c6128979a89784fdf0dcaf5f79b38c
 qaa/windows-tests cf673a527efe0b3917f16f77901eff61ee820663
 review-fixes-g2a-unmerged d04a028d1b1dc4d974ed0b6a94b95101bac6ae1c
 train-1 5b491ee8447492d5c6f1229384bbf88afa1dad16
+
+## Merged and deleted on 2027-01-01 (PR 685, 689, 695)
+check/issues-0.4.0 6d707c9e5c8530589364477cf8f82d7496585094
+fix/windows-test-run d8314504499e59c77916b1b15f81dcb201fe233b
+fix/import-fold-and-save-test 7aec64bf2e0e0bc1070f90520a56ba4df3ba57fe
