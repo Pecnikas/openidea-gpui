@@ -539,7 +539,7 @@ impl UnitTestsPanel {
         if !self.loaded {
             return;
         }
-        self.tests.apply_run(&ended.config, &ended.feed.lock().unwrap().results);
+        self.tests.apply_run(&ended.config, &ended.feed.lock().results);
         cx.notify();
         // The run built its project: tests added since are listed from the new assembly.
         if self.listing.is_none() {
