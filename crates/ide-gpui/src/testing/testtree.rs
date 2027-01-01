@@ -18,11 +18,12 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_run::RunConfig;
+use parking_lot::Mutex;
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 const MAX_OUTPUT_LINES: usize = 400;
 
@@ -398,28 +399,34 @@ fn seconds(text: &str) -> Option<f64> {
     text.trim_end_matches('s').parse::<f64>().ok().map(|s| (s * 1000.).round())
 }
 
-static RUNNING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+Running (?:unittests )?(\S+) \(.+\)$").unwrap());
-static DOCTESTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*Doc-tests (\S+)").unwrap());
+static RUNNING: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s+Running (?:unittests )?(\S+) \(.+\)$").expect("a valid pattern"));
+static DOCTESTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*Doc-tests (\S+)").expect("a valid pattern"));
 static TEST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^test (.+?) \.\.\. (ok|FAILED|ignored|bench)(?:,.*?|(:.*?))?(?:\s+<([\d.]+s)>)?$").unwrap()
+    Regex::new(r"^test (.+?) \.\.\. (ok|FAILED|ignored|bench)(?:,.*?|(:.*?))?(?:\s+<([\d.]+s)>)?$")
+        .expect("a valid pattern")
 });
 /// What libtest appends to the name of a test that isn't run plainly; `cargo bench` pads the names to one width before.
 static TEST_MODE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\s*(?: - (?:should panic|compile fail|compile))?$").unwrap());
+    LazyLock::new(|| Regex::new(r"\s*(?: - (?:should panic|compile fail|compile))?$").expect("a valid pattern"));
 /// A doctest's name: `src/lib.rs - Inv::new (line 15) - compile`.
-static DOCTEST_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?) - (.* \(line (\d+)\).*)$").unwrap());
+static DOCTEST_NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(.+?) - (.* \(line (\d+)\).*)$").expect("a valid pattern"));
 /// criterion: `Benchmarking fib 10: Analyzing`, and the result line, whose name is on a line of its own when long.
-static CRITERION_STEP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^Benchmarking (.+?)(?:: (?:Warming up|Collecting|Analyzing).*)?$").unwrap());
-static CRITERION_TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\S.*?)?\s+time:\s+\[.+\]").unwrap());
-static FAILURE_HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^---- (.+?) (?:stdout|stderr) ----$").unwrap());
+static CRITERION_STEP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^Benchmarking (.+?)(?:: (?:Warming up|Collecting|Analyzing).*)?$").expect("a valid pattern")
+});
+static CRITERION_TIME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\S.*?)?\s+time:\s+\[.+\]").expect("a valid pattern"));
+static FAILURE_HEADER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^---- (.+?) (?:stdout|stderr) ----$").expect("a valid pattern"));
 static PANIC: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"panicked at (?:'.*', |".*", )?(\S.*?):(\d+):(\d+)"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"panicked at (?:'.*', |".*", )?(\S.*?):(\d+):(\d+)"#).expect("a valid pattern"));
 static SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^test result: (?:ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored;.*?(?:finished in ([\d.]+s))?$",
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 /// Status, duration, stress iteration, counter, binary id, test name. The status of a last attempt that failed is
 /// worded as that of one about to be retried; only its counter has digits (`(3/8)`, not `(───)`).
@@ -429,24 +436,26 @@ static NEXTEST: LazyLock<Regex> = LazyLock::new(|| {
         r"|FAIL(?: \+ LEAK)?|LEAK-FAIL|XFAIL|TIMEOUT|SIG[A-Z\d]+|ABORT(?: SIG \d+)?|FLKY-FL \d+/\d+)",
         r"\s+\[\s*([\d.]+s)?\]\s+(?:\[\s*\d+(?:/\d+)?\]\s+)?(?:\(([^)]*)\)\s+)?(\S+)\s+(.+)$"
     ))
-    .unwrap()
+    .expect("a valid pattern")
 });
 static NEXTEST_PASSED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:(?:TRY \d+ )?PASS|LEAK|TIMEOUT-PASS|SLOW.*|FLAKY.*)$").unwrap());
+    LazyLock::new(|| Regex::new(r"^(?:(?:TRY \d+ )?PASS|LEAK|TIMEOUT-PASS|SLOW.*|FLAKY.*)$").expect("a valid pattern"));
 /// Follows the `TRY 2 PASS` of a test with `flaky-result = "fail"`.
 static NEXTEST_FLAKY_FAIL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*- test configured to fail if flaky$").unwrap());
+    LazyLock::new(|| Regex::new(r"^\s*- test configured to fail if flaky$").expect("a valid pattern"));
 /// Lines about a test still running, or a setup script: no result, and no output of a failure either.
 static NEXTEST_NOTICE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*(?:TRY \d+ SLOW|SLOW|TERMINATING|SETUP [A-Z]+)\s+\[").unwrap());
+    LazyLock::new(|| Regex::new(r"^\s*(?:TRY \d+ SLOW|SLOW|TERMINATING|SETUP [A-Z]+)\s+\[").expect("a valid pattern"));
 /// nextest's last line: `Summary [   0.032s] 9 tests run: 8 passed, 1 failed, 1 skipped`, `3/8 tests run` after a
 /// failure that stopped the run; a stress run counts iterations instead.
 static NEXTEST_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*Summary \[\s*([\d.]+)s\]\s+\d+(?:/\d+)? (?:tests? run: (.+)|stress run .+)$").unwrap()
+    Regex::new(r"^\s*Summary \[\s*([\d.]+)s\]\s+\d+(?:/\d+)? (?:tests? run: (.+)|stress run .+)$")
+        .expect("a valid pattern")
 });
 static NEXTEST_COUNT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(\d+) (passed|failed|exec failed|timed out)\b").unwrap());
-pub(crate) static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
+    LazyLock::new(|| Regex::new(r"(\d+) (passed|failed|exec failed|timed out)\b").expect("a valid pattern"));
+pub(crate) static ANSI: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("a valid pattern"));
 
 /// `cargo test` (libtest) and `cargo nextest` output, line by line.
 #[derive(Default)]
@@ -604,17 +613,19 @@ pub enum Framework {
     Unity,
 }
 
-static GO_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bgo\s+test\b").unwrap());
+static GO_TEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bgo\s+test\b").expect("a valid pattern"));
 static JS_TOOL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(jest|vitest|npm|pnpm|yarn|bun|npx|deno)\b").unwrap());
-static JVM_TOOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(gradlew?|mvnw?)\b").unwrap());
+    LazyLock::new(|| Regex::new(r"\b(jest|vitest|npm|pnpm|yarn|bun|npx|deno)\b").expect("a valid pattern"));
+static JVM_TOOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(gradlew?|mvnw?)\b").expect("a valid pattern"));
 static SBT_TOOL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(^|[/\\\s])sbtx?(\.cmd|\.bat|\.sh)?(\s|$)").unwrap());
-static PYTEST_TOOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bpytest\b").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)(^|[/\\\s])sbtx?(\.cmd|\.bat|\.sh)?(\s|$)").expect("a valid pattern"));
+static PYTEST_TOOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bpytest\b").expect("a valid pattern"));
 static NODE_TEST: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(^|[\s/\\])(node|tsx)(\.exe)?(\s+-\S*)*\s+--test(\s|$)").unwrap());
-static MOCHA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[\s/\\])_?mocha(\.cmd|\.js)?(\s|$)").unwrap());
-static JASMINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[\s/\\])jasmine(\.cmd|\.js)?(\s|$)").unwrap());
+    LazyLock::new(|| Regex::new(r"(^|[\s/\\])(node|tsx)(\.exe)?(\s+-\S*)*\s+--test(\s|$)").expect("a valid pattern"));
+static MOCHA: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[\s/\\])_?mocha(\.cmd|\.js)?(\s|$)").expect("a valid pattern"));
+static JASMINE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[\s/\\])jasmine(\.cmd|\.js)?(\s|$)").expect("a valid pattern"));
 
 /// The test framework of a run (`frameworkFor` of the web, for the parsers that exist here).
 pub fn framework_of(config: &RunConfig) -> Option<Framework> {
@@ -924,7 +935,8 @@ pub fn parser_in(config: &RunConfig, dir: Option<PathBuf>) -> Box<dyn LineParser
 
 /// `1.2 s`, `(5 ms)`, `0.00s`, `1m 3s` in milliseconds.
 pub fn duration_ms(text: &str) -> Option<f64> {
-    static PART: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+(?:\.\d+)?)\s*(ms|s|sec|m|min)\b").unwrap());
+    static PART: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(\d+(?:\.\d+)?)\s*(ms|s|sec|m|min)\b").expect("a valid pattern"));
     let mut total = None;
     for m in PART.captures_iter(text.trim_matches(['(', ')', ' '])) {
         let v: f64 = m[1].parse().ok()?;
@@ -947,20 +959,24 @@ fn result(path: Vec<String>, status: Status, ms: Option<f64>) -> Event {
 
 // --- go test (plain and -v) ---
 
-static GO_RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^=== (?:RUN|CONT|PAUSE)\s+(\S+)").unwrap());
+static GO_RUN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^=== (?:RUN|CONT|PAUSE)\s+(\S+)").expect("a valid pattern"));
 static GO_RESULT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*--- (PASS|FAIL|SKIP): (\S+) \(([\d.]+s)\)").unwrap());
+    LazyLock::new(|| Regex::new(r"^\s*--- (PASS|FAIL|SKIP): (\S+) \(([\d.]+s)\)").expect("a valid pattern"));
 static GO_PKG: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(ok|FAIL)\s+(\S+)\s+(?:\(cached\)|([\d.]+s)|\[[^\]]+\])").unwrap());
+    LazyLock::new(|| Regex::new(r"^(ok|FAIL)\s+(\S+)\s+(?:\(cached\)|([\d.]+s)|\[[^\]]+\])").expect("a valid pattern"));
 /// A benchmark's result line: `BenchmarkSum/small-4   10   45.50 ns/op` (the `-4` is GOMAXPROCS), its metrics
 /// value-and-unit pairs of any unit (`b.ReportMetric` can replace `ns/op`).
 static GO_BENCH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(Benchmark\S*?)(?:-\d+)?\s+\d+(?:\s+[-+]?[\d.]+(?:[eE][-+]?\d+)?\s+\S+)+\s*$").unwrap()
+    Regex::new(r"^(Benchmark\S*?)(?:-\d+)?\s+\d+(?:\s+[-+]?[\d.]+(?:[eE][-+]?\d+)?\s+\S+)+\s*$")
+        .expect("a valid pattern")
 });
 /// The test whose output follows, when it changes without a RUN or CONT line.
-static GO_SWITCH: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^=== (?:NAME {2}(\S+)$|ATTR {2}(\S+) \S|ARTIFACTS (\S+) \S)").unwrap());
-static GO_LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+([\w.-]+\.go):(\d+):").unwrap());
+static GO_SWITCH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^=== (?:NAME {2}(\S+)$|ATTR {2}(\S+) \S|ARTIFACTS (\S+) \S)").expect("a valid pattern")
+});
+static GO_LOCATION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s+([\w.-]+\.go):(\d+):").expect("a valid pattern"));
 
 /// Results come per package and the package name is only in the closing `ok` / `FAIL` line: events wait for it.
 #[derive(Default)]
@@ -1061,43 +1077,43 @@ const INHERITED: &str = r"(?: <- \S+\.py)?";
 /// What tells a test's subtests apart: `[msg]`, `(i=1)`, `[msg] (i=1)` or `(<subtest>)`.
 const SUBTEST: &str = r"([\[(].*?[\])])";
 static PY_VERBOSE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^({NODE_ID}){INHERITED}\s+{OUTCOME}(?:\s|$)")).unwrap());
+    LazyLock::new(|| Regex::new(&format!(r"^({NODE_ID}){INHERITED}\s+{OUTCOME}(?:\s|$)")).expect("a valid pattern"));
 /// `test_x.py::test_y SUBFAILED[msg] (i=1)   [ 50%]`; the pytest-subtests plugin (pytest < 9): `… [msg] (i=1) SUBFAIL`.
 /// With `-s`, what the test printed may come before the word: that line isn't read.
 static PY_VERBOSE_SUBTEST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r"^((?:[A-Za-z]:)?[^\s:][^:]*?\.py::[^\[\s]+(?:\[.*?\])?){INHERITED}\s+(?:SUBFAILED{SUBTEST}(?:\s+(?:\[[\s\d/]+%?\]|[\d.]+[a-z]+))?\s*$|SUB(?:PASSED|SKIPPED|XFAIL)[\[(]|{SUBTEST} SUB(PASS|FAIL|SKIP|XFAIL|XPASS)(?:\s|$))"
     ))
-    .unwrap()
+    .expect("a valid pattern")
 });
 /// xdist and the short summary put the id last: `SUBFAILED[msg] (i=1) test_x.py::test_y - msg`.
 static PY_FAILED_SUBTEST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r"^(\[gw\d+\]\s+(?:\[\s*\d+%\]\s+)?)?(?:SUBFAILED{SUBTEST}|{SUBTEST} SUBFAIL) ((?:[A-Za-z]:)?[^\s:(\[][^:]*?\.py::.+?){INHERITED}(?:\s+-\s+.*)?\s*$"
     ))
-    .unwrap()
+    .expect("a valid pattern")
 });
 /// The title of a subtest's section: its test's, then what tells the subtest apart.
 static PY_SUBTEST_TITLE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^([^\s\[(]+(?:\[.*?\])?) {SUBTEST}$")).unwrap());
+    LazyLock::new(|| Regex::new(&format!(r"^([^\s\[(]+(?:\[.*?\])?) {SUBTEST}$")).expect("a valid pattern"));
 static PY_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"^(?:\[gw\d+\]\s+(?:\[\s*\d+%\]\s+)?)?{OUTCOME}\s+({NODE_ID}){INHERITED}(?:\s+-\s+.*)?\s*$"))
-        .unwrap()
+        .expect("a valid pattern")
 });
 /// `R` is a rerun; `u`, `,`, `-`, `y` and `Y` are subtests.
 static PY_PROGRESS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\S+\.py) ([.FEsxXRu,yY-]+)\s*(?:\[\s*\d+%\])?$").unwrap());
-static PY_SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^_{3,} (.+?) _{3,}$").unwrap());
+    LazyLock::new(|| Regex::new(r"^(\S+\.py) ([.FEsxXRu,yY-]+)\s*(?:\[\s*\d+%\])?$").expect("a valid pattern"));
+static PY_SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^_{3,} (.+?) _{3,}$").expect("a valid pattern"));
 static PY_LOCATION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^((?:[A-Za-z]:)?[^\s:>][^:]*?\.py):(\d+): ").unwrap());
+    LazyLock::new(|| Regex::new(r"^((?:[A-Za-z]:)?[^\s:>][^:]*?\.py):(\d+): ").expect("a valid pattern"));
 static PY_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^=+ (.*\b(?:passed|failed|error|errors|skipped|deselected|xfailed|xpassed|no tests ran)\b.*?) =+$")
-        .unwrap()
+        .expect("a valid pattern")
 });
-static PY_BANNER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^=+ .* =+$").unwrap());
+static PY_BANNER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^=+ .* =+$").expect("a valid pattern"));
 static PY_COUNT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed)").unwrap());
-static PY_IN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" in ([\d.]+s)").unwrap());
+    LazyLock::new(|| Regex::new(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed)").expect("a valid pattern"));
+static PY_IN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" in ([\d.]+s)").expect("a valid pattern"));
 
 fn py_status(outcome: &str) -> Status {
     match outcome {
@@ -1109,8 +1125,8 @@ fn py_status(outcome: &str) -> Status {
 
 /// `file.py::Class::test[id]` is `[file.py, Class, test, [id]]`: a case is a child of its test.
 fn py_split(nodeid: &str) -> Vec<String> {
-    let file = nodeid.find("::").unwrap_or(0);
-    let open = nodeid[file + 2.min(nodeid.len() - file)..].find('[').map(|i| i + file + 2);
+    let from = nodeid.find("::").map_or(0, |file| file + 2);
+    let open = nodeid[from..].find('[').map(|i| i + from);
     let head = open.map_or(nodeid, |o| &nodeid[..o]);
     let mut parts: Vec<String> = head.split("::").filter(|p| !p.is_empty()).map(str::to_owned).collect();
     if let Some(o) = open.filter(|_| parts.len() > 1) {
@@ -1245,7 +1261,7 @@ impl PytestParser {
     /// The end of the path of the test a section is about, and its subtest.
     fn title_parts(title: &str) -> (Vec<String>, Option<String>) {
         static PREFIX: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^(ERROR at \w+ of |ERROR collecting )").unwrap());
+            LazyLock::new(|| Regex::new(r"^(ERROR at \w+ of |ERROR collecting )").expect("a valid pattern"));
         let name = PREFIX.replace(title, "");
         let subtest = PY_SUBTEST_TITLE.captures(&name);
         let subtest = subtest.map(|m| (m.get(1).map_or(0, |t| t.end()), m[2].to_owned()));
@@ -1388,34 +1404,38 @@ impl LineParser for PytestParser {
 // --- Gradle and Maven ---
 
 static GRADLE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(\S[^>]*?(?:\s>\s[^>]+?)+)\s+(PASSED|FAILED|SKIPPED)(?:\s+\(([\d.]+\s*m?s)\))?$").unwrap()
+    Regex::new(r"^(\S[^>]*?(?:\s>\s[^>]+?)+)\s+(PASSED|FAILED|SKIPPED)(?:\s+\(([\d.]+\s*m?s)\))?$")
+        .expect("a valid pattern")
 });
-static GRADLE_SUMMARY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\d+) tests? completed(?:, (\d+) failed)?(?:, (\d+) skipped)?").unwrap());
+static GRADLE_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(\d+) tests? completed(?:, (\d+) failed)?(?:, (\d+) skipped)?").expect("a valid pattern")
+});
 static FRAME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:([\w$]+(?:\.[\w$]+)*)\.[\w$<>-]+)?\(([\w$.-]+\.(?:java|kt|kts|scala|groovy)):(\d+)\)|\bat ([\w$.-]+\.(?:java|kt|kts|scala|groovy)):(\d+)").unwrap()
+    Regex::new(r"(?:([\w$]+(?:\.[\w$]+)*)\.[\w$<>-]+)?\(([\w$.-]+\.(?:java|kt|kts|scala|groovy)):(\d+)\)|\bat ([\w$.-]+\.(?:java|kt|kts|scala|groovy)):(\d+)").expect("a valid pattern")
 });
 static SUREFIRE3: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^(?:\[\w+\]\s+)?([\w$.]+)\.([\w$]+)(?:\(\))?\s+--\s+Time elapsed: ([\d.,]+ s(?:ec)?)\s+<<<\s+(FAILURE|ERROR)!",
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 static SUREFIRE2: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:\[\w+\]\s+)?([\w$]+)\(([\w$.]+)\)\s+Time elapsed: ([\d.,]+ s(?:ec)?)\s+<<<\s+(FAILURE|ERROR)!")
-        .unwrap()
+        .expect("a valid pattern")
 });
 static SUREFIRE_CLASS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:\[\w+\]\s+)?Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+), Time elapsed: ([\d.,]+ s(?:ec)?).*?(?:-- in |- in )([\w$.]+)\s*$").unwrap()
+    Regex::new(r"^(?:\[\w+\]\s+)?Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+), Time elapsed: ([\d.,]+ s(?:ec)?).*?(?:-- in |- in )([\w$.]+)\s*$").expect("a valid pattern")
 });
 static SUREFIRE_TOTAL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:\[\w+\]\s+)?Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)\s*$").unwrap()
+    Regex::new(r"^(?:\[\w+\]\s+)?Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)\s*$")
+        .expect("a valid pattern")
 });
 /// Any failed test, also one named by its parameters or in words: `add(int)[1]`, `adds two numbers`.
-static SUREFIRE_FAILED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\sTime elapsed: [\d.,]+ s(?:ec)?\s+<<<\s+(?:FAILURE|ERROR)!\s*$").unwrap());
+static SUREFIRE_FAILED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\sTime elapsed: [\d.,]+ s(?:ec)?\s+<<<\s+(?:FAILURE|ERROR)!\s*$").expect("a valid pattern")
+});
 static LIBRARY_FRAME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*at\s+(?:\S*/)?(?:org\.junit|junit\.|org\.opentest4j|org\.testng|org\.scalatest|munit\.|scala\.|kotlin\.|jdk\.internal|java\.|javax\.|sun\.|org\.gradle)").unwrap()
+    Regex::new(r"^\s*at\s+(?:\S*/)?(?:org\.junit|junit\.|org\.opentest4j|org\.testng|org\.scalatest|munit\.|scala\.|kotlin\.|jdk\.internal|java\.|javax\.|sun\.|org\.gradle)").expect("a valid pattern")
 });
 
 /// The source place of a frame in the project's code; a frame with a class resolves to its package directory.
@@ -1560,28 +1580,39 @@ const FAIL_MARKS: &str = "\u{2715}\u{00d7}\u{2717}\u{2716}";
 const SKIP_MARKS: &str = "\u{25cb}\u{2193}\u{2298}\u{270e}";
 const TEST_FILE: &str = r"[^\s>()]+\.(?:[cm]?[jt]sx?|vue|svelte|astro)";
 
-static JS_FILE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^\s*(PASS|FAIL)\s+({TEST_FILE})(?:\s+\(.*\))?\s*$")).unwrap());
-static VITEST_FAIL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^\s*FAIL\s+({TEST_FILE})\s+>\s+(.+?)\s*$")).unwrap());
-static JEST_FAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\u{25cf} (.+)$").unwrap());
-static VITEST_CONSOLE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^(?:stdout|stderr) \| ({TEST_FILE})(?:\s+>\s+(.+?))?\s*$")).unwrap());
-static JS_LOCATION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(&format!(r"(?:\(|\s|^)(?:file://)?((?:/|\.{{0,2}}/?)?{TEST_FILE}):(\d+):(\d+)\)?")).unwrap()
+static JS_FILE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"^\s*(PASS|FAIL)\s+({TEST_FILE})(?:\s+\(.*\))?\s*$")).expect("a valid pattern")
 });
-static JEST_SUMMARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Tests:\s+(.+?)\s*$").unwrap());
-static VITEST_SUMMARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*Tests\s+(.+?)\s+\((\d+)\)\s*$").unwrap());
-static JS_TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:Time:|Duration)\s+([\d.]+\s*m?s)").unwrap());
-static TRAILING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+\(?(\d+(?:\.\d+)?\s?m?s)\)?\s*$").unwrap());
-static FILE_COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+\((\d+) tests?(?:\s*\|[^)]*)?\)").unwrap());
-static FILE_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^({TEST_FILE})(\s|$)")).unwrap());
-static JS_COUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+) (passed|failed|skipped|todo|pending)").unwrap());
+static VITEST_FAIL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"^\s*FAIL\s+({TEST_FILE})\s+>\s+(.+?)\s*$")).expect("a valid pattern"));
+static JEST_FAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\u{25cf} (.+)$").expect("a valid pattern"));
+static VITEST_CONSOLE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"^(?:stdout|stderr) \| ({TEST_FILE})(?:\s+>\s+(.+?))?\s*$")).expect("a valid pattern")
+});
+static JS_LOCATION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"(?:\(|\s|^)(?:file://)?((?:/|\.{{0,2}}/?)?{TEST_FILE}):(\d+):(\d+)\)?"))
+        .expect("a valid pattern")
+});
+static JEST_SUMMARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Tests:\s+(.+?)\s*$").expect("a valid pattern"));
+static VITEST_SUMMARY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*Tests\s+(.+?)\s+\((\d+)\)\s*$").expect("a valid pattern"));
+static JS_TIME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*(?:Time:|Duration)\s+([\d.]+\s*m?s)").expect("a valid pattern"));
+static TRAILING: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s+\(?(\d+(?:\.\d+)?\s?m?s)\)?\s*$").expect("a valid pattern"));
+static FILE_COUNT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s+\((\d+) tests?(?:\s*\|[^)]*)?\)").expect("a valid pattern"));
+static FILE_START: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"^({TEST_FILE})(\s|$)")).expect("a valid pattern"));
+static JS_COUNT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(\d+) (passed|failed|skipped|todo|pending)").expect("a valid pattern"));
 /// Vitest 3+ adds to a duration: `5ms (retry x1) (repeat x2) 12 MB heap used`, `0ms [why it was skipped]`.
-static VITEST_NOTES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"( \d+ms)(?: \(retry x\d+\))?(?: \(repeat x\d+\))?(?: \d+ MB heap used)?$").unwrap());
-static VITEST_SKIP_NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.* \d+ms) \[.*\]$").unwrap());
-static SPLIT_GT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+(?:>|\u{203a})\s+").unwrap());
+static VITEST_NOTES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"( \d+ms)(?: \(retry x\d+\))?(?: \(repeat x\d+\))?(?: \d+ MB heap used)?$").expect("a valid pattern")
+});
+static VITEST_SKIP_NOTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(.* \d+ms) \[.*\]$").expect("a valid pattern"));
+static SPLIT_GT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+(?:>|\u{203a})\s+").expect("a valid pattern"));
 
 fn skip_chars(s: &str, n: usize) -> &str {
     s.char_indices().nth(n).map_or("", |(i, _)| &s[i..])
@@ -1706,9 +1737,11 @@ impl LineParser for JsParser {
         let trailing = |body: &str| TRAILING.captures(body).and_then(|m| duration_ms(&m[1]));
         if matches!(mark, Some('\u{276f}' | '\u{2192}')) {
             let body = &*VITEST_NOTES.replace(skip_chars(trimmed, 2), "$1");
-            if let Some(loc) = JS_LOCATION.captures(body).filter(|_| self.failure.is_some() && !self.located) {
+            if let Some(path) = self.failure.as_ref().filter(|_| !self.located)
+                && let Some(loc) = JS_LOCATION.captures(body)
+            {
+                events.push(Event::Location { path: path.clone(), target: self.at(&loc) });
                 self.located = true;
-                events.push(Event::Location { path: self.failure.clone().unwrap(), target: self.at(&loc) });
                 return events;
             }
             if let Some(f) = FILE_START.captures(body).filter(|_| FILE_COUNT.is_match(body)) {
@@ -1716,7 +1749,7 @@ impl LineParser for JsParser {
                 events.push(result(vec![f[1].to_owned()], Status::Failed, trailing(body)));
                 return events;
             }
-            static SUITE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?) \(\d+\)$").unwrap());
+            static SUITE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?) \(\d+\)$").expect("a valid pattern"));
             if let Some(s) = SUITE.captures(body).filter(|_| self.file.is_some() && self.failure.is_none()) {
                 self.pop_to(indent);
                 self.describes.push((indent, s[1].to_owned()));
@@ -1733,7 +1766,7 @@ impl LineParser for JsParser {
             let ms = trailing(&body);
             body = TRAILING.replace(&body, "").into_owned();
             if let Some(f) = FILE_START.captures(&body) {
-                let rest = &body[f.get(1).unwrap().end()..];
+                let rest = &body[f[1].len()..];
                 let file = f[1].to_owned();
                 if let Some(sub) =
                     rest.strip_prefix(char::is_whitespace).and_then(|r| r.trim_start().strip_prefix("> "))
@@ -1800,23 +1833,30 @@ pub const RECORD_MARK: &str = "@@OPENIDEA@@";
 
 // Spec descriptions keep their spaces and punctuation in both the class and the test name
 // (`Stack::#push#test_0001_adds an item`).
-static RB_RESULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+) = ([\d.]+ s) = ([.FES])$").unwrap());
-static RB_STARTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(\S+) = (.*)$").unwrap());
-static RB_SPEC_STARTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(test_\d{4,}_.*?) = (.*)$").unwrap());
-static RB_SPEC_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(test_\d{4,}_.*)$").unwrap());
-static RB_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(\S+)$").unwrap());
+static RB_RESULT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(.+) = ([\d.]+ s) = ([.FES])$").expect("a valid pattern"));
+static RB_STARTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(\S+) = (.*)$").expect("a valid pattern"));
+static RB_SPEC_STARTED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(.+?)#(test_\d{4,}_.*?) = (.*)$").expect("a valid pattern"));
+static RB_SPEC_ID: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(.+?)#(test_\d{4,}_.*)$").expect("a valid pattern"));
+static RB_ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?)#(\S+)$").expect("a valid pattern"));
 /// The result of a test that printed output first, right after that output when it had no newline (`abc0.00 s = .`).
-static RB_LATE_RESULT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.*?)(\d{1,6}\.\d\d s) = ([.FES])$").unwrap());
-static RB_SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\d+\) (Failure|Error|Skipped):$").unwrap());
+static RB_LATE_RESULT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(.*?)(\d{1,6}\.\d\d s) = ([.FES])$").expect("a valid pattern"));
+static RB_SECTION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*\d+\) (Failure|Error|Skipped):$").expect("a valid pattern"));
 /// Where a failure is, after the test's name in the header of its section.
-static RB_SECTION_PLACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" \[(.+):(\d+)\]$").unwrap());
-static RB_FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+(\S+?):(\d+):in ").unwrap());
-static RB_SUMMARY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(\d+) runs, \d+ assertions, (\d+) failures, (\d+) errors, (\d+) skips").unwrap());
-static RB_FINISHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Finished in ([\d.]+s)").unwrap());
-static RB_TEST_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(test|\w*_\d+)").unwrap());
+static RB_SECTION_PLACE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" \[(.+):(\d+)\]$").expect("a valid pattern"));
+static RB_FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s+(\S+?):(\d+):in ").expect("a valid pattern"));
+static RB_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(\d+) runs, \d+ assertions, (\d+) failures, (\d+) errors, (\d+) skips").expect("a valid pattern")
+});
+static RB_FINISHED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Finished in ([\d.]+s)").expect("a valid pattern"));
+static RB_TEST_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(test|\w*_\d+)").expect("a valid pattern"));
 /// Gems and the standard library never locate a failure.
-static RB_LIBRARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[/\\](?:gems|rubygems|lib[/\\]ruby)[/\\]").unwrap());
+static RB_LIBRARY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[/\\](?:gems|rubygems|lib[/\\]ruby)[/\\]").expect("a valid pattern"));
 
 /// How `Class#test_name` splits, most certain first: either side may have a `#` of its own. Only a numbered spec has
 /// ` = ` in its name; after another test it starts what the test printed.
@@ -1861,7 +1901,8 @@ fn rb_status(mark: &str) -> Status {
 
 /// `TESTOPTS=-v` / a trailing `-v` unless the run chose its verbosity (web `rubyVerbose`).
 fn ruby_verbose(mut config: RunConfig) -> RunConfig {
-    static VERBOSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|\s)(-v|--verbose)(\s|$)").unwrap());
+    static VERBOSE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(^|\s)(-v|--verbose)(\s|$)").expect("a valid pattern"));
     if config.kind == "rake" {
         match config.args.iter().position(|a| a.starts_with("TESTOPTS=")) {
             None => config.args.push("TESTOPTS=-v".into()),
@@ -2298,7 +2339,8 @@ fn rspec_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>
         return Some(args);
     }
     // `spec/a_spec.rb:12` (a gutter run) keeps its file, so the rerun stays in it.
-    static LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.rb((:\d+)+|\[[\d:,]+\])$").unwrap());
+    static LOCATION: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\.rb((:\d+)+|\[[\d:,]+\])$").expect("a valid pattern"));
     let mut args: Vec<String> = Vec::new();
     for a in drop_flag(&config.args, &["-e", "--example", "-E", "--example-matches"]) {
         let a = match LOCATION.find(&a) {
@@ -2385,7 +2427,7 @@ fn go_args(base: &[String], failed: &[&Vec<String>]) -> Option<Vec<String>> {
 /// no method's (a JUnit 5 method ends in `()`, a JUnit 4 parameterized one in `[n]`, and an invocation of a JUnit 5
 /// parameterized method, `adds(int, int) > [1] 1, 2`, starts with `[` under its method).
 fn is_kotest(config: &RunConfig, path: &[String], kotest: &std::collections::BTreeSet<String>) -> bool {
-    static PARAMETERIZED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w$]+\[.*\]$").unwrap());
+    static PARAMETERIZED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\w$]+\[.*\]$").expect("a valid pattern"));
     let Some(last) = path.last().filter(|_| path.len() >= 2) else { return false };
     let invocation = last.starts_with('[') && path[1..path.len() - 1].iter().any(|s| s.ends_with(')'));
     kotest.contains(&path[0])
@@ -3018,7 +3060,8 @@ impl EventEmitter<TestEvt> for TestPanel {}
 
 /// The class and the method of the JVM test at `path`: `[com.acme.OrderTest, adds()]`.
 fn jvm_test(path: &[String]) -> Option<(String, Option<String>)> {
-    static CLASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[\w$]+\.)+[A-Z][\w$]*$").unwrap());
+    static CLASS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:[\w$]+\.)+[A-Z][\w$]*$").expect("a valid pattern"));
     let class = path.first().filter(|c| CLASS.is_match(c))?;
     Some((class.clone(), path.get(1).cloned()))
 }
@@ -3112,37 +3155,37 @@ impl TestPanel {
     }
 
     pub fn counts(&self) -> Counts {
-        self.feed.lock().unwrap().results.counts()
+        self.feed.lock().results.counts()
     }
 
     pub fn state_of(&self, path: &[String]) -> Option<Status> {
-        self.feed.lock().unwrap().results.state_of(path)
+        self.feed.lock().results.state_of(path)
     }
 
     pub fn state_where(&self, covers: impl Fn(&[String]) -> bool) -> Option<Status> {
-        self.feed.lock().unwrap().results.state_where(covers)
+        self.feed.lock().results.state_where(covers)
     }
 
     pub fn minitest_state(&self, names: &Regex, file: &Path) -> Option<Status> {
-        self.feed.lock().unwrap().results.minitest_state(names, file)
+        self.feed.lock().results.minitest_state(names, file)
     }
 
     pub fn failed(&self) -> Vec<Vec<String>> {
-        let r = &self.feed.lock().unwrap().results;
+        let r = &self.feed.lock().results;
         r.failed_paths().into_iter().map(|p| r.rerun_path(p)).collect()
     }
 
     pub(crate) fn snapshot_runs(&self, config: &RunConfig) -> Result<std::collections::VecDeque<RunConfig>, String> {
-        self.feed.lock().unwrap().results.snapshot_runs(config)
+        self.feed.lock().results.snapshot_runs(config)
     }
 
     /// The classes the run's reports show to be Kotest specs.
     pub fn kotest(&self) -> std::collections::BTreeSet<String> {
-        self.feed.lock().unwrap().results.kotest.clone()
+        self.feed.lock().results.kotest.clone()
     }
 
     pub fn row_names(&self) -> Vec<(String, usize)> {
-        let r = &self.feed.lock().unwrap().results;
+        let r = &self.feed.lock().results;
         r.rows(self.show_passed, self.show_ignored, &self.collapsed)
             .into_iter()
             .map(|(i, d)| (r.get(i).map(|n| n.name.clone()).unwrap_or_default(), d))
@@ -3151,13 +3194,13 @@ impl TestPanel {
 
     /// The duration of the test or group at `path`, in milliseconds.
     pub fn duration_of(&self, path: &[String]) -> Option<f64> {
-        let r = &self.feed.lock().unwrap().results;
+        let r = &self.feed.lock().results;
         r.duration(*r.index.get(path)?)
     }
 
     /// The captured output of the selected test (or group).
     pub fn selected_output(&self) -> Option<Vec<String>> {
-        let r = &self.feed.lock().unwrap().results;
+        let r = &self.feed.lock().results;
         let out = r.output(self.selected?);
         (!out.is_empty()).then_some(out)
     }
@@ -3166,7 +3209,7 @@ impl TestPanel {
     /// tests under it.
     pub fn selected_diffs(&self) -> Vec<(usize, Option<String>)> {
         const SHOWN: usize = 20;
-        let r = &self.feed.lock().unwrap().results;
+        let r = &self.feed.lock().results;
         let Some(selected) = self.selected else { return Vec::new() };
         let mut found = Vec::new();
         let mut left = vec![selected];
@@ -3182,7 +3225,7 @@ impl TestPanel {
 
     pub fn select_name(&mut self, name: &str, cx: &mut Context<Self>) {
         let found = {
-            let r = &self.feed.lock().unwrap().results;
+            let r = &self.feed.lock().results;
             r.rows(true, true, &HashSet::new()).into_iter().find(|&(i, _)| r.get(i).is_some_and(|n| n.name == name))
         };
         self.selected = found.map(|(i, _)| i);
@@ -3202,7 +3245,7 @@ impl TestPanel {
     }
 
     fn set_collapsed(&mut self, all: bool, cx: &mut Context<Self>) {
-        self.collapsed = if all { self.feed.lock().unwrap().results.groups().collect() } else { HashSet::new() };
+        self.collapsed = if all { self.feed.lock().results.groups().collect() } else { HashSet::new() };
         cx.notify();
     }
 
@@ -3210,7 +3253,7 @@ impl TestPanel {
     fn export(&mut self, format: crate::testing::testexport::Format, cx: &mut Context<Self>) {
         self.export_menu = None;
         let (name, cwd) = {
-            let f = self.feed.lock().unwrap();
+            let f = self.feed.lock();
             (f.name.clone(), f.cwd.clone())
         };
         let dir = if cwd.is_empty() { std::env::temp_dir() } else { cwd.clone().into() };
@@ -3225,7 +3268,7 @@ impl TestPanel {
                 cwd: &cwd,
                 date: crate::testing::testexport::date(secs),
             };
-            let body = crate::testing::testexport::render(format, &feed.lock().unwrap().results, &info);
+            let body = crate::testing::testexport::render(format, &feed.lock().results, &info);
             ide_vfs::replace_file_bytes(&path, body.as_bytes()).ok();
         })
         .detach();
@@ -3233,7 +3276,7 @@ impl TestPanel {
 
     /// The tests of the row `i`: itself, or every test below a group.
     fn tests_of(&self, i: usize) -> Vec<Vec<String>> {
-        let r = &self.feed.lock().unwrap().results;
+        let r = &self.feed.lock().results;
         let (mut out, mut todo) = (Vec::new(), vec![i]);
         while let Some(n) = todo.pop().and_then(|i| r.get(i)) {
             if n.children.is_empty() {
@@ -3289,7 +3332,7 @@ impl TestPanel {
         const LAUNCHES: [Launch; 4] = [Launch::Run, Launch::Debug, Launch::Coverage, Launch::Profile];
         let (i, at) = self.row_menu?;
         let (name, running) = {
-            let r = &self.feed.lock().unwrap().results;
+            let r = &self.feed.lock().results;
             (r.get(i)?.name.clone(), !r.finished)
         };
         let tests = self.tests_of(i);
@@ -3343,7 +3386,7 @@ impl TestPanel {
 
     /// The values of the failed assertion at the row `i`, and the test's path.
     fn comparison_of(&self, i: usize) -> Option<(String, Comparison)> {
-        let r = &self.feed.lock().unwrap().results;
+        let r = &self.feed.lock().results;
         let node = r.get(i).filter(|n| n.own == Some(Status::Failed))?;
         Some((node.path.join("/"), testcompare::of(node)?))
     }
@@ -3355,14 +3398,14 @@ impl TestPanel {
     }
 
     fn source_of(&self, i: usize) -> Option<FileTarget> {
-        let feed = self.feed.lock().unwrap();
+        let feed = self.feed.lock();
         let node = feed.results.get(i)?;
         // A pytest test that did not fail has no line in the output: its `def`.
         node.location.clone().or_else(|| crate::lang::py::python::pytest_declaration(&node.path, &feed.cwd))
     }
 
     fn jvm_test_of(&self, i: usize) -> Option<(String, Option<String>)> {
-        jvm_test(&self.feed.lock().unwrap().results.get(i)?.path)
+        jvm_test(&self.feed.lock().results.get(i)?.path)
     }
 
     fn jump(&mut self, i: usize, focus: bool, cx: &mut Context<Self>) {
@@ -3387,7 +3430,7 @@ impl Render for TestPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
         let (counts, total, rows, failed_any, snapshots, running) = {
-            let r = &self.feed.lock().unwrap().results;
+            let r = &self.feed.lock().results;
             let rows = r.rows(self.show_passed, self.show_ignored, &self.collapsed);
             (r.counts(), r.total_ms(), rows, !r.failed_paths().is_empty(), !r.snapshot_failures.is_empty(), !r.finished)
         };
@@ -3538,7 +3581,7 @@ impl Render for TestPanel {
             cx.processor(move |this, range: Range<usize>, _, cx| {
                 let p = *theme::palette(cx);
                 let go = framework_of(&this.config) == Some(Framework::Go);
-                let r = &this.feed.lock().unwrap().results;
+                let r = &this.feed.lock().results;
                 let roots: Vec<&str> = r.roots.iter().filter(|_| go).map(|&i| r.nodes[i].name.as_str()).collect();
                 let shared = shared_package_path(&roots);
                 range
@@ -3955,7 +3998,7 @@ mod tests {
     #[test]
     fn lines_split_across_chunks_are_parsed_whole() {
         let (feed, _rx) = Shared::new(&cfg("cargo", "cargo", &["test"]));
-        let mut f = feed.lock().unwrap();
+        let mut f = feed.lock();
         f.push("test a::b .");
         f.push(".. ok\n\x1b[32mtest c ... FAILED\x1b[0m\n");
         assert_eq!(f.results.counts(), Counts { passed: 1, failed: 1, skipped: 0, running: 0 });
@@ -4064,7 +4107,7 @@ mod tests {
     fn failed_junit_tests_named_in_words_and_nested_ones_rerun_alone() {
         let c = cfg("gradle", "./gradlew", &["test"]);
         let (feed, _wake) = Shared::new(&c);
-        let mut shared = feed.lock().unwrap();
+        let mut shared = feed.lock();
         for line in [
             "LibraryTest > overdue loans() FAILED",
             "LibraryTest > lends, twice (again)() FAILED",
@@ -4121,7 +4164,7 @@ mod tests {
     #[test]
     fn a_report_of_the_outer_class_is_not_a_nested_test_of_the_same_name() {
         let (feed, _wake) = Shared::new(&cfg("gradle", "./gradlew", &["test"]));
-        let mut shared = feed.lock().unwrap();
+        let mut shared = feed.lock();
         shared.push("ATest > Inner > adds() FAILED\n");
         shared.finish(Some(1));
         shared.add_reports(vec![report("a.ATest", "adds()", None), report("a.ATest$Inner", "adds()", None)]);
@@ -4132,7 +4175,7 @@ mod tests {
     fn a_failed_maven_test_named_in_words_reruns_alone() {
         let c = cfg("maven", "./mvnw", &["test"]);
         let (feed, _wake) = Shared::new(&c);
-        let mut shared = feed.lock().unwrap();
+        let mut shared = feed.lock();
         shared.finish(Some(1));
         let trace = |class: &str, name: &str| {
             format!("org.opentest4j.AssertionFailedError: no\n\tat {class}.{name}(LibraryTest.kt:40)\n")
@@ -4155,7 +4198,7 @@ mod tests {
     fn a_kotest_test_named_like_a_call_stays_a_kotest_one() {
         let c = cfg("gradle", "./gradlew", &["test"]);
         let (feed, _wake) = Shared::new(&c);
-        let mut shared = feed.lock().unwrap();
+        let mut shared = feed.lock();
         shared
             .push("shop.CartSpec > calls pay() FAILED\nshop.CartSpec > discounts > shop.CartSpec.ten percent FAILED\n");
         shared.finish(Some(1));
@@ -4727,6 +4770,12 @@ test_a.py::test_skip PASSED                                              [100%]
     }
 
     #[test]
+    fn a_pytest_file_may_start_with_any_letter() {
+        assert_eq!(py_split("\u{65e5}\u{672c}.py"), ["\u{65e5}\u{672c}.py"]);
+        assert_eq!(py_split("\u{65e5}.py::test_x[a]"), ["\u{65e5}.py", "test_x", "[a]"]);
+    }
+
+    #[test]
     fn pytest_subtests_of_one_name_in_two_files_go_to_their_own_test() {
         let section = |f: &str| format!("____ test_sub (i=1) ____\nE   from {f}\n\n{f}:3: AssertionError\n");
         let run = format!(
@@ -4966,7 +5015,7 @@ test_a.py::test_skip PASSED                                              [100%]
             output: None,
             stdout: None,
         };
-        let mut shared = feed.lock().unwrap();
+        let mut shared = feed.lock();
         shared.finish(Some(0));
         assert_eq!(shared.results.counts(), Counts::default());
         shared.add_reports(vec![
@@ -4979,7 +5028,7 @@ test_a.py::test_skip PASSED                                              [100%]
     #[test]
     fn a_line_of_stderr_does_not_split_a_record_on_stdout() {
         let (feed, _wake) = Shared::new(&cfg("swiftpm", "swift", &["test"]));
-        let mut shared = feed.lock().unwrap();
+        let mut shared = feed.lock();
         let id = "M.S/fails()/A.swift:3:4";
         shared.push(&format!(r#"{{"kind":"event","payload":{{"kind":"testStarted","testID":"{id}"}},"version":0}}"#));
         shared.push("\n");
@@ -4999,7 +5048,7 @@ test_a.py::test_skip PASSED                                              [100%]
     #[test]
     fn an_unfinished_line_is_bounded() {
         let (feed, _wake) = Shared::new(&cfg("cargo", "cargo", &["test"]));
-        let mut shared = feed.lock().unwrap();
+        let mut shared = feed.lock();
         let chunk = "x".repeat(64 * 1024);
         for _ in 0..(MAX_LINE / chunk.len() + 4) {
             shared.push(&chunk);
@@ -5016,7 +5065,7 @@ test_a.py::test_skip PASSED                                              [100%]
         assert!(config.cwd.is_none());
         let dir = run_dir(config.cwd.as_deref(), Some(&package));
         let (feed, _wake) = Shared::in_dir(&config, dir.as_deref());
-        let mut shared = feed.lock().unwrap();
+        let mut shared = feed.lock();
         shared.push(include_str!("../../tests/fixtures/swift-test-linux.txt"));
         shared.finish(Some(1));
         let xc = ["TallyTests", "TallyXCTests", "testTotalAddsPrices"].map(String::from);
@@ -5047,7 +5096,7 @@ test_a.py::test_skip PASSED                                              [100%]
             output: None,
             stdout: None,
         };
-        let mut shared = feed.lock().unwrap();
+        let mut shared = feed.lock();
         shared.results.apply(vec![result(vec!["MoneyTest".into(), "addsCents".into()], Status::Failed, None)]);
         shared.finish(Some(1));
         shared.add_reports(vec![
@@ -5263,7 +5312,7 @@ RuntimeError: boom
     #[test]
     fn ruby_reporter_uses_stdout_even_when_stderr_interrupts_a_record() {
         let (feed, _rx) = Shared::new(&cfg("rspec", "rspec", &["spec"]));
-        let mut shared = feed.lock().unwrap();
+        let mut shared = feed.lock();
         shared.push("@@OPENIDEA@@{\"t\":\"result\",\"p\":[\"Book\",\"title\"],");
         shared.push_from(true, "warning\n@@OPENIDEA@@{\"t\":\"summary\",\"runs\":4}\n");
         shared.push("\"s\":\"failed\",\"m\":\"wrong title\"}\n");
