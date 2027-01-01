@@ -188,6 +188,10 @@ def handle(req):
             send({"jsonrpc": "2.0", "id": 9002, "method": "window/showDocument", "params": {
                 "uri": shown, "takeFocus": True,
                 "selection": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 7}}}})
+    elif method == "textDocument/didClose" and "FAKE_LS_REOPEN_DELAY" in os.environ:
+        # As real servers do: a closed file has no problems.
+        send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+              "params": {"uri": params["textDocument"]["uri"], "diagnostics": []}})
     elif method == "textDocument/didChange":
         uri = params["textDocument"]["uri"]
         for change in params["contentChanges"]:
