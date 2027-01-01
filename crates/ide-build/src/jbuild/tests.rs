@@ -1911,6 +1911,22 @@ fn a_reextracted_library_with_the_same_bytes_does_not_compile_from_scratch() {
 }
 
 #[test]
+fn what_javac_looked_up_in_a_reextracted_library_is_kept() {
+    let Some(f) = LibraryFixture::new() else { return };
+    let x = f.jar("x.jar", &[("l/X.java", PICK_LONG)]);
+    write(&f.root, "src/a/A.java", &main_class("import static l.X.*;", "f(1)"));
+    assert_eq!(f.compile(&[&x], &[]), 1);
+
+    // The same bytes under a new timestamp, and a reason to compile.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    fs::OpenOptions::new().write(true).open(&x).unwrap().set_modified(later).unwrap();
+    assert_eq!(f.compile(&[&x], &["-parameters"]), 1);
+
+    let other = f.jar("other.jar", &[("o/O.java", &lib_class("o", "O", ""))]);
+    assert_eq!(f.compile(&[&x, &other], &["-parameters"]), 0, "nothing was looked up in the new library");
+}
+
+#[test]
 fn a_library_that_takes_over_a_name_or_a_constant_recompiles() {
     let Some(f) = LibraryFixture::new() else { return };
     let c = |v: u32| lib_class("l", "C", &format!("public static final int V = {v};"));
