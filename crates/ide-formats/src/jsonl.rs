@@ -379,7 +379,7 @@ impl Records {
             Stopped::Problems => format!("Not checked from here on: there are {MAX_PROBLEMS} problems before."),
             Stopped::Size => {
                 let most = if schema { MAX_CHECKED_WITH_SCHEMA } else { MAX_CHECKED } >> 20;
-                format!("Not checked from here on: only the first {most} MB of a file are.")
+                format!("Not checked from here on: only the first {most} MB of a file are checked.")
             }
         };
         let problem = Problem { severity: Severity::Hint, ..Problem::error(0..0, message, "not-checked") };
