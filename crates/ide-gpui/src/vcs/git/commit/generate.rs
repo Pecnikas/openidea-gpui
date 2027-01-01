@@ -3,7 +3,7 @@
 //! deleted once its reply is read, so it leaves nothing in the Agent window's task list. A provider's model chosen
 //! in the settings is asked directly instead: one request, no agent, tools or task.
 
-use super::submodules;
+use crate::vcs::git::submodules;
 use futures::StreamExt as _;
 use ide_agent::{
     AgentConfigChoice, AgentConfigOption, AgentEntry, AgentEvent, AgentPrompt, AgentStatus, Isolation, NewAgentTask,
@@ -330,7 +330,7 @@ pub async fn pending_patch(
                 })
                 .cloned()
                 .collect();
-            super::plan_ticked(&own, &files, &mut options);
+            crate::vcs::git::plan_ticked(&own, &files, &mut options);
         }
         let patch = vcs::vcs_pending_patch(host, window, root, options).await?;
         if !patch.trim().is_empty() {

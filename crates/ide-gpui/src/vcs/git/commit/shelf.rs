@@ -1,11 +1,11 @@
 //! The Shelf tab of the Commit window (`ShelfPanel.tsx`): the shelved change lists, the files of the selected one,
 //! Unshelve, Rename and Delete; Shelve Changes is asked from the Commit tab.
 
-use super::Git;
-use super::commit::tool;
+use super::tool;
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::{Choice, Prompt};
 use crate::ui::theme::{self, metrics};
+use crate::vcs::git::Git;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_host::ops::vcs::commands as vcs;
@@ -126,7 +126,7 @@ impl Git {
                     let paths = [outcome.applied.as_slice(), &outcome.conflicts].concat();
                     let rels = this.shelved_rels(base.as_deref(), &paths);
                     if !rels.is_empty() {
-                        this.edit_lists(|s| super::move_to_named(s, &rels, &list), cx);
+                        this.edit_lists(|s| crate::vcs::git::move_to_named(s, &rels, &list), cx);
                     }
                     if outcome.conflicts.is_empty() {
                         this.done("Changes unshelved".into(), cx)

@@ -50,7 +50,7 @@ ide-scaffold scaffold_smoke astro # downloads its template from GitHub, closed w
 ide-scaffold scaffold_smoke gleam # downloads from repo.hex.pm, closed where it was tried; the image web has the rest
 ide-scaffold scaffold_smoke gleam_javascript # downloads from repo.hex.pm, closed where it was tried; the image web has the rest
 ide-scaffold scaffold_smoke micronaut # downloads from launch.micronaut.io
-ide-scaffold scaffold_smoke phoenix # not tried: the image misc has Elixir
+ide-scaffold scaffold_smoke phoenix # downloads from hex.pm, closed where it was tried; the image misc has the rest
 ide-scaffold scaffold_smoke quarkus # downloads from code.quarkus.io
 ide-scaffold scaffold_smoke spring_boot # downloads from start.spring.io
 ide-tools lib live_download # downloads a JDK from Adoptium

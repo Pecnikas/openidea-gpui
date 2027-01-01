@@ -160,8 +160,9 @@ pub async fn find_files(
     Ok(found)
 }
 
-static LOCATION: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"^(.*?)(?::(\d+)(?::(\d+))?|\((\d+)(?:[,:](\d+))?\)):?$").unwrap());
+static LOCATION: LazyLock<regex::Regex> = LazyLock::new(|| {
+    regex::Regex::new(r"^(.*?)(?::(\d+)(?::(\d+))?|\((\d+)(?:[,:](\d+))?\)):?$").expect("a valid pattern")
+});
 
 /// More forms, with the name, the line and the column in their groups. A bracket counts only after an extension
 /// (`data[1]` can be a folder), a repository link only after a path or an extension (`CacheLevel#L2` names a member).
@@ -172,7 +173,7 @@ static OTHER_LOCATIONS: LazyLock<[regex::Regex; 4]> = LazyLock::new(|| {
         r"^(.+)\?l=([0-9]+)$",
         r"^(.+) (?i:on|at) (?i:line) ([0-9]+)$",
     ]
-    .map(|source| regex::Regex::new(source).unwrap())
+    .map(|source| regex::Regex::new(source).expect("a valid pattern"))
 });
 
 /// The file name of a query and the place it asks for: `name:12`, `name:12:3`, `name(12,3)`, `name[12]`, `name#L12C3`
