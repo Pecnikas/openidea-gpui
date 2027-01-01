@@ -252,8 +252,9 @@ impl DbManager {
             return version;
         }
         let version = match source.driver {
-            DbDriver::Jdbc => unreachable!("JDBC uses driver metadata"),
-            DbDriver::Mongodb => unreachable!("MongoDB answers a command"),
+            DbDriver::Jdbc | DbDriver::Mongodb => {
+                return Err(IdeError::internal(format!("{:?} tells its version without a query", source.driver)));
+            }
             DbDriver::Sqlite => "SELECT 'SQLite ' || sqlite_version()",
             DbDriver::Postgres | DbDriver::Clickhouse => "SELECT version()",
             DbDriver::Mysql => "SELECT CONCAT(@@version_comment, ' ', VERSION())",

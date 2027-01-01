@@ -20,10 +20,11 @@
 mod install;
 
 pub(crate) use install::in_progress::{INSTALLING, InstallGuard, install_slot, join_install, release_install_slot};
+pub use install::maven_file::fetch_maven_file;
 pub use install::releases::fetch_verified;
 pub(crate) use install::releases::{LOCKED_RETRIES, clear_quarantine, is_locked, move_aside, retry_while_locked};
 #[cfg(test)]
-pub(crate) use install::releases::{check_sha256, expected_sha256, put_in_place};
+pub(crate) use install::releases::{check_sha256, put_in_place};
 pub use install::{archive, sources};
 mod bundled;
 mod dotnet;

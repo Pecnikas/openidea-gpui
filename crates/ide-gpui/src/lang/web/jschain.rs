@@ -51,7 +51,7 @@ fn chain_indent(language: &str, text: &str, dot: usize, unit: &str) -> Option<St
     let named = script[after..].starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '$' | '#' | '(' | '['));
     let code = if named { script.to_owned() } else { format!("{}x{}", &script[..after], &script[after..]) };
     let id = ide_core::LanguageId::new(lang);
-    crate::edit::literals::SYNTAX
+    ide_edit::literals::SYNTAX
         .with_parsed(&id, &code, &|| false, |p| {
             let token = p.tree.root_node().descendant_for_byte_range(dot, after)?;
             let access = std::iter::successors(Some(token), |n| n.parent())

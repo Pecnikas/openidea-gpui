@@ -6371,6 +6371,7 @@ dependencies = [
  "dunce",
  "encoding_rs",
  "ide-core",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "rayon",
  "roxmltree 0.21.2",
@@ -6484,7 +6485,6 @@ dependencies = [
  "ide-http",
  "ide-sdk",
  "ide-ssh",
- "ide-vfs",
  "libc",
  "mongodb",
  "notify",
@@ -6524,6 +6524,19 @@ dependencies = [
  "tempfile",
  "tracing",
  "which",
+]
+
+[[package]]
+name = "ide-edit"
+version = "0.1.56"
+dependencies = [
+ "ide-core",
+ "ide-language",
+ "ide-text",
+ "ide-workspace",
+ "regex",
+ "similar",
+ "tree-sitter",
 ]
 
 [[package]]
@@ -6643,6 +6656,7 @@ dependencies = [
  "ide-dap",
  "ide-db",
  "ide-docker",
+ "ide-edit",
  "ide-extension",
  "ide-formats",
  "ide-github",
@@ -7178,7 +7192,6 @@ dependencies = [
  "ide-core",
  "ide-jvm-attach",
  "ide-language",
- "ide-vfs",
  "ide-workspace",
  "libc",
  "parking_lot 0.12.5",
@@ -7403,6 +7416,7 @@ dependencies = [
  "parking_lot 0.12.5",
  "serde",
  "serde_json",
+ "sha1 0.10.7",
  "sha2 0.10.9",
  "specta",
  "tar",
