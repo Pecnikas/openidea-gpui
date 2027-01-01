@@ -1,6 +1,17 @@
 //! What the IDE's Java build may write and delete in the project's own folders.
 
 use super::*;
+use crate::compile::{BuildEvent, BuildKind};
+use crate::jbuild::build::state_path_of;
+use crate::jbuild::model;
+use crate::jbuild::tests::outputs::lib_named;
+use ide_core::CancellationToken;
+#[cfg(unix)]
+use ide_core::needs;
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex as StdMutex;
 
 const APP: &str =
     "package a;\npublic class A { public static void main(String[] args) { System.out.println(\"a\"); } }\n";

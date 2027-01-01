@@ -1708,7 +1708,7 @@ impl Render for DiffTab {
                             Button::new("diff-open-file").ghost().small().label("Open file").on_click(
                                 move |_, window, cx| {
                                     let path = path.clone();
-                                    workspace.update(cx, |w, cx| w.open_in_project(path, window, cx)).ok();
+                                    workspace.update(cx, |w, cx| w.open_in_project(path, None, window, cx)).ok();
                                 },
                             ),
                         ))

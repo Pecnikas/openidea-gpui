@@ -181,7 +181,7 @@ fn in_dockerfile(text: &str, offset: usize) -> Option<PullImage> {
     if line.trim_start().starts_with('#') {
         return None;
     }
-    let word_start = before.rfind(char::is_whitespace).map_or(0, |at| at + 1);
+    let word_start = before.trim_end_matches(|c: char| !c.is_whitespace()).len();
     let word = line[word_start..].split_whitespace().next().filter(|_| !line[word_start..].starts_with([' ', '\t']))?;
     let mut above: Vec<String> =
         instructions(&lines).into_iter().take_while(|(at, _)| *at <= row).map(|(_, text)| text).collect();
@@ -314,6 +314,8 @@ mod tests {
         for (text, want) in [
             ("FROM |nginx:1.27", image("nginx:1.27", None)),
             ("FROM nginx:1.27|", image("nginx:1.27", None)),
+            // A blank longer than a byte.
+            ("FROM\u{3000}ngi|nx", image("nginx", None)),
             ("from r.example.com:5000/a/b:1@sha256:0a|b AS x", image("r.example.com:5000/a/b:1@sha256:0ab", None)),
             ("FROM \\\r\n  # base\r\n  ngi|nx \\\r\n  AS web\r\n", image("nginx", None)),
             ("FROM --platform=linux/amd64 ng|inx", image("nginx", amd)),
@@ -353,6 +355,7 @@ mod tests {
             "FROM alpine\nFROM alpine\nCOPY --from=0| /a /a",
             "FROM alpine\nCOPY --fr|om=nginx /a /a",
             "FROM nginx\n|\n",
+            "FROM nginx\u{a0}|",
         ] {
             assert_eq!(at("/p/Dockerfile", text), None, "{text}");
         }

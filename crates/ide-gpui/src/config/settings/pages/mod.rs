@@ -3,45 +3,27 @@
 //! acts on.
 
 mod actions_on_save;
-pub mod android;
 mod appearance;
-mod build;
-pub mod cmake;
-pub(super) mod code_style;
-pub mod commit_agent;
-pub mod dotnet;
-mod editor;
-pub mod emmet;
-pub mod files;
-mod go;
+pub mod build;
+pub mod editor;
 mod import;
-mod inspections;
-mod java;
-mod markdown;
-pub mod php;
-pub mod postfix;
+pub mod languages;
 mod profiles;
-mod python;
 pub mod quick_lists;
-mod ruby;
-pub mod run_targets;
-mod rust;
-pub mod servers;
-mod swift;
-pub mod templates;
-mod toolchain_download;
 mod tools;
-mod typescript;
 mod updates;
-mod vcs;
+pub mod vcs;
 
 use super::{Draft, Registry};
+use build::{cmake, run_targets};
+use editor::{code_style, emmet, files, postfix, templates};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_sdk::{Sdk, SdkKind};
+use languages::{android, dotnet, go, java, markdown, php, python, ruby, rust, servers, swift, typescript};
 use serde_json::Value as Json;
 
 #[derive(Default)]
