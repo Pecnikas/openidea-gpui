@@ -55,8 +55,6 @@ fn part(value: &str, max: usize) -> bool {
         && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '~'))
 }
 
-/// Maven Central.
-pub(crate) const CENTRAL: &str = "https://repo1.maven.org/maven2";
 const CENTRAL_SEARCH: &str = "https://search.maven.org/solrsearch/select";
 
 /// The search endpoint querying the group ids matching a typed prefix
@@ -83,7 +81,7 @@ pub fn artifacts_by_prefix_url(prefix: &str) -> Option<String> {
 
 /// The published version metadata of one artifact on Central.
 pub fn metadata_url(group: &str, artifact: &str) -> Option<String> {
-    metadata_url_in(CENTRAL, group, artifact)
+    metadata_url_in(ide_core::addresses::MAVEN_CENTRAL, group, artifact)
 }
 
 /// The published version metadata of one artifact in the Maven repository at `base`.
