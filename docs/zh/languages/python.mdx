@@ -148,7 +148,9 @@ Ruff 只为位于 Ruff 配置之下的文件启动：`ruff.toml`、`.ruff.toml`�
 
 也可以在 **运行 › 编辑配置…** 中新建 **Python**（脚本或模块）、**pytest** 和 **Django 测试** 配置。详见[运行配置](/zh/guide/run)和[测试](/zh/guide/testing)。
 
-在测试中，fixture 名称可在参数、`usefixtures("…")` 和 `getfixturevalue("…")` 中补全，**转到声明**、**查找用法** 和 **重命名** 遵循 pytest 自身的规则：测试所在的类及其外层类、模块、上级的 `conftest.py`、`pytest_plugins`、已安装的插件（`mocker`、pytest-django 的 `client`）以及 pytest 本身。在 `pytest.mark.` 之后，可补全 pytest 配置中或 `conftest.py` 里用 `addinivalue_line("markers", …)` 注册的标记。
+在测试中，fixture 名称可在参数、`usefixtures("…")` 和 `getfixturevalue("…")` 中补全，**转到声明**、**查找用法** 和 **重命名** 遵循 pytest 自身的规则：测试所在的类及其外层类、模块、上级的 `conftest.py`、`pytest_plugins`、已安装的插件（`mocker`、pytest-django 的 `client`）以及 pytest 本身。在测试或 fixture 的函数头上按 Alt+Enter 选择 **Add fixture types for function '…'**，会为参数加上 pytest 传入的 fixture 的类型并添加导入，语言服务器便能补全和检查它们：`def test_read(client)` 变为 `def test_read(client: TestClient)`。类型取自 fixture 的返回注解（去掉外层的生成器），否则取它返回或 yield 的类。类型未知或无法导入的 fixture（例如在 `conftest.py` 中定义的类）保持不变。
+
+在 `pytest.mark.` 之后，可补全 pytest 配置中或 `conftest.py` 里用 `addinivalue_line("markers", …)` 注册的标记。
 
 | 操作           | macOS | Windows / Linux  |
 | -------------- | ----- | ---------------- |
