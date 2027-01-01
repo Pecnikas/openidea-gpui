@@ -12,12 +12,13 @@ use crate::model::{
     AgentChange, AgentChanges, AgentCommand, AgentConfigOption, AgentEvent, AgentLimit, AgentProbe, McpServer,
 };
 use crate::providers::{catalogs, provider};
+use crate::task::attribution;
 use crate::task::session::idle::IDLE_RELEASE;
 use crate::task::session::open::{BUILTIN_SERVER, McpForSession, stdio_mcp_servers};
+use crate::task::store::checkpoint_retention;
 use crate::task::store::save::write_file;
 use crate::task::turn::recovery::{NetworkProbeFn, default_network_probe};
 use crate::task::{McpNonceOwner, Task, config};
-use crate::worktree::{attribution, checkpoint_retention};
 use crate::{acp, review};
 use ide_ai::SecretStore as EnvSecrets;
 use parking_lot::{Mutex, RwLock};

@@ -119,7 +119,7 @@ fn write_temp_image(session_id: &str, mime: &str, base64_data: &str) -> Option<P
         "image/webp" => "webp",
         _ => "png",
     };
-    let bytes = crate::acp::normalize_base64(base64_data);
+    let bytes = crate::model::base64(base64_data);
     if bytes.is_empty() {
         return None;
     }
