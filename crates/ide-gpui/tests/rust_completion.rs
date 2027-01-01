@@ -19,8 +19,9 @@ fn state(rig: &mut Rig) -> Entity<EditorState> {
     view.read_with(&rig.cx, |v, _| v.state.clone())
 }
 
-/// Types `typed` at `at` in [`MAIN`], waits for `label` in the list, goes to it and takes it. Gives the text after.
-fn take(rig: &mut Rig, state: &Entity<EditorState>, at: Position, typed: &str, label: &str) -> String {
+/// Types `typed` at `at` in [`MAIN`], waits for `label` in the list, goes to it and takes it. Gives the text after, with
+/// `part` in it unless that does not come.
+fn take(rig: &mut Rig, state: &Entity<EditorState>, at: Position, typed: &str, label: &str, part: &str) -> String {
     let labels = |cx: &mut gpui_kit::VisualTestContext| -> Vec<String> {
         state.read_with(cx, |s, _| s.completion_menu_state().items.iter().map(|i| i.label.clone()).collect())
     };
@@ -55,11 +56,11 @@ fn take(rig: &mut Rig, state: &Entity<EditorState>, at: Position, typed: &str, l
         cx.executor().advance_clock(Duration::from_millis(100));
         state.read_with(cx, |s, _| *s.text() != before)
     });
-    // An import may come a moment after the name.
-    let deadline = Instant::now() + Duration::from_secs(1);
+    // The server gives an import only when it is asked about the item, which takes seconds on a busy machine.
+    let deadline = Instant::now() + Duration::from_secs(60);
     rig.until("the edits", |cx| {
         cx.executor().advance_clock(Duration::from_millis(100));
-        Instant::now() > deadline
+        state.read_with(cx, |s, _| s.text().to_string().contains(part)) || Instant::now() > deadline
     });
     state.read_with(&rig.cx, |s, _| s.text().to_string())
 }
@@ -76,19 +77,19 @@ fn the_list_imports_types_and_inserts_postfixes_derives_and_macros(cx: &mut Test
     let state = state(&mut rig);
     let body = Position::new(5, 4);
 
-    let text = take(&mut rig, &state, body, "HashMa", "HashMap");
+    let text = take(&mut rig, &state, body, "HashMa", "HashMap", "use std");
     assert!(text.starts_with("use std::collections::HashMap;\n"), "{text}");
     assert!(text.contains("\n    HashMap"), "{text}");
 
-    let text = take(&mut rig, &state, body, "value.ma", "match");
+    let text = take(&mut rig, &state, body, "value.ma", "match", "match value");
     assert!(text.contains("\n    match value {\n") && !text.contains("value.ma"), "{text}");
     // The server's arms once it knows the type, until then one for everything: the server's or the IDE's own template.
     let arms = ["        Some(_) => {},\n        None => {},\n    }\n", "        _ => {},\n    }\n"];
     assert!(arms.iter().any(|arms| text.contains(&format!("match value {{\n{arms}"))), "{text}");
 
-    let text = take(&mut rig, &state, Position::new(0, 9), "Deb", "Debug");
+    let text = take(&mut rig, &state, Position::new(0, 9), "Deb", "Debug", "(Debug)");
     assert!(text.starts_with("#[derive(Debug)]\n"), "{text}");
 
-    let text = take(&mut rig, &state, body, "printl", "println!");
+    let text = take(&mut rig, &state, body, "printl", "println!", "println!(");
     assert!(text.contains("    println!(") && !text.contains('$'), "{text}");
 }

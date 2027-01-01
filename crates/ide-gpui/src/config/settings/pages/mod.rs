@@ -1,6 +1,4 @@
-//! The built-in pages, registered the first time the Settings window opens. Each module mirrors a
-//! page group of the web version (`features/settings/pages/`) and lists the options the native app
-//! acts on.
+//! The built-in pages, registered the first time the Settings window opens.
 
 mod actions_on_save;
 mod appearance;

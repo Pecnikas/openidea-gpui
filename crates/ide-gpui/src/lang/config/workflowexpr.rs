@@ -83,12 +83,12 @@ static ACTION: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
 });
 
 fn rows(rows: &[(&str, &'static str)]) -> Vec<(Regex, &'static str)> {
-    rows.iter().map(|(path, contexts)| (Regex::new(path).unwrap(), *contexts)).collect()
+    rows.iter().map(|(path, contexts)| (Regex::new(path).expect("a valid pattern"), *contexts)).collect()
 }
 
 macro_rules! regex {
     ($name:ident, $re:expr) => {
-        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).unwrap());
+        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).expect("a valid pattern"));
     };
 }
 // The keys whose whole value is an expression.
