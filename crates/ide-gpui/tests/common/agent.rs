@@ -1,7 +1,7 @@
 //! The Agent window's test rig: a project with the scripted ACP agent (`fake_acp.py`) registered as a custom agent and
 //! picked for new tasks, and helpers to send, wait and click.
 
-use crate::common::{Rig, rig_prepared};
+use crate::common::{Clock, Rig, STILL, rig_prepared};
 use gpui_kit::{App, Context, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window, point, px};
 use ide_agent::{AgentEntry, AgentStatus, AgentTask, CustomAgentInput};
 use ide_gpui::agent::AgentPanel;
