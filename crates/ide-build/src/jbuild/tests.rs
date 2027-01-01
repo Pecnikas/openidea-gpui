@@ -4097,6 +4097,57 @@ fn compile_dependencies_unlocks_independent_modules_in_parallel() {
 }
 
 #[test]
+fn a_worker_that_panics_does_not_leave_the_others_waiting() {
+    let project = |name: &str, classpath: &[&str]| ProjectModel {
+        group_id: "demo".into(),
+        artifact_id: name.into(),
+        main: SourceSet {
+            output: PathBuf::from(format!("/out/{name}/classes")),
+            classpath: classpath.iter().map(PathBuf::from).collect(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let tmp = tempfile::tempdir().unwrap();
+        let (base, app) = (project("base", &[]), project("app", &["/out/base/classes"]));
+        let (service, model) = (JavaBuildService::default(), BuildModel::default());
+        let build = JavaBuild {
+            root: tmp.path(),
+            model: &model,
+            cache: tmp.path(),
+            jar: Path::new(JAR),
+            jar_version: "test",
+            local_repo: None,
+            ignored_maven_compile_goals: &[],
+            javac_vm_options: &[],
+            service: &service,
+            jdk: &|_| None,
+            javac_heap_mb: None,
+            fallback_encoding: None,
+        };
+        let compiled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            build.compile_projects_with_workers(
+                Reactor::Maven(&maven::MavenProject::default()),
+                tmp.path(),
+                &[(&base, false), (&app, false)],
+                &HashMap::new(),
+                &BTreeSet::new(),
+                2,
+                &CancellationToken::new(),
+                &|_| panic!("the compilation of base"),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+        }));
+        send.send(compiled.is_err()).unwrap();
+    });
+    // `app` waits for `base`, whose worker is gone.
+    assert_eq!(receive.recv_timeout(std::time::Duration::from_secs(20)), Ok(true));
+}
+
+#[test]
 fn parallel_compilation_matches_sequential_outputs_byte_for_byte() {
     let Some(java_home) = std::env::var_os("JAVA_HOME").map(PathBuf::from).filter(|h| h.join("bin").is_dir()) else {
         eprintln!("skipped: needs JAVA_HOME");
