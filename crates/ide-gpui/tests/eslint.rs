@@ -58,7 +58,7 @@ fn rig_with(cx: &mut TestAppContext, files: &[(&str, &[u8])], modules: bool, set
 }
 
 fn open(rig: &mut Rig, name: &str) -> PathBuf {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join(name);
     let target = file.clone();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(target, None, window, cx)));
@@ -139,7 +139,7 @@ fn eslint_reports_no_var_and_unused_variables_and_fix_eslint_problems_rewrites_v
     assert!(found.iter().any(|m| m == "eslint: no-var"), "{found:?}");
     assert!(found.iter().any(|m| m == "eslint: no-unused-vars"), "{found:?}");
 
-    rig.cx.dispatch_action(ide_gpui::actions::FixEslintProblems);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::FixEslintProblems);
     let text = settled(&mut rig, 30, editor_text, |t| !t.contains("var "));
     // `no-var` turns both into `let`, then `prefer-const` makes the one never reassigned `const`.
     assert_eq!(text, "const total = 1;\nconst unused = 2;\nconsole.log(total);\n");
@@ -187,7 +187,7 @@ fn a_legacy_eslintrc_project_reports_problems_and_fix_eslint_problems_rewrites_v
     assert!(found.iter().any(|m| m == "eslint: no-var"), "{found:?}");
     assert!(found.iter().any(|m| m == "eslint: no-unused-vars"), "{found:?}");
 
-    rig.cx.dispatch_action(ide_gpui::actions::FixEslintProblems);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::FixEslintProblems);
     let text = settled(&mut rig, 30, editor_text, |t| !t.contains("var "));
     assert_eq!(text, "const total = 1;\nconst unused = 2;\nconsole.log(total);\n");
 }
@@ -282,7 +282,7 @@ fn a_missing_eslint_server_is_offered_and_fix_eslint_problems_says_it_is_not_run
         })
     });
 
-    rig.cx.dispatch_action(ide_gpui::actions::FixEslintProblems);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::FixEslintProblems);
     let said =
         settled(&mut rig, 30, eslint_notifications, |n| n.iter().any(|t| t.starts_with("ESLint is not running")));
     assert!(said.iter().any(|t| t == "ESLint is not running: its language server is not installed"), "{said:?}");

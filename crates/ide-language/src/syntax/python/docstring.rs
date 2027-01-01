@@ -123,8 +123,6 @@ fn indented(lines: &[String], start: usize, base: usize) -> (Lines, usize) {
     if body.is_empty() { (Vec::new(), start) } else { (dedent(body), start + count) }
 }
 
-// --- fields: `:param x: …` and `@param x: …` ---
-
 struct Field {
     name: String,
     arg: String,
@@ -261,8 +259,6 @@ fn fields(lines: &[String], start: usize, depth: usize, style: &DocstringStyle) 
     let out = trimmed(&out).to_vec();
     Some((if out.is_empty() { lines[start..next].to_vec() } else { out }, next))
 }
-
-// --- Google and NumPy sections ---
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -471,8 +467,6 @@ fn render(found: &Section, numpy: bool, depth: usize, style: &DocstringStyle) ->
     section(&found.name, &content)
 }
 
-// --- directives and literal blocks ---
-
 fn directive(lines: &[String], start: usize, depth: usize, style: &DocstringStyle) -> Option<(Lines, usize)> {
     let m = DIRECTIVE.captures(&lines[start])?;
     let arg = m.get(2).map_or("", |a| a.as_str()).trim().to_owned();
@@ -525,8 +519,6 @@ fn literal(lines: &[String], start: usize) -> Option<(Lines, usize)> {
     out.extend(code_block(&body, language));
     Some((out, next))
 }
-
-// --- the text ---
 
 fn append(out: &mut Lines, block: &[String]) {
     if !block.is_empty() {
