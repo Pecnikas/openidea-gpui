@@ -302,7 +302,7 @@ mod tests {
         let from = share.join(r"web\index.html");
         assert_eq!(resolve("img/a.png", &from, Some(&share), &[]), Some(image.clone()));
         assert_eq!(complete("img/", &from, Some(&share), &[]), [PathCompletion { name: "a.png".into(), dir: false }]);
-        // The same page as the webview names it: the canonical path, with `/`.
+        // The same page as the window names it: the canonical path, with `/`.
         let from = PathBuf::from(ide_core::ipc_path::to_ipc(&dunce::canonicalize(&from).unwrap()));
         assert!(from.starts_with("//?/UNC/127.0.0.1"), "{}", from.display());
         assert_eq!(resolve("img/a.png", &from, None, &[]), Some(from.parent().unwrap().join("img/a.png")));

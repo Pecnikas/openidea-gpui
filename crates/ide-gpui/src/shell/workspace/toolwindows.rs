@@ -47,7 +47,7 @@ pub enum ToolId {
 }
 
 impl ToolId {
-    /// In stripe order: the upper group, then the bottom tools as the web orders them.
+    /// In stripe order: the upper group, then the bottom tools.
     pub const ALL: [ToolId; 38] = [
         ToolId::Project,
         ToolId::Commit,

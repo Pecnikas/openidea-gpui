@@ -13,7 +13,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// The problems of every file with the same problem (place, severity, message) listed once: what the build and a
-/// language server both report is one problem, as in the web's `mergedSources`.
+/// language server both report is one problem.
 pub fn distinct(files: Vec<(PathBuf, Vec<Diagnostic>)>) -> Vec<(PathBuf, Vec<Diagnostic>)> {
     files
         .into_iter()
@@ -61,7 +61,7 @@ pub fn counts(intel: &Intel) -> (usize, usize) {
     intel.counts()
 }
 
-/// The number on the File tab: errors and warnings of that file, as the web counts them (no hints or infos).
+/// The number on the File tab: errors and warnings of that file, no hints or infos.
 pub fn in_file_count(all: &[(PathBuf, Vec<Diagnostic>)], file: &Path) -> usize {
     all.iter()
         .filter(|(f, _)| f == file)

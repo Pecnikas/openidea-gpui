@@ -5,6 +5,7 @@ use crate::edit::actions::{Out, Sel};
 use crate::edit::editor::DocView;
 use crate::edit::paint::helm::action_end;
 use gpui_kit::{Context, Window};
+use ide_text::line_start;
 use std::ops::Range;
 
 struct Action<'t> {
@@ -185,7 +186,7 @@ fn open_line(text: &str, caret: usize) -> Option<Out> {
     if action.range.end != caret || !is_block(action.word) {
         return None;
     }
-    let line = &text[text[..caret].rfind('\n').map_or(0, |i| i + 1)..caret];
+    let line = &text[line_start(text, caret)..caret];
     let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
     let caret_after = caret + 1 + indent.len();
     Some(Out { edits: vec![(caret..caret, format!("\n{indent}\n{indent}"))], sels: vec![Sel::caret(caret_after)] })

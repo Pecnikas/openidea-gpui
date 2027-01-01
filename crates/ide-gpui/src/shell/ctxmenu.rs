@@ -1,6 +1,5 @@
-//! The right-click menus of the editor, drawn inside the window like the other menus. The text menu holds the items of the web
-//! menu (`onContextMenu`, editor/core/controller.ts) that have a native action, in the web order, with the shortcut of each;
-//! Cut and Copy only with a selection, as there. The gutter menu is `gutterMenu.ts`.
+//! The right-click menus of the editor, drawn inside the window like the other menus. The text menu shows the shortcut
+//! of each item, and Cut and Copy only with a selection.
 
 use crate::code::lsp::{
     ExpandMacroRecursively, FindReferences, GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod,

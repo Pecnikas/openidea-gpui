@@ -322,8 +322,6 @@ pub fn with_defaults(mut config: RunConfig) -> RunConfig {
     config
 }
 
-// --- the tree ------------------------------------------------------------------------------------
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Row {
     Report(usize),
