@@ -9,6 +9,8 @@ mod backend;
 mod changelist;
 mod cli;
 mod commit;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod log;
 mod model;
 mod remote;
