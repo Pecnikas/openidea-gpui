@@ -224,6 +224,8 @@ pub(super) fn contents(text: &str, span: Span, open: &[Open<'_>], word: &str, la
             return out;
         }
         "path" if call == "project" => return only(Role::Source),
+        // That of a task is a word for people.
+        "group" | "groupId" if declares || open.is_empty() => return only(Role::Group),
         "group" | "because" => return out,
         _ => {}
     }
@@ -238,8 +240,8 @@ pub(super) fn contents(text: &str, span: Span, open: &[Open<'_>], word: &str, la
         },
         _ if NAMED.contains(&call) && !value.contains([' ', '/']) => return only(Role::Package),
         "version" | "strictly" | "prefer" | "require" | "reject" => versions::range(value, start, &mut out),
-        "id" | "kotlin" if within(&["plugins", "dependencies"]) => return only(Role::Package),
-        "plugin" => return only(Role::Package),
+        "id" | "kotlin" if within(&["plugins", "dependencies"]) => versions::plugin(value, start, &mut out),
+        "plugin" => versions::plugin(value, start, &mut out),
         "project" | "include" | "includeBuild" | "includeFlat" => return only(Role::Source),
         "because" => {}
         _ if value.contains("://") && within(&["repositories", "maven", "ivy"]) => return only(Role::Source),
