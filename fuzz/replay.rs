@@ -3,9 +3,11 @@
 
 use std::path::Path;
 
+type Target = fn(&[u8]);
+
 /// Runs each target over `fuzz/seeds/<name>` and `fuzz/regressions/<name>`. An input that overflows the stack ends the
 /// test process: `--nocapture` shows its name.
-pub fn replay(targets: &[(&str, fn(&[u8]))]) {
+pub fn replay(targets: &[(&str, Target)]) {
     let fuzz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz");
     for (name, target) in targets {
         let mut inputs = Vec::new();
@@ -54,12 +56,16 @@ const SMALL_STACK: usize = 1024 * 1024;
 /// itself for each level overflows the stack on it. The number says how many formats the first byte picks from; none
 /// when the target has no such byte.
 #[allow(dead_code)]
-pub fn nested(targets: &'static [(&str, fn(&[u8]), u8)]) {
-    let all = || targets.iter().for_each(|(name, target, formats)| nested_in(name, *target, *formats));
-    std::thread::Builder::new().stack_size(SMALL_STACK).spawn(all).unwrap().join().unwrap();
+pub fn nested(targets: &'static [(&str, Target, u8)]) {
+    let start = |(name, target, formats): &'static (&str, Target, u8)| {
+        let run = || nested_in(name, *target, *formats);
+        std::thread::Builder::new().stack_size(SMALL_STACK).spawn(run).unwrap()
+    };
+    let running: Vec<_> = targets.iter().map(start).collect();
+    running.into_iter().for_each(|thread| thread.join().unwrap());
 }
 
-fn nested_in(name: &str, target: fn(&[u8]), formats: u8) {
+fn nested_in(name: &str, target: Target, formats: u8) {
     let picks: Vec<Vec<u8>> = if formats == 0 { vec![vec![]] } else { (0..formats).map(|f| vec![f]).collect() };
     for pick in picks {
         for (open, close) in LEVELS {
