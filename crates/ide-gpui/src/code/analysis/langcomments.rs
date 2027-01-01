@@ -16,7 +16,7 @@ pub(crate) fn complete(
     language: &str,
     text: &Rope,
     offset: usize,
-) -> Option<(Range<usize>, Vec<crate::infra::compose::Item>)> {
+) -> Option<(Range<usize>, Vec<ide_buildfiles::compose::Item>)> {
     if !ide_language::takes_language_comments(language)
         || !crate::code::lsp::line_before(text, offset).contains("language")
     {
@@ -24,7 +24,7 @@ pub(crate) fn complete(
     }
     let from = host.syntax().language_id_at(&LanguageId::new(language), &text.to_string(), offset)?;
     let item =
-        |id: &&str| crate::infra::compose::Item { label: (*id).to_owned(), insert: (*id).to_owned(), detail: "" };
+        |id: &&str| ide_buildfiles::compose::Item { label: (*id).to_owned(), insert: (*id).to_owned(), detail: "" };
     Some((from..offset, INJECTED_LANGUAGES.iter().map(item).collect()))
 }
 

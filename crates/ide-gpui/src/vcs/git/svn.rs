@@ -1,6 +1,6 @@
-//! What only Subversion has (`svn.tsx`): Update of files and folders, Cleanup, Lock and Unlock, svn:ignore,
-//! Relocate, Create Branch or Tag, Reverse Merge and Properties. The rest of a working copy goes through the
-//! same model and commands as a Git repository.
+//! What only Subversion has: Update of files and folders, Cleanup, Lock and Unlock, svn:ignore, Relocate, Create Branch
+//! or Tag, Reverse Merge and Properties. The rest of a working copy goes through the same model and commands as a Git
+//! repository.
 
 pub mod branches;
 pub mod view;

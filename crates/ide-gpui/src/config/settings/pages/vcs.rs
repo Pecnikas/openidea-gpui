@@ -1,5 +1,5 @@
-//! Version Control (web: `pages/vcs/*.tsx`): Directory Mappings, Commit, Confirmation, Issue
-//! Navigation and Git, with the options the native Git integration reads when it runs.
+//! Version Control: Directory Mappings, Commit, Confirmation, Issue Navigation and Git, with the options the native Git
+//! integration reads when it runs.
 
 pub mod commit_agent;
 

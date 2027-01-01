@@ -43,14 +43,14 @@ fn is_list_item(line: &str) -> bool {
 
 /// The line `git cherry-pick -x` adds, which git reads as a trailer.
 static CHERRY_PICK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\(cherry picked from commit [0-9a-f]+\)$").unwrap());
+    LazyLock::new(|| Regex::new(r"^\(cherry picked from commit [0-9a-f]+\)$").expect("a valid pattern"));
 /// A link in a reference list, alone on its line: `[1] https://…`, `[docs]: https://… "title"`.
 static LINK_REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
     let link = r#"(?i)^\[(?:\^?\d+\]|[^\]]+\]:)\s+<?[a-z][a-z0-9+.-]*://\S+(?:\s+(?:"[^"]*"|'[^']*'|\([^)]*\)))?\s*$"#;
-    Regex::new(link).unwrap()
+    Regex::new(link).expect("a valid pattern")
 });
 /// A numbered note: `[1] text`, `[^1]: text`.
-static NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[\^?\d+\]:?(?:\s|$)").unwrap());
+static NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[\^?\d+\]:?(?:\s|$)").expect("a valid pattern"));
 
 /// The marker of a Markdown code fence and what follows it; backticks take no info string with a backtick.
 fn fence_of(line: &str) -> Option<(&str, &str)> {

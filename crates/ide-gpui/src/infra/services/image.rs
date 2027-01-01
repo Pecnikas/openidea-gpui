@@ -1,8 +1,8 @@
 //! Pull Docker Image in Show Context Actions (Alt+Enter), on an image name in a Dockerfile or a Compose file.
 
-use crate::infra::compose;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
+use ide_buildfiles::compose;
 use regex::{Captures, Regex};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

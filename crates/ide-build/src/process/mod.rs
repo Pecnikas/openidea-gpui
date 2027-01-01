@@ -377,7 +377,7 @@ fn run_with_env_capture(
     Ok(Output { success: status.success(), text, truncated })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use tests::READ_LAST;
 
 #[cfg(test)]

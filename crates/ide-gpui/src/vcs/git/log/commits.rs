@@ -5,7 +5,7 @@ use super::*;
 /// The height of a branch or tag chip.
 const CHIP: f32 = 18.;
 
-/// `--log-subject-min` of the web, 10ch.
+/// About ten characters.
 const SUBJECT_MIN: f32 = 70.;
 
 /// The least the commit column keeps, chips and message: in a narrow window the text columns give way to it.

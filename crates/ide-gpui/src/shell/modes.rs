@@ -109,19 +109,12 @@ impl Workspace {
         self.assistant_on = !self.assistant_on;
         ASSISTANT.set(self.assistant_on);
         let on = self.assistant_on.to_string();
-        self.backend()
-            .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Global;
-                ide_host::ops::project::settings_set(
-                    &host,
-                    &w,
-                    Global,
-                    "appearance.presentationAssistant.enabled".into(),
-                    on,
-                )
-                .map(drop)
-            })
-            .detach();
+        self.backend().save_setting(
+            ide_workspace::SettingsScope::Global,
+            "appearance.presentationAssistant.enabled",
+            on,
+            cx,
+        );
         cx.set_menus(crate::shell::menus::menus());
         cx.notify();
     }
