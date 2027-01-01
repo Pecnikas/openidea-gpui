@@ -7,7 +7,6 @@ pub mod editpoints;
 pub mod emmet;
 pub mod fillparagraph;
 pub mod finishstatement;
-pub mod marktags;
 pub mod moveelement;
 pub mod smartkeys;
 pub mod unwrap;

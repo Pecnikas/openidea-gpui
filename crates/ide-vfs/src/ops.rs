@@ -76,7 +76,7 @@ pub(crate) fn replace_file_bytes(path: &Path, data: &[u8]) -> IdeResult<()> {
         return Err(IdeError::invalid(format!("{} is a directory", path.display())));
     }
     // Not named after `path`: the longest names leave no room for a suffix.
-    let tmp = crate::encoding::temp_path_for(&path.with_file_name("export"));
+    let tmp = ide_core::atomic_file::temp_path_for(&path.with_file_name("export"));
     // Windows doesn't rename over a read-only file.
     let locked = cfg!(windows) && existing.is_file() && existing.permissions().readonly();
     let mut options = fs::OpenOptions::new();
@@ -89,7 +89,7 @@ pub(crate) fn replace_file_bytes(path: &Path, data: &[u8]) -> IdeResult<()> {
     let mut file = options.open(&tmp)?;
     let result = (|| {
         file.write_all(data)?;
-        crate::encoding::sync(&file, path)?;
+        ide_core::atomic_file::sync(&file, path)?;
         drop(file);
         if existing.is_file() {
             fs::set_permissions(&tmp, existing.permissions())?;

@@ -311,10 +311,14 @@ fn run_app(classpath: &[PathBuf]) -> String {
 }
 
 /// Installs an external Maven artifact into `f`'s private `.repo` with its own sources (unlike
-/// `workspace()`'s `installed` slice, which compiles `CORE_JAR` into every jar).
+/// `workspace()`'s `installed` slice, which compiles `CORE_JAR` into every jar). `false` is a
+/// skipped test, and says so.
 fn install_maven_artifact(f: &Fixture, dir_name: &str, pom: &str, files: &[(&str, &str)]) -> bool {
     let Some((home, mvn)) = tools() else { return false };
-    let Some(user_repo) = dirs::home_dir().map(|h| h.join(".m2/repository")) else { return false };
+    let Some(user_repo) = dirs::home_dir().map(|h| h.join(".m2/repository")) else {
+        needs::skipped("home", "no home folder with a Maven repository");
+        return false;
+    };
     let staging = f.root.join(".staging").join(dir_name);
     write(&staging, "pom.xml", pom);
     for (rel, text) in files {
@@ -329,5 +333,8 @@ fn install_maven_artifact(f: &Fixture, dir_name: &str, pom: &str, files: &[(&str
         .env("JAVA_HOME", &home)
         .status()
         .unwrap();
+    if !status.success() {
+        needs::skipped("maven-central", "mvn install failed (offline?)");
+    }
     status.success()
 }
