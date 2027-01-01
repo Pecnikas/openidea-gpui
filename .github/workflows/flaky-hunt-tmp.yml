@@ -1,0 +1,88 @@
+name: Flaky hunt (temporary)
+on:
+  push:
+    branches: ["check/flaky-*"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+jobs:
+  hunt:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: "U load 1", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 1 --runs 3", tests: "ide-gpui:agent\nide-gpui:blame\nide-gpui:chooser_e2e\nide-gpui:compose\nide-gpui:database\nide-gpui:deploy\nide-gpui:docker_ops\nide-gpui:editormenu\nide-gpui:file_links\nide-gpui:gfx\nide-gpui:gitlab\nide-gpui:gopls_docs\nide-gpui:gradle_gutter\nide-gpui:hiddenkeys\nide-gpui:inb_fixes\nide-gpui:intentions\nide-gpui:jshell\nide-gpui:kotlin_dsl\nide-gpui:ktlint\nide-gpui:linked_formats\nide-gpui:maven_window\nide-gpui:new_crate\nide-gpui:ontype\nide-gpui:plugins\nide-gpui:quickdoc\nide-gpui:rebaseplan\nide-gpui:restricted_diff\nide-gpui:rust_console\nide-gpui:rust_sql\nide-gpui:settings_pages\nide-gpui:smart_keys\nide-gpui:structure\nide-gpui:term\nide-gpui:trust\nide-gpui:viewopts\nide-gpui:worktrees"}
+          - {name: "U load 2", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 1 --runs 3", tests: "ide-gpui:agent_cli\nide-gpui:bookmarks\nide-gpui:clone\nide-gpui:copy_reference\nide-gpui:database_servers\nide-gpui:detekt\nide-gpui:doclinks\nide-gpui:endpoints\nide-gpui:filetypes\nide-gpui:git\nide-gpui:go_add\nide-gpui:gopls_generate\nide-gpui:gradle_init_scripts\nide-gpui:hierarchy\nide-gpui:indent\nide-gpui:introduce_e2e\nide-gpui:json_structs\nide-gpui:kotlin_file\nide-gpui:ktor\nide-gpui:locale_dialogs\nide-gpui:mcp\nide-gpui:newproject\nide-gpui:patch\nide-gpui:problems\nide-gpui:quicklists\nide-gpui:recovery\nide-gpui:ruby\nide-gpui:rust_expand\nide-gpui:sass\nide-gpui:settings_servers\nide-gpui:smartkeys\nide-gpui:submodules\nide-gpui:titlebar\nide-gpui:tsc_e2e\nide-gpui:vim\nide-gpui:xcode_e2e"}
+          - {name: "U load 3", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 1 --runs 3", tests: "ide-gpui:agent_review\nide-gpui:branchcompare\nide-gpui:closed_window_frame\nide-gpui:coverage\nide-gpui:debug\nide-gpui:diff2\nide-gpui:docsync_host\nide-gpui:eslint\nide-gpui:find\nide-gpui:git_log\nide-gpui:go_json_struct\nide-gpui:gopls_install\nide-gpui:gradle_isolated\nide-gpui:hover\nide-gpui:inlay\nide-gpui:java_insight\nide-gpui:keymap_contexts\nide-gpui:kotlin_fill\nide-gpui:lane\nide-gpui:localhistory\nide-gpui:memory\nide-gpui:notebook\nide-gpui:php\nide-gpui:profiler\nide-gpui:quit\nide-gpui:refactor\nide-gpui:run\nide-gpui:rust_generate\nide-gpui:save_clean\nide-gpui:settings_sync\nide-gpui:snippet\nide-gpui:svn\nide-gpui:todo\nide-gpui:tsclient\nide-gpui:vtsls_e2e\nide-gpui:xcode_mac"}
+          - {name: "U load 4", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 1 --runs 3", tests: "ide-gpui:android_preview\nide-gpui:bulb\nide-gpui:cmdform\nide-gpui:coverage_e2e\nide-gpui:debug_rerun\nide-gpui:difftext\nide-gpui:dotnet\nide-gpui:everywhere\nide-gpui:findfiles\nide-gpui:git_remotes\nide-gpui:go_lint\nide-gpui:gopls_save\nide-gpui:gradle_jdk\nide-gpui:http_client\nide-gpui:inline\nide-gpui:javadlg\nide-gpui:kmp\nide-gpui:kotlin_json_data_class\nide-gpui:lang\nide-gpui:logcat\nide-gpui:menukeys\nide-gpui:npm_scripts\nide-gpui:platform_cases\nide-gpui:pullup\nide-gpui:races\nide-gpui:remote\nide-gpui:runanything\nide-gpui:rust_idle_save\nide-gpui:sbt_window\nide-gpui:settings_warning\nide-gpui:splits\nide-gpui:swift\nide-gpui:toolheader\nide-gpui:typescript\nide-gpui:windowing\nide-gpui:xcode_mac_e2e"}
+          - {name: "U load 5", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 1 --runs 3", tests: "ide-gpui:android_run\nide-gpui:bytecode_e2e\nide-gpui:codeaction\nide-gpui:cpp\nide-gpui:decor\nide-gpui:dircompare\nide-gpui:edit\nide-gpui:export_html\nide-gpui:fixes\nide-gpui:github\nide-gpui:go_target_debug\nide-gpui:gototest\nide-gpui:gradle_reload\nide-gpui:imagediff\nide-gpui:inspect\nide-gpui:javamove\nide-gpui:kmp_actuals\nide-gpui:kotlin_native\nide-gpui:langactions\nide-gpui:look\nide-gpui:menus\nide-gpui:npm_versions\nide-gpui:plugin_completion\nide-gpui:pydantic_fields\nide-gpui:rainbow\nide-gpui:remote_host\nide-gpui:rust_cargo_e2e\nide-gpui:rust_linter\nide-gpui:semantic\nide-gpui:settings_watch\nide-gpui:ssh_session\nide-gpui:tabs\nide-gpui:toolprompt\nide-gpui:typing\nide-gpui:windows\nide-gpui:xml_java"}
+          - {name: "U load 6", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 1 --runs 3", tests: "ide-gpui:askpass\nide-gpui:cargo_versions\nide-gpui:commit\nide-gpui:csv_preview\nide-gpui:delimited\nide-gpui:django\nide-gpui:edit_preview\nide-gpui:external_libraries\nide-gpui:flutter\nide-gpui:github_actions\nide-gpui:go_vet\nide-gpui:gradle_assists_e2e\nide-gpui:gradle_super_e2e\nide-gpui:importpaste\nide-gpui:inspect_e2e\nide-gpui:javascript\nide-gpui:koin\nide-gpui:kotlin_real\nide-gpui:layout\nide-gpui:lspconsole\nide-gpui:modes\nide-gpui:npm_versions_run\nide-gpui:plugin_providers\nide-gpui:python\nide-gpui:readonly_typing\nide-gpui:rename\nide-gpui:rust_colours\nide-gpui:rust_macros\nide-gpui:services\nide-gpui:settings_window\nide-gpui:statusbar\nide-gpui:tbdialog\nide-gpui:trash\nide-gpui:ui\nide-gpui:windows_console\nide-gpui:yaml_schemas"}
+          - {name: "U load 7", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 1 --runs 3", tests: "ide-gpui:assembly\nide-gpui:cargo_window\nide-gpui:completion\nide-gpui:cucumber\nide-gpui:depanalyzer_e2e\nide-gpui:docker_menu\nide-gpui:editor_actions\nide-gpui:external_tools\nide-gpui:format\nide-gpui:github_pulls\nide-gpui:gomod_e2e\nide-gpui:gradle_debug_e2e\nide-gpui:gradle_window_e2e\nide-gpui:importpaste_gopls\nide-gpui:intel\nide-gpui:jooq\nide-gpui:kotest_e2e\nide-gpui:kotlin_replace\nide-gpui:lens\nide-gpui:macros\nide-gpui:nav\nide-gpui:occlude\nide-gpui:plugin_window\nide-gpui:python_inspections\nide-gpui:rearrange\nide-gpui:reqsync\nide-gpui:rust_completion\nide-gpui:rust_single_file\nide-gpui:settings_keymap\nide-gpui:showdoc\nide-gpui:structural\nide-gpui:templates\nide-gpui:treeui\nide-gpui:unity\nide-gpui:workbench"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.os == 'Windows'
+        with:
+          python-version: "3.12"
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Cache key environment
+        if: runner.os == 'macOS'
+        run: printf 'CARGO_PROFILE_DEV_DEBUG=0\nCARGO_PROFILE_DEV_STRIP=debuginfo\n' >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ${{ runner.os == 'macOS' && 'ci-macos' || runner.os == 'Windows' && 'platform-windows' || 'ci-linux' }}
+          save-cache: "false"
+      - name: Dev profile
+        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
+      - name: Test tools
+        run: |
+          rustup component add rust-analyzer rust-src
+          if [ "$RUNNER_OS" = macOS ]; then
+            mkdir -p "$RUNNER_TEMP/tmp"
+            echo "TMPDIR=$(cd "$RUNNER_TEMP/tmp" && pwd -P)/" >> "$GITHUB_ENV"
+          fi
+          if [ "$RUNNER_OS" = Windows ] && ! python3 --version 2>/dev/null; then
+            python=$(cygpath -u "$(python -c 'import sys; print(sys.executable)')")
+            cp "$python" "$(dirname "$python")/python3.exe"
+          fi
+          if [ "${{ matrix.fish }}" = true ]; then brew install fish; fi
+      - name: Hunt
+        env:
+          LINES: ${{ matrix.tests }}
+          HUNT: ${{ matrix.hunt }}
+        run: |
+          [ "$RUNNER_OS" != Linux ] || sudo sysctl -w kernel.yama.ptrace_scope=0
+          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
+          status=0
+          # As long as cargo test makes it on a full build: cmd then finds no program by its name.
+          if [ "${{ matrix.pad }}" = true ]; then
+            for i in $(seq 1 200); do PATH="$PATH:/c/padding/that/makes/the/path/longer/than/cmd/reads/$i"; done
+            echo "PATH has ${#PATH} characters"
+          fi
+          while read -r target filters; do
+            [ -n "$target" ] || continue
+            echo "=== $target $filters"
+            python3 scripts/flaky-hunt.py $HUNT --cargo=--locked "$target" $filters < /dev/null || status=1
+            if [ "${{ matrix.clean }}" = true ]; then
+              find target/debug -type f -size +150M ! -name '*.rlib' ! -name '*.rmeta' ! -name '*.a' ! -name '*.lib' -delete || true
+            fi
+          done <<< "$LINES"
+          exit $status
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: logs-${{ strategy.job-index }}
+          path: target/flaky-hunt/
+          if-no-files-found: ignore
+          retention-days: 3
