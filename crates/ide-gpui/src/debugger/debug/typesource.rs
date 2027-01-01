@@ -22,10 +22,13 @@ impl TypeName {
 /// `*example.com/a-b/pkg.Point`, Rust's `&app::Point`, C's `const struct Point *`. `None` for what has no declaration of
 /// its own (`[]int`, `map[string]int`, `func()`, `int[]`).
 pub(super) fn type_name(text: &str) -> Option<TypeName> {
-    static BEFORE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(?:[*&]|(?:mut|const|volatile|struct|class|enum|union)\s+)+").unwrap());
-    static AFTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\s*(?:[*&]|\bconst\b))+$").unwrap());
-    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:([\w.:/-]+)(?:\.|::))?([A-Za-z_]\w*)$").unwrap());
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:[*&]|(?:mut|const|volatile|struct|class|enum|union)\s+)+").expect("a valid pattern")
+    });
+    static AFTER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?:\s*(?:[*&]|\bconst\b))+$").expect("a valid pattern"));
+    static NAME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:([\w.:/-]+)(?:\.|::))?([A-Za-z_]\w*)$").expect("a valid pattern"));
     let bare = BEFORE.replace(text.trim(), "");
     let bare = bare.split('<').next().unwrap_or_default();
     let bare = AFTER.replace(bare, "");

@@ -8,6 +8,8 @@
 //! All lines and columns in this API are 0-based; the client tells adapters
 //! `linesStartAt1`/`columnsStartAt1` and converts at this edge.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod adapter;
 mod debug_server;
 mod jvm;

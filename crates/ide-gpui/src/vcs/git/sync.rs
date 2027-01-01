@@ -221,7 +221,7 @@ impl SyncDialog {
         let Some(plan) = &self.plan else { return false };
         let target = self.target.read(cx).value().trim().to_owned();
         let target = if target.is_empty() { plan.target.as_str() } else { target.as_str() };
-        super::rewrite::is_protected(&plan.protected, target)
+        super::log::rewrite::is_protected(&plan.protected, target)
     }
 
     fn push_now(&mut self, plan: PushPlan, options: PushOptions, cx: &mut Context<Self>) {

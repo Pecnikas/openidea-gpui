@@ -250,7 +250,8 @@ fn is_whole_value(kind: &str) -> bool {
 
 /// The loop whose header is all of `line`: the Kotlin grammar does not see its body on the next line.
 fn loop_header(line: &str) -> Option<&str> {
-    static LOOP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:\w+@\s*)?(for|while)\s*\(").unwrap());
+    static LOOP: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*(?:\w+@\s*)?(for|while)\s*\(").expect("a valid pattern"));
     let found = LOOP.captures(line)?;
     let open = found.get(0)?.end() - 1;
     let mut depth = 0;
@@ -270,22 +271,25 @@ fn loop_header(line: &str) -> Option<&str> {
 /// Whether all of `tail` is a comment that takes the rest of the line.
 fn is_trailing_comment(tail: &str) -> bool {
     static COMMENT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\s*(?://.*|/\*(?:[^*]|\*+[^*/])*\*+/\s*)$").unwrap());
+        LazyLock::new(|| Regex::new(r"^\s*(?://.*|/\*(?:[^*]|\*+[^*/])*\*+/\s*)$").expect("a valid pattern"));
     COMMENT.is_match(tail)
 }
 
 /// Whether a Swift statement has no value; an `if` or `switch` may have one.
 fn swift_has_no_value(statement: &str) -> bool {
     static NO_VALUE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:throw|return|break|continue|fallthrough|for|while|repeat|do|guard|defer)\b").unwrap()
+        Regex::new(r"^(?:throw|return|break|continue|fallthrough|for|while|repeat|do|guard|defer)\b")
+            .expect("a valid pattern")
     });
     NO_VALUE.is_match(statement)
 }
 
 /// Where the label before the Swift statement at `at` starts, unless `inner`, the only one left, can have it.
 fn swift_label(text: &str, root: Node, from: usize, at: usize, inner: Option<&str>) -> Option<usize> {
-    static LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}_][\p{L}\p{N}_]*\s*:\s*$").unwrap());
-    static LABELLED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:for|while|repeat|if|switch|do)\b").unwrap());
+    static LABEL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[\p{L}_][\p{L}\p{N}_]*\s*:\s*$").expect("a valid pattern"));
+    static LABELLED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:for|while|repeat|if|switch|do)\b").expect("a valid pattern"));
     let start = from + LABEL.find(&text[from..at])?.start();
     (literal_at(root, start).is_none() && !inner.is_some_and(|i| LABELLED.is_match(i))).then_some(start)
 }

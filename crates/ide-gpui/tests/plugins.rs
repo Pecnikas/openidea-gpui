@@ -682,8 +682,8 @@ fn the_screenshots_of_a_plugin_open_one_at_a_time(cx: &mut TestAppContext) {
 
     let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let view = rig.cx.update(|window, cx| {
-        let source = plugins::screenshots::Source::Installed;
-        plugins::screenshots::open(&backend, "acme.shots", "Shots", source, window, cx).unwrap()
+        let source = plugins::page::screenshots::Source::Installed;
+        plugins::page::screenshots::open(&backend, "acme.shots", "Shots", source, window, cx).unwrap()
     });
     let shown = |cx: &gpui_kit::VisualTestContext| {
         view.read_with(cx, |v, _| v.shown().map(|(at, of, alt)| (at, of, alt.to_owned())))

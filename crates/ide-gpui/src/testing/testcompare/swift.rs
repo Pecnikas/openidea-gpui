@@ -8,10 +8,10 @@ use serde_json::Value;
 use std::sync::LazyLock;
 
 static XCT_EQUAL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"^XCTAssertEqual(?:WithAccuracy)? failed: \(""#).unwrap());
+    LazyLock::new(|| Regex::new(r#"^XCTAssertEqual(?:WithAccuracy)? failed: \(""#).expect("a valid pattern"));
 /// Ends the second value, with the accuracy; the test's own message follows (on Linux, its dash without one, too).
 static XCT_END: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?m)"\)(?: \+/- \("[^"\n]*"\))?(?: -(?: |$)|$)"#).unwrap());
+    LazyLock::new(|| Regex::new(r#"(?m)"\)(?: \+/- \("[^"\n]*"\))?(?: -(?: |$)|$)"#).expect("a valid pattern"));
 
 /// Whether `line` starts the message of a failed `XCTAssertEqual`.
 pub(crate) fn is_equality(line: &str) -> bool {

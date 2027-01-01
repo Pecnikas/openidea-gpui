@@ -2,6 +2,7 @@
 
 pub mod archive;
 pub(super) mod in_progress;
+pub(super) mod maven_file;
 mod methods;
 mod partial;
 pub(super) mod releases;

@@ -372,7 +372,8 @@ pub fn visible(
 /// is in the indented syntax.
 pub fn style_blocks(text: &str) -> (String, bool) {
     static STYLE: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r#"(?s)<style\b[^>]*?\blang\s*=\s*["']?(scss|sass)\b[^>]*>(.*?)</style"#).unwrap()
+        regex::Regex::new(r#"(?s)<style\b[^>]*?\blang\s*=\s*["']?(scss|sass)\b[^>]*>(.*?)</style"#)
+            .expect("a valid pattern")
     });
     let mut out = String::new();
     let mut indented = false;

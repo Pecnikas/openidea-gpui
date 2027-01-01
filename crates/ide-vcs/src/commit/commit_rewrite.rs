@@ -52,7 +52,7 @@ impl History {
         let mut commits = vec![target];
         for line in listed.stdout_str().lines() {
             let ids: Vec<&str> = line.split_whitespace().collect();
-            if ids.len() != 2 || ids[1] != commits.last().unwrap() {
+            if ids.len() != 2 || commits.last().is_none_or(|last| last != ids[1]) {
                 return Err(IdeError::invalid("the commits after this one are not a linear history"));
             }
             commits.push(ids[0].to_string());

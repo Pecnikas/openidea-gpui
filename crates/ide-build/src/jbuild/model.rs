@@ -163,8 +163,8 @@ impl ProjectModel {
         }
         for set in [&self.main, &self.test] {
             let Some(c) = &set.compiler else { continue };
-            if c.compiler_id.as_deref().is_some_and(|id| id != "javac") {
-                return Some(format!("{} compiles with {}", self.artifact_id, c.compiler_id.as_deref().unwrap()));
+            if let Some(id) = c.compiler_id.as_deref().filter(|id| *id != "javac") {
+                return Some(format!("{} compiles with {}", self.artifact_id, id));
             }
             if c.multi_release_output == Some(true) {
                 return Some(format!("{} is a multi-release jar", self.artifact_id));
