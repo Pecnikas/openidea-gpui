@@ -203,11 +203,7 @@ pub fn add_to_ignore(paths: &[PathBuf], destination: IgnoreDestination) -> IdeRe
                     .take_while(|p| p.starts_with(repo.root()))
                     .find(|p| p.join(".gitignore").symlink_metadata().is_ok())
                     .unwrap_or(repo.root());
-                (
-                    base.join(".gitignore"),
-                    pattern(&repo.git_spelling(inside(path, base)?), directory)?,
-                    base,
-                )
+                (base.join(".gitignore"), pattern(&repo.git_spelling(inside(path, base)?), directory)?, base)
             }
         };
         no_symlinks(folder(&file)?)?;
