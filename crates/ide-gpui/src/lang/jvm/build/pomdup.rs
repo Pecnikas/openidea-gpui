@@ -106,10 +106,7 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
     if !is_xml(&view.path) {
         return;
     }
-    let pom = |doc: &ide_core::DocId| {
-        let project = view.backend.host.project(&view.backend.window).ok();
-        project.and_then(|p| p.documents.identity(*doc).ok()).is_some_and(|(path, _)| is_pom(&path))
-    };
+    let pom = |doc: &ide_core::DocId| view.backend.doc_path(*doc).is_some_and(|path| is_pom(&path));
     let stale = match event {
         BackendEvent::Edited { doc, .. } | BackendEvent::Saved { doc, .. } => pom(doc),
         BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {

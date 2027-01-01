@@ -239,10 +239,12 @@ impl EditorArea {
         let missing =
             self.recovered.get(&path).filter(|_| !self.services.backend.exists(&path)).map(|found| found.entry.mode);
         self.docs.push(DocOp::Open(path.clone(), missing, reply));
+        let backend = self.services.backend.clone();
         cx.spawn_in(window, async move |this, cx| {
             let opened = answer.await.unwrap_or_else(|_| Err(ide_core::IdeError::cancelled()));
             match opened {
                 Ok((info, decompiled, library)) => {
+                    backend.doc_opened(info.id, info.path.to_path_buf());
                     this.update_in(cx, |this, window, cx| {
                         let mode = if activate {
                             this.wanted.as_ref().filter(|(p, _)| p == &path).map_or(OpenMode::Behind, |(_, m)| *m)

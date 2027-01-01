@@ -363,12 +363,9 @@ impl Workspace {
 
     /// Servers inside another editor (Godot's) check a file only when it is sent to them.
     pub(super) fn recheck_editor_servers(&self, cx: &mut Context<Self>) {
-        let task = self.backend.call(cx, |host, w| async move {
-            if let Ok(project) = host.project(&w) {
-                project.lsp.recheck_editor_attached_documents();
-            }
-            Ok(())
-        });
+        let task = self
+            .backend
+            .call(cx, |host, w| async move { ide_host::ops::lsp::lsp_recheck_editor_servers(&host, &w).await });
         cx.spawn(async move |_, _| task.await.ok()).detach();
     }
 

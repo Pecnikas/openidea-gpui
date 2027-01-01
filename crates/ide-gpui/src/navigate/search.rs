@@ -1353,10 +1353,9 @@ impl SearchPanel {
         let root = self.backend.host.project_root(&self.backend.window).unwrap_or_default();
         let locations = locations.into_iter().enumerate().map(|(i, (p, r))| (p, r, access.get(i).cloned().flatten()));
         let locations: Vec<_> = locations.collect();
-        let host = self.backend.host.clone();
-        let project = host.project(&self.backend.window).ok();
+        let (host, window_of) = (self.backend.host.clone(), self.backend.window.clone());
         let read = cx.background_spawn(async move {
-            let roots = project.map(|p| p.roots());
+            let roots = ops::project::project_roots(&host, &window_of).ok();
             references_in(&host, &root, roots.as_ref(), locations)
         });
         self.reading_usages = true;

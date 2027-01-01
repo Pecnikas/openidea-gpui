@@ -94,6 +94,12 @@ pub async fn doc_copy_as(host: &Host, window: &str, doc: DocId, path: PathBuf) -
     .await
 }
 
+/// The file of an open document, without its text. Allowed in Restricted Mode: it reads nothing but the open tabs.
+#[command(trust = always)]
+pub async fn doc_path(host: &Host, window: &str, doc: DocId) -> IdeResult<ide_core::IpcPath> {
+    Ok(host.project(window)?.documents.identity(doc)?.0.into())
+}
+
 /// Applies a CodeMirror change set; returns the new version. Rejects with
 /// `outOfSync` when `base_version` is stale; the UI then calls `doc_snapshot`.
 #[command(trust = always)]
@@ -195,6 +201,7 @@ ide_command::domain!(
     doc_edit,
     doc_open,
     doc_open_untitled,
+    doc_path,
     doc_reload_from_disk,
     doc_save,
     doc_autosave,

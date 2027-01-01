@@ -750,7 +750,7 @@ pub async fn references_so_far(
     partial: impl Fn(ide_lsp::types::References) + Send + Sync + 'static,
 ) -> ide_core::IdeResult<ide_lsp::types::References> {
     // The usages of a Maven property, which no server knows; anything else in a POM is asked as usual.
-    let path = host.project(window)?.documents.identity(doc)?.0;
+    let path = ide_host::ops::doc::doc_path(host, window, doc).await?;
     if crate::lang::jvm::java::javanav::is_pom(&path) {
         let pom = path.to_string_lossy().into_owned();
         if let Some(locations) = ide_host::ops::build::maven_property_usages(host, window, pom, pos, id).await? {

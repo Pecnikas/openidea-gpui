@@ -828,10 +828,10 @@ impl HierarchyPanel {
     /// Shows only the symbols in the files of `scope` (its name; empty for all). Kept per project.
     pub fn set_scope(&mut self, scope: String, cx: &mut Context<Self>) {
         self.scope = scope;
-        if let Ok(project) = self.backend.host.project(&self.backend.window) {
+        if let Ok(root) = self.backend.host.project_root(&self.backend.window) {
             let data = &self.backend.dirs.data;
             let mut all: BTreeMap<String, String> = crate::app::session::ui_load(data, SCOPE_KEY).unwrap_or_default();
-            let root = project.root.display().to_string();
+            let root = root.display().to_string();
             if self.scope.is_empty() {
                 all.remove(&root);
             } else {

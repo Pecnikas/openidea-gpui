@@ -843,11 +843,11 @@ impl CompletionProvider for Provider {
                 }
                 if let Some((file, path, rope)) = expression {
                     let whole = rope.to_string();
-                    let documents = host.project(&w)?.documents.clone();
+                    let (host, w) = (host.clone(), w.clone());
                     let found = tokio::task::spawn_blocking(move || {
                         let read = |uses: &str| {
                             let used = crate::lang::config::workflows::local_file(&path, uses)?;
-                            documents.text_of(&used).or_else(|| std::fs::read_to_string(used).ok())
+                            crate::backend::text_of(&host, &w, &used).ok()
                         };
                         crate::lang::config::workflowexpr::complete(&whole, offset, file, explicit, &read)
                     });
