@@ -633,7 +633,7 @@ fn declarations_and_calls<'a>(language: &str, query: &'a str) -> std::borrow::Co
             ("(super) @function.builtin", "(super) @keyword"),
             ("(this) @variable.builtin", "(this) @keyword"),
             ("\"@\" @operator", "(marker_annotation \"@\" @attribute)\n(annotation \"@\" @attribute)"),
-            ("(constructor_declaration\n  name: (identifier) @type)", "(constructor_declaration\n  name: (identifier) @function)\n(compact_constructor_declaration\n  name: (identifier) @function)\n(field_declaration declarator: (variable_declarator name: (identifier) @property))\n(field_access field: (identifier) @property)"),
+            ("(constructor_declaration\n  name: (identifier) @type)", "(constructor_declaration\n  name: (identifier) @function)\n(compact_constructor_declaration\n  name: (identifier) @function)\n(field_declaration declarator: (variable_declarator name: (identifier) @property))\n(field_access field: (identifier) @property)\n(record_declaration parameters: (formal_parameters (formal_parameter name: (identifier) @property)))"),
             ("] @type.builtin", "] @keyword"),
         ],
         // OpenIDEA: a decorator is metadata, the word operators are keywords, the braces of an f-string are escapes, and the

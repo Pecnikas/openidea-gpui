@@ -18,6 +18,7 @@ java-app/src/main/java/com/example/orders/App.java	book.place("bob", "Wireless m
 java-app/src/main/java/com/example/orders/App.java	System.out.printf("%d orders	out	STATIC_FINAL_FIELD_ATTRIBUTES	#c77dbb italic	#871094 italic	server: property+static+readonly
 java-app/src/main/java/com/example/orders/Order.java	public record Order(String customer,	record	JAVA_KEYWORD	#cf8e6d	#0033b3	
 java-app/src/main/java/com/example/orders/Order.java	    public Order {	Order	CONSTRUCTOR_DECLARATION_ATTRIBUTES	#56a8f5	#00627a	
+java-app/src/main/java/com/example/orders/Order.java	public record Order(String customer,	customer	RECORD_COMPONENT_ATTRIBUTES	#c77dbb	#871094	
 java-app/src/main/java/com/example/orders/App.java	public static void main(String[] args)	String	CLASS_NAME_ATTRIBUTES	#bcbec4	#080808	server: class+public+readonly
 java-app/src/main/java/com/example/orders/Order.java	    public Order {	Order	CONSTRUCTOR_DECLARATION_ATTRIBUTES	#56a8f5	#00627a	server: record+declaration+public+constructor
 java-app/src/main/java/com/example/orders/Order.java	public record Order(String customer,	customer	RECORD_COMPONENT_ATTRIBUTES	#c77dbb	#871094	server: recordComponent+declaration

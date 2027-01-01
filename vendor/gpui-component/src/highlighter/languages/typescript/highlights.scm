@@ -78,6 +78,7 @@
 ;---------
 
 (this) @keyword
+(this_type) @keyword
 (super) @keyword
 
 [

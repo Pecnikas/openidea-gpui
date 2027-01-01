@@ -18,7 +18,7 @@ no token for the word, so the colour of the grammar stays. The values of IDEA, w
 | Java | a constructor where it is declared | constructor | `#56a8f5` / `#00627a` | plain | plain | as IDEA |
 | Java | `List.of(…)` | static method | `#57aaf7` italic / text italic | plain | plain | as IDEA with a server |
 | Java | a field where it is declared, `a.b` | field | `#c77dbb` / `#871094` | plain | as IDEA | as IDEA |
-| Java | a record's component | record component | `#c77dbb` / `#871094` | plain | – | as IDEA with a server |
+| Java | a record's component where it is declared | record component | `#c77dbb` / `#871094` | plain | – | as IDEA |
 | Java | `value =` in an annotation | annotation attribute | plain / `#9e880d` | plain | – | as IDEA with a server |
 | Python | `@dataclass` | decorator | `#b3ae60` / `#9e880d` | function, `@` too | plain | as IDEA |
 | Python | `and`, `in`, `is`, `not`, `or` | keyword | `#cf8e6d` / `#0033b3` | plain | – | as IDEA |

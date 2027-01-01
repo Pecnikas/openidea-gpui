@@ -8,6 +8,7 @@ ts-app/src/cart.ts	private discount: Discount | null = null;	null	DEFAULT_KEYWOR
 ts-app/src/cart.ts	remove(productId: string): boolean {	remove	DEFAULT_FUNCTION_DECLARATION	#56a8f5	#00627a	
 ts-app/src/cart.ts	const line = this.lines.get(product.id);	this	DEFAULT_KEYWORD	#cf8e6d	#0033b3	
 ts-app/src/cart.ts	const line = this.lines.get(product.id);	get	JS.INSTANCE_MEMBER_FUNCTION	#56a8f5	?	
+ts-app/src/cart.ts	quantity = 1): this {	this	DEFAULT_KEYWORD	#cf8e6d	#0033b3	
 ts-app/src/cart.ts	// TODO: validate	// 	DEFAULT_LINE_COMMENT	#7a7e85	#8c8c8c italic	
 ts-app/src/index.ts	console.log(`Total	console	JS.GLOBAL_VARIABLE	#c77dba italic	#830091	
 ts-app/src/index.ts	console.log(`Total	console	JS.GLOBAL_VARIABLE	#c77dba italic	#830091	server: variable+defaultLibrary
