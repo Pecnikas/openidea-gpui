@@ -314,6 +314,8 @@ mod tests {
         for (text, want) in [
             ("FROM |nginx:1.27", image("nginx:1.27", None)),
             ("FROM nginx:1.27|", image("nginx:1.27", None)),
+            // A blank longer than a byte.
+            ("FROM\u{3000}ngi|nx", image("nginx", None)),
             ("from r.example.com:5000/a/b:1@sha256:0a|b AS x", image("r.example.com:5000/a/b:1@sha256:0ab", None)),
             ("FROM \\\r\n  # base\r\n  ngi|nx \\\r\n  AS web\r\n", image("nginx", None)),
             ("FROM --platform=linux/amd64 ng|inx", image("nginx", amd)),
@@ -353,8 +355,6 @@ mod tests {
             "FROM alpine\nFROM alpine\nCOPY --from=0| /a /a",
             "FROM alpine\nCOPY --fr|om=nginx /a /a",
             "FROM nginx\n|\n",
-            // Blanks longer than a byte.
-            "FROM\u{3000}ngi|nx",
             "FROM nginx\u{a0}|",
         ] {
             assert_eq!(at("/p/Dockerfile", text), None, "{text}");
