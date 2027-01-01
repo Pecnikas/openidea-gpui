@@ -94,14 +94,10 @@ impl CopilotShim {
             .and_then(Value::as_str)
             .ok_or_else(|| error(codes::INTERNAL_ERROR, "Copilot returned no sessionId"))?
             .to_owned();
-        if settings.mode != Mode::Agent {
-            let _ =
-                self.call("session.mode.set", json!({ "sessionId": session_id, "mode": settings.mode.wire() })).await;
-        }
-        if settings.allow_all {
-            let _ = self
-                .call("session.permissions.setApproveAll", json!({ "sessionId": session_id, "enabled": true }))
-                .await;
+        if let Err(refused) = self.apply_new_session_settings(&session_id, &settings).await {
+            // The window would show settings that Copilot does not follow.
+            let _ = self.call("session.detach", json!({ "sessionId": session_id })).await;
+            return Err(refused);
         }
 
         let ephemeral = params.pointer("/_meta/openidea/ephemeral").and_then(Value::as_bool).unwrap_or(false);
@@ -112,6 +108,26 @@ impl CopilotShim {
             "sessionId": session_id,
             "configOptions": options,
         }))
+    }
+
+    async fn apply_new_session_settings(&self, session_id: &str, settings: &Settings) -> Result<(), ResponseError> {
+        if settings.mode != Mode::Agent {
+            self.set_mode(session_id, settings.mode).await?;
+        }
+        if settings.allow_all {
+            self.set_approve_all(session_id, true).await?;
+        }
+        Ok(())
+    }
+
+    async fn set_mode(&self, session_id: &str, mode: Mode) -> Result<(), ResponseError> {
+        self.call("session.mode.set", json!({ "sessionId": session_id, "mode": mode.wire() })).await.map(drop)
+    }
+
+    /// Whether Copilot runs commands without asking.
+    async fn set_approve_all(&self, session_id: &str, enabled: bool) -> Result<(), ResponseError> {
+        let params = json!({ "sessionId": session_id, "enabled": enabled });
+        self.call("session.permissions.setApproveAll", params).await.map(drop)
     }
 
     async fn fork_session(self: &Arc<Self>, params: &Value) -> Result<Value, ResponseError> {
@@ -288,9 +304,9 @@ impl CopilotShim {
             let entry = st.sessions.get(session_id).ok_or_else(|| invalid(format!("unknown session {session_id}")))?;
             let mut next = entry.settings.clone();
             next.set(cat, option, value).map_err(invalid)?;
-            Ok::<_, ResponseError>((next, entry.translator.last_used_tokens))
+            Ok::<_, ResponseError>((next, entry.settings.mode, entry.translator.last_used_tokens))
         };
-        let (next_settings, last_used) = match attempt(&catalog) {
+        let (next_settings, previous_mode, last_used) = match attempt(&catalog) {
             Ok(v) => v,
             Err(err) => {
                 // Background refresh may have installed a fresh catalog right before `attempt`.
@@ -327,23 +343,16 @@ impl CopilotShim {
                 self.call("session.model.switchTo", switch).await?;
             }
             MODE => {
-                let _ = self
-                    .call("session.mode.set", json!({ "sessionId": session_id, "mode": next_settings.mode.wire() }))
-                    .await;
-                if next_settings.mode == Mode::Autopilot {
-                    let _ = self
-                        .call("session.permissions.setApproveAll", json!({ "sessionId": session_id, "enabled": true }))
-                        .await;
+                self.set_mode(session_id, next_settings.mode).await?;
+                if next_settings.mode == Mode::Autopilot
+                    && let Err(refused) = self.set_approve_all(session_id, true).await
+                {
+                    // The window keeps showing the mode before.
+                    let _ = self.set_mode(session_id, previous_mode).await;
+                    return Err(refused);
                 }
             }
-            ALLOW_ALL => {
-                let _ = self
-                    .call(
-                        "session.permissions.setApproveAll",
-                        json!({ "sessionId": session_id, "enabled": next_settings.allow_all }),
-                    )
-                    .await;
-            }
+            ALLOW_ALL => self.set_approve_all(session_id, next_settings.allow_all).await?,
             _ => {}
         }
 

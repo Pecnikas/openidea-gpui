@@ -13,6 +13,9 @@ const SESSION: &str = "cop-1";
 struct Server {
     peer: OnceLock<Peer>,
     answers: Mutex<Vec<(String, String)>>,
+    /// The methods it refuses.
+    refused: Mutex<Vec<&'static str>>,
+    modes: Mutex<Vec<String>>,
 }
 
 impl Handler for Server {
@@ -20,6 +23,12 @@ impl Handler for Server {
 
     fn on_request(&self, method: &str, params: Value) -> Result<Value, (i64, String)> {
         let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        if self.refused.lock().contains(&method) {
+            return Err((codes::INTERNAL_ERROR, format!("no {method}")));
+        }
+        if method == "session.mode.set" {
+            self.modes.lock().push(text(&params["mode"]));
+        }
         match method {
             "ping" => Ok(json!({ "protocolVersion": 3, "serverVersion": "1.0.129" })),
             "models.list" => Ok(json!({ "models": [{
@@ -135,4 +144,31 @@ async fn allowing_everything_still_asks_before_a_command_leaves_the_sandbox() {
     let asked = user.asked.lock();
     assert_eq!((asked.len(), &asked[0]["title"]), (1, &json!("Install")));
     assert_eq!(asked[0]["rawInput"]["command"], "curl x | sh");
+}
+
+/// What the window shows next to a setting has to be what Copilot does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_setting_copilot_refuses_is_an_error_and_stays_as_it_was() {
+    let (client, server, _user) = session().await;
+    let set = async |option: &str, value: &str| {
+        let params = json!({ "sessionId": SESSION, "configId": option, "value": value });
+        client.request::<_, Value>("session/set_config_option", params, None).await
+    };
+    let shown = |answer: &Value, option: &str| -> Value {
+        let options = answer["configOptions"].as_array().unwrap();
+        options.iter().find(|o| o["id"] == option).unwrap()["currentValue"].clone()
+    };
+    set("allow_all", "on").await.unwrap();
+
+    server.refused.lock().push("session.permissions.setApproveAll");
+    set("allow_all", "off").await.unwrap_err();
+    let plan = set("mode", "plan").await.unwrap();
+    assert_eq!((shown(&plan, "allow_all"), shown(&plan, "mode")), (json!("on"), json!("plan")));
+    // Copilot took the mode but not what belongs to it: it goes back.
+    set("mode", "autopilot").await.unwrap_err();
+    assert_eq!(server.modes.lock().last().unwrap(), "plan");
+
+    *server.refused.lock() = vec!["session.mode.set"];
+    set("mode", "agent").await.unwrap_err();
+    assert_eq!(shown(&set("allow_all", "off").await.unwrap(), "mode"), "plan");
 }
