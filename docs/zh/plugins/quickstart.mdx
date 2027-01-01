@@ -13,7 +13,7 @@ description: "安装插件工具，生成一个 Rust 插件，构建后链接到
 <Steps>
   <Step title="安装 openidea-plugin 工具">
     ```sh
-    cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin openidea-plugin
+    cargo install --locked --git https://github.com/Pecnikas/openidea-gpui ide-host --bin openidea-plugin
     ```
 
     这会从 `main` 分支构建工具。想和某个已发布的 IDE 版本保持一致，加上 `--tag v<version>`（例如 `--tag v0.1.40`）。每个 release 也附带 Linux x64 版本的二进制 `openidea-plugin-linux-x86_64.gz`。
@@ -39,7 +39,7 @@ description: "安装插件工具，生成一个 Rust 插件，构建后链接到
 
     id 的格式是 `<publisher>.<name>`。发布时用前缀（这里是 `acme`）对应的发布者密钥签名；不传 `--id` 时 id 由文件夹名推导。`--name` 设置显示名称。
 
-    SDK 依赖指向本仓库中与工具版本对应的 tag（`{ git = "https://github.com/l0ng-ai/openidea", tag = "v…" }`）。传 `--sdk <path to sdk/rust/openidea-plugin>` 可以改用本地检出的 SDK。
+    SDK 依赖指向本仓库中与工具版本对应的 tag（`{ git = "https://github.com/Pecnikas/openidea-gpui", tag = "v…" }`）。传 `--sdk <path to sdk/rust/openidea-plugin>` 可以改用本地检出的 SDK。
 
     其他模板：`--template theme`、`--template icon-theme`、`--template language`，这些都不需要代码。
 
@@ -82,7 +82,7 @@ description: "安装插件工具，生成一个 Rust 插件，构建后链接到
     `link` 会把当前文件夹写入 IDE 插件目录下的 `links.json`。链接的插件直接从文件夹读取，开发期间不用反复安装。`openidea-plugin links` 列出已链接的文件夹，`openidea-plugin unlink` 取消链接。
 
     <Note>
-    插件目录是 `$OPENIDEA_PLUGINS_DIR`，未设置时为系统应用数据目录下的 `ai.l0ng.openidea/plugins`。从源码运行的 OpenIDEA 开发构建使用自己的数据目录，链接前请把 `OPENIDEA_PLUGINS_DIR` 指向它的 `plugins` 文件夹。见 [数据目录](/zh/reference/data-directories)。
+    插件目录是 `$OPENIDEA_PLUGINS_DIR`，未设置时为 OpenIDEA 数据文件夹中的 `plugins`。`openidea-plugin` 和应用用同样的方法找到这个文件夹，用 `OPENIDEA_GPUI_DATA_DIR` 移动后也一样。见 [数据目录](/zh/reference/data-directories)。
     </Note>
 
   </Step>

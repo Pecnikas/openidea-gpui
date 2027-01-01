@@ -6,6 +6,7 @@ use crate::protocol::text::Encoding;
 use crate::protocol::uri::uri_to_path;
 use crate::server::{Progress, Server};
 use ide_core::event::{LspRefreshKind, NotifyLevel};
+use ide_core::json::merge;
 use ide_core::{IdeEvent, TaskId};
 use ide_jsonrpc::{Handler, codes};
 use lsp_types as lsp;
@@ -817,7 +818,8 @@ impl ClientHandler {
                         })
                         .unwrap_or(Value::Null),
                     None if self.server.name == "eslint" => {
-                        let mut settings = options.clone();
+                        let mut settings =
+                            if options.is_object() { options.clone() } else { json!({}) };
                         // One server can serve both JS and HTML. Let vscode-eslint check for an
                         // HTML configuration before a legacy JS parser sees the markup.
                         if settings["validate"] == "on"
@@ -1214,22 +1216,6 @@ pub(crate) fn all_settings(cfg: &ide_language::LanguageServerConfig) -> Value {
         private.remove("modules");
     }
     out
-}
-
-fn merge(base: &mut Value, layer: Value) {
-    match (base, layer) {
-        (Value::Object(base), Value::Object(layer)) => {
-            for (k, v) in layer {
-                match base.get_mut(&k) {
-                    Some(existing) => merge(existing, v),
-                    None => {
-                        base.insert(k, v);
-                    }
-                }
-            }
-        }
-        (base, layer) => *base = layer,
-    }
 }
 
 #[cfg(test)]

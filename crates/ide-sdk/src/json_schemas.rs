@@ -5,6 +5,7 @@
 //! it absolute. Both validate a file against every schema whose patterns match it, so the built-in
 //! SchemaStore mappings exclude (`!pattern`) the files a custom mapping takes.
 
+use ide_core::json::object_at;
 use ide_core::settings::JsonSchemaMapping;
 use ide_language::LanguageServerConfig;
 use serde_json::{Value, json};
@@ -68,9 +69,9 @@ pub fn configure(cfg: &mut LanguageServerConfig, root: &Path, mappings: &[JsonSc
     let excluded: Vec<Value> = taken.iter().map(|p| json!(format!("!{p}"))).collect();
     let mut settings = cfg.settings.take().filter(Value::is_object).unwrap_or_else(|| json!({}));
     if cfg.name == JSON_SERVER {
-        let schemas = &mut settings["json"]["schemas"];
-        let builtin = match schemas.take() {
-            Value::Array(list) => list,
+        let json = object_at(&mut settings, &["json"]);
+        let builtin = match json.remove("schemas") {
+            Some(Value::Array(list)) => list,
             _ => Vec::new(),
         };
         let entry = |m: Mapping| match m.url.as_str() {
@@ -85,13 +86,9 @@ pub fn configure(cfg: &mut LanguageServerConfig, root: &Path, mappings: &[JsonSc
             }
             entry
         }));
-        *schemas = Value::Array(list);
+        json.insert("schemas".into(), Value::Array(list));
     } else {
-        let schemas = &mut settings["yaml"]["schemas"];
-        if !schemas.is_object() {
-            *schemas = json!({});
-        }
-        let map = schemas.as_object_mut().expect("object");
+        let map = object_at(&mut settings, &["yaml", "schemas"]);
         for patterns in map.values_mut() {
             if let Value::String(single) = patterns {
                 *patterns = json!([single.clone()]);
@@ -190,6 +187,20 @@ mod tests {
         let root = std::env::temp_dir().join("app");
         let base = root_glob(&root);
         (root, base)
+    }
+
+    /// A language definition of the user or of a plugin may have any settings.
+    #[test]
+    fn mappings_replace_settings_of_another_shape() {
+        let (root, _) = root();
+        for (language, name, key) in [("json", JSON_SERVER, "json"), ("yaml", YAML_SERVER, "yaml")] {
+            for own in [json!({ key: "x" }), json!({ key: [] }), json!({ key: { "schemas": 1 } })] {
+                let mut cfg = server(language, name);
+                cfg.settings = Some(own);
+                configure(&mut cfg, &root, &[mapping("schemas/app.json", &["app.json"])]);
+                assert!(cfg.settings.unwrap()[key]["schemas"].to_string().contains("app.json"));
+            }
+        }
     }
 
     #[test]
