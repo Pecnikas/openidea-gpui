@@ -23,6 +23,8 @@
 //!
 //! Lines in the model are 0-based, like every IPC coordinate.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod cobertura;
 mod coveragepy;
 mod deno;

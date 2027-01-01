@@ -81,12 +81,14 @@ fn units_lead_to_their_files() {
         ("db.service", "[Unit]\nDescription=The database\n"),
         ("cache@.service", "[Unit]\nDescription=Cache\n"),
         ("shop.service.d/a.conf", "[Unit]\nRequires=db.service\n"),
+        ("wide.service", "[Unit]\nAfter=a.service\u{3000}db.service\n"),
     ]);
     let unit = load(&files, "shop.service");
     let to = |unit: &Unit, name: &str, word: &str| files.lines(&unit.targets(files.after(name, word), &files));
     assert_eq!(to(&unit, "shop.service", "network.target db."), ["db.service: [Unit]"]);
     assert_eq!(to(&unit, "shop.service", "cache@"), ["cache@.service: [Unit]"]);
     assert_eq!(to(&unit, "shop.service", "netw"), [""; 0]);
+    assert_eq!(to(&load(&files, "wide.service"), "wide.service", "\u{3000}db"), ["db.service: [Unit]"]);
     assert_eq!(to(&load(&files, "shop.service.d/a.conf"), "shop.service.d/a.conf", "=db"), ["db.service: [Unit]"]);
     let hover = |word: &str| unit.hover(files.after("shop.service", word), &files).map(|(_, text)| text);
     assert_eq!(hover("target db").as_deref(), Some("**db.service**\n\nThe database"));

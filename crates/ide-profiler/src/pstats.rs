@@ -53,12 +53,18 @@ impl Reader<'_> {
         Ok(s)
     }
 
+    fn array<const N: usize>(&mut self) -> Result<[u8; N], String> {
+        let mut bytes = [0; N];
+        bytes.copy_from_slice(self.take(N)?);
+        Ok(bytes)
+    }
+
     fn u8(&mut self) -> Result<u8, String> {
         Ok(self.take(1)?[0])
     }
 
     fn i32(&mut self) -> Result<i32, String> {
-        Ok(i32::from_le_bytes(self.take(4)?.try_into().unwrap()))
+        Ok(i32::from_le_bytes(self.array()?))
     }
 
     fn len(&mut self, short: bool) -> Result<usize, String> {
@@ -90,12 +96,12 @@ impl Reader<'_> {
                 let n = self.i32()?;
                 let mut v = 0.0;
                 for i in 0..n.unsigned_abs() {
-                    let digit = u16::from_le_bytes(self.take(2)?.try_into().unwrap());
+                    let digit = u16::from_le_bytes(self.array()?);
                     v += f64::from(digit) * 2f64.powi(15 * i as i32);
                 }
                 Value::Int(if n < 0 { -v } else { v })
             }
-            b'g' => Value::Float(f64::from_le_bytes(self.take(8)?.try_into().unwrap())),
+            b'g' => Value::Float(f64::from_le_bytes(self.array()?)),
             b'f' => {
                 let n = self.len(true)?;
                 let text = String::from_utf8_lossy(self.take(n)?).into_owned();
@@ -298,7 +304,7 @@ fn components(callees: &[Vec<(usize, f64)>]) -> Vec<usize> {
         next += 1;
         while let Some(&(v, i)) = work.last() {
             if let Some(&(w, _)) = callees[v].get(i) {
-                work.last_mut().unwrap().1 += 1;
+                work.last_mut().expect("just read").1 += 1;
                 if index[w] == UNSEEN {
                     (index[w], low[w], on_stack[w]) = (next, next, true);
                     stack.push(w);
