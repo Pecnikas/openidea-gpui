@@ -1,6 +1,57 @@
+# `cargo nextest run` (default) and `cargo nextest run --profile ci`. Every test is a process of its own.
+# Nothing here names a number of CPUs: as many tests run as there are CPUs, and a heavy one counts for several
+# (`threads-required`).
+nextest-version = { required = "0.9.133", recommended = "0.9.155" }
+
+[test-groups]
+# What processes cannot share.
+unity-port = { max-threads = 1 }   # the port follows from the process id
+maven-repo = { max-threads = 1 }   # one reads in ~/.m2 what another still downloads
+docker = { max-threads = 2 }       # one Docker daemon
+lldb-count = { max-threads = 1 }   # counts the lldb-dap processes of the machine
+
+[profile.default]
+test-threads = "num-cpus"
+slow-timeout = { period = "60s", terminate-after = 10, grace-period = "10s" }
+leak-timeout = "1s"
+failure-output = "immediate-final"
+status-level = "slow"
+final-status-level = "flaky"
+
+[[profile.default.overrides]]
+filter = 'package(=ide-host) & test(/^java_build::/)'
+test-group = 'maven-repo'
+slow-timeout = { period = "2m", terminate-after = 5 }
+
+[[profile.default.overrides]]
+filter = 'package(=ide-workspace) & test(/^unity::editor::tests::/)'
+test-group = 'unity-port'
+
+[[profile.default.overrides]]
+filter = 'binary_id(ide-dap::rust_lldb_dap)'
+test-group = 'lldb-count'
+
+[[profile.default.overrides]]
+filter = '(package(=ide-host) & test(/^[a-z_]+_real::/)) | (package(=ide-gpui) & test(/^services::/))'
+test-group = 'docker'
+
+# .NET, Cargo and Swift start a compiler for each CPU inside the test.
+[[profile.default.overrides]]
+filter = '(package(=ide-host) & test(/^(ilspy|swift_e2e|inline_e2e)::/)) | (package(=ide-gpui) & test(/^(dotnet|swift|debug|rust_[a-z_]+)::/))'
+threads-required = 2
+priority = 30
+
 # The Subversion tests run svn against throwaway servers: none should take minutes. A test
 # that hangs (a server left stopped) is ended after 5 minutes instead of waiting for svn's own
 # timeout.
 [[profile.default.overrides]]
-filter = 'package(=ide-svn) | (package(=ide-host) & (binary(=svn) | binary(=ij_svn_roots)))'
+filter = 'package(=ide-svn) | (package(=ide-host) & test(/^(svn|ij_svn_roots)::/))'
 slow-timeout = { period = "60s", terminate-after = 5 }
+
+[profile.ci]
+inherits = "default"
+fail-fast = false
+# A second try tells a flaky test from a broken one; the run fails either way.
+retries = { backoff = "fixed", count = 1, delay = "1s" }
+flaky-result = "fail"
+final-status-level = "slow"
