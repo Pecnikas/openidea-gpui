@@ -12,6 +12,7 @@ mod api;
 mod client;
 mod links;
 #[cfg(feature = "mock")]
+#[allow(clippy::unwrap_used)]
 pub mod mock;
 mod model;
 pub mod oauth;
