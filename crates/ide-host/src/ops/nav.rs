@@ -1,7 +1,7 @@
 use super::pydantic_fields::{PydanticFieldAt, check as pydantic_check, field_at as pydantic_field_at};
 use super::pytest_fixtures::{
-    PytestFixtureAt, PytestFixtureRename, PytestFixtureTarget, PytestFixtureUsages, fixture_at, fixture_target,
-    fixture_usages, rename_fixture,
+    PytestFixtureAt, PytestFixtureRename, PytestFixtureTarget, PytestFixtureUsages, PytestMarker, fixture_at,
+    fixture_target, fixture_usages, markers as pytest_markers, rename_fixture,
 };
 use super::python_stubs::{
     FileMeta, PythonStubLinks, counterpart_candidates, file_targets_cached, match_targets, module_name,
@@ -883,6 +883,13 @@ pub async fn nav_pytest_fixtures(host: &Host, window: &str, doc: DocId, pos: Pos
     .await
 }
 
+/// The pytest markers the project registers, for completion after `pytest.mark.`.
+#[command(trust = always)]
+pub async fn nav_pytest_markers(host: &Host, window: &str) -> IdeResult<Vec<PytestMarker>> {
+    let project = host.project(window)?;
+    blocking(move || Ok(pytest_markers(&project.root))).await
+}
+
 /// The fields of the pydantic model at `pos` of a Python document, inside the string of a
 /// `field_validator`: the declaration of the field named there, and the fields to complete.
 #[command(trust = always)]
@@ -1076,7 +1083,7 @@ ide_command::domain!(
     nav_pytest_fixture_rename,
     nav_pytest_fixture_target,
     nav_pytest_fixture_usages,
-    nav_pytest_fixtures,
+    nav_pytest_fixtures, nav_pytest_markers,
     nav_python_file_classes,
     nav_python_library_classes,
     nav_python_library_imports,
