@@ -3,15 +3,15 @@
 //! starts are cancelled through their `RequestId` instead.
 
 use crate::TaskId;
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::HashMap;
-use std::sync::{Mutex, MutexGuard};
 
 type Cancel = Box<dyn FnOnce() + Send>;
 
 static CANCELS: Mutex<Option<HashMap<TaskId, Cancel>>> = Mutex::new(None);
 
 fn cancels() -> MutexGuard<'static, Option<HashMap<TaskId, Cancel>>> {
-    CANCELS.lock().unwrap_or_else(|e| e.into_inner())
+    CANCELS.lock()
 }
 
 /// Keeps task `id` cancellable with [`cancel`] until dropped (when the task ends).

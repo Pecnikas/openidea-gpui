@@ -6,6 +6,8 @@
 //! IDE coordinates (UTF-16, 0-based) and returns IDE types from [`types`],
 //! never `lsp-types`, so the IPC surface stays stable.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod features;
 mod languages;
 mod protocol;
@@ -214,7 +216,7 @@ struct SymbolsRequest {
     version: i32,
     /// The instances asked; a restart or another server becoming ready asks again.
     servers: Vec<(ide_core::ServerId, u64)>,
-    /// Weak: when every caller gives up, the request is dropped (and cancelled) as before.
+    /// Weak: when every caller gives up, the request is dropped (and cancelled).
     answer: futures::future::WeakShared<futures::future::BoxFuture<'static, SymbolsAnswer>>,
 }
 
@@ -3322,8 +3324,10 @@ impl LspManager {
         if cancel.is_cancelled() {
             return Err(IdeError::cancelled());
         }
-        if !results.is_empty() && results.iter().all(Result::is_err) {
-            return Err(results.into_iter().find_map(Result::err).expect("all failed"));
+        if results.iter().all(Result::is_err)
+            && let Some(Err(error)) = results.first()
+        {
+            return Err(error.clone());
         }
         Ok(results.into_iter().map(Result::unwrap_or_default).collect())
     }
@@ -3716,14 +3720,14 @@ impl LspManager {
                         return Err(IdeError::cancelled());
                     }
                     let params = snap.pos_params(t, pos);
-                    let mut arguments = json!([
-                        params["textDocument"]["uri"],
-                        params["position"]["line"],
-                        params["position"]["character"],
-                        include_declaration
-                    ]);
+                    let mut arguments = vec![
+                        params["textDocument"]["uri"].clone(),
+                        params["position"]["line"].clone(),
+                        params["position"]["character"].clone(),
+                        json!(include_declaration),
+                    ];
                     if sources {
-                        arguments.as_array_mut().expect("arguments").push(json!("sources"));
+                        arguments.push(json!("sources"));
                     }
                     #[derive(serde::Deserialize)]
                     struct JavaReference {
