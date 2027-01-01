@@ -361,7 +361,7 @@ impl Settings {
 /// Reconstructs `ModelEntry` items from a persisted OpenIDEA `CatalogData` snapshot
 /// (e.g. `models.json`) so cold-start `session/load` does not block on a remote `models.list`
 /// RPC before resuming a local Copilot session.
-pub(super) fn entries_from_catalog_data(catalog: &crate::catalogs::CatalogData) -> Vec<ModelEntry> {
+pub(super) fn entries_from_catalog_data(catalog: &crate::providers::catalogs::CatalogData) -> Vec<ModelEntry> {
     let Some(model_opt) = catalog.model_option() else {
         return Vec::new();
     };

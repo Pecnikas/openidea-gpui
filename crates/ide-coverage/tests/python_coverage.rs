@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn python_with(modules: &str) -> bool {
-    Command::new("python3").args(["-c", &format!("import {modules}")]).output().is_ok_and(|o| o.status.success())
+    ide_core::needs::works("coverage.py", "python3", &["-c", &format!("import {modules}")])
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -33,7 +33,7 @@ fn fixture() -> PathBuf {
 #[test]
 fn a_pytest_run_with_coverage_reports_models_py_with_its_missed_lines() {
     if !python_with("pytest, coverage") {
-        return eprintln!("skipped: python3 without pytest and coverage.py");
+        return;
     }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
@@ -80,7 +80,7 @@ fn a_pytest_run_with_coverage_reports_models_py_with_its_missed_lines() {
 #[test]
 fn shared_and_exclusive_lines_are_attributed_to_pytest_node_ids_per_run() {
     if !python_with("pytest, coverage") {
-        return eprintln!("skipped: python3 without pytest and coverage.py");
+        return;
     }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
