@@ -9,11 +9,11 @@ A code plugin is a WebAssembly **component** (component model, WASI preview 2) t
 
 | Part       | Where                                                                                                      | Role                                                                                                                             |
 | ---------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Plugin API | [`wit/`](https://github.com/l0ng-ai/openidea/tree/main/wit)                                                | The contract: the WIT package `openidea:plugin@1.7.0`, its interfaces and worlds                                                 |
-| Rust SDK   | [`sdk/rust/openidea-plugin`](https://github.com/l0ng-ai/openidea/tree/main/sdk/rust/openidea-plugin)       | Typed wrappers over the WIT, the `Plugin` trait, `register_plugin!`, and a mock host for `cargo test`                            |
-| Packages   | [`crates/ide-extension`](https://github.com/l0ng-ai/openidea/tree/main/crates/ide-extension)               | The manifest, capabilities and their risk, the grant ledger, contribution points, `.oiplugin` packages and the marketplace index |
-| Runtime    | [`crates/ide-plugin`](https://github.com/l0ng-ai/openidea/tree/main/crates/ide-plugin)                     | The wasmtime engine, one `Store` per plugin, limits, and one actor thread per active plugin                                      |
-| Host       | [`crates/ide-host/src/plugins`](https://github.com/l0ng-ai/openidea/tree/main/crates/ide-host/src/plugins) | Implements the host API, installs and supervises plugins; the same code runs in the desktop app and in `openidea-server`         |
+| Plugin API | [`wit/`](https://github.com/Pecnikas/openidea-gpui/tree/main/wit)                                                | The contract: the WIT package `openidea:plugin@1.7.0`, its interfaces and worlds                                                 |
+| Rust SDK   | [`sdk/rust/openidea-plugin`](https://github.com/Pecnikas/openidea-gpui/tree/main/sdk/rust/openidea-plugin)       | Typed wrappers over the WIT, the `Plugin` trait, `register_plugin!`, and a mock host for `cargo test`                            |
+| Packages   | [`crates/ide-extension`](https://github.com/Pecnikas/openidea-gpui/tree/main/crates/ide-extension)               | The manifest, capabilities and their risk, the grant ledger, contribution points, `.oiplugin` packages and the marketplace index |
+| Runtime    | [`crates/ide-plugin`](https://github.com/Pecnikas/openidea-gpui/tree/main/crates/ide-plugin)                     | The wasmtime engine, one `Store` per plugin, limits, and one actor thread per active plugin                                      |
+| Host       | [`crates/ide-host/src/plugins`](https://github.com/Pecnikas/openidea-gpui/tree/main/crates/ide-host/src/plugins) | Implements the host API, installs and supervises plugins; the same code runs in the desktop app and in `openidea-server`         |
 
 For how the host is put together internally, see [Plugin host](/en/contribute/architecture/plugin-host) in the contributor docs.
 
@@ -81,7 +81,7 @@ Every call into a plugin is bounded:
 | Memory                                                                        | 256 MiB of linear memory                                                     |
 | Idle instance                                                                 | Reclaimed after 5 minutes without calls                                      |
 
-Waiting for the user (a picker, an input box, a confirmation) does not count against the time limit. Individual host functions have their own caps (file sizes, number of handles, response sizes), listed in [`plugins/README.md`](https://github.com/l0ng-ai/openidea/blob/main/plugins/README.md).
+Waiting for the user (a picker, an input box, a confirmation) does not count against the time limit. Individual host functions have their own caps (file sizes, number of handles, response sizes), listed in [`plugins/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/plugins/README.md).
 
 ## Threads and crashes
 
