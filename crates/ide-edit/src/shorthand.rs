@@ -26,7 +26,7 @@ fn script(language: &str, text: &str, offset: usize) -> Option<(&'static str, Ra
 fn on_property(language: &str, text: &str, offset: usize) -> bool {
     let Some((language, range)) = script(language, text, offset) else { return false };
     let (source, at) = (&text[range.clone()], offset - range.start);
-    let found = crate::edit::literals::SYNTAX.with_parsed(&LanguageId::new(language), source, &|| false, |parsed| {
+    let found = crate::literals::SYNTAX.with_parsed(&LanguageId::new(language), source, &|| false, |parsed| {
         [Some(at), at.checked_sub(1)].into_iter().flatten().any(|at| {
             let node = parsed.tree.root_node().descendant_for_byte_range(at, at + 1);
             node.is_some_and(|n| n.kind() == "shorthand_property_identifier")
