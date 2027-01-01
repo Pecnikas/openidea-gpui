@@ -2154,17 +2154,8 @@ fn settle_log(rig: &mut Rig) {
     }
 }
 
-fn show_checks(rig: &mut Rig, panel: &Entity<ide_gpui::git::LogPanel>, until: &'static str) {
+fn show_checks(rig: &mut Rig, panel: &Entity<ide_gpui::git::LogPanel>) {
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.pick_view(5, cx)));
-    for _ in 0..50 {
-        rig.cx.executor().advance_clock(std::time::Duration::from_millis(50));
-        rig.cx.run_until_parked();
-        rig.cx.update(|window, _| window.refresh());
-        if rig.cx.debug_bounds(until).is_some() {
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
 }
 
 #[gpui_kit::test]
@@ -2221,7 +2212,11 @@ fn the_github_checks_column_shows_a_state_icon_per_commit_from_a_local_server(cx
     settle_log(&mut rig);
     assert!(rig.cx.debug_bounds("git-check-0-success").is_none(), "off by default");
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0, "nothing is asked while the column is off");
-    show_checks(&mut rig, &panel, "git-check-2-pending");
+    show_checks(&mut rig, &panel);
+    rig.until_clocked("the states", |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.debug_bounds("git-check-2-pending").is_some()
+    });
     assert!(rig.cx.debug_bounds("git-check-0-success").is_some());
     assert!(rig.cx.debug_bounds("git-check-1-failure").is_some());
     assert!(rig.cx.debug_bounds("git-check-2-pending").is_some());
@@ -2240,7 +2235,8 @@ fn checks_stay_empty(cx: &mut TestAppContext, remote: &str, asks: bool) {
             Err(ide_core::IdeError::unavailable("not logged in"))
         }))
     });
-    show_checks(&mut rig, &panel, "never");
+    show_checks(&mut rig, &panel);
+    rig.settle(std::time::Duration::from_millis(2500));
     for name in ["git-check-0-success", "git-check-0-failure", "git-check-0-pending"] {
         assert!(rig.cx.debug_bounds(name).is_none());
     }
@@ -2283,7 +2279,8 @@ fn the_github_checks_column_runs_no_gh_in_an_untrusted_project(cx: &mut TestAppC
             Ok(String::new())
         }))
     });
-    show_checks(&mut rig, &panel, "never");
+    show_checks(&mut rig, &panel);
+    rig.settle(std::time::Duration::from_millis(2500));
     settle_log(&mut rig);
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
 }
@@ -2309,7 +2306,8 @@ fn the_github_checks_column_asks_in_serial_batches_of_at_most_twenty(cx: &mut Te
             Err(ide_core::IdeError::unavailable("offline"))
         }))
     });
-    show_checks(&mut rig, &panel, "never");
+    show_checks(&mut rig, &panel);
+    rig.settle(std::time::Duration::from_millis(2500));
     for _ in 0..30 {
         settle_log(&mut rig);
     }

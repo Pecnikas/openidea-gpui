@@ -20,9 +20,10 @@ const UNUSED_LOCAL: &str = "Java(536870973)";
 
 fn wait_for(rig: &mut Rig, what: &str, limit: Duration, done: impl Fn(&mut Rig) -> bool) {
     let end = Instant::now() + limit;
+    let mut clock = common::Clock::running();
     while !done(rig) {
         assert!(Instant::now() < end, "timed out waiting for {what}");
-        rig.cx.executor().advance_clock(Duration::from_millis(200));
+        clock.follow(&mut rig.cx);
         rig.cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(20));
     }

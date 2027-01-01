@@ -57,7 +57,7 @@ impl Rig {
     /// `until` with the test clock running as fast as the wall clock, so the timers of retrying code (`when_synced`)
     /// fire as they would in the app, and no sooner than the host can answer.
     pub fn until_clocked(&mut self, what: &str, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
-        let mut clock = Clock::still_for(Duration::ZERO);
+        let mut clock = Clock::running();
         self.wait(what, |cx| {
             clock.follow(cx);
             done(cx)
@@ -90,6 +90,10 @@ pub struct Clock {
 impl Clock {
     pub fn still_for(span: Duration) -> Self {
         Self { followed: Instant::now() + span }
+    }
+
+    pub fn running() -> Self {
+        Self::still_for(Duration::ZERO)
     }
 
     /// Catches up with the wall clock in steps, so the answers that are in already are seen between two timers. After

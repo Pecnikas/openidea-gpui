@@ -49,8 +49,9 @@ fn paste_into_go(cx: &mut TestAppContext, at: (u32, u32), linewise: bool) -> (St
     rig.cx.run_until_parked();
     rig.cx.dispatch_action(Paste);
     let start = Instant::now();
+    let mut clock = common::Clock::running();
     while start.elapsed() < Duration::from_secs(25) {
-        rig.cx.executor().advance_clock(Duration::from_millis(50));
+        clock.follow(&mut rig.cx);
         rig.cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(50));
         if view.read_with(&rig.cx, |v, cx| v.text(cx)).contains("import") {

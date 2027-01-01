@@ -22,9 +22,10 @@ struct Rig {
 impl Rig {
     fn until(&mut self, what: &str, mut done: impl FnMut(&mut Rig) -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
+        let mut clock = common::Clock::running();
         while !done(self) {
             assert!(Instant::now() < end, "timed out waiting for {what}");
-            self.cx.executor().advance_clock(Duration::from_millis(100));
+            clock.follow(&mut self.cx);
             self.cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(5));
         }

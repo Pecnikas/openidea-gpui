@@ -47,13 +47,5 @@ fn the_status_bar_shows_the_schema_of_a_json_file(cx: &mut TestAppContext) {
     rig.trust();
     let file = rig.project().join("config.json");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
-    for _ in 0..200 {
-        rig.cx.executor().advance_clock(Duration::from_millis(500));
-        std::thread::sleep(Duration::from_millis(20));
-        rig.cx.run_until_parked();
-        if rig.cx.debug_bounds("status-schema").is_some() {
-            return;
-        }
-    }
-    panic!("no schema in the status bar");
+    rig.until_clocked("the schema in the status bar", |cx| cx.debug_bounds("status-schema").is_some());
 }

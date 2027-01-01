@@ -75,11 +75,8 @@ fn the_pointer_over_a_squiggle_shows_the_diagnostic_once(cx: &mut TestAppContext
         pressed_button: None,
         modifiers: gpui_kit::Modifiers::default(),
     });
-    for _ in 0..40 {
-        rig.cx.executor().advance_clock(std::time::Duration::from_millis(50));
-        rig.cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    rig.until_clocked("the message", |cx| state.read_with(cx, |s, _| s.diagnostic_popover().is_some()));
+    rig.settle(std::time::Duration::from_secs(1));
     state.read_with(&rig.cx, |s, _| {
         assert!(s.diagnostic_popover().is_some(), "the kit popover shows the message");
         assert!(s.hover_popover().is_none(), "and the hover does not repeat it");

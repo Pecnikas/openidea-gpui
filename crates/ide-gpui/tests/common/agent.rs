@@ -93,7 +93,7 @@ pub fn until(cx: &mut VisualTestContext, what: &str, done: impl FnMut(&mut Visua
 
 /// `until` with the test clock running from the start, as `Rig::until_clocked`.
 pub fn until_clocked(cx: &mut VisualTestContext, what: &str, done: impl FnMut(&mut VisualTestContext) -> bool) {
-    wait(cx, Clock::still_for(Duration::ZERO), what, done);
+    wait(cx, Clock::running(), what, done);
 }
 
 fn wait(

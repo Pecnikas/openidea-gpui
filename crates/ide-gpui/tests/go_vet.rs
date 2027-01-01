@@ -19,9 +19,10 @@ fn go_available() -> bool {
 
 fn wait(rig: &mut Rig, what: &str, done: impl Fn(&Rig) -> bool) {
     let end = Instant::now() + Duration::from_secs(60);
+    let mut clock = common::Clock::running();
     while !done(rig) {
         assert!(Instant::now() < end, "timed out waiting for {what}");
-        rig.cx.executor().advance_clock(Duration::from_millis(100));
+        clock.follow(&mut rig.cx);
         rig.cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }

@@ -1,5 +1,7 @@
 //! The in-window menus answer the keyboard as the web's: arrows, Right and Left for submenus, typed text filters, Enter, Escape.
 
+mod common;
+
 use gpui_kit::{
     AppContext as _, Entity, Modifiers, MouseButton, ParentElement as _, Styled as _, TestAppContext,
     VisualTestContext, WindowOptions,
@@ -19,9 +21,10 @@ struct Rig {
 impl Rig {
     fn until(&mut self, what: &str, mut done: impl FnMut(&mut Rig) -> bool) {
         let end = Instant::now() + Duration::from_secs(20);
+        let mut clock = common::Clock::running();
         while !done(self) {
             assert!(Instant::now() < end, "timed out waiting for {what}");
-            self.cx.executor().advance_clock(Duration::from_millis(100));
+            clock.follow(&mut self.cx);
             self.cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(5));
         }

@@ -37,9 +37,10 @@ fn show(rig: &mut Rig) {
 /// `until` for what a timer of the project's watcher brings: the test clock does not run by itself.
 fn until_ticking(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
     let end = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let mut clock = common::Clock::running();
     while !done(&mut rig.cx) {
         assert!(std::time::Instant::now() < end, "timed out waiting for {what}");
-        rig.cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        clock.follow(&mut rig.cx);
         rig.cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(5));
     }

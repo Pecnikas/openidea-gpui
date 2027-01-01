@@ -867,13 +867,10 @@ fn a_late_import_is_dropped_when_the_text_above_it_changed(cx: &mut TestAppConte
         })
     });
     rig.cx.simulate_keystrokes("#");
-    for _ in 0..100 {
-        rig.cx.executor().advance_clock(Duration::from_millis(30));
-        rig.cx.run_until_parked();
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    let log = rig.dir.path().join("fake_ls.log");
+    rig.until_clocked("the answer of the server", |_| common::asked_in(&log, "completionItem/resolve") >= 1);
+    rig.settle(Duration::from_millis(1500));
     assert_eq!(three.read_with(&rig.cx, |e, _| e.value().to_string()), "#slow\nadd_one()");
-    assert!(rig.asked("completionItem/resolve") >= 1, "the server was asked and answered");
 }
 
 #[gpui_kit::test]

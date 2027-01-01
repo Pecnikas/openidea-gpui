@@ -151,9 +151,10 @@ fn ran(rig: &Rig) -> Vec<String> {
 /// Lets the app work for a while, to see that something does not happen.
 fn idle(rig: &mut Rig) {
     let end = Instant::now() + Duration::from_secs(2);
+    let mut clock = common::Clock::running();
     while Instant::now() < end {
         std::thread::sleep(Duration::from_millis(50));
-        rig.cx.executor().advance_clock(Duration::from_millis(100));
+        clock.follow(&mut rig.cx);
         rig.cx.run_until_parked();
     }
 }

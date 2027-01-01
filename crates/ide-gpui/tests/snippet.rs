@@ -174,15 +174,8 @@ fn the_import_of_the_accepted_item_is_added_not_of_its_namesake(cx: &mut TestApp
     let state = open(&mut rig);
     accept(&mut rig, &state, "b", 2);
     rig.cx.simulate_keystrokes("down");
-    for _ in 0..100 {
-        rig.cx.executor().advance_clock(Duration::from_millis(100));
-        rig.cx.run_until_parked();
-        if rig.asked("completionItem/resolved") >= 2 {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    assert!(rig.asked("completionItem/resolved") >= 2, "the resolve answers did not come");
+    let log = rig.dir.path().join("fake_ls.log");
+    rig.until_clocked("the resolve answers", |_| common::asked_in(&log, "completionItem/resolved") >= 2);
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("enter");
     // The server logs a reply before the editor receives it. Enter may take the late-import path.

@@ -61,9 +61,10 @@ fn docs_after_down(cx: &mut TestAppContext, setting: bool) -> Option<Vec<Option<
     loop {
         rig.cx.simulate_keystrokes("S");
         let until = Instant::now() + Duration::from_secs(8);
+        let mut clock = common::Clock::running();
         while Instant::now() < until {
             std::thread::sleep(Duration::from_millis(100));
-            rig.cx.executor().advance_clock(Duration::from_millis(100));
+            clock.follow(&mut rig.cx);
             rig.cx.run_until_parked();
             if state.read_with(&rig.cx, |s, _| s.completion_menu_state().items.len() > 3) {
                 break;
@@ -79,9 +80,10 @@ fn docs_after_down(cx: &mut TestAppContext, setting: bool) -> Option<Vec<Option<
     for _ in 0..6 {
         rig.cx.simulate_keystrokes("down");
         let until = Instant::now() + Duration::from_secs(4);
+        let mut clock = common::Clock::running();
         while Instant::now() < until {
             std::thread::sleep(Duration::from_millis(100));
-            rig.cx.executor().advance_clock(Duration::from_millis(100));
+            clock.follow(&mut rig.cx);
             rig.cx.run_until_parked();
         }
         // What the panel renders: the documentation of the selected row.

@@ -41,15 +41,10 @@ fn click(rig: &mut Rig, name: &'static str) {
 
 fn error(rig: &mut Rig, view: &Entity<DocView>, of: fn(&DocView) -> Option<String>) -> Option<String> {
     let mut found = None;
-    for _ in 0..200 {
-        rig.cx.executor().advance_clock(std::time::Duration::from_millis(50));
-        std::thread::sleep(std::time::Duration::from_millis(5));
-        rig.cx.run_until_parked();
-        found = view.read_with(&rig.cx, |v, _| of(v));
-        if found.is_some() {
-            break;
-        }
-    }
+    rig.until_clocked("the refusal", |cx| {
+        found = view.read_with(cx, |v, _| of(v));
+        found.is_some()
+    });
     found
 }
 

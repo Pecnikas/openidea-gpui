@@ -3,8 +3,9 @@
 mod common;
 
 use common::{Rig, rig_fake};
-use gpui_kit::{Entity, TestAppContext};
+use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use ide_gpui::editor::DocView;
+use ide_gpui::workspace::Workspace;
 
 fn view(rig: &Rig) -> Entity<DocView> {
     rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).expect("an open tab")
@@ -26,7 +27,11 @@ fn open(rig: &mut Rig, body_len: usize) {
 }
 
 fn session(rig: &Rig) -> bool {
-    view(rig).read_with(&rig.cx, |v, _| v.rename_active())
+    session_in(&rig.ws, &rig.cx)
+}
+
+fn session_in(ws: &Entity<Workspace>, cx: &VisualTestContext) -> bool {
+    ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).rename_active()))
 }
 
 fn start(rig: &mut Rig) {
@@ -37,15 +42,8 @@ fn start_at(rig: &mut Rig, at: usize) {
     let state = view(rig).read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(at..at, cx)));
     rig.cx.simulate_keystrokes("shift-f6");
-    for _ in 0..50 {
-        if session(rig) {
-            break;
-        }
-        rig.cx.executor().advance_clock(std::time::Duration::from_millis(100));
-        rig.cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert!(session(rig), "the session started");
+    let ws = rig.ws.clone();
+    rig.until_clocked("the session", |cx| session_in(&ws, cx));
 }
 
 const BODY: &[u8] = b"let foo = 1;\nuse(foo);\n";
@@ -74,29 +72,14 @@ fn enter_renames_through_the_server_from_the_original_text(cx: &mut TestAppConte
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("enter");
-    let v = view(&rig);
-    for _ in 0..100 {
-        if v.read_with(&rig.cx, |v, cx| v.text(cx)) == "let bar = 1;\nuse(bar);\n" && !session(&rig) {
-            break;
-        }
-        rig.cx.executor().advance_clock(std::time::Duration::from_millis(100));
-        rig.cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert_eq!(text(&rig), "let bar = 1;\nuse(bar);\n");
-    assert!(!session(&rig));
+    settle(&mut rig, "let bar = 1;\nuse(bar);\n");
 }
 
 fn settle(rig: &mut Rig, want: &str) {
-    let v = view(rig);
-    for _ in 0..100 {
-        if v.read_with(&rig.cx, |v, cx| v.text(cx)) == want && !session(rig) {
-            break;
-        }
-        rig.cx.executor().advance_clock(std::time::Duration::from_millis(100));
-        rig.cx.run_until_parked();
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    let (ws, v) = (rig.ws.clone(), view(rig));
+    rig.until_clocked(&format!("{want:?} and the end of the session"), |cx| {
+        v.read_with(cx, |v, cx| v.text(cx)) == want && !session_in(&ws, cx)
+    });
 }
 
 #[gpui_kit::test]
@@ -139,7 +122,8 @@ fn an_edit_outside_the_name_ends_the_session_and_undo_stays_consistent(cx: &mut 
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("cmd-d");
-    settle(&mut rig, "");
+    let ws = rig.ws.clone();
+    rig.until_clocked("the end of the session", |cx| !session_in(&ws, cx));
     for _ in 0..3 {
         rig.cx.update(|window, _| window.refresh());
         rig.cx.run_until_parked();
