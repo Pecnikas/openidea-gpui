@@ -350,6 +350,24 @@ fn a_needed_job_that_does_not_exist_is_reported(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_stage_that_is_not_listed_is_reported_and_fixed(cx: &mut TestAppContext) {
+    let text = "stages: [build, test]\na:\n  stage: biu|ld\n  script: x\n";
+    let mut open = Open::new(cx, ".gitlab-ci.yml", text);
+    let (ws, state) = (open.rig.ws.clone(), open.state.clone());
+    let reported = move |cx: &mut VisualTestContext| -> Vec<String> {
+        ws.read_with(cx, |w, cx| {
+            let file = w.active_editor(cx).unwrap().read(cx).path.clone();
+            w.intel().read(cx).diagnostics_for(&file).iter().map(|d| d.message.clone()).collect()
+        })
+    };
+    let r = reported.clone();
+    open.rig.until("the stage", move |cx| r(cx) == ["The pipeline has no stage 'biuld'"]);
+    open.rig.cx.dispatch_action(ide_gpui::lsp::ApplyQuickFix);
+    open.rig.until("the fix", move |cx| state.read_with(cx, |s, _| s.text().to_string().contains("stage: build\n")));
+    open.rig.until_clocked("no problems", move |cx| reported(cx).is_empty());
+}
+
+#[gpui_kit::test]
 fn the_caret_keeps_the_vertical_scroll_offset(cx: &mut TestAppContext) {
     let mut open = Open::new(cx, "a.txt", &format!("|{}", "line\n".repeat(300)));
     let state = open.state.clone();
