@@ -39,7 +39,7 @@ pub struct PytestFixture {
     pub name: String,
     /// That name in the source: the function name, or the `name=` string's content.
     pub selection: Range,
-    /// The class whose method it is; only that class's tests see it.
+    /// The class whose method it is, `Outer.Inner` for a nested one; only the tests in that class see it.
     pub class: Option<String>,
     /// Named by `name="…"`: renaming it leaves the function alone.
     pub by_argument: bool,
@@ -131,13 +131,14 @@ pub fn visible_fixtures(layers: &[&PytestModule], class: Option<&str>) -> Vec<(u
     visible(layers, class).filter(|&(l, f)| seen.insert(layers[l].fixtures[f].name.as_str())).collect()
 }
 
-/// Every fixture visible from `class` in `layers[0]`, nearest first: the class's own, then
-/// the module's, then each later layer's module-level ones. Within one scope the last
+/// Every fixture visible from `class` in `layers[0]`, nearest first: the class's own, then those of the classes
+/// around it, the module's, then each later layer's module-level ones. Within one scope the last
 /// definition of a name wins, as Python rebinds it.
 fn visible<'a>(layers: &'a [&'a PytestModule], class: Option<&'a str>) -> impl Iterator<Item = (usize, usize)> + 'a {
     let scopes = layers.iter().enumerate().flat_map(move |(l, m)| {
-        let own = (l == 0).then_some(class).flatten().map(|c| (l, m, Some(c)));
-        own.into_iter().chain(std::iter::once((l, m, None)))
+        let own = (l == 0).then_some(class).flatten();
+        let classes = std::iter::successors(own, |c| c.rsplit_once('.').map(|(outer, _)| outer));
+        classes.map(move |c| (l, m, Some(c))).chain(std::iter::once((l, m, None)))
     });
     scopes.flat_map(|(l, m, scope)| {
         let mut seen = HashSet::new();
@@ -158,7 +159,7 @@ fn extract(tree: &Tree, text: &str) -> PytestModule {
     let root = tree.root_node();
     let mut cursor = root.walk();
     for node in root.named_children(&mut cursor) {
-        statement(node, None, text, &idx, &mut out);
+        statement(node, text, &idx, &mut out);
     }
     // `usefixtures` / `getfixturevalue` calls wherever they are.
     if has_fixture_calls(text) {
@@ -178,47 +179,79 @@ fn has_fixture_calls(text: &str) -> bool {
     text.contains("usefixtures") || text.contains("getfixturevalue")
 }
 
-/// A top-level statement, or one in a class body (`class` set).
-fn statement(node: Node, class: Option<&str>, text: &str, idx: &LineIndex, out: &mut PytestModule) {
-    let (definition, decorators) = match node.kind() {
-        "decorated_definition" => {
-            let mut c = node.walk();
-            let decorators: Vec<Node> = node.children(&mut c).filter(|n| n.kind() == "decorator").collect();
-            let Some(definition) = node.child_by_field_name("definition") else { return };
-            (definition, decorators)
+/// A top-level statement.
+fn statement(node: Node, text: &str, idx: &LineIndex, out: &mut PytestModule) {
+    match node.kind() {
+        "decorated_definition" | "function_definition" | "class_definition" => {
+            definition(node, None, &[], text, idx, out)
         }
-        _ => (node, Vec::new()),
-    };
-    match definition.kind() {
-        "function_definition" => function(definition, &decorators, class, &[], text, idx, out),
-        "class_definition" if class.is_none() => {
-            let Some(name) = definition.child_by_field_name("name") else { return };
-            let name = slice(name, text);
-            let Some(body) = definition.child_by_field_name("body") else { return };
-            // `@pytest.mark.parametrize` on the class names arguments of every test in it.
-            let class_args = parametrized(&decorators, text, idx);
-            let mut c = body.walk();
-            for child in body.named_children(&mut c) {
-                let (def, decs) = match child.kind() {
-                    "decorated_definition" => {
-                        let mut c2 = child.walk();
-                        let decs: Vec<Node> = child.children(&mut c2).filter(|n| n.kind() == "decorator").collect();
-                        match child.child_by_field_name("definition") {
-                            Some(d) => (d, decs),
-                            None => continue,
-                        }
-                    }
-                    _ => (child, Vec::new()),
-                };
-                if def.kind() == "function_definition" {
-                    function(def, &decs, Some(name), &class_args, text, idx, out);
-                }
-            }
+        "expression_statement" => {
+            plugins(node, text, idx, &mut out.plugins);
+            assigned_fixture(node, text, idx, out);
         }
-        "expression_statement" if class.is_none() => plugins(definition, text, idx, &mut out.plugins),
-        "import_from_statement" if class.is_none() => imports(definition, text, &mut out.imports),
+        "import_from_statement" => imports(node, text, &mut out.imports),
         _ => {}
     }
+}
+
+/// A function or class, with its decorators, at the top level or in the body of `class`, whose tests get `class_args`
+/// from `parametrize`.
+fn definition(
+    node: Node,
+    class: Option<&str>,
+    class_args: &[String],
+    text: &str,
+    idx: &LineIndex,
+    out: &mut PytestModule,
+) {
+    let mut c = node.walk();
+    let decorators: Vec<Node> = node.children(&mut c).filter(|n| n.kind() == "decorator").collect();
+    let inner = if node.kind() == "decorated_definition" { node.child_by_field_name("definition") } else { Some(node) };
+    let Some(inner) = inner else { return };
+    match inner.kind() {
+        "function_definition" => function(inner, &decorators, class, class_args, text, idx, out),
+        "class_definition" => {
+            let (Some(name), Some(body)) = (inner.child_by_field_name("name"), inner.child_by_field_name("body"))
+            else {
+                return;
+            };
+            let name = class.map_or_else(|| text_of(name, text), |c| format!("{c}.{}", slice(name, text)));
+            // `@pytest.mark.parametrize` on the class names arguments of every test in it.
+            let mut args = parametrized(&decorators, text, idx);
+            args.extend_from_slice(class_args);
+            let mut c = body.walk();
+            for child in body.named_children(&mut c) {
+                definition(child, Some(&name), &args, text, idx, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `mocker = pytest.fixture(scope="module")(_mocker)` and `db = pytest.fixture(make_db)`: a fixture without a decorator.
+fn assigned_fixture(statement: Node, text: &str, idx: &LineIndex, out: &mut PytestModule) {
+    let Some(assign) = statement.named_child(0).filter(|n| n.kind() == "assignment") else { return };
+    let (Some(left), Some(right)) = (assign.child_by_field_name("left"), assign.child_by_field_name("right")) else {
+        return;
+    };
+    if left.kind() != "identifier" || right.kind() != "call" {
+        return;
+    }
+    let factory = right.child_by_field_name("function").filter(|f| f.kind() == "call");
+    let direct = || {
+        let args = right.child_by_field_name("arguments")?;
+        let mut c = args.walk();
+        args.named_children(&mut c).any(|a| a.kind() == "identifier").then_some(right)
+    };
+    let Some(named) = factory.or_else(direct).and_then(|call| fixture_call_name(call, text, idx)) else { return };
+    let function = text_of(left, text);
+    out.fixtures.push(PytestFixture {
+        by_argument: named.is_some(),
+        selection: named.as_ref().map_or_else(|| idx.range(left.start_byte(), left.end_byte()), |(_, range)| *range),
+        name: named.map_or_else(|| function.clone(), |(name, _)| name),
+        class: None,
+        function,
+    });
 }
 
 fn function(
@@ -233,7 +266,7 @@ fn function(
     let Some(name_node) = def.child_by_field_name("name") else { return };
     let name = text_of(name_node, text);
     let fixture = decorators.iter().find_map(|d| fixture_decorator(*d, text, idx));
-    let is_test = name.starts_with("test") && class.is_none_or(|c| c.starts_with("Test"));
+    let is_test = name.starts_with("test") && class.is_none_or(|c| c.split('.').all(|c| c.starts_with("Test")));
     if fixture.is_none() && !is_test {
         return;
     }
@@ -485,7 +518,11 @@ fn imports(statement: Node, text: &str, out: &mut Vec<PytestImport>) {
 /// `Some(None)` for `@pytest.fixture` / `@fixture(...)`, `Some(Some((name, range)))` with a
 /// `name="…"` argument, `None` for any other decorator.
 fn fixture_decorator(decorator: Node, text: &str, idx: &LineIndex) -> Option<Option<(String, Range)>> {
-    let expr = decorator.named_child(0)?;
+    fixture_call_name(decorator.named_child(0)?, text, idx)
+}
+
+/// [`fixture_decorator`] of the expression after the `@`.
+fn fixture_call_name(expr: Node, text: &str, idx: &LineIndex) -> Option<Option<(String, Range)>> {
     let (callee, args) = match expr.kind() {
         "call" => (expr.child_by_field_name("function")?, expr.child_by_field_name("arguments")),
         _ => (expr, None),
@@ -507,7 +544,7 @@ fn fixture_decorator(decorator: Node, text: &str, idx: &LineIndex) -> Option<Opt
 }
 
 /// The argument names of `@pytest.mark.parametrize("a, b", …)` decorators that are passed
-/// directly (no `indirect=`).
+/// directly (not named by `indirect=`, whose arguments go to the fixtures of their names).
 fn parametrized(decorators: &[Node], text: &str, idx: &LineIndex) -> Vec<String> {
     let mut out = Vec::new();
     for d in decorators {
@@ -519,26 +556,31 @@ fn parametrized(decorators: &[Node], text: &str, idx: &LineIndex) -> Vec<String>
         let Some(args) = call.child_by_field_name("arguments") else { continue };
         let mut c = args.walk();
         let all: Vec<Node> = args.named_children(&mut c).collect();
-        let indirect = all.iter().any(|a| {
-            a.kind() == "keyword_argument"
-                && a.child_by_field_name("name").is_some_and(|n| slice(n, text) == "indirect")
-                && a.child_by_field_name("value").is_some_and(|v| slice(v, text) != "False")
-        });
-        if indirect {
-            continue;
-        }
+        let indirect = all
+            .iter()
+            .find(|a| {
+                a.kind() == "keyword_argument"
+                    && a.child_by_field_name("name").is_some_and(|n| slice(n, text) == "indirect")
+            })
+            .and_then(|a| a.child_by_field_name("value"));
+        let strings = |n: Node| -> Vec<String> {
+            let mut c = n.walk();
+            n.named_children(&mut c).filter_map(|e| string_content(e, text, idx).map(|(s, _)| s)).collect()
+        };
+        let to_fixtures = match indirect {
+            Some(list) if matches!(list.kind(), "list" | "tuple") => strings(list),
+            Some(value) if slice(value, text) != "False" => continue,
+            _ => Vec::new(),
+        };
         let first = all.iter().find(|a| a.kind() != "keyword_argument");
         let names: Vec<String> = match first {
             Some(n) if n.kind() == "string" => string_content(*n, text, idx)
                 .map(|(s, _)| s.split(',').map(|p| p.trim().to_owned()).collect())
                 .unwrap_or_default(),
-            Some(n) if matches!(n.kind(), "list" | "tuple") => {
-                let mut c = n.walk();
-                n.named_children(&mut c).filter_map(|e| string_content(e, text, idx).map(|(s, _)| s)).collect()
-            }
+            Some(n) if matches!(n.kind(), "list" | "tuple") => strings(*n),
             _ => Vec::new(),
         };
-        out.extend(names.into_iter().filter(|n| !n.is_empty()));
+        out.extend(names.into_iter().filter(|n| !n.is_empty() && !to_fixtures.contains(n)));
     }
     out
 }
@@ -579,17 +621,12 @@ fn fixture_call(call: Node, text: &str, idx: &LineIndex, out: &mut PytestModule)
     }
 }
 
-/// The top-level class a node is in, if any.
+/// The class a node is in, if any, `Outer.Inner` for a nested one.
 fn enclosing_class(node: Node, text: &str) -> Option<String> {
-    let mut at = node.parent();
-    let mut class = None;
-    while let Some(n) = at {
-        if n.kind() == "class_definition" {
-            class = n.child_by_field_name("name").map(|c| text_of(c, text));
-        }
-        at = n.parent();
-    }
-    class
+    let classes = std::iter::successors(node.parent(), |n| n.parent()).filter(|n| n.kind() == "class_definition");
+    let mut names: Vec<&str> = classes.filter_map(|n| n.child_by_field_name("name")).map(|n| slice(n, text)).collect();
+    names.reverse();
+    (!names.is_empty()).then(|| names.join("."))
 }
 
 /// `pytest_plugins = "a"`, `= ["a", "b"]` or `= ("a",)`.
@@ -738,6 +775,39 @@ class TestTasks:
         assert_eq!(own.in_fixture.as_deref(), Some("tasks"));
         // The empty `usefixtures` string is still a place to complete.
         assert!(m.slots.iter().any(|s| s.range.start == s.range.end));
+    }
+
+    #[test]
+    fn reads_fixtures_made_by_a_call() {
+        let m = module(
+            "mocker = pytest.fixture()(_mocker)\nclass_mocker = pytest.fixture(scope=\"class\")(_mocker)\ndb = fixture(make_db)\nx = pytest.fixture(name=\"y\")(make)\nno = pytest.fixture(scope=\"class\")\nnor = other(make)\n",
+        );
+        assert_eq!(names(&m), ["mocker", "class_mocker", "db", "y"]);
+        assert_eq!((m.fixtures[1].selection.start.line, m.fixtures[1].selection.end.col), (1, 12));
+        assert!(m.fixtures[3].by_argument && m.fixtures[3].function == "x");
+    }
+
+    #[test]
+    fn a_nested_class_sees_the_fixtures_around_it() {
+        let m = module(
+            "@pytest.fixture\ndef a(): ...\n\nclass TestOuter:\n    @pytest.fixture\n    def a(self, a): ...\n\n    @pytest.mark.parametrize(\"n\", [1])\n    class TestInner:\n        @pytest.fixture\n        def b(self): ...\n\n        async def test_it(self, a, b, n):\n            self.request.getfixturevalue(\"b\")\n",
+        );
+        assert_eq!(names(&m), ["a", "TestOuter.a", "TestOuter.TestInner.b"]);
+        let inner = Some("TestOuter.TestInner");
+        let asked: Vec<&str> = m.uses.iter().filter(|u| u.class.as_deref() == inner).map(|u| u.name.as_str()).collect();
+        assert_eq!(asked, ["a", "b", "b"]);
+        let layers = [&m];
+        assert_eq!(resolve_fixture(&layers, "a", inner, false), Some((0, 1)));
+        assert_eq!(resolve_fixture(&layers, "b", inner, false), Some((0, 2)));
+        assert_eq!(resolve_fixture(&layers, "b", Some("TestOuter"), false), None);
+    }
+
+    #[test]
+    fn indirect_names_the_arguments_that_are_fixtures() {
+        let m = module(
+            "@pytest.mark.parametrize(\"db, n\", [(1, 2)], indirect=[\"db\"])\ndef test_a(db, n): ...\n\n@pytest.mark.parametrize(\"db\", [1], indirect=True)\ndef test_b(db): ...\n\n@pytest.mark.parametrize(\"db\", [1], indirect=False)\ndef test_c(db): ...\n",
+        );
+        assert_eq!(uses(&m), ["Parameter db", "Parameter db"]);
     }
 
     #[test]

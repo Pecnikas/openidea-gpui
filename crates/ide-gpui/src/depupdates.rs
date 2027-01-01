@@ -1,5 +1,6 @@
-//! Newer versions of the dependencies a Gradle build script, version catalog or POM declares, from Maven Central: a hint on
-//! the version string ("Newer version available") and an Alt+Enter fix that writes the newer one.
+//! Newer versions of the dependencies a manifest declares, from the registry of its packages (Maven Central, npm,
+//! PyPI, the Go proxy): a hint on the version ("Newer version available") and an Alt+Enter fix that writes the newer
+//! one. A version the requirement already allows is no news: installing again brings it.
 
 use crate::editor::DocView;
 use crate::lsp::Slot;
@@ -25,13 +26,20 @@ pub struct Update {
 #[derive(Default)]
 pub struct Updates {
     pub items: Vec<Update>,
+    /// Shown as information, as in `Cargo.toml`; those of Gradle and Maven are warnings.
+    quiet: bool,
     task: Option<Task<()>>,
     slot: Slot,
 }
 
 pub fn applies(path: &Path) -> bool {
-    let named = |n: &str| ide_workspace::dependencies::gradle::is_gradle_file(n) || ide_build::maven::pom_name_ok(n);
-    path.file_name().and_then(|n| n.to_str()).is_some_and(named)
+    use ide_workspace::dependencies::{gradle, python};
+    let named = |n: &str| {
+        gradle::is_gradle_file(n)
+            || ide_build::maven::pom_name_ok(n)
+            || matches!(n, "package.json" | "pyproject.toml" | "go.mod")
+    };
+    path.file_name().and_then(|n| n.to_str()).is_some_and(named) || python::is_requirements_path(path, None)
 }
 
 pub fn message(update: &Update) -> String {
@@ -45,7 +53,7 @@ pub fn diags(updates: &Updates) -> Vec<crate::lsp::Diag> {
         .iter()
         .map(|u| crate::lsp::Diag {
             range: u.range.clone(),
-            severity: Severity::Warning,
+            severity: if updates.quiet { Severity::Info } else { Severity::Warning },
             message: message(u),
             typo: false,
             unnecessary: false,
@@ -59,6 +67,9 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
         return;
     }
     let Some(provider) = view.provider() else { return };
+    let name = view.path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let jvm = ide_workspace::dependencies::gradle::is_gradle_file(name) || ide_build::maven::pom_name_ok(name);
+    view.updates.quiet = !jvm;
     let had = !view.updates.items.is_empty();
     view.updates.items.clear();
     if had {
@@ -206,7 +217,11 @@ mod tests {
         assert!(applies(Path::new("/p/build.gradle")));
         assert!(applies(Path::new("/p/app/pom.xml")));
         assert!(applies(Path::new("/p/gradle/libs.versions.toml")));
-        assert!(!applies(Path::new("/p/Cargo.toml")));
+        for name in ["web/package.json", "pyproject.toml", "requirements-dev.txt", "go.mod"] {
+            assert!(applies(&Path::new("/p").join(name)), "{name}");
+        }
+        assert!(!applies(Path::new("/p/Cargo.toml")), "`manifest` checks it");
+        assert!(!applies(Path::new("/p/tsconfig.json")) && !applies(Path::new("/p/go.sum")));
         assert!(!applies(Path::new("/p/src/Main.kt")));
     }
 
