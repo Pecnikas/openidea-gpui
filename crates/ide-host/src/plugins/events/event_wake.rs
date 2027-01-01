@@ -2,7 +2,7 @@
 use parking_lot::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-/// A flag the event pump waits on between [`flush_events`](super::PluginHost::flush_events)
+/// A flag the event pump waits on between [`flush_events`](crate::plugins::PluginHost::flush_events)
 /// calls: waking it early costs one notification, an idle pump still wakes only on its
 /// timeout. A notification made while the pump is busy is kept for its next wait.
 #[derive(Default)]

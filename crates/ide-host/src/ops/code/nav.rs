@@ -1,17 +1,17 @@
-use super::pydantic_fields::{PydanticFieldAt, check as pydantic_check, field_at as pydantic_field_at};
-use super::pytest_fixture_types::{FixtureTypes, fixture_types};
-use super::pytest_fixtures::{
+use crate::Host;
+use crate::Project;
+use crate::ops::pydantic_fields::{PydanticFieldAt, check as pydantic_check, field_at as pydantic_field_at};
+use crate::ops::pytest_fixture_types::{FixtureTypes, fixture_types};
+use crate::ops::pytest_fixtures::{
     PytestFixtureAt, PytestFixtureRename, PytestFixtureTarget, PytestFixtureUsages, PytestMarker, fixture_at,
     fixture_target, fixture_usages, markers as pytest_markers, rename_fixture,
 };
-use super::python_stubs::{
+use crate::ops::python_stubs::{
     FileMeta, PythonStubLinks, counterpart_candidates, file_targets_cached, match_targets, module_name,
     open_targets_cached, stub_path,
 };
-use super::string_keys::{StringKeys, string_keys};
-use super::{blocking, library_files};
-use crate::Host;
-use crate::Project;
+use crate::ops::string_keys::{StringKeys, string_keys};
+use crate::ops::{blocking, library_files};
 use ide_command::command;
 use ide_core::{Diagnostic, DocId, IdeResult, IpcPath, LanguageId, Location, Pos, Range, RequestId, SymbolKind};
 use ide_index::python_library::{PythonImportCandidate, PythonLibraries};
@@ -358,7 +358,7 @@ pub async fn web_sass_members(host: &Host, window: &str, doc: DocId) -> IdeResul
         if text.is_empty() {
             return Ok(Vec::new());
         }
-        let read = |path: &Path| super::string_keys::text_of(&project, path);
+        let read = |path: &Path| crate::ops::string_keys::text_of(&project, path);
         let found = sass_members::visible(&text, &snap.path, indented, Some(&project.root), &read);
         // Members of one file come in a row, and its text turns each byte range into a position.
         let mut current: Option<(PathBuf, ide_text::Document)> = None;
@@ -419,7 +419,7 @@ fn python_libraries_of(config_dir: &Path, project: &Project, path: &Path) -> Vec
     if let Some(dir) = holding {
         return vec![dir.to_path_buf()];
     }
-    super::python::recent_effective_python(config_dir, project, path)
+    crate::ops::python::recent_effective_python(config_dir, project, path)
         .map(|environment| environment.site_packages)
         .unwrap_or_default()
 }
@@ -507,7 +507,7 @@ const PYTHON_KEYWORDS: [&str; 35] = [
 ];
 
 fn importable_python_module(root: &Path, roots: &ide_workspace::ProjectRoots, path: &Path) -> Option<String> {
-    let (module, base) = super::refactor::python_module(root, roots, path, false)?;
+    let (module, base) = crate::ops::refactor::python_module(root, roots, path, false)?;
     let mut parts: Vec<&str> = module.split('.').filter(|part| *part != "__init__").collect();
     // A root that is itself a package (`tests/__init__.py`) is imported by its own name too.
     let mut base = Path::new(&base);
@@ -824,8 +824,8 @@ pub async fn nav_python_stubs(host: &Host, window: &str, doc: DocId) -> IdeResul
         }
         let path = PathBuf::from(snap.path.clone());
         // Modules are found in the project's Python roots and the interpreter's site-packages.
-        let mut search = super::python::recent_paths(&project);
-        if let Some(environment) = super::python::recent_python(&project) {
+        let mut search = crate::ops::python::recent_paths(&project);
+        if let Some(environment) = crate::ops::python::recent_python(&project) {
             search.extend(environment.site_packages);
         }
         let module = module_name(&path, &search);
@@ -947,7 +947,7 @@ pub async fn nav_csharp_unused_types(
     known: Vec<String>,
     limit: u32,
 ) -> IdeResult<Vec<crate::ops::csharp_unused::CsharpTypeUse>> {
-    super::csharp_unused::check(host, window, request, doc, known, limit).await
+    crate::ops::csharp_unused::check(host, window, request, doc, known, limit).await
 }
 
 static PYTHON_LIBRARIES: std::sync::LazyLock<PythonLibraries> = std::sync::LazyLock::new(Default::default);
@@ -986,7 +986,7 @@ pub async fn nav_python_library_imports(
         if language.as_str() != "python" {
             return Ok(Vec::new());
         }
-        let Some(environment) = super::python::recent_effective_python(&config_dir, &project, &path) else {
+        let Some(environment) = crate::ops::python::recent_effective_python(&config_dir, &project, &path) else {
             return Ok(Vec::new());
         };
         let roots = environment.site_packages;

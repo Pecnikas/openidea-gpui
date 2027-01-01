@@ -2,8 +2,8 @@
 //! network runtime while the plugin's instance serves other calls, keep their
 //! outcome until the plugin polls it, and are cancelled when their handle is
 //! dropped or the plugin stops.
-use super::api::net_runtime;
-use super::event_wake::EventWake;
+use crate::plugins::api::net_runtime;
+use crate::plugins::event_wake::EventWake;
 use ide_core::CancellationToken;
 use ide_plugin::{HostError, HttpResponse};
 use parking_lot::Mutex;
@@ -23,7 +23,7 @@ struct Entry {
 }
 
 #[derive(Default)]
-pub(super) struct NetRequests {
+pub(in crate::plugins) struct NetRequests {
     next: AtomicU64,
     entries: Arc<Mutex<HashMap<(String, u64), Entry>>>,
     /// The event pump, woken when a request with a completion timer finishes.

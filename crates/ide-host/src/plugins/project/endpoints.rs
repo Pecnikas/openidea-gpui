@@ -1,7 +1,7 @@
 //! `[[contributes.endpoints]]`: HTTP routes a plugin finds in a project. The UI
 //! asks for them (`plugin_endpoints`); the host caches each plugin's list per
 //! project until a file matching its globs changes, then emits `EndpointsChanged`.
-use super::{PluginEvent, PluginHost};
+use crate::plugins::{PluginEvent, PluginHost};
 use ide_core::{IdeResult, ipc_path::to_ipc};
 use ide_extension::{Capability, Package, UiDecl, decode};
 use ide_plugin::{Endpoint, HostError, Invocation};
@@ -12,7 +12,7 @@ use std::{
     sync::Arc,
 };
 
-pub(super) const POINT: &str = "endpoints";
+pub(in crate::plugins) const POINT: &str = "endpoints";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -20,7 +20,7 @@ struct Decl {
     files: Vec<String>,
 }
 
-pub(super) fn declaration(pkg: &Package, value: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn declaration(pkg: &Package, value: toml::Value) -> Result<UiDecl, String> {
     let d: Decl = decode(POINT, value)?;
     pkg.manifest.needs_api("contributes.endpoints", 3)?;
     if pkg.manifest.wasm.is_none() || d.files.is_empty() || d.files.len() > 64 {
@@ -62,7 +62,7 @@ pub struct PluginEndpoint {
 }
 
 #[derive(Default)]
-pub(super) struct Endpoints {
+pub(in crate::plugins) struct Endpoints {
     /// Bumped by every invalidation: a list computed across one is kept but not trusted.
     epoch: u64,
     cache: BTreeMap<(String, PathBuf), Cached>,
@@ -126,7 +126,7 @@ impl PluginHost {
         Ok(list)
     }
 
-    pub(super) fn clear_plugin_endpoints(&self, plugin: &str) {
+    pub(in crate::plugins) fn clear_plugin_endpoints(&self, plugin: &str) {
         let mut state = self.endpoints.lock();
         state.epoch += 1;
         let roots: Vec<PathBuf> = state.cache.keys().filter(|(id, _)| id == plugin).map(|(_, r)| r.clone()).collect();
@@ -170,7 +170,7 @@ impl PluginHost {
 
     /// Tells the UI that `plugin`'s routes can be asked for: a query while it was being loaded
     /// got none, and an unchanged declaration doesn't make the UI ask again.
-    pub(super) fn endpoints_loaded(&self, plugin: &str) {
+    pub(in crate::plugins) fn endpoints_loaded(&self, plugin: &str) {
         if self.ui.items(POINT, Some(plugin)).is_empty() {
             return;
         }
@@ -181,7 +181,7 @@ impl PluginHost {
     }
 
     /// Why `plugin` has no routes to give in the project `root`.
-    fn endpoints_withheld(&self, plugin: &super::LoadedPlugin, root: &Path) -> Option<String> {
+    fn endpoints_withheld(&self, plugin: &crate::plugins::LoadedPlugin, root: &Path) -> Option<String> {
         let status = plugin.status();
         if !status.is_live() {
             return Some(format!("the plugin is not running ({status:?})"));
@@ -201,7 +201,7 @@ impl PluginHost {
 fn validate(
     root: &Path,
     items: Vec<Endpoint>,
-    workspace: &dyn super::PluginWorkspace,
+    workspace: &dyn crate::plugins::PluginWorkspace,
 ) -> Result<Vec<PluginEndpoint>, HostError> {
     if items.len() > 10_000 {
         return Err(HostError::Invalid("at most 10,000 endpoints".into()));
@@ -272,7 +272,7 @@ mod tests {
     use super::*;
     use ide_core::{Pos, Range};
     struct Workspace;
-    impl super::super::PluginWorkspace for Workspace {
+    impl crate::plugins::PluginWorkspace for Workspace {
         fn projects(&self) -> Vec<PathBuf> {
             vec![]
         }

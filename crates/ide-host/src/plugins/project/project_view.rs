@@ -1,4 +1,4 @@
-use super::{PluginHost, ui_points::PROJECT_VIEW_PANES};
+use crate::plugins::{PluginHost, ui_points::PROJECT_VIEW_PANES};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_extension::Capability;
 use ide_plugin::{HostError, Invocation, ProjectViewNativeNode, ProjectViewNodeKind, ProjectViewProjectionNode};
@@ -6,14 +6,14 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-pub(super) const CALL_BUDGET: Duration = Duration::from_secs(2);
+pub(in crate::plugins) const CALL_BUDGET: Duration = Duration::from_secs(2);
 const GUEST_BUDGET: Duration = Duration::from_millis(300);
 const MAX_CHILDREN: usize = 4096;
 const MAX_PATH: usize = 16 * 1024;
 const MAX_ID: usize = 16 * 1024;
 const MAX_BYTES: usize = 2 * 1024 * 1024;
 
-pub(super) fn resolve_path(root: &Path, path: &str) -> Result<PathBuf, HostError> {
+pub(in crate::plugins) fn resolve_path(root: &Path, path: &str) -> Result<PathBuf, HostError> {
     let requested = Path::new(path);
     if path.is_empty()
         || path.len() > MAX_PATH
@@ -105,7 +105,7 @@ fn valid_result(parent: &ProjectViewNativeNode, nodes: &[ProjectViewProjectionNo
     true
 }
 
-pub(super) struct ModifyProjectView {
+pub(in crate::plugins) struct ModifyProjectView {
     pub view: String,
     pub parent: ProjectViewNativeNode,
     pub children: Vec<ProjectViewNativeNode>,
@@ -113,7 +113,7 @@ pub(super) struct ModifyProjectView {
 }
 
 impl PluginHost {
-    pub(super) fn modify_project_view(
+    pub(in crate::plugins) fn modify_project_view(
         self: &Arc<Self>,
         plugin: &str,
         invocation: Invocation,

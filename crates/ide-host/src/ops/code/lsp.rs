@@ -1,4 +1,4 @@
-use super::{Channel, blocking};
+use crate::ops::{Channel, blocking};
 mod nearest;
 mod shorthands;
 
@@ -176,7 +176,7 @@ async fn completion_answer(
     let lsp = project.lsp.clone();
     let (target, cancel) = begin_position_request(host, window, request, doc, pos).await?;
     // CI files name their jobs (`needs`, `extends`), which the schema cannot know.
-    let mut jobs = super::yaml::completion(host, window, doc, pos).await;
+    let mut jobs = crate::ops::yaml::completion(host, window, doc, pos).await;
     // Configuration files the IDE itself knows.
     if target == doc {
         jobs.extend(project.formats.completion(doc, pos).await.into_iter().flat_map(|list| list.items));
@@ -766,19 +766,19 @@ pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: Got
     let target = position_document(host, window, doc, pos).await?;
     if target == doc
         && kind == GotoKind::Definition
-        && let Some(anchor) = super::yaml::definition(host, window, doc, pos).await
+        && let Some(anchor) = crate::ops::yaml::definition(host, window, doc, pos).await
     {
         return Ok(anchor);
     }
     if target == doc && kind == GotoKind::Definition {
-        if let Some(found) = super::ktor::definition(host, window, doc, pos).await {
+        if let Some(found) = crate::ops::ktor::definition(host, window, doc, pos).await {
             return Ok(found);
         }
         if let Some(found) = host.project(window)?.formats.definition(doc, pos).await {
             return Ok(found);
         }
         // On a key set once: the code that reads it.
-        let uses = super::ktor::config_uses(host, window, doc, pos).await;
+        let uses = crate::ops::ktor::config_uses(host, window, doc, pos).await;
         if !uses.is_empty() {
             return Ok(uses);
         }
@@ -823,7 +823,7 @@ pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: Got
         return result;
     }
     // A Maven placeholder (`@profileActive@` in `application.yml` or `.properties`) navigates to its pom.
-    let maven = super::maven_placeholder::definition(host, window, doc, pos).await;
+    let maven = crate::ops::maven_placeholder::definition(host, window, doc, pos).await;
     let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::Definition) else {
         return match maven {
             None => result,
@@ -1230,7 +1230,7 @@ pub async fn lsp_goto_implementation(
     request: RequestId,
     doc: DocId,
     pos: Pos,
-    on_partial: super::Channel<Vec<Location>>,
+    on_partial: crate::ops::Channel<Vec<Location>>,
 ) -> IdeResult<Vec<Location>> {
     // Java: the project's implementations arrive before the dependencies'.
     let lsp = host.project(window)?.lsp.clone();
@@ -1274,7 +1274,7 @@ pub async fn lsp_can_download_sources(host: &Host, window: &str, uri: String) ->
         let repository = ide_sdk::apply::maven_local_repository(&project.root, &settings)
             .or_else(ide_build::maven::default_local_repo);
         Ok(repository.is_some_and(|repo| ide_build::maven::sources::artifact(&jar, &repo).is_some())
-            && super::build::has_maven_projects(&project.root, &settings))
+            && crate::ops::build::has_maven_projects(&project.root, &settings))
     })
     .await
 }
@@ -1307,7 +1307,7 @@ pub async fn lsp_library_sources(
                         .ok_or_else(|| IdeError::unavailable("Maven local repository is unavailable"))?;
                     let artifact = ide_build::maven::sources::artifact(&jar, &repository)
                         .ok_or_else(|| IdeError::invalid("not an artifact in the Maven local repository"))?;
-                    let model = super::build::load(&project.root, &project.build_cache_dir(), &settings);
+                    let model = crate::ops::build::load(&project.root, &project.build_cache_dir(), &settings);
                     let maven = model.maven.ok_or_else(|| IdeError::unavailable("no Maven project"))?;
                     let owns = |p: &&ide_build::maven::MavenProject| {
                         p.dependencies.iter().any(|d| d.group_id == artifact.group && d.artifact_id == artifact.name)
@@ -1344,7 +1344,7 @@ pub async fn lsp_resolve_class_file(host: &Host, window: &str, path: std::path::
     let archive = ide_vfs::split_archive_path(&path);
     let project = host.project(window)?;
     // Its tab may show the class as it was before a build outside the IDE.
-    super::build::refresh_changed_classes(&project.lsp, &project.documents, Default::default()).await;
+    crate::ops::build::refresh_changed_classes(&project.lsp, &project.documents, Default::default()).await;
     project.lsp.java_class_file(&path, archive, read_internal_class_name(&path)).await
 }
 
@@ -1414,15 +1414,16 @@ pub async fn lsp_references(
     include_declaration: bool,
     project_wide: bool,
     libraries: bool,
-    on_partial: super::Channel<References>,
+    on_partial: crate::ops::Channel<References>,
 ) -> IdeResult<References> {
     // Java: without `libraries`, the dependencies and the JDK are not searched.
-    if let Some(anchor) = super::yaml::references(host, window, doc, pos, include_declaration, project_wide).await {
+    if let Some(anchor) = crate::ops::yaml::references(host, window, doc, pos, include_declaration, project_wide).await
+    {
         return Ok(anchor);
     }
     let project = host.project(window)?;
     let found = project.formats.references(doc, pos, include_declaration).await;
-    let uses = if project_wide { super::ktor::config_uses(host, window, doc, pos).await } else { Vec::new() };
+    let uses = if project_wide { crate::ops::ktor::config_uses(host, window, doc, pos).await } else { Vec::new() };
     if found.is_some() || !uses.is_empty() {
         let mut found = found.unwrap_or_default();
         found.locations.extend(uses);
@@ -1578,7 +1579,7 @@ fn merge_indexed_references(
 pub async fn lsp_document_highlights(host: &Host, window: &str, doc: DocId, pos: Pos) -> IdeResult<Vec<Highlight>> {
     let target = position_document(host, window, doc, pos).await?;
     if target == doc
-        && let Some(anchor) = super::yaml::highlights(host, window, doc, pos).await
+        && let Some(anchor) = crate::ops::yaml::highlights(host, window, doc, pos).await
     {
         return Ok(anchor);
     }
@@ -3117,14 +3118,15 @@ pub async fn lsp_type_hierarchy(
     let cancel = host.begin_request(request);
     let work = async {
         let served = lsp.type_hierarchy(doc, pos, direction, cancel.clone()).await;
-        if matches!(&served, Ok(items) if !items.is_empty()) || !super::ts_types::applies(&doc_path(host, window, doc)?)
+        if matches!(&served, Ok(items) if !items.is_empty())
+            || !crate::ops::ts_types::applies(&doc_path(host, window, doc)?)
         {
             return served;
         }
         tokio::select! {
             biased;
             _ = cancel.cancelled() => Err(IdeError::cancelled()),
-            found = super::ts_types::related(host, window, doc, pos, direction) => found,
+            found = crate::ops::ts_types::related(host, window, doc, pos, direction) => found,
         }
     };
     let found = work.await;
@@ -3144,10 +3146,10 @@ pub async fn lsp_prepare_type_hierarchy(
     pos: Pos,
 ) -> IdeResult<Option<HierarchyItem>> {
     let served = host.project(window)?.lsp.prepare_type_hierarchy(doc, pos).await;
-    if matches!(&served, Ok(Some(_))) || !super::ts_types::applies(&doc_path(host, window, doc)?) {
+    if matches!(&served, Ok(Some(_))) || !crate::ops::ts_types::applies(&doc_path(host, window, doc)?) {
         return served;
     }
-    super::ts_types::prepare(host, window, doc, pos).await
+    crate::ops::ts_types::prepare(host, window, doc, pos).await
 }
 
 #[command(trust = always)]
@@ -3793,7 +3795,7 @@ mod tests {
     #[test]
     fn local_completion_does_not_turn_a_cancelled_request_into_a_result() {
         use ide_core::IdeError;
-        let item = super::super::yaml::tests_item("build");
+        let item = crate::ops::yaml::tests_item("build");
         let cancel = ide_core::CancellationToken::new();
         let empty = || Ok(CompletionList { is_incomplete: false, items: Vec::new() });
         assert_eq!(with_local_items(empty(), vec![item.clone()], &cancel).unwrap().items.len(), 1);
@@ -4488,7 +4490,7 @@ mod tests {
 
     #[test]
     fn every_completion_kind_the_plugin_api_documents_is_understood() {
-        let wit = include_str!("../../../../wit/providers.wit");
+        let wit = include_str!("../../../../../wit/providers.wit");
         let doc: String = wit
             .lines()
             .map(|l| l.trim().trim_start_matches("///").trim())

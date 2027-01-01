@@ -26,7 +26,7 @@ pub const PREVIOUS_FILE: &str = "previous";
 const AWAITING_START: &str = ".awaiting-start";
 
 #[derive(serde::Serialize, serde::Deserialize)]
-pub(super) struct PendingUninstall {
+pub(in crate::plugins) struct PendingUninstall {
     pub id: String,
     pub name: String,
     pub version: String,
@@ -56,13 +56,13 @@ impl PendingUninstall {
         Ok(())
     }
 
-    pub(super) fn package_dir(&self, root: &Path) -> PathBuf {
+    pub(in crate::plugins) fn package_dir(&self, root: &Path) -> PathBuf {
         let dir = root.join(&self.id);
         if self.flat { dir } else { dir.join(self.directory.as_deref().unwrap_or(&self.version)) }
     }
 }
 
-pub(super) fn check_not_symlink(path: &Path) -> io::Result<()> {
+pub(in crate::plugins) fn check_not_symlink(path: &Path) -> io::Result<()> {
     match std::fs::symlink_metadata(path) {
         Ok(meta) => {
             #[cfg(windows)]
@@ -83,7 +83,7 @@ pub(super) fn check_not_symlink(path: &Path) -> io::Result<()> {
     }
 }
 
-pub(super) fn check_cleanup_parent(root: &Path, path: &Path) -> io::Result<()> {
+pub(in crate::plugins) fn check_cleanup_parent(root: &Path, path: &Path) -> io::Result<()> {
     let relative = path.strip_prefix(root).map_err(io::Error::other)?;
     let mut parent = root.to_path_buf();
     for part in relative.parent().unwrap_or(Path::new("")).components() {
@@ -100,7 +100,7 @@ fn uninstall_file(root: &Path, id: &str) -> PathBuf {
     root.join(".uninstall").join(format!("{id}.json"))
 }
 
-pub(super) fn remember_uninstall(root: &Path, pending: &PendingUninstall, dir: &Path) -> io::Result<()> {
+pub(in crate::plugins) fn remember_uninstall(root: &Path, pending: &PendingUninstall, dir: &Path) -> io::Result<()> {
     use std::io::Write;
     pending.validate()?;
     if pending.package_dir(root) != dir {
@@ -116,7 +116,7 @@ pub(super) fn remember_uninstall(root: &Path, pending: &PendingUninstall, dir: &
     ide_core::replace::persist(out, &file)
 }
 
-pub(super) fn pending_uninstalls(root: &Path) -> Vec<PendingUninstall> {
+pub(in crate::plugins) fn pending_uninstalls(root: &Path) -> Vec<PendingUninstall> {
     if check_not_symlink(&root.join(".uninstall")).is_err() {
         return Vec::new();
     }
@@ -148,11 +148,11 @@ pub(super) fn pending_uninstalls(root: &Path) -> Vec<PendingUninstall> {
         .collect()
 }
 
-pub(super) fn uninstall_pending(root: &Path, id: &str) -> io::Result<bool> {
+pub(in crate::plugins) fn uninstall_pending(root: &Path, id: &str) -> io::Result<bool> {
     uninstall_file(root, id).try_exists()
 }
 
-pub(super) fn forget_uninstall(root: &Path, id: &str) -> io::Result<()> {
+pub(in crate::plugins) fn forget_uninstall(root: &Path, id: &str) -> io::Result<()> {
     check_not_symlink(&root.join(".uninstall"))?;
     match std::fs::remove_file(uninstall_file(root, id)) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -331,7 +331,7 @@ pub fn active_dir(root: &Path) -> Option<PathBuf> {
 
 /// The exact previously confirmed package. Several packages can share a manifest version.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct PreviousPackage {
+pub(in crate::plugins) struct PreviousPackage {
     directory: String,
     pub version: String,
 }
@@ -343,7 +343,7 @@ impl PreviousPackage {
     }
 }
 
-pub(super) fn previous_package(root: &Path) -> Option<PreviousPackage> {
+pub(in crate::plugins) fn previous_package(root: &Path) -> Option<PreviousPackage> {
     let previous = read_pointer(root, PREVIOUS_FILE)?;
     let path = root.join(&previous);
     if active_dir(root).as_deref() == Some(path.as_path()) || !path.join(ide_extension::MANIFEST_FILE).is_file() {
@@ -381,11 +381,11 @@ fn migrate_flat(root: &Path, version_of: impl Fn(&Path) -> Option<String>) -> io
     Ok(())
 }
 
-pub(super) fn awaiting_start(dir: &Path) -> io::Result<bool> {
+pub(in crate::plugins) fn awaiting_start(dir: &Path) -> io::Result<bool> {
     retry_file_operation(|| dir.join(AWAITING_START).try_exists())
 }
 
-pub(super) fn confirm_start(dir: &Path) -> io::Result<()> {
+pub(in crate::plugins) fn confirm_start(dir: &Path) -> io::Result<()> {
     match retry_file_operation(|| std::fs::remove_file(dir.join(AWAITING_START))) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
@@ -394,7 +394,7 @@ pub(super) fn confirm_start(dir: &Path) -> io::Result<()> {
 
 /// Installs `files` of `src` and makes the new directory active.
 /// Returns the last confirmed package available for rollback.
-pub(super) fn install_version(
+pub(in crate::plugins) fn install_version(
     src: &Path,
     root: &Path,
     version: &str,
@@ -470,7 +470,7 @@ fn install_version_with(
 }
 
 /// Makes the exact previous package active again.
-pub(super) fn activate_previous(root: &Path, previous: &PreviousPackage) -> io::Result<PathBuf> {
+pub(in crate::plugins) fn activate_previous(root: &Path, previous: &PreviousPackage) -> io::Result<PathBuf> {
     let dir = root.join(&previous.directory);
     if read_install_pointer(root, PREVIOUS_FILE)?.as_deref() != Some(previous.directory.as_str())
         || !dir.join(ide_extension::MANIFEST_FILE).is_file()
@@ -483,13 +483,13 @@ pub(super) fn activate_previous(root: &Path, previous: &PreviousPackage) -> io::
 }
 
 /// Which versions of a plugin are in use, to go back to if installing it with others fails.
-pub(super) struct Snapshot {
+pub(in crate::plugins) struct Snapshot {
     active: Option<String>,
     previous: Option<String>,
     installed: bool,
 }
 
-pub(super) fn snapshot(root: &Path) -> io::Result<Snapshot> {
+pub(in crate::plugins) fn snapshot(root: &Path) -> io::Result<Snapshot> {
     Ok(Snapshot {
         active: read_install_pointer(root, ACTIVE_FILE)?,
         previous: read_install_pointer(root, PREVIOUS_FILE)?,
@@ -499,7 +499,7 @@ pub(super) fn snapshot(root: &Path) -> io::Result<Snapshot> {
 
 /// Undoes [`install_version`], which put a package in `added` since `before`:
 /// the versions in use then are again. Returns the active one, if any.
-pub(super) fn restore(root: &Path, before: &Snapshot, added: &Path) -> io::Result<Option<PathBuf>> {
+pub(in crate::plugins) fn restore(root: &Path, before: &Snapshot, added: &Path) -> io::Result<Option<PathBuf>> {
     let remove_pointer = |name: &str| match retry_file_operation(|| std::fs::remove_file(root.join(name))) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
         _ => Ok(()),

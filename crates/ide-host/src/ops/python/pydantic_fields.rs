@@ -3,8 +3,8 @@
 //! name no field has. Nothing is imported or run; a model whose bases cannot all be followed to
 //! `pydantic.BaseModel` is never reported on.
 
-use super::pytest_fixtures::{import_file, import_search};
 use crate::Project;
+use crate::ops::pytest_fixtures::{import_file, import_search};
 use ide_core::{Diagnostic, IpcPath, LanguageId, Location, Pos, Range, Severity};
 use ide_language::{PydanticLookup, PydanticModule, Syntax};
 use serde::{Deserialize, Serialize};

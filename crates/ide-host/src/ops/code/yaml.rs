@@ -5,8 +5,8 @@
 //! (`uses: ./…`, `include: local`, `$ref: common.yaml#/Pet`), and the key path at a position
 //! for Copy Reference.
 
-use super::blocking;
 use crate::Host;
+use crate::ops::blocking;
 use ide_core::settings::JsonSchemaMapping;
 use ide_core::{DocId, IdeResult, Location, Pos, Range};
 use ide_language::{YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames};
@@ -635,7 +635,7 @@ fn name_item(id: &str, kind: YamlNameKind, replace: Range) -> CompletionItem {
         commit_characters: Vec::new(),
         command: None,
         data: None,
-        server: super::lsp::PLUGIN_SERVER,
+        server: crate::ops::lsp::PLUGIN_SERVER,
         distance: None,
     }
 }

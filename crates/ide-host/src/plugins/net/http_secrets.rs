@@ -1,10 +1,10 @@
 //! Keeps values substituted into a plugin request out of reflected responses.
-use super::api::MAX_RESPONSE;
+use crate::plugins::api::MAX_RESPONSE;
 use aho_corasick::{AhoCorasick, MatchKind};
 use ide_plugin::HostError;
 use std::sync::OnceLock;
 
-pub(super) fn percent_encode_form_value(input: &str) -> String {
+pub(in crate::plugins) fn percent_encode_form_value(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     for byte in input.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
@@ -38,7 +38,7 @@ fn json_escape_non_ascii(input: &str, uppercase: bool) -> String {
     output
 }
 
-pub(super) struct ResponseSecrets {
+pub(in crate::plugins) struct ResponseSecrets {
     matcher: AhoCorasick,
     patterns: Vec<String>,
     placeholders: Vec<String>,

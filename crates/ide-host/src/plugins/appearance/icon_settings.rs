@@ -1,4 +1,4 @@
-use super::icon_extensions::Extensions;
+use crate::plugins::icon_extensions::Extensions;
 use serde::{Deserialize, Serialize};
 
 const MAX_SECTIONS: usize = 16;
@@ -9,7 +9,7 @@ const MAX_COLUMNS: u8 = 4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) enum SettingOption {
+pub(in crate::plugins) enum SettingOption {
     HideFiles,
     HideFolders,
     HideUiIcons,
@@ -27,14 +27,14 @@ pub(super) enum SettingOption {
 
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
-pub(super) enum SettingDefault {
+pub(in crate::plugins) enum SettingDefault {
     Number(u8),
     Color(String),
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct SettingItem {
+pub(in crate::plugins) struct SettingItem {
     option: SettingOption,
     #[serde(default)]
     label: Option<String>,
@@ -52,7 +52,7 @@ pub(super) struct SettingItem {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct SettingsSection {
+pub(in crate::plugins) struct SettingsSection {
     title: String,
     items: Vec<SettingItem>,
 }
@@ -149,7 +149,7 @@ impl SettingItem {
     }
 }
 
-pub(super) fn validate(sections: &[SettingsSection], ext: &Extensions) -> Result<(), String> {
+pub(in crate::plugins) fn validate(sections: &[SettingsSection], ext: &Extensions) -> Result<(), String> {
     if sections.len() > MAX_SECTIONS {
         return Err(format!("settings: more than {MAX_SECTIONS} sections"));
     }
@@ -165,7 +165,7 @@ pub(super) fn validate(sections: &[SettingsSection], ext: &Extensions) -> Result
     Ok(())
 }
 
-pub(super) fn summary(sections: &[SettingsSection], ext: &Extensions) -> serde_json::Value {
+pub(in crate::plugins) fn summary(sections: &[SettingsSection], ext: &Extensions) -> serde_json::Value {
     let choices: Vec<ChoiceSummary> = ext
         .choices
         .iter()

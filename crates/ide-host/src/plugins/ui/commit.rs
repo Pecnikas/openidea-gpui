@@ -2,7 +2,7 @@
 //! `plugin_answer_commit` / `plugin_commit_checks` serve it — the desktop for
 //! local projects, `openidea-server` for remote ones.
 
-use super::{CommitSelection, PluginCommitCheckRef, PluginCommitCheckResult, PluginHost};
+use crate::plugins::{CommitSelection, PluginCommitCheckRef, PluginCommitCheckResult, PluginHost};
 use ide_command::command;
 use ide_core::{IdeError, IdeResult, RequestId};
 use std::sync::Arc;
@@ -20,7 +20,7 @@ pub async fn plugin_commit_checks(
 ) -> IdeResult<Vec<PluginCommitCheckResult>> {
     host.require_trust(window)?;
     let plugins = plugins.clone();
-    let invocation = super::views::view_invocation(host, window, None, None)?;
+    let invocation = crate::plugins::views::view_invocation(host, window, None, None)?;
     let cancel = host.begin_project_read_request(window, request);
     let result = tokio::task::spawn_blocking(move || plugins.commit_checks(invocation, selection, checks, &cancel))
         .await

@@ -1,6 +1,6 @@
 //! Installing a marketplace plugin together with the plugins it needs: all of them, or none.
 
-use super::{Consent, LoadedPlugin, PendingUpdate, PluginHost, PluginInfo, PluginSource, install};
+use crate::plugins::{Consent, LoadedPlugin, PendingUpdate, PluginHost, PluginInfo, PluginSource, install};
 use ide_core::{IdeError, IdeResult};
 use ide_extension::install_set::{InstallSet, Installed, resolve};
 use ide_extension::ledger::{Grant, Subject};

@@ -1,4 +1,4 @@
-use super::icon_patterns::validate_pattern;
+use crate::plugins::icon_patterns::validate_pattern;
 use ide_extension::validate_item_id;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,32 +8,32 @@ const MAX_GROUPS: usize = 64;
 const MAX_CHOICES: usize = 16;
 const MAX_CHOICE_OPTIONS: usize = 16;
 const MAX_NAME_LEN: usize = 255;
-pub(super) const DARK_SUFFIX: &str = "_dark";
+pub(in crate::plugins) const DARK_SUFFIX: &str = "_dark";
 
 #[derive(Deserialize)]
 #[serde(untagged)]
-pub(super) enum IconDefinition {
+pub(in crate::plugins) enum IconDefinition {
     Path(PathBuf),
     Variants(IconVariants),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct IconVariants {
+pub(in crate::plugins) struct IconVariants {
     light: PathBuf,
     #[serde(default)]
     dark: Option<PathBuf>,
 }
 
 impl IconDefinition {
-    pub(super) fn light(&self) -> &PathBuf {
+    pub(in crate::plugins) fn light(&self) -> &PathBuf {
         match self {
             IconDefinition::Path(p) => p,
             IconDefinition::Variants(v) => &v.light,
         }
     }
 
-    pub(super) fn dark(&self) -> Option<&PathBuf> {
+    pub(in crate::plugins) fn dark(&self) -> Option<&PathBuf> {
         match self {
             IconDefinition::Path(_) => None,
             IconDefinition::Variants(v) => v.dark.as_ref(),
@@ -43,7 +43,7 @@ impl IconDefinition {
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) enum Target {
+pub(in crate::plugins) enum Target {
     #[default]
     File,
     Folder,
@@ -51,7 +51,7 @@ pub(super) enum Target {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct Pattern {
+pub(in crate::plugins) struct Pattern {
     pattern: String,
     icon: String,
     #[serde(default)]
@@ -72,8 +72,8 @@ fn enabled_by_default() -> bool {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Group {
-    pub(super) id: String,
+pub(in crate::plugins) struct Group {
+    pub(in crate::plugins) id: String,
     name: String,
     #[serde(default = "enabled_by_default")]
     enabled: bool,
@@ -81,38 +81,38 @@ pub(super) struct Group {
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ChoiceOption {
-    pub(super) id: String,
-    pub(super) name: String,
+pub(in crate::plugins) struct ChoiceOption {
+    pub(in crate::plugins) id: String,
+    pub(in crate::plugins) name: String,
     #[serde(default)]
     overrides: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Choice {
-    pub(super) id: String,
-    pub(super) name: String,
-    pub(super) default: String,
-    pub(super) options: Vec<ChoiceOption>,
+pub(in crate::plugins) struct Choice {
+    pub(in crate::plugins) id: String,
+    pub(in crate::plugins) name: String,
+    pub(in crate::plugins) default: String,
+    pub(in crate::plugins) options: Vec<ChoiceOption>,
 }
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Extensions {
+pub(in crate::plugins) struct Extensions {
     #[serde(default)]
-    pub(super) patterns: Vec<Pattern>,
+    pub(in crate::plugins) patterns: Vec<Pattern>,
     #[serde(default)]
-    pub(super) overrides: BTreeMap<String, String>,
+    pub(in crate::plugins) overrides: BTreeMap<String, String>,
     #[serde(default)]
-    pub(super) groups: Vec<Group>,
+    pub(in crate::plugins) groups: Vec<Group>,
     #[serde(default)]
-    pub(super) choices: Vec<Choice>,
+    pub(in crate::plugins) choices: Vec<Choice>,
     #[serde(default)]
-    pub(super) accent: bool,
+    pub(in crate::plugins) accent: bool,
 }
 
-pub(super) fn check_icon_id(id: &str) -> Result<(), String> {
+pub(in crate::plugins) fn check_icon_id(id: &str) -> Result<(), String> {
     validate_item_id(id, "icon id")?;
     if id.ends_with(DARK_SUFFIX) {
         return Err(format!("icon id {id:?}: the {DARK_SUFFIX:?} suffix is reserved for dark variants"));
@@ -137,12 +137,15 @@ fn check_unique<'a>(ids: impl Iterator<Item = &'a String>, what: &str) -> Result
 }
 
 impl Extensions {
-    pub(super) fn mappings(&self) -> usize {
+    pub(in crate::plugins) fn mappings(&self) -> usize {
         let chosen: usize = self.choices.iter().flat_map(|c| &c.options).map(|o| o.overrides.len()).sum();
         self.patterns.len() + self.overrides.len() + chosen
     }
 
-    pub(super) fn validate(&self, check_ref: &dyn Fn(&str, &str) -> Result<(), String>) -> Result<(), String> {
+    pub(in crate::plugins) fn validate(
+        &self,
+        check_ref: &dyn Fn(&str, &str) -> Result<(), String>,
+    ) -> Result<(), String> {
         self.validate_groups()?;
         for p in &self.patterns {
             validate_pattern(&p.pattern)?;

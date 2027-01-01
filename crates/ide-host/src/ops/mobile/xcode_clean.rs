@@ -15,7 +15,7 @@ async fn dirs(
     let project = host.project(window)?;
     let dir = project.root.join(cwd.unwrap_or_default());
     let cache = project.cache_dir.clone();
-    super::blocking(move || ide_run::xcode_clean::derived_data_dirs(&dir, &cache, &params)).await
+    crate::ops::blocking(move || ide_run::xcode_clean::derived_data_dirs(&dir, &cache, &params)).await
 }
 
 /// The DerivedData folders [`xcode_delete_derived_data`] would delete for an `xcode`
@@ -63,7 +63,7 @@ pub async fn delete_confirmed(
 async fn trash(host: &Host, window: &str, found: Vec<PathBuf>) -> IdeResult<Vec<String>> {
     let deleted = found.clone();
     // The prompt said Move to Trash: a folder the trash refuses stays where it is.
-    super::blocking(move || found.iter().try_for_each(|d| ide_vfs::move_to_trash(d))).await?;
+    crate::ops::blocking(move || found.iter().try_for_each(|d| ide_vfs::move_to_trash(d))).await?;
     let project = host.project(window)?;
     for server in project.lsp.servers().into_iter().filter(|s| s.name == "sourcekit-lsp") {
         project.lsp.restart(server.id).await?;

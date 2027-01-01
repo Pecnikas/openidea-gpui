@@ -152,7 +152,7 @@ impl Providers {
 
     fn injections_changed(self: &Arc<Self>) {
         if editor_plugin_host().is_some_and(|host| Arc::ptr_eq(&host.providers, self)) {
-            super::injections::providers_changed();
+            crate::plugins::injections::providers_changed();
         }
     }
 
@@ -169,11 +169,11 @@ impl Providers {
         })
     }
 
-    pub(super) fn tab_title_revision(&self) -> u64 {
+    pub(in crate::plugins) fn tab_title_revision(&self) -> u64 {
         self.tab_title_revision.load(Ordering::Acquire)
     }
 
-    pub(super) fn declares_tab_titles(&self, plugin: &str) -> bool {
+    pub(in crate::plugins) fn declares_tab_titles(&self, plugin: &str) -> bool {
         self.tab_titles.read().iter().any(|(_, id, _)| id == plugin)
     }
 
@@ -194,7 +194,7 @@ impl Providers {
     }
 
     /// Whether any plugin declares `kind` for `language` (`"*"` matches every language).
-    pub(super) fn any_for(&self, kind: ProviderKind, language: &str) -> bool {
+    pub(in crate::plugins) fn any_for(&self, kind: ProviderKind, language: &str) -> bool {
         self.items.read().iter().any(|(_, _, kinds, languages)| {
             kinds.contains(&kind) && languages.iter().any(|l| l == "*" || l == language)
         })
@@ -205,7 +205,7 @@ impl Providers {
         self.languages_for(kind, None)
     }
 
-    pub(super) fn languages_for(&self, kind: ProviderKind, plugin: Option<&str>) -> Vec<String> {
+    pub(in crate::plugins) fn languages_for(&self, kind: ProviderKind, plugin: Option<&str>) -> Vec<String> {
         let mut out = Vec::new();
         for (_, id, kinds, languages) in self.items.read().iter() {
             if plugin.is_some_and(|p| p != id) || !kinds.contains(&kind) {
@@ -258,7 +258,7 @@ impl Providers {
             .collect()
     }
 
-    pub(super) fn diagnostic_generations(&self, language: &str) -> HashMap<String, u64> {
+    pub(in crate::plugins) fn diagnostic_generations(&self, language: &str) -> HashMap<String, u64> {
         if self.any(ProviderKind::Injections) {
             let mut out = HashMap::new();
             for (seq, plugin, kinds, _) in self.items.read().iter() {
@@ -272,10 +272,10 @@ impl Providers {
         }
     }
 
-    pub(super) fn injection_generations(&self, language: &str) -> HashMap<String, u64> {
+    pub(in crate::plugins) fn injection_generations(&self, language: &str) -> HashMap<String, u64> {
         self.matching(ProviderKind::Injections, language)
     }
-    pub(super) fn formatter_declarations(&self) -> Vec<(String, Vec<String>)> {
+    pub(in crate::plugins) fn formatter_declarations(&self) -> Vec<(String, Vec<String>)> {
         self.items
             .read()
             .iter()
@@ -320,7 +320,7 @@ impl ExtensionPoint for TabTitlesPoint {
         if pkg.manifest.wasm.is_none() || !pkg.manifest.capabilities.all().any(|cap| *cap == Capability::ProjectRead) {
             return Err("contributes.editorTabTitles needs code and the project.read capability".into());
         }
-        super::ui_points::file_patterns(&d.patterns, "contributes.editorTabTitles")?;
+        crate::plugins::ui_points::file_patterns(&d.patterns, "contributes.editorTabTitles")?;
         let globs = d
             .patterns
             .iter()
@@ -446,7 +446,7 @@ struct SecretDecl {
 }
 
 /// `[[contributes.secrets]]` (a UI point: Settings › Plugins lists them).
-pub(super) fn secret(_pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn secret(_pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: SecretDecl = decode(SECRETS_POINT, decl)?;
     validate_item_id(&d.name, "secret name")?;
     if d.label.trim().is_empty() || d.label.len() > 128 || d.description.as_ref().is_some_and(|x| x.len() > 1024) {
@@ -469,7 +469,7 @@ pub struct SecretGroupDecl {
     pub description: Option<String>,
 }
 
-pub(super) fn secret_group(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn secret_group(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     pkg.manifest.needs_api("contributes.secretGroups", 26)?;
     let d: SecretGroupDecl = decode(SECRET_GROUPS_POINT, decl)?;
     validate_item_id(&d.name, "secret group name")?;
@@ -482,7 +482,7 @@ pub(super) fn secret_group(pkg: &Package, decl: toml::Value) -> Result<UiDecl, S
 
 /// True when `name` is a declared secret, or a `group/entry` pair whose
 /// group the plugin declares and whose entry is a valid id.
-pub(super) fn secret_name_ok(declared: &[String], groups: &[String], name: &str) -> bool {
+pub(in crate::plugins) fn secret_name_ok(declared: &[String], groups: &[String], name: &str) -> bool {
     declared.iter().any(|d| d == name)
         || name.split_once('/').is_some_and(|(group, entry)| {
             validate_item_id(entry, "secret group entry").is_ok() && groups.iter().any(|g| g == group)
@@ -490,13 +490,13 @@ pub(super) fn secret_name_ok(declared: &[String], groups: &[String], name: &str)
 }
 
 /// The keys a plugin declares under one UI point.
-pub(super) fn ui_keys(ui: &UiStore, point: &str, plugin: &str) -> Vec<String> {
+pub(in crate::plugins) fn ui_keys(ui: &UiStore, point: &str, plugin: &str) -> Vec<String> {
     ui.items(point, Some(plugin)).into_iter().map(|c| c.key).collect()
 }
 
 // ---- dispatch ---------------------------------------------------------------
 
-use super::{LoadedPlugin, PluginEvent, PluginHost, PluginStatus};
+use crate::plugins::{LoadedPlugin, PluginEvent, PluginHost, PluginStatus};
 use ide_core::CancellationToken;
 use ide_plugin::{
     ActorError, CallError, CodeAction, CompletionItem, InlineSuggestion, LineMarker, Location, Pending, PluginHover,
@@ -532,7 +532,7 @@ static EDITOR_PROVIDERS: RwLock<Option<Weak<PluginHost>>> = RwLock::new(None);
 /// definition and inline completion (`None` removes them).
 pub fn set_editor_providers(host: Option<&Arc<PluginHost>>) {
     *EDITOR_PROVIDERS.write() = host.map(Arc::downgrade);
-    super::injections::providers_changed();
+    crate::plugins::injections::providers_changed();
 }
 
 /// The plugin host whose providers take part, when any declares `kind`.
@@ -558,7 +558,7 @@ impl PluginHost {
     }
 
     /// Usable plugins declaring `kind` for `language`.
-    pub(super) fn provider_plugins(&self, kind: ProviderKind, language: &str) -> Vec<Arc<LoadedPlugin>> {
+    pub(in crate::plugins) fn provider_plugins(&self, kind: ProviderKind, language: &str) -> Vec<Arc<LoadedPlugin>> {
         self.providers
             .plugins_for(kind, language)
             .into_iter()
@@ -590,7 +590,7 @@ impl PluginHost {
     /// declares `kind` for `language`, in plugin order, leaving out those that
     /// failed or were late. Each plugin runs on its own thread, so the calls
     /// run at the same time: the wait is the slowest plugin's, not the sum.
-    pub(super) fn edit_calls<R: Send + 'static>(
+    pub(in crate::plugins) fn edit_calls<R: Send + 'static>(
         &self,
         kind: ProviderKind,
         language: &str,
@@ -599,7 +599,7 @@ impl PluginHost {
         self.edit_calls_plugins(self.provider_plugins(kind, language), f)
     }
 
-    pub(super) fn document_calls<R: Send + 'static>(
+    pub(in crate::plugins) fn document_calls<R: Send + 'static>(
         &self,
         kind: ProviderKind,
         doc: &ProviderDocument,
@@ -607,7 +607,7 @@ impl PluginHost {
     ) -> Vec<(Arc<LoadedPlugin>, R)> {
         self.document_calls_for(kind, doc, None, f)
     }
-    pub(super) fn document_calls_for<R: Send + 'static>(
+    pub(in crate::plugins) fn document_calls_for<R: Send + 'static>(
         &self,
         kind: ProviderKind,
         doc: &ProviderDocument,
@@ -617,7 +617,7 @@ impl PluginHost {
         self.document_calls_where(kind, doc, |id| owner.is_none_or(|o| o == id), f)
     }
     /// [`Self::document_calls`] for the plugins whose id `keep` accepts.
-    pub(super) fn document_calls_where<R: Send + 'static>(
+    pub(in crate::plugins) fn document_calls_where<R: Send + 'static>(
         &self,
         kind: ProviderKind,
         doc: &ProviderDocument,
@@ -627,7 +627,7 @@ impl PluginHost {
         self.edit_calls_plugins(self.document_plugins(kind, doc, keep), f)
     }
     /// [`Self::document_calls`] for navigation the user waits for, with its longer deadlines.
-    pub(super) fn navigation_calls<R: Send + 'static>(
+    pub(in crate::plugins) fn navigation_calls<R: Send + 'static>(
         &self,
         kind: ProviderKind,
         doc: &ProviderDocument,
@@ -637,7 +637,7 @@ impl PluginHost {
         self.calls_plugins_late(self.document_plugins(kind, doc, |_| true), deadlines, f).0
     }
     /// [`Self::document_calls`], plus the ids of the plugins whose call was dropped as late.
-    pub(super) fn document_calls_late<R: Send + 'static>(
+    pub(in crate::plugins) fn document_calls_late<R: Send + 'static>(
         &self,
         kind: ProviderKind,
         doc: &ProviderDocument,
@@ -744,7 +744,7 @@ impl PluginHost {
         (answers, late.into_inner())
     }
 
-    pub(super) fn finish_provider_call<R>(
+    pub(in crate::plugins) fn finish_provider_call<R>(
         &self,
         plugin: &Arc<LoadedPlugin>,
         actor: &Arc<ide_plugin::Actor>,
@@ -775,7 +775,7 @@ impl PluginHost {
         }
     }
 
-    pub(super) fn has_document_providers(&self, kind: ProviderKind, doc: &ProviderDocument) -> bool {
+    pub(in crate::plugins) fn has_document_providers(&self, kind: ProviderKind, doc: &ProviderDocument) -> bool {
         self.provider_plugins(kind, &doc.language).into_iter().any(|p| self.enabled_for_path(&p, &doc.path))
     }
 
@@ -1022,7 +1022,7 @@ impl PluginHost {
         self.provide_project_diagnostics(None, doc, cancel)
     }
 
-    pub(super) fn diagnostic_plugins(
+    pub(in crate::plugins) fn diagnostic_plugins(
         &self,
         project: Option<&std::path::Path>,
         language: &str,
@@ -1043,7 +1043,7 @@ impl PluginHost {
         plugins.into_iter().filter(|p| self.enabled_for_project(p, project)).collect()
     }
 
-    pub(super) fn provide_project_diagnostics(
+    pub(in crate::plugins) fn provide_project_diagnostics(
         &self,
         project: Option<&std::path::Path>,
         doc: &ProviderDocument,

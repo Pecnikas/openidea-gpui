@@ -10,7 +10,7 @@ use crate::Host;
 use crate::Project;
 use ide_command::command;
 
-use super::blocking;
+use crate::ops::blocking;
 use ide_core::{
     CancellationToken, DocId, FileEdit, IdeError, IdeResult, IpcPath, LanguageId, OutlineItem, Pos, Range, RequestId,
     SymbolKind, TextEdit, WorkspaceEdit,

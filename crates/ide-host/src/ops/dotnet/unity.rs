@@ -14,14 +14,14 @@ use ide_workspace::unity::{
 #[command(trust = trusted)]
 pub async fn unity_editor_state(host: &Host, window: &str) -> IdeResult<UnityEditorState> {
     let project = host.project(window)?;
-    super::blocking_value(move || project.unity_editor.follow()).await
+    crate::ops::blocking_value(move || project.unity_editor.follow()).await
 }
 
 /// Sends `command` once the Editor confirmed that it has this project open.
 #[command(trust = trusted)]
 pub async fn unity_editor_command(host: &Host, window: &str, command: UnityCommand) -> IdeResult<()> {
     let project = host.project(window)?;
-    super::blocking(move || project.unity_editor.send(command)).await
+    crate::ops::blocking(move || project.unity_editor.send(command)).await
 }
 
 /// Follows the running Unity Editor's `com.unity.pipeline` service while the project is open and
@@ -29,7 +29,7 @@ pub async fn unity_editor_command(host: &Host, window: &str, command: UnityComma
 #[command(trust = trusted)]
 pub async fn unity_pipeline_state(host: &Host, window: &str) -> IdeResult<UnityPipelineState> {
     let project = host.project(window)?;
-    super::blocking_value(move || project.unity_pipeline.follow()).await
+    crate::ops::blocking_value(move || project.unity_pipeline.follow()).await
 }
 
 /// Triggers a script recompile through `com.unity.pipeline`, waits through any domain reload,
@@ -38,7 +38,7 @@ pub async fn unity_pipeline_state(host: &Host, window: &str) -> IdeResult<UnityP
 pub async fn unity_recompile_scripts(host: &Host, window: &str, request: RequestId) -> IdeResult<UnityRecompileResult> {
     let project = host.project(window)?;
     let cancel = host.begin_project_request(window, request);
-    let result = super::blocking(move || project.unity_pipeline.recompile_scripts(&cancel)).await;
+    let result = crate::ops::blocking(move || project.unity_pipeline.recompile_scripts(&cancel)).await;
     host.end_request(request);
     result
 }
@@ -55,7 +55,8 @@ pub async fn unity_run_tests(
 ) -> IdeResult<UnityTestRun> {
     let project = host.project(window)?;
     let cancel = host.begin_project_request(window, request);
-    let result = super::blocking(move || project.unity_pipeline.run_tests_with_cancel(mode, filter, &cancel)).await;
+    let result =
+        crate::ops::blocking(move || project.unity_pipeline.run_tests_with_cancel(mode, filter, &cancel)).await;
     host.end_request(request);
     result
 }
@@ -65,7 +66,7 @@ pub async fn unity_run_tests(
 #[command(trust = trusted)]
 pub async fn unity_add_package(host: &Host, window: &str) -> IdeResult<UnityPackage> {
     let project = host.project(window)?;
-    super::blocking(move || {
+    crate::ops::blocking(move || {
         project.require_trust()?;
         if !unity::is_project(&project.root) {
             return Err(IdeError::invalid("This is not a Unity project"));
@@ -100,7 +101,7 @@ pub async fn unity_add_package(host: &Host, window: &str) -> IdeResult<UnityPack
 pub async fn unity_project_model(host: &Host, window: &str, request: RequestId) -> IdeResult<UnityProjectModel> {
     let project = host.project(window)?;
     let cancel = host.begin_project_read_request(window, request);
-    let result = super::blocking(move || model::load(&project.root, &project.exclude_globs(), &cancel)).await;
+    let result = crate::ops::blocking(move || model::load(&project.root, &project.exclude_globs(), &cancel)).await;
     host.end_request(request);
     result
 }

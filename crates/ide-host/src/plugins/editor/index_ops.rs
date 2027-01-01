@@ -1,5 +1,5 @@
-use super::PluginHost;
 use crate::ops::blocking;
+use crate::plugins::PluginHost;
 use ide_command::command;
 use ide_core::{IdeError, IdeResult};
 use ide_plugin::Invocation;
@@ -20,7 +20,7 @@ pub struct NavigationFiles {
 /// Discovery offers at most this many files; larger projects get navigation
 /// on the first ones instead of none. As many as one graph covers, so the
 /// "covers N of M files" notice stays true.
-const MAX_NAVIGATION_FILES: usize = super::navigation::MAX_FILES;
+const MAX_NAVIGATION_FILES: usize = crate::plugins::navigation::MAX_FILES;
 const MAX_INDEX_BATCH: usize = 128;
 
 /// The first `limit` files by path that `in_scope` accepts, and how many it accepts in all.
@@ -146,7 +146,8 @@ pub async fn plugin_navigation_index(
                 }
                 (snapshot.text, Some(snapshot.version), snapshot.language)
             } else {
-                let Ok(loaded) = project.documents.load_file_bounded(&path, super::navigation::MAX_DOCUMENT_BYTES)
+                let Ok(loaded) =
+                    project.documents.load_file_bounded(&path, crate::plugins::navigation::MAX_DOCUMENT_BYTES)
                 else {
                     evict_paths.push(path);
                     continue;

@@ -5,9 +5,9 @@ pub mod kotlin_classpath;
 use crate::Host;
 use ide_command::command;
 
-use super::Channel;
-use super::build::{load, with_maven_sync_options, workspace};
-use super::library_classes;
+use crate::ops::Channel;
+use crate::ops::build::{load, with_maven_sync_options, workspace};
+use crate::ops::library_classes;
 use cache::LaunchEvents;
 use ide_build::BuildModel;
 use ide_build::compile::{self, BuildEvent};
@@ -20,7 +20,7 @@ use ide_run::BuildPolicy;
 use std::path::{Path, PathBuf};
 
 /// Converts a WHATWG encoding label to the Java charset name `javac -encoding` expects.
-pub(super) fn javac_charset(label: &str) -> String {
+pub(in crate::ops) fn javac_charset(label: &str) -> String {
     match encoding_rs::Encoding::for_label(label.as_bytes()).map_or("UTF-8", |encoding| encoding.name()) {
         // `UTF-16` reads the byte order mark; the LE/BE charsets reject it.
         "UTF-16LE" | "UTF-16BE" => "UTF-16".to_owned(),
@@ -29,7 +29,7 @@ pub(super) fn javac_charset(label: &str) -> String {
 }
 
 /// The editor’s encoding for a single Java source, expressed as a Java charset name.
-pub(super) fn source_encoding(documents: &ide_workspace::Documents, file: &Path) -> String {
+pub(in crate::ops) fn source_encoding(documents: &ide_workspace::Documents, file: &Path) -> String {
     let label = match documents.by_path(file) {
         Some(id) => documents.snapshot(id).map(|doc| doc.encoding),
         None => documents.load_file(file).map(|loaded| loaded.encoding),
@@ -54,7 +54,7 @@ fn javac_encoding_from_defaults(
 }
 
 #[cfg(test)]
-pub(super) fn javac_encoding_for(root: &Path, settings: &Settings, path: &Path) -> String {
+pub(in crate::ops) fn javac_encoding_for(root: &Path, settings: &Settings, path: &Path) -> String {
     let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let defaults = ide_workspace::file_defaults::FileDefaults::from_settings(settings, Some(&canonical_root));
     javac_encoding_from_defaults(&defaults, &canonical_root, path)
@@ -114,9 +114,11 @@ pub(crate) async fn resolve_launch(
     let module = ide_core::project_roots::resolve(&project.root, &module);
     let (scope, model) = {
         let (project, module) = (project.clone(), module.clone());
-        tokio::task::spawn_blocking(move || super::build::workspace_links::scope_and_model(&project, &module, false))
-            .await
-            .map_err(|e| IdeError::internal(e.to_string()))??
+        tokio::task::spawn_blocking(move || {
+            crate::ops::build::workspace_links::scope_and_model(&project, &module, false)
+        })
+        .await
+        .map_err(|e| IdeError::internal(e.to_string()))??
     };
     let scope = std::sync::Arc::new(scope);
     if !project.lsp.java_served_by_jdtls(&module) {
@@ -722,7 +724,7 @@ async fn resolve_launch_without_jdtls(
                     } else {
                         ide_workspace::roots::detect(root)
                     };
-                    let built = super::build::structure_launch_build(
+                    let built = crate::ops::build::structure_launch_build(
                         root,
                         &scope.settings,
                         &detected,
@@ -1288,7 +1290,7 @@ pub async fn java_build_workspace(
     if let Some(id) = request {
         host.end_request(id);
     }
-    super::build::refresh_changed_classes(&project.lsp, &project.documents, Default::default()).await;
+    crate::ops::build::refresh_changed_classes(&project.lsp, &project.documents, Default::default()).await;
     result
 }
 

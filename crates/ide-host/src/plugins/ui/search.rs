@@ -1,5 +1,5 @@
 //! Cancellable, non-interactive Search Everywhere providers.
-use super::PluginHost;
+use crate::plugins::PluginHost;
 use ide_command::command;
 use ide_core::{IdeError, IdeResult, RequestId, ipc_path::to_ipc};
 use ide_extension::{Capability, Package, UiDecl, decode, validate_item_id};
@@ -15,7 +15,7 @@ use std::{
     time::Duration,
 };
 
-pub(super) const POINT: &str = "searchCategories";
+pub(in crate::plugins) const POINT: &str = "searchCategories";
 pub const MAX_RESULTS: u32 = 200;
 
 #[derive(Deserialize, Serialize)]
@@ -25,7 +25,7 @@ struct Decl {
     title: String,
 }
 
-pub(super) fn declaration(pkg: &Package, value: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn declaration(pkg: &Package, value: toml::Value) -> Result<UiDecl, String> {
     let d: Decl = decode(POINT, value)?;
     pkg.manifest.needs_api("contributes.searchCategories", 13)?;
     validate_item_id(&d.id, "search category id")?;
@@ -140,7 +140,8 @@ impl PluginHost {
         if !eligible() || !self.plugins.read().get(plugin).is_some_and(|p| Arc::ptr_eq(p, &loaded)) {
             return Err(IdeError::cancelled());
         }
-        let commands = self.ui.items(super::points::COMMANDS, Some(plugin)).into_iter().map(|d| d.key).collect();
+        let commands =
+            self.ui.items(crate::plugins::points::COMMANDS, Some(plugin)).into_iter().map(|d| d.key).collect();
         let can_read = loaded.meta.lock().granted.contains(&Capability::ProjectRead);
         let check = || {
             if cancel.is_cancelled()

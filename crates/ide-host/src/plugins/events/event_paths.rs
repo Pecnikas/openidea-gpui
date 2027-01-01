@@ -1,5 +1,5 @@
 //! Project-relative event filters, kept with runtime subscriptions across idle reclaim.
-use super::{LoadedPlugin, PluginHost};
+use crate::plugins::{LoadedPlugin, PluginHost};
 use globset::{GlobBuilder, GlobMatcher};
 use ide_extension::Capability;
 use ide_plugin::{EventKind, HostError, WorkbenchEvent};
@@ -9,13 +9,13 @@ use std::{
 };
 
 #[derive(Clone, Default)]
-pub(super) struct Subscriptions {
+pub(in crate::plugins) struct Subscriptions {
     pub kinds: HashMap<String, BTreeSet<EventKind>>,
     pub paths: HashMap<String, HashMap<String, PathFilter>>,
 }
 
 #[derive(Clone)]
-pub(super) struct PathFilter {
+pub(in crate::plugins) struct PathFilter {
     pub globs: Vec<String>,
     pub debounce: Option<std::time::Duration>,
     matchers: Vec<GlobMatcher>,
@@ -99,8 +99,8 @@ impl Subscriptions {
 }
 
 impl PluginHost {
-    pub(super) fn filter_path_events(
-        shared: &super::api::Shared,
+    pub(in crate::plugins) fn filter_path_events(
+        shared: &crate::plugins::api::Shared,
         plugin: &LoadedPlugin,
         client: Option<&str>,
         events: &[WorkbenchEvent],
@@ -112,7 +112,7 @@ impl PluginHost {
             .iter()
             .filter_map(|event| {
                 if let WorkbenchEvent::EditorContextChanged(sample) = event {
-                    let (root, _) = super::editor_context::current_relative(shared, client, sample.as_ref()?)?;
+                    let (root, _) = crate::plugins::editor_context::current_relative(shared, client, sample.as_ref()?)?;
                     return plugin.dev_root.as_deref().is_none_or(|r| r == root).then(|| event.clone());
                 }
                 if let WorkbenchEvent::FilesChanged(batch) = event {
@@ -180,8 +180,8 @@ impl PluginHost {
 
     /// What a plugin receives for `document-changed`: the path relative to the file's own
     /// project, and that project's root, since two open projects can hold the same relative path.
-    pub(super) fn relativize_documents(
-        shared: &super::api::Shared,
+    pub(in crate::plugins) fn relativize_documents(
+        shared: &crate::plugins::api::Shared,
         client: Option<&str>,
         events: Vec<WorkbenchEvent>,
     ) -> Vec<WorkbenchEvent> {
@@ -191,7 +191,7 @@ impl PluginHost {
             .filter_map(|event| {
                 if let WorkbenchEvent::EditorContextChanged(sample) = event {
                     let mut sample = sample?;
-                    let (_, path) = super::editor_context::current_relative(shared, client, &sample)?;
+                    let (_, path) = crate::plugins::editor_context::current_relative(shared, client, &sample)?;
                     sample.path = path;
                     return Some(WorkbenchEvent::EditorContextChanged(Some(sample)));
                 }
@@ -214,7 +214,11 @@ impl PluginHost {
 /// The open project an absolute `path` belongs to: the invoking window's when the file is in
 /// it, else the innermost open project containing it. Annotations follow the file, so a
 /// plugin hears about a file another window has open.
-fn file_project(workspace: &dyn super::api::PluginWorkspace, client: Option<&str>, path: &Path) -> Option<PathBuf> {
+fn file_project(
+    workspace: &dyn crate::plugins::api::PluginWorkspace,
+    client: Option<&str>,
+    path: &Path,
+) -> Option<PathBuf> {
     let real = ide_plugin::resolve_real(path);
     let contains = |r: &PathBuf| real.starts_with(ide_plugin::resolve_real(r));
     client

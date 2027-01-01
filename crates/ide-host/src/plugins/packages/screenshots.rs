@@ -1,9 +1,9 @@
 //! A plugin's screenshots (`[[screenshots]]`): checked in its package, bundled into one
 //! file next to the marketplace index, and read back from either by the Plugins page.
 
-use super::PluginHost;
-use super::docs::{lookup_translation, read_locale_catalogs};
-use super::market::{reachable_from, read_url, resolve, try_sources};
+use crate::plugins::PluginHost;
+use crate::plugins::docs::{lookup_translation, read_locale_catalogs};
+use crate::plugins::market::{reachable_from, read_url, resolve, try_sources};
 use base64::Engine as _;
 use ide_core::{IdeError, IdeResult};
 use ide_extension::package::{IndexScreenshot, ScreenshotBundle};

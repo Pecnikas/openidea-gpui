@@ -3,7 +3,7 @@
 //! A watch set belongs to (plugin, project) and the window that asked for it. Every
 //! directory is watched flat (its own entries): a watched file through its parent, a
 //! watched directory through itself plus its parent (so its own removal is seen).
-//! Watcher threads only queue changes here; [`super::PluginHost::flush_events_at`]
+//! Watcher threads only queue changes here; [`crate::plugins::PluginHost::flush_events_at`]
 //! delivers them while the set, its window and its project are still current.
 use ide_core::{NullSink, ipc_path::to_ipc};
 use ide_plugin::{FilesChanged, HostError};
@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Default)]
-pub(super) struct ExternalWatches {
+pub(in crate::plugins) struct ExternalWatches {
     sets: Mutex<HashMap<(String, PathBuf), WatchSet>>,
     pending: Arc<Mutex<Vec<Change>>>,
     next: AtomicU64,
@@ -28,7 +28,7 @@ struct WatchSet {
 }
 
 /// Changes seen by one watch set, waiting for delivery.
-pub(super) struct Change {
+pub(in crate::plugins) struct Change {
     pub plugin: String,
     pub client: String,
     pub project: PathBuf,

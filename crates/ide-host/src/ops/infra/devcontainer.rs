@@ -566,7 +566,7 @@ pub fn build_oom_report(
 pub fn collect_environment(folder: &Path, endpoint: &DockerEndpoint) -> ResourceEnvironment {
     let sys = ide_workspace::system::snapshot();
     let storage_path = if folder.exists() { folder } else { Path::new(".") };
-    let host_storage_available_bytes = super::host_metrics::disk_space(storage_path).map(|(avail, _)| avail);
+    let host_storage_available_bytes = crate::ops::host_metrics::disk_space(storage_path).map(|(avail, _)| avail);
     let docker: DockerHostResources = ide_docker::host_resources(endpoint).unwrap_or_default();
     ResourceEnvironment {
         host_cpus: sys.cpu_cores,

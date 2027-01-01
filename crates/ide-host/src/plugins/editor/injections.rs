@@ -1,11 +1,11 @@
 //! Embedded documents preserve the host's UTF-16 coordinates.
-use super::{PluginHost, ProviderKind};
+use crate::plugins::{PluginHost, ProviderKind};
 use ide_core::{Pos, Range};
 use ide_plugin::{ProviderDocument, language_features::Injection};
 use std::sync::Arc;
 
 /// Allowed output ranges for one virtual document; the host document is unrestricted.
-pub(super) struct Bounds(Option<Vec<Range>>);
+pub(in crate::plugins) struct Bounds(Option<Vec<Range>>);
 impl Bounds {
     pub fn unrestricted() -> Self {
         Self(None)
@@ -23,7 +23,7 @@ impl PluginHost {
         if !self.providers.any_for(ProviderKind::Injections, &doc.language) {
             return vec![];
         }
-        if doc.text.len() > super::navigation::MAX_DOCUMENT_BYTES {
+        if doc.text.len() > crate::plugins::navigation::MAX_DOCUMENT_BYTES {
             return Vec::new();
         }
         let text = ide_text::Document::new(&doc.text);
@@ -34,7 +34,7 @@ impl PluginHost {
             .flat_map(|(_, v)| v)
             .filter(|i| {
                 !i.range.is_empty()
-                    && super::language_features::valid_range_in(&text, i.range)
+                    && crate::plugins::language_features::valid_range_in(&text, i.range)
                     && i.language != doc.language
                     && !i.language.is_empty()
                     && i.language.len() <= 64
@@ -54,7 +54,11 @@ impl PluginHost {
         items
     }
 
-    pub(super) fn feature_documents(&self, doc: &ProviderDocument, at: Option<Pos>) -> Vec<(ProviderDocument, Bounds)> {
+    pub(in crate::plugins) fn feature_documents(
+        &self,
+        doc: &ProviderDocument,
+        at: Option<Pos>,
+    ) -> Vec<(ProviderDocument, Bounds)> {
         let injections = self.provide_injections(doc);
         let mut languages = Vec::new();
         for i in &injections {
@@ -108,7 +112,7 @@ pub(crate) fn virtual_text(doc: &ProviderDocument, ranges: &[Injection], languag
 static LSP_PROJECTS: parking_lot::Mutex<Vec<std::sync::Weak<ide_lsp::LspManager>>> =
     parking_lot::Mutex::new(Vec::new());
 
-pub(super) fn providers_changed() {
+pub(in crate::plugins) fn providers_changed() {
     let projects = {
         let mut projects = LSP_PROJECTS.lock();
         projects.retain(|p| p.strong_count() > 0);
@@ -122,7 +126,7 @@ pub(super) fn providers_changed() {
 pub(crate) fn configure_lsp(lsp: &Arc<ide_lsp::LspManager>) {
     LSP_PROJECTS.lock().push(Arc::downgrade(lsp));
     lsp.set_injection_provider(Arc::new(|path, language, version, text| {
-        let Some(plugins) = super::editor_plugin_host() else { return Vec::new() };
+        let Some(plugins) = crate::plugins::editor_plugin_host() else { return Vec::new() };
         plugins
             .provide_injections(&ProviderDocument {
                 path: path.to_path_buf(),

@@ -1,8 +1,8 @@
 //! Services tool window › Docker (`ide-docker`) and Docker run configurations: run on the
 //! project host (`Host` locally, `openidea-server` in a remote window), with SSH connections
 //! tunnelled through the host's own SSH client.
-use super::Channel;
 use crate::Host;
+use crate::ops::Channel;
 use ide_command::command;
 use ide_core::{CancellationToken, IdeError, IdeResult, RequestId};
 use ide_docker::{

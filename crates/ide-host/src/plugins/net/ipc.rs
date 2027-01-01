@@ -1,6 +1,6 @@
 //! Plugin-owned local byte streams, closed on resource drop and plugin shutdown.
-use super::api::net_runtime;
 use crate::Host;
+use crate::plugins::api::net_runtime;
 use ide_core::CancellationToken;
 use ide_plugin::HostError;
 use parking_lot::Mutex;
@@ -23,7 +23,7 @@ impl Drop for Connection {
 }
 
 #[derive(Default)]
-pub(super) struct Connections {
+pub(in crate::plugins) struct Connections {
     next: AtomicU64,
     entries: Mutex<HashMap<(String, u64), Arc<Connection>>>,
 }

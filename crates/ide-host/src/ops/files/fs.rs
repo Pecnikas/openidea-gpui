@@ -1,4 +1,4 @@
-use super::Channel;
+use crate::ops::Channel;
 use crate::{Host, Project};
 use ide_command::command;
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcBytes, RequestId};
@@ -308,9 +308,9 @@ pub async fn fs_read_dir(host: &Host, window: &str, path: PathBuf) -> IdeResult<
     .await
 }
 
-pub(super) fn notify_vcs_of_created_file(project: &Project, path: &Path) {
+pub(in crate::ops) fn notify_vcs_of_created_file(project: &Project, path: &Path) {
     let paths = &[path.to_path_buf()];
-    let result = project.with_backend_of(path, |backend| match super::svn::as_svn(backend) {
+    let result = project.with_backend_of(path, |backend| match crate::ops::svn::as_svn(backend) {
         // New SVN paths go through the same frontend confirmation as Git's.
         Some(wc) => wc.restore_recreated_files(paths),
         None => backend.files_added(paths),
@@ -403,7 +403,7 @@ pub async fn fs_create_project_file(host: &Host, window: &str, path: PathBuf, da
 
 #[command(trust = always)]
 pub async fn fs_create_dir(path: PathBuf) -> IdeResult<()> {
-    super::blocking(move || ide_vfs::create_dir(&path)).await
+    crate::ops::blocking(move || ide_vfs::create_dir(&path)).await
 }
 
 /// The scratch files' folder of this host (`<data dir>/scratches`), created. A remote window
@@ -502,7 +502,7 @@ pub(crate) fn delete_recorded(
         ide_workspace::file_ops::delete(path)?;
     }
     if let Some(p) = project {
-        let _ = p.with_backend_of(path, |backend| match super::svn::as_svn(backend) {
+        let _ = p.with_backend_of(path, |backend| match crate::ops::svn::as_svn(backend) {
             // The confirmation of the app schedules the deletion in Subversion (`vcs_stage`): scheduled here, it
             // would take a file made again at this path with the next commit.
             Some(_) => Ok(()),
@@ -582,7 +582,7 @@ pub struct CopyProgress {
 
 /// Copies files and folders in order; why each one could not be copied. Cancelling removes the one
 /// being copied and leaves out the rest.
-pub(super) fn copy_items(
+pub(in crate::ops) fn copy_items(
     copies: &[ide_workspace::FileMove],
     cancel: &CancellationToken,
     on_progress: &Channel<CopyProgress>,
@@ -709,7 +709,7 @@ pub async fn fs_same_file(host: &Host, a: PathBuf, b: PathBuf) -> IdeResult<bool
 pub async fn fs_rename(host: &Host, window: &str, from: PathBuf, to: PathBuf) -> IdeResult<()> {
     let project = host.project(window).ok();
     host.blocking(move || {
-        let companions = super::refactor::companions(&[ide_workspace::FileMove {
+        let companions = crate::ops::refactor::companions(&[ide_workspace::FileMove {
             from: from.clone().into(),
             to: to.clone().into(),
         }]);
@@ -719,7 +719,7 @@ pub async fn fs_rename(host: &Host, window: &str, from: PathBuf, to: PathBuf) ->
             p.agents.review_move(&from, &to);
             IdeResult::Ok(())
         })?;
-        super::refactor::record_moves(&p, &[(from, to)], &companions, None);
+        crate::ops::refactor::record_moves(&p, &[(from, to)], &companions, None);
         Ok(())
     })
     .await

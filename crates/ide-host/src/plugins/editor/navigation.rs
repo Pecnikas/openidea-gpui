@@ -1,6 +1,6 @@
 //! API 1.x document indexers: background snapshots become project-scoped
 //! associations. Navigation and gutter markers only read validated memory indexes.
-use super::PluginHost;
+use crate::plugins::PluginHost;
 use ide_core::{IdeError, IdeResult, Location, Pos, Range};
 use ide_extension::{Capability, Disposable, ExtensionPoint, Package, Placement, Prepared, decode};
 use ide_language::SymbolTag;
@@ -151,7 +151,7 @@ impl FileRefs {
 
 #[derive(Default)]
 struct Graph {
-    instance: Weak<super::LoadedPlugin>,
+    instance: Weak<crate::plugins::LoadedPlugin>,
     files: BTreeMap<Arc<Path>, File>,
     definitions: HashMap<String, Vec<Location>>,
     /// Reverse index of non-empty reference anchors: key → files referencing that key.
@@ -515,7 +515,7 @@ impl PluginHost {
             graphs.remove(id);
         }
         drop(index);
-        self.emit(None, super::PluginEvent::DocumentIndexesChanged);
+        self.emit(None, crate::plugins::PluginEvent::DocumentIndexesChanged);
     }
 
     /// The files an active, permissioned navigation provider indexes for this root.
@@ -715,7 +715,7 @@ impl PluginHost {
 
         let project_key = (root.to_owned(), invocation.client.clone());
         let generation = self.navigation.lock().epochs.get(root).copied();
-        let plugins: Vec<(Arc<super::LoadedPlugin>, IndexedFiles)> = self
+        let plugins: Vec<(Arc<crate::plugins::LoadedPlugin>, IndexedFiles)> = self
             .plugins
             .read()
             .values()
@@ -1108,18 +1108,18 @@ struct MarkerIconPrefixes {
     #[serde(default)]
     markers: Vec<String>,
 }
-fn marker_icons(p: &super::LoadedPlugin) -> Vec<(String, String)> {
+fn marker_icons(p: &crate::plugins::LoadedPlugin) -> Vec<(String, String)> {
     let mut prefixes: Vec<_> = p
         .manifest()
-        .declarations(super::ui_points::MARKER_ICONS)
+        .declarations(crate::plugins::ui_points::MARKER_ICONS)
         .into_iter()
-        .filter_map(|d| decode::<MarkerIconPrefixes>(super::ui_points::MARKER_ICONS, d).ok())
+        .filter_map(|d| decode::<MarkerIconPrefixes>(crate::plugins::ui_points::MARKER_ICONS, d).ok())
         .flat_map(|d| d.markers.into_iter().map(move |prefix| (prefix, d.id.clone())))
         .collect();
     prefixes.sort_by_key(|(prefix, _)| std::cmp::Reverse(prefix.len()));
     prefixes
 }
-fn declaration(p: &super::LoadedPlugin) -> Option<Decl> {
+fn declaration(p: &crate::plugins::LoadedPlugin) -> Option<Decl> {
     p.manifest()
         .declarations("documentIndexers")
         .into_iter()

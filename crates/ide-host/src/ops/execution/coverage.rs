@@ -2,7 +2,7 @@
 use crate::Host;
 use ide_command::command;
 
-use super::blocking;
+use crate::ops::blocking;
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath};
 use ide_coverage::{CoveragePrepared, CoverageReportSpec, CoverageSuite, JacocoJars};
 use ide_run::RunConfig;
@@ -59,7 +59,7 @@ pub async fn coverage_prepare(host: &Host, window: &str, config: RunConfig) -> I
             cli: jacoco_jar(&data_dir, JACOCO_CLI, registries_only)?,
         };
         let module = config.extras.module.as_deref().map(|m| ide_core::project_roots::resolve(&root, Path::new(m)));
-        let mut sources = super::debug::java_source_roots(&project);
+        let mut sources = crate::ops::debug::java_source_roots(&project);
         // Another module may have a file of the same package and name.
         sources.sort_by_key(|dir| !module.as_ref().is_some_and(|module| dir.starts_with(module)));
         Ok(ide_coverage::prepare_java(&root, &config, &out, &jars, sources))
@@ -133,7 +133,7 @@ pub async fn coverage_import(host: &Host, window: &str, path: IpcPath) -> IdeRes
                 "Reading a .coverage data file runs the project's Python. Trust the project, or import the output of `coverage xml`.",
             )
         })?;
-        let python = super::sdk::effective_python(&config_dir, &project, path.parent()).ok_or_else(|| {
+        let python = crate::ops::sdk::effective_python(&config_dir, &project, path.parent()).ok_or_else(|| {
             IdeError::unavailable(
                 "Reading a .coverage data file needs the project's Python interpreter. Choose one, or import the output of `coverage xml`.",
             )
@@ -169,7 +169,7 @@ pub async fn coverage_write_report(
             let real = dunce::canonicalize(path).ok()?;
             // A picture or another binary file has no lines to show.
             let shown = |t: &String| !t.is_empty() && !t.contains('\0');
-            super::fs::inside_any_root(&real, &roots)
+            crate::ops::fs::inside_any_root(&real, &roots)
                 .then(|| ide_workspace::file_moves::read_text(&project.documents, path).ok())?
                 .filter(shown)
         };

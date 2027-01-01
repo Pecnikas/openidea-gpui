@@ -1,5 +1,5 @@
-use super::{Channel, Emit};
 use crate::Host;
+use crate::ops::{Channel, Emit};
 use ide_command::command;
 use ide_core::{IdeResult, IpcBytes, TerminalId};
 use ide_terminal::{

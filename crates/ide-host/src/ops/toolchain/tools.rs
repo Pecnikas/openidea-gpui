@@ -1,7 +1,7 @@
 //! Language server / debug adapter installer and JDK downloads (`ide-tools`).
-use super::{blocking, blocking_value};
 use crate::Host;
 use crate::ops::Channel;
+use crate::ops::{blocking, blocking_value};
 use ide_command::command;
 
 use ide_core::{IdeError, IdeResult, RequestId, ServerId};

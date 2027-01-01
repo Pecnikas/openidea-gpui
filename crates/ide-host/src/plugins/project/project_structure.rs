@@ -9,7 +9,7 @@ use ide_plugin::{HostError, StructureContribution};
 use std::path::{Component, Path};
 
 /// `libraries` for the language servers, or what is wrong with them.
-pub(super) fn checked_script_libraries(
+pub(in crate::plugins) fn checked_script_libraries(
     libraries: ide_plugin::ScriptLibraries,
 ) -> Result<ide_lsp::ScriptLibraries, HostError> {
     let mut script_bytes = 0;
@@ -40,7 +40,7 @@ const MAX_ENTRIES: usize = 100_000;
 
 /// `structure` as Project Structure settings, or what is wrong with it. `jdks` lists the JDK
 /// paths a module may name (`build.sdks(kind: "jdk")`); asked only when a module names one.
-pub(super) fn checked(
+pub(in crate::plugins) fn checked(
     structure: StructureContribution,
     jdks: impl FnOnce() -> Result<Vec<String>, HostError>,
 ) -> Result<ProjectStructureSettings, HostError> {

@@ -35,7 +35,7 @@ pub struct StringKeys {
 
 /// Declarations of `name` in `from` (whose current text is `text`) and in the other JavaScript
 /// and TypeScript files of the roots it may navigate into.
-pub(super) fn string_keys(
+pub(in crate::ops) fn string_keys(
     project: &Project,
     syntax: &Syntax,
     (from, language, text): (&Path, &LanguageId, &str),
@@ -92,7 +92,7 @@ pub(super) fn string_keys(
 }
 
 /// The open document's text, or the file's.
-pub(super) fn text_of(project: &Project, path: &Path) -> Option<String> {
+pub(in crate::ops) fn text_of(project: &Project, path: &Path) -> Option<String> {
     if let Some(text) = project.documents.text_of(path) {
         return Some(text);
     }

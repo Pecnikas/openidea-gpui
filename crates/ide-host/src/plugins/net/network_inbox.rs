@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Push {
+pub(in crate::plugins) enum Push {
     /// The caller must schedule one plugin wake-up after releasing this lock.
     Wake,
     Queued,
@@ -19,7 +19,7 @@ pub(super) enum Push {
 }
 
 /// A queued message: its size counts against the inbox's byte budget.
-pub(super) trait Payload {
+pub(in crate::plugins) trait Payload {
     fn size(&self) -> usize;
     /// Drops spare capacity, which the byte budget would not see.
     fn compact(self) -> Self;
@@ -35,7 +35,7 @@ impl Payload for Vec<u8> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Batch<M = Vec<u8>> {
+pub(in crate::plugins) struct Batch<M = Vec<u8>> {
     pub messages: Vec<M>,
     pub closed: bool,
     pub more: bool,
@@ -55,7 +55,7 @@ impl<M> Default for State<M> {
 }
 
 /// Byte messages by default; the outgoing side of a WebSocket queues frames.
-pub(super) struct Inbox<M = Vec<u8>> {
+pub(in crate::plugins) struct Inbox<M = Vec<u8>> {
     state: Mutex<State<M>>,
     max_messages: usize,
     max_bytes: usize,

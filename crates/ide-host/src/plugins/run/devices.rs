@@ -191,7 +191,7 @@ impl ExtensionPoint for DevicesPoint {
 type Pins = Arc<RwLock<HashMap<(String, String), ProgramPin>>>;
 
 /// The providers whose programs are granted, and running them.
-pub(super) struct DeviceRunner<'a> {
+pub(in crate::plugins) struct DeviceRunner<'a> {
     pub store: &'a Devices,
     pub pins: &'a Pins,
 }

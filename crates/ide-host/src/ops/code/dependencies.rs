@@ -261,7 +261,7 @@ pub async fn maven_update_dependency_version(
             let versions = cache.versions(&MavenCentralVersions, &package, &cancel)?;
             let Some(update) = gradle::update(&current_version, &versions) else { return Ok(None) };
             let key = ArtifactKey::new(&group_id, &artifact_id);
-            let poms = super::build::pom_and_parents(&project, &config, &pom)?;
+            let poms = crate::ops::build::pom_and_parents(&project, &config, &pom)?;
             let texts: Vec<&str> = poms.iter().map(|(_, text)| text.as_str()).collect();
             let Some((at, edit)) = ide_build::pom_edit::update_version(&texts, &key, &update.latest) else {
                 return Err(IdeError::not_found(format!(
@@ -487,14 +487,14 @@ impl DependencyVersionSource for NpmRegistry {
     }
 }
 
-pub(super) struct GoModules {
+pub(in crate::ops) struct GoModules {
     root: PathBuf,
     env: BTreeMap<String, String>,
 }
 
 impl GoModules {
     /// `go` of the project's SDK, with its proxy and private module configuration, run in `dir`.
-    pub(super) fn command(&self, dir: &Path) -> IdeResult<Command> {
+    pub(in crate::ops) fn command(&self, dir: &Path) -> IdeResult<Command> {
         let search = self
             .env
             .get("PATH")
@@ -521,7 +521,7 @@ impl GoModules {
     }
 
     /// The output of `cmd`, which fails as timed out after 10 seconds.
-    pub(super) fn run(&self, cmd: Command, cancel: &CancellationToken) -> IdeResult<String> {
+    pub(in crate::ops) fn run(&self, cmd: Command, cancel: &CancellationToken) -> IdeResult<String> {
         let query = cancel.child_token();
         // Fetches run on Host::blocking's Tokio pool, which keeps a runtime current.
         let deadline = tokio::spawn({
@@ -568,7 +568,7 @@ impl DependencyVersionSource for GoModules {
 #[path = "dependencies/go_tests.rs"]
 mod go_tests;
 
-pub(super) fn go_source(project: &crate::Project, config_dir: &Path, path: &Path) -> IdeResult<GoModules> {
+pub(in crate::ops) fn go_source(project: &crate::Project, config_dir: &Path, path: &Path) -> IdeResult<GoModules> {
     let member = ide_workspace::workspace::Workspace::load(&project.root)?.and_then(|workspace| {
         workspace
             .projects
@@ -906,7 +906,7 @@ pub async fn python_requirements(
             // Running the interpreter runs project code (sitecustomize, .pth files).
             project.require_trust()?;
             let near = snap.path.parent().unwrap_or(Path::new(""));
-            let Some(environment) = super::python::recent_effective_python(&config_dir, &project, near) else {
+            let Some(environment) = crate::ops::python::recent_effective_python(&config_dir, &project, near) else {
                 return Ok(None);
             };
             let python = environment.interpreter;
@@ -1109,7 +1109,7 @@ fn sync_target(project: &crate::Project, path: &Path) -> IdeResult<()> {
         .filter_map(|r| dunce::canonicalize(r).ok())
         .collect();
     let real = dunce::canonicalize(path)?;
-    if !super::fs::inside_any_root(&real, &roots) {
+    if !crate::ops::fs::inside_any_root(&real, &roots) {
         return Err(IdeError::invalid("the file is outside the project"));
     }
     Ok(())

@@ -1,6 +1,6 @@
 //! Database ownership stays on the project host; credentials never pass back to guests.
-use super::api::PluginApi;
-use super::{PluginHost, WindowRequest};
+use crate::plugins::api::PluginApi;
+use crate::plugins::{PluginHost, WindowRequest};
 use ide_core::{CancellationToken, IdeError, IdeEvent, IdeResult};
 use ide_db::{DataSource, DbDriver, DbProperty, DbTableKind};
 use ide_plugin::{
@@ -17,7 +17,7 @@ struct OwnedProject {
     sources: std::collections::BTreeSet<String>,
 }
 
-pub(super) fn settings(source: PluginDataSource) -> Result<DataSource, HostError> {
+pub(in crate::plugins) fn settings(source: PluginDataSource) -> Result<DataSource, HostError> {
     let bad = || HostError::Invalid("invalid non-secret database source settings".into());
     if source.id.is_empty()
         || source.id.len() > 128
@@ -91,7 +91,10 @@ pub(super) fn settings(source: PluginDataSource) -> Result<DataSource, HostError
 }
 
 impl PluginApi {
-    pub(super) fn database_host(&self, root: &Path) -> Result<(Arc<crate::Host>, Arc<ide_db::DbManager>), HostError> {
+    pub(in crate::plugins) fn database_host(
+        &self,
+        root: &Path,
+    ) -> Result<(Arc<crate::Host>, Arc<ide_db::DbManager>), HostError> {
         let workspace = self.shared.workspace().ok_or(HostError::Cancelled)?;
         if !workspace.projects().iter().any(|r| r == root) {
             return Err(HostError::NotFound("project is not open".into()));
@@ -106,7 +109,7 @@ impl PluginApi {
         let db = host.projects().into_iter().find(|p| p.root == root).ok_or(HostError::Cancelled)?.db.clone();
         Ok((host, db))
     }
-    pub(super) fn remember_database_project(&self, root: &Path, id: &str) -> Result<(), HostError> {
+    pub(in crate::plugins) fn remember_database_project(&self, root: &Path, id: &str) -> Result<(), HostError> {
         let file = self.shared.data_dir.join(".database-projects").join(format!("{}.json", self.pkg.id()));
         let mut projects: Vec<OwnedProject> = match std::fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| HostError::Failed(e.to_string()))?,
@@ -123,7 +126,7 @@ impl PluginApi {
         }
         Ok(())
     }
-    pub(super) fn connect_database(
+    pub(in crate::plugins) fn connect_database(
         &self,
         root: &Path,
         client: &str,
@@ -140,13 +143,13 @@ impl PluginApi {
     }
 }
 
-pub(super) fn changed(host: &crate::Host, root: &Path) {
+pub(in crate::plugins) fn changed(host: &crate::Host, root: &Path) {
     for project in host.projects().into_iter().filter(|p| p.root == root) {
         project.sink.emit(IdeEvent::DbSourcesChanged);
     }
 }
 impl PluginHost {
-    pub(super) fn remove_database_sources(&self, plugin: &str) -> IdeResult<()> {
+    pub(in crate::plugins) fn remove_database_sources(&self, plugin: &str) -> IdeResult<()> {
         let file = self.shared.data_dir.join(".database-projects").join(format!("{plugin}.json"));
         let projects: Vec<OwnedProject> = match std::fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| IdeError::invalid(e.to_string()))?,
@@ -182,7 +185,7 @@ impl PluginHost {
     }
 }
 
-pub(super) fn error(e: IdeError) -> HostError {
+pub(in crate::plugins) fn error(e: IdeError) -> HostError {
     use ide_core::error::ErrorKind;
     match e.kind {
         ErrorKind::NotFound => HostError::NotFound(e.message),
@@ -193,7 +196,7 @@ pub(super) fn error(e: IdeError) -> HostError {
 }
 
 /// Schema inspection is deliberately separate from ownership/credential management.
-pub(super) async fn table_schema(
+pub(in crate::plugins) async fn table_schema(
     db: &ide_db::DbManager,
     table: &ide_plugin::PluginDatabaseTableRef,
     cancel: &CancellationToken,
@@ -283,7 +286,9 @@ fn valid_db_ident(value: &str, non_empty: bool) -> bool {
     (!non_empty || !value.is_empty()) && value.len() <= 4096 && !value.contains('\0')
 }
 
-pub(super) fn connected_sources(db: &ide_db::DbManager) -> Result<Vec<PluginConnectedDataSource>, HostError> {
+pub(in crate::plugins) fn connected_sources(
+    db: &ide_db::DbManager,
+) -> Result<Vec<PluginConnectedDataSource>, HostError> {
     Ok(db
         .connected_sources()
         .into_iter()
@@ -297,7 +302,7 @@ pub(super) fn connected_sources(db: &ide_db::DbManager) -> Result<Vec<PluginConn
         .collect())
 }
 
-pub(super) fn connected_sources_across(
+pub(in crate::plugins) fn connected_sources_across(
     dbs: &[Arc<ide_db::DbManager>],
 ) -> Result<Vec<PluginConnectedDataSource>, HostError> {
     let mut by_id = std::collections::BTreeMap::new();
@@ -320,7 +325,7 @@ pub(super) fn connected_sources_across(
     Ok(by_id.into_values().collect())
 }
 
-pub(super) async fn list_schemas(
+pub(in crate::plugins) async fn list_schemas(
     db: &ide_db::DbManager,
     source_id: &str,
     cancel: &CancellationToken,
@@ -343,7 +348,7 @@ pub(super) async fn list_schemas(
     Ok(schemas)
 }
 
-pub(super) async fn list_tables(
+pub(in crate::plugins) async fn list_tables(
     db: &ide_db::DbManager,
     source_id: &str,
     schema: &str,
@@ -374,7 +379,7 @@ pub(super) async fn list_tables(
         .collect())
 }
 
-pub(super) async fn execute_query(
+pub(in crate::plugins) async fn execute_query(
     db: &ide_db::DbManager,
     source_id: &str,
     sql: &str,

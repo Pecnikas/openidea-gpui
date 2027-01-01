@@ -8,7 +8,7 @@ use crate::Project;
 use crate::ops::Channel;
 use ide_command::command;
 
-use super::blocking;
+use crate::ops::blocking;
 use ide_analysis::{
     DuplicateOptions, DuplicatesReport, SourceFile, StructuralFile, StructuralQuery, StructuralSummary,
 };

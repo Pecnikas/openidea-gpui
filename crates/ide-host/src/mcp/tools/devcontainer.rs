@@ -3,13 +3,13 @@
 //! nothing else is ever touched. Starting and running go through the CLI, listing, logs and
 //! stopping through `ops::docker`.
 
-use super::run::agent::{Execution, tab_name};
-use super::run::agent_tools::{
+use crate::Host;
+use crate::mcp::run::agent::{Execution, tab_name};
+use crate::mcp::run::agent_tools::{
     INTERVENTIONS, MAX_LINES, NAME, OUTPUT, SEQUENCE, TRUNCATE_MODE, Tab, busy, start_in_tab,
 };
-use super::run::timeout;
-use super::tool::{Call, Output, Param, ParamType, Tool, ensure_inside};
-use crate::Host;
+use crate::mcp::run::timeout;
+use crate::mcp::tool::{Call, Output, Param, ParamType, Tool, ensure_inside};
 use crate::ops::docker as ops;
 use ide_core::{IdeError, IdeResult};
 use ide_docker::{DockerAvailability, DockerContainer, DockerEndpoint, DockerObject};
@@ -186,7 +186,7 @@ fn target(call: &Call) -> IdeResult<Target> {
 }
 
 /// Every configuration file of the project the CLI can be pointed at.
-pub(super) fn config_files(root: &Path) -> Vec<PathBuf> {
+pub(in crate::mcp) fn config_files(root: &Path) -> Vec<PathBuf> {
     let dir = root.join(".devcontainer");
     let mut files = vec![dir.join("devcontainer.json"), root.join(".devcontainer.json")];
     if ensure_inside(root, &dir).is_ok() {

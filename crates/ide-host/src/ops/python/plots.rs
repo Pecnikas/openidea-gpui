@@ -20,7 +20,7 @@ pub(crate) async fn prepare(host: &Host, project: &Arc<Project>) -> Option<Plots
     }
     let plots = Plots { backend: host.local_data_dir.join("matplotlib-backend"), dir: project.cache_dir.join("plots") };
     let (project, target) = (project.clone(), plots.clone());
-    let ready = super::blocking_value(move || {
+    let ready = crate::ops::blocking_value(move || {
         ide_run::plots::install(&target.backend).and_then(|()| watch(&project, &target.dir))
     })
     .await;
@@ -71,7 +71,7 @@ fn watch_dir(dir: &Path, sink: SharedSink) -> io::Result<RecommendedWatcher> {
 
 /// A native watcher can miss the last write or be unavailable in a sandbox. Reconcile only
 /// this run's pages on exit, in device/page order. The tool window deduplicates by path.
-pub(super) fn on_r_exit(dir: PathBuf, prefix: String, plots: SharedSink, run: SharedSink) -> SharedSink {
+pub(in crate::ops) fn on_r_exit(dir: PathBuf, prefix: String, plots: SharedSink, run: SharedSink) -> SharedSink {
     Arc::new(move |event| {
         if matches!(event, IdeEvent::RunExited { .. }) {
             for path in completed_pages(&dir, &prefix) {
@@ -84,7 +84,7 @@ pub(super) fn on_r_exit(dir: PathBuf, prefix: String, plots: SharedSink, run: Sh
 
 /// The same for a Python run started at `since` (nanoseconds since 1970): the names of its figures
 /// begin with the time they were saved.
-pub(super) fn on_python_exit(dir: PathBuf, since: u128, plots: SharedSink, run: SharedSink) -> SharedSink {
+pub(in crate::ops) fn on_python_exit(dir: PathBuf, since: u128, plots: SharedSink, run: SharedSink) -> SharedSink {
     Arc::new(move |event| {
         if matches!(event, IdeEvent::RunExited { .. }) {
             for path in completed_pages(&dir, "").into_iter().filter(|path| saved_since(path, since)) {
@@ -136,7 +136,7 @@ fn is_plot(path: &Path) -> bool {
 #[command(trust = always)]
 pub async fn plots_delete(host: &Host, window: &str, paths: Vec<PathBuf>) -> IdeResult<()> {
     let dir = host.project(window)?.cache_dir.join("plots");
-    super::blocking_value(move || delete(&dir, &paths)).await
+    crate::ops::blocking_value(move || delete(&dir, &paths)).await
 }
 
 /// Paths are compared canonicalized: the watcher reports real paths, and the cache folder may be

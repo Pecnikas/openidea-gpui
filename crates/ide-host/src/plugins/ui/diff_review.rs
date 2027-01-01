@@ -1,6 +1,6 @@
 //! A review belongs to one plugin and window. Never trust a path, revision or
 //! thread permission supplied by the editor when routing an action.
-use super::{PluginHost, api::Shared};
+use crate::plugins::{PluginHost, api::Shared};
 use ide_core::{IdeError, IdeResult};
 use ide_plugin::{
     DiffReview, DiffReviewAction, DiffReviewEvent, FileDiff, HostError, ReviewSide, WorkbenchEvent, validate_file_diff,
@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 type Reply = oneshot::Sender<IdeResult<DiffReview>>;
 
-pub(super) struct Session {
+pub(in crate::plugins) struct Session {
     pub plugin: String,
     pub client: String,
     key: String,
@@ -115,7 +115,12 @@ fn diff_hash(diff: &FileDiff) -> u64 {
     hasher.finish()
 }
 
-pub(super) fn valid_forwarded_review(session: &str, diff: &FileDiff, path: &str, review: &DiffReview) -> bool {
+pub(in crate::plugins) fn valid_forwarded_review(
+    session: &str,
+    diff: &FileDiff,
+    path: &str,
+    review: &DiffReview,
+) -> bool {
     Uuid::try_parse(session).is_ok() && Permissions::for_diff(diff, path, review).is_ok()
 }
 
@@ -123,7 +128,7 @@ impl Shared {
     /// A standalone review (`open-review-diff`) of a key, path and diff already open in
     /// this window keeps its session: the tab is reused and shows the new snapshot.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn register_diff_review(
+    pub(in crate::plugins) fn register_diff_review(
         &self,
         plugin: &str,
         client: &str,
@@ -168,7 +173,7 @@ impl Shared {
         Ok(session)
     }
 
-    pub(super) fn close_diff_review(&self, client: &str, session: &str) {
+    pub(in crate::plugins) fn close_diff_review(&self, client: &str, session: &str) {
         let mut sessions = self.diff_reviews.lock();
         if sessions.get(session).is_some_and(|s| s.client == client) {
             sessions.remove(session);
@@ -176,11 +181,11 @@ impl Shared {
     }
 
     // Checked again on the actor, since a queued request may outlive its tab or plugin.
-    pub(super) fn review_request_live(&self, plugin: &str, client: Option<&str>, request: &str) -> bool {
+    pub(in crate::plugins) fn review_request_live(&self, plugin: &str, client: Option<&str>, request: &str) -> bool {
         self.diff_reviews.lock().values().any(|s| s.awaits(plugin, client, request))
     }
 
-    pub(super) fn reply_diff_review(
+    pub(in crate::plugins) fn reply_diff_review(
         &self,
         plugin: &str,
         client: &str,

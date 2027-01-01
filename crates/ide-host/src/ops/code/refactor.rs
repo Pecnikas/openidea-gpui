@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::blocking;
+use crate::ops::blocking;
 
 mod convert;
 pub use convert::{ImportLine, PythonConversion};
@@ -153,7 +153,7 @@ fn keep_inside(edit: &mut WorkspaceEdit, roots: &[PathBuf]) -> Vec<PathBuf> {
     let mut outside = Vec::new();
     edit.files.retain(|file| {
         let FileEdit::Edit { path, .. } = file else { return true };
-        let inside = dunce::canonicalize(path).is_ok_and(|real| super::fs::inside_any_root(&real, &roots));
+        let inside = dunce::canonicalize(path).is_ok_and(|real| crate::ops::fs::inside_any_root(&real, &roots));
         if !inside {
             outside.push(path.to_path_buf());
         }
@@ -317,7 +317,7 @@ fn move_marked_folders(host: &Arc<Host>, window: &str, project: &crate::Project,
         }
         let (scope, key) = (ide_workspace::SettingsScope::Project, format!("projectStructure.{key}"));
         let value = serde_json::json!(new).to_string();
-        if let Err(e) = super::project::settings_set(host, window, scope, key, value) {
+        if let Err(e) = crate::ops::project::settings_set(host, window, scope, key, value) {
             tracing::warn!("folder marks of a moved folder: {}", e.message);
         }
     }
@@ -605,7 +605,7 @@ pub async fn refactor_copy_files(host: &Host, window: &str, copies: Vec<FileMove
         Some(project) => copy_edits(project, &copies, None).await,
         None => Ok(CopyEdits::default()),
     };
-    let failed = super::fs::fs_copy_files(host, window, copies).await?;
+    let failed = crate::ops::fs::fs_copy_files(host, window, copies).await?;
     // The edits expect all of them in the new place.
     if project.is_some() && failed.iter().all(Option::is_none) {
         let sink = host.window_sink(window);

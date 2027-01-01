@@ -47,7 +47,7 @@ pub fn tools() -> Vec<Tool> {
 
 /// Standalone tools exposed to an internal automation `caller_task` even when its working folder
 /// is not an open project window (e.g. `ChatOnly` or headless `--scheduler` runs).
-pub(super) fn standalone_task_tools(allow_self_schedule: bool) -> Vec<ide_mcp::Tool> {
+pub(in crate::mcp) fn standalone_task_tools(allow_self_schedule: bool) -> Vec<ide_mcp::Tool> {
     let mut tools = Vec::new();
     if allow_self_schedule {
         tools.push(schedule_next_run().metadata);
@@ -289,7 +289,7 @@ Scoped strictly to the target project. Pass `automationId` to inspect one automa
     .param(Param::optional("offset", ParamType::Integer, OFFSET))
 }
 
-pub(super) fn run_preview_schedule_sync(host: &Host, args: &Value) -> IdeResult<Output> {
+pub(in crate::mcp) fn run_preview_schedule_sync(host: &Host, args: &Value) -> IdeResult<Output> {
     let raw_trigger =
         args.get("trigger").ok_or_else(|| IdeError::invalid("missing or invalid argument `trigger`"))?.clone();
     let trigger = parse_trigger_value(&raw_trigger)?;
@@ -851,7 +851,7 @@ Always asks for confirmation in an open project window first (even in MCP brave 
     ))
 }
 
-pub(super) fn run_schedule_next_run_sync(
+pub(in crate::mcp) fn run_schedule_next_run_sync(
     host: &Arc<Host>,
     caller_session: Option<&ide_agent::McpCallerSession>,
     args: &Value,

@@ -51,7 +51,7 @@ impl ExtensionPoint for ProjectGeneratorsPoint {
 
         let icon_file = if parsed.icon().ends_with(".svg") {
             let icon_path = PathBuf::from(parsed.icon());
-            let svg = super::icons::read_icon(pkg, &icon_path, super::icons::MAX_SVG)?;
+            let svg = crate::plugins::icons::read_icon(pkg, &icon_path, crate::plugins::icons::MAX_SVG)?;
             parsed.set_icon_svg(svg);
             Some(icon_path)
         } else {

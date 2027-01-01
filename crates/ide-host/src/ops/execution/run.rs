@@ -1,5 +1,5 @@
-use super::{Channel, Emit};
 use crate::Host;
+use crate::ops::{Channel, Emit};
 use ide_command::command;
 use ide_core::remote_settings::RunTargetKind;
 use ide_core::{IdeError, IdeResult, RunId};
@@ -13,7 +13,7 @@ use std::time::Duration;
 pub async fn run_configs(host: &Arc<Host>, window: &str) -> IdeResult<Vec<RunConfig>> {
     // Detection reads build files (and Spring Boot sources): off the command thread.
     let (host, window) = (host.clone(), window.to_owned());
-    super::blocking(move || configs(&host, &window)).await
+    crate::ops::blocking(move || configs(&host, &window)).await
 }
 
 /// Ids of the configurations that loading the project in `dir` would add, for the "not loaded" banner
@@ -21,7 +21,7 @@ pub async fn run_configs(host: &Arc<Host>, window: &str) -> IdeResult<Vec<RunCon
 #[command(trust = trusted)]
 pub async fn run_linkable_configs(host: &Arc<Host>, window: &str, dir: PathBuf) -> IdeResult<Vec<String>> {
     let project = host.project(window)?;
-    super::blocking(move || {
+    crate::ops::blocking(move || {
         let root = &project.root;
         if dir == *root || !dir.starts_with(root) {
             return Ok(Vec::new());
@@ -44,7 +44,7 @@ pub async fn run_save_configs(
 ) -> IdeResult<()> {
     let (host, window) = (host.clone(), window.to_owned());
     let removed = removed_detected_ids.unwrap_or_default();
-    super::blocking(move || save_configs(&host, &window, &configs, &removed)).await
+    crate::ops::blocking(move || save_configs(&host, &window, &configs, &removed)).await
 }
 
 /// Detected configs followed by user-defined ones (user ids win on conflict).
@@ -62,7 +62,7 @@ pub fn configs(host: &Host, window: &str) -> IdeResult<Vec<RunConfig>> {
     )
 }
 
-pub(super) fn project_configs(
+pub(in crate::ops) fn project_configs(
     root: &std::path::Path,
     settings: &ide_core::settings::Settings,
     config_dir: &std::path::Path,
@@ -104,7 +104,7 @@ pub(super) fn project_configs(
 /// Fast CMake-only configuration lookup for `build_run`: detects only CMake configs (plus
 /// saved configs) so building a CMake target does not scan unrelated build tools or spawn
 /// Cargo/JDK/interpreter metadata probes.
-pub(super) fn cmake_configs(
+pub(in crate::ops) fn cmake_configs(
     root: &std::path::Path,
     settings: &ide_core::settings::Settings,
     config_dir: &std::path::Path,
@@ -225,7 +225,7 @@ fn linked_build_dirs(
         root,
         &settings.languages.java.maven,
         &[],
-        super::build::maven_jdk_version(root, settings),
+        crate::ops::build::maven_jdk_version(root, settings),
     );
     let maven_builds = found("maven");
     let poms = settings.languages.java.maven.linked_projects.iter().filter_map(|pom| {
@@ -374,7 +374,7 @@ pub fn with_project_settings(host: &Host, window: &str, mut config: RunConfig) -
 #[command(trust = trusted)]
 pub async fn run_without_derived(host: &Arc<Host>, window: &str, configs: Vec<RunConfig>) -> IdeResult<Vec<RunConfig>> {
     let (host, window) = (host.clone(), window.to_owned());
-    super::blocking(move || without_derived(&host, &window, configs)).await
+    crate::ops::blocking(move || without_derived(&host, &window, configs)).await
 }
 
 /// Without what settings derived (toolchain commands, Maven options, `JAVA_HOME`…), so they
@@ -398,7 +398,7 @@ fn without_derived(host: &Host, window: &str, configs: Vec<RunConfig>) -> IdeRes
 #[command(trust = trusted)]
 pub async fn run_apply_settings(host: &Arc<Host>, window: &str, configs: Vec<RunConfig>) -> IdeResult<Vec<RunConfig>> {
     let (host, window) = (host.clone(), window.to_owned());
-    super::blocking(move || apply_settings(&host, &window, configs)).await
+    crate::ops::blocking(move || apply_settings(&host, &window, configs)).await
 }
 
 /// Today's settings applied, as [`configs`] lists the others.
@@ -430,7 +430,7 @@ pub async fn run_start(
     on_output: Channel<OutputChunk>,
     request: Option<ide_core::RequestId>,
 ) -> IdeResult<RunInfo> {
-    super::term::apply_output_rate(host, window);
+    crate::ops::term::apply_output_rate(host, window);
     let on_output: Emit<OutputChunk> = Arc::new(move |chunk| {
         let _ = on_output.send(chunk);
     });
@@ -496,7 +496,7 @@ async fn start_inner(
     if config.extras.target.is_none() {
         config.extras.target = ide_sdk::apply::run_target(&config, &project.settings.effective()).map(str::to_owned);
     }
-    let secret_env = super::gojet::secret_environment(&project, &config).await?;
+    let secret_env = crate::ops::gojet::secret_environment(&project, &config).await?;
     if !secret_env.0.is_empty() && config.extras.target.as_deref().is_some_and(|t| !t.is_empty()) {
         return Err(IdeError::invalid("go-jet's generator runs on the project's machine, not on a run target"));
     }
@@ -587,7 +587,7 @@ async fn start_inner(
             let mut member = config.clone();
             let (member_root, member_settings, fallback) = settings_for(host, &project, &mut member)?;
             let derived = Derived { root: &member_root, fallback: fallback.as_deref(), settings: &member_settings };
-            let config = remote_config(&config, derived, &project.root, &super::python::paths(&project));
+            let config = remote_config(&config, derived, &project.root, &crate::ops::python::paths(&project));
             let (config, note) = if target.kind == RunTargetKind::Wsl {
                 (container::prepare_wsl(host, &project.root, target, config).await?, None)
             } else {
@@ -635,12 +635,18 @@ async fn start_inner(
     let mut config = config;
     let (root, settings, fallback) = settings_for(host, &project, &mut config)?;
     // What a Docker toolchain built runs in its container.
-    if let Some(name) = super::build::cmake_toolchain_of(&config).map(str::to_owned) {
+    if let Some(name) = crate::ops::build::cmake_toolchain_of(&config).map(str::to_owned) {
         let mut wrapped = config.clone();
         let (tool_settings, docker_dir, project_root) = (settings.clone(), host.data_dir.clone(), root.clone());
         config = host
             .blocking(move || {
-                super::build::wrap_cmake_container(&mut wrapped, &project_root, &tool_settings, &name, &docker_dir)?;
+                crate::ops::build::wrap_cmake_container(
+                    &mut wrapped,
+                    &project_root,
+                    &tool_settings,
+                    &name,
+                    &docker_dir,
+                )?;
                 Ok(wrapped)
             })
             .await?;
@@ -743,7 +749,7 @@ async fn start_inner(
                 let (output, problems) = build_problems(
                     &project,
                     ide_build::compile::DIAGNOSTICS_SOURCE,
-                    super::build::GRADLE_PROBLEMS,
+                    crate::ops::build::GRADLE_PROBLEMS,
                     parser,
                     build_file,
                     on_output,
@@ -758,7 +764,7 @@ async fn start_inner(
         on_output
     };
     if matches!(config.kind.as_str(), "xcode" | "xcode-test" | ide_run::xcode_clean::KIND) {
-        super::xcode_bsp::stop_index_build(&project.root).await;
+        crate::ops::xcode_bsp::stop_index_build(&project.root).await;
     }
     let xcode_container = matches!(config.kind.as_str(), "xcode" | "xcode-test")
         .then(|| xcode_container(&config).map(|c| run_dir.join(c)))
@@ -808,18 +814,18 @@ async fn start_inner(
             })
             .await?;
     }
-    let mut python_paths = if *root != project.root { vec![root.clone()] } else { super::python::paths(&project) };
+    let mut python_paths = if *root != project.root { vec![root.clone()] } else { crate::ops::python::paths(&project) };
     let mut conda = None;
     if is_python {
         let near = ide_run::scope::owner(&project.root, &config);
-        python_paths = super::python::with_user_paths(
+        python_paths = crate::ops::python::with_user_paths(
             python_paths,
             &host.config_dir,
             &project,
             Some(&config.command),
             Some(&near),
         );
-        conda = super::python::conda_environment(&host.config_dir, &project, Some(&config.command), Some(&near));
+        conda = crate::ops::python::conda_environment(&host.config_dir, &project, Some(&config.command), Some(&near));
     }
     let junit_report_snapshot = if config.is_test && config.extras.test_runner.as_deref() == Some("jvm") {
         let tool = match config.kind.as_str() {
@@ -832,8 +838,8 @@ async fn start_inner(
         Some(
             host.blocking(move || {
                 let modules = if let Some(tool) = tool {
-                    let scope = super::build::workspace::scope_for(&project, &dir)?;
-                    super::build::junit_report_modules(&scope, &dir, tool)
+                    let scope = crate::ops::build::workspace::scope_for(&project, &dir)?;
+                    crate::ops::build::junit_report_modules(&scope, &dir, tool)
                 } else {
                     Vec::new()
                 };
@@ -852,7 +858,7 @@ async fn start_inner(
         encoding: Some(encoding).filter(|e| !e.trim().is_empty()),
         python_paths,
         ruby_reporter: ruby_reporter_dir(host, &config),
-        plots: if is_python || config.kind == "r" { super::plots::prepare(host, &project).await } else { None },
+        plots: if is_python || config.kind == "r" { crate::ops::plots::prepare(host, &project).await } else { None },
         junit_report_snapshot,
         conda,
         direct_stop,
@@ -865,11 +871,11 @@ async fn start_inner(
     {
         let prefix = format!("r-{}-", uuid::Uuid::new_v4().simple());
         config.env.insert("OPENIDEA_R_PLOT_PREFIX".into(), prefix.clone());
-        sink = super::plots::on_r_exit(plots.dir.clone(), prefix, project.sink.clone(), sink);
+        sink = crate::ops::plots::on_r_exit(plots.dir.clone(), prefix, project.sink.clone(), sink);
     }
     if is_python && let Some(plots) = &options.plots {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-        sink = super::plots::on_python_exit(plots.dir.clone(), now.as_nanos(), project.sink.clone(), sink);
+        sink = crate::ops::plots::on_python_exit(plots.dir.clone(), now.as_nanos(), project.sink.clone(), sink);
     }
     if config.kind == "go" && matches!(config.args.first().map(String::as_str), Some("mod" | "work" | "get")) {
         let previous = sink;
@@ -1074,9 +1080,9 @@ fn android_build(
     any: bool,
     sink: &ide_core::SharedSink,
 ) -> Option<(ide_build::compile::OutputMessages, PathBuf)> {
-    let scope = super::build::workspace::scope_for(project, dir).ok()?;
+    let scope = crate::ops::build::workspace::scope_for(project, dir).ok()?;
     let builds = ide_build::reported_gradle_builds(&scope.root, &scope.cache, &scope.settings.languages.java.gradle);
-    super::build::clear_stale_android_problems(project, &scope.root, &builds, sink);
+    crate::ops::build::clear_stale_android_problems(project, &scope.root, &builds, sink);
     let android = ide_build::compile::AndroidSources::of_run(&scope.root, dir, &builds, any)?;
     let build_file = android.root_build_file();
     Some((ide_build::compile::OutputMessages::android_gradle(&project.root, dir, android), build_file))
