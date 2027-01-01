@@ -213,7 +213,7 @@ JSON、YAML、TOML、XML、Protocol Buffers、Dockerfile、Makefile、HOCON、ng
 - **Ruby**：`rdbg` 来自 `debug` gem。
 - **GDScript**：语言服务器和调试器就是 Godot 编辑器本身，见 [Godot](/zh/languages/godot)。
 - **Arduino**：需要 Arduino IDE 2（包含 Arduino Language Server、Arduino CLI 和 clangd）。
-- **HOCON、nginx 与 systemd 单元**：由 IDE 自身解析，不启动语言服务器。`application.conf`、`application-<env>.conf`、`application.<env>.conf` 与 `reference.conf` 识别为 HOCON，`nginx.conf` 以及 `nginx/conf.d`、`nginx/sites-*` 中的文件识别为 nginx，`*.service.d` 等文件夹中的文件识别为 systemd 附加配置。其他 `.conf` 文件按内容判断，除非特征明确，否则仍为 INI。在 **设置 › 编辑器 › 文件类型** 中添加的模式优先。
+- **HOCON、nginx 与 systemd 单元**：由 IDE 自身解析，不启动语言服务器。`application.conf`、`application-<env>.conf`、`application.<env>.conf` 与 `reference.conf` 识别为 HOCON，`nginx.conf` 以及 `nginx/conf.d`、`nginx/sites-*` 中的文件识别为 nginx，`*.service.d` 等文件夹中的文件识别为 systemd 附加配置。没有 `events` 和 `http` 的 nginx 文件按其内容所属的配置片段来检查（例如 Docker 项目中只有一个 `server` 的文件），或以 Dockerfile、Compose 文件将其复制到的位置为准。其他 `.conf` 文件按内容判断，除非特征明确，否则仍为 INI。在 **设置 › 编辑器 › 文件类型** 中添加的模式优先。
 - **ShaderLab 与 HLSL**：补全、悬停、`#include` 导航和结构视图由内置语言数据提供，不启动语言服务器。
 - **USS 与 UXML**：属性/元素补全、悬停和结构视图由内置语言数据提供，不启动语言服务器。
 - **Unity YAML**：Unity 头、`!u!` 文档标记、ID 和 GUID 由内置解析器高亮，结构视图列出文档和命名对象；不启动语言服务器。
