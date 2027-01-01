@@ -10,7 +10,7 @@ tools, and its tests share one container.
 | `jvm` | JDK 21 and 25, Gradle, Maven, jdtls, kotlin-lsp, async-profiler |
 | `native` | clangd, lldb-dap, gdb, CMake, Go with gopls, Rust with rust-analyzer, Swift |
 | `misc` | .NET, Ruby, PHP, R, Godot, Zig, Elixir, Dart |
-| `services` | sshd, Podman, a keyring, the Docker CLI; databases from `compose.yml` |
+| `services` | sshd, Podman, a keyring, the Docker CLI; PostgreSQL with PgBouncer, MySQL, SQL Server, Oracle, ClickHouse and MongoDB from `compose.yml` |
 
 ```bash
 testenv/build-tests.sh python   # build the suite's test binaries on this machine; without a name, those of all suites
