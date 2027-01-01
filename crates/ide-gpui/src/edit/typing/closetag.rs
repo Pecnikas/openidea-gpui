@@ -102,8 +102,8 @@ impl Written {
 /// Whether the closing tag at `tag` is that of the element whose opening tag ends at `open_to`, and no element at
 /// `caret` inside it lacks one.
 fn closes(language: &str, text: &str, open_to: usize, caret: usize, tag: Range<usize>) -> bool {
-    if crate::lang::web::jsxtags::is_jsx(language) {
-        crate::lang::web::jsxtags::closes(language, text, open_to, tag)
+    if ide_edit::jsxtags::is_jsx(language) {
+        ide_edit::jsxtags::closes(language, text, open_to, tag)
     } else {
         text.get(open_to..caret).is_some_and(crate::edit::typing::smartkeys::all_closed)
     }
