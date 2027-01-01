@@ -38,7 +38,7 @@ fn svn_rows(b: &Branch, favorite: bool) -> Vec<Row> {
     ]
 }
 
-/// Entries of the web's branch menu that have a host operation.
+/// The entries of the branch menu.
 pub fn rows(b: &Branch, current: Option<&str>, favorite: bool) -> Vec<Row> {
     let cur = current.unwrap_or("HEAD");
     let mut rows = vec![
@@ -193,7 +193,7 @@ impl Git {
         .detach();
     }
 
-    /// The checked out branch is pulled with the configured update method, as the web does.
+    /// The checked out branch is pulled with the configured update method.
     fn update_current(&mut self, cx: &mut Context<Self>) {
         let method = self.backend.call(cx, |host, w| async move {
             Ok(crate::backend::effective_settings(&host, &w).vcs.git.update_method == "rebase")

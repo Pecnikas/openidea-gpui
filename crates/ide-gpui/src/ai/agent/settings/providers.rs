@@ -1,6 +1,6 @@
-//! Model providers (`ModelServicesPage.tsx`, `ModelService.tsx`): the Providers page of Agent Settings keeps addresses
-//! that serve models, each with its API key, protocol and models. An agent's Configure page picks one of their models,
-//! and the agent's new sessions run on it. The keys stay in the host's credential store: a saved one is never read back.
+//! Model providers: the Providers page of Agent Settings keeps addresses that serve models, each with its API key,
+//! protocol and models. An agent's Configure page picks one of their models, and the agent's new sessions run on it.
+//! The keys stay in the host's credential store: a saved one is never read back.
 
 use super::agents::{field, form_page};
 use crate::ai::agent::AgentPanel;

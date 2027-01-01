@@ -1,5 +1,5 @@
-//! The Shelf tab of the Commit window (`ShelfPanel.tsx`): the shelved change lists, the files of the selected one,
-//! Unshelve, Rename and Delete; Shelve Changes is asked from the Commit tab.
+//! The Shelf tab of the Commit window: the shelved change lists, the files of the selected one, Unshelve, Rename and
+//! Delete; Shelve Changes is asked from the Commit tab.
 
 use super::tool;
 use crate::shell::workspace::Workspace;

@@ -1,7 +1,7 @@
-//! Review comment threads of a pull request in the diff tab (`features/github/diff/reviewDiff.tsx`): each thread
-//! shows beneath its line, an outdated one (its line is gone from the diff) under the file header; a thread takes a
-//! reply, and the add button beside a line starts a new comment there. Posting is up to the owner of the review (the
-//! Pull Requests window, or the plugin that opened the diff), which hands the threads back once it has them.
+//! Review comment threads of a pull request in the diff tab: each thread shows beneath its line, an outdated one (its
+//! line is gone from the diff) under the file header; a thread takes a reply, and the add button beside a line starts a
+//! new comment there. Posting is up to the owner of the review (the Pull Requests window, or the plugin that opened the
+//! diff), which hands the threads back once it has them.
 
 use super::DiffTab;
 use crate::ui::theme::{self, metrics};

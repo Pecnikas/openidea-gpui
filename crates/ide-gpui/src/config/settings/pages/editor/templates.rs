@@ -1,7 +1,6 @@
-//! Editor › Live Templates (web: `features/templates/LiveTemplatesPage.tsx`): the templates by group,
-//! with add, edit, delete and restore. The edits go to `live-templates.json` in the config directory,
-//! staged in the dialog's [`Draft`] until Apply like every other option; the editor reads the file
-//! again at the next expansion.
+//! Editor › Live Templates: the templates by group, with add, edit, delete and restore. The edits go to
+//! `live-templates.json` in the config directory, staged in the dialog's [`Draft`] until Apply like every other option;
+//! the editor reads the file again at the next expansion.
 
 use crate::app::locale::text as tr;
 use crate::config::settings::{Draft, Opt, PageSpec, Section, groups};
