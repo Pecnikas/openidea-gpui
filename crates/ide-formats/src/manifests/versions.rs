@@ -168,7 +168,7 @@ pub(super) fn requirement(text: &str, base: usize, out: &mut Paints) {
 }
 
 /// Where a value of Cargo's `[dependencies]` is, without the table: `["serde"]`, `["serde", "version"]`.
-fn of_dependency<'p>(path: &'p [String]) -> Option<&'p [String]> {
+fn of_dependency(path: &[String]) -> Option<&[String]> {
     const TABLES: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
     let table = |n: usize| path.get(n).is_some_and(|key| TABLES.contains(&key.as_str()));
     let from = match path.first()?.as_str() {
