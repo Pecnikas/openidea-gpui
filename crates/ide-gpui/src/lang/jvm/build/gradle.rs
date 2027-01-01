@@ -838,19 +838,7 @@ impl GradlePanel {
         if self.offline_setting() == on {
             return;
         }
-        self.backend
-            .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Project;
-                ide_host::ops::project::settings_set(
-                    &host,
-                    &w,
-                    Project,
-                    "languages.java.gradle.offline".into(),
-                    on.to_string(),
-                )
-                .map(drop)
-            })
-            .detach();
+        self.backend.save_setting(ide_workspace::SettingsScope::Project, "languages.java.gradle.offline", on, cx);
     }
 
     pub fn set_skip_tests(&mut self, on: bool, cx: &mut Context<Self>) {
