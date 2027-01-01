@@ -182,6 +182,8 @@ Kotlin has the colors IntelliJ IDEA gives it, as far as the text says what a nam
 
 Ktor marks its routing functions up to 3.3.1. From 3.3.2 on `get` and `route` are extension functions to IDEA, and here as well: the version is read from the version catalog, the build files or `pom.xml` of the project.
 
+Calls of `suspend` functions, such as `delay`, `send` and `call.respond`, have the color of extension functions without italics. IDEA leaves them plain; set `kotlin.suspendFunctionCall` to the color of text for that look.
+
 What a name is comes from the imports, the blocks around it and the file's own declarations, for Ktor, Koin, coroutines, kotlinx.html, kotlinx-rpc and the usual functions of Kotlin. Other names stay plain: `get` of a map looks like any other function. Change the colors in **Settings › Editor › Color Scheme** with attribute ids such as `kotlin.dslStyle1`, `kotlin.extensionFunctionCall` and `kotlin.namedArgument`.
 
 Live templates write the usual beginnings: `ktroute`, `ktget`, `ktpost`, `ktplugin` and `ktclient` for Ktor, `kmodule` and `ksingle` for Koin.

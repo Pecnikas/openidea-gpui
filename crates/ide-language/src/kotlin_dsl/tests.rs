@@ -507,8 +507,10 @@ fn suspending_calls_have_a_role_of_their_own() {
 import io.ktor.server.routing.*
 import io.ktor.server.sse.sse
 import io.ktor.sse.ServerSentEvent
+import io.ktor.utils.io.*
 import kotlinx.coroutines.*
 
+val bytes = "a".toByteArray()
 suspend fun load(): Int = 1
 suspend fun Int.twice() = load()
 

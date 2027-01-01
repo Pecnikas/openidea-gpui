@@ -182,6 +182,8 @@ detekt 2 有一些需要类型信息的规则，例如 `UnusedVariable`、`Sleep
 
 Ktor 3.3.1 及之前的版本标记了路由函数。从 3.3.2 起，`get` 和 `route` 在 IDEA 中是扩展函数，这里也一样：版本从项目的版本目录、构建文件或 `pom.xml` 中读取。
 
+对 `suspend` 函数的调用（如 `delay`、`send` 和 `call.respond`）使用扩展函数的颜色，但不用斜体。IDEA 对它们不着色；若想保持一致，可将 `kotlin.suspendFunctionCall` 设为文本颜色。
+
 名称的含义来自导入、所在的代码块和文件自身的声明，支持 Ktor、Koin、协程、kotlinx.html、kotlinx-rpc 和 Kotlin 的常用函数。其他名称保持普通颜色：Map 的 `get` 与普通函数相同。可在 **设置 › 编辑器 › 配色方案** 中用 `kotlin.dslStyle1`、`kotlin.extensionFunctionCall`、`kotlin.namedArgument` 等属性 id 修改颜色。
 
 实时模板可写出常见的开头：Ktor 的 `ktroute`、`ktget`、`ktpost`、`ktplugin` 和 `ktclient`，Koin 的 `kmodule` 和 `ksingle`。
