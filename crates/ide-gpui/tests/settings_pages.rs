@@ -682,7 +682,12 @@ fn choosing_xcode_restarts_sourcekit_and_sets_the_project_developer_dir(cx: &mut
     // The same protocol as the real server, without requiring a particular Xcode installation.
     let (mut rig, log) = common::rig_fake_with(cx, &[("main.fk", b"let x = 0\n")], |root| {
         let language = root.parent().unwrap().join("config/languages/fake.toml");
+        // `/usr/bin/python3` of macOS looks itself up under DEVELOPER_DIR, which names no real Xcode here: the
+        // interpreter behind it is started instead.
+        let python = std::process::Command::new("python3").args(["-c", "import sys; print(sys.executable)"]).output();
+        let python = String::from_utf8(python.expect("python3 runs").stdout).unwrap();
         let config = std::fs::read_to_string(&language).unwrap().replace("fake-ls", "sourcekit-lsp");
+        let config = config.replacen("command = \"python3\"", &format!("command = {:?}", python.trim()), 1);
         std::fs::write(language, config).unwrap();
     });
     let pages = rig.cx.update(|_, cx| ide_gpui::settings::pages(cx));

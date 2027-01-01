@@ -33,6 +33,16 @@ pub struct KoinPlace {
     pub text: String,
 }
 
+/// A line with definitions or requests and what they lead to.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct KoinLink {
+    pub line: u32,
+    /// The line defines; else it asks.
+    pub defines: bool,
+    pub places: Vec<KoinPlace>,
+}
+
 struct File {
     path: PathBuf,
     test: bool,
@@ -306,8 +316,62 @@ fn qualifies(request: &KoinRequest, definition: &KoinDefinition) -> bool {
         || request.qualifier == definition.qualifier && !unknown(&request.qualifier) && !unknown(&definition.qualifier)
 }
 
-fn same_type(a: &[String], b: &[String]) -> bool {
-    a.iter().any(|name| b.contains(name))
+/// The definitions and requests of the files, each type by its names, and where a name is asked for or defined.
+struct Places<'a> {
+    definitions: Vec<(&'a File, &'a KoinDefinition, Vec<Vec<String>>)>,
+    requests: Vec<(&'a File, &'a KoinRequest, Vec<String>)>,
+    defined: HashMap<String, Vec<usize>>,
+    asked: HashMap<String, Vec<usize>>,
+}
+
+impl<'a> Places<'a> {
+    fn of(index: &'a Index<'a>) -> Self {
+        let (mut definitions, mut requests) = (Vec::new(), Vec::new());
+        let (mut defined, mut asked): (HashMap<String, Vec<usize>>, HashMap<String, Vec<usize>>) = Default::default();
+        for (file, unit) in index.units() {
+            for definition in &unit.definitions {
+                let types = index.types(unit, definition);
+                types.iter().flatten().for_each(|n| defined.entry(n.clone()).or_default().push(definitions.len()));
+                definitions.push((file, definition, types));
+            }
+            for request in &unit.requests {
+                let wanted = index.wanted(unit, request);
+                wanted.iter().for_each(|n| asked.entry(n.clone()).or_default().push(requests.len()));
+                requests.push((file, request, wanted));
+            }
+        }
+        Places { definitions, requests, defined, asked }
+    }
+
+    /// What `names` lead to in `known`, in the order of the files.
+    fn found<'n>(known: &HashMap<String, Vec<usize>>, names: impl Iterator<Item = &'n String>) -> Vec<usize> {
+        let mut found: Vec<usize> = names.filter_map(|name| known.get(name)).flatten().copied().collect();
+        found.sort_unstable();
+        found.dedup();
+        found
+    }
+
+    fn of_request(&self, request: &KoinRequest, wanted: &[String]) -> Vec<KoinPlace> {
+        let found = Self::found(&self.defined, wanted.iter()).into_iter().map(|i| &self.definitions[i]);
+        found.filter(|(_, d, _)| qualifies(request, d)).map(|(file, d, _)| place(file, d.at, &d.line)).collect()
+    }
+
+    fn of_definition(&self, definition: &KoinDefinition, types: &[Vec<String>]) -> Vec<KoinPlace> {
+        let found = Self::found(&self.asked, types.iter().flatten()).into_iter().map(|i| &self.requests[i]);
+        found.filter(|(_, r, _)| qualifies(r, definition)).map(|(file, r, _)| place(file, r.at, &r.line)).collect()
+    }
+}
+
+fn place(file: &File, pos: Pos, line: &str) -> KoinPlace {
+    KoinPlace { path: file.path.clone().into(), pos, text: line.to_owned() }
+}
+
+/// The files with `own` in its place.
+fn with_own(files: &[Arc<File>], own: &Arc<File>) -> Vec<Arc<File>> {
+    let mut files: Vec<Arc<File>> = files.iter().filter(|f| f.path != own.path).cloned().collect();
+    let place = files.partition_point(|f| (f.test, &f.path) < (own.test, &own.path));
+    files.insert(place, own.clone());
+    files
 }
 
 /// The other side of the request or definition around the byte `caret` of `path`, whose text is `text` now.
@@ -318,38 +382,53 @@ fn related(syntax: &Syntax, files: &[Arc<File>], root: &Path, path: &Path, text:
     let request = request.min_by_key(|r| r.span.len());
     let definition = unit.definitions.iter().filter(|d| d.span.start <= caret && caret <= d.span.end);
     let definition = definition.min_by_key(|d| d.span.len());
-    let mut files: Vec<Arc<File>> = files.iter().filter(|f| f.path != path).cloned().collect();
-    let place = files.partition_point(|f| (f.test, &f.path) < (own.test, &own.path));
-    files.insert(place, own.clone());
-    let index = Index::new(syntax, files);
-    let mut found = Vec::new();
-    let mut add = |file: &File, pos: Pos, line: &str| {
-        found.push(KoinPlace { path: file.path.clone().into(), pos, text: line.to_owned() });
-    };
+    if request.is_none() && definition.is_none() {
+        return Vec::new();
+    }
+    let index = Index::new(syntax, with_own(files, &own));
+    let places = Places::of(&index);
     match (request, definition) {
         (Some(request), of) if of.is_none_or(|d| request.span.len() <= d.span.len()) => {
-            let wanted = index.wanted(unit, request);
-            for (file, unit) in index.units() {
-                for definition in unit.definitions.iter().filter(|d| qualifies(request, d)) {
-                    if index.types(unit, definition).iter().any(|ty| same_type(ty, &wanted)) {
-                        add(file, definition.at, &definition.line);
-                    }
-                }
-            }
+            places.of_request(request, &index.wanted(unit, request))
         }
-        (_, Some(definition)) => {
-            let types = index.types(unit, definition);
-            for (file, unit) in index.units() {
-                for request in unit.requests.iter().filter(|r| qualifies(r, definition)) {
-                    let wanted = index.wanted(unit, request);
-                    if types.iter().any(|ty| same_type(ty, &wanted)) {
-                        add(file, request.at, &request.line);
-                    }
-                }
-            }
-        }
-        _ => {}
+        (_, Some(definition)) => places.of_definition(definition, &index.types(unit, definition)),
+        _ => Vec::new(),
     }
+}
+
+/// The lines of `path` that define or ask for something with a known other side. A definition on a line that asks for
+/// what it is made of goes first, as it stands first.
+fn links(syntax: &Syntax, files: &[Arc<File>], root: &Path, path: &Path, text: &str) -> Vec<KoinLink> {
+    let own = Arc::new(File::of(syntax, path, root, text));
+    let Some(unit) = own.unit(syntax).filter(|u| !u.definitions.is_empty() || !u.requests.is_empty()) else {
+        return Vec::new();
+    };
+    let index = Index::new(syntax, with_own(files, &own));
+    let places = Places::of(&index);
+    let defined = unit.definitions.iter().map(|d| KoinLink {
+        line: d.at.line,
+        defines: true,
+        places: places.of_definition(d, &index.types(unit, d)),
+    });
+    // What a definition is made of has its icon only where nothing else has one.
+    let taken: Vec<u32> = unit.definitions.iter().map(|d| d.at.line).collect();
+    let asked = unit.requests.iter().filter(|r| !taken.contains(&r.at.line)).map(|r| KoinLink {
+        line: r.at.line,
+        defines: false,
+        places: places.of_request(r, &index.wanted(unit, r)),
+    });
+    let mut found: Vec<KoinLink> = Vec::new();
+    for link in defined.chain(asked).filter(|l| !l.places.is_empty()) {
+        // Several on a line have one icon that leads to all.
+        match found.iter_mut().find(|l| l.line == link.line) {
+            Some(known) => {
+                let new: Vec<_> = link.places.into_iter().filter(|p| !known.places.contains(p)).collect();
+                known.places.extend(new);
+            }
+            None => found.push(link),
+        }
+    }
+    found.sort_by_key(|l| l.line);
     found
 }
 
@@ -363,6 +442,27 @@ pub async fn koin_related(
     text: String,
     at: Pos,
 ) -> IdeResult<Vec<KoinPlace>> {
+    let found = in_project(host, window, path, text, move |syntax, files, root, path, text| {
+        let caret = ide_text::Document::new(text).pos_to_byte(at);
+        related(syntax, files, root, path, text, caret)
+    });
+    found.await
+}
+
+/// The lines of the Kotlin file `path` with Koin definitions and requests whose other side is in the project.
+#[command(trust = trusted)]
+pub async fn koin_links(host: &Host, window: &str, path: IpcPath, text: String) -> IdeResult<Vec<KoinLink>> {
+    in_project(host, window, path, text, links).await
+}
+
+/// Runs `find` on the Kotlin files of the project as they are in the editor, with the root and the text of `path`.
+async fn in_project<T: Send + 'static>(
+    host: &Host,
+    window: &str,
+    path: IpcPath,
+    text: String,
+    find: impl FnOnce(&Syntax, &[Arc<File>], &Path, &Path, &str) -> Vec<T> + Send + 'static,
+) -> IdeResult<Vec<T>> {
     if !text.contains("org.koin") {
         return Ok(Vec::new());
     }
@@ -389,15 +489,14 @@ pub async fn koin_related(
         let unsaved = project.documents.unsaved_texts(|p| p.extension().is_some_and(|e| e == "kt"));
         let files = as_open(&syntax, &files, unsaved);
         let text = text.replace("\r\n", "\n");
-        let caret = ide_text::Document::new(&text).pos_to_byte(at);
         let roots = std::iter::once(root).chain(project.content_roots());
         let root = roots.filter(|r| path.0.starts_with(r)).max_by_key(|r| r.components().count()).unwrap_or_default();
-        Ok(related(&syntax, &files, &root, &path.0, &text, caret))
+        Ok(find(&syntax, &files, &root, &path.0, &text))
     })
     .await
 }
 
-ide_command::domain!(koin: koin_related);
+ide_command::domain!(koin: koin_related, koin_links);
 
 #[cfg(test)]
 #[path = "koin_tests.rs"]

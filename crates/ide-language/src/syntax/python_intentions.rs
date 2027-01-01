@@ -448,7 +448,7 @@ fn create_from_usage(tree: &Tree, text: &str, at: usize, unit: &str) -> Vec<Pyth
 // Type hints for a function's parameters, from their default values.
 
 /// The builtin type a literal default value has.
-fn literal_type(value: Node, text: &str) -> Option<&'static str> {
+pub(super) fn literal_type(value: Node, text: &str) -> Option<&'static str> {
     Some(match value.kind() {
         "integer" => "int",
         "float" => "float",

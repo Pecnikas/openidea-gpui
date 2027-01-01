@@ -88,6 +88,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/base/{state,element}.rs` | `InlayHint::color`: the text colour, without the chip | messages plugins write after line ends |
 | `src/input/editor/lsp/{mod,hover,overlay}.rs`, `gpui-component/src/input/{overlay,popovers/hover_popover}.rs` | `Lsp::hover_card` draws the host's buttons over its own hover, which loads no images; `replace_hover`; a hover with a new text at the same range is built again | hover cards of plugins |
 | `src/input/editor/lsp/{mod,hover,definitions}.rs` | `Lsp::_hover_definition_task`; `dismiss_hover_popover` also cancels the hover the pointer asked for | a late hover does not open over the target of Go to Declaration |
+| `src/input/base/state.rs` | `horizontal_scroll_room()`: how far the text can still scroll to the left and to the right | a two-finger swipe over the editor navigates only where the text can't scroll |
 | `src/input/base/state.rs` | `commits_a_bracket`: a composition that only adds one bracket is typed as a plain one | brackets pair with input methods that compose them |
 
 ## gpui-pre 0.3.15 (the `gpui` of gpui-kit's default feature)
@@ -99,6 +100,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/platform.rs` | `PlatformInputHandler`: `bounds_for_range` / `selection_bounds_for_range` are multiplied, `character_index_for_point` divided by the zoom | IME candidate window and text services use OS points |
 | `src/platform/test/platform.rs`, `src/app/test_context.rs` | `TestAppContext::set_can_select_mixed_files_and_dirs`: the test platform can answer `can_select_mixed_files_and_dirs` with false | tests cover the separate Folder… chooser of Linux and Windows |
 | `src/platform/test/platform.rs`, `src/app/test_context.rs` | `open_with_system` keeps the path, `TestAppContext::opened_path` returns it | tests of Open in Associated Application on Windows |
+| `src/window.rs`, `src/app/test_context.rs` | a frame requested for a window GPUI has already dropped is skipped; `TestAppContext::close_then_request_frame` tests it | three `window not found` errors in the log at every exit by SIGTERM on macOS |
 | `src/elements/div.rs` | `clear_active_tooltip_if_not_hoverable` also drops a tooltip that is still waiting for its delay | a click that opens a menu leaves no tooltip over its first rows |
 
 ## gpui-component 0.12.0 (zoom)

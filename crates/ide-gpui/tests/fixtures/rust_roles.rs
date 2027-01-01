@@ -101,3 +101,18 @@ fn works() { inner::helper(); crate::inner::helper(); assert!(true, "never {}", 
 union Bits { a: u32, b: f32 }
 type Alias = Result<u8, ()>;
 fn main() { let r#type = 1; dbg!(r#type); let x: Alias = Ok(1); matches!(x, Ok(n) if n > 0); }
+
+struct Router;
+impl Router {
+    fn route(self, path: &str, handler: u8) -> Self { self }
+}
+#[allow(clippy::all, unused_mut)]
+#[cfg_attr(test, derive(Debug))]
+struct Page {
+    #[deprecated(since = "1.0", note = "a")]
+    old: [u8; 4],
+}
+fn routes(rows: &[u8]) -> Router {
+    let all = "SELECT a FROM books";
+    Router.route("/books/{id}/{*rest}", rows[0]).route("/old/:id", rows[1])
+}

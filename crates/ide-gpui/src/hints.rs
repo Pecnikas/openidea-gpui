@@ -233,12 +233,16 @@ fn refined(t: &Token<'_>, file: &FileKind) -> Option<&'static str> {
 
 /// The highlight of a token, an index into [`TOKEN_TYPES`]; `None` leaves the text to the syntax highlighting.
 pub(crate) fn token_name(t: &Token<'_>, file: &FileKind) -> Option<usize> {
-    // gopls names every line of a string, which would cover the colours of the language in it.
-    if file.grammar == "go" && t.kind == "string" {
+    // gopls and rust-analyzer name whole strings, which would cover the colours of the language in them.
+    if matches!(file.grammar.as_str(), "go" | "rust") && t.kind == "string" {
         return None;
     }
     // The grammar tells the value `self` from the module, and `macro_rules!` from the `!` of a call.
     if file.grammar == "rust" && (t.kind == "selfKeyword" || (t.kind == "macro" && t.word == "!")) {
+        return None;
+    }
+    // kotlin-lsp calls `in`, `is` and infix functions operators: they keep what the grammar knows them as.
+    if file.grammar == "kotlin" && t.kind == "operator" && t.word.starts_with(char::is_alphabetic) {
         return None;
     }
     let declaration = (t.modifiers)("declaration") || (t.modifiers)("definition");
@@ -432,7 +436,7 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
         let dim = provider.dims_inactive();
         let painter = provider.view().upgrade().and_then(|v| {
             let v = v.read(cx);
-            crate::paintedhl::painter(&v.language, &v.path)
+            crate::paintedhl::painter(&v.language, &v.path).or_else(|| crate::manifesthl::painter(&v.language, &v.path))
         });
         cx.spawn(async move |cx| {
             let len = text.len();
@@ -541,7 +545,7 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
                             if c_family && !dim { without_comments(&t.token_types) } else { t.token_types.clone() };
                         let data = delta_tokens(&t.data, &types, &t.token_modifiers, &file, line);
                         let painted =
-                            painter.map(|p| crate::paintedhl::places(&crate::paintedhl::paints(p, &text), &text));
+                            painter.map(|p| crate::paintedhl::places(&crate::paintedhl::paints(&p, &text), &text));
                         without_painted(data, &painted.unwrap_or_default())
                     });
                     (with_embedded(data, &embedded), tokens, text, file)
@@ -1030,7 +1034,10 @@ impl CodeActionProvider for Fixes {
                         wanted = ide_host::ops::lsp::lsp_resolve_code_action(&host, &w, doc, wanted).await?;
                         // jdtls answers a refactoring it refuses with no edit and no reason.
                         if does_nothing(&wanted) && wanted.disabled_reason.is_none() {
-                            return Err(ide_core::IdeError::invalid(crate::locale::text("nothing to change")));
+                            let why = crate::locale::text(
+                                "the language server did not do the refactoring and gave no reason",
+                            );
+                            return Err(ide_core::IdeError::invalid(why));
                         }
                     }
                     ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, wanted).await
@@ -1101,6 +1108,8 @@ pub struct Hints {
     /// The cron expressions of `@Scheduled` methods in words, in Java and Kotlin.
     crons: Vec<InlayHint>,
     pub cron: bool,
+    /// The whole paths of Ktor's routes behind their lines (`routehints.rs`).
+    routes: Vec<InlayHint>,
     /// What plugins wrote after line ends.
     plugins: Vec<InlayHint>,
     shown: Option<Shown>,
@@ -1166,6 +1175,7 @@ impl Hints {
             sig_task: None,
             crons: Vec::new(),
             cron: false,
+            routes: Vec::new(),
             inlay_slot: Slot::default(),
             inlay_task: None,
             inlaid: None,
@@ -1447,6 +1457,13 @@ impl Hints {
         }
     }
 
+    pub fn set_routes(&mut self, routes: Vec<InlayHint>, state: &Entity<EditorState>, cx: &mut App) {
+        if self.routes != routes {
+            self.routes = routes;
+            self.push(state, cx);
+        }
+    }
+
     pub fn has_plugins(&self) -> bool {
         !self.plugins.is_empty()
     }
@@ -1461,7 +1478,7 @@ impl Hints {
 
     /// Moves the hints through an edit the way the kit moves the ones on screen.
     pub fn edited(&mut self, start: usize, old_end: usize, new_end: usize) {
-        for list in [&mut self.lsp, &mut self.values, &mut self.swatches, &mut self.crons] {
+        for list in [&mut self.lsp, &mut self.values, &mut self.swatches, &mut self.crons, &mut self.routes] {
             list.retain(|h| h.offset <= start || h.offset >= old_end);
             for h in list.iter_mut().filter(|h| h.offset >= old_end && h.offset > start) {
                 h.offset = h.offset - old_end + new_end;
@@ -1476,6 +1493,7 @@ impl Hints {
         let mut all = self.lsp.clone();
         all.extend(self.swatches.iter().cloned());
         all.extend(self.crons.iter().cloned());
+        all.extend(self.routes.iter().cloned());
         all.extend(self.values.iter().cloned());
         all.extend(self.plugins.iter().cloned());
         all.sort_by_key(|h| h.offset);
@@ -1943,10 +1961,10 @@ mod tests {
         };
         let text = Rope::from("import io.ktor.server.routing.routing\nval é = routing { trim() }\nval b = 1");
         let painter = crate::paintedhl::painter("kotlin", std::path::Path::new("A.kt")).unwrap();
-        let painted = crate::paintedhl::places(&crate::paintedhl::paints(painter, &text), &text);
-        assert_eq!(painted, [[1, 8, 7]]);
+        let painted = crate::paintedhl::places(&crate::paintedhl::paints(&painter, &text), &text);
+        assert_eq!(painted, [[1, 4, 1], [1, 8, 7], [1, 16, 1], [1, 25, 1], [2, 4, 1]]);
         let tokens = vec![token(1, 4, 1), token(0, 4, 7), token(0, 10, 4), token(1, 4, 1)];
-        assert_eq!(without_painted(tokens.clone(), &painted), [token(1, 4, 1), token(0, 14, 4), token(1, 4, 1)]);
+        assert_eq!(without_painted(tokens.clone(), &painted), [token(1, 18, 4)]);
         assert_eq!(without_painted(tokens.clone(), &[]), tokens);
     }
 
@@ -1963,7 +1981,7 @@ mod tests {
             ("go", "T", "typeParameter", &[], "type"),
             // The syntax colours them, and the SQL in them.
             ("go", "`SELECT 1`", "string", &[], "none"),
-            ("rust", "\"a\"", "string", &[], "string"),
+            ("rust", "\"a\"", "string", &[], "none"),
             ("java", "MAX", "property", &["static", "readonly"], "property.static.final"),
             ("java", "RED", "enumMember", &["static", "readonly"], "property.static.final"),
             ("java", "size", "property", &["readonly"], "property.final"),
@@ -1975,6 +1993,8 @@ mod tests {
             ("rust", "into", "method", &["trait", "declaration"], "function"),
             ("rust", "/// a", "comment", &["documentation"], "comment.doc"),
             ("rust", "// a", "comment", &[], "comment"),
+            ("kotlin", "in", "operator", &[], "none"),
+            ("kotlin", "==", "operator", &[], "operator"),
         ] {
             assert_eq!(kind_in(grammar, word, kind, modifiers), want, "{grammar} {kind} {word}");
         }

@@ -1133,6 +1133,28 @@ async fn gdb_attach_keeps_the_normal_configuration_order() {
     h.manager.stop(id).await.unwrap();
 }
 
+/// A new launch waits for the program of an ended session, but never for one the user started.
+#[tokio::test]
+async fn only_a_launched_program_counts_as_ending_after_its_session() {
+    // No process has this id.
+    let pid = i32::MAX as u32;
+    for (request, ending) in [("launch", vec![pid]), ("attach", Vec::new())] {
+        let h = harness(Script { debuggee_pid: Some(pid), ..Script::default() });
+        let id = h.start(LaunchConfig { request: request.into(), ..config() }).await.unwrap();
+        for _ in 0..500 {
+            if h.manager.debuggee_pids() == [pid] {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(h.manager.debuggee_pids(), [pid], "{request}");
+        assert!(h.manager.ending_debuggees().is_empty(), "{request}");
+        h.manager.stop(id).await.unwrap();
+        assert!(h.manager.debuggee_pids().is_empty(), "{request}");
+        assert_eq!(h.manager.ending_debuggees(), ending, "{request}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn gdb_run_environment_overrides_preserve_inheritance() {
     for explicit in [None, Some(r#"{"env":{"ONLY":"explicit"}}"#)] {

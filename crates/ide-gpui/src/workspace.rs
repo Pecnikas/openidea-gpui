@@ -2590,6 +2590,28 @@ impl Workspace {
         }
     }
 
+    /// Opens the value of `expression` in the stopped Python program as a table.
+    pub fn open_array(
+        &mut self,
+        debugger: Entity<crate::debug::Debugger>,
+        expression: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::debug::ArrayView;
+        let key = crate::debug::array_tab_key(&expression);
+        let view = self.editors.update(cx, |a, cx| {
+            let title = expression.clone();
+            let make =
+                |cx: &mut Context<EditorArea>| cx.new(|cx| ArrayView::new(debugger, expression, window, cx)).into();
+            a.open_extra(&key, title, "db-table", make, cx)
+        });
+        if let Ok(view) = view.downcast::<ArrayView>() {
+            view.update(cx, |v, cx| v.reopen(cx));
+            window.focus(&view.focus_handle(cx), cx);
+        }
+    }
+
     pub fn open_assembly(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let (key, backend, weak) = (crate::assembly::tab_key(&path), self.backend.clone(), cx.weak_entity());
@@ -5074,6 +5096,8 @@ impl Workspace {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
                     crate::mcp::set_ready(&self.backend, *trusted, cx).detach();
+                    self.mcp_reported = None;
+                    self.schedule_mcp_report(window, cx);
                     self.mcp_problems = None;
                     self.schedule_mcp_problems(cx);
                     self.unity.update(cx, |u, cx| u.trust_changed(*trusted, cx));
@@ -6181,6 +6205,8 @@ impl Workspace {
                             this.ask_trust(root_for_trust.clone(), window, cx);
                         }
                         crate::mcp::set_ready(&this.backend, info.trusted, cx).detach();
+                        this.mcp_reported = None;
+                        this.schedule_mcp_report(window, cx);
                         this.mcp_problems = None;
                         this.schedule_mcp_problems(cx);
                         this.agent_panel().update(cx, |a, cx| a.attach(window, cx));
