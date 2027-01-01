@@ -1,0 +1,4 @@
+id = "go.sum"
+name = "Go Checksums"
+filenames = ["go.sum", "go.work.sum"]
+indent = { tab-size = 4, insert-spaces = false }
