@@ -200,7 +200,7 @@ impl Render for GitBar {
         let shown: Vec<(usize, &Branch)> = if self.open {
             let mut all: Vec<_> =
                 git.branches.iter().enumerate().filter(|(_, b)| named(&b.name.to_lowercase())).collect();
-            // The current branch first, then the favorites, as the web's popup.
+            // The current branch first, then the favorites.
             all.sort_by_key(|(_, b)| {
                 (
                     if b.current {

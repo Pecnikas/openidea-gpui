@@ -30,7 +30,7 @@ pub struct Prefix {
 
 macro_rules! regex {
     ($name:ident, $pattern:expr) => {
-        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).unwrap());
+        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).expect("a valid pattern"));
     };
 }
 
@@ -134,7 +134,7 @@ pub fn declares(text: &str, reference: &Reference) -> bool {
             // The last one is a header without its closing parenthesis yet.
             has(format!(r"\${name}\s*:|@for\s+\${same}|@(?:function|mixin)\s[^(){{}};]*\([^(){{}};]*\${same}"), &code)
                 || EACH.captures_iter(&code).any(|c| {
-                    let names = EACH_IN.split(c.get(1).unwrap().as_str()).next().unwrap_or_default();
+                    let names = EACH_IN.split(&c[1]).next().unwrap_or_default();
                     has(format!(r"\${same}"), names)
                 })
         }

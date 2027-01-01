@@ -1,6 +1,5 @@
-//! The composer's behaviour beyond typing (`Composer.tsx`, `ConfigPickers.tsx`, `SessionComposer.tsx`): `/` and `@`
-//! completion, the session's model, mode and effort, a new task's worktree and base branch, `!` shell commands, the
-//! queue of messages sent during a turn, and recalling sent messages.
+//! The composer's behaviour beyond typing: `/` and `@` completion, the session's model, mode and effort, a new task's
+//! worktree and base branch, `!` shell commands, the queue of messages sent during a turn, and recalling sent messages.
 
 use super::composer::{self, token_at};
 use crate::ai::agent::{AgentPanel, Picker};

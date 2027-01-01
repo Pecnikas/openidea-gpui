@@ -1,6 +1,6 @@
-//! Languages & Frameworks › .NET (web: `DotnetPage.tsx`): the SDK `dotnet` resolves in the project folder, the
-//! `global.json` it reads and the installed SDKs. Choosing a version writes `sdk.version` to the project's `global.json`
-//! at once: it is a project file, not a setting.
+//! Languages & Frameworks › .NET: the SDK `dotnet` resolves in the project folder, the `global.json` it reads and the
+//! installed SDKs. Choosing a version writes `sdk.version` to the project's `global.json` at once: it is a project
+//! file, not a setting.
 
 use crate::app::locale::{message, messages, text};
 use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};

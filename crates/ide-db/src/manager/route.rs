@@ -1,12 +1,12 @@
 //! A connection target owns its pool and keeps its data source's forwarding route alive.
 //! Concurrent opens of sibling databases share a helper, but unrelated sources never wait on it.
-use super::{DataSource, DbDriver, DbExternalTunnel, DbSsh};
 use crate::conn::Pool;
 use crate::engine::mongo;
 use crate::manager::access::{end_session, keep_alive, tunnel_target, tunneled};
 use crate::manager::sources::split_target;
 use crate::manager::{DbManager, through_tunnel};
 use crate::source::external_tunnel::ExternalTunnel;
+use crate::source::{DataSource, DbDriver, DbExternalTunnel, DbSsh};
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_ssh::Tunnel;

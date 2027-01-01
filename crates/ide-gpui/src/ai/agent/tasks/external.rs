@@ -1,7 +1,6 @@
-//! Import Sessions (`ImportSessionsDialog.tsx`, `store.ts` importExternalSessions / forkExternalSessions): the sessions
-//! of the project that agent CLIs ran outside OpenIDEA (a terminal, another editor), listed newest first with a
-//! filter, and imported as tasks or forked into a copy, one after another. A session another app has open is only
-//! forked, so the two never write to the same session.
+//! Import Sessions: the sessions of the project that agent CLIs ran outside OpenIDEA (a terminal, another editor),
+//! listed newest first with a filter, and imported as tasks or forked into a copy, one after another. A session another
+//! app has open is only forked, so the two never write to the same session.
 
 use crate::ai::agent::{AgentPanel, icon_button};
 use crate::ui::theme::{self, metrics};
