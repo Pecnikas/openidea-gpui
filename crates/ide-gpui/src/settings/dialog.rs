@@ -595,7 +595,7 @@ mod tests {
         "kebab-case",
         "snake_case",
         ".NET", "Android", "Android SDK", "Composer", "Docker", "Docker Compose", "JRE", "Laravel Pint", "Maven", "PHP", "PHP-CS-Fixer",
-        "composer.json", "yappi", "Cargo Check", "C/C++", "CMake", "Classic Mac OS (\\r)", "Clippy", "Detekt", "English", "Epytext",
+        "composer.json", "yappi", "Cargo Check", "cargo nextest run", "cargo test", "C/C++", "CMake", "Classic Mac OS (\\r)", "Clippy", "Detekt", "English", "Epytext",
         "GOEXPERIMENT", "GOPATH", "GOROOT", "Git", "Go", "Go SDK", "Google", "Gradle", "Gradle JVM", "HTTP",
         "HotSwap", "IntelliJ IDEA", "Pixel 8", "Pixel 9 Pro XL", "Pixel Tablet",
         "Theme.DeviceDefault", "Theme.DeviceDefault.Light", "Theme.Material", "Theme.Material.Light",
