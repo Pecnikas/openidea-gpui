@@ -107,6 +107,10 @@ ide-gitlab = { workspace = true, features = ["mock"] }
 ide-ssh = { workspace = true, features = ["testing"] }
 syn.workspace = true
 
+# The icon and the version of the Windows executable; build.rs leaves other systems alone.
+[build-dependencies]
+embed-resource = "3.0"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSView", "NSResponder"] }

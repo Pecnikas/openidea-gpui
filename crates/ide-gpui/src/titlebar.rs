@@ -25,13 +25,17 @@ const RECENT_SHOWN: usize = 8;
 /// Room for the traffic lights that the transparent title bar leaves to the system, in OS points (the lights keep their size under the IDE zoom).
 const LIGHTS: Pixels = px(80.);
 
+/// Wayland app id and X11 WM_CLASS: desktops match a window to the desktop entry of that name, and take its icon.
+pub fn app_id() -> Option<String> {
+    cfg!(target_os = "linux").then(|| crate::backend::IDENTITY.to_string())
+}
+
 pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: None,
         tabbing_identifier: crate::wintabs::tabbing_identifier(),
-        // Wayland app id and X11 WM_CLASS: desktops match the window to the desktop entry of that name.
-        app_id: cfg!(target_os = "linux").then(|| crate::backend::IDENTITY.to_string()),
+        app_id: app_id(),
         ..gpui_kit::component::TitleBar::window_options()
     }
 }
