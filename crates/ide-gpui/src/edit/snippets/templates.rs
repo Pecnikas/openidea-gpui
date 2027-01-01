@@ -1878,6 +1878,18 @@ mod tests {
         assert!(tab_row(&site("    a.if", "rust"), &off).is_none());
     }
 
+    /// An arm without a pattern or a body does not compile.
+    #[test]
+    fn the_match_templates_of_rust_give_an_arm_that_compiles() {
+        let arm = |head: &str| format!("match {head} {{\n        _ => {{}},\n    }}");
+        assert_eq!(expand_postfix("rust", "value.match", None), Some(arm("value")));
+        let row = tab_row(&site("    match", "rust"), &User::default()).unwrap();
+        let snippet = snippet::parse(&row.snippet);
+        assert_eq!(snippet.text, arm(""));
+        let stops: Vec<&str> = snippet.stops.iter().map(|s| &snippet.text[s[0].clone()]).collect();
+        assert_eq!(stops, ["", "_", ""], "the value, the pattern, the body");
+    }
+
     #[test]
     fn wider_expressions_come_from_syntax_ranges() {
         let before = "    x = a + b.par";

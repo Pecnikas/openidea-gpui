@@ -99,7 +99,7 @@ impl AgentPanel {
             div()
                 .key_context("FindBar")
                 .on_action(
-                    cx.listener(|this, _: &crate::ui::quick::QuickClose, window, cx| this.close_find(window, cx)),
+                    cx.listener(|this, _: &crate::navigate::quick::QuickClose, window, cx| this.close_find(window, cx)),
                 )
                 .debug_selector(|| "agent-find".into())
                 .flex()

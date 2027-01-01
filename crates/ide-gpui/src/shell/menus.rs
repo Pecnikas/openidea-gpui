@@ -5,12 +5,12 @@ use crate::code::lsp::{FindReferences, FormatDocument, RenameSymbol};
 use crate::edit::actions::*;
 use crate::edit::find::{FindInFile, ReplaceInFile};
 use crate::navigate::everywhere::SearchEverywhere;
+use crate::navigate::quick::{GoToLine, OpenClass, OpenFile, OpenSymbol};
 use crate::navigate::search::FindInFiles;
 use crate::shell::workspace::{
     CloseTab, NewWindow, NextTab, OpenFolder, OpenInNewWindow, PrevTab, Quit, ReopenClosedTab, Save, SaveAll, ToolId,
     Workspace,
 };
-use crate::ui::quick::{GoToLine, OpenClass, OpenFile, OpenSymbol};
 use gpui_kit::component::input::{Copy, Cut, GoToDefinition, Paste, Redo, SelectAll, ShowCompletions, Undo};
 use gpui_kit::*;
 
@@ -1701,8 +1701,8 @@ pub fn menus() -> Vec<Menu> {
                     crate::edit::snippets::templates::SurroundWithLiveTemplate,
                 ),
                 MenuItem::separator(),
-                MenuItem::action("Override Methods\u{2026}", crate::ui::memberchooser::OverrideMethods),
-                MenuItem::action("Implement Methods\u{2026}", crate::ui::memberchooser::ImplementMethods),
+                MenuItem::action("Override Methods\u{2026}", crate::code::refactor::memberchooser::OverrideMethods),
+                MenuItem::action("Implement Methods\u{2026}", crate::code::refactor::memberchooser::ImplementMethods),
                 MenuItem::action("Generate\u{2026}", crate::code::lsp::GenerateCode),
                 MenuItem::action(
                     "Generate Missing Actuals\u{2026}",

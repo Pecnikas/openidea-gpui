@@ -1,4 +1,3 @@
-
 use super::*;
 use ide_core::LanguageId;
 use ide_core::NullSink;
