@@ -33,8 +33,6 @@ pub mod jdk;
 pub mod mirror;
 mod moved_venv;
 pub mod platform;
-#[cfg(any(windows, test))]
-pub mod portable_update;
 mod process;
 pub mod registry;
 pub mod server;
