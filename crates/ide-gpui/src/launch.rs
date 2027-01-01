@@ -136,6 +136,13 @@ fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     })
 }
 
+/// The kind and name of the one target the arguments of cargo select by name.
+fn named_target(args: &[String]) -> Option<(&'static str, &str)> {
+    ["bench", "bin", "test", "example"]
+        .into_iter()
+        .find_map(|kind| flag_value(args, &format!("--{kind}")).map(|name| (kind, name)))
+}
+
 fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let (cargo_args, program_args) = split_at_dash_dash(&rc.args);
     let (sub, rest) = cargo_args.split_first().map_or(("", &[][..]), |(s, r)| (s.as_str(), r));
@@ -156,7 +163,11 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
             .chain(["test", "--no-run"])
             .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
             .collect();
-        json!({ "args": args })
+        // An integration test's build brings the package's programs along.
+        match named_target(&rest) {
+            Some((kind, name)) => json!({ "args": args, "filter": { "name": name, "kind": kind } }),
+            None => json!({ "args": args }),
+        }
     } else if sub == "bench" {
         // Built without optimisation unless a profile is chosen, so breakpoints bind; the harness benchmarks only
         // with `--bench`, which `cargo bench` passes it.
@@ -168,10 +179,7 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
             .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
             .collect();
         // The harness of the target the arguments select; the library's without a selection.
-        let selected = ["bench", "bin", "test", "example"]
-            .into_iter()
-            .find_map(|kind| flag_value(rest, &format!("--{kind}")).map(|name| (kind, name)));
-        let filter = match selected {
+        let filter = match named_target(rest) {
             Some((kind, name)) => json!({ "name": name, "kind": kind }),
             None => json!({ "kind": "lib" }),
         };
@@ -1239,6 +1247,10 @@ mod tests {
             (extra(&l)["cargo"].clone(), l.args),
             (json!({ "args": ["test", "--no-run"] }), vec!["tests::a".to_owned(), "--exact".to_owned()])
         );
+        // Cargo builds the package's programs for an integration test, which are not the ones to debug.
+        let args = ["test", "-p", "app", "--test", "api", "--", "works", "--exact"];
+        let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
+        assert_eq!(extra(&l)["cargo"]["filter"], json!({ "name": "api", "kind": "test" }));
         let l = launch(&rc("cargo", "cargo", &["+nightly", "run", "--features", "x"], Some("codelldb")));
         assert_eq!(extra(&l)["cargo"]["args"], json!(["+nightly", "build", "--features", "x"]));
     }
