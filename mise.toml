@@ -30,6 +30,16 @@ run = [
   "cargo test -p {{usage.crate | quote}}",
 ]
 
+[tasks.fuzz]
+description = "Feed damaged input to the readers of foreign files: all targets, or the named ones"
+tools = { "cargo:cargo-fuzz" = "0.13.2" }
+run = "python3 scripts/fuzz.py"
+
+[tasks.coverage]
+description = "List the lines and functions of a crate that its tests do not run: mise run coverage ide-vfs"
+tools = { "cargo:cargo-llvm-cov" = "0.9.4" }
+run = "python3 scripts/coverage.py"
+
 [tasks.mutants]
 description = "Change the code in small ways and list the changes no test notices (Docker): a crate, a tier, or the diff"
 run = "scripts/mutants/run.sh"

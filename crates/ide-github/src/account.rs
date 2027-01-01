@@ -1,7 +1,7 @@
 //! The signed-in GitHub account, independent of any project: its repositories for
 //! "Get from Version Control" › GitHub.
 
-use crate::{GhAvailability, QUICK, classify_failure, command, gh_executable, process};
+use crate::{GH, GhAvailability, QUICK, classify_failure, command, gh_executable};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -77,7 +77,7 @@ pub fn account_repositories() -> GhAccountRepos {
     let dir = std::env::temp_dir();
     let gh = |args: &[&str]| -> Result<String, GhAccountRepos> {
         let out = command(&dir, args)
-            .and_then(|cmd| process::run(cmd, QUICK, None))
+            .and_then(|cmd| GH.run(cmd, QUICK, None))
             .map_err(|e| GhAccountRepos::Error { message: e.message })?;
         if out.success {
             return Ok(out.stdout);

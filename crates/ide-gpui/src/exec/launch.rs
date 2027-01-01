@@ -103,7 +103,16 @@ fn nextest_line(args: &[String]) -> NextestLine {
         "--ignore-rust-version",
         "--future-incompat-report",
     ];
-    const SELECT_VALUE: [&str; 6] = ["-E", "--filterset", "--filter-expr", "-P", "--profile", "--run-ignored"];
+    const SELECT_VALUE: [&str; 8] = [
+        "-E",
+        "--filterset",
+        "--filter-expr",
+        "-P",
+        "--profile",
+        "--run-ignored",
+        "--config-file",
+        "--tool-config-file",
+    ];
     const NEXTEST_FLAG: [&str; 12] = [
         "--no-fail-fast",
         "--fail-fast",
@@ -1331,6 +1340,9 @@ mod tests {
         for filter in ["-Etest(=a)", "--filterset=test(=a)"] {
             assert_eq!(list(&[filter, "--lib", "--", "--skip", "b"]), whole(&[filter, "--lib", "--", "--skip", "b"]));
         }
+        // Where the profile may come from.
+        let args = ["--config-file", "ci.toml", "--tool-config-file=t:t.toml", "-P", "ci", "-E", "test(a)"];
+        assert_eq!(list(&args), whole(&args));
         assert_eq!(list(&["--profile", "ci", "foo"]), json!(null), "names reach the test binary as they are");
         let l = launch(&rc("cargo", "cargo", &["+nightly", "nextest", "run", "-E", "all()"], Some("codelldb")));
         assert_eq!(extra(&l)["cargo"]["nextestList"][0], "+nightly");
