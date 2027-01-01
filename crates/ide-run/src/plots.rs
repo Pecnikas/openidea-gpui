@@ -97,7 +97,7 @@ mod tests {
     #[test]
     fn leaves_an_inherited_backend_alone() {
         if std::env::var_os("MPLBACKEND").is_some() {
-            eprintln!("skipped: this process sets MPLBACKEND");
+            ide_core::needs::skipped("no-mplbackend", "the environment sets MPLBACKEND");
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -143,8 +143,7 @@ mod tests {
 
     #[test]
     fn r_sources_the_project_or_home_profile_and_respects_explicit_devices() {
-        if Command::new("Rscript").arg("--version").output().is_err() {
-            eprintln!("skipped: Rscript not found");
+        if !ide_core::needs::works("r", "Rscript", &["--version"]) {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -208,8 +207,7 @@ mod tests {
     #[test]
     fn the_backend_saves_each_shown_figure_once() {
         let python = if cfg!(windows) { "python" } else { "python3" };
-        if !Command::new(python).args(["-c", "import matplotlib"]).output().is_ok_and(|o| o.status.success()) {
-            eprintln!("skipped: no matplotlib for {python}");
+        if !ide_core::needs::works("matplotlib", python, &["-c", "import matplotlib"]) {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();

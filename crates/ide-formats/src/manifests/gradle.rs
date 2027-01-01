@@ -198,9 +198,8 @@ pub(super) fn assigns(after: &str) -> bool {
 
 /// Whether the word after `before` is a part of `libs.ktor.client`.
 fn path_of_catalog(before: &str) -> bool {
-    let start = before.rfind(|c| !is_word(c) && c != '.').map_or(0, |at| at + 1);
-    // The bracket before it may be wider than a byte.
-    before.get(start..).is_some_and(|path| path.starts_with("libs."))
+    let start = before.trim_end_matches(|c| is_word(c) || c == '.').len();
+    before[start..].starts_with("libs.")
 }
 
 /// What a string says by where it is.

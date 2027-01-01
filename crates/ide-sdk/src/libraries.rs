@@ -15,12 +15,13 @@ use crate::exe;
 use crate::exec::{QueryOutcome, query_in, query_in_cancellable, query_in_cancellable_outcome, which};
 use ide_core::CancellationToken;
 use ide_core::settings::Settings;
+use parking_lot::Mutex;
 use quick_xml::{Reader, XmlVersion, events::Event};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 /// One SDK or library with its source folders (`< Python 3.12 (.venv) >`).
@@ -427,7 +428,7 @@ pub struct WatchedLibraryRoot {
 
 impl Drop for WatchedLibraryRoot {
     fn drop(&mut self) {
-        let mut watched = WATCHED_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut watched = WATCHED_ROOTS.lock();
         let remove = match watched.get_mut(&self.root) {
             Some(count) if *count > 1 => {
                 *count -= 1;
@@ -471,18 +472,18 @@ fn canonical_or_owned(path: &Path) -> PathBuf {
 /// watcher-invalidated library probe caches for paths under `root`.
 pub fn watch_library_root(root: &Path) -> WatchedLibraryRoot {
     let root = canonical_or_owned(root);
-    let mut watched = WATCHED_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut watched = WATCHED_ROOTS.lock();
     *watched.entry(root.clone()).or_insert(0) += 1;
     WatchedLibraryRoot { root }
 }
 
 fn is_watched_path(path: &Path) -> bool {
     let path = canonical_or_owned(path);
-    WATCHED_ROOTS.lock().unwrap_or_else(|e| e.into_inner()).keys().any(|root| path.starts_with(root))
+    WATCHED_ROOTS.lock().keys().any(|root| path.starts_with(root))
 }
 
 fn all_watched(dirs: &[PathBuf]) -> bool {
-    let watched = WATCHED_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    let watched = WATCHED_ROOTS.lock();
     if watched.is_empty() {
         return false;
     }
@@ -493,14 +494,10 @@ fn all_watched(dirs: &[PathBuf]) -> bool {
 }
 
 fn clear_watched_caches(root: &Path) {
-    SOURCES_CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .retain(|(_, _, dirs), _| !dirs.iter().any(|d| d.starts_with(root) || root.starts_with(d)));
-    FAILED_CARGO_CACHE.lock().unwrap_or_else(|e| e.into_inner()).retain(|ws, _| !ws.starts_with(root));
+    SOURCES_CACHE.lock().retain(|(_, _, dirs), _| !dirs.iter().any(|d| d.starts_with(root) || root.starts_with(d)));
+    FAILED_CARGO_CACHE.lock().retain(|ws, _| !ws.starts_with(root));
     CARGO_WORKSPACE_CACHE
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
         .retain(|(dir, _), entry| entry.workspace.is_some() || !canonical_or_owned(dir).starts_with(root));
 }
 
@@ -538,7 +535,7 @@ pub fn invalidate_watched_paths(
         .map(|p| canonical_or_owned(p))
         .collect();
     if !source_paths.is_empty() {
-        SOURCES_CACHE.lock().unwrap_or_else(|e| e.into_inner()).retain(|(_, _, dirs), _| {
+        SOURCES_CACHE.lock().retain(|(_, _, dirs), _| {
             !dirs.iter().any(|dir| source_paths.iter().any(|p| dir.starts_with(p) || p.starts_with(dir)))
         });
     }
@@ -546,10 +543,9 @@ pub fn invalidate_watched_paths(
         || modified.iter().any(|p| is_cargo_input(p))
         || !removed.is_empty();
     if cargo_changed {
-        FAILED_CARGO_CACHE.lock().unwrap_or_else(|e| e.into_inner()).retain(|ws, _| !ws.starts_with(&root));
+        FAILED_CARGO_CACHE.lock().retain(|ws, _| !ws.starts_with(&root));
         CARGO_WORKSPACE_CACHE
             .lock()
-            .unwrap_or_else(|e| e.into_inner())
             .retain(|(dir, _), entry| entry.workspace.is_some() || !canonical_or_owned(dir).starts_with(&root));
     }
 }
@@ -559,7 +555,7 @@ fn cargo_workspace(dir: &Path, cargo: &Path, cancel: &CancellationToken) -> Path
     files.extend(dir.ancestors().map(|ancestor| ancestor.join("Cargo.toml")));
     let now = stamp(&files);
     let id = (dir.to_path_buf(), cargo.to_path_buf());
-    if let Some(entry) = CARGO_WORKSPACE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&id)
+    if let Some(entry) = CARGO_WORKSPACE_CACHE.lock().get(&id)
         && entry.stamp == now
         && (entry.workspace.is_some() || is_watched_path(dir))
     {
@@ -577,18 +573,12 @@ fn cargo_workspace(dir: &Path, cargo: &Path, cancel: &CancellationToken) -> Path
         QueryOutcome::Ok(out) => {
             let manifest = PathBuf::from(out);
             let workspace = manifest.is_file().then(|| manifest.parent().map(Path::to_path_buf)).flatten();
-            CARGO_WORKSPACE_CACHE
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .insert(id, CachedWorkspace { stamp: now, workspace: workspace.clone() });
+            CARGO_WORKSPACE_CACHE.lock().insert(id, CachedWorkspace { stamp: now, workspace: workspace.clone() });
             workspace.unwrap_or_else(|| dir.to_path_buf())
         }
         QueryOutcome::Failed => {
             if is_watched_path(dir) {
-                CARGO_WORKSPACE_CACHE
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(id, CachedWorkspace { stamp: now, workspace: None });
+                CARGO_WORKSPACE_CACHE.lock().insert(id, CachedWorkspace { stamp: now, workspace: None });
             }
             dir.to_path_buf()
         }
@@ -626,7 +616,7 @@ fn cargo_failure_stamp(root: &Path, cargo: &Path, manifests: &[PathBuf], cargo_h
 }
 
 pub fn invalidate_go(root: &Path) {
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).remove(&(root.to_path_buf(), "go"));
+    CACHE.lock().remove(&(root.to_path_buf(), "go"));
 }
 
 pub(crate) fn stamp(files: &[PathBuf]) -> Stamp {
@@ -669,7 +659,7 @@ fn cached_cancellable(
 
 /// What `ecosystem` last found under `root` with the same settings, from before its manifests changed.
 fn last_found(root: &Path, ecosystem: &'static str, key: &str) -> Option<Vec<LibraryGroup>> {
-    let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let cache = CACHE.lock();
     cache.get(&(root.to_path_buf(), ecosystem)).filter(|c| c.key == key).map(|c| c.groups.clone())
 }
 
@@ -682,14 +672,14 @@ fn cached_optional(
 ) -> Option<Vec<LibraryGroup>> {
     let id = (root.to_path_buf(), ecosystem);
     let now = stamp(manifests);
-    if let Some(c) = CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&id)
+    if let Some(c) = CACHE.lock().get(&id)
         && c.key == key
         && c.stamp == now
     {
         return Some(c.groups.clone());
     }
     let groups = detect()?;
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Cached { key, stamp: now, groups: groups.clone() });
+    CACHE.lock().insert(id, Cached { key, stamp: now, groups: groups.clone() });
     Some(groups)
 }
 
@@ -796,16 +786,14 @@ fn cached_python_probe(
         let output = probe()?;
         return (!cancel.is_cancelled()).then_some(output);
     }
-    if let Some(cached) =
-        PYTHON_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(python).filter(|c| c.stamp == now)
-    {
+    if let Some(cached) = PYTHON_PROBE_CACHE.lock().get(python).filter(|c| c.stamp == now) {
         return Some(cached.output.clone());
     }
     let output = probe()?;
     if cancel.is_cancelled() {
         return None;
     }
-    let mut cache = PYTHON_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = PYTHON_PROBE_CACHE.lock();
     if cache.len() >= PYTHON_PROBE_CACHE_LIMIT {
         cache.clear();
     }
@@ -867,7 +855,7 @@ pub(crate) fn python_library_paths(out: &str, folders: &[PathBuf]) -> Vec<PathBu
 /// for the module roots too: an editable install adds a `.pth` entry without changing any file the
 /// cached probe is stamped with.
 pub fn python_sys_path(python: &Path, cancel: &CancellationToken) -> Option<Vec<PathBuf>> {
-    PYTHON_PROBE_CACHE.lock().unwrap_or_else(|e| e.into_inner()).remove(python);
+    PYTHON_PROBE_CACHE.lock().remove(python);
     let out = python_probe_output(python, cancel)?;
     Some(python_probe_paths(&out).0)
 }
@@ -974,7 +962,7 @@ fn has_sources(kind: SourceScan, root: &Path, project: &Path, s: &Settings, canc
     }
     let use_cache = all_watched(&scan_dirs);
     let cache_key = (kind, root_canon, scan_dirs.clone());
-    if use_cache && let Some(&found) = SOURCES_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&cache_key) {
+    if use_cache && let Some(&found) = SOURCES_CACHE.lock().get(&cache_key) {
         return found;
     }
     let mut found = false;
@@ -1006,7 +994,7 @@ fn has_sources(kind: SourceScan, root: &Path, project: &Path, s: &Settings, canc
         }
     }
     if use_cache && !cancel.is_cancelled() {
-        SOURCES_CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(cache_key, found);
+        SOURCES_CACHE.lock().insert(cache_key, found);
     }
     found
 }
@@ -1262,12 +1250,7 @@ pub fn dependency_groups(root: &Path, s: &Settings, deps: &[BuildDependency]) ->
     let files: Vec<PathBuf> = JAVA_MANIFESTS.iter().map(|n| root.join(n)).collect();
     let key = format!("{maven_repo:?}\n{gradle_home:?}\n{deps:?}");
     let id = (root.to_path_buf(), "buildDependencies");
-    let cached = CACHE
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(&id)
-        .filter(|c| c.key == key)
-        .map(|c| (c.stamp.clone(), c.groups.clone()));
+    let cached = CACHE.lock().get(&id).filter(|c| c.key == key).map(|c| (c.stamp.clone(), c.groups.clone()));
     if let Some((then, groups)) = cached
         && then == stamp(&then.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>())
     {
@@ -1291,7 +1274,7 @@ pub fn dependency_groups(root: &Path, s: &Settings, deps: &[BuildDependency]) ->
             library
         })
         .collect();
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(id, Cached { key, stamp: now, groups: groups.clone() });
+    CACHE.lock().insert(id, Cached { key, stamp: now, groups: groups.clone() });
     groups
 }
 
@@ -1527,7 +1510,7 @@ fn rust_groups(
             let failure_stamp =
                 cache_failures.then(|| cargo_failure_stamp(root, &cargo, &files, cargo_home.as_deref()));
             if let Some(now) = &failure_stamp
-                && let Some(failed) = FAILED_CARGO_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&workspace_canon)
+                && let Some(failed) = FAILED_CARGO_CACHE.lock().get(&workspace_canon)
                 && failed.key == failure_key
                 && failed.stamp == *now
             {
@@ -1539,7 +1522,7 @@ fn rust_groups(
             }
             match query_in_cancellable_outcome(&cargo, &args, root, &[], GRAPH_TIMEOUT, cancel) {
                 QueryOutcome::Ok(json) => {
-                    FAILED_CARGO_CACHE.lock().unwrap_or_else(|e| e.into_inner()).remove(&workspace_canon);
+                    FAILED_CARGO_CACHE.lock().remove(&workspace_canon);
                     let roots = outside_project(parse_cargo_metadata(&json)?, project);
                     Some(group("Cargo dependencies", "cargo", named_roots(roots)).into_iter().collect())
                 }
@@ -1547,7 +1530,6 @@ fn rust_groups(
                     if let Some(now) = failure_stamp {
                         FAILED_CARGO_CACHE
                             .lock()
-                            .unwrap_or_else(|e| e.into_inner())
                             .insert(workspace_canon.clone(), FailedCargo { key: failure_key, stamp: now });
                     }
                     None
@@ -1853,7 +1835,7 @@ mod python_tests {
 
     #[test]
     fn external_libraries_list_user_paths_outside_the_project_only() {
-        let Some(python) = crate::exec::which("python3") else { return };
+        let Some(python) = ide_core::needs::program("python3") else { return };
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().canonicalize().unwrap();
         let (root, attached, shared) = (base.join("app"), base.join("attached"), base.join("shared"));
@@ -1906,7 +1888,7 @@ mod python_tests {
 
     #[test]
     fn sys_path_is_the_interpreters_own_and_can_be_cancelled() {
-        let Some(python) = crate::exec::which("python3") else { return };
+        let Some(python) = ide_core::needs::program("python3") else { return };
         let paths = python_sys_path(&python, &CancellationToken::new()).unwrap();
         // Site hooks can add non-filesystem entries for editable packages.
         assert!(paths.iter().any(|p| p.is_absolute()), "{paths:?}");
