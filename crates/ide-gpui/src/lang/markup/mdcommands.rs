@@ -4,6 +4,7 @@
 use crate::app::locale;
 use crate::edit::actions::line_end;
 use crate::edit::actions::line_start;
+use crate::lang::jvm::build::{GRADLE_SCRIPTS, GRADLE_SETTINGS};
 use ide_core::settings::MarkdownCommandDirectory;
 use ide_run::RunConfig;
 use regex::Regex;
@@ -64,7 +65,7 @@ impl Known {
         Self {
             names: configs.iter().map(|c| c.name.clone()).collect(),
             maven: has(&["pom.xml"]),
-            gradle: has(&["build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]),
+            gradle: has(&GRADLE_SCRIPTS) || has(&GRADLE_SETTINGS),
         }
     }
 

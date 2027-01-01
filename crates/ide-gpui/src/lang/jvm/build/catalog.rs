@@ -191,7 +191,7 @@ pub fn declared_catalogs(settings: &str) -> Vec<Declared> {
 pub fn build_root(script: &Path, root: &Path) -> (PathBuf, Option<String>) {
     let mut dir = script.parent().map(Path::to_path_buf);
     while let Some(d) = dir {
-        for name in ["settings.gradle.kts", "settings.gradle"] {
+        for name in super::GRADLE_SETTINGS {
             if let Ok(text) = std::fs::read_to_string(d.join(name)) {
                 return (d, Some(text));
             }
