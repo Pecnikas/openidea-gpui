@@ -23,6 +23,10 @@ tempfile.workspace = true
 which = "8"
 regex-lite = "0.1"
 
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 tokio = { version = "1", default-features = false, features = ["sync"] }

@@ -66,7 +66,8 @@ fn after_template(text: &str, open: usize, nesting: usize) -> Option<usize> {
 /// Offset after the bracket closing the one at `open`.
 fn after_brackets(text: &str, open: usize, nesting: usize) -> Option<usize> {
     static REGEX: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^/(?:[^\\/\[\n*]|\\.|\[(?:[^\]\\\n]|\\.)*\])(?:[^\\/\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])*/").unwrap()
+        Regex::new(r"^/(?:[^\\/\[\n*]|\\.|\[(?:[^\]\\\n]|\\.)*\])(?:[^\\/\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])*/")
+            .expect("a valid pattern")
     });
     if nesting > MAX_NESTING {
         return None;
@@ -239,13 +240,14 @@ fn title(text: &str, mut i: usize) -> Option<(String, usize)> {
 
 pub fn targets(text: &str) -> Vec<Target> {
     static HEAD: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?m)^([^\S\n]*)(test\.describe|[fx]?describe|suite|context|test|[fx]?it|specify)\b").unwrap()
+        Regex::new(r"(?m)^([^\S\n]*)(test\.describe|[fx]?describe|suite|context|test|[fx]?it|specify)\b")
+            .expect("a valid pattern")
     });
     let mut out = Vec::new();
     let mut stack: Vec<(usize, String)> = Vec::new();
     let (mut from, mut row, mut counted) = (0, 0u32, 0);
     while let Some(m) = HEAD.captures_at(text, from) {
-        let (whole, head) = (m.get(0).unwrap(), &m[2]);
+        let (whole, head) = (m.get_match(), &m[2]);
         from = whole.end();
         let Some((name, end)) = title(text, whole.end()) else { continue };
         from = end;

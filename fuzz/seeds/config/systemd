@@ -1,0 +1,10 @@
+[Unit]
+Description=a %i
+After=x.service
+[Service]
+ExecStart=/bin/a \
+  --b
+Restart=always
+Environment="A=b c" D=e
+[Install]
+WantedBy=multi-user.target

@@ -27,7 +27,7 @@ impl DbManager {
             rows.into_iter().filter_map(|r| r.into_iter().nth(i).flatten()).collect()
         };
         match driver {
-            DbDriver::Jdbc => unreachable!("JDBC uses driver metadata"),
+            DbDriver::Jdbc => Err(missing()),
             DbDriver::Mongodb => Err(mongo::unsupported()),
             DbDriver::Sqlite => {
                 let stmts = cells(pool.rows(&sql::sqlite_ddl(schema, name), MAX_META_ROWS).await?, 0);
