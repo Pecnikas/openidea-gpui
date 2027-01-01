@@ -526,8 +526,9 @@ impl Pool {
                 Ok(Pool::SqlServer(pool))
             }
             DbDriver::Jdbc => Err(IdeError::invalid("An installed JDBC driver profile is required")),
-            DbDriver::Clickhouse => unreachable!(),
-            DbDriver::Oracle | DbDriver::Snowflake | DbDriver::Mongodb => unreachable!(),
+            DbDriver::Clickhouse | DbDriver::Oracle | DbDriver::Snowflake | DbDriver::Mongodb => {
+                unreachable!("connected at the start")
+            }
         }
     }
 
@@ -745,7 +746,7 @@ impl Pool {
             Pool::SqlServer(_) => {
                 let mut held = Held::acquire(self).await?;
                 held.apply_context(None).await?;
-                let Held::SqlServer(mut conn) = held else { unreachable!() };
+                let Held::SqlServer(mut conn) = held else { unreachable!("held for this pool") };
                 let result = async {
                     mssql_command(&mut conn, "BEGIN TRAN").await?;
                     let mut total = 0;
@@ -771,7 +772,7 @@ impl Pool {
             Pool::Oracle(_) => {
                 let mut held = Held::acquire(self).await?;
                 held.apply_context(None).await?;
-                let Held::Oracle(mut conn) = held else { unreachable!() };
+                let Held::Oracle(mut conn) = held else { unreachable!("held for this pool") };
                 let result = crate::engine::oracle::transaction(&mut conn, statements).await;
                 if result.is_err() {
                     // An open transaction must never return to the pool with the connection.
@@ -815,7 +816,7 @@ impl Pool {
                     Held::Sqlite(c) => transaction!(c),
                     Held::Postgres(c) => transaction!(&mut ***c),
                     Held::Mysql(c) => return mysql_edits::submit(c, statements).await,
-                    _ => unreachable!(),
+                    _ => unreachable!("the other pools are handled above"),
                 };
                 if !clean {
                     // A failed rollback must never return an open transaction to the pool.
