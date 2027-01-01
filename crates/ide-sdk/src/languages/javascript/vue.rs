@@ -399,7 +399,8 @@ module.exports = { resolve: { alias: {
             ide_core::needs::skipped("typescript", "node_modules has no typescript");
             return;
         }
-        let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/vue_module_resolution.test.cjs");
+        let harness =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/languages/javascript/vue_module_resolution.test.cjs");
         let (harness, lib) = (harness.to_string_lossy().into_owned(), lib.to_string_lossy().into_owned());
         let out = crate::exec::query_in(
             &node,
