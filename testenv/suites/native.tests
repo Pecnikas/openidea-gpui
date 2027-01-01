@@ -85,4 +85,3 @@ ide-scaffold scaffold_smoke openidea_plugin_theme
 ide-scaffold scaffold_smoke rust
 ide-scaffold scaffold_smoke swift
 ide-scaffold scaffold_smoke swift_library
-ide-sdk lib tests::detect_on_this_machine

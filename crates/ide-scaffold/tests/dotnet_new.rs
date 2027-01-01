@@ -1,15 +1,12 @@
 //! The .NET generator with the real `dotnet` CLI: the installed templates and their options become
-//! form fields, and creating a project passes the chosen options on. Skipped without `dotnet`,
-//! unless `CI` is set, which installs it.
+//! form fields, and creating a project passes the chosen options on. Skipped without `dotnet`.
 
 use ide_core::CancellationToken;
 use ide_scaffold::{CreateRequest, FieldKind, Values, create, options};
 use std::process::Command;
 
 fn has_dotnet() -> bool {
-    let found = ide_core::process::find_executable("dotnet", &std::env::var_os("PATH").unwrap_or_default());
-    assert!(found.is_some() || std::env::var_os("CI").is_none(), "CI must install the .NET SDK");
-    found.is_some()
+    ide_core::needs::on_path("dotnet").is_some()
 }
 
 fn values(pairs: &[(&str, &str)]) -> Values {
@@ -124,6 +121,7 @@ fn a_parent_global_json_that_pins_an_older_sdk_still_creates_the_project() {
     installed.sort_by_key(|v| v.split('.').filter_map(|p| p.parse::<u32>().ok()).collect::<Vec<_>>());
     let (Some(oldest), Some(newest)) = (installed.first(), installed.last()) else { return };
     if oldest.split('.').next() == newest.split('.').next() {
+        ide_core::needs::skipped("two-dotnet-sdks", "only one major version of the .NET SDK is installed");
         return;
     }
     let parent = tempfile::tempdir().unwrap();

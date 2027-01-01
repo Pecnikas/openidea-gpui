@@ -467,7 +467,7 @@ fn http_basic_login_reaches_the_server() {
 
 /// A self-signed HTTPS server asking for Basic authentication (Python's `http.server`; it
 /// turns every login away): its URL, the file listing each request's `Authorization`, and
-/// the server. `None` without `python3` or `openssl` locally; CI must have them (`have`).
+/// the server. `None` without `python3` or `openssl` (`have`).
 fn https_server(base: &Path) -> Option<(String, PathBuf, Server)> {
     if !have(&["openssl", "python3"]) {
         return None;

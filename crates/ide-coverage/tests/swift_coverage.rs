@@ -3,7 +3,6 @@
 use ide_coverage::{CoveragePrepared, CoverageReportSpec, collect, prepare};
 use ide_run::RunConfig;
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -44,13 +43,6 @@ fn test_binary(root: &Path) -> PathBuf {
     let built = names.iter().map(|n| (n, dir.join(format!("{n}.xctest")))).find(|(_, bundle)| bundle.exists());
     let (name, bundle) = built.unwrap_or_else(|| panic!("no test bundle in {}", dir.display()));
     if bundle.is_dir() { bundle.join("Contents/MacOS").join(name) } else { bundle }
-}
-
-/// Says why the test skips itself, or fails it where tests must not pass without running.
-fn skipped(reason: &str) {
-    assert!(std::env::var_os("OPENIDEA_TEST_NO_SKIP").is_none(), "{reason}, and the test has to run here");
-    // Past the test harness, which keeps what a passing test prints to itself.
-    writeln!(std::io::stderr(), "SKIPPED: {reason}").ok();
 }
 
 fn llvm_cov(root: &Path, args: &[&str], profdata: &Path) -> String {
@@ -95,7 +87,7 @@ fn lcov_lines(root: &Path, profdata: &Path, file: &Path) -> Vec<(u32, u32)> {
 #[test]
 fn swift_test_coverage_matches_llvm_cov_report() {
     if find("swift").is_none() || find_llvm_cov().is_none() {
-        return skipped("needs swift and llvm-cov");
+        return ide_core::needs::skipped("swift", "needs swift and llvm-cov");
     }
     let temp = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(temp.path()).unwrap().join("tally");

@@ -24,7 +24,7 @@ fn real_black_reads_project_config_formats_stdin_ranges_and_exclusions() {
     let temp = tempfile::tempdir().unwrap();
     let tools = Tools::new(&temp.path().join("app-data"));
     if tools.info("black", &[]).unwrap().status == ide_tools::ToolStatus::Missing {
-        eprintln!("SKIP real Black: not on PATH");
+        ide_core::needs::skipped("black", "black is not on PATH");
         return;
     }
     let project = temp.path().join("project with spaces");

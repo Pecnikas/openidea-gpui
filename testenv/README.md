@@ -19,6 +19,8 @@ testenv/run.sh jvm -E 'test(gradle)'
 ```
 
 - `suites/<suite>.tests` lists the tests, `suites/<suite>.env` their variables, `suites/<suite>.setup.sh` what starts
-  once in the container. A new ignored test belongs in one of the lists.
-- Results: `target/testenv/results/<suite>/*.xml` (JUnit).
+  once in the container. A new ignored test belongs in one of the lists, or in
+  `suites/not-run.txt` with the reason why nothing runs it; `crates/ide-core/tests/ignored_tests.rs` checks that.
+- Results: `target/testenv/results/<suite>/*.xml` (JUnit), and `skips.jsonl` with the tests that passed without testing
+  because something is missing in the image; `run.sh` prints them at the end.
 - The tests at once follow the machine's CPUs and memory; `TESTENV_THREADS` sets another number.
