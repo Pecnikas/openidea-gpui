@@ -4,9 +4,9 @@ use super::translate::{
     context_usage_from_snapshot,
 };
 use super::{acp_args, acp_fallback_spec, attach, build_prompt_payload, headless_args};
-use crate::config;
 use crate::model::{AgentContextCategory, AgentContextUsage};
-use crate::provider::Driver;
+use crate::providers::provider::Driver;
+use crate::task::config;
 use ide_jsonrpc::{Framing, Handler, Peer, codes};
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -139,7 +139,7 @@ fn resolves_copilot_home_from_agent_env_or_user_home() {
         );
     }
     assert!(super::config_dir(&[("COPILOT_HOME".into(), String::new())], Some(home)).is_some_and(|d| d.is_absolute()));
-    let user_home = crate::home_dir().unwrap();
+    let user_home = crate::manager::home_dir().unwrap();
     assert_eq!(
         super::config_dir(&[("COPILOT_HOME".into(), "~/.copilot-work".into())], Some(home)),
         Some(user_home.join(".copilot-work"))
@@ -433,7 +433,7 @@ fn headless_and_acp_args_roundtrip_while_preserving_user_flags() {
         ]),
         vec!["--acp", "--context", "long_context"]
     );
-    let spec = crate::provider::builtin_spec("copilot").unwrap();
+    let spec = crate::providers::provider::builtin_spec("copilot").unwrap();
     assert_eq!(spec.driver, Driver::Copilot);
     let fallback = acp_fallback_spec(&spec);
     assert_eq!(fallback.driver, Driver::Acp);
@@ -906,7 +906,12 @@ async fn assistant_idle_ends_turn_with_background_shells_and_autonomous_turns_st
     // The running shell still shows as a background task on the Ready session and can be stopped.
     let mut shown = None;
     for _ in 0..500 {
-        shown = updates.0.lock().iter().find(|u| u["sessionUpdate"] == crate::BACKGROUND_TASKS_UPDATE).cloned();
+        shown = updates
+            .0
+            .lock()
+            .iter()
+            .find(|u| u["sessionUpdate"] == crate::acp::openidea::BACKGROUND_TASKS_UPDATE)
+            .cloned();
         if shown.is_some() {
             break;
         }
@@ -940,7 +945,7 @@ async fn assistant_idle_ends_turn_with_background_shells_and_autonomous_turns_st
                 .0
                 .lock()
                 .iter()
-                .any(|u| u["sessionUpdate"] == crate::SESSION_STATE_UPDATE && u["state"] == state)
+                .any(|u| u["sessionUpdate"] == crate::acp::openidea::SESSION_STATE_UPDATE && u["state"] == state)
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
@@ -1470,7 +1475,7 @@ fn available_commands_preserves_input_choices() {
         ]
     });
     let list = super::translate::available_commands(Some(&cmds), None);
-    let parsed = crate::config::commands_of(&json!({ "availableCommands": list }), "copilot");
+    let parsed = crate::task::config::commands_of(&json!({ "availableCommands": list }), "copilot");
     // Then the built-in /compact.
     assert_eq!(parsed.len(), 3);
     assert_eq!(parsed[2].name, "compact");
@@ -1532,7 +1537,7 @@ fn catalog_data_roundtrips_models_efforts_context_tiers_and_pricing() {
     let entries = models::parse_catalog(&sample_models_list(), Some(&sample_price_units()));
     let defaults = UserDefaults::default();
     let settings = Settings::new(&entries, &defaults);
-    let saved = crate::catalogs::CatalogData {
+    let saved = crate::providers::catalogs::CatalogData {
         config: config::options_of(&json!({ "configOptions": models::config_options(&entries, &settings) })),
         thought_levels: models::per_model_options(&entries, &defaults)
             .into_iter()
@@ -1667,7 +1672,7 @@ fn parse_token_label_and_custom_context_tiers_roundtrip() {
     assert_eq!(models::parse_token_label("1,000,000"), Some(1_000_000));
     assert_eq!(models::parse_token_label("custom"), None);
 
-    let saved = crate::catalogs::CatalogData {
+    let saved = crate::providers::catalogs::CatalogData {
         config: config::options_of(&json!({
             "configOptions": [{
                 "id": MODEL,
@@ -1919,7 +1924,7 @@ async fn discover_timeout_and_transient_network_errors_never_request_sticky_acp_
         let path = tmp.path().join(name);
         std::fs::write(&path, body).unwrap();
         ide_core::script::make_executable(&path);
-        crate::provider::ProviderSpec {
+        crate::providers::provider::ProviderSpec {
             id: "copilot".into(),
             name: "GitHub Copilot".into(),
             driver: Driver::Copilot,

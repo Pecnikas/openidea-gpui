@@ -22,7 +22,7 @@ type Log = Arc<Mutex<Vec<Value>>>;
 
 #[cfg(windows)]
 #[test]
-#[ignore = "child process for Windows stop tests"]
+#[ignore = "helper process, not a test"]
 fn windows_debuggee_process() {
     if std::env::var_os("OPENIDEA_TEST_DEBUGGEE").is_none() {
         return;

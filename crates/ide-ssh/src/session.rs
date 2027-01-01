@@ -694,8 +694,6 @@ async fn remote_forward(channel: russh::Channel<Msg>, reply: client::ChannelOpen
     }
 }
 
-// --- connection ----------------------------------------------------------------
-
 #[derive(Debug)]
 enum HostKeyIssue {
     Unknown(Box<PublicKey>),
@@ -968,8 +966,6 @@ fn no_common_algorithm(hop: &Hop, kind: russh::AlgorithmKind, theirs: &[String])
     }
     message
 }
-
-// --- authentication ------------------------------------------------------------
 
 fn denied(message: String) -> IdeError {
     IdeError::new(ErrorKind::PermissionDenied, message)

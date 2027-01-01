@@ -13,6 +13,8 @@
 //! rebinding). [`installed`] lists the browsers found on this machine and
 //! [`open`] launches one, or the system default.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod browsers;
 pub mod file_api;
 mod server;
