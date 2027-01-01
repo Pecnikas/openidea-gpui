@@ -2,6 +2,7 @@
 
 mod assist;
 mod parse;
+mod place;
 mod reference;
 mod site;
 #[cfg(test)]
