@@ -3,6 +3,7 @@
 //! build borrows the output directories from the background builder instead of
 //! letting two Eclipse workspaces write them at the same time.
 
+use super::jdtls::READY_TIMEOUT;
 use crate::server::{Running, Server};
 use ide_core::{CancellationToken, IdeError, IdeResult, ServerId};
 use parking_lot::Mutex;
@@ -10,7 +11,6 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
-use std::time::Duration;
 use tokio::sync::Notify;
 
 #[derive(Default)]
@@ -149,7 +149,7 @@ impl JavaBuildCoordinator {
         // already in progress before the borrower touches the same outputs.
         for (writer, generation, roots) in paused {
             let run = tokio::select! {
-                ready = crate::jdtls::cancellable_wait(cancel, writer.wait_ready(Duration::from_secs(240))) => ready?,
+                ready = crate::jdtls::cancellable_wait(cancel, writer.wait_ready(READY_TIMEOUT)) => ready?,
                 retired = self.wait_retired((writer.id, generation), cancel) => {
                     retired?;
                     continue;
@@ -165,7 +165,7 @@ impl JavaBuildCoordinator {
             if crate::java_project::reports_import(&writer) {
                 let ready = crate::jdtls::cancellable_wait(
                     cancel,
-                    tokio::time::timeout(Duration::from_secs(240), writer.wait_java_ready(generation)),
+                    tokio::time::timeout(READY_TIMEOUT, writer.wait_java_ready(generation)),
                 )
                 .await?;
                 if !matches!(ready, Ok(true)) {
@@ -203,7 +203,7 @@ impl JavaBuildCoordinator {
                 changed.await;
             }
         };
-        crate::jdtls::cancellable_wait(cancel, tokio::time::timeout(Duration::from_secs(240), wait))
+        crate::jdtls::cancellable_wait(cancel, tokio::time::timeout(READY_TIMEOUT, wait))
             .await?
             .map_err(|_| IdeError::unavailable("Overlapping Java workspace has not stopped; retry the build"))
     }
@@ -218,13 +218,10 @@ async fn drain(run: &Running, roots: &[PathBuf], cancel: Option<CancellationToke
         let peer = run.peer.clone();
         let params = json!({"command": name, "arguments": args});
         async move {
-            tokio::time::timeout(
-                Duration::from_secs(240),
-                peer.request::<_, Value>("workspace/executeCommand", params, cancel),
-            )
-            .await
-            .map_err(|_| IdeError::unavailable("Overlapping Java workspace is still building; retry the build"))?
-            .map_err(|e| crate::rpc_err("jdtls", "workspace/executeCommand", e))
+            tokio::time::timeout(READY_TIMEOUT, peer.request::<_, Value>("workspace/executeCommand", params, cancel))
+                .await
+                .map_err(|_| IdeError::unavailable("Overlapping Java workspace is still building; retry the build"))?
+                .map_err(|e| crate::rpc_err("jdtls", "workspace/executeCommand", e))
         }
     };
     let projects = command("java.project.getAll", json!([])).await?;
@@ -326,6 +323,7 @@ mod tests {
     use super::*;
     use ide_core::LanguageId;
     use ide_language::LanguageServerConfig;
+    use std::time::Duration;
 
     fn server(root: &Path) -> Arc<Server> {
         let cfg: LanguageServerConfig = serde_json::from_value(json!({"name": "jdtls", "command": "jdtls"})).unwrap();

@@ -14,13 +14,13 @@ use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch}
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_vfs::{Folder, WalkRules};
 use ignore::{WalkBuilder, WalkState};
+use parking_lot::Mutex;
 use std::borrow::Cow;
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
@@ -361,7 +361,7 @@ pub(crate) fn run(req: Request<'_>) -> IdeResult<SearchSummary> {
                         })
                     });
                 } else {
-                    let deferred = deferred.into_inner().unwrap_or_else(|e| e.into_inner());
+                    let deferred = deferred.into_inner();
                     search_deferred_parallel(&ctx, &deferred, matcher, &searcher_builder);
                 }
             }
@@ -602,7 +602,7 @@ struct DeferGuard<'a> {
 impl Drop for DeferGuard<'_> {
     fn drop(&mut self) {
         if !self.local.is_empty() && !self.ctl.stopped() && !self.overflowed.load(Relaxed) {
-            self.shared.lock().unwrap_or_else(|e| e.into_inner()).append(&mut self.local);
+            self.shared.lock().append(&mut self.local);
         }
     }
 }

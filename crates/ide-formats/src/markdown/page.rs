@@ -142,7 +142,8 @@ pub fn decoded(text: &str) -> Option<String> {
 
 /// Whether an address leads out of the project, or is filled in by some tool first.
 fn elsewhere(address: &str) -> bool {
-    static SCHEME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9+.-]*:").unwrap());
+    static SCHEME: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[A-Za-z][A-Za-z0-9+.-]*:").expect("a valid pattern"));
     let mail = || address.contains('@') && !address.contains('/');
     SCHEME.is_match(address)
         || address.starts_with("//")
@@ -239,11 +240,13 @@ fn label_tail<'t>(whole: &'t str, label: &str) -> &'t str {
 
 /// The addresses and ids of the elements in the HTML at `at`.
 fn elements(text: &str, at: Span, page: &mut Page) {
-    static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<!--.*?(?:-->|$)").unwrap());
-    static TAG: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"<([A-Za-z][\w-]*)((?:\s+(?:"[^"]*"|'[^']*'|[^"'<>])*)?)>"#).unwrap());
+    static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<!--.*?(?:-->|$)").expect("a valid pattern"));
+    static TAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"<([A-Za-z][\w-]*)((?:\s+(?:"[^"]*"|'[^']*'|[^"'<>])*)?)>"#).expect("a valid pattern")
+    });
     static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)(?:^|\s)(id|name|href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"#).unwrap()
+        Regex::new(r#"(?i)(?:^|\s)(id|name|href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))"#)
+            .expect("a valid pattern")
     });
     let html = &text[at.clone()];
     let hidden: Vec<Span> = COMMENT.find_iter(html).map(|m| m.range()).collect();
@@ -441,8 +444,9 @@ fn inline_address(text: &str, whole: &Span, end: usize) -> Option<Span> {
 
 /// The parser keeps the first definition of a label; the others are looked for between what it read.
 fn definitions(text: &str, page: &mut Page) {
-    static DEFINITION: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?m)^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[((?:[^\]\\\n]|\\.)+)\]:").unwrap());
+    static DEFINITION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?m)^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[((?:[^\]\\\n]|\\.)+)\]:").expect("a valid pattern")
+    });
     if page.labels.is_empty() {
         return;
     }
