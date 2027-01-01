@@ -1211,7 +1211,8 @@ async fn bundler_path_aliases_resolve_below_tsconfig_paths() {
     }
     // What the settings hook writes for `alias: { '@': path.resolve(__dirname, 'src') }`.
     let plugin = root.join("plugin/node_modules/openidea-path-aliases");
-    std::fs::write(plugin.join("index.js"), include_str!("../../ide-sdk/src/languages/javascript/path-aliases.js")).unwrap();
+    std::fs::write(plugin.join("index.js"), include_str!("../../ide-sdk/src/languages/javascript/path-aliases.js"))
+        .unwrap();
     let src = slash(&root.join("src"));
     let paths = serde_json::json!({ slash(&root): { "@": [src], "@/*": [format!("{src}/*")] } });
     std::fs::write(plugin.join("paths.json"), paths.to_string()).unwrap();
