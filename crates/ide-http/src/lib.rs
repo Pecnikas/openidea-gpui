@@ -8,13 +8,10 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
-use script::budget;
 mod body;
-
 mod charset;
 pub mod client;
 pub mod cookies;
-
 pub mod curl;
 pub mod env;
 pub mod exec;
@@ -41,6 +38,7 @@ pub use script::{GlobalsDelta, HttpPreScriptResult, HttpScriptResult, HttpScript
 
 use cookies::RequestCookies;
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath};
+use script::budget;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
