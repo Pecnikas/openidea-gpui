@@ -142,7 +142,7 @@ fn template_item(row: &crate::edit::snippets::templates::Row, text: &Rope, offse
 }
 
 /// A Docker Compose reference replacing `range` (bytes) of `text`.
-fn compose_item(item: &crate::infra::compose::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
+fn compose_item(item: &ide_buildfiles::compose::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
     CompletionItem {
         insert_text: item.insert.clone(),
         kind: Some(ide_lsp::types::CompletionKind::Reference),
@@ -693,14 +693,14 @@ impl CompletionProvider for Provider {
             .upgrade()
             .filter(|_| !only_templates)
             .map(|v| v.read(cx).path.clone())
-            .filter(|p| crate::infra::compose::is_yaml(p) || crate::lang::config::editorconfig::applies(p))
+            .filter(|p| ide_buildfiles::compose::is_yaml(p) || crate::lang::config::editorconfig::applies(p))
             .and_then(|p| {
                 let whole = text.to_string();
                 if crate::lang::config::editorconfig::applies(&p) {
                     return crate::lang::config::editorconfig::complete(&whole, offset);
                 }
-                crate::infra::compose::is_compose(&p, &whole)
-                    .then(|| crate::infra::compose::complete(&whole, offset))
+                ide_buildfiles::compose::is_compose(&p, &whole)
+                    .then(|| ide_buildfiles::compose::complete(&whole, offset))
                     .flatten()
             });
         // The id of a `language=` comment.
@@ -719,7 +719,7 @@ impl CompletionProvider for Provider {
             // Spaces alone do not open the list, only a request for it does.
             let wanted = !range.is_empty() || explicit;
             let item =
-                |(tag, insert): (&str, String)| crate::infra::compose::Item { label: tag.into(), insert, detail: "" };
+                |(tag, insert): (&str, String)| ide_buildfiles::compose::Item { label: tag.into(), insert, detail: "" };
             wanted.then(|| (range, tags.into_iter().map(item).collect()))
         });
         // A server has nothing to say there.
@@ -814,7 +814,8 @@ impl CompletionProvider for Provider {
                         } else {
                             "variable"
                         };
-                        let item = |label: String| crate::infra::compose::Item { insert: label.clone(), label, detail };
+                        let item =
+                            |label: String| ide_buildfiles::compose::Item { insert: label.clone(), label, detail };
                         names.into_iter().map(|n| compose_item(&item(n), &rope, range.clone())).collect()
                     });
                     let items = items.unwrap_or_default();
