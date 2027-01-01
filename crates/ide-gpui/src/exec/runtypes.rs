@@ -26,7 +26,7 @@ pub use native::{
 };
 use ruby::{RAKE, RSPEC, RUBY};
 use script::{DJANGO, GO, NODE, NODE_ATTACH, NPM, PYTEST, PYTHON, SPHINX};
-pub use script::{go_remote_address, node_inspector_address, split_node_args};
+pub use script::{NODE_INSPECTOR_PORT, go_remote_address, node_inspector_address, split_node_args};
 
 use crate::exec::run::join_args;
 use ide_run::RunConfig;

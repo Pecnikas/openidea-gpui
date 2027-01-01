@@ -260,6 +260,8 @@ fn stamp(path: Option<&std::path::Path>) -> FileStamp {
     Some((meta.modified().ok()?, meta.len()))
 }
 
+const SETTINGS_POLL: Duration = Duration::from_secs(1);
+
 /// A hand edit of a `settings.toml` (the app's or the project's) reaches the window as `SettingsChanged`;
 /// polled, as no file watch covers the config folder or a gitignored `.openidea/`.
 async fn watch_settings(core: Arc<Core>, host: Arc<Host>, label: Arc<str>, tx: UnboundedSender<Tagged>) {
@@ -275,7 +277,7 @@ async fn watch_settings(core: Arc<Core>, host: Arc<Host>, label: Arc<str>, tx: U
     let mut seen = stamps(host.project(&label).ok().as_ref());
     let mut last = effective(host.project(&label).ok().as_ref());
     loop {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::time::sleep(SETTINGS_POLL).await;
         if !core.labels.lock().is_ok_and(|l| l.contains(&label)) {
             return;
         }

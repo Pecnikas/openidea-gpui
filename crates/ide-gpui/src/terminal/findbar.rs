@@ -10,6 +10,9 @@ use gpui_kit::*;
 
 pub struct Closed;
 
+/// New output is searched at most this often.
+const REFRESH_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
+
 pub struct FindBar {
     input: Entity<InputState>,
     view: WeakEntity<TermView>,
@@ -68,7 +71,7 @@ impl FindBar {
         }
         self.refresh_pending = true;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+            cx.background_executor().timer(REFRESH_AFTER).await;
             this.update(cx, |this, cx| {
                 this.refresh_pending = false;
                 this.refresh(cx);

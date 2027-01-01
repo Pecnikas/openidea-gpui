@@ -298,9 +298,12 @@ fn push(links: &mut Vec<Link>, link: Link) {
     }
 }
 
+/// A longer line has no links: it is scanned on the UI thread.
+pub const MAX_LINE: usize = 4000;
+
 /// Finds non-overlapping links in `text`; earlier (more specific) patterns win. Long lines have none.
 pub fn find_links(text: &str) -> Vec<Link> {
-    if text.len() > 4000 {
+    if text.len() > MAX_LINE {
         return Vec::new();
     }
     let (colon, paren, dot) = (text.contains(':'), text.contains('('), text.contains('.'));
