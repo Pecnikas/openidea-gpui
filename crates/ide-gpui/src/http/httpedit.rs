@@ -1,6 +1,7 @@
 //! Completion in `.http` files: the method that starts a request, and the script API inside `< {% … %}` and
 //! `> {% … %}` blocks. Where a request can start is also where its live templates apply.
 
+use crate::edit::actions::line_start;
 use crate::edit::paint::templatehl::{address, http, request_method, script_open};
 use std::ops::Range;
 
@@ -41,7 +42,7 @@ pub(crate) fn at_directive(before: &str) -> bool {
 /// Where the method typed at `offset` starts; none when no request can start on this line.
 fn method_start(text: &str, offset: usize) -> Option<usize> {
     let before = &text[..offset];
-    let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+    let line = &before[line_start(before, before.len())..];
     let word = line.trim_start_matches([' ', '\t']);
     let rest = text[offset..].split('\n').next().unwrap_or_default();
     (word.bytes().all(|b| b.is_ascii_alphabetic()) && rest.trim().is_empty() && at_directive(before))
@@ -220,7 +221,7 @@ fn path_before(line: &str) -> Option<(Vec<(&str, bool)>, &str)> {
 
 fn script_items(text: &str, offset: usize, explicit: bool) -> Option<(Range<usize>, Vec<Item>)> {
     let before = &text[..offset];
-    let line = &before[before.rfind('\n').map_or(0, |i| i + 1)..];
+    let line = &before[line_start(before, before.len())..];
     let kind = script_at(before)?;
     let (steps, typed) = path_before(line)?;
     if steps.is_empty() && typed.is_empty() && !explicit {

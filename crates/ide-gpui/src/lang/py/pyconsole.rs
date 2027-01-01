@@ -5,6 +5,7 @@
 //! prelude ahead of the driver that answers its completion requests (`pyconsole.py`).
 
 use crate::backend::{Backend, BackendEvent};
+use crate::edit::actions::{line_end, line_start};
 use crate::edit::editor::EditorArea;
 use crate::terminal::term::TermView;
 use crate::ui::theme::{self, metrics};
@@ -185,9 +186,9 @@ pub fn completion_request(text: &str, id: u64) -> String {
 /// The selection, or the caret's line when nothing is selected (`selectionCode`). A selection that
 /// starts after a line's indentation gets that indentation back, so its lines dedent together.
 pub fn selection_code(text: &str, selection: std::ops::Range<usize>) -> String {
-    let line_start = text[..selection.start].rfind('\n').map_or(0, |i| i + 1);
+    let line_start = line_start(text, selection.start);
     if selection.is_empty() {
-        let end = text[selection.start..].find('\n').map_or(text.len(), |i| selection.start + i);
+        let end = line_end(text, selection.start);
         return text[line_start..end].to_owned();
     }
     let lead = &text[line_start..selection.start];

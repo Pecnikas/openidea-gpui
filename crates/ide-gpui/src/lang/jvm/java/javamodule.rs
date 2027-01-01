@@ -2,6 +2,7 @@
 //! and `provides`, and the modules a dependency JAR without a descriptor makes (an automatic module, named by its
 //! manifest or its file name).
 
+use crate::edit::actions::line_start;
 use crate::lang::jvm::java::javanav::{PackageSegment, segment_in};
 use ide_core::{Location, Pos, Range};
 use ide_host::Host;
@@ -61,7 +62,7 @@ fn declared(text: &str) -> Option<(String, Pos)> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bmodule\s+([\w.]+)\s*\{").expect("a valid pattern"));
     let code = without_comments(text);
     let name = NAME.captures(&code)?.get(1)?;
-    let line = code[..name.start()].rfind('\n').map_or(0, |i| i + 1);
+    let line = line_start(&code, name.start());
     let row = code[..line].matches('\n').count() as u32;
     Some((name.as_str().to_owned(), Pos::new(row, text[line..name.start()].encode_utf16().count() as u32)))
 }

@@ -4,6 +4,7 @@
 //! `pom.xml`, a property, artifact, parent or `<module>` leads to its declaration. `crate::lang::jvm::java::javamodule` reads the names of
 //! a `module-info.java`.
 
+use crate::edit::actions::line_start;
 use ide_core::{IdeResult, Location, Pos, Range, RequestId};
 use ide_host::Host;
 use ide_host::ops::{self, Channel};
@@ -276,7 +277,7 @@ pub async fn definitions(
     offset: usize,
     libraries: Vec<PathBuf>,
 ) -> Vec<Location> {
-    let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, offset);
     let line = text[start..].lines().next().unwrap_or_default();
     let col = offset - start;
     if is_pom(path) {

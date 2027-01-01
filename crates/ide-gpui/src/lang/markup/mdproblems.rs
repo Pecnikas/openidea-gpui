@@ -4,12 +4,13 @@
 
 use crate::app::locale::text as tr;
 use crate::backend::Backend;
+use crate::edit::actions::pos_of;
 use crate::edit::editor::DocView;
 use crate::lang::markup::mdreference::{label_end, span};
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
-use ide_core::{Diagnostic, Pos, Severity};
+use ide_core::{Diagnostic, Severity};
 use ide_host::formats::markdown as links;
 use markdown::mdast::Node;
 use regex::Regex;
@@ -156,11 +157,6 @@ fn problems(syntax: &ide_language::Syntax, text: &str) -> Vec<Problem> {
     out
 }
 
-fn position(text: &str, at: usize) -> Pos {
-    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    Pos { line: text[..at].matches('\n').count() as u32, col: text[start..at].encode_utf16().count() as u32 }
-}
-
 /// Checks the file again once its text has rested (`now`: at once).
 pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     if view.language != "markdown" {
@@ -174,7 +170,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
         let of = stamp(&text);
         let found = cx.background_executor().spawn(async move {
             let diagnostic = |p: Problem| Diagnostic {
-                range: ide_core::Range { start: position(&text, p.range.start), end: position(&text, p.range.end) },
+                range: ide_core::Range { start: pos_of(&text, p.range.start), end: pos_of(&text, p.range.end) },
                 severity: Severity::Warning,
                 message: tr(message(p.producer)).to_string(),
                 source: Some("Markdown".into()),

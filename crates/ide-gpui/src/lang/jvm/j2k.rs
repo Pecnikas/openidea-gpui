@@ -1,6 +1,7 @@
 //! Java to Kotlin (the converter in `ide-language`): Code › Convert Java File to Kotlin File, and the offer to convert
 //! Java code pasted into a Kotlin file. What cannot be converted stays as commented Java under a `TODO` line.
 
+use crate::edit::actions::line_start;
 use crate::edit::actions::{Out, Sel, apply};
 use crate::edit::editor::{DocEvent, DocView};
 use crate::ui::prompt::{Choice, Level, Prompt};
@@ -132,7 +133,7 @@ fn convert_pasted(
 /// `kotlin` put where a paste started at byte `at` of `doc`: the lines after the first take the indentation of
 /// that line, and it ends with a line break only when the paste did.
 pub fn indented(doc: &str, at: usize, kotlin: &str, newline: bool) -> String {
-    let line = &doc[doc[..at].rfind('\n').map_or(0, |i| i + 1)..at];
+    let line = &doc[line_start(doc, at)..at];
     let indent = &line[..line.len() - line.trim_start().len()];
     let mut out = String::new();
     for (i, l) in kotlin.trim_end_matches('\n').split('\n').enumerate() {

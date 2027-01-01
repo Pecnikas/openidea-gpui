@@ -2,6 +2,7 @@
 //! web): `[text](address "title")` and `[text][label]` with a definition `[label]: address "title"`. Every link with
 //! the same address and title, or with the same label, is converted with it.
 
+use crate::edit::actions::line_start;
 use ide_language::Intention;
 use markdown::mdast::{Node, ReferenceKind};
 use regex::Regex;
@@ -264,7 +265,7 @@ impl<'t> Source<'t> {
         match self.blocks().last() {
             Some(Node::Definition(_)) => return (end, format!("\n{written}")),
             Some(last @ (Node::Code(_) | Node::Html(_))) => {
-                let from = text[..span(last).start].rfind('\n').map_or(0, |i| i + 1);
+                let from = line_start(text, span(last).start);
                 let probe = crate::lang::markup::mdexport::parse(&format!("{}\n\n{written}", &text[from..]));
                 if !matches!(probe.children().and_then(|c| c.last()), Some(Node::Definition(_))) {
                     let above = text[..from].strip_suffix('\n').map(|t| &t[t.rfind('\n').map_or(0, |i| i + 1)..]);

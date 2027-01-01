@@ -4,6 +4,7 @@
 //! `languages.ruby.interpreter`. The host restarts ruby-lsp on that change.
 
 use crate::backend::{Backend, BackendEvent};
+use crate::project::homepath::home_relative;
 use gpui_kit::*;
 use ide_core::IdeEvent;
 use ide_host::ops;
@@ -54,13 +55,6 @@ pub struct Status {
 
 fn same(a: &Path, b: &Path) -> bool {
     a == b || a.canonicalize().ok().is_some_and(|a| b.canonicalize().is_ok_and(|b| a == b))
-}
-
-fn home_relative(path: &Path) -> String {
-    match dirs::home_dir().and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
 }
 
 /// `3.3.6` satisfies the pins `3.3.6`, `3.3` and `3`.

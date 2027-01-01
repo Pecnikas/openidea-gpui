@@ -6,6 +6,7 @@
 
 use crate::backend::Backend;
 use crate::lang::py::python::{Interpreters, InterpretersEvent};
+use crate::project::homepath::expand_home;
 use crate::ui::theme;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
@@ -178,10 +179,7 @@ impl VenvDialog {
     fn location(&self, cx: &App) -> PathBuf {
         let text = self.location.read(cx).value().trim().to_owned();
         let text = if text.is_empty() { ".venv".to_owned() } else { text };
-        match text.strip_prefix("~/").and_then(|rest| dirs::home_dir().map(|h| h.join(rest))) {
-            Some(home) => home,
-            None => self.root.join(text),
-        }
+        expand_home(&text).unwrap_or_else(|| self.root.join(text))
     }
 
     /// Starts creating the environment and emits [`VenvEvent::Started`]; the rest is up to [`create`].

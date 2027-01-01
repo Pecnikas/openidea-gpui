@@ -5,7 +5,8 @@
 //! pytest node id or unittest name, and the `__main__` guard) and the configurations that run them.
 
 use crate::backend::{Backend, BackendEvent};
-use crate::exec::targets::{Kind, Target};
+use crate::exec::targets::{Kind, Target, ident, indent_of};
+use crate::project::homepath::home_relative;
 use gpui_kit::*;
 use ide_core::IdeEvent;
 use ide_core::settings::DebuggerSettings;
@@ -78,13 +79,6 @@ fn identity(python: &Path) -> Option<PathBuf> {
 
 fn same(a: &Path, b: &Path) -> bool {
     a == b || identity(a).is_some_and(|a| identity(b).is_some_and(|b| a == b))
-}
-
-fn home_relative(path: &Path) -> String {
-    match dirs::home_dir().and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
 }
 
 actions!(python, [ConfigurePythonInterpreter, PythonInterpreterSettings]);
@@ -435,15 +429,6 @@ async fn has_python_files(host: &ide_host::Host, window: &str, root: &Path) -> b
 }
 
 // --- Run targets (`pythonTargets` of `features/run/targets.ts`) ---
-
-fn indent_of(line: &str) -> usize {
-    line.chars().take_while(|c| c.is_whitespace()).map(|c| if c == '\t' { 4 } else { 1 }).sum()
-}
-
-fn ident(rest: &str) -> Option<&str> {
-    let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
-    (end > 0).then(|| &rest[..end])
-}
 
 struct Class {
     indent: usize,

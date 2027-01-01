@@ -69,7 +69,7 @@ fn code_only(line: &str) -> String {
     out
 }
 
-fn ident(rest: &str) -> Option<&str> {
+pub(crate) fn ident(rest: &str) -> Option<&str> {
     let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
     (end > 0).then(|| &rest[..end])
 }

@@ -2,6 +2,7 @@
 //! in the clipboard its address, a selected URL the address of a link without text. In a link only its text is left.
 
 use crate::edit::actions::{Out, Sel};
+use crate::edit::actions::{line_end, line_start};
 use crate::edit::editor::DocView;
 use crate::lang::markup::mdstyle::{
     Inline, Span, Style, blocks, covers, in_code, inlines, link, overlap, trimmed, widen, word,
@@ -190,8 +191,8 @@ impl<'t> Source<'t> {
     /// Where a link goes for a caret at `at`; and the paragraph there, unless the line is empty.
     fn place(&self, at: usize) -> Option<(usize, Option<&Para>)> {
         let text = self.text;
-        let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-        let line = start..text[at..].find('\n').map_or(text.len(), |i| at + i);
+        let start = line_start(text, at);
+        let line = start..line_end(text, at);
         if text[line.clone()].trim().is_empty() {
             return (!in_code(text, at)).then_some((at, None));
         }
@@ -248,7 +249,7 @@ fn closing(text: &str, at: usize, end: usize) -> Option<usize> {
 /// Whether the line whose text starts at `start` goes on with the paragraph that ended at `end`.
 fn continues(text: &str, end: usize, start: usize) -> bool {
     let between = &text[end..start];
-    let line = |at: usize| text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line = |at: usize| line_start(text, at);
     let marks = |at: usize| text[line(at)..].trim_start_matches([' ', '\t', '>']).starts_with(['#', '|']);
     between.matches('\n').count() == 1
         && between.chars().all(|c| c.is_whitespace() || c == '>')

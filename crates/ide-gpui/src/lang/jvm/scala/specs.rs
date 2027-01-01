@@ -3,6 +3,7 @@
 //! the project's own `UnitSpec`) doesn't have to tell the style.
 
 use super::patterns;
+use crate::edit::actions::line_start;
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 
@@ -77,7 +78,7 @@ fn closing(code: &str, open: usize, end: usize) -> usize {
 }
 
 fn column_of(code: &str, pos: usize) -> usize {
-    pos - code[..pos].rfind('\n').map_or(0, |n| n + 1)
+    pos - line_start(code, pos)
 }
 
 /// The end of an indented (Scala 3) block opened by the `:` at `colon` in a statement at `column`.

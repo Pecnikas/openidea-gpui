@@ -1,6 +1,7 @@
 //! Enter in a Go file where gofmt indents by more than the bracket at the end of the line: inside a list that goes on
 //! (`query(ctx,`), before the first `case` of a `switch` and after a `case`.
 
+use crate::edit::actions::line_start;
 use crate::edit::actions::{Out, Sel};
 use crate::edit::editor::DocView;
 use crate::edit::literals::literal_at;
@@ -36,7 +37,7 @@ fn leaves_open(line: &str) -> bool {
 
 /// The line break at `caret`; `None` leaves it to the editor.
 fn enter(text: &str, caret: usize, unit: &str) -> Option<Out> {
-    let start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, caret);
     let line = text[start..caret].trim_end();
     let indent = &line[..line.len() - line.trim_start().len()];
     let after = text[caret..].split('\n').next().unwrap_or("").trim();

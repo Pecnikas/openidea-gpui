@@ -1,6 +1,7 @@
 //! Go to Declaration and completion in makefiles, which have no language server: a prerequisite leads to its rule, a
 //! variable to its assignments and an `include` to the file. Included files count too.
 
+use crate::edit::actions::line_start;
 use regex::Regex;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
@@ -306,7 +307,7 @@ pub fn definitions(path: &Path, text: &str, offset: usize) -> Option<(Range<usiz
 
 /// The targets or variables that can be named at `offset`, which of the two they are, and the range they replace.
 pub fn completion(path: &Path, text: &str, offset: usize) -> Option<(Range<usize>, Kind, Vec<String>)> {
-    let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, offset);
     let before = &text[start..offset];
     if before.trim_start_matches(' ').starts_with('#') {
         return None;

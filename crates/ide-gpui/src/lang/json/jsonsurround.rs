@@ -1,6 +1,7 @@
 //! What Surround With wraps in JSON: whole values or properties, without the commas around them, in an object, an array
 //! or a string.
 
+use crate::edit::actions::line_end;
 use crate::edit::snippets::templates::{Entry, Var};
 use std::ops::Range;
 
@@ -38,7 +39,7 @@ fn tokens(text: &str) -> Vec<Range<usize>> {
         let from = i;
         match bytes[i] {
             b'/' if bytes.get(i + 1) == Some(&b'/') => {
-                i = text[i..].find('\n').map_or(text.len(), |n| i + n);
+                i = line_end(text, i);
                 continue;
             }
             b'/' if bytes.get(i + 1) == Some(&b'*') => {
@@ -179,14 +180,15 @@ pub fn surrounded(entry: &Entry, selection: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::edit::actions::line_start;
     use core::prelude::v1::test;
 
     /// What is covered between `«` and `»`, or on the line of `|`.
     fn covered(marked: &str) -> Option<(String, Kind)> {
         let text = marked.replace(['«', '»', '|'], "");
         let found = if let Some(caret) = marked.find('|') {
-            let from = text[..caret].rfind('\n').map_or(0, |i| i + 1);
-            let to = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
+            let from = line_start(&text, caret);
+            let to = line_end(&text, caret);
             target(&text, from..to, true)
         } else {
             let from = marked.find('«').unwrap();
