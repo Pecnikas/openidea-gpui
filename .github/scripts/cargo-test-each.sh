@@ -102,6 +102,12 @@ if $only; then
 fi
 meta=$(cargo metadata --locked --format-version 1 --no-deps) || exit 1
 failed=()
+# The tests that skip themselves say so there (crates/ide-core/src/needs.rs).
+if [ -z "${OPENIDEA_SKIP_LOG:-}" ]; then
+  OPENIDEA_SKIP_LOG=$(jq -r .target_directory <<< "$meta")/test-skips/cargo-test-each.jsonl
+  rm -f -- "$OPENIDEA_SKIP_LOG"
+fi
+export OPENIDEA_SKIP_LOG
 
 # The libtest options among the test binary arguments, without the test name filters.
 test_flags() {
@@ -295,6 +301,8 @@ for pkg in "${pkgs[@]}"; do
     echo "::endgroup::"
   fi
 done
+
+"$(dirname "$0")/../../scripts/skip-report.sh" "$OPENIDEA_SKIP_LOG" || failed+=("the report of skipped tests")
 
 if [ -n "$alone" ] && ! $alone_found; then
   failed+=("--alone $alone: no such target")

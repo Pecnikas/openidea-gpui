@@ -79,7 +79,8 @@ enum Part {
 /// The parts of a `%` format string; `None` when one has no equal in an f-string.
 fn percent_parts(own: &Text) -> Option<Vec<Part>> {
     static FIELD: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^%(?:\(([A-Za-z0-9_]+)\))?([#0 +-]*)([0-9]+)?(?:\.([0-9]+))?[hlL]?([diouxXeEfFgGrsa%])").unwrap()
+        Regex::new(r"^%(?:\(([A-Za-z0-9_]+)\))?([#0 +-]*)([0-9]+)?(?:\.([0-9]+))?[hlL]?([diouxXeEfFgGrsa%])")
+            .expect("a valid pattern")
     });
     let (mut out, mut text, mut rest) = (Vec::new(), String::new(), own.body);
     while let Some(c) = rest.chars().next() {
@@ -158,7 +159,8 @@ fn percent_parts(own: &Text) -> Option<Vec<Part>> {
 fn format_parts(own: &Text) -> Option<Vec<Part>> {
     static FIELD: LazyLock<Regex> = LazyLock::new(|| {
         let name = "[A-Za-z_][A-Za-z0-9_]*";
-        Regex::new(&format!(r"^([0-9]+|{name})?((?:\.{name}|\[[0-9]+\])*)(![rsa])?(:[^{{}}]*)?$")).unwrap()
+        Regex::new(&format!(r"^([0-9]+|{name})?((?:\.{name}|\[[0-9]+\])*)(![rsa])?(:[^{{}}]*)?$"))
+            .expect("a valid pattern")
     });
     let (mut out, mut text, mut rest) = (Vec::new(), String::new(), own.body);
     while let Some(c) = rest.chars().next() {
@@ -264,7 +266,7 @@ fn inlined(parts: &[Part], arguments: &Arguments, quote: &str, text: &str) -> Op
             if names.any(is_keyword) {
                 return None;
             }
-            static ZEROS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[0+([0-9])").unwrap());
+            static ZEROS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[0+([0-9])").expect("a valid pattern"));
             let atomic = matches!(node.kind(), "identifier" | "attribute" | "call" | "subscript");
             value =
                 format!("{}{}", if atomic { value } else { format!("({own})") }, ZEROS.replace_all(&field.tail, "[$1"));

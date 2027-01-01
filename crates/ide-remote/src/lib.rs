@@ -2,6 +2,8 @@
 //! configurations on run targets ([`target`]; Docker and Compose ones in [`docker`], WSL
 //! ones in [`wsl`]).
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod container_tunnel;
 pub mod delve;
 pub mod deploy;
