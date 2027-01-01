@@ -582,6 +582,7 @@ libraryDependencies += "org.scalameta" %% "munit" % "1.2.1" % Test
 SCALA
 echo '@main def hello(): Unit = println("warm")' | write "$work/scala/src/main/scala/Main.scala"
 (cd "$work/scala" && again $root/sbt/bin/sbt -batch compile Test/update)
+rm -rf /tmp/.sbt # its sockets; the folder would stay root's
 rm -rf $GRADLE_USER_HOME/{daemon,notifications,.tmp} $probe/{.gradle,.kotlin}
 # Gradle deletes what it has not used for a month, counted from the day the image was built.
 write $GRADLE_USER_HOME/init.d/keep-caches.gradle <<'GRADLE'
