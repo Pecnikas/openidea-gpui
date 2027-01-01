@@ -24,6 +24,7 @@ mod matching;
 mod node;
 mod php;
 mod python;
+mod python_body;
 mod python_calls;
 pub(crate) mod reach;
 mod request;
@@ -793,10 +794,55 @@ pub async fn routes_list(host: &Host, window: &str) -> IdeResult<Vec<Endpoint>> 
     Ok(project_endpoints(host, window).await?.to_vec())
 }
 
+/// Python sources with the calls of a test client or an HTTP client, in the tests mostly.
+const PYTHON_CLIENTS: RouteFiles = RouteFiles {
+    extensions: &["py"],
+    rules: &[RouteRule {
+        words: &["client", "Client", "requests", "httpx", "session", "websocket_connect"],
+        owners: &[],
+    }],
+    skipped: PACKAGES,
+    generated: &[],
+    constants: &[],
+};
+
+/// The calls in Python that a Python endpoint answers: `client.get("/items/1")`.
+async fn python_clients(host: &Host, window: &str, endpoint: Endpoint) -> IdeResult<Vec<EndpointClient>> {
+    let sources = route_sources(host, window, &[PYTHON_CLIENTS]).await?;
+    let all = project_endpoints(host, window).await?;
+    host.blocking(move || {
+        let found = sources.par_iter().flat_map_iter(|s| {
+            let stem = s.path.0.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let client = move |c: python_calls::Caller| EndpointClient {
+                name: if c.name.is_empty() { stem.clone() } else { c.name },
+                method: c.method,
+                url: c.url,
+                path: s.path.clone(),
+                line: c.line,
+                col: c.col,
+                possible: c.guessed,
+            };
+            python_calls::callers(&s.text, &endpoint, &all).into_iter().map(client)
+        });
+        let mut out: Vec<EndpointClient> = found.collect();
+        out.sort_by_key(|c| c.possible);
+        Ok(out)
+    })
+    .await
+}
+
+/// Whether the endpoint is of one of Python's frameworks.
+pub fn is_python(endpoint: &Endpoint) -> bool {
+    matches!(endpoint.framework.as_str(), "FastAPI" | "Starlette" | "Flask" | "Django")
+}
+
 /// The Feign, `RestTemplate`, `WebClient`, `RestClient` and Ktor client calls of a Java or Kotlin endpoint. Those that
 /// name another service than the endpoint's (`spring.application.name`) are left out.
 #[command(trust = trusted)]
 pub async fn routes_clients(host: &Host, window: &str, endpoint: Endpoint) -> IdeResult<Vec<EndpointClient>> {
+    if is_python(&endpoint) {
+        return python_clients(host, window, endpoint).await;
+    }
     // The route sources hold the constants the clients' paths may be written with.
     let (ktor, sources) = kinds_of_sources(host, window, &[CLIENTS, SPRING, KTOR]).await?;
     let all = project_endpoints(host, window).await?;
@@ -839,7 +885,10 @@ pub async fn routes_request(
         let address = request::address(&endpoint, &root);
         // Unreadable environment files: the literal address still works.
         let known = ide_http::env::Environments::load(Some(&file.0), Some(&root)).unwrap_or_default();
-        Ok(request::block(&endpoint, &address, &known, env.as_deref()))
+        let roots = scan_roots(&root, project.content_roots());
+        let python = endpoint.body && endpoint.framework == "FastAPI";
+        let sample = python.then(|| python_body::sample(&endpoint, &roots)).flatten();
+        Ok(request::block(&endpoint, &address, &known, env.as_deref(), sample.as_deref()))
     })
     .await
 }
