@@ -674,12 +674,15 @@ pub fn goto_items(found: &[ide_core::Location]) -> Vec<(String, std::path::PathB
         .collect()
 }
 
+/// Usages the chooser lists.
+const MAX_USAGE_ROWS: usize = 500;
+
 /// The usages as chooser rows: the text of the line, then file and line; the files are read once each.
 pub fn usage_items(host: &ide_host::Host, found: &[ide_core::Location]) -> Vec<crate::navigate::quick::Item> {
     let mut files: std::collections::HashMap<std::path::PathBuf, Vec<String>> = Default::default();
     found
         .iter()
-        .take(500)
+        .take(MAX_USAGE_ROWS)
         .map(|l| {
             let path = l.path.to_path_buf();
             let lines = files.entry(path.clone()).or_insert_with(|| {
