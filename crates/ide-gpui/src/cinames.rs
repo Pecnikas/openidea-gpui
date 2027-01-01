@@ -8,9 +8,9 @@ use crate::locale::{message, messages};
 use crate::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
-use ide_core::{Diagnostic, IdeEvent, Pos, Severity};
-use ide_formats::ci::{self, Fix, Problem, github, gitlab};
-use ide_formats::{DiskFiles, Entry, Files};
+use ide_core::{Diagnostic, IdeEvent};
+use ide_formats::ci::{self, Fix, Problem, github};
+use ide_host::formats::ci::MAX_TEXT;
 use ide_workspace::Documents;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -19,38 +19,8 @@ use std::time::Duration;
 
 pub const PRODUCERS: [&str; 6] = ci::INSPECTIONS;
 const DELAY: Duration = Duration::from_millis(300);
-/// Longer files are not checked while typing.
-const MAX_TEXT: usize = 1 << 20;
 
-/// Any YAML file can be a part of a GitLab pipeline.
-pub fn applies(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "yml" || e == "yaml") && !path.to_str().is_some_and(ide_core::is_virtual_uri)
-}
-
-/// The files of a repository, those open in the editor with their unsaved text.
-struct Repository {
-    disk: DiskFiles,
-    documents: Option<Arc<Documents>>,
-}
-
-impl Files for Repository {
-    fn entry(&self, path: &str) -> Option<Entry> {
-        self.disk.entry(path)
-    }
-
-    fn list(&self, folder: &str) -> Vec<(String, Entry)> {
-        self.disk.list(folder)
-    }
-
-    fn read(&self, path: &str) -> Option<String> {
-        let open = self.documents.as_ref().and_then(|d| d.text_of(&self.disk.root.join(path)));
-        open.or_else(|| self.disk.read(path))
-    }
-
-    fn generated(&self, path: &str) -> bool {
-        self.disk.generated(path)
-    }
-}
+pub use ide_host::formats::ci::applies;
 
 /// What a check needs besides the text, to be taken to another thread.
 struct Checked {
@@ -71,22 +41,7 @@ impl Checked {
     }
 
     fn problems(&self, text: &str) -> Vec<Problem> {
-        if text.len() > MAX_TEXT {
-            return Vec::new();
-        }
-        let kind = github::kind(&self.path);
-        let root = match kind {
-            Some(github::Kind::Workflow) => self.path.ancestors().nth(3),
-            _ => self.path.ancestors().skip(1).find(|d| d.join(".git").exists()).or(self.project.as_deref()),
-        };
-        let Some(root) = root.or(self.path.parent()) else { return Vec::new() };
-        let files = Repository { disk: DiskFiles { root: root.to_path_buf() }, documents: self.documents.clone() };
-        if let Some(kind) = kind {
-            return github::check(text, kind, &files);
-        }
-        let parts = self.path.strip_prefix(root).ok().map(|p| p.iter().map(|part| part.to_str()).collect());
-        let Some(Some(parts)) = parts.map(|parts: Option<Vec<&str>>| parts) else { return Vec::new() };
-        gitlab::check(text, &parts.join("/"), &files).unwrap_or_default()
+        ide_host::formats::ci::problems(&self.path, self.project.as_deref(), self.documents.clone(), text)
     }
 
     /// The fixes of the problems at `at`, of the inspections `on` keeps.
@@ -100,23 +55,8 @@ impl Checked {
 }
 
 fn diagnostic(text: &str, problem: &Problem) -> Diagnostic {
-    let pos = |at: usize| {
-        let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
-        Pos { line: text[..line].matches('\n').count() as u32, col: text[line..at].encode_utf16().count() as u32 }
-    };
     let values: Vec<(&str, &str)> = problem.values.iter().map(|(k, v)| (*k, v.as_str())).collect();
-    let github = [github::MISSING_USES, github::UNDEFINED_PROPERTY].contains(&problem.inspection);
-    Diagnostic {
-        range: ide_core::Range { start: pos(problem.span.start), end: pos(problem.span.end) },
-        // An unknown property is an empty text to GitHub; the rest stops the pipeline.
-        severity: if problem.inspection == github::UNDEFINED_PROPERTY { Severity::Warning } else { Severity::Error },
-        message: messages(problem.message, &values),
-        source: Some(if github { "GitHub Actions" } else { "GitLab CI" }.into()),
-        code: None,
-        unnecessary: false,
-        deprecated: false,
-        server: None,
-    }
+    ide_host::formats::ci::diagnostic(text, problem, messages(problem.message, &values))
 }
 
 /// Checks the file again once the text has rested (`now`: at once).
@@ -224,6 +164,8 @@ impl CodeActionProvider for Fixes {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+    use ide_core::Pos;
+    use ide_formats::ci::gitlab;
 
     fn checked(root: &Path, path: &str) -> Checked {
         Checked { path: root.join(path), project: Some(root.to_path_buf()), documents: None }

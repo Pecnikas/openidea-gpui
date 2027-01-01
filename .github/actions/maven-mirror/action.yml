@@ -6,7 +6,8 @@ description: Points Maven and Gradle at Google's mirror of Maven Central
 runs:
   using: composite
   steps:
-    - shell: bash
+    # In the home folder of the user the tests run as.
+    - shell: bash .github/scripts/selfhosted/as-test-user.sh {0}
       run: |
         mkdir -p ~/.m2
         cat > ~/.m2/settings.xml <<'XML'
