@@ -178,7 +178,7 @@ fn data() -> &'static Data {
 
 #[derive(Deserialize, Serialize, Default, Clone)]
 #[serde(default)]
-struct Custom {
+pub(crate) struct Custom {
     templates: HashMap<String, Live>,
     deleted: Vec<String>,
 }
