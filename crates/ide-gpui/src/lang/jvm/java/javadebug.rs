@@ -363,7 +363,7 @@ fn attach_project_dir(dir: &Path, config: &RunConfig) -> Option<PathBuf> {
         regex::Regex::new(
             r#"(?m)^\s*(application\b|id\(\s*["']application["']\s*\)|apply\s+plugin:\s*["']application["'])"#,
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
     let mut apps = Vec::new();
     let mut pending = vec![(dir.to_path_buf(), 0)];

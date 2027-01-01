@@ -762,6 +762,7 @@ fn environment_resolves_from_env_file_while_bodies_handlers_and_script_js_resolv
             env_mount: None,
             env_dir: None,
             cookies: None,
+            script_time: crate::SCRIPT_TIME,
         },
         &HashMap::new(),
         &ide_core::CancellationToken::new(),

@@ -1,5 +1,5 @@
-//! What the conversation shows that isn't layout: links to the project's files in replies (`symbolLinks`), tool kinds,
-//! elapsed times, and which entries a find matches (`conversation.ts`).
+//! What the conversation shows that isn't layout: links to the project's files in replies, tool kinds, elapsed times,
+//! and which entries a find matches.
 
 use ide_agent::AgentEntry;
 use regex::Regex;

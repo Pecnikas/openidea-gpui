@@ -1,10 +1,10 @@
 use crate::model::{AgentChangesView, AgentQueued, AgentStatus, NewAgentTask};
 use crate::task::now_ms;
+use crate::task::store::checkpoint_retention;
 use crate::tests::changes::turns::{Checkout, Eol, changed, one_turn};
 use crate::tests::turn::questions::text;
 use crate::tests::{FakeAgent, ShutDown, manager, manager_at_with_live_tasks, wait_for};
 use crate::worktree;
-use crate::worktree::checkpoint_retention;
 use ide_core::IdeError;
 use serde_json::{Value, json};
 use std::collections::HashSet;

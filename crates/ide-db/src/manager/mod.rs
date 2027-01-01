@@ -5,11 +5,15 @@ mod completion;
 mod ddl;
 mod execute;
 mod pages;
+mod plugin_sources;
+pub(crate) mod route;
 pub(crate) mod schema;
 pub(crate) mod sources;
 #[cfg(test)]
 mod tests;
+pub mod tool_connection;
 mod transaction;
+mod tunnel_approval;
 
 use crate::conn::QueryResult;
 use crate::console::history;
@@ -17,7 +21,7 @@ use crate::console::history::HistoryStore;
 use crate::console::manual_session::Session;
 use crate::engine::jdbc;
 use crate::source::secrets::SecretStore;
-use crate::source::{DataSource, route, watch};
+use crate::source::{DataSource, watch};
 use crate::{catalog, conn};
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult};

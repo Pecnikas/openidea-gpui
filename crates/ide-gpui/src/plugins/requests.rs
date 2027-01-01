@@ -28,8 +28,8 @@ pub struct PluginDebug {
 /// `draft` over the saved configuration it names, or a new one of its type.
 fn drafted(plugin: &str, draft: RunConfigDraft, saved: Option<&RunConfig>, fresh: u32) -> Result<RunConfig, String> {
     let kind = format!("{}{plugin}:{}", ide_run::EXTERNAL_PREFIX, draft.type_id);
-    if saved.is_some_and(|c| c.kind != kind) {
-        return Err(format!("Run configuration \"{}\" is not of type \"{}\"", saved.unwrap().id, draft.type_id));
+    if let Some(other) = saved.filter(|c| c.kind != kind) {
+        return Err(format!("Run configuration \"{}\" is not of type \"{}\"", other.id, draft.type_id));
     }
     let id = draft.id.filter(|id| !id.is_empty()).unwrap_or_else(|| format!("{kind}:{fresh:08x}"));
     let mut config = saved.cloned().unwrap_or_else(|| RunConfig {

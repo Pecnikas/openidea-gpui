@@ -15,6 +15,7 @@ mod structure;
 mod tests;
 mod up_to_date;
 
+pub use crate::build_turn::with_build_slot;
 pub use fingerprint::{LaunchFingerprint, builds_outside, launch_fingerprint, menu_fingerprint};
 use ide_core::{Range, Severity};
 pub use launch::launch_resources::process_launch_resources;
@@ -36,8 +37,8 @@ pub use plans::modules::record_module_build;
 pub use plans::native::{MAKEFILES, MESON_BUILD_DIR, meson_configured};
 pub use plans::tsc_watch::{ts_out_dir, tsc_watch, tsc_watch_roots};
 pub use plans::{Narrowing, compdb, plan};
+pub use runner::run;
 pub(crate) use runner::{claim_maven_outputs, run_sharing_outputs};
-pub use runner::{run, with_build_slot};
 use serde::{Deserialize, Serialize};
 pub use single::{
     SingleFileTarget, compile_file_plan, compile_file_plan_cancellable, find_javac, gradle_compile_file_plan,
