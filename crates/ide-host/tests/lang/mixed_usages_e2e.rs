@@ -151,7 +151,7 @@ async fn offset(host: &Host, root: &Path, file: &str, line_has: &str, word: &str
 async fn set_text(host: &Host, root: &Path, file: &str, text: String) -> DocId {
     let doc = ops::doc::doc_open(host, WINDOW, root.join(file)).await.unwrap();
     let to = ops::doc::doc_snapshot(host, WINDOW, doc.id).await.unwrap().text.encode_utf16().count() as u32;
-    let changes = ide_core::ChangeSet { changes: vec![ide_core::TextChange { from: 0, to, insert: text.into() }] };
+    let changes = ide_core::ChangeSet { changes: vec![ide_core::TextChange { from: 0, to, insert: text }] };
     ops::doc::doc_edit(host, WINDOW, doc.id, doc.version, changes).await.unwrap();
     doc.id
 }

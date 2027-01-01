@@ -3,6 +3,7 @@ mod common;
 
 mod plugin_agent_limits;
 mod plugin_apis;
+mod plugin_cli;
 mod plugin_clipboard;
 mod plugin_code_semantics;
 mod plugin_commit;
