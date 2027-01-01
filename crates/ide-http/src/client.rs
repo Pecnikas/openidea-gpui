@@ -287,9 +287,8 @@ pub fn describe(e: &(dyn std::error::Error + 'static)) -> String {
 mod tests {
     use super::*;
 
-    /// The updater wraps reqwest in its own error type (`tauri-plugin-updater`'s
-    /// `#[error(transparent)]` variant), so `describe` must follow `source` through
-    /// any error, not just `reqwest::Error`.
+    /// A caller may wrap reqwest's error in its own type, so `describe` must follow `source` through any error,
+    /// not just `reqwest::Error`.
     #[derive(Debug)]
     struct ConnectRefused;
     impl std::fmt::Display for ConnectRefused {
