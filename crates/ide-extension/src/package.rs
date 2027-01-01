@@ -779,6 +779,8 @@ mod tests {
         revoked.publishers[0].keys[0].revoked = true;
         assert!(revoked.verify(&sig, "acme.tools", "1.0.0", &digest).unwrap_err().contains("revoked"));
         assert!(revoked.key_revoked(&sig.key));
+        assert!(!revoked.key_revoked(&other.key));
+        assert!(!index.key_revoked(&sig.key));
         assert_eq!(index.revocation("acme.bad", "1.0.0").unwrap().reason, "malware");
         assert!(index.revocation("acme.bad", "1.0.1").is_none());
         assert_eq!(PublisherKey::from_base64(&key.seed_base64()).unwrap().public_base64(), key.public_base64());
@@ -1022,6 +1024,21 @@ mod tests {
             zip.write_all(body.as_bytes()).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    #[test]
+    fn a_package_has_a_limited_number_of_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (out, dest) = (tmp.path().join("many.oiplugin"), tmp.path().join("dest"));
+        let names: Vec<String> = (1..=MAX_ENTRIES).map(|i| format!("f{i}")).collect();
+        let mut entries = vec![(MANIFEST_FILE, "id = \"x\"")];
+        entries.extend(names.iter().map(|n| (n.as_str(), "")));
+        zip_of(&out, &entries);
+        assert!(unpack(&out, &dest).unwrap_err().contains("files"));
+        assert!(!dest.exists(), "nothing is written before the check");
+        entries.pop();
+        zip_of(&out, &entries);
+        assert_eq!(unpack(&out, &dest).unwrap().files.len(), MAX_ENTRIES - 1);
     }
 
     #[test]

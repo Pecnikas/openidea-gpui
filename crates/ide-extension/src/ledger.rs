@@ -919,6 +919,56 @@ mod tests {
         assert!(again.get(&r.subject).unwrap().has(&Capability::ProjectRead));
     }
 
+    #[test]
+    fn a_program_chosen_for_a_project_is_pinned_there_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let program = |name: &str| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            BinaryGrant { info: None, hash: file_hash(&path).unwrap(), path }
+        };
+        let (global, own) = (program("global"), program("own"));
+        assert!(own.same_file(&own.clone()));
+        assert!(!own.same_file(&BinaryGrant { hash: global.hash.clone(), ..own.clone() }));
+        assert!(!own.same_file(&BinaryGrant { path: global.path.clone(), ..own.clone() }));
+
+        let mut l = Ledger::in_memory();
+        let r = req("1.0.0", "h", &["process:tool"], &[]);
+        let (subject, cap) = (&r.subject, caps(&["process:tool"]).remove(0));
+        let (root, other) = (Some(Path::new("/project")), Some(Path::new("/other")));
+        l.set_binary(subject, &cap, global.clone());
+        assert!(l.check_binary_in_project(subject, &cap, root).unwrap_err().contains("not granted"));
+        l.confirm(&r, &[], BTreeMap::new());
+        l.set_binary(subject, &cap, global.clone());
+        assert_eq!(l.check_binary_in_project(subject, &cap, root), Ok(global.path.clone()));
+        l.set_project_binary(subject, &cap, root.unwrap(), Some(own.clone()));
+        assert_eq!(l.check_binary_in_project(subject, &cap, root), Ok(own.path.clone()));
+        assert_eq!(l.check_binary_in_project(subject, &cap, other), Ok(global.path.clone()));
+        assert_eq!(l.check_binary_in_project(subject, &cap, None), Ok(global.path.clone()));
+        assert!(l.check_binary_in_project(subject, &caps(&["process:sh"])[0], root).is_err());
+
+        // A changed program runs nowhere, and the global one does not step in for it.
+        std::fs::write(&own.path, "evil").unwrap();
+        assert!(l.check_binary_in_project(subject, &cap, root).unwrap_err().contains("changed"));
+        l.set_project_binary(subject, &cap, root.unwrap(), None);
+        assert_eq!(l.check_binary_in_project(subject, &cap, root), Ok(global.path));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_without_an_execute_bit_is_no_program() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = tmp.path().join("tool");
+        std::fs::write(&tool, "").unwrap();
+        for (mode, program) in [(0o644, false), (0o744, true), (0o654, true), (0o645, true)] {
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(resolve_program("tool", Some(tmp.path().as_os_str())).is_ok(), program, "{mode:o}");
+        }
+        std::fs::create_dir(tmp.path().join("folder")).unwrap();
+        assert!(resolve_program("folder", Some(tmp.path().as_os_str())).is_err());
+    }
+
     #[cfg(unix)]
     #[test]
     fn binaries_are_pinned_by_path_and_hash() {
