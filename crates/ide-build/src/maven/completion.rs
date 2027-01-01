@@ -5,8 +5,12 @@
 //! fetches those (cached) and merges them behind the local ones, so this side
 //! stays pure text and directory logic and tests build their own repositories.
 
-use super::xml::{self, Element};
-use super::{ManagedCompletionDep, element_path, interpolate, read_properties};
+use super::interpolate;
+use crate::maven::model::raw::read_properties;
+use crate::maven::pom::completion_context::ManagedCompletionDep;
+use crate::maven::pom::element_path;
+use crate::xml;
+use crate::xml::Element;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::cmp::Ordering;

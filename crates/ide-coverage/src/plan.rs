@@ -981,7 +981,7 @@ mod tests {
             std::fs::write(file, text).unwrap();
         }
         if !wrap::probe(&[s("go"), s("version")], root, &cfg("go", "go", &[])) {
-            eprintln!("skipped: no Go toolchain");
+            ide_core::needs::skipped("go", "no Go toolchain");
             return;
         }
         let main = (root.join("app/cmd/srv/main.go"), vec![(9, true), (10, true), (12, false)]);
@@ -1267,8 +1267,9 @@ mod tests {
             .env("GEM_HOME", dir.path().join("empty gems"))
             .env("GEM_PATH", dir.path().join("empty gems"))
             .status();
-        // No Ruby on this machine: nothing to check.
-        let Ok(status) = status else { return };
+        let Ok(status) = status else {
+            return ide_core::needs::skipped("ruby", "ruby is not installed");
+        };
         assert!(status.success());
     }
 
@@ -1383,15 +1384,12 @@ mod tests {
     /// Needs `JAVA_HOME` and Gradle (`OPENIDEA_TEST_GRADLE`, else `gradle` on the search path).
     #[test]
     fn gradle_init_script_configures_each_project() {
-        let gradle = std::env::var_os("JAVA_HOME").and_then(|_| {
+        let gradle = ide_core::needs::java_home().and_then(|_| {
             std::env::var_os("OPENIDEA_TEST_GRADLE")
                 .map(std::path::PathBuf::from)
-                .or_else(|| ide_core::process::find_executable("gradle", &ide_core::tool_path::search_path()))
+                .or_else(|| ide_core::needs::program("gradle"))
         });
-        let Some(gradle) = gradle else {
-            eprintln!("skipped: needs JAVA_HOME and gradle (OPENIDEA_TEST_GRADLE)");
-            return;
-        };
+        let Some(gradle) = gradle else { return };
         let version = std::process::Command::new(&gradle).arg("--version").output().unwrap();
         let version =
             String::from_utf8_lossy(&version.stdout).lines().find_map(|l| l.strip_prefix("Gradle ").map(str::to_owned));

@@ -33,7 +33,7 @@ impl Fixture {
         let base = dunce::canonicalize(tmp.path()).unwrap();
         std::fs::write(base.join("probe"), "").unwrap();
         if !base.join("PROBE").exists() {
-            eprintln!("the temporary folder is on a case-sensitive disk; skipping");
+            ide_core::needs::skipped("case-insensitive-disk", "the temporary folder is on a case-sensitive disk");
             return None;
         }
         let dir = base.join("work");

@@ -191,8 +191,6 @@ pub struct PrReviewComment {
     pub diff_hunk: String,
 }
 
-// ---- raw gh shapes ----
-
 #[derive(Deserialize, Default)]
 #[serde(default)]
 struct RawActor {

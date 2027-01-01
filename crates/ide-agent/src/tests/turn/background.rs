@@ -246,8 +246,9 @@ async fn a_background_tasks_output_is_read_by_its_id_even_after_it_ends() {
 }
 
 /// The turn frees the task before it saves it, so the last background task can end while the
-/// save runs. Holding the task's file lock keeps the end of the turn there.
-#[tokio::test(flavor = "multi_thread")]
+/// save runs. Holding the task's file lock keeps the end of the turn there. Saves that wait for it
+/// block a worker each, and the timers of `until` need one that is free.
+#[tokio::test(flavor = "multi_thread", worker_threads = 16)]
 #[allow(clippy::await_holding_lock)]
 async fn a_background_task_ending_during_the_turns_save_keeps_the_session_for_its_report() {
     let tmp = tempfile::tempdir().unwrap();

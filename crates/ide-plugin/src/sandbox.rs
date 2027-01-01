@@ -1229,6 +1229,7 @@ mod tests {
     fn a_tilde_starts_at_the_users_home() {
         let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
         if home.is_none() {
+            ide_core::needs::skipped("home", "HOME is not set");
             return;
         }
         let expanded = expand_tilde("~/app.properties");
