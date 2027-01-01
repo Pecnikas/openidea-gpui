@@ -302,6 +302,10 @@ impl KeptBreaks {
         let base = &self.base;
         let new = now.to_string();
         let (prefix, suffix) = rope_common_ends(base, &new);
+        // Only whole lines: the common end may start with the break of the line before, the common start may end
+        // inside a line that is unchanged, and either would pair a line's break with its new neighbour's.
+        let prefix = base.line_to_byte(base.byte_to_line(prefix));
+        let suffix = new[new.len() - suffix..].find('\n').map_or(0, |at| suffix - at - 1);
         let old_rest = String::from(base.byte_slice(prefix..base.len_bytes() - suffix));
         let new_rest = &new[prefix..new.len() - suffix];
         let (old_breaks, new_breaks) = (base.len_lines() - 1, now.len_lines() - 1);
@@ -313,7 +317,7 @@ impl KeptBreaks {
         let old_lines: Vec<&str> = old_rest.split_inclusive('\n').collect();
         let new_lines: Vec<&str> = new_rest.split_inclusive('\n').collect();
         let (old_starts, new_starts) = (line_starts(&old_lines), line_starts(&new_lines));
-        // A changed part ends inside the line its suffix finishes: that last line has no break of its own.
+        // The last line of the text may have no break.
         let breaks = |lines: &[&str]| lines.iter().filter(|l| l.ends_with('\n')).count();
         let flush = |runs: &mut Vec<(LineRange, isize)>, old: LineRange, new: LineRange| {
             let (o, n) = (first + old.start, first + new.start);
@@ -941,6 +945,19 @@ mod tests {
         assert_eq!(saved_after(&text, &edits), file_of(&lines));
         // The order of the edits does not matter.
         edits.reverse();
+        assert_eq!(saved_after(&text, &edits), file_of(&lines));
+    }
+
+    #[test]
+    fn a_line_between_new_ones_keeps_its_line_break() {
+        let mut lines = mostly_crlf(&[12]);
+        let text = file_of(&lines);
+        // Right after the line, and right before it with the same start.
+        for at in [13, 12] {
+            lines.insert(at, ("line 1x".into(), "\r\n"));
+        }
+        lines.insert(2, ("top".into(), "\r\n"));
+        let edits = [("line 1\n", "line 1\ntop\n"), ("line 12\n", "line 1x\nline 12\nline 1x\n")];
         assert_eq!(saved_after(&text, &edits), file_of(&lines));
     }
 
