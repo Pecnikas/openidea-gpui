@@ -311,6 +311,7 @@ F	io.ktor.client.plugins.sse		sseSession	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.plugins.sse	SSEConfig	showCommentEvents	0			
 F	io.ktor.client.plugins.sse	SSEConfig	showRetryEvents	0			
 F	io.ktor.client.plugins.sse	SSESession	bodyBuffer	0			
+F	io.ktor.client.plugins.websocket		WebSockets	0			
 F	io.ktor.client.plugins.websocket		WebSockets	1	e	Config	HttpClientConfig
 F	io.ktor.client.plugins.websocket		receiveDeserialized	0	se		DefaultClientWebSocketSession
 F	io.ktor.client.plugins.websocket		sendSerialized	0	se		DefaultClientWebSocketSession
@@ -346,7 +347,8 @@ F	io.ktor.client.request		preparePost	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.request		preparePut	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.request		prepareRequest	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.request		put	0	se	HttpRequestBuilder	HttpClient
-F	io.ktor.client.request		request	0	e	HttpRequestBuilder	HttpClient
+F	io.ktor.client.request		request	0		HttpRequestBuilder	
+F	io.ktor.client.request		request	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.request		setBody	0	e		HttpRequestBuilder
 F	io.ktor.client.request		takeFrom	0	e		HttpRequestBuilder
 F	io.ktor.client.request		unixSocket	0	e		HttpRequestBuilder
@@ -513,6 +515,7 @@ F	io.ktor.network.tls		takeFrom	0	e		TLSConfigBuilder
 F	io.ktor.network.tls		tls	0	se	TLSConfigBuilder	Socket
 F	io.ktor.network.tls	TLSConfigBuilder	build	0			
 F	io.ktor.network.tls.certificates		buildKeyStore	0		KeyStoreBuilder	
+F	io.ktor.network.tls.certificates		generateCertificate	0			
 F	io.ktor.network.tls.certificates		generateCertificate	0	e		KeyStore
 F	io.ktor.network.tls.certificates		saveToFile	0	e		KeyStore
 F	io.ktor.network.tls.certificates		trustStore	0	e		KeyStore
@@ -607,6 +610,7 @@ F	io.ktor.server.engine		configure	1	e		ApplicationEnvironmentBuilder
 F	io.ktor.server.engine		connector	1	e	EngineConnectorBuilder	Configuration
 F	io.ktor.server.engine		defaultEnginePipeline	0			
 F	io.ktor.server.engine		defaultExceptionStatusCode	0			
+F	io.ktor.server.engine		embeddedServer	1		Application	
 F	io.ktor.server.engine		embeddedServer	1	e	Application	CoroutineScope
 F	io.ktor.server.engine		handleFailure	0	s		
 F	io.ktor.server.engine		installDefaultTransformations	0	e		ApplicationSendPipeline
@@ -965,6 +969,7 @@ F	io.ktor.server.util		normalizePathComponents	0	e		List
 F	io.ktor.server.util		toGMTDate	0	e		Instant
 F	io.ktor.server.util		toLocalDateTime	0	e		Date
 F	io.ktor.server.util		toZonedDateTime	0	e		Date
+F	io.ktor.server.util		url	0		URLBuilder	
 F	io.ktor.server.util		url	0	e	URLBuilder	ApplicationCall
 F	io.ktor.server.velocity		respondTemplate	0	se		ApplicationCall
 F	io.ktor.server.webjars	WebjarsConfig	etag	1			

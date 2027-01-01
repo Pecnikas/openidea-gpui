@@ -189,8 +189,10 @@ F	kotlinx.coroutines		asCoroutineDispatcher	0	e		Window
 F	kotlinx.coroutines		asDeferred	0	e		CompletableDeferred
 F	kotlinx.coroutines		asExecutor	0	e		CoroutineDispatcher
 F	kotlinx.coroutines		asPromise	0	e		Deferred
+F	kotlinx.coroutines		async	0		CoroutineScope	
 F	kotlinx.coroutines		async	0	e	CoroutineScope	CoroutineScope
 F	kotlinx.coroutines		await	0	se		Promise
+F	kotlinx.coroutines		awaitAll	0	s		
 F	kotlinx.coroutines		awaitAll	0	se		Collection
 F	kotlinx.coroutines		awaitAnimationFrame	0	se		Window
 F	kotlinx.coroutines		awaitCancellation	0	s		
@@ -208,7 +210,9 @@ F	kotlinx.coroutines		ensurePresent	0	se		ThreadLocal
 F	kotlinx.coroutines		handleCoroutineException	0			
 F	kotlinx.coroutines		invoke	0	se	CoroutineScope	CoroutineDispatcher
 F	kotlinx.coroutines		isPresent	0	se		ThreadLocal
+F	kotlinx.coroutines		joinAll	0	s		
 F	kotlinx.coroutines		joinAll	0	se		Collection
+F	kotlinx.coroutines		launch	0		CoroutineScope	
 F	kotlinx.coroutines		launch	0	e	CoroutineScope	CoroutineScope
 F	kotlinx.coroutines		newCoroutineContext	0	e		CoroutineScope
 F	kotlinx.coroutines		newFixedThreadPoolContext	0			
@@ -297,6 +301,7 @@ F	kotlinx.coroutines.flow		MutableStateFlow	0
 F	kotlinx.coroutines.flow		WhileSubscribed	0	e		Companion
 F	kotlinx.coroutines.flow		all	0	se		Flow
 F	kotlinx.coroutines.flow		any	0	se		Flow
+F	kotlinx.coroutines.flow		asFlow	0			
 F	kotlinx.coroutines.flow		asFlow	0	e		Iterable
 F	kotlinx.coroutines.flow		asSharedFlow	0	e		MutableSharedFlow
 F	kotlinx.coroutines.flow		asStateFlow	0	e		MutableStateFlow
@@ -317,8 +322,10 @@ F	kotlinx.coroutines.flow		chunked	0	e		Flow
 F	kotlinx.coroutines.flow		collect	0	se		Flow
 F	kotlinx.coroutines.flow		collectIndexed	0	se		Flow
 F	kotlinx.coroutines.flow		collectLatest	0	se		Flow
+F	kotlinx.coroutines.flow		combine	0			
 F	kotlinx.coroutines.flow		combine	0	e		Flow
 F	kotlinx.coroutines.flow		combineLatest	0	e		Flow
+F	kotlinx.coroutines.flow		combineTransform	0		FlowCollector	
 F	kotlinx.coroutines.flow		combineTransform	0	e	FlowCollector	Flow
 F	kotlinx.coroutines.flow		compose	0	e	Flow	Flow
 F	kotlinx.coroutines.flow		concatMap	0	e		Flow
@@ -362,6 +369,7 @@ F	kotlinx.coroutines.flow		launchIn	0	e		Flow
 F	kotlinx.coroutines.flow		map	0	e		Flow
 F	kotlinx.coroutines.flow		mapLatest	0	e		Flow
 F	kotlinx.coroutines.flow		mapNotNull	0	e		Flow
+F	kotlinx.coroutines.flow		merge	0			
 F	kotlinx.coroutines.flow		merge	0	e		Flow
 F	kotlinx.coroutines.flow		none	0	se		Flow
 F	kotlinx.coroutines.flow		observeOn	0	e		Flow
@@ -448,6 +456,7 @@ F	kotlinx.coroutines.reactive		awaitSingleOrElse	0	se		Publisher
 F	kotlinx.coroutines.reactive		awaitSingleOrNull	0	se		Publisher
 F	kotlinx.coroutines.reactive		collect	0	se		Publisher
 F	kotlinx.coroutines.reactive		openSubscription	0	e		Publisher
+F	kotlinx.coroutines.reactive		publish	0		ProducerScope	
 F	kotlinx.coroutines.reactive		publish	0	e	ProducerScope	CoroutineScope
 F	kotlinx.coroutines.reactive		publishInternal	0		ProducerScope	
 F	kotlinx.coroutines.reactor		asCoroutineContext	0	e		ContextView
@@ -462,7 +471,9 @@ F	kotlinx.coroutines.reactor		awaitFirstOrNull	0	se		Mono
 F	kotlinx.coroutines.reactor		awaitLast	0	se		Mono
 F	kotlinx.coroutines.reactor		awaitSingle	0	se		Mono
 F	kotlinx.coroutines.reactor		awaitSingleOrNull	0	se		Mono
+F	kotlinx.coroutines.reactor		flux	0		ProducerScope	
 F	kotlinx.coroutines.reactor		flux	0	e	ProducerScope	CoroutineScope
+F	kotlinx.coroutines.reactor		mono	0		CoroutineScope	
 F	kotlinx.coroutines.reactor		mono	0	e	CoroutineScope	CoroutineScope
 F	kotlinx.coroutines.rx2		_asFlowable	0	e		Flow
 F	kotlinx.coroutines.rx2		_asObservable	0	e		Flow
@@ -486,10 +497,15 @@ F	kotlinx.coroutines.rx2		awaitSingle	0	se		MaybeSource
 F	kotlinx.coroutines.rx2		awaitSingleOrNull	0	se		MaybeSource
 F	kotlinx.coroutines.rx2		collect	0	se		MaybeSource
 F	kotlinx.coroutines.rx2		openSubscription	0	e		ObservableSource
+F	kotlinx.coroutines.rx2		rxCompletable	0		CoroutineScope	
 F	kotlinx.coroutines.rx2		rxCompletable	0	e	CoroutineScope	CoroutineScope
+F	kotlinx.coroutines.rx2		rxFlowable	0		ProducerScope	
 F	kotlinx.coroutines.rx2		rxFlowable	0	e	ProducerScope	CoroutineScope
+F	kotlinx.coroutines.rx2		rxMaybe	0		CoroutineScope	
 F	kotlinx.coroutines.rx2		rxMaybe	0	e	CoroutineScope	CoroutineScope
+F	kotlinx.coroutines.rx2		rxObservable	0		ProducerScope	
 F	kotlinx.coroutines.rx2		rxObservable	0	e	ProducerScope	CoroutineScope
+F	kotlinx.coroutines.rx2		rxSingle	0		CoroutineScope	
 F	kotlinx.coroutines.rx2		rxSingle	0	e	CoroutineScope	CoroutineScope
 F	kotlinx.coroutines.rx3		_asFlowable	0	e		Flow
 F	kotlinx.coroutines.rx3		_asObservable	0	e		Flow
@@ -534,6 +550,7 @@ F	kotlinx.coroutines.test		advanceTimeBy	0	e		TestScope
 F	kotlinx.coroutines.test		advanceUntilIdle	0	e		TestScope
 F	kotlinx.coroutines.test		resetMain	0	e		Dispatchers
 F	kotlinx.coroutines.test		runCurrent	0	e		TestScope
+F	kotlinx.coroutines.test		runTest	0		TestScope	
 F	kotlinx.coroutines.test		runTest	0	e	TestScope	TestScope
 F	kotlinx.coroutines.test		runTestLegacy	0	e	TestScope	TestScope
 F	kotlinx.coroutines.test		setMain	0	e		Dispatchers
@@ -1164,6 +1181,7 @@ F	org.koin.core.module		_singleInstanceFactory	1		Scope
 F	org.koin.core.module		factory	1	e	Scope	Module
 F	org.koin.core.module		flatten	0			
 F	org.koin.core.module		includes	1	e		Module
+F	org.koin.core.module		moduleConfiguration	1		ModuleConfiguration	
 F	org.koin.core.module		moduleConfiguration	1	e	ModuleConfiguration	KoinApplication
 F	org.koin.core.module		plus	0	e		List
 F	org.koin.core.module		single	1	e	Scope	Module
