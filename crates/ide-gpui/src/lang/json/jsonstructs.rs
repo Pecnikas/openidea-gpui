@@ -471,7 +471,7 @@ impl Render for JsonStructsDialog {
             .border_1()
             .border_color(p.border)
             .rounded(metrics::control_radius())
-            .font_family(theme::CODE_FONT)
+            .font_family(theme::code_family())
             .children(self.code.lines().take(SHOWN_LINES).enumerate().map(|(n, line)| {
                 let text = if line.is_empty() { " ".to_owned() } else { line.to_owned() };
                 div()

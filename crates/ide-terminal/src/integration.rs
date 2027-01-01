@@ -178,7 +178,7 @@ const FISH_INIT: &str = concat!(
 /// made every Windows PowerShell 5.1 terminal reach its prompt ~90 ms later.
 ///
 /// The three keys complete the typed line inside the session, as only it knows its cmdlets: the
-/// reply is `OSC 133;OpenIDEA;Completion;<base64>` (`powershellCompletion.ts` reads it). While
+/// reply is `OSC 133;OpenIDEA;Completion;<base64>`. While
 /// typing, no command's own completer runs, as it would block the prompt.
 const POWERSHELL_INIT: &str = r#"$global:__openideaClearHost = ${function:Clear-Host}; function global:Clear-Host { & $global:__openideaClearHost @args; [Console]::Write([char]27 + ']133;OpenIDEA;ClearScrollback' + [char]7) }
 if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' -and ${function:PSConsoleHostReadLine}) {

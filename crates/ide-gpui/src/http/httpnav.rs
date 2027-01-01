@@ -1,9 +1,11 @@
 //! Go to Declaration on the URL of a request in an `.http` file: the handlers of the endpoints it reaches, matched by
 //! method and path.
 
+use crate::http::regex;
 use ide_core::{IdeResult, Location, Pos};
 use ide_host::Host;
 use ide_host::ops::routes::{self, Endpoint};
+use ide_text::line_start;
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -17,10 +19,6 @@ pub struct Target {
     pub range: Range<usize>,
 }
 
-fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a constant pattern")
-}
-
 fn standard(method: &str) -> bool {
     ide_http::parse::METHODS.contains(&method)
 }
@@ -28,7 +26,7 @@ fn standard(method: &str) -> bool {
 /// The string literal of a Java or Kotlin line around `offset`, without its quotes; none in a template (`$name`, `${…}`)
 /// and next to one, whose names have declarations of their own.
 pub fn literal_at(text: &str, offset: usize) -> Option<Range<usize>> {
-    let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, offset);
     let line = text[start..].split('\n').next()?;
     let mut chars = line.char_indices();
     let mut open: Option<usize> = None;
@@ -52,7 +50,7 @@ pub fn literal_at(text: &str, offset: usize) -> Option<Range<usize>> {
 pub fn target_at(text: &str, offset: usize) -> Option<Target> {
     static LINE: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*(?:([A-Z][A-Z0-9_-]*)\s+)?(\S+)"));
     static ORIGIN: LazyLock<Regex> = LazyLock::new(|| regex(r"^(?:https?://[^/\s?#]+|\{\{[^}]+\}\})"));
-    let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, offset);
     let line = text[start..].split('\n').next()?;
     let found = LINE.captures(line)?;
     let (method, url) = (found.get(1).map(|m| m.as_str()), found.get(2)?);

@@ -6,6 +6,7 @@ use crate::edit::editor::{DocEvent, DocView};
 use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
 use ide_language::JavaToKotlin;
+use ide_text::line_start;
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -132,7 +133,7 @@ fn convert_pasted(
 /// `kotlin` put where a paste started at byte `at` of `doc`: the lines after the first take the indentation of
 /// that line, and it ends with a line break only when the paste did.
 pub fn indented(doc: &str, at: usize, kotlin: &str, newline: bool) -> String {
-    let line = &doc[doc[..at].rfind('\n').map_or(0, |i| i + 1)..at];
+    let line = &doc[line_start(doc, at)..at];
     let indent = &line[..line.len() - line.trim_start().len()];
     let mut out = String::new();
     for (i, l) in kotlin.trim_end_matches('\n').split('\n').enumerate() {

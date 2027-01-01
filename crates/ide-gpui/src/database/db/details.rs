@@ -268,7 +268,7 @@ impl Grid {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .font_family(theme::CODE_FONT)
+                    .font_family(theme::code_family())
                     .child(body),
             )
             .child(handle)

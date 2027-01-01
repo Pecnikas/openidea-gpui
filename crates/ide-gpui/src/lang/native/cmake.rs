@@ -1,4 +1,4 @@
-//! CMake projects in the run list (web: `features/run/cmake.ts`): the configure configurations of the active
+//! CMake projects in the run list: the configure configurations of the active
 //! profile, their build directories, and the build configuration of a selected target.
 
 use ide_run::RunConfig;
@@ -11,7 +11,7 @@ pub fn is_build(config: &RunConfig) -> bool {
     config.kind == "cmake" && matches!(config.args.first().map(String::as_str), Some("-S" | "--build"))
 }
 
-/// The CMake build behind `config` (web: `cmakeBuildId`): itself for a build, the build of the same project for its
+/// The CMake build behind `config`: itself for a build, the build of the same project for its
 /// configure, or the build its before launch steps run (a CMake Application, CTest, a saved configuration).
 pub fn build_id(config: Option<&RunConfig>, configs: &[RunConfig]) -> Option<String> {
     let config = config?;
@@ -82,8 +82,7 @@ pub fn with_build_type(mut config: RunConfig, build_type: &str) -> RunConfig {
     config
 }
 
-/// The CMake profile the detected configurations come from (only the active one is detected; web:
-/// `activeCMakeProfile`). `None` without profiles or presets.
+/// The CMake profile the detected configurations come from (only the active one is detected). `None` without profiles or presets.
 pub fn active_profile(configs: &[RunConfig]) -> Option<&str> {
     configs.iter().find_map(|c| c.extras.params.get("cmakeProfile")).map(String::as_str)
 }
@@ -93,7 +92,7 @@ fn active_configure(configs: &[RunConfig]) -> Option<&RunConfig> {
 }
 
 /// What clangd's compilation database follows: the active profile's build directory, and whether it still needs its
-/// first configure (web: `clangdDatabase.ts`).
+/// first configure.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Database {
     pub dir: Option<String>,
