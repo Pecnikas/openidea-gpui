@@ -5,7 +5,7 @@ mod common;
 
 use common::rig_fake;
 use gpui_kit::{Modifiers, TestAppContext};
-use ide_gpui::pullup::Dialog;
+use ide_gpui::code::refactor::pullup::Dialog;
 use ide_lsp::types::{HierarchyClass, HierarchyMember, HierarchyMemberKind, HierarchyMembers, HierarchyRefactoring};
 
 fn member(id: &str, kind: HierarchyMemberKind, selected: bool) -> HierarchyMember {
@@ -91,7 +91,7 @@ fn the_pull_up_card_collects_the_members_and_the_destination_from_clicks(cx: &mu
 
     // A dialog over the whole window: a shortcut of the workspace does nothing beneath it, Escape closes it.
     rig.cx.update(|window, cx| {
-        ide_gpui::keymap::bind(cx);
+        ide_gpui::shell::keymap::bind(cx);
         view.update(cx, |v, cx| {
             v.hier = Some(Dialog::new(HierarchyRefactoring::PullUp, third, 0, window, cx));
             cx.notify();

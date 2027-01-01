@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, UNDO, rig_fake_with, rig_prepared, rig_with};
 use gpui_kit::{App, Entity, TestAppContext};
-use ide_gpui::editor::{DocEvent, DocView};
+use ide_gpui::edit::editor::{DocEvent, DocView};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -158,7 +158,7 @@ fn one_undo_takes_back_the_edit_and_what_the_save_cleaned(cx: &mut TestAppContex
     edit(&mut rig, &view, 4, "new  \n", 0);
     autosave(&mut rig, &view);
     assert_eq!(text(&rig, &view), "one\nnew\ntwo\n");
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.simulate_keystrokes(UNDO);
     assert_eq!(text(&rig, &view), "one\ntwo\n");
 
@@ -265,7 +265,7 @@ fn read_only_and_binary_files_are_left_alone(cx: &mut TestAppContext) {
 /// Shows the file of `first` in a second view and returns that one.
 fn split(rig: &mut Rig, first: &View) -> View {
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.simulate_keystrokes("cmd-\\");
     let e = editors.clone();
     rig.until("the second view", |cx| {
@@ -338,7 +338,7 @@ fn the_cleaning_comes_after_the_formatter(cx: &mut TestAppContext) {
     save(&mut rig, &view);
     assert_eq!(rig.asked("textDocument/formatting"), 1);
     assert_eq!(disk(&rig, "a.fk"), "LET\ntwo\n");
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.simulate_keystrokes(UNDO);
     assert_eq!(text(&rig, &view), "one\ntwo\n", "the formatting and the cleaning are one step");
 }

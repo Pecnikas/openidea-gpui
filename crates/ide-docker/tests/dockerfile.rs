@@ -147,3 +147,9 @@ fn shared_advice_is_the_same_as_buildkits() {
         }
     }
 }
+
+#[test]
+fn a_numbered_stage_before_any_from_is_unknown() {
+    let problems = Dockerfile::new("COPY --from=3 a b\n").problems(None);
+    assert!(problems.iter().any(|p| p.message == "There is no stage yet: a stage starts with `FROM`"), "{problems:?}");
+}

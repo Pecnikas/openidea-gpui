@@ -119,7 +119,7 @@ impl AgentManager {
             fs::remove_file(&marker)?;
         }
         let spec = format!("{pkg}@latest");
-        match run_npm(&npm, &install_args(prefix.to_str().unwrap(), &spec), cancel) {
+        match run_npm(&npm, &install_args(npm_path(&prefix)?, &spec), cancel) {
             Err(error) if error.kind == ErrorKind::Unavailable => return Ok(Error { code: error.message }),
             result => result?,
         };
@@ -236,6 +236,14 @@ fn install_args<'a>(prefix: &'a str, spec: &'a str) -> [&'a str; 7] {
     ["install", "-g", "--prefix", prefix, "--no-audit", "--no-fund", spec]
 }
 
+fn npm_path(prefix: &Path) -> IdeResult<&str> {
+    prefix.to_str().ok_or_else(|| IdeError::invalid("Invalid managed CLI prefix"))
+}
+
+fn parent_folder(path: &Path) -> io::Result<&Path> {
+    path.parent().ok_or_else(|| io::ErrorKind::NotFound.into())
+}
+
 struct Installation {
     modules: PathBuf,
     folder: PathBuf,
@@ -282,7 +290,7 @@ impl Installation {
         let owns = fs::symlink_metadata(&self.link)?.is_symlink() && dunce::canonicalize(&self.link)? == entry;
         #[cfg(windows)]
         let owns = {
-            let prefix = dunce::canonicalize(self.link.parent().unwrap())?;
+            let prefix = dunce::canonicalize(parent_folder(&self.link)?)?;
             let Ok(target) = entry.strip_prefix(prefix) else { return Ok(None) };
             let needle = format!("%dp0%\\{}\"", target.display()).to_lowercase();
             fs::read_to_string(&self.link)?.replace('/', "\\").to_lowercase().contains(&needle)
@@ -291,7 +299,7 @@ impl Installation {
     }
 
     fn writable(&self) -> io::Result<bool> {
-        for dir in [&*self.folder, self.folder.parent().unwrap(), &self.modules, self.link.parent().unwrap()] {
+        for dir in [&*self.folder, parent_folder(&self.folder)?, &self.modules, parent_folder(&self.link)?] {
             #[cfg(unix)]
             let access: io::Result<()> =
                 rustix::fs::accessat(rustix::fs::CWD, dir, rustix::fs::Access::WRITE_OK, rustix::fs::AtFlags::empty())
@@ -373,7 +381,7 @@ fn install_managed_version(
     version: &str,
     cancel: &CancellationToken,
 ) -> IdeResult<()> {
-    let prefix_str = prefix.to_str().ok_or_else(|| IdeError::invalid("Invalid managed CLI prefix"))?;
+    let prefix_str = npm_path(prefix)?;
     fs::create_dir_all(prefix)?;
     let marker = prefix.join(INSTALLED_MARKER);
     if marker.exists() {
@@ -475,7 +483,7 @@ fn maintain(
     if approved != Some(&offer) {
         return Ok(Available(offer));
     }
-    run(&install_args(prefix.to_str().unwrap(), &format!("{pkg}@{}", offer.latest)))?;
+    run(&install_args(npm_path(prefix)?, &format!("{pkg}@{}", offer.latest)))?;
     if installation.version(program, pkg, bin)?.as_ref() != Some(&offer.latest) {
         return Err(IdeError::invalid("npm installation verification failed"));
     }

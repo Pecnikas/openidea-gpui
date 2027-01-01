@@ -5,8 +5,8 @@
 //! root lexically (so a missing file outside the project is not "not found"),
 //! then it must exist, then [`crate::outside_project`] follows symlinks.
 
-use crate::budget::{Budget, MAX_BYTES};
 use crate::parse::{self, Entry, HttpFile, Import, RunDirective};
+use crate::script::budget::{Budget, MAX_BYTES};
 use ide_core::CancellationToken;
 use ide_core::{IdeError, IdeResult, IpcPath};
 use serde::{Deserialize, Serialize};

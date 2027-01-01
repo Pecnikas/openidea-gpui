@@ -4,8 +4,8 @@ mod common;
 
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};
-use ide_gpui::git::{CommitPanel, Git, RepoState};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
+use ide_gpui::vcs::git::{CommitPanel, Git, RepoState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -162,8 +162,8 @@ fn a_change_list_takes_files_and_the_commit_window_lists_it(cx: &mut TestAppCont
         git.update(cx, |g, cx| {
             g.edit_lists(
                 |s| {
-                    let id = ide_gpui::git::add_list(s, "Work");
-                    ide_gpui::git::move_files(s, &["a.txt".into()], &id);
+                    let id = ide_gpui::vcs::git::add_list(s, "Work");
+                    ide_gpui::vcs::git::move_files(s, &["a.txt".into()], &id);
                 },
                 cx,
             )
@@ -309,7 +309,7 @@ fn backspace_in_the_message_deletes_an_empty_pair_of_brackets(cx: &mut TestAppCo
     let mut rig = rig(cx);
     let (_git, _dir, panel) = changed(&mut rig);
     let field = panel.read_with(&rig.cx, |p, _| p.message().clone());
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     for (text, left) in [("fix()", "fix"), ("fix[]", "fix"), ("fix(x)", "fixx)"), ("fix\"\"", "fix\"")] {
         rig.cx.update(|window, cx| {
             field.update(cx, |m, cx| {
@@ -328,7 +328,7 @@ fn backspace_in_the_message_deletes_an_empty_pair_of_brackets(cx: &mut TestAppCo
 fn cmd_k_shows_the_commit_window_with_the_cursor_in_the_message(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (_git, _dir) = repo(&mut rig);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.update(|window, cx| {
         let handle = gpui_kit::Focusable::focus_handle(rig.ws.read(cx), cx);
         window.focus(&handle, cx)
@@ -345,7 +345,7 @@ fn cmd_k_shows_the_commit_window_with_the_cursor_in_the_message(cx: &mut TestApp
     assert!(focused);
 }
 
-fn diff_tab(rig: &Rig) -> Entity<ide_gpui::difftab::DiffTab> {
+fn diff_tab(rig: &Rig) -> Entity<ide_gpui::vcs::difftab::DiffTab> {
     rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).diff_tab().expect("a diff tab").0)
 }
 
@@ -386,7 +386,8 @@ fn the_diff_tab_shows_words_modes_whitespace_folds_and_jumps(cx: &mut TestAppCon
 
     rig.cx.update(|window, cx| {
         tab.update(cx, |t, cx| {
-            let options = ide_gpui::difftab::Options { ignore: ide_gpui::difftab::Ignore::Whitespace, ..t.options() };
+            let options =
+                ide_gpui::vcs::difftab::Options { ignore: ide_gpui::vcs::difftab::Ignore::Whitespace, ..t.options() };
             t.set_options(options, window, cx);
         })
     });
@@ -402,7 +403,7 @@ fn the_diff_tab_shows_words_modes_whitespace_folds_and_jumps(cx: &mut TestAppCon
     common::press(&mut rig.cx, "diff-fold", MouseButton::Left, Modifiers::none(), 1);
     assert_eq!(tab.read_with(&rig.cx, |t, cx| t.state().read(cx).context_lines()), None, "every line is shown");
 
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.update(|window, cx| {
         let handle = gpui_kit::Focusable::focus_handle(tab.read(cx), cx);
         window.focus(&handle, cx)
@@ -444,7 +445,7 @@ fn notice(rig: &Rig) -> Option<String> {
 }
 
 fn focus_workspace(rig: &mut Rig) {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.update(|window, cx| {
         let handle = gpui_kit::Focusable::focus_handle(rig.ws.read(cx), cx);
         window.focus(&handle, cx)
@@ -464,7 +465,9 @@ fn the_push_dialog_shows_in_zen_mode(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
     wait(&mut rig, &git, "one commit ahead", |g| g.info.as_ref().is_some_and(|i| i.ahead == 1));
     focus_workspace(&mut rig);
-    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.toggle_view_mode(ide_gpui::modes::Mode::Zen, window, cx)));
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.toggle_view_mode(ide_gpui::shell::modes::Mode::Zen, window, cx))
+    });
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.sync_dialog().clone());
     rig.cx.simulate_keystrokes("cmd-shift-k");
     rig.until("the plan", |cx| dialog.read_with(cx, |d, _| d.plan().is_some()));
@@ -473,7 +476,7 @@ fn the_push_dialog_shows_in_zen_mode(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_push_dialog_lists_the_commits_and_pushes_only_on_its_button(cx: &mut TestAppContext) {
-    use ide_gpui::git::SyncMode;
+    use ide_gpui::vcs::git::SyncMode;
     let mut rig = rig(cx);
     let (git, dir) = repo(&mut rig);
     let bare = rig.dir.path().join("remote.git");
@@ -669,7 +672,7 @@ fn a_refresh_that_started_before_a_list_edit_does_not_undo_it(cx: &mut TestAppCo
     rig.cx.update(|_, cx| {
         git.update(cx, |g, cx| {
             g.refresh(cx);
-            g.edit_lists(|s| drop(ide_gpui::git::add_list(s, "Late")), cx);
+            g.edit_lists(|s| drop(ide_gpui::vcs::git::add_list(s, "Late")), cx);
         })
     });
     wait(&mut rig, &git, "the refresh", |g| g.revision > before);
@@ -686,7 +689,7 @@ fn closing_the_push_dialog_leaves_the_focus_in_the_workspace(cx: &mut TestAppCon
     commit_file(&dir, "c1.txt", "1\n", "second");
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
     wait(&mut rig, &git, "a commit to push", |g| g.info.is_some());
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = dir.join("a.txt");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -712,7 +715,7 @@ fn closing_the_push_dialog_leaves_the_focus_in_the_workspace(cx: &mut TestAppCon
             rig.cx.simulate_keystrokes("escape");
         }
         rig.cx.run_until_parked();
-        let ok = rig.cx.update(|window, cx| window.is_action_available(&ide_gpui::menus::ViewTerminal, cx));
+        let ok = rig.cx.update(|window, cx| window.is_action_available(&ide_gpui::shell::menus::ViewTerminal, cx));
         assert!(ok, "by_button {by_button}");
     }
 
@@ -1061,7 +1064,7 @@ fn show_history_lists_the_commits_of_the_file_and_selecting_one_opens_its_diff(c
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
     rig.cx.run_until_parked();
-    rig.cx.dispatch_action(ide_gpui::menus::GitShowHistory);
+    rig.cx.dispatch_action(ide_gpui::shell::menus::GitShowHistory);
     wait(&mut rig, &git, "the history", |g| g.histories.first().is_some_and(|t| t.rows.len() == 2));
     let (label, subjects): (String, Vec<_>) = git.read_with(&rig.cx, |g, _| {
         (g.histories[0].label(), g.histories[0].rows.iter().map(|r| r.summary.clone()).collect())
@@ -1074,7 +1077,7 @@ fn show_history_lists_the_commits_of_the_file_and_selecting_one_opens_its_diff(c
     common::press(&mut rig.cx, "git-history-row-0", MouseButton::Left, Modifiers::default(), 1);
     rig.until("the diff of the file", |cx| cx.read(|cx| rig_has_diff(&ws, cx)));
 
-    rig.cx.dispatch_action(ide_gpui::menus::GitShowHistory);
+    rig.cx.dispatch_action(ide_gpui::shell::menus::GitShowHistory);
     assert_eq!(git.read_with(&rig.cx, |g, _| g.histories.len()), 1, "the tab is focused, not opened twice");
 
     common::press(&mut rig.cx, "git-tab-close-0", MouseButton::Left, Modifiers::default(), 1);
@@ -1107,7 +1110,7 @@ fn history_for_selection_lists_the_commits_that_touched_the_lines(cx: &mut TestA
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.selected_lines(cx).1), (2, 3));
 
     rig.cx.update(|_, cx| view.update(cx, |v, cx| v.state.update(cx, |s, cx| s.set_selected_range(0..0, cx))));
-    rig.cx.dispatch_action(ide_gpui::menus::GitShowHistoryForSelection);
+    rig.cx.dispatch_action(ide_gpui::shell::menus::GitShowHistoryForSelection);
     wait(&mut rig, &git, "the history of line 1", |g| g.histories.first().is_some_and(|t| !t.loading));
     let (label, subjects): (String, Vec<_>) = git.read_with(&rig.cx, |g, _| {
         (g.histories[0].label(), g.histories[0].rows.iter().map(|r| r.summary.clone()).collect())
@@ -1116,14 +1119,14 @@ fn history_for_selection_lists_the_commits_that_touched_the_lines(cx: &mut TestA
     assert_eq!(subjects, ["change the first line", "add s"]);
 
     rig.cx.update(|_, cx| view.update(cx, |v, cx| v.state.update(cx, |s, cx| s.set_selected_range(0..13, cx))));
-    rig.cx.dispatch_action(ide_gpui::menus::GitShowHistoryForSelection);
+    rig.cx.dispatch_action(ide_gpui::shell::menus::GitShowHistoryForSelection);
     wait(&mut rig, &git, "the history of lines 1-3", |g| g.histories.len() == 2 && !g.histories[1].loading);
     let (label, n) = git.read_with(&rig.cx, |g, _| (g.histories[1].label(), g.histories[1].rows.len()));
     assert_eq!((label.as_str(), n), ("History: s.txt:1-3", 2));
     assert!(bounds(&mut rig, "git-tab-history-1").size.width > gpui_kit::px(0.));
 }
 
-fn rig_has_diff(ws: &Entity<ide_gpui::workspace::Workspace>, cx: &gpui_kit::App) -> bool {
+fn rig_has_diff(ws: &Entity<ide_gpui::shell::workspace::Workspace>, cx: &gpui_kit::App) -> bool {
     ws.read(cx).editors().read(cx).diff_tab().is_some()
 }
 
@@ -1131,18 +1134,18 @@ fn rig_has_diff(ws: &Entity<ide_gpui::workspace::Workspace>, cx: &gpui_kit::App)
 fn apply_settings(rig: &mut Rig, edits: &[(&str, serde_json::Value)]) {
     use gpui_kit::AppContext as _;
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    let draft = rig.cx.update(|_, cx| cx.new(|_| ide_gpui::settings::Draft::new(backend)));
+    let draft = rig.cx.update(|_, cx| cx.new(|_| ide_gpui::config::settings::Draft::new(backend)));
     rig.cx.update(|_, cx| {
         draft.update(cx, |d, cx| {
             for (key, value) in edits {
-                d.set(key, value.clone(), ide_gpui::settings::PageScope::Global, cx);
+                d.set(key, value.clone(), ide_gpui::config::settings::PageScope::Global, cx);
             }
         })
     });
     let done = std::rc::Rc::new(std::cell::Cell::new(None));
     let flag = done.clone();
     rig.cx.update(|window, cx| {
-        let task = ide_gpui::settings::Draft::apply(&draft, window, cx);
+        let task = ide_gpui::config::settings::Draft::apply(&draft, window, cx);
         window.spawn(cx, async move |_| flag.set(Some(task.await))).detach();
     });
     rig.until("the write", |_| done.get().is_some());
@@ -1375,7 +1378,7 @@ fn unstage_during_another_git_operation_says_why_nothing_happened(cx: &mut TestA
 /// The changelist the change of `rel` is in, by name.
 fn list_name(git: &Entity<Git>, rig: &Rig, rel: &str) -> String {
     git.read_with(&rig.cx, |g, _| {
-        let id = ide_gpui::git::list_of(&g.lists, rel).to_owned();
+        let id = ide_gpui::vcs::git::list_of(&g.lists, rel).to_owned();
         g.lists.lists.iter().find(|l| l.id == id).unwrap().name.clone()
     })
 }
@@ -1403,7 +1406,7 @@ fn unshelve_goes_to_the_changelist_that_was_named_and_adds_a_new_one(cx: &mut Te
         git.update(cx, |g, cx| {
             g.edit_lists(
                 |s| {
-                    ide_gpui::git::add_list(s, "work");
+                    ide_gpui::vcs::git::add_list(s, "work");
                 },
                 cx,
             )
@@ -1479,7 +1482,7 @@ fn a_commit_closes_the_diff_of_a_file_it_left_without_changes(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn reformat_wraps_the_body_of_the_message_as_one_undoable_edit(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (_, _, panel) = changed(&mut rig);
     apply_settings(
         &mut rig,
@@ -1505,7 +1508,7 @@ fn reformat_wraps_the_body_of_the_message_as_one_undoable_edit(cx: &mut TestAppC
 #[gpui_kit::test]
 fn the_message_completes_the_committed_files_and_the_authors_of_trailers(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (git, dir, panel) = changed(&mut rig);
     std::fs::write(dir.join("parser_core.rs"), "x\n").unwrap();
     git_cli(&dir, &["add", "parser_core.rs"]);
@@ -1668,7 +1671,7 @@ fn the_log_filter_takes_the_branch_and_not_the_tag_of_the_same_name(cx: &mut Tes
     wait(&mut rig, &git, "the branch", |g| g.branches.iter().any(|b| b.name == "release"));
     rig.cx.update(|_, cx| {
         git.update(cx, |g, cx| {
-            let filter = ide_gpui::git::LogFilter { branch: Some("release".into()), ..Default::default() };
+            let filter = ide_gpui::vcs::git::LogFilter { branch: Some("release".into()), ..Default::default() };
             g.set_filter(filter, cx)
         })
     });
@@ -1693,7 +1696,7 @@ fn the_user_filter_lists_a_person_once_and_finds_all_their_commits(cx: &mut Test
     let people = git.read_with(&rig.cx, |g, _| g.people());
     let ann: Vec<&String> = people.iter().filter(|p| p.to_lowercase().contains("ann")).collect();
     assert_eq!(ann.len(), 1, "{people:?}");
-    let filter = ide_gpui::git::LogFilter { author: Some(ann[0].clone()), ..Default::default() };
+    let filter = ide_gpui::vcs::git::LogFilter { author: Some(ann[0].clone()), ..Default::default() };
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.set_filter(filter, cx)));
     wait(&mut rig, &git, "both of Ann's commits", |g| {
         g.log.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>() == ["new address", "old address"]
@@ -1719,7 +1722,7 @@ fn the_draft_amend_replaced_is_in_the_message_history_after_the_commit(cx: &mut 
 #[gpui_kit::test]
 fn the_commit_shortcuts_work_in_the_message_and_in_the_tree(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (git, dir, panel) = changed(&mut rig);
     let subject = |dir: &Path| git_cli(dir, &["log", "-1", "--format=%s"]).trim().to_owned();
     rig.cx.update(|window, cx| {
@@ -1783,7 +1786,7 @@ fn the_files_of_a_stash_are_grouped_by_directory(cx: &mut TestAppContext) {
 fn with_commit_plugin(cx: &mut TestAppContext) -> (Rig, Entity<Git>, PathBuf, Entity<CommitPanel>) {
     let mut rig = rig(cx);
     let (git, dir, panel) = changed(&mut rig);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/commit");
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.install_plugin(fixture, window, cx)));

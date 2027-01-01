@@ -4,8 +4,8 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;
-use ide_gpui::javadoc::JavadocDialog;
-use ide_gpui::jshell::ShowJshellConsole;
+use ide_gpui::lang::jvm::java::javadoc::JavadocDialog;
+use ide_gpui::lang::jvm::java::jshell::ShowJshellConsole;
 use std::time::Duration;
 
 const PARENT: &[u8] = b"<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>shop</artifactId><version>1</version><packaging>pom</packaging><modules><module>app</module><module>core</module></modules></project>";
@@ -15,7 +15,11 @@ const PRICE: &[u8] =
     b"package shop;\n\npublic class Price {\n    public static int total() {\n        return 4200 + 42;\n    }\n}\n";
 
 fn has_jshell() -> bool {
-    ide_core::process::find_executable("jshell", &ide_core::tool_path::search_path()).is_some()
+    let found = ide_core::process::find_executable("jshell", &ide_core::tool_path::search_path()).is_some();
+    if !found {
+        common::skipped("jdk", "no JDK with jshell");
+    }
+    found
 }
 
 fn shop(cx: &mut TestAppContext, price: &[u8]) -> Rig {
@@ -53,7 +57,7 @@ fn console_shows(rig: &mut Rig, what: &'static str) {
 #[gpui_kit::test]
 fn jshell_runs_on_the_chosen_modules_classes(cx: &mut TestAppContext) {
     if !has_jshell() {
-        return eprintln!("skipped: no JDK with jshell");
+        return;
     }
     let mut rig = shop(cx, PRICE);
     // No file tells the module: it is asked for.
@@ -68,14 +72,17 @@ fn jshell_runs_on_the_chosen_modules_classes(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.send_input(0, "shop.Price.total()\r".into(), cx)));
     console_shows(&mut rig, "4242");
     let saved = run.read_with(&rig.cx, |r, _| r.selected_config().map(|c| c.id.clone()));
-    assert!(saved.is_none_or(|id| !id.starts_with(ide_gpui::jshell::CONFIG_ID)), "no saved configuration");
+    assert!(
+        saved.is_none_or(|id| !id.starts_with(ide_gpui::lang::jvm::java::jshell::CONFIG_ID)),
+        "no saved configuration"
+    );
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.stop(0, cx)));
 }
 
 #[gpui_kit::test]
 fn a_module_that_does_not_compile_opens_no_console(cx: &mut TestAppContext) {
     if !has_jshell() {
-        return eprintln!("skipped: no JDK with jshell");
+        return;
     }
     let mut rig = shop(cx, b"package shop;\n\npublic class Price {\n    int total = ;\n}\n");
     // The open file is in the module.
@@ -98,13 +105,13 @@ fn a_module_that_does_not_compile_opens_no_console(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn javadoc_documents_the_open_files_module_and_opens_its_pages(cx: &mut TestAppContext) {
     if ide_core::process::find_executable("javadoc", &ide_core::tool_path::search_path()).is_none() {
-        return eprintln!("skipped: no JDK with javadoc");
+        return common::skipped("jdk", "no JDK with javadoc");
     }
     let mut rig = shop(cx, PRICE);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "app/src/main/java/shop/Price.java");
     let dialog = |rig: &mut Rig| {
-        rig.cx.dispatch_action(ide_gpui::javadoc::GenerateJavadoc);
+        rig.cx.dispatch_action(ide_gpui::lang::jvm::java::javadoc::GenerateJavadoc);
         let ws = rig.ws.clone();
         rig.until("the dialog", move |cx| ws.read_with(cx, |w, _| w.deploy_dialog::<JavadocDialog>().is_some()));
         rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<JavadocDialog>()).unwrap()

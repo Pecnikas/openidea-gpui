@@ -5,14 +5,14 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::run::{ConfigForm, Run};
+use ide_gpui::exec::run::{ConfigForm, Run};
 
 fn has(tool: &str) -> bool {
-    std::process::Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
+    ide_core::needs::works(tool, tool, &["--version"])
 }
 
 fn open(rig: &mut Rig, name: &str) {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -31,13 +31,13 @@ fn output(rig: &Rig, run: &Entity<Run>) -> String {
 #[gpui_kit::test]
 fn a_missing_javascript_debugger_offers_install_and_retry(cx: &mut TestAppContext) {
     if ide_dap::adapter::resolve_binary("js-debug-adapter", std::path::Path::new("/")).is_some() {
-        return eprintln!("skipped: js-debug-adapter is installed");
+        return common::skipped("no-js-debug-adapter", "js-debug-adapter is installed");
     }
     let mut rig = rig_with(cx, &[("app.js", b"console.log('hello');")]);
     rig.trust();
     let file = rig.project().join("app.js");
-    let target = ide_gpui::targets::script("app.js").unwrap();
-    let config = ide_gpui::targets::config(&target, &file, "app.js").unwrap();
+    let target = ide_gpui::exec::targets::script("app.js").unwrap();
+    let config = ide_gpui::exec::targets::config(&target, &file, "app.js").unwrap();
     let debugger = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
     rig.cx.update(|_, cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
     rig.until("the missing adapter", |cx| {
@@ -60,7 +60,8 @@ fn a_finished_js_debug_install_retries_the_offered_configuration_only_in_its_pro
     rig.trust();
     let root = rig.ws.read_with(&rig.cx, |w, _| w.project().unwrap().root.clone());
     let file = rig.project().join("app.js");
-    let config = ide_gpui::targets::config(&ide_gpui::targets::script("app.js").unwrap(), &file, "app.js").unwrap();
+    let config =
+        ide_gpui::exec::targets::config(&ide_gpui::exec::targets::script("app.js").unwrap(), &file, "app.js").unwrap();
     let debugger = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
     let finish = |rig: &mut Rig, root: std::path::PathBuf, result: Result<(), String>| {
         let (debugger, config) = (debugger.clone(), config.clone());
@@ -107,7 +108,6 @@ fn a_finished_js_debug_install_retries_the_offered_configuration_only_in_its_pro
 #[gpui_kit::test]
 fn ctrl_shift_r_runs_the_javascript_file_with_node_from_its_package(cx: &mut TestAppContext) {
     if !has("node") {
-        eprintln!("skipped: no node on PATH");
         return;
     }
     let files: &[(&str, &[u8])] = &[
@@ -122,7 +122,7 @@ fn ctrl_shift_r_runs_the_javascript_file_with_node_from_its_package(cx: &mut Tes
     open(&mut rig, "web/src/main.js");
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let target = view.read_with(&rig.cx, |v, cx| v.context_target(cx)).expect("the file is runnable");
-    assert_eq!(ide_gpui::targets::title(&target), "Run 'main.js'");
+    assert_eq!(ide_gpui::exec::targets::title(&target), "Run 'main.js'");
 
     rig.cx.simulate_keystrokes("ctrl-shift-r");
     let run = run(&rig);
@@ -136,7 +136,6 @@ fn ctrl_shift_r_runs_the_javascript_file_with_node_from_its_package(cx: &mut Tes
 #[gpui_kit::test]
 fn a_package_json_script_runs_from_its_line_as_the_detected_configuration(cx: &mut TestAppContext) {
     if !has("npm") {
-        eprintln!("skipped: no npm on PATH");
         return;
     }
     let package = "{\n  \"name\": \"web\",\n  \"scripts\": {\n    \"hello\": \"node -e \\\"console.log('hi from ' + process.cwd().split('/').pop())\\\"\",\n    \"fail\": \"exit 3\"\n  }\n}\n";
@@ -158,7 +157,7 @@ fn a_package_json_script_runs_from_its_line_as_the_detected_configuration(cx: &m
     let at = package.find("\"hello\"").unwrap();
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(at..at, cx)));
     let target = view.read_with(&rig.cx, |v, cx| v.context_target(cx)).unwrap();
-    assert_eq!(ide_gpui::targets::title(&target), "Run 'hello'");
+    assert_eq!(ide_gpui::exec::targets::title(&target), "Run 'hello'");
     rig.cx.simulate_keystrokes("ctrl-shift-r");
     let r = run.clone();
     rig.until("the exit", |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some()));
@@ -168,7 +167,7 @@ fn a_package_json_script_runs_from_its_line_as_the_detected_configuration(cx: &m
     assert_eq!(name, Some(("npm:web:hello".into(), "web: npm run hello".into())), "the detected configuration ran");
     let v = view.clone();
     rig.until("the passed icon", |cx| {
-        v.read_with(cx, |v, _| v.decor.marks.run_state(3) == Some(ide_gpui::testtree::Status::Passed))
+        v.read_with(cx, |v, _| v.decor.marks.run_state(3) == Some(ide_gpui::testing::testtree::Status::Passed))
     });
 }
 
@@ -231,11 +230,11 @@ fn run_failing(rig: &mut Rig, run: &Entity<Run>, id: &str) -> usize {
     tab
 }
 
-fn tree(rig: &Rig, run: &Entity<Run>, tab: usize) -> Entity<ide_gpui::testtree::TestPanel> {
+fn tree(rig: &Rig, run: &Entity<Run>, tab: usize) -> Entity<ide_gpui::testing::testtree::TestPanel> {
     run.read_with(&rig.cx, |r, _| r.tests(tab).cloned().expect("a test tree"))
 }
 
-fn names(rig: &Rig, panel: &Entity<ide_gpui::testtree::TestPanel>) -> Vec<(String, usize)> {
+fn names(rig: &Rig, panel: &Entity<ide_gpui::testing::testtree::TestPanel>) -> Vec<(String, usize)> {
     panel.read_with(&rig.cx, |p, _| p.row_names())
 }
 
@@ -276,7 +275,6 @@ fn opens_at(rig: &mut Rig, row: &str, file: &str, line: u32) {
 #[gpui_kit::test]
 fn node_test_results_fill_the_tree_and_rerun_failed_runs_only_the_failed_test(cx: &mut TestAppContext) {
     if !has("npm") {
-        eprintln!("skipped: no npm on PATH");
         return;
     }
     let mut rig = rig_of(cx, "node-test-app");
@@ -289,7 +287,7 @@ fn node_test_results_fill_the_tree_and_rerun_failed_runs_only_the_failed_test(cx
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), [["test/inventory.test.js", "inventory", failed]]);
     let shown: Vec<String> = names(&rig, &panel).into_iter().map(|r| r.0).collect();
     assert_eq!(shown, ["test/inventory.test.js", "inventory", failed], "the failed test under its file and suite");
-    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx));
     rig.cx.run_until_parked();
     click(&mut rig, &format!("test-row-{failed}"), 1);
     let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
@@ -318,10 +316,7 @@ fn node_test_results_fill_the_tree_and_rerun_failed_runs_only_the_failed_test(cx
 
 #[gpui_kit::test]
 fn a_mocha_test_runs_alone_from_its_line_and_rerun_failed_greps_the_failed_test(cx: &mut TestAppContext) {
-    let modules =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/mocha-app/node_modules/.bin/mocha");
-    if !has("npm") || !modules.exists() {
-        eprintln!("skipped: no npm, or no Mocha in fixtures/mocha-app (npm install there)");
+    if !installed("mocha-app", "mocha") {
         return;
     }
     let mut rig = rig_of(cx, "mocha-app");
@@ -335,7 +330,7 @@ fn a_mocha_test_runs_alone_from_its_line_and_rerun_failed_greps_the_failed_test(
     let at = text.find("it(\"rejects").unwrap();
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(at..at, cx)));
     let target = view.read_with(&rig.cx, |v, cx| v.context_target(cx)).unwrap();
-    assert_eq!(ide_gpui::targets::title(&target), "Run 'pricing > withTax > rejects a negative rate'");
+    assert_eq!(ide_gpui::exec::targets::title(&target), "Run 'pricing > withTax > rejects a negative rate'");
     rig.cx.simulate_keystrokes("ctrl-shift-r");
     let r = run.clone();
     rig.until("the exit", |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some_and(|c| c.is_some())));
@@ -349,7 +344,7 @@ fn a_mocha_test_runs_alone_from_its_line_and_rerun_failed_greps_the_failed_test(
     assert_eq!((counts.passed, counts.failed, counts.skipped), (1, 0, 0), "only that test ran: {counts:?}");
     let v = view.clone();
     rig.until("the passed icon", |cx| {
-        v.read_with(cx, |v, _| v.decor.marks.run_state(9) == Some(ide_gpui::testtree::Status::Passed))
+        v.read_with(cx, |v, _| v.decor.marks.run_state(9) == Some(ide_gpui::testing::testtree::Status::Passed))
     });
 
     let tab = run_failing_tests(&mut rig, &run);
@@ -359,7 +354,7 @@ fn a_mocha_test_runs_alone_from_its_line_and_rerun_failed_greps_the_failed_test(
     let failed = "intentionally fails (set OPENIDEA_FAIL=1)";
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), [["test/pricing.spec.js", "pricing", failed]]);
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.counts().passed), 4);
-    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx));
     rig.cx.run_until_parked();
     click(&mut rig, &format!("test-row-{failed}"), 1);
     let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
@@ -381,7 +376,11 @@ fn a_mocha_test_runs_alone_from_its_line_and_rerun_failed_greps_the_failed_test(
 /// Whether `fixtures/<fixture>` has `bin` installed (`npm install` there) and npm is on PATH.
 fn installed(fixture: &str, bin: &str) -> bool {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(fixture);
-    has("npm") && root.join("node_modules/.bin").join(bin).exists()
+    let found = root.join("node_modules/.bin").join(bin).exists();
+    if !found {
+        common::skipped("npm-fixtures", &format!("fixtures/{fixture} has no {bin} (npm install there)"));
+    }
+    found && has("npm")
 }
 
 fn path(parts: &[&str]) -> Vec<String> {
@@ -403,7 +402,7 @@ fn rerun_failed(rig: &mut Rig, run: &Entity<Run>, tab: usize) -> ide_run::RunCon
 #[gpui_kit::test]
 fn update_snapshots_rewrites_only_the_failed_jest_snapshot_once(cx: &mut TestAppContext) {
     if !installed("js-app", "jest") {
-        return eprintln!("skipped: no npm, or no Jest in fixtures/js-app (npm install there)");
+        return;
     }
     let mut rig = rig_of(cx, "js-app");
     let file = rig.project().join("test/inline.test.js");
@@ -413,7 +412,7 @@ fn update_snapshots_rewrites_only_the_failed_jest_snapshot_once(cx: &mut TestApp
     let tab = run_failing_tests(&mut rig, &run);
     let panel = tree(&rig, &run, tab);
     rig.until("both failures", |cx| panel.read_with(cx, |p, _| p.counts().failed == 2));
-    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx));
     rig.cx.run_until_parked();
     click(&mut rig, "tests-update-snapshots", 1);
     rig.until("the snapshot update", |cx| run.read_with(cx, |r, _| r.exit_code(tab) == Some(Some(0))));
@@ -427,7 +426,7 @@ fn update_snapshots_rewrites_only_the_failed_jest_snapshot_once(cx: &mut TestApp
 #[gpui_kit::test]
 fn jest_results_fill_the_tree_and_rerun_failed_runs_only_the_failed_test(cx: &mut TestAppContext) {
     if !installed("js-app", "jest") {
-        return eprintln!("skipped: no npm, or no Jest in fixtures/js-app (npm install there)");
+        return;
     }
     let mut rig = rig_of(cx, "js-app");
     let run = run(&rig);
@@ -443,7 +442,7 @@ fn jest_results_fill_the_tree_and_rerun_failed_runs_only_the_failed_test(cx: &mu
     for test in [&failed, &passed] {
         assert!(panel.read_with(&rig.cx, |p, _| p.duration_of(test)).is_some(), "the duration of {test:?}");
     }
-    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx));
     rig.cx.run_until_parked();
     click(&mut rig, "test-row-fails on request", 1);
     let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
@@ -466,7 +465,7 @@ const STOCK: &str = "npm:@warehouse/stock:test";
 #[gpui_kit::test]
 fn vitest_results_of_a_workspace_member_fill_the_tree_and_rerun_failed_runs_in_the_member(cx: &mut TestAppContext) {
     if !installed("vitest-app", "vitest") {
-        return eprintln!("skipped: no npm, or no Vitest in fixtures/vitest-app (npm install there)");
+        return;
     }
     let mut rig = rig_of(cx, "vitest-app");
     let run = run(&rig);
@@ -479,7 +478,7 @@ fn vitest_results_of_a_workspace_member_fill_the_tree_and_rerun_failed_runs_in_t
     let failed = path(&["test/stock.test.js", "Stock", "shipping", "fails on request"]);
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), std::slice::from_ref(&failed));
     assert!(panel.read_with(&rig.cx, |p, _| p.duration_of(&failed)).is_some(), "the failed test's duration");
-    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx));
     rig.cx.run_until_parked();
     click(&mut rig, "test-row-fails on request", 1);
     let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
@@ -500,7 +499,7 @@ fn vitest_results_of_a_workspace_member_fill_the_tree_and_rerun_failed_runs_in_t
 #[gpui_kit::test]
 fn a_vitest_test_in_a_workspace_member_runs_alone_from_the_member(cx: &mut TestAppContext) {
     if !installed("vitest-app", "vitest") {
-        return eprintln!("skipped: no npm, or no Vitest in fixtures/vitest-app (npm install there)");
+        return;
     }
     let mut rig = rig_of(cx, "vitest-app");
     let run = run(&rig);
@@ -515,7 +514,7 @@ fn a_vitest_test_in_a_workspace_member_runs_alone_from_the_member(cx: &mut TestA
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(at..at, cx)));
     let target = view.read_with(&rig.cx, |v, cx| v.context_target(cx)).unwrap();
-    assert_eq!(ide_gpui::targets::title(&target), "Run 'Stock > shipping > ships what is there'");
+    assert_eq!(ide_gpui::exec::targets::title(&target), "Run 'Stock > shipping > ships what is there'");
     rig.cx.simulate_keystrokes("ctrl-shift-r");
     let r = run.clone();
     rig.until("the exit", |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some_and(|c| c.is_some())));
@@ -532,14 +531,14 @@ fn a_vitest_test_in_a_workspace_member_runs_alone_from_the_member(cx: &mut TestA
     assert_eq!((counts.passed, counts.failed, counts.skipped), (1, 0, 0), "only that test: {counts:?}");
     let v = view.clone();
     rig.until("the passed icon", |cx| {
-        v.read_with(cx, |v, _| v.decor.marks.run_state(row) == Some(ide_gpui::testtree::Status::Passed))
+        v.read_with(cx, |v, _| v.decor.marks.run_state(row) == Some(ide_gpui::testing::testtree::Status::Passed))
     });
 }
 
 #[gpui_kit::test]
 fn a_failing_vitest_test_in_a_ts_file_is_red_in_the_tree_and_the_gutter(cx: &mut TestAppContext) {
     if !installed("ts-app", "vitest") {
-        return eprintln!("skipped: no npm, or no Vitest in fixtures/ts-app (npm install there)");
+        return;
     }
     let mut rig = rig_of(cx, "ts-app");
     let run = run(&rig);
@@ -550,12 +549,12 @@ fn a_failing_vitest_test_in_a_ts_file_is_red_in_the_tree_and_the_gutter(cx: &mut
     let failed = path(&["tests/cart.test.ts", "Cart", "intentionally fails (set OPENIDEA_FAIL=1)"]);
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), std::slice::from_ref(&failed));
     let status = |path: &[&str]| panel.read_with(&rig.cx, |p, _| p.state_of(&self::path(path)));
-    use ide_gpui::testtree::Status::{Failed, Passed};
+    use ide_gpui::testing::testtree::Status::{Failed, Passed};
     assert_eq!(status(&failed.iter().map(String::as_str).collect::<Vec<_>>()), Some(Failed));
     assert_eq!(status(&["tests/cart.test.ts", "money", "formats cents"]), Some(Passed));
     let counts = panel.read_with(&rig.cx, |p, _| p.counts());
     assert_eq!((counts.passed, counts.failed), (4, 1), "{counts:?}");
-    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx));
     rig.cx.run_until_parked();
     let row = "test-row-intentionally fails (set OPENIDEA_FAIL=1)";
     click(&mut rig, row, 1);
@@ -574,7 +573,7 @@ fn a_failing_vitest_test_in_a_ts_file_is_red_in_the_tree_and_the_gutter(cx: &mut
 #[gpui_kit::test]
 fn a_jasmine_spec_runs_alone_from_its_line_and_rerun_failed_filters_the_failed_spec(cx: &mut TestAppContext) {
     if !installed("jasmine-app", "jasmine") {
-        return eprintln!("skipped: no npm, or no Jasmine in fixtures/jasmine-app (npm install there)");
+        return;
     }
     let mut rig = rig_of(cx, "jasmine-app");
     let run = run(&rig);
@@ -589,7 +588,7 @@ fn a_jasmine_spec_runs_alone_from_its_line_and_rerun_failed_filters_the_failed_s
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(at..at, cx)));
     let target = view.read_with(&rig.cx, |v, cx| v.context_target(cx)).unwrap();
-    assert_eq!(ide_gpui::targets::title(&target), "Run 'cart > addItem > rejects a zero quantity'");
+    assert_eq!(ide_gpui::exec::targets::title(&target), "Run 'cart > addItem > rejects a zero quantity'");
     rig.cx.simulate_keystrokes("ctrl-shift-r");
     let r = run.clone();
     rig.until("the exit", |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some_and(|c| c.is_some())));
@@ -603,7 +602,7 @@ fn a_jasmine_spec_runs_alone_from_its_line_and_rerun_failed_filters_the_failed_s
     assert_eq!((counts.passed, counts.failed), (1, 0), "only that spec ran: {counts:?}");
     let v = view.clone();
     rig.until("the passed icon", |cx| {
-        v.read_with(cx, |v, _| v.decor.marks.run_state(row) == Some(ide_gpui::testtree::Status::Passed))
+        v.read_with(cx, |v, _| v.decor.marks.run_state(row) == Some(ide_gpui::testing::testtree::Status::Passed))
     });
 
     let tab = run_failing_tests(&mut rig, &run);
@@ -613,7 +612,7 @@ fn a_jasmine_spec_runs_alone_from_its_line_and_rerun_failed_filters_the_failed_s
     let failed = "intentionally fails (set OPENIDEA_FAIL=1)";
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed()), [[file, "cart", failed]]);
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.counts().passed), 4);
-    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx));
+    rig.ws.update_in(&mut rig.cx, |w, _, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx));
     rig.cx.run_until_parked();
     click(&mut rig, &format!("test-row-{failed}"), 1);
     let out = panel.read_with(&rig.cx, |p, _| p.selected_output().unwrap());
@@ -646,7 +645,6 @@ fn select(rig: &mut Rig, range: std::ops::Range<usize>) {
 #[gpui_kit::test]
 fn reformat_code_follows_the_projects_prettierrc_for_the_file_and_a_selection(cx: &mut TestAppContext) {
     if !has("prettier") {
-        eprintln!("skipped: no prettier on PATH");
         return;
     }
     let source = "const a = \"x\";\nconst b = \"y\";\n";
@@ -688,7 +686,6 @@ fn reformat_code_follows_the_projects_prettierrc_for_the_file_and_a_selection(cx
 #[gpui_kit::test]
 fn reformat_with_prettier_uses_prettier_without_a_configuration(cx: &mut TestAppContext) {
     if !has("prettier") {
-        eprintln!("skipped: no prettier on PATH");
         return;
     }
     let files: &[(&str, &[u8])] =
@@ -697,7 +694,7 @@ fn reformat_with_prettier_uses_prettier_without_a_configuration(cx: &mut TestApp
     rig.trust();
     open(&mut rig, "src/a.js");
     select(&mut rig, 0..0);
-    let in_menu = ide_gpui::menus::menus().iter().find(|m| m.name == "Code").is_some_and(|m| {
+    let in_menu = ide_gpui::shell::menus::menus().iter().find(|m| m.name == "Code").is_some_and(|m| {
         m.items.iter().any(|i| matches!(i, gpui_kit::MenuItem::Action { name, .. } if name == "Reformat with Prettier"))
     });
     assert!(in_menu, "the Code menu has Reformat with Prettier");
@@ -741,7 +738,7 @@ fn log_and_rfc_expand_with_tab_in_javascript_and_jsx(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_package_without_node_modules_offers_npm_install_and_install_runs_it(cx: &mut TestAppContext) {
     if !has("npm") {
-        return eprintln!("skipped: no npm");
+        return;
     }
     let package = br#"{"name": "app", "dependencies": {"local": "file:./local"}}"#;
     let mut rig = rig_with(cx, &[("package.json", package), ("local/package.json", br#"{"name": "local"}"#)]);
@@ -787,7 +784,7 @@ fn the_node_interpreter_is_chosen_from_the_detected_installs_and_npm_shows_the_f
         .map(|d| d.join(if cfg!(windows) { "node.exe" } else { "node" }))
         .find(|n| n.is_file())
     else {
-        return eprintln!("skipped: no node on PATH");
+        return common::skipped("node", "node is not on PATH");
     };
     let version = std::process::Command::new(&on_path).arg("--version").output().unwrap();
     let version = String::from_utf8_lossy(&version.stdout).trim().trim_start_matches('v').to_owned();
@@ -841,7 +838,7 @@ mod js_debug {
     use ide_core::event::DebugEvent;
     use ide_core::{DebugSessionId, IdeEvent};
     use ide_dap::{Breakpoint, DebugManager, SessionOwner};
-    use ide_gpui::{launch, runtypes, targets};
+    use ide_gpui::{exec::launch, exec::runtypes, exec::targets};
     use ide_run::RunConfig;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;

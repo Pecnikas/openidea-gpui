@@ -3,7 +3,7 @@
 use super::ui::{self, MenuEntry, RunCommand};
 use super::when::Facts;
 use crate::backend::Backend;
-use crate::ctxpop::Row;
+use crate::ui::ctxpop::Row;
 use gpui_kit::{AnyElement, App, Window};
 use serde::Serialize;
 use serde_json::json;

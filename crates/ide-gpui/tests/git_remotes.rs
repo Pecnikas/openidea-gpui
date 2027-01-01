@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::git::{Git, RemoteEditing, RemotesDialog, RepoState};
+use ide_gpui::vcs::git::{Git, RemoteEditing, RemotesDialog, RepoState};
 use std::path::PathBuf;
 
 fn model(rig: &Rig) -> Entity<Git> {
@@ -48,7 +48,7 @@ fn repo(rig: &mut Rig) -> (Entity<Git>, PathBuf, PathBuf) {
 
 fn dialog(rig: &mut Rig, git: &Entity<Git>) -> Entity<RemotesDialog> {
     let git = git.clone();
-    let d = rig.cx.update(|window, cx| ide_gpui::git::open_remotes(git, window, cx));
+    let d = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_remotes(git, window, cx));
     let probe = d.clone();
     rig.until("the remotes", |cx| probe.read_with(cx, |d, _| !d.remotes().is_empty()));
     d
