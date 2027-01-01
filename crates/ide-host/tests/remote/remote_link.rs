@@ -224,6 +224,19 @@ async fn global_settings_stay_here_and_project_settings_go_there() {
     assert!(!rig.there.project("main").unwrap().settings.effective().editor.soft_wrap);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_reads_the_value_the_project_has_on_its_machine() {
+    let rig = Rig::new().await;
+    std::fs::create_dir(rig.root.join(".openidea")).unwrap();
+    let file = rig.root.join(".openidea/settings.toml");
+    std::fs::write(&file, "[projectStructure]\nlinkedProjects = [\"tools\"]\n").unwrap();
+    rig.open().await;
+    let value = async |key: &str| ops::project::settings_value(&rig.here, "w7", key.into()).await.unwrap();
+    assert!(ops::project::settings_get(&rig.here, "w7").project_structure.linked_projects.is_empty());
+    assert_eq!(value("projectStructure.linkedProjects").await, r#"["tools"]"#);
+    assert_eq!(value("projectStructure.none").await, "null");
+}
+
 /// A server that greets and then goes silent, as one behind a dead link does.
 async fn silent_server(io: tokio::io::DuplexStream) {
     use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};

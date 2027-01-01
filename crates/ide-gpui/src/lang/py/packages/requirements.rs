@@ -207,7 +207,7 @@ impl Requirements {
             let _cancel = ide_core::task::on_cancel(id, move || {
                 stop_flag.store(true, std::sync::atomic::Ordering::SeqCst);
                 if let Some(request) = *stop_current.lock() {
-                    stop_host.cancel_request(request);
+                    ops::project::cancel_request(&stop_host, request);
                 }
             });
             let total = requirements.len() as f32;
@@ -235,18 +235,16 @@ impl Requirements {
                 });
                 let request = RequestId::next();
                 *current.lock() = Some(request);
-                let result = ops::sdk::python_pip(
-                    &host,
-                    &w,
-                    to.clone(),
-                    requirement.clone(),
-                    false,
-                    false,
-                    false,
-                    request,
-                    channel,
-                )
-                .await;
+                let (python, wanted) = (to.clone(), requirement.clone());
+                let result = match host.remote_link() {
+                    // The other machine restarts its type checkers after each one.
+                    Some(_) => {
+                        ops::sdk::sdk_python_pip(&host, &w, python, wanted, false, false, false, request, channel).await
+                    }
+                    None => {
+                        ops::sdk::python_pip(&host, &w, python, wanted, false, false, false, request, channel).await
+                    }
+                };
                 installed |= result.is_ok();
                 if let Err(e) = result
                     && !cancelled.load(std::sync::atomic::Ordering::SeqCst)

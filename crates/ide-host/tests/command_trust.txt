@@ -829,6 +829,7 @@ sdk_python_hatch_envs outside_restricted
 sdk_python_interpreter outside_restricted
 sdk_python_package_index outside_restricted
 sdk_python_packages outside_restricted
+sdk_python_packages_changed trusted
 sdk_python_pip outside_restricted
 sdk_python_project_interpreters outside_restricted
 sdk_python_sys_path outside_restricted
@@ -842,6 +843,7 @@ settings_project_blocked_commands always
 settings_removed_theme always
 settings_set always
 settings_take_warnings always
+settings_value always
 spell_check always
 spell_save_to_dictionary always
 spell_suggest always

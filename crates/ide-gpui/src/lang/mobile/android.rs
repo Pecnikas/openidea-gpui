@@ -248,11 +248,13 @@ pub fn select_variant(ws: &mut Workspace, window: &mut Window, cx: &mut Context<
 
 fn save_variant(ws: &mut Workspace, choice: Choice, cx: &mut Context<Workspace>) {
     let task = ws.backend().call(cx, move |host, w| async move {
-        let mut chosen = host.project(&w)?.settings.effective().languages.android.build_variants;
+        let key = "languages.android.buildVariants";
+        let mut chosen: std::collections::BTreeMap<String, String> =
+            crate::backend::project_setting(&host, &w, key).await?;
         chosen.extend(choice.modules.into_iter().map(|m| (m, choice.variant.clone())));
         let value = serde_json::to_string(&chosen).map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
         let scope = ide_workspace::SettingsScope::Project;
-        ops::project::settings_set(&host, &w, scope, "languages.android.buildVariants".into(), value).map(drop)
+        ops::project::settings_set(&host, &w, scope, key.into(), value).map(drop)
     });
     cx.spawn(async move |this, cx| {
         if let Err(e) = task.await {

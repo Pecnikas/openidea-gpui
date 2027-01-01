@@ -186,7 +186,7 @@ pub async fn prepare(
     mode: ProfileMode,
 ) -> IdeResult<ProfilePrepared> {
     host.require_trust(window)?;
-    let project = host.project(window)?;
+    let project = crate::backend::project_here(host, window)?;
     let (root, cache) = (project.root.clone(), project.cache_dir.join("profiles"));
     let python = project.settings.effective().languages.python.profiler.clone();
     let config = if config.kind == "dotnet" && mode == ProfileMode::Cpu {
