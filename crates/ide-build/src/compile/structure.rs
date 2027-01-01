@@ -1435,7 +1435,7 @@ pub fn structure_build(
     }
 
     let lock = ctx.service.lock(&state_root);
-    let _guard = lock.lock().unwrap();
+    let _guard = lock.lock();
     let title = module_name(ctx.root);
     on_event(BuildEvent::Started { system: BuildSystem::Javac, title: title.clone() });
 
@@ -1547,7 +1547,7 @@ pub fn structure_build_war(
     let started = Instant::now();
     let state_root = ctx.cache.join("structure-build");
     let lock = ctx.service.lock(&state_root);
-    let _guard = lock.lock().unwrap();
+    let _guard = lock.lock();
 
     let title = artifact.name.clone();
     on_event(BuildEvent::Started { system: BuildSystem::Javac, title: title.clone() });

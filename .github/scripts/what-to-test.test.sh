@@ -22,6 +22,10 @@ expect "$everything" 'modified\tREADME.md\nmodified\tcrates/ide-core/src/lib.rs\
 expect "$everything" 'modified\tcrates/ide-vcs/tests/common/mod.rs\n'
 expect "$everything" ''
 expect 'run=targets targets=ide-sdk:nvmrc' 'modified\tcrates/ide-sdk/tests/nvmrc.rs\nremoved\tcrates/ide-sdk/tests/gone.rs\n'
+expect 'run=targets targets=ide-host:vcs:svn' 'modified\tcrates/ide-host/tests/vcs/svn.rs\n'
+expect 'run=targets targets=ide-host:vcs ide-host:vcs:svn' 'modified\tcrates/ide-host/tests/vcs/main.rs\nadded\tcrates/ide-host/tests/vcs/svn.rs\n'
+expect "$everything" 'modified\tcrates/ide-host/tests/common/mod.rs\n'
+expect "$everything" 'modified\tcrates/ide-host/tests/vcs/svn/plugin_commit.rs\n'
 
 # A long list is still being written when the answer is clear. The writer must not be ended by that.
 for files in 100 3000; do
