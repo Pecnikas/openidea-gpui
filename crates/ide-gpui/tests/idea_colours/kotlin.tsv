@@ -112,7 +112,7 @@ kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	<reified K, V>
 kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	<reified K, V>	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	it.key is K	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	where K : Any =	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
-kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	.firstValue(): V?	V	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	(): V? where	V	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	@file:Suppress("unused", 	@file:Suppress	KOTLIN_ANNOTATION	#b3ae60	#9e880d	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	typealias Loader<T>	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	(id: String) -> T	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
@@ -149,3 +149,7 @@ kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	listOf(3).plus(4)
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	""".trimIndent())	trimIndent	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	this@with.toString()	this	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	this@with.toString()	@with	KOTLIN_LABEL	#32b8af	#4a86e8	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	compareTo other.count	count	KOTLIN_INSTANCE_PROPERTY+KOTLIN_MUTABLE_VARIABLE	#c77dbb underline #84868c	#871094 underline #000000	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	${pairs.size} pairs	.	KOTLIN_OPERATION_SIGN	#bcbec4	text	code in a template
+ktor-app/src/main/kotlin/com/example/orders/SiteRoutes.kt	${call.parameters["name"] ?: "you"}	[	KOTLIN_OPERATION_SIGN	#bcbec4	text	code in a template
+ktor-app/src/main/kotlin/com/example/orders/SiteRoutes.kt	${call.parameters["name"] ?: "you"}	?:	KOTLIN_OPERATION_SIGN	#bcbec4	text	code in a template
