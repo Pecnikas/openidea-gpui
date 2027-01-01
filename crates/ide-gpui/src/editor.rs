@@ -286,6 +286,7 @@ pub struct DocView {
     pub csharp_unused: crate::csharpunused::Check,
     pub httpjson: Option<Task<()>>,
     pub workflow_needs: Option<Task<()>>,
+    pub ci_names: Option<Task<()>>,
     pub editorconfig: Option<Task<()>>,
     pub mdproblems: Option<Task<()>>,
     pub pomdup: crate::pomdup::Check,
@@ -730,6 +731,15 @@ impl DocView {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
+        if crate::cinames::applies(&info.path) {
+            for producer in crate::cinames::PRODUCERS {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
+            if provider.is_some() && !info.read_only {
+                let fixes = crate::cinames::Fixes { backend: backend.clone(), path: info.path.to_path_buf() };
+                state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+            }
+        }
         if crate::pomdup::is_xml(&info.path) {
             for producer in std::iter::once(crate::pomdup::PRODUCER).chain(crate::pommodel::PRODUCERS) {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
@@ -955,6 +965,7 @@ impl DocView {
             csharp_unused: Default::default(),
             httpjson: None,
             workflow_needs: None,
+            ci_names: None,
             editorconfig: None,
             mdproblems: None,
             pomdup: Default::default(),
@@ -1064,6 +1075,7 @@ impl DocView {
         crate::csharpunused::schedule(&mut this, cx);
         crate::httpjson::schedule(&mut this, true, cx);
         crate::workflowneeds::schedule(&mut this, true, cx);
+        crate::cinames::schedule(&mut this, true, cx);
         crate::editorconfig::schedule(&mut this, true, cx);
         crate::mdproblems::schedule(&mut this, true, cx);
         crate::pomdup::schedule(&mut this, true, cx);
@@ -3208,6 +3220,7 @@ impl DocView {
         crate::pydantic::schedule(self, false, cx);
         crate::httpjson::schedule(self, false, cx);
         crate::workflowneeds::schedule(self, false, cx);
+        crate::cinames::schedule(self, false, cx);
         crate::editorconfig::schedule(self, false, cx);
         crate::mdproblems::schedule(self, false, cx);
         crate::pomdup::schedule(self, false, cx);
@@ -4379,6 +4392,7 @@ impl DocView {
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         decor::backend_event(self, event, cx);
         crate::pydantic::on_event(self, event, cx);
+        crate::cinames::on_event(self, event, cx);
         crate::csharpunused::on_event(self, event, cx);
         crate::pomdup::on_event(self, event, cx);
         crate::configinspect::on_event(self, event, cx);
