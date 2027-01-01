@@ -72,6 +72,7 @@ impl Run {
                 TestEvt::ShowDiff { name, comparison } => {
                     show_values(&this.workspace, this.window.get(), name, comparison.clone(), cx)
                 }
+                TestEvt::Failed(why) => this.tell(why.clone(), cx),
                 TestEvt::UpdateSnapshots => match panel.read(cx).snapshot_runs(&rerun_of) {
                     Ok(runs) => this.start_in_turn(runs, 1, true, cx),
                     Err(why) => this.tell(why, cx),

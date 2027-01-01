@@ -1,6 +1,6 @@
-//! Deployment (`features/deployment`): Tools › Deployment › Configuration…, Upload to the default server,
-//! Sync with Deployed and the Remote Host tool window. Remote work that fails for an unknown host key or a
-//! missing or wrong password asks for it and tries again, the way the web version's `withSsh` does.
+//! Deployment: Tools › Deployment › Configuration…, Upload to the default server, Sync with Deployed and the Remote
+//! Host tool window. Remote work that fails for an unknown host key or a missing or wrong password asks for it and
+//! tries again.
 
 use crate::backend::Backend;
 use crate::shell::workspace::Workspace;
@@ -110,7 +110,7 @@ pub enum Remedy {
     Secret,
 }
 
-/// What the user can do about a failed connection (`model.ts` `sshRemedy`).
+/// What the user can do about a failed connection.
 pub fn remedy(kind: ErrorKind, message: &str, auth: SshAuth) -> Option<Remedy> {
     if message.starts_with("Unknown SSH host key") {
         return Some(Remedy::TrustHostKey);
@@ -132,7 +132,7 @@ pub fn remedy(kind: ErrorKind, message: &str, auth: SshAuth) -> Option<Remedy> {
     None
 }
 
-/// The default choice of Sync with Deployed for a file (`model.ts` `defaultSyncAction`).
+/// The default choice of Sync with Deployed for a file.
 pub fn default_action(status: SyncStatus) -> Option<SyncAction> {
     match status {
         SyncStatus::LocalOnly | SyncStatus::LocalNewer | SyncStatus::Different => Some(SyncAction::Upload),
@@ -249,9 +249,6 @@ pub fn server_from(
     (ssh, server)
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Password prompt
-
 pub enum PasswordEvent {
     /// The password and whether to save it; `None` when cancelled.
     Answer(Option<(String, bool)>),
@@ -335,9 +332,6 @@ impl Render for PasswordPrompt {
         )
     }
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// Deployment Configuration
 
 pub enum ConfigEvent {
     Add(ServerForm),
@@ -669,9 +663,6 @@ impl Render for ConfigDialog {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// Sync with Deployed
-
 pub enum SyncEvent {
     Run(Vec<SyncStep>),
     Close,
@@ -826,9 +817,6 @@ impl Render for SyncDialog {
         )
     }
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// Remote Host tool window
 
 /// Sets the SSH configurations apart from the deployment servers in [`RemoteHostPanel::server`].
 const SSH_PREFIX: &str = "ssh:";

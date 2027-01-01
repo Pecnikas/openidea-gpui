@@ -84,15 +84,15 @@ impl Git {
         });
         let key = self.key.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let found = task.await.unwrap_or_default();
+            let found = task.await;
             this.update_in(cx, |this, window, cx| {
                 if !this.still_in(key.as_ref(), cx) {
                     return;
                 }
-                if found.is_empty() {
-                    this.commit_large_checked(request, window, cx);
-                } else {
-                    this.ask_todos(found, request, window, cx);
+                match found {
+                    Ok(found) if found.is_empty() => this.commit_large_checked(request, window, cx),
+                    Ok(found) => this.ask_todos(found, request, window, cx),
+                    Err(e) => this.ask_unchecked(e.message, Self::commit_large_checked, request, window, cx),
                 }
             })
             .ok();
@@ -161,20 +161,50 @@ impl Git {
         });
         let key = self.key.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let large = task.await.unwrap_or_default();
+            let large = task.await;
             this.update_in(cx, |this, window, cx| {
                 if !this.still_in(key.as_ref(), cx) {
                     return;
                 }
-                if large.is_empty() {
-                    this.commit_plugin_checked(request, window, cx);
-                } else {
-                    this.ask_large_files(large, limit_mb, request, window, cx);
+                match large {
+                    Ok(large) if large.is_empty() => this.commit_plugin_checked(request, window, cx),
+                    Ok(large) => this.ask_large_files(large, limit_mb, request, window, cx),
+                    Err(e) => this.ask_unchecked(e.message, Self::commit_plugin_checked, request, window, cx),
                 }
             })
             .ok();
         })
         .detach();
+    }
+
+    /// A check of the files failed with `error`: `next` goes on without it when the user wants to commit anyway.
+    fn ask_unchecked(
+        &mut self,
+        error: String,
+        next: fn(&mut Self, CommitRequest, &mut Window, &mut Context<Self>),
+        request: CommitRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (git, key) = (cx.entity(), self.key.clone());
+        let prompt = Prompt {
+            title: crate::app::locale::text("The files could not be checked").to_string(),
+            body: error,
+            input: None,
+            choices: vec![
+                Choice::new("Commit Anyway", move |_, window, cx| {
+                    git.update(cx, |g, cx| {
+                        if g.still_in(key.as_ref(), cx) {
+                            next(g, request, window, cx);
+                        }
+                    })
+                }),
+                Choice::cancel(),
+            ],
+        };
+        if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
+            overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        }
     }
 
     fn ask_large_files(
