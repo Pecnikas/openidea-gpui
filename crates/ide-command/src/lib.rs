@@ -323,10 +323,14 @@ fn expand_command(opts: Opts, mut f: ItemFn) -> syn::Result<T2> {
             #[allow(unused_imports)]
             use super::*;
             pub const TRUST: crate::catalogue::TrustClass = crate::catalogue::TrustClass::#trust;
-            /// The JSON-RPC handler.
-            pub async fn rpc(c: crate::rpc::Call) -> crate::IdeResult<impl ::serde::Serialize + use<>> {
-                #plugins
-                #invoke
+            /// The JSON-RPC handler. The future is boxed here, where its type is known, so that `Send` is proven once
+            /// for each command and the dispatcher's table holds plain fn pointers.
+            pub(crate) fn rpc(c: crate::rpc::Call) -> crate::rpc::CommandFuture {
+                ::std::boxed::Box::pin(async move {
+                    #plugins
+                    let reply: crate::IdeResult<_> = #invoke;
+                    crate::rpc::reply(reply?)
+                })
             }
         }
     })
@@ -384,7 +388,7 @@ pub fn domain(input: TokenStream) -> TokenStream {
 
         /// Adds this module's commands to the server.
         pub(crate) fn register(d: &mut crate::rpc::Dispatcher) {
-            #( d.add(#names, #modules::TRUST, #modules::rpc); )*
+            #( d.add_command(#names, #modules::TRUST, #modules::rpc); )*
         }
     }
     .into()
