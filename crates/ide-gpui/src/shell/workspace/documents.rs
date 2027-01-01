@@ -322,7 +322,7 @@ impl Workspace {
         .detach();
     }
 
-    /// A file is recent when its tab becomes active, not only when it is opened (`tracking.ts`).
+    /// A file is recent when its tab becomes active, not only when it is opened.
     pub(super) fn mark_recent(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(path) = path.filter(|p| self.recent_marked.as_ref() != Some(p)) else { return };
         self.recent_marked = Some(path.clone());

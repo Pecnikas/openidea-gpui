@@ -12,7 +12,7 @@ pub enum Menu {
     Profiles,
 }
 
-/// The icon of a configuration kind in the chooser (`configIcon` of the web version).
+/// The icon of a configuration kind in the chooser.
 pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
     match kind {
         "make" => "file-makefile",
@@ -187,7 +187,7 @@ impl RunBar {
         rows
     }
 
-    /// Lists the enabled profiles afresh (saved ones, then presets), as the web chooser does when it opens.
+    /// Lists the enabled profiles afresh (saved ones, then presets).
     fn load_profiles(&mut self, cx: &mut Context<Self>) {
         self.profiles = None;
         let backend = self.workspace.read_with(cx, |w, _| w.backend().clone());
