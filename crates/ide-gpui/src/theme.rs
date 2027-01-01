@@ -465,6 +465,7 @@ const YELLOW: u32 = 0xb58900;
 const ORANGE: u32 = 0xcb4b16;
 const RED: u32 = 0xdc322f;
 const MAGENTA: u32 = 0xd33682;
+const VIOLET: u32 = 0x6c71c4;
 const BLUE: u32 = 0x268bd2;
 const CYAN: u32 = 0x2aa198;
 const GREEN: u32 = 0x859900;
@@ -1167,6 +1168,26 @@ fn doc_tags(id: &str, keyword: u32, plain: u32) -> Vec<(&'static str, u32)> {
     [("comment.doc.tag", tag), ("comment.doc.value", value)].into_iter().chain(markup).collect()
 }
 
+/// The words of Kotlin DSLs (`paintedhl.rs`): builders, their entries, calls, names, and the parameters of a path.
+/// Hues the other syntax colours of the scheme leave free, no brighter than those.
+fn dsl(id: &str, red_green: bool) -> [(&'static str, u32); 5] {
+    let [structure, entry, call, name, parameter] = match id {
+        "dark" if red_green => [0xa9b8e8, 0xd9af6c, 0x66a6ff, 0xd8cba6, 0x828eba],
+        "light" if red_green => [0x4a5d8f, 0x8a6100, 0x1f67c9, 0x6b5f3a, 0x004b9f],
+        "dark" => [0xa99cf0, 0xd5b778, 0x78aee0, 0x62b8a6, 0xc77dbb],
+        "light" => [0x6b4fbb, 0x935a00, 0x1f6bb0, 0x00766a, 0x871094],
+        "dark-hc" => [0xc8bdff, 0xf0d28c, 0xa6d2ff, 0x8fe0cf, 0xe0a0d6],
+        _ => [VIOLET, ORANGE, BLUE, YELLOW, MAGENTA],
+    };
+    [
+        ("dsl.structure", structure),
+        ("dsl.entry", entry),
+        ("dsl.call", call),
+        ("dsl.name", name),
+        ("dsl.parameter", parameter),
+    ]
+}
+
 /// The colour of Java's and Kotlin's type parameters; `None` keeps the type colour.
 fn type_parameter(id: &str) -> Option<u32> {
     match id {
@@ -1315,6 +1336,9 @@ fn syntax(id: &str, red_green: bool) -> serde_json::Value {
     for (name, color) in doc_tags(id, s.keyword, s.plain) {
         syntax[name] = style(h(color));
     }
+    for (name, color) in dsl(id, red_green) {
+        syntax[name] = style(h(color));
+    }
     if id == "light" {
         syntax["comment.doc.tag"]["underline"] = true.into();
         syntax["comment.doc.markup"]["background"] = hex(h(0xe2ffe2)).into();
@@ -1394,6 +1418,11 @@ pub const LANGUAGE_ATTRIBUTES: &[(&str, &str, &[&str], &[&str])] = &[
     ("jsonString", "String", JSON, &["string"]),
     ("jsonValidEscape", "Valid escape sequence", JSON, &["string.escape"]),
     ("jsonInvalidEscape", "Invalid escape sequence", JSON, &["string.escape.invalid"]),
+    ("kotlin.dslStructure", "DSL › Builder", KOTLIN, &["dsl.structure"]),
+    ("kotlin.dslEntry", "DSL › Route, definition", KOTLIN, &["dsl.entry"]),
+    ("kotlin.dslCall", "DSL › Request, answer", KOTLIN, &["dsl.call"]),
+    ("kotlin.dslName", "DSL › Plugin, qualifier", KOTLIN, &["dsl.name"]),
+    ("kotlin.dslParameter", "DSL › Path parameter", KOTLIN, &["dsl.parameter"]),
     ("kotlin.typeParameter", "Classes › Type parameter", KOTLIN, &["type.parameter"]),
     ("rust.macro", "Functions › Macro", RUST, &["function.call.macro", "function.macro"]),
     ("rust.self", "Parameters › Self parameter", RUST, &["variable.self", "variable.builtin"]),
@@ -1487,10 +1516,25 @@ const SYNTAX_TOKENS: &[(&str, &[&str])] = &[
     ("--syn-escape", &["string.escape"]),
     ("--syn-regexp", &["string.regex"]),
     ("--syn-tag", &["tag"]),
+    // A theme without these has the colours of what they are like (`DSL_LIKE`).
+    ("--syn-dsl-structure", &["dsl.structure"]),
+    ("--syn-dsl-entry", &["dsl.entry"]),
+    ("--syn-dsl-call", &["dsl.call"]),
+    ("--syn-dsl-name", &["dsl.name"]),
+    ("--syn-dsl-parameter", &["dsl.parameter"]),
     ("--syn-link", &["link_text", "link_uri"]),
     ("--syn-markup-heading", &["title"]),
     ("--fg-unused", &["comment.inactive"]),
     ("--fg-inlay", &["hint", "predictive"]),
+];
+
+/// The syntax colours the words of a DSL take in a theme file that has none for them.
+const DSL_LIKE: [(&str, &str); 5] = [
+    ("dsl.structure", "function"),
+    ("dsl.entry", "function"),
+    ("dsl.call", "function"),
+    ("dsl.name", "attribute"),
+    ("dsl.parameter", "string.escape"),
 ];
 
 /// Whether a theme file sets colours of the editor, not only of the windows around it.
@@ -1530,6 +1574,11 @@ fn apply_syntax_tokens(syntax: &mut serde_json::Value, tokens: &std::collections
     }
     // The scheme's own colours for C# or Rust belong to the colours just replaced.
     if painted {
+        for (name, like) in DSL_LIKE {
+            if token_color(tokens, &format!("--syn-{}", name.replace('.', "-"))).is_none() {
+                syntax[name] = syntax[like].clone();
+            }
+        }
         syntax["languages"] = serde_json::json!({});
     }
 }

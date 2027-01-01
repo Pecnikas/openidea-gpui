@@ -247,9 +247,16 @@ impl DocView {
             _ => Vec::new(),
         };
         let grammar = state.language_name();
-        inspect(last.as_ref(), state.text(), state.cursor(), &servers, |n| {
-            HighlightStyleResolver::style_in(&*theme, &grammar, n)
-        })
+        let style = |n: &str| HighlightStyleResolver::style_in(&*theme, &grammar, n);
+        let mut outcome = inspect(last.as_ref(), state.text(), state.cursor(), &servers, style);
+        // The words of a DSL keep the editor's colour whatever the server says.
+        if let Outcome::Token(found) = &mut outcome
+            && let Some(name) = crate::paintedhl::painter(&self.language, &self.path)
+                .and_then(|painter| crate::paintedhl::at(painter, state.text(), state.cursor()))
+        {
+            found.applied = Applied::Highlight { name, colour: style(name).and_then(|s| s.color) };
+        }
+        outcome
     }
 
     /// The state of the servers of this file as the host already knows it; nothing is asked of a server.

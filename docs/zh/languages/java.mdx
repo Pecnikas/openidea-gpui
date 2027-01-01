@@ -171,6 +171,17 @@ detekt 2 有一些需要类型信息的规则，例如 `UnusedVariable`、`Sleep
 
 **Secret in a string literal** 会标记赋给以 `password`、`secret`、`token`、`apiKey` 等结尾的名称的字符串字面量。该检查默认关闭，可在 **设置 › 编辑器 › 检查** 中开启。占位符、字符串模板和测试源码不会被标记。
 
+### Ktor、Koin 和协程的颜色
+
+使用 [Ktor](https://ktor.io)、[Koin](https://insert-koin.io) 或协程的 Kotlin 文件会按用途区分这些 DSL 中的词。颜色不需要语言服务器，服务器响应后也保持不变：
+
+- 构建器：`routing`、`route`、`authenticate`、`install`、`HttpClient`、`module`、`startKoin`、`launch`、`withContext`、`flow`。
+- 条目：HTTP 方法、`webSocket`、`sse`、`staticResources`、StatusPages 的 `exception`，以及 Koin 的定义（`single`、`factoryOf`、`viewModel`）。
+- 请求与响应：`call.respond…`、`call.receive…`、`setBody`、`bearerAuth`、Koin 的 `get()` 和 `by inject()`、`collect`、`emit`。
+- 插件、引擎和限定符的名称，以及路由路径中非字面文本的部分：`{id}`、`{name?}`、`{path...}` 和 `*`。
+
+只有从这些库导入的词，或位于提供该词的代码块中的词才会着色：Map 或其他库的 `get` 与普通函数相同。`map`、`filter` 等 Flow 操作符保持普通颜色。可在 **设置 › 编辑器 › 配色方案** 中用属性 id `kotlin.dslStructure`、`kotlin.dslEntry`、`kotlin.dslCall`、`kotlin.dslName` 和 `kotlin.dslParameter` 修改颜色。
+
 ## 文档注释
 
 在方法、构造函数、record 或泛型类型上方输入 `/**`（或用于 Java 23 Markdown 文档注释的 `///`）后按回车，会按声明列出 `@param`、`@return` 和 `@throws`，光标停在摘要行。可用 **Settings › Editor › General › Smart Keys** 中的 **Insert documentation comment stub** 关闭。在注释中按回车会以 `*` 或 `///` 续行。标签、`@param` 的参数名、HTML 以及 Markdown 注释中的 `[链接]` 会高亮显示。

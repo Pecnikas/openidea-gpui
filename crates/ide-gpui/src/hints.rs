@@ -335,6 +335,30 @@ fn with_embedded(tokens: Vec<lsp_types::SemanticToken>, embedded: &[[u32; 4]]) -
         .collect()
 }
 
+/// `tokens` without those on the words the editor paints itself (`paintedhl.rs`): a server knows them as functions only.
+fn without_painted(tokens: Vec<lsp_types::SemanticToken>, painted: &[[u32; 3]]) -> Vec<lsp_types::SemanticToken> {
+    if painted.is_empty() {
+        return tokens;
+    }
+    let (mut line, mut start, mut next, mut prev) = (0, 0, 0, (0, 0));
+    let mut out = Vec::with_capacity(tokens.len());
+    for t in tokens {
+        start = if t.delta_line == 0 { start + t.delta_start } else { t.delta_start };
+        line += t.delta_line;
+        while painted.get(next).is_some_and(|p| (p[0], p[1] + p[2]) <= (line, start)) {
+            next += 1;
+        }
+        // One that reaches over several words, such as the string of a path, has the colour of its grammar then.
+        if painted.get(next).is_some_and(|p| (p[0], p[1]) < (line, start + t.length)) {
+            continue;
+        }
+        let delta_start = if line == prev.0 { start - prev.1 } else { start };
+        out.push(lsp_types::SemanticToken { delta_line: line - prev.0, delta_start, ..t });
+        prev = (line, start);
+    }
+    out
+}
+
 /// `types` without the one clangd reports inactive code as: that code keeps its syntax colours.
 fn without_comments(types: &[String]) -> Vec<String> {
     types.iter().map(|t| if t == "comment" { String::new() } else { t.clone() }).collect()
@@ -366,6 +390,10 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
         let (host, language) = (provider.backend().host.clone(), provider.language(cx));
         let c_family = provider.is_c_family(cx);
         let dim = provider.dims_inactive();
+        let painter = provider.view().upgrade().and_then(|v| {
+            let v = v.read(cx);
+            crate::paintedhl::painter(&v.language, &v.path)
+        });
         cx.spawn(async move |cx| {
             let len = text.len();
             let off = cx.update(|cx| {
@@ -471,7 +499,10 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
                     let data = tokens.as_ref().map_or_else(Vec::new, |t| {
                         let types =
                             if c_family && !dim { without_comments(&t.token_types) } else { t.token_types.clone() };
-                        delta_tokens(&t.data, &types, &t.token_modifiers, &file, line)
+                        let data = delta_tokens(&t.data, &types, &t.token_modifiers, &file, line);
+                        let painted =
+                            painter.map(|p| crate::paintedhl::places(&crate::paintedhl::paints(p, &text), &text));
+                        without_painted(data, &painted.unwrap_or_default())
                     });
                     (with_embedded(data, &embedded), tokens, text, file)
                 })
@@ -1803,6 +1834,25 @@ mod tests {
         delta_tokens(&data, &[kind.to_owned()], &mods, &file, lines(word))
             .first()
             .map_or("none", |t| TOKEN_TYPES[t.token_type as usize])
+    }
+
+    /// The server calls them functions; the words of a DSL keep the colours they had before it answered.
+    #[test]
+    fn tokens_on_painted_words_are_left_out() {
+        let token = |delta_line, delta_start, length| lsp_types::SemanticToken {
+            delta_line,
+            delta_start,
+            length,
+            token_type: 0,
+            token_modifiers_bitset: 0,
+        };
+        let text = Rope::from("import io.ktor.server.routing.routing\nval é = routing { trim() }\nval b = 1");
+        let painter = crate::paintedhl::painter("kotlin", std::path::Path::new("A.kt")).unwrap();
+        let painted = crate::paintedhl::places(&crate::paintedhl::paints(painter, &text), &text);
+        assert_eq!(painted, [[1, 8, 7]]);
+        let tokens = vec![token(1, 4, 1), token(0, 4, 7), token(0, 10, 4), token(1, 4, 1)];
+        assert_eq!(without_painted(tokens.clone(), &painted), [token(1, 4, 1), token(0, 14, 4), token(1, 4, 1)]);
+        assert_eq!(without_painted(tokens.clone(), &[]), tokens);
     }
 
     #[test]
