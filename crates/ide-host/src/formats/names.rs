@@ -63,12 +63,25 @@ impl Formats {
         Some(vec![Location::file(found.path.clone(), *above)])
     }
 
+    /// Whether the names of the document are found here and not by a server.
+    pub(crate) fn finds_names(&self, doc: DocId) -> bool {
+        self.format_of(doc).is_some()
+    }
+
+    /// Where the name at `pos` is declared, which on the declaration is that place, unlike [`Self::definition`].
+    pub(crate) async fn declaration(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Location> {
+        if let Some(found) = self.name_at(doc, pos).await.filter(|f| f.declared.contains(&f.here)) {
+            return Some(Location::file(found.path, found.here));
+        }
+        self.definition(doc, pos).await?.into_iter().next()
+    }
+
     pub async fn references(self: &Arc<Self>, doc: DocId, pos: Pos, declaration: bool) -> Option<References> {
         self.format_of(doc)?;
         let locations = self
             .ask_within(SEARCH_WAIT, doc, move |of, context| {
                 let offset = Document::new(&of.text).pos_to_byte(pos);
-                locations(of, ide_formats::references(of.file(), offset, context))
+                locations(of, ide_formats::references(of.file(), offset, context, declaration))
             })
             .await
             .unwrap_or_default();
@@ -93,7 +106,7 @@ impl Formats {
     pub async fn renamable(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Range> {
         let own = self.ask(doc, move |of, context| {
             let document = Document::new(&of.text);
-            let span = of.format.support()?.renamable(of.file(), document.pos_to_byte(pos), context)?;
+            let span = ide_formats::renamable(of.file(), document.pos_to_byte(pos), context)?;
             Some(range(&document, &span))
         });
         if let Some(Some(own)) = own.await {
@@ -106,8 +119,7 @@ impl Formats {
         let new = name.to_owned();
         let changes = self.ask_within(SEARCH_WAIT, doc, move |of, context| {
             let offset = Document::new(&of.text).pos_to_byte(pos);
-            let changes = of.format.support().map(|s| s.renamed(of.file(), offset, &new, context));
-            edits(of, changes.unwrap_or_default())
+            edits(of, ide_formats::renamed(of.file(), offset, &new, context))
         });
         if let Some(files) = changes.await.filter(|files| !files.is_empty()) {
             return Some(WorkspaceEdit { files, ..WorkspaceEdit::default() });

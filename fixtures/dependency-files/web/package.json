@@ -1,0 +1,46 @@
+{
+  "name": "openidea-fixture-web",
+  "version": "1.4.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@9.15.0",
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port $PORT",
+    "prebuild": "npm run clean && npm run typecheck",
+    "build": "cross-env NODE_ENV=production vite build --mode=production",
+    "postbuild": "node scripts/report.js > dist/report.txt",
+    "preview": "vite preview",
+    "clean": "rimraf dist",
+    "typecheck": "tsc -p . --noEmit",
+    "lint": "run-p \"lint:*\"",
+    "lint:js": "eslint . --max-warnings 0",
+    "lint:css": "stylelint \"src/**/*.css\"",
+    "test": "vitest run --coverage",
+    "ci": "pnpm lint && pnpm test && npm run biuld",
+    "start": "concurrently -n web,api \"npm:dev\" \"node server.js | tee server.log\""
+  },
+  "dependencies": {
+    "react": "^18.2.0",
+    "react-dom": "~18.2.0",
+    "@tanstack/react-query": ">=5.0.0 <6",
+    "@fixture/core": "workspace:*",
+    "lodash": "npm:lodash-es@4.17.21",
+    "tiny-logger": "git+https://example.com/tiny-logger.git#v2",
+    "local-theme": "file:../theme"
+  },
+  "devDependencies": {
+    "vite": "^5.4.0",
+    "typescript": "5.6.x",
+    "vitest": "latest"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  }
+}

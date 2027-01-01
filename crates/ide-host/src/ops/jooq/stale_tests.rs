@@ -36,7 +36,7 @@ fn found(migrations: &[(&str, &str)], tables: &[(&str, &str)], others: &[(&str, 
         write(&format!("src/generated/kotlin/com/example/db/tables/{table}.kt"), &class(table, columns));
     }
     others.iter().for_each(|(name, text)| write(name, text));
-    let index = read_index(&[(root.clone(), Vec::new())], &[]);
+    let index = read_index(&[(root.clone(), Vec::new())], &[], &std::collections::HashMap::new());
     let Some(migrations) = index.get(&root) else { return Vec::new() };
     let mut found: Vec<String> = check(migrations, &root, &root, vec![root.join("src/generated/kotlin")])
         .iter()
@@ -183,7 +183,7 @@ fn names_need_not_be_ascii_and_lines_may_end_as_on_windows() {
 fn the_fixture_is_behind_its_last_migration_only() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kotlin-jooq");
     let root = dunce::canonicalize(root).unwrap();
-    let index = read_index(&[(root.clone(), Vec::new())], &[]);
+    let index = read_index(&[(root.clone(), Vec::new())], &[], &std::collections::HashMap::new());
     let found = check(&index[&root], &root, &root, vec![root.join("src/generated/kotlin")]);
     let [one] = &found[..] else { panic!("{found:?}") };
     assert_eq!((one.table.as_str(), one.column.as_deref(), one.missing), ("orders", Some("note"), true));

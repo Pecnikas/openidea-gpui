@@ -584,6 +584,9 @@ pub struct Workspace {
     mcp_reported: Option<String>,
     mcp_report: Option<Task<()>>,
     mcp_watch: Option<(EntityId, Subscription)>,
+    /// The files whose problems changed since the MCP server was told, `None` for all of them, and the report on its way.
+    mcp_problems: Option<HashSet<PathBuf>>,
+    mcp_problems_report: Option<Task<()>>,
     /// The text tab used last: the view that showed it and the tab it belongs to.
     mcp_last_text: Option<(WeakEntity<DocView>, WeakEntity<DocView>)>,
     /// File › New Project, while open.
@@ -1324,6 +1327,10 @@ impl Workspace {
                 IntelEvent::Diagnostics(path, _) => {
                     this.post_plugin_event(ide_plugin::WorkbenchEvent::ProblemsChanged, cx);
                     this.plugin_problems_changed(path, cx);
+                    if let Some(changed) = &mut this.mcp_problems {
+                        changed.insert(path.clone());
+                    }
+                    this.schedule_mcp_problems(cx);
                     cx.notify()
                 }
                 _ => {}
@@ -1528,6 +1535,8 @@ impl Workspace {
             mcp_reported: None,
             mcp_report: None,
             mcp_watch: None,
+            mcp_problems: None,
+            mcp_problems_report: None,
             mcp_last_text: None,
             whats_new_pending: false,
             welcome_plugins: None,
@@ -2347,6 +2356,40 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Tells the MCP server what the Problems window shows, a while after it changed and one report after the other.
+    fn schedule_mcp_problems(&mut self, cx: &mut Context<Self>) {
+        if self.mcp_problems_report.is_some() {
+            return;
+        }
+        self.mcp_problems_report = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(300)).await;
+                let Ok(Some(report)) = this.update(cx, |this, cx| this.report_mcp_problems(cx)) else { return };
+                if report.await.is_err() {
+                    let _ = this.update(cx, |this, _| (this.mcp_problems, this.mcp_problems_report) = (None, None));
+                    return;
+                }
+            }
+        }));
+    }
+
+    /// `None` when there is nothing to tell, which ends the reports until the next change.
+    fn report_mcp_problems(&mut self, cx: &mut Context<Self>) -> Option<Task<ide_core::IdeResult<()>>> {
+        let trusted = self.project().is_some_and(|p| p.trusted);
+        if !trusted || self.mcp_problems.as_ref().is_some_and(HashSet::is_empty) {
+            self.mcp_problems_report = None;
+            return None;
+        }
+        let intel = self.intel.read(cx);
+        let changed = self.mcp_problems.replace(HashSet::new());
+        let reset = changed.is_none();
+        let files = match changed {
+            Some(paths) => paths.into_iter().map(|p| (p.clone(), intel.diagnostics_for(&p))).collect(),
+            None => intel.files(),
+        };
+        Some(crate::mcp::report_problems(&self.backend, reset, files, cx))
     }
 
     /// Shows the next queued confirmation.
@@ -5031,6 +5074,8 @@ impl Workspace {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
                     crate::mcp::set_ready(&self.backend, *trusted, cx).detach();
+                    self.mcp_problems = None;
+                    self.schedule_mcp_problems(cx);
                     self.unity.update(cx, |u, cx| u.trust_changed(*trusted, cx));
                     self.sync_project_plugins(cx);
                     if *trusted {
@@ -6136,6 +6181,8 @@ impl Workspace {
                             this.ask_trust(root_for_trust.clone(), window, cx);
                         }
                         crate::mcp::set_ready(&this.backend, info.trusted, cx).detach();
+                        this.mcp_problems = None;
+                        this.schedule_mcp_problems(cx);
                         this.agent_panel().update(cx, |a, cx| a.attach(window, cx));
                         this.whats_new = None;
                         this.welcome_plugins = None;
