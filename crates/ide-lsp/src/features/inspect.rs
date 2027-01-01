@@ -194,8 +194,8 @@ impl LspManager {
 
     /// Diagnostics of the open document `doc` from all its servers; `None`
     /// when no server for it became ready. Push-only servers must publish after
-    /// `since`, else after the document was opened: what they published before is
-    /// about an earlier opening, and its diagnostics were dropped with it.
+    /// `since`, else after the document was opened: before that they cleared the
+    /// diagnostics of the closed file.
     pub async fn document_diagnostics(
         &self,
         doc: DocId,
