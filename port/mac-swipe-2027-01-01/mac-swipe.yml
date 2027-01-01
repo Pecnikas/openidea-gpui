@@ -1,0 +1,50 @@
+name: Mac swipe check (temporary)
+on:
+  push:
+    branches: [check/mac-swipe]
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: mac-swipe
+  cancel-in-progress: false
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_STRIP: debuginfo
+  # The run whose build is used again; empty: build.
+  BUILT_BY: "53116632208"
+jobs:
+  gui:
+    runs-on: macos-15
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+        if: env.BUILT_BY == ''
+        with:
+          cache-key: ci-macos
+          save-cache: false
+      - name: Build
+        if: env.BUILT_BY == ''
+        run: cargo build --locked -p ide-gpui --bin openidea-gpui && mkdir -p built && cp target/debug/openidea-gpui built/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.BUILT_BY == ''
+        with:
+          name: app
+          path: built/
+          retention-days: 2
+      - name: Earlier build
+        if: env.BUILT_BY != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$BUILT_BY" -R "$GITHUB_REPOSITORY" -n app -D built
+      - name: Swipes on screen
+        run: chmod +x built/openidea-gpui && bash .github/mac-swipe/gui.sh "$PWD/built/openidea-gpui"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gui
+          path: mac-check-out/
+          retention-days: 5
