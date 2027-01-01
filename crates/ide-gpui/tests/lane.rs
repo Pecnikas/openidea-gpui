@@ -7,7 +7,7 @@ use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, point, px};
 use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};
 use ide_gpui::backend::BackendEvent;
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 fn diagnostic(start: Pos, end: Pos, severity: Severity, source: &str) -> Diagnostic {
     Diagnostic {
@@ -54,7 +54,7 @@ fn a_press_on_a_mark_of_the_lane_goes_there_and_typos_have_no_mark(cx: &mut Test
     });
     let (bounds, seen) = view.read_with(&rig.cx, |v, cx| (v.state.read(cx).input_bounds(), v.decor.lane.geometry()));
     let seen = seen.expect("the scrollbar was drawn");
-    let y = f32::from(bounds.size.height) * f32::from(ide_gpui::theme::metrics::LH_CODE) * 150. / seen.content;
+    let y = f32::from(bounds.size.height) * f32::from(ide_gpui::ui::theme::metrics::LH_CODE) * 150. / seen.content;
     let at = point(bounds.right() - px(6.), bounds.top() + px(y));
     rig.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
@@ -73,7 +73,7 @@ fn the_occurrences_of_the_selected_text_are_marked_on_the_lane(cx: &mut TestAppC
     };
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(0..5, cx)));
     rig.until("the marks", |cx| marks(cx) == [0..5, 15..20]);
-    assert!(view.read_with(&rig.cx, |v, cx| ide_gpui::decor::lane_marks(v, cx).contains(&(15..20))));
+    assert!(view.read_with(&rig.cx, |v, cx| ide_gpui::edit::paint::decor::lane_marks(v, cx).contains(&(15..20))));
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(3..3, cx)));
     rig.until("no marks without a selection", |cx| marks(cx).is_empty());
 }

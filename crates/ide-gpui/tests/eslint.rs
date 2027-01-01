@@ -34,9 +34,14 @@ fn rig(cx: &mut TestAppContext, files: &[(&str, &[u8])]) -> Option<Rig> {
 
 /// `modules`: the js-app's `node_modules` (with eslint) linked into the project; `settings`: its `settings.toml`.
 fn rig_with(cx: &mut TestAppContext, files: &[(&str, &[u8])], modules: bool, settings: Option<&str>) -> Option<Rig> {
-    let server = server_dir()?;
+    let server = server_dir();
+    if server.is_none() {
+        common::skipped("eslint", &format!("{SERVER} is not installed"));
+    }
+    let server = server?;
     let installed = fixture_dir().join("node_modules");
     if !installed.join("eslint").is_dir() {
+        common::skipped("eslint", "fixtures/js-app has no ESLint (npm install there)");
         return None;
     }
     let mut rig = rig_prepared(cx, files, false, |project| {
@@ -58,7 +63,7 @@ fn rig_with(cx: &mut TestAppContext, files: &[(&str, &[u8])], modules: bool, set
 }
 
 fn open(rig: &mut Rig, name: &str) -> PathBuf {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join(name);
     let target = file.clone();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(target, None, window, cx)));
@@ -127,7 +132,7 @@ fn eslint_reports_no_var_and_unused_variables_and_fix_eslint_problems_rewrites_v
     let package = std::fs::read(fixture_dir().join("package.json")).unwrap();
     let files: [(&str, &[u8]); 3] =
         [("eslint.config.js", &config), ("package.json", &package), ("src/legacy.js", LEGACY.as_bytes())];
-    let Some(mut rig) = rig(cx, &files) else { return eprintln!("skipped: no {SERVER} or eslint in js-app") };
+    let Some(mut rig) = rig(cx, &files) else { return };
     let file = open(&mut rig, "src/legacy.js");
     let found = settled(
         &mut rig,
@@ -139,7 +144,7 @@ fn eslint_reports_no_var_and_unused_variables_and_fix_eslint_problems_rewrites_v
     assert!(found.iter().any(|m| m == "eslint: no-var"), "{found:?}");
     assert!(found.iter().any(|m| m == "eslint: no-unused-vars"), "{found:?}");
 
-    rig.cx.dispatch_action(ide_gpui::actions::FixEslintProblems);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::FixEslintProblems);
     let text = settled(&mut rig, 30, editor_text, |t| !t.contains("var "));
     // `no-var` turns both into `let`, then `prefer-const` makes the one never reassigned `const`.
     assert_eq!(text, "const total = 1;\nconst unused = 2;\nconsole.log(total);\n");
@@ -151,7 +156,7 @@ fn eslint_reports_no_var_and_unused_variables_and_fix_eslint_problems_rewrites_v
 #[ignore = "needs vscode-eslint-language-server"]
 fn eslint_does_not_start_without_an_eslint_configuration(cx: &mut TestAppContext) {
     let files: [(&str, &[u8]); 2] = [("package.json", b"{\"name\":\"plain\"}\n"), ("index.js", LEGACY.as_bytes())];
-    let Some(mut rig) = rig(cx, &files) else { return eprintln!("skipped: no {SERVER} or eslint in js-app") };
+    let Some(mut rig) = rig(cx, &files) else { return };
     let file = open(&mut rig, "index.js");
     let lines = settled(&mut rig, 5, |r| r.ws.read_with(&r.cx, |w, cx| w.intel().read(cx).server_lines()), |_| false);
     eprintln!("{lines:#?}");
@@ -175,7 +180,7 @@ fn a_legacy_eslintrc_project_reports_problems_and_fix_eslint_problems_rewrites_v
     let package = br#"{"name": "legacy", "private": true}"#;
     let files: [(&str, &[u8]); 3] =
         [(".eslintrc.json", ESLINTRC.as_bytes()), ("package.json", package), ("src/legacy.js", LEGACY.as_bytes())];
-    let Some(mut rig) = rig(cx, &files) else { return eprintln!("skipped: no {SERVER} or eslint in js-app") };
+    let Some(mut rig) = rig(cx, &files) else { return };
     let file = open(&mut rig, "src/legacy.js");
     let found = settled(
         &mut rig,
@@ -187,7 +192,7 @@ fn a_legacy_eslintrc_project_reports_problems_and_fix_eslint_problems_rewrites_v
     assert!(found.iter().any(|m| m == "eslint: no-var"), "{found:?}");
     assert!(found.iter().any(|m| m == "eslint: no-unused-vars"), "{found:?}");
 
-    rig.cx.dispatch_action(ide_gpui::actions::FixEslintProblems);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::FixEslintProblems);
     let text = settled(&mut rig, 30, editor_text, |t| !t.contains("var "));
     assert_eq!(text, "const total = 1;\nconst unused = 2;\nconsole.log(total);\n");
 }
@@ -201,7 +206,7 @@ fn code_cleanup_on_save_applies_the_eslint_fixes(cx: &mut TestAppContext) {
         [("eslint.config.js", &config), ("package.json", &package), ("src/legacy.js", LEGACY.as_bytes())];
     let settings = "[actionsOnSave]\ncleanup = true\n";
     let Some(mut rig) = rig_with(cx, &files, true, Some(settings)) else {
-        return eprintln!("skipped: no {SERVER} or eslint in js-app");
+        return;
     };
     let file = open(&mut rig, "src/legacy.js");
     let found = settled(&mut rig, 60, |r| problems(r, &file), |p| p.iter().any(|m| m == "eslint: no-var"));
@@ -227,7 +232,7 @@ fn a_project_with_an_eslint_configuration_but_no_eslint_shows_the_install_hint(c
     let _prefix = EnvVar::set("npm_config_prefix", global.path());
     let _node_path = EnvVar::set("NODE_PATH", global.path());
     let Some(mut rig) = rig_with(cx, &files, false, None) else {
-        return eprintln!("skipped: no {SERVER} or eslint in js-app");
+        return;
     };
     let file = open(&mut rig, "src/legacy.js");
     let hint = format!(
@@ -249,8 +254,8 @@ fn a_project_with_an_eslint_configuration_but_no_eslint_shows_the_install_hint(c
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_missing_eslint_server_is_offered_and_fix_eslint_problems_says_it_is_not_running(cx: &mut TestAppContext) {
-    if !std::process::Command::new("npm").arg("--version").output().is_ok_and(|o| o.status.success()) {
-        return eprintln!("skipped: no npm on PATH, so the install is not offered");
+    if !ide_core::needs::works("npm", "npm", &["--version"]) {
+        return;
     }
     let config = std::fs::read(fixture_dir().join("eslint.config.js")).unwrap();
     let files: [(&str, &[u8]); 3] = [
@@ -282,7 +287,7 @@ fn a_missing_eslint_server_is_offered_and_fix_eslint_problems_says_it_is_not_run
         })
     });
 
-    rig.cx.dispatch_action(ide_gpui::actions::FixEslintProblems);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::FixEslintProblems);
     let said =
         settled(&mut rig, 30, eslint_notifications, |n| n.iter().any(|t| t.starts_with("ESLint is not running")));
     assert!(said.iter().any(|t| t == "ESLint is not running: its language server is not installed"), "{said:?}");
@@ -297,7 +302,7 @@ fn a_configuration_that_fails_to_load_shows_eslints_error(cx: &mut TestAppContex
         ("package.json", br#"{"name": "broken", "private": true}"#),
         ("src/legacy.js", LEGACY.as_bytes()),
     ];
-    let Some(mut rig) = rig(cx, &files) else { return eprintln!("skipped: no {SERVER} or eslint in js-app") };
+    let Some(mut rig) = rig(cx, &files) else { return };
     open(&mut rig, "src/legacy.js");
     let error = format!(
         "ESLint: Could not lint {}: Error: Cannot find module 'eslint-plugin-not-installed'",

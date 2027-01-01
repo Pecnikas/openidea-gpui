@@ -38,8 +38,6 @@ fn models() -> Vec<ModelInfo> {
     ]}))
 }
 
-// ---- Transcripts ---------------------------------------------------------------------
-
 /// The ACP client: records updates and answers permission requests in order.
 #[derive(Default)]
 struct Client {
@@ -441,8 +439,6 @@ fn sent<'a>(frames: &'a [Value], method: &str) -> Vec<&'a Value> {
 fn session_of(results: &Results, label: &str) -> String {
     result(results, label).as_ref().unwrap()["sessionId"].as_str().unwrap().to_owned()
 }
-
-// ---- Recording -------------------------------------------------------------------------
 
 /// Records the scenarios codex can run here against the real `codex app-server`:
 /// `cargo test -p ide-agent record_codex_fixtures -- --ignored --nocapture`.

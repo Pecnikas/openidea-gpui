@@ -3,10 +3,10 @@ mod common;
 
 use common::{Rig, rig};
 use gpui_kit::{Action, Focusable as _, TestAppContext};
-use ide_gpui::git::RepoState;
-use ide_gpui::menus::RenameProject;
-use ide_gpui::wintabs::*;
-use ide_gpui::workspace::{NextTab, PrevTab, ToolId};
+use ide_gpui::shell::menus::RenameProject;
+use ide_gpui::shell::wintabs::*;
+use ide_gpui::shell::workspace::{NextTab, PrevTab, ToolId};
+use ide_gpui::vcs::git::RepoState;
 use std::path::Path;
 use std::process::Command;
 
@@ -115,7 +115,7 @@ fn a_right_tool_window_comes_back_beside_an_open_file(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn shift_escape_hides_the_tool_window_with_the_focus(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     show(&mut rig, ToolId::Problems);
     show(&mut rig, ToolId::Maven);
     rig.cx.update(|window, _| window.refresh());

@@ -398,9 +398,9 @@ pub fn run_pint(mut command: Command, copy: &str, cancel: &CancellationToken) ->
     Err(IdeError::invalid(format!("Laravel Pint: {message}")))
 }
 
-/// The lines of a failed Pint run's text that reach the user.
 /// For PHP-CS-Fixer and Laravel Pint to rewrite one file.
 const PHP_FORMAT_TIMEOUT: Duration = Duration::from_secs(30);
+/// The lines of a failed Pint run's text that reach the user.
 const PINT_MESSAGE_LINES: usize = 5;
 
 /// What a failed Pint run reports. Pint prints its errors on stdout: a JSON line when it decides

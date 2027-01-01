@@ -1,0 +1,225 @@
+# What `mise run mutants` does: which crates, which tests judge them, how large a sample, what is left out and why.
+# The same commit, plan and seed give the same mutants in the same order on every machine.
+
+# Changing it picks other mutants for the samples.
+seed = "openidea"
+# At most so many mutants of a diff.
+diff_limit = 100
+# cargo arguments that choose the test targets of a crate. Survivors are judged again by those in slow_args, if any.
+# filter is a nextest filter for the first of the two.
+args = ["--lib"]
+# A mutant may take so many times as long as the unchanged crate, and at least so many seconds.
+timeout_multiplier = 5
+minimum_test_timeout = 30
+# For each worker, where a crate does not say more.
+memory_gb = 3
+
+[env]
+CARGO_PROFILE_DEV_DEBUG = "0"
+CARGO_PROFILE_DEV_STRIP = "symbols"
+CARGO_TERM_COLOR = "never"
+# Property tests: the same cases each time, and no regression file that the next mutant would read.
+PROPTEST_RNG_SEED = "1"
+PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"
+
+# Left out in every crate.
+[[exclude]]
+re = '(\b|_)(pid|pids|ppid|kill|killed|signal|debuggee|terminate|process_id|child_id)(\b|_)'
+reason = "a wrong process id reaches kill(2): 1 becomes kill(-1), which ends every process of the user"
+[[exclude]]
+re = '(_|::|(replace|in) )deletes?(\b|_)|\bdelete_|(\b|_)(remove_dir|remove_tree|remove_trees|trash|purge|cleanup|clean_up)(\b|_)'
+# "delete ! in f" and "delete match arm x in f" are mutants like others: only the name of a function counts.
+reason = "a wrong path here deletes folders"
+[[exclude]]
+re = 'impl Drop for '
+reason = "ends processes and deletes folders"
+[[exclude]]
+glob = "**/process.rs"
+reason = "starts and ends processes"
+[[exclude]]
+glob = "**/process/**"
+reason = "the same, split into files"
+[[exclude]]
+glob = "**/kill.rs"
+reason = "ends processes"
+[[exclude]]
+glob = "**/cli_process.rs"
+reason = "starts and ends processes"
+[[exclude]]
+glob = "**/external_tunnel*"
+reason = "starts and ends processes; its pid() is the mutant that reaches kill(-1)"
+[[exclude]]
+glob = "**/external_tunnel/**"
+reason = "as above"
+[[exclude]]
+glob = "**/testing.rs"
+reason = "support for tests"
+[[exclude]]
+glob = "**/windows.rs"
+reason = "not built on Linux: would count as missed"
+[[exclude]]
+glob = "**/macos.rs"
+reason = "not built on Linux: would count as missed"
+
+[left_out]
+ide-gpui = "84,000 mutants, and a build of its tests takes over 8 GB and minutes"
+ide-command = "macros that only its doctests check, which nextest does not run"
+ide-jvm-inspect = "its tests are in ide-dap"
+
+# Files that write the user's files or decide whether SQL is dangerous, every mutant: `mise run mutants data`.
+[files.data]
+ide-vfs = ["src/encoding.rs", "src/ops.rs"]
+ide-vcs = ["src/changelist/patch/", "src/changelist/shelf.rs", "src/worktree/diff.rs"]
+ide-db = ["src/sql/unsafe_sql.rs", "src/sql/split/"]
+ide-notebook = ["src/document.rs", "src/document/raw.rs"]
+
+# Tier a: small crates without the system around them, every mutant.
+[crate.ide-text]
+tier = "a"
+args = ["--lib", "--test=props"]
+[crate.ide-jsonrpc]
+tier = "a"
+[crate.ide-spell]
+tier = "a"
+[crate.ide-streams]
+tier = "a"
+args = ["--lib", "--test=chains", "--test=resolver_oracle"]
+[crate.ide-jvm-attach]
+tier = "a"
+[crate.ide-analysis]
+tier = "a"
+[crate.ide-jdwp]
+tier = "a"
+[crate.ide-heap]
+tier = "a"
+[crate.ide-extension]
+tier = "a"
+[crate.ide-notebook]
+tier = "a"
+args = ["--lib", "--test=document"]
+[crate.ide-syntax]
+tier = "a"
+[crate.ide-profiler]
+tier = "a"
+args = ["--lib", "--test=jfr_dump"]
+
+# Small crates with files, sockets and programs around them, every mutant.
+[crate.ide-ai]
+tier = "small"
+args = ["--lib", "--test=model_services"]
+[crate.ide-android]
+tier = "small"
+[crate.ide-android-preview]
+tier = "small"
+[crate.ide-flutter]
+tier = "small"
+[crate.ide-github]
+tier = "small"
+args = ["--lib", "--test=parse"]
+[crate.ide-gitlab]
+tier = "small"
+args = ["--lib", "--test=api"]
+[crate.ide-mcp]
+tier = "small"
+args = ["--lib", "--test=server"]
+[crate.ide-remote]
+tier = "small"
+args = ["--lib", "--test=local", "--test=remote"]
+[crate.ide-scaffold]
+tier = "small"
+[crate.ide-terminal]
+tier = "small"
+[crate.ide-web]
+tier = "small"
+
+# Tier b: larger crates, a fixed sample.
+[crate.ide-core]
+tier = "b"
+sample = 300
+[crate.ide-coverage]
+tier = "b"
+sample = 300
+[crate.ide-db]
+tier = "b"
+slow_args = ["--test=sqlite", "--test=sqlite_console_sessions", "--test=clickhouse", "--test=jdbc", "--test=mongodb", "--test=snowflake"]
+sample = 300
+[crate.ide-docker]
+tier = "b"
+args = ["--lib", "--test=dockerfile", "--test=dockerfile_edit", "--test=dockerignore", "--test=old_docker", "--test=parse", "--test=podman"]
+sample = 300
+[crate.ide-formats]
+tier = "b"
+args = ["--lib", "--test=compose", "--test=fixture", "--test=formats", "--test=project"]
+# Takes 23 s, all others together 1 s.
+filter = "not test(=deep_and_random_text_neither_overflows_nor_hangs)"
+slow_args = ["--test=formats"]
+sample = 300
+[crate.ide-http]
+tier = "b"
+args = ["--lib", "--test=cookie_jar", "--test=curl_paste", "--test=file_body", "--test=grpc", "--test=import_run", "--test=json_body", "--test=pre_request_scripts", "--test=request_tags", "--test=response_cap", "--test=response_download", "--test=response_handlers", "--test=splitting", "--test=streaming", "--test=text_bodies", "--test=tls"]
+sample = 300
+[crate.ide-search]
+tier = "b"
+args = ["--lib", "--test=bounded_memory", "--test=replace", "--test=search", "--test=streaming"]
+sample = 300
+[crate.ide-ssh]
+tier = "b"
+args = ["--lib", "--test=os_credential_store", "--test=pqc", "--test=session"]
+sample = 300
+[crate.ide-svn]
+tier = "b"
+slow_args = ["--test=matrix", "--test=shelf", "--test=wc_ops", "--test=working_copy", "--test=ij_changelists", "--test=ij_files"]
+sample = 300
+[crate.ide-vcs]
+tier = "b"
+slow_args = ["--test=repo", "--test=history_ops", "--test=git_workflows", "--test=patch_user_config"]
+sample = 300
+[crate.ide-vfs]
+tier = "b"
+args = ["--lib", "--test=save_in_place", "--test=vfs"]
+sample = 300
+
+# Tier c: the largest crates, a fixed sample.
+[crate.ide-agent]
+tier = "c"
+sample = 150
+[crate.ide-build]
+tier = "c"
+sample = 150
+[crate.ide-dap]
+tier = "c"
+sample = 150
+[crate.ide-index]
+tier = "c"
+sample = 150
+[crate.ide-language]
+tier = "c"
+sample = 150
+[crate.ide-lsp]
+tier = "c"
+slow_args = ["--test=mock_server"]
+sample = 150
+[crate.ide-plugin]
+tier = "c"
+slow_args = ["--test=api_compat", "--test=check_component", "--test=p0_probe"]
+sample = 150
+[crate.ide-run]
+tier = "c"
+slow_args = ["--test=config", "--test=detect", "--test=import_jetbrains", "--test=import_vscode", "--test=process"]
+sample = 150
+[crate.ide-sdk]
+tier = "c"
+sample = 150
+[crate.ide-tools]
+tier = "c"
+sample = 150
+[crate.ide-workspace]
+tier = "c"
+slow_args = ["--test=documents", "--test=file_operations", "--test=workspace_edits", "--test=write_load_invariant"]
+sample = 150
+
+# Only by name or through a diff: a build takes 5.5 GB and minutes.
+[crate.ide-host]
+tier = "host"
+sample = 100
+memory_gb = 6

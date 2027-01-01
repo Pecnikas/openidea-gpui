@@ -1,11 +1,13 @@
 //! What a plugin asks of its window and waits for: runs, terminals, configurations, comparisons, databases, the
 //! clipboard and other commands.
 
+pub mod prompts;
+
 use super::ui::RunCommand;
-use crate::difftab::ChainFile;
-use crate::prompt::Level;
-use crate::run::Exit;
-use crate::workspace::{ToolId, Workspace};
+use crate::exec::run::Exit;
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::prompt::Level;
+use crate::vcs::difftab::ChainFile;
 use base64::Engine as _;
 use gpui_kit::*;
 use ide_core::{DebugSessionId, IdeError, IdeResult};
@@ -315,7 +317,7 @@ impl Workspace {
             move |this, files, _, cx| {
                 if files.is_empty() {
                     let short = |r: &str| r.chars().take(8).collect::<String>();
-                    let text = crate::locale::messages(
+                    let text = crate::app::locale::messages(
                         "No differences between {other} and {current}",
                         &[("other", &short(&left)), ("current", &short(&right))],
                     );
@@ -372,7 +374,7 @@ impl Workspace {
             });
             return self.answer_plugin(&request, Ok(None));
         }
-        let action = crate::keymap::keymap_actions().into_iter().find(|a| a.id == id);
+        let action = crate::shell::keymap::keymap_actions().into_iter().find(|a| a.id == id);
         match action {
             // What a menu would show dimmed did not run.
             Some(a) if !window.is_action_available(a.action.as_ref(), cx) => {
@@ -453,10 +455,13 @@ impl Workspace {
                     this.open_db_table(source, schema, table, window, cx)
                 }
                 (Ok(source), DatabaseTarget::Console { sql }) => {
-                    let key = crate::db::console_key(&source.id);
+                    let key = crate::database::db::console_key(&source.id);
                     this.open_db_console(source, window, cx);
-                    let console =
-                        this.editors.read(cx).extra(&key).and_then(|v| v.downcast::<crate::db::Console>().ok());
+                    let console = this
+                        .editors
+                        .read(cx)
+                        .extra(&key)
+                        .and_then(|v| v.downcast::<crate::database::db::Console>().ok());
                     if let (Some(sql), Some(console)) = (sql, console) {
                         console.update(cx, |c, cx| {
                             // What the user wrote stays; the plugin's statement goes below it.
