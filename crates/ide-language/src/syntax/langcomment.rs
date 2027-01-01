@@ -12,6 +12,7 @@ use tree_sitter::Node;
 
 mod gosql;
 mod gostrings;
+mod rustgenerics;
 mod rustsql;
 mod ruststrings;
 
@@ -643,6 +644,7 @@ pub fn sql_tokens(language: &str, root: Node, text: &str) -> Vec<(Range<usize>, 
     found
 }
 
+pub use rustgenerics::{Generic, rust_generics};
 pub use ruststrings::rust_doc_code;
 
 /// Whether [`string_tokens`] finds anything in the language or grammar `language`.
