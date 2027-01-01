@@ -112,13 +112,13 @@ impl Render for ParamsDialog {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(120.)).flex_none().truncate().font_family(theme::CODE_FONT).child(name.clone()))
+                .child(div().w(px(120.)).flex_none().truncate().font_family(theme::code_family()).child(name.clone()))
                 .child(
                     div()
                         .debug_selector(move || format!("db-param-{i}"))
                         .flex_1()
                         .min_w_0()
-                        .child(Input::new(field).font_family(theme::CODE_FONT)),
+                        .child(Input::new(field).font_family(theme::code_family())),
                 )
         });
         // The padding keeps the focus ring of the fields inside the clipped area.

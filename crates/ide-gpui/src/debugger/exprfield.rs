@@ -1,5 +1,5 @@
-//! A debugger expression field: an input with the adapter's completions (120 ms after typing, as the web `ExpressionCompletion`)
-//! and the history of what was typed. Enter submits, cmd-shift-Enter asks for a watch; with the list open Enter and Tab insert.
+//! A debugger expression field: an input with the adapter's completions (120 ms after typing) and the history of what
+//! was typed. Enter submits, cmd-shift-Enter asks for a watch; with the list open Enter and Tab insert.
 
 use crate::debugger::dbgdata;
 use crate::debugger::debug::Debugger;

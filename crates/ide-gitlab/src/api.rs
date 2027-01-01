@@ -320,7 +320,7 @@ impl Client {
         self.send(Method::POST, &format!("{}/cancel_merge_when_pipeline_succeeds", mr(project, iid)), None).await
     }
 
-    /// Marks the merge request draft or ready by its title's `Draft:` prefix, as the web UI does.
+    /// Marks the merge request draft or ready by its title's `Draft:` prefix, as GitLab's web page does.
     pub async fn set_draft(&self, project: &str, iid: u64, title: &str, draft: bool) -> IdeResult<MergeRequest> {
         let title = draft_title(title, draft);
         self.send(Method::PUT, &mr(project, iid), Some(json!({ "title": title }))).await

@@ -1,6 +1,6 @@
-//! The Customize Main Toolbar dialog (web: `workbench/MainToolbarDialog.tsx`): the entries of the left, center and
-//! right groups of the title bar, reordered by dragging them or with Move Up / Move Down, removed, added back, and
-//! Restore Defaults. OK saves `appearance.mainToolbar`.
+//! The Customize Main Toolbar dialog: the entries of the left, center and right groups of the title bar, reordered by
+//! dragging them or with Move Up / Move Down, removed, added back, and Restore Defaults. OK saves
+//! `appearance.mainToolbar`.
 
 use crate::shell::toolbar;
 use crate::shell::workspace::Workspace;

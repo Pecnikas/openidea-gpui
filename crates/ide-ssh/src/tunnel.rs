@@ -3,6 +3,7 @@
 //! stdin / stdout of a command run on the SSH host.
 
 use crate::session::Session;
+use ide_core::redact::PROGRAM_OUTPUT;
 use ide_core::{IdeError, IdeResult, error::ErrorKind};
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -109,7 +110,8 @@ async fn forward(listener: TcpListener, session: Arc<Session>, target: Target, s
                     tracing::warn!("SSH tunnel: cannot open a channel to {host}:{port}: {e}");
                 }),
                 Target::Command(command) => session.exec_stream(command).await.map_err(|e| {
-                    tracing::warn!("SSH tunnel: cannot run `{command}`: {e}");
+                    tracing::warn!("SSH tunnel: cannot run the proxy command: {e}");
+                    tracing::warn!(target: PROGRAM_OUTPUT, "SSH tunnel: the proxy command is `{command}`");
                 }),
             };
             if let Ok(mut stream) = stream {

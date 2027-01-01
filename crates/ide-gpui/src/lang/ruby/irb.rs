@@ -6,6 +6,7 @@ use crate::edit::editor::DocView;
 use crate::shell::workspace::{ToolId, Workspace};
 use gpui_kit::*;
 use ide_run::RunConfig;
+use ide_text::{line_end, line_start};
 use std::path::Path;
 
 actions!(irb, [RunIrbConsole, ExecuteSelectionInIrbConsole]);
@@ -84,8 +85,8 @@ pub fn restart_if_running(ws: &mut Workspace, cx: &mut Context<Workspace>) {
 pub fn code_at_caret(text: &str, selection: std::ops::Range<usize>, caret: usize) -> Option<String> {
     let code = if selection.is_empty() {
         let caret = caret.min(text.len());
-        let start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
-        let end = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
+        let start = line_start(text, caret);
+        let end = line_end(text, caret);
         &text[start..end]
     } else {
         text.get(selection)?

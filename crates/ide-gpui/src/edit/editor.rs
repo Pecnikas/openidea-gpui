@@ -71,6 +71,9 @@ pub(crate) use saving::{SaveStep, is_script_language, organize_imports_action, s
 /// Pause in typing after which a Rust file is saved for the external linter (Run external linter on the fly).
 const IDLE_SAVE: Duration = Duration::from_millis(1000);
 
+/// Between two looks at whether the host has the text of the editor ([`DocView::sync_state`]).
+pub(crate) const HOST_TEXT_POLL: Duration = Duration::from_millis(10);
+
 pub enum DocEvent {
     /// The text changed: lists of places in the file follow.
     TextMoved(crate::navigate::search::TextMove),
@@ -125,7 +128,7 @@ pub enum DocEvent {
 
 impl EventEmitter<DocEvent> for DocView {}
 
-/// The banner of a library class (`librarySources.ts`): where it comes from, and Download / Choose Sources.
+/// The banner of a library class: where it comes from, and Download / Choose Sources.
 #[derive(Clone, Default, Debug)]
 pub struct Library {
     pub description: Option<String>,
@@ -136,7 +139,7 @@ pub struct Library {
 }
 
 impl Library {
-    /// The links of the banner, in the web's order: Cancel while a download runs, else Download and Choose.
+    /// The links of the banner: Cancel while a download runs, else Download and Choose.
     pub fn links(&self) -> Vec<&'static str> {
         if self.busy.is_some() {
             return vec!["Cancel"];
@@ -148,7 +151,6 @@ impl Library {
     }
 }
 
-/// The last refactoring that changed this file, while the text is still what it left.
 /// How breakpoints and bookmarks follow edits that come from the host.
 enum Replaced {
     /// Another view of the document moved them already.
@@ -166,6 +168,7 @@ enum Unsent {
     Failed,
 }
 
+/// The last refactoring that changed this file, while the text is still what it left.
 #[derive(Clone, Copy)]
 struct Refactor {
     id: u32,

@@ -3,6 +3,7 @@
 //! key (the last value wins, the field is flagged), integers beyond `u64` as their text, and the line and column of
 //! a syntax error. Nothing here knows a target language; [`Lang`] is what one provides to the dialog.
 
+use ide_text::{line_end, line_start};
 use std::collections::HashMap;
 
 /// A syntax error of the sample, or a sample that is not an object or an array of objects; `line` and `column`
@@ -1058,8 +1059,8 @@ pub fn insertion(text: &str, caret: usize, block: &str) -> (usize, String) {
     while !text.is_char_boundary(caret) {
         caret -= 1;
     }
-    let line_start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
+    let line_start = line_start(text, caret);
+    let line_end = line_end(text, caret);
     let (top, end) = item_end(text, line_start);
     let at = if top && text[line_start..line_end].trim().is_empty() { line_start } else { end };
     let at = at.max(head_end(text));

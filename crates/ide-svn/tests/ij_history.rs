@@ -1,8 +1,7 @@
 //! Scenarios of IntelliJ's svn4idea history, annotation, parser and URL tests
 //! (SvnAnnotationIsClosedTest, SvnHistoryTest, CmdStatusClientTest, CmdInfoClientTest,
 //! RevisionTest, UrlTest, SvnBranchConfigurationNewTest), run against real
-//! repositories through the IDE's operations. The editor side of the annotation
-//! scenarios is `src/features/vcs/__tests__/ijAnnotations.test.ts`.
+//! repositories through the IDE's operations.
 
 mod common;
 

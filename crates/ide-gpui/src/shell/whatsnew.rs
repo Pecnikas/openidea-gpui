@@ -1,5 +1,5 @@
-//! What's New (`features/whats-new`): the release notes of the running version in an editor tab, opened from
-//! Help › What's New and once on the first start after an update.
+//! What's New: the release notes of the running version in an editor tab, opened from Help › What's New and once on the
+//! first start after an update.
 
 use crate::backend::Backend;
 use crate::ui::theme::{self, metrics};
@@ -111,7 +111,7 @@ impl Render for WhatsNewPage {
             Block::Heading(level, text) => div()
                 .pt(if level <= 2 { px(14.) } else { px(10.) })
                 .pb_1()
-                .text_size(if level <= 2 { px(16.) } else { metrics::fs_ui() + px(1.) })
+                .text_size(if level <= 2 { metrics::fs_ui() + px(3.) } else { metrics::fs_ui() + px(1.) })
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.fg_strong)
                 .child(plain(text)),
@@ -136,7 +136,7 @@ impl Render for WhatsNewPage {
                 .line_height(relative(1.5))
                 .child(
                     div()
-                        .text_size(px(22.))
+                        .text_size(metrics::fs_headline())
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.fg_strong)
                         .child("What's New"),
