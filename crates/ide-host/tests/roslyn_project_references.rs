@@ -27,7 +27,7 @@ fn write(path: &Path, text: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "installs roslyn-language-server and needs the .NET SDK"]
 async fn roslyn_loads_a_referenced_sibling_project() {
-    if Command::new("dotnet").arg("--version").output().is_err() {
+    if !ide_core::needs::works("dotnet", "dotnet", &["--version"]) {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

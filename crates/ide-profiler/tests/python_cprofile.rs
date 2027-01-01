@@ -15,8 +15,7 @@ fn fixture() -> PathBuf {
 
 fn python() -> Option<String> {
     let name = if cfg!(windows) { "python" } else { "python3" };
-    let ok = Command::new(name).arg("--version").output().is_ok_and(|o| o.status.success());
-    ok.then(|| name.to_owned())
+    ide_core::needs::works("python3", name, &["--version"]).then(|| name.to_owned())
 }
 
 fn config(python: &str, args: &[&str]) -> RunConfig {

@@ -211,9 +211,7 @@ fn curl_rejects_a_script_outside_the_project_without_running_it() {
 #[cfg(unix)]
 #[tokio::test]
 async fn the_copied_curl_command_sends_the_same_bytes() {
-    let has_curl = std::process::Command::new("curl").arg("--version").output().is_ok_and(|o| o.status.success());
-    if !has_curl {
-        eprintln!("skipped: no curl on PATH");
+    if !ide_core::needs::works("curl", "curl", &["--version"]) {
         return;
     }
     let (dir, expected) = multipart_dir();

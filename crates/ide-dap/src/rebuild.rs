@@ -198,7 +198,8 @@ async fn run_metadata(cargo: &Path, cwd: &Path, manifest: Option<&str>) -> IdeRe
 }
 
 /// Ends `pids` (`SIGTERM`, then `SIGKILL` after `grace`) and waits until they are gone.
-pub async fn stop_debuggees(pids: Vec<u32>, grace: Duration) -> IdeResult<()> {
+pub async fn stop_debuggees(mut pids: Vec<u32>, grace: Duration) -> IdeResult<()> {
+    pids.retain(|&pid| ide_core::process::signal_target(pid.into()).is_some());
     tokio::task::spawn_blocking(move || {
         #[cfg(unix)]
         for &pid in &pids {

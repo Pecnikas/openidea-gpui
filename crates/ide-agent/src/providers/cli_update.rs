@@ -714,6 +714,8 @@ esac"#,
             );
             assert!(managed_prefix.join(INSTALLED_MARKER).is_file());
             assert!(managed_cli(&managed_prefix, PKG, "claude").is_some());
+        } else {
+            ide_core::needs::skipped("not-root", "root ignores file permissions");
         }
         std::fs::set_permissions(&f.install.folder, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert!(!f.root.path().join("installed").exists());

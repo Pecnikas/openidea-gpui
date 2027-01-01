@@ -586,15 +586,21 @@ fn a_project_on_a_real_ssh_host(cx: &mut TestAppContext) {
     .unwrap();
     struct Sshd(std::process::Child);
     impl Sshd {
-        /// Ends the sessions of the connections, not the listening server.
+        /// Ends the sessions of the connections, not the listening server. A connection has a process of its own below
+        /// the one sshd started for it; that one goes on without its parent and keeps the connection.
         fn cut(&self) {
-            let list = std::process::Command::new("ps").args(["-eo", "pid=,ppid="]).output().unwrap().stdout;
-            for line in String::from_utf8(list).unwrap().lines() {
-                let ids: Vec<i32> = line.split_whitespace().filter_map(|n| n.parse().ok()).collect();
-                if ids[1] == self.0.id() as i32 {
-                    // SAFETY: a child of the sshd this test started.
-                    unsafe { libc::kill(ids[0], libc::SIGKILL) };
-                }
+            let list = std::process::Command::new("ps").args(["-eo", "pid=,ppid=,args="]).output().unwrap().stdout;
+            let list = String::from_utf8_lossy(&list);
+            let below = |parents: &[i32]| -> Vec<i32> {
+                let fields = list.lines().map(|line| line.split_whitespace().collect::<Vec<_>>());
+                let sshd = fields.filter(|f| f.get(2).is_some_and(|name| name.contains("sshd")));
+                let ids = sshd.map(|f| (f[0].parse().unwrap(), f[1].parse().unwrap()));
+                ids.filter(|(_, parent)| parents.contains(parent)).map(|(id, _)| id).collect()
+            };
+            let connections = below(&[self.0.id() as i32]);
+            for id in below(&connections).into_iter().chain(connections) {
+                // SAFETY: a descendant of the sshd this test started.
+                unsafe { libc::kill(id, libc::SIGKILL) };
             }
         }
     }

@@ -305,10 +305,8 @@ pub fn configure_detected_schemas<S: AsRef<str>>(cfg: &mut LanguageServerConfig,
     if cfg.name != SERVER || files.is_empty() {
         return;
     }
-    let mut settings = cfg.settings.take().filter(Value::is_object).unwrap_or_else(|| json!({}));
-    let schemas = settings
-        .as_object_mut()
-        .expect("object")
+    let mut settings = cfg.settings.take().unwrap_or_else(|| json!({}));
+    let schemas = ide_core::json::object_at(&mut settings, &[])
         .entry("yaml")
         .or_insert_with(|| json!({}))
         .as_object_mut()
