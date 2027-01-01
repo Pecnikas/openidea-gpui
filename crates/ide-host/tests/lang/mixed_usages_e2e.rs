@@ -209,13 +209,8 @@ async fn java_usages_and_super_method_reach_kotlin(fixture: &Fixture) {
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     let _ = ops::doc::doc_open(host, WINDOW, root.join(bootstrap)).await.unwrap();
-    let configs = ops::run::run_configs(host, WINDOW).await.unwrap();
-    let build =
-        configs.iter().find(|c| c.kind == "gradle" && c.args.first().is_some_and(|a| a == "build")).unwrap().clone();
-    ops::run::run_start(host, WINDOW, build, ops::Channel::new(|_: ide_run::OutputChunk| {}), None).await.unwrap();
-    while Instant::now() < deadline && !events.lock().unwrap().iter().any(|e| matches!(e, IdeEvent::RunExited { .. })) {
-        tokio::time::sleep(Duration::from_secs(2)).await;
-    }
+    let (exit, output) = build_and_wait(host, events, deadline).await;
+    assert_eq!(exit, Some(Some(0)), "the build failed: {output}");
 
     let mut usages = Vec::new();
     let mut supers = Vec::new();
@@ -477,14 +472,34 @@ fn jdtls_unresolved(events: &Mutex<Vec<IdeEvent>>, path: &Path) -> Option<Vec<St
     })
 }
 
-async fn build_and_wait(host: &Arc<Host>, events: &Mutex<Vec<IdeEvent>>, deadline: Instant) {
+/// Runs the project's `gradle build`; its exit code, `None` when it did not end in time, and its output.
+async fn build_and_wait(
+    host: &Host,
+    events: &Mutex<Vec<IdeEvent>>,
+    deadline: Instant,
+) -> (Option<Option<i32>>, String) {
     let configs = ops::run::run_configs(host, WINDOW).await.unwrap();
     let build =
         configs.iter().find(|c| c.kind == "gradle" && c.args.first().is_some_and(|a| a == "build")).unwrap().clone();
-    ops::run::run_start(host, WINDOW, build, ops::Channel::new(|_: ide_run::OutputChunk| {}), None).await.unwrap();
-    while Instant::now() < deadline && !events.lock().unwrap().iter().any(|e| matches!(e, IdeEvent::RunExited { .. })) {
+    let output = Arc::<Mutex<String>>::default();
+    let sink = output.clone();
+    let channel = ops::Channel::new(move |chunk: ide_run::OutputChunk| {
+        if let ide_run::OutputChunk::Stdout { text } | ide_run::OutputChunk::Stderr { text } = chunk {
+            sink.lock().unwrap().push_str(&text);
+        }
+    });
+    ops::run::run_start(host, WINDOW, build, channel, None).await.unwrap();
+    let exit = || {
+        events.lock().unwrap().iter().find_map(|e| match e {
+            IdeEvent::RunExited { code, .. } => Some(*code),
+            _ => None,
+        })
+    };
+    while Instant::now() < deadline && exit().is_none() {
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
+    let output = output.lock().unwrap().clone();
+    (exit(), output)
 }
 
 const JAVA_FILES: [&str; 3] = [
@@ -580,7 +595,8 @@ async fn java_modules_see_kotlin_classes_of_a_build_that_failed_in_another_modul
     }
     let deadline = Instant::now() + Duration::from_secs(600);
     wait_for_kotlin(&host, &root, deadline).await;
-    build_and_wait(&host, &events, deadline).await;
+    let (exit, output) = build_and_wait(&host, &events, deadline).await;
+    assert!(exit.flatten().is_some_and(|code| code != 0), "the broken module fails the build: {exit:?} {output}");
     let (unresolved, supers) = java_sees_kotlin(&host, &root, &events, deadline).await;
     assert!(unresolved.is_empty(), "{unresolved:?}");
     assert!(supers.iter().any(|s| s.contains("PaymentGateway.kt") && s.ends_with("uri=None")), "{supers:?}");
