@@ -23,6 +23,8 @@
 //! The tools themselves come from a [`ToolRegistry`] (the IDE host); this
 //! crate knows nothing about plugins.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod discovery;
 mod protocol;
 mod server;

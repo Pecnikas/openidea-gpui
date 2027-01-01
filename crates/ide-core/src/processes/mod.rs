@@ -8,4 +8,5 @@ pub mod process;
 pub mod pty;
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
+#[allow(clippy::unwrap_used, reason = "helpers of tests")]
 pub mod script;

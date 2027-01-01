@@ -35,6 +35,11 @@ fn until(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut gpui_kit::VisualTe
     });
 }
 
+/// Whether `file` has its content: a file is there before that.
+fn written(file: &Path) -> bool {
+    std::fs::metadata(file).is_ok_and(|m| m.len() > 0)
+}
+
 fn wait_config(rig: &mut Rig, kind: &str, name: &str) -> RunConfig {
     let run = run(rig);
     let what = format!("the {kind} configuration '{name}'");
@@ -60,6 +65,8 @@ fn a_cmake_project_configures_itself_and_follows_its_cmakelists(cx: &mut TestApp
     let run = run(&rig);
     assert_eq!(run.read_with(&rig.cx, |r, _| r.tab_name(0).map(str::to_owned)).as_deref(), Some("CMake Configure"));
 
+    // For two seconds after a configure the IDE takes changes for CMake's own.
+    std::thread::sleep(Duration::from_millis(2100));
     std::fs::write(root.join("second.cpp"), MAIN).unwrap();
     let cmake = [CMAKE, b"add_executable(second second.cpp)\n".as_slice()].concat();
     std::fs::write(root.join("CMakeLists.txt"), cmake).unwrap();
@@ -1676,7 +1683,7 @@ fn new_cpp_class_writes_a_header_and_a_source_that_compiles(cx: &mut TestAppCont
     rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value("Point".to_owned(), window, cx)));
     rig.cx.simulate_keystrokes("enter");
     let source = root.join("Point.cpp");
-    until(&mut rig, "the class files", |_| source.is_file());
+    until(&mut rig, "the class files", |_| written(&source));
     let header = std::fs::read_to_string(root.join("Point.h")).unwrap();
     assert_eq!(header, "#pragma once\n\nclass Point {\n\n};\n");
     assert_eq!(std::fs::read_to_string(&source).unwrap(), "#include \"Point.h\"\n");
@@ -1746,7 +1753,7 @@ fn build_project_on_a_makefile_project_shows_its_error_and_generates_a_compilati
     // Build › Generate Compilation Database records the compilation for clangd, building nothing.
     rig.cx.dispatch_action(ide_gpui::menus::GenerateCompilationDatabase);
     let database = root.join("compile_commands.json");
-    until(&mut rig, "the compilation database", |_| database.is_file());
+    until(&mut rig, "the compilation database", |_| written(&database));
     let text = std::fs::read_to_string(&database).unwrap();
     assert!(text.contains("util.c") && text.contains("-I../include"), "{text}");
     assert!(!root.join("lib/util.o").exists());
@@ -2158,7 +2165,7 @@ fn cmake_install_preview_preserves_a_prefix_with_spaces(cx: &mut TestAppContext)
         overlay.update(cx, |o, cx| o.choose("Save and Install", window, cx));
     });
     let artifact = prefix.join("share/main.cpp");
-    until(&mut rig, "the installed source", |_| artifact.is_file());
+    until(&mut rig, "the installed source", |_| written(&artifact));
     assert_eq!(std::fs::read(artifact).unwrap(), MAIN);
     let run = run(&rig);
     until(&mut rig, "a saved prefix argument", |cx| {
