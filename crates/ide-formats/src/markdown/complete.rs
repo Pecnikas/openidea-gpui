@@ -30,7 +30,7 @@ fn end_of(text: &str, offset: usize, stops: &[char]) -> usize {
 
 pub fn complete(around: &mut Around<'_>, offset: usize) -> Vec<Item> {
     static DEFINITION: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[ \t>]*\[(?:[^\]\\]|\\.)+\]:[ \t]*(<?)([^>]*)$").unwrap());
+        LazyLock::new(|| Regex::new(r"^[ \t>]*\[(?:[^\]\\]|\\.)+\]:[ \t]*(<?)([^>]*)$").expect("a valid pattern"));
     let text = around.file.text;
     if around.own.code.iter().any(|c| c.start < offset && offset < c.end) {
         return Vec::new();

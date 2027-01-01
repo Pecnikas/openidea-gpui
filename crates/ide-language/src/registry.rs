@@ -1450,7 +1450,7 @@ mod tests {
         };
         assert_eq!(strip(&blade), strip(&php));
         for server in reg.get(&blade).unwrap().language_servers {
-            // Phoxite has Blade support of its own; the others read the view as PHP, as before.
+            // Phoxite has Blade support of its own; the others read the view as PHP.
             let told = if server.name == "phoxite" { "blade" } else { "php" };
             assert_eq!(reg.server_language_id(&blade, &server.name), told, "{}", server.name);
             assert_eq!(reg.server_language_id(&php, &server.name), "php", "{}", server.name);
@@ -2116,7 +2116,9 @@ mod tests {
             let result =
                 std::process::Command::new(&server.command).args(&server.args).env("PSES_BUNDLE_PATH", path).output();
             let output = match result {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return, // PowerShell is optional.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return ide_core::needs::skipped("pwsh", "PowerShell is not installed");
+                }
                 other => other.unwrap(),
             };
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

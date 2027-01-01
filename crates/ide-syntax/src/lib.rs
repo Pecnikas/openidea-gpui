@@ -18,6 +18,8 @@
 //!    thread (`spawn_blocking`), never from a command or UI thread. Parsing and
 //!    the query loops honour the [`CancellationToken`].
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod identifiers;
 mod jvm;
 mod kinds;

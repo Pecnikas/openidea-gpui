@@ -794,7 +794,7 @@ mod tests {
     fn detects_a_real_go_executable() {
         let dir = std::env::temp_dir().join(format!("openidea-attach-real-go-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        if std::process::Command::new("go").arg("version").output().is_err() {
+        if !ide_core::needs::works("go", "go", &["version"]) {
             std::fs::remove_dir_all(&dir).unwrap();
             return;
         }

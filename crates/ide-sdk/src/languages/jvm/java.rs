@@ -3,10 +3,11 @@
 use crate::apply::merge_init_options;
 use crate::home_dir;
 use ide_language::LanguageServerConfig;
+use parking_lot::Mutex;
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// A JDK home and its feature version (8, 11, 17, 21…).
@@ -120,7 +121,7 @@ pub(crate) fn java_runs(java: &Path) -> bool {
     let Ok(metadata) = java.metadata() else { return false };
     let Ok(modified) = metadata.modified() else { return false };
     {
-        let probes = JAVA_PROBES.lock().unwrap_or_else(|e| e.into_inner());
+        let probes = JAVA_PROBES.lock();
         if let Some(probe) = probes.get(java)
             && probe.modified == modified
             && probe.len == metadata.len()
@@ -134,7 +135,7 @@ pub(crate) fn java_runs(java: &Path) -> bool {
         }
     }
     let runnable = crate::exec::query(java, &["-version"], JAVA_PROBE_TIMEOUT).is_some();
-    JAVA_PROBES.lock().unwrap_or_else(|e| e.into_inner()).insert(
+    JAVA_PROBES.lock().insert(
         java.to_path_buf(),
         JavaProbe { modified, len: metadata.len(), permissions: metadata.permissions(), at: Instant::now(), runnable },
     );
@@ -212,7 +213,7 @@ static EXTRA_ROOTS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Scans the JDKs in `dir` (one per subfolder) too, e.g. where Download JDK puts them.
 pub fn add_jdk_root(dir: &Path) {
-    let mut roots = EXTRA_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut roots = EXTRA_ROOTS.lock();
     if !roots.iter().any(|r| r == dir) {
         roots.push(dir.to_path_buf());
     }
@@ -224,23 +225,23 @@ static ADDED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 /// Sets the JDK homes added by hand; the next scan lists them (a change drops the cached scan).
 pub fn set_added_jdks(homes: impl IntoIterator<Item = PathBuf>) {
     let homes: Vec<PathBuf> = homes.into_iter().filter(|h| !h.as_os_str().is_empty()).collect();
-    let mut added = ADDED.lock().unwrap_or_else(|e| e.into_inner());
+    let mut added = ADDED.lock();
     if *added != homes {
         *added = homes;
         drop(added);
-        *JDKS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *JDKS.lock() = None;
     }
 }
 
 /// Whether `home` is a JDK added by hand.
 pub fn is_added(home: &Path) -> bool {
-    let added = ADDED.lock().unwrap_or_else(|e| e.into_inner());
+    let added = ADDED.lock();
     added.iter().any(|h| jdk_at(h).is_some_and(|j| j.home == home))
 }
 
 /// Whether `home` lies in a folder registered with [`add_jdk_root`].
 pub fn is_downloaded(home: &Path) -> bool {
-    let roots = EXTRA_ROOTS.lock().unwrap_or_else(|e| e.into_inner());
+    let roots = EXTRA_ROOTS.lock();
     roots.iter().any(|r| home.starts_with(r) || dunce::canonicalize(r).is_ok_and(|r| home.starts_with(r)))
 }
 
@@ -271,7 +272,7 @@ fn scan() -> Vec<Jdk> {
     if let Some(h) = &home {
         roots.extend([h.join("Library/Java/JavaVirtualMachines"), h.join(".jdks"), h.join(".sdkman/candidates/java")]);
     }
-    roots.extend(EXTRA_ROOTS.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
+    roots.extend(EXTRA_ROOTS.lock().iter().cloned());
     if cfg!(windows) {
         let bases = ["ProgramFiles", "ProgramW6432", "LOCALAPPDATA"].into_iter().filter_map(|v| {
             let dir = PathBuf::from(std::env::var_os(v)?);
@@ -293,7 +294,7 @@ fn scan() -> Vec<Jdk> {
         homes.extend([dir.join("Contents/Home"), dir]);
     }
     homes.extend(vfox_jdk_homes(&|name| std::env::var_os(name), home.as_deref()));
-    homes.extend(ADDED.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
+    homes.extend(ADDED.lock().iter().cloned());
     homes.extend(beside);
     let mut out: Vec<Jdk> = Vec::new();
     for h in homes {
@@ -323,12 +324,12 @@ fn rescan(slot: &mut Option<Scan>) -> Arc<[Jdk]> {
 
 /// Scans for installed JDKs again (Settings › Detect again).
 pub fn rescan_jdks() -> Arc<[Jdk]> {
-    rescan(&mut JDKS.lock().unwrap_or_else(|e| e.into_inner()))
+    rescan(&mut JDKS.lock())
 }
 
 /// Installed JDKs (scanned on first use; [`jdtls_jdks`] may refresh them).
 pub fn installed_jdks() -> Arc<[Jdk]> {
-    let mut slot = JDKS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut slot = JDKS.lock();
     match &*slot {
         Some(s) => s.jdks.clone(),
         None => rescan(&mut slot),
@@ -340,7 +341,7 @@ pub fn installed_jdks() -> Arc<[Jdk]> {
 /// after startup is picked up when the server is restarted.
 pub fn jdtls_jdks(min_java: u32, data_dir: &Path) -> Arc<[Jdk]> {
     let (installed, expired) = {
-        let mut slot = JDKS.lock().unwrap_or_else(|e| e.into_inner());
+        let mut slot = JDKS.lock();
         match &*slot {
             Some(s) => (s.jdks.clone(), s.at.elapsed() >= RESCAN_AFTER),
             None => (rescan(&mut slot), false),
@@ -407,7 +408,7 @@ static BUNDLE_JAVA: Mutex<BTreeMap<PathBuf, (std::time::SystemTime, Option<u32>)
 fn bundles_min_java(home: &Path) -> Option<u32> {
     let plugins = [home.join("plugins"), home.join("libexec").join("plugins")].into_iter().find(|p| p.is_dir())?;
     let modified = std::fs::metadata(&plugins).and_then(|m| m.modified()).ok()?;
-    let mut cache = BUNDLE_JAVA.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = BUNDLE_JAVA.lock();
     if let Some((at, v)) = cache.get(&plugins)
         && *at == modified
     {
@@ -668,8 +669,11 @@ pub fn configure_jdtls(
         excluded_jdks.sort();
         excluded_jdks.dedup();
         let key = text_key(&json!(excluded_jdks).to_string());
-        let data = cfg.args.iter().position(|a| a == "-data").unwrap() + 1;
-        cfg.args[data].push_str(&format!("-runtimes-{key}"));
+        if let Some(at) = cfg.args.iter().position(|a| a == "-data")
+            && let Some(data) = cfg.args.get_mut(at + 1)
+        {
+            data.push_str(&format!("-runtimes-{key}"));
+        }
     }
     if !runtimes.is_empty() {
         merge_init_options(cfg, json!({ "settings": { "java": { "configuration": { "runtimes": runtimes } } } }));
@@ -1260,7 +1264,7 @@ mod tests {
         assert!(java_runs(&java));
         std::fs::write(&busy, "").unwrap();
         let long_ago = Instant::now().checked_sub(RESCAN_AFTER * 2).unwrap();
-        JAVA_PROBES.lock().unwrap().get_mut(&java).unwrap().at = long_ago;
+        JAVA_PROBES.lock().get_mut(&java).unwrap().at = long_ago;
         assert!(java_runs(&java), "a JDK that ran stays usable");
         assert!(java_execution_error(&java).is_none());
         assert_eq!(std::fs::read_to_string(&probes).unwrap().lines().count(), 1, "probed once");
@@ -1307,7 +1311,7 @@ echo 'openjdk version 1.8'
             // Another test can hold it for a moment, but not for half as long as this probe runs.
             let free = (0..100).any(|_| {
                 std::thread::sleep(Duration::from_millis(10));
-                JAVA_PROBES.try_lock().is_ok()
+                JAVA_PROBES.try_lock().is_some()
             });
             assert!(free, "a running java -version must not lock out cached or unrelated probes");
             assert!(probe.join().unwrap());
@@ -1346,11 +1350,9 @@ echo 'openjdk version 1.8'
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn jdtls_workspace_and_runtimes() {
         let fixtures = tempfile::tempdir().unwrap();
-        if cfg!(windows) {
-            return; // Unix paths and shells
-        }
         let mut cfg: LanguageServerConfig = toml::from_str("name = \"jdtls\"\ncommand = \"jdtls\"").unwrap();
         let jdks = [
             test_jdk(fixtures.path(), 25, "/jdk25"),

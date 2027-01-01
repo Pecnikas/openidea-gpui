@@ -74,7 +74,13 @@ impl AgentManager {
                 let (t, b, task_id) = (title.clone(), req.base.clone(), id.clone());
                 let c = vcs(&self.shared, move || worktree::create_for_task(&root, &dir, &task_id, &t, b.as_deref()))
                     .await?;
-                (c.cwd, Some(c.branch), Some(c.base), Some(c.base_commit), worktree::CheckoutSnapshot::default())
+                (
+                    c.cwd,
+                    Some(c.branch),
+                    Some(c.base),
+                    Some(c.base_commit),
+                    crate::worktree::copies::CheckoutSnapshot::default(),
+                )
             }
             Isolation::Local => {
                 let r = root.clone();
@@ -84,7 +90,7 @@ impl AgentManager {
                     })
                     .await?
                 } else {
-                    (None, worktree::CheckoutSnapshot::default())
+                    (None, crate::worktree::copies::CheckoutSnapshot::default())
                 };
                 let (base, commit) = head.unzip();
                 (root, None, base, commit, before)

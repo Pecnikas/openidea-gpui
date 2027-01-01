@@ -522,7 +522,10 @@ async fn a_file_open_in_another_case_is_found_and_replaced_once() {
         std::fs::create_dir_all(&inner).unwrap();
         std::fs::write(inner.join("twice.txt"), "TOKEN\n").unwrap();
         if !inner.join("TWICE.txt").exists() {
-            return; // A case-sensitive volume.
+            return ide_core::needs::skipped(
+                "case-insensitive-disk",
+                "the temporary folder is on a case-sensitive disk",
+            );
         }
         let host = Host::new(common::host_config(&base));
         host.trust.decide(&root, true, false).unwrap();

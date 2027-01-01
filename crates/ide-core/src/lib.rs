@@ -4,6 +4,8 @@
 //! feature crates depend on `ide-core` and never on each other's internals.
 //! All IPC-facing types derive `specta::Type`.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod config;
 mod encoding;
 mod files;
@@ -16,6 +18,9 @@ pub mod error;
 pub mod event;
 pub mod ids;
 pub mod memory;
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod needs;
 pub mod platform;
 pub mod task;
 pub mod updates;

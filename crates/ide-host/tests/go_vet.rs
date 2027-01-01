@@ -22,7 +22,7 @@ struct Project {
 }
 
 fn go_available() -> bool {
-    std::process::Command::new("go").arg("version").output().is_ok_and(|o| o.status.success())
+    ide_core::needs::works("go", "go", &["version"])
 }
 
 fn settings(host: &Host, key: &str, value: serde_json::Value) {
@@ -68,7 +68,7 @@ fn two_modules() -> Vec<(&'static str, &'static str)> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_workspace_is_checked_module_by_module_including_files_never_opened() {
     if !go_available() {
-        return eprintln!("skipped: no go");
+        return;
     }
     let p = project(&two_modules(), true).await;
     let report = p.vet(None).await.unwrap();
@@ -87,7 +87,7 @@ async fn a_workspace_is_checked_module_by_module_including_files_never_opened() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_standalone_module_is_checked_where_the_active_file_is() {
     if !go_available() {
-        return eprintln!("skipped: no go");
+        return;
     }
     let files =
         [("go.mod", MODULE), ("a.go", PRINTF), ("sub/go.mod", "module ex.com/sub\n\ngo 1.22\n"), ("sub/b.go", CLEAN)];
@@ -105,7 +105,7 @@ async fn a_standalone_module_is_checked_where_the_active_file_is() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_file_behind_a_build_constraint_is_checked_only_with_the_tag_set() {
     if !go_available() {
-        return eprintln!("skipped: no go");
+        return;
     }
     let p = project(&[("go.mod", MODULE), ("a.go", PRINTF), ("a_extra.go", EXTRA)], true).await;
     let files = |r: &GoVetReport| {
@@ -123,7 +123,7 @@ async fn a_file_behind_a_build_constraint_is_checked_only_with_the_tag_set() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_package_that_does_not_compile_keeps_the_findings_of_the_others() {
     if !go_available() {
-        return eprintln!("skipped: no go");
+        return;
     }
     let broken = "package inner\n\nvar S string = 1\n";
     let p = project(&[("go.mod", MODULE), ("a.go", PRINTF), ("inner/i.go", broken)], true).await;
@@ -140,7 +140,7 @@ async fn a_package_that_does_not_compile_keeps_the_findings_of_the_others() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_module_without_packages_is_not_a_failure_and_a_project_without_modules_says_so() {
     if !go_available() {
-        return eprintln!("skipped: no go");
+        return;
     }
     let p = project(&[("go.mod", MODULE)], true).await;
     let report = p.vet(None).await.unwrap();
@@ -163,7 +163,7 @@ async fn an_untrusted_project_is_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn errors_of_a_dependency_and_their_detail_lines_stay_with_their_file() {
     if !go_available() {
-        return eprintln!("skipped: no go");
+        return;
     }
     let broken = "package inner\n\nvar S string = 1\n";
     let sibling = "package b\n\nimport \"ex.com/m/inner\"\n\nvar _ = inner.S\n";
@@ -182,7 +182,7 @@ async fn errors_of_a_dependency_and_their_detail_lines_stay_with_their_file() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_workspace_module_outside_the_project_runs_in_the_workspace() {
     if !go_available() {
-        return eprintln!("skipped: no go");
+        return;
     }
     let lib = "package lib\n\nimport (\n\t\"fmt\"\n\n\t\"ex.com/app\"\n)\n\nfunc L() string { return fmt.Sprintf(\"%d\", \"x\") + fmt.Sprint(app.A()) }\n";
     let files = [

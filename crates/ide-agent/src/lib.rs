@@ -44,6 +44,7 @@ pub use manager::recorded::external::ExternalSession;
 pub use manager::{AgentManager, AgentPaths, McpCallerSession};
 pub use providers::catalogs::AgentCatalogs;
 pub use providers::cli_update::{AgentCliInstallResult, AgentCliOffer, AgentCliUpdateResult};
-pub use providers::provider::{LoginLaunch, gh_authenticated_accounts, gh_login_launch};
+pub use providers::provider::github::{gh_authenticated_accounts, gh_login_launch};
+pub use providers::provider::sign_in::LoginLaunch;
 pub use providers::{hermes, registry};
 pub use worktree::canonical_repo_root;

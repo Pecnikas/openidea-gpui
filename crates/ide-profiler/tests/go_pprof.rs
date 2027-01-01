@@ -45,7 +45,7 @@ func TestGrow(t *testing.T) {
 "#;
 
 fn go() -> bool {
-    Command::new("go").arg("version").output().is_ok_and(|o| o.status.success())
+    ide_core::needs::works("go", "go", &["version"])
 }
 
 fn module() -> tempfile::TempDir {
@@ -83,7 +83,7 @@ fn run(dir: &Path, test: &str, mode: ProfileMode) -> (String, Profile, tempfile:
 #[test]
 fn a_cpu_profile_of_a_go_test_maps_functions_to_their_source() {
     if !go() {
-        return eprintln!("skipped: no go");
+        return;
     }
     let dir = module();
     let root = dir.path().canonicalize().unwrap();
@@ -102,7 +102,7 @@ fn a_cpu_profile_of_a_go_test_maps_functions_to_their_source() {
 #[test]
 fn a_heap_profile_of_a_go_test_weighs_allocated_bytes() {
     if !go() {
-        return eprintln!("skipped: no go");
+        return;
     }
     let dir = module();
     let root = dir.path().canonicalize().unwrap();

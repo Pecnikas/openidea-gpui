@@ -4,10 +4,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 fn gradle() -> Option<PathBuf> {
-    std::env::var_os("JAVA_HOME")?;
-    std::env::var_os("OPENIDEA_TEST_GRADLE")
-        .map(PathBuf::from)
-        .or_else(|| ide_core::process::find_executable("gradle", &ide_core::tool_path::search_path()))
+    ide_core::needs::java_home()?;
+    std::env::var_os("OPENIDEA_TEST_GRADLE").map(PathBuf::from).or_else(|| ide_core::needs::program("gradle"))
 }
 
 fn write(root: &Path, files: &[(&str, &str)]) {
@@ -22,10 +20,7 @@ fn write(root: &Path, files: &[(&str, &str)]) {
 /// GB18030 stands in for the GBK of a Chinese Windows: other JDKs start with it too.
 #[test]
 fn utf8_output_survives_a_gradle_jvm_in_a_legacy_charset() {
-    let Some(gradle) = gradle() else {
-        eprintln!("skipped: needs JAVA_HOME and gradle (OPENIDEA_TEST_GRADLE)");
-        return;
-    };
+    let Some(gradle) = gradle() else { return };
     const LINES: [&str; 5] = ["测试乱码，不传参版！", "测试乱码，拼接版！你好", "输入：你好", "🎉 好", "plain"];
     let temp = tempfile::tempdir().unwrap();
     let base = dunce::canonicalize(temp.path()).unwrap();

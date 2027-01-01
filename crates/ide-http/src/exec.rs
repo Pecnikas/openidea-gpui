@@ -1116,7 +1116,7 @@ pub(crate) async fn execute_with_sink(
                 continue;
             }
             () = sleep_until_opt(chunk_deadline), if chunk_deadline.is_some() => {
-                let message = no_data_message(body_idle.unwrap(), tags);
+                let message = no_data_message(body_idle.unwrap_or_default(), tags);
                 if !streaming {
                     return Err(IdeError::new(ide_core::error::ErrorKind::Io, message));
                 }
