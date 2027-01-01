@@ -5,7 +5,7 @@ mod common;
 
 use gpui_kit::component::highlighter::SyntaxHighlighter;
 use gpui_kit::{Hsla, TestAppContext};
-use ide_gpui::theme::Setting;
+use ide_gpui::ui::theme::Setting;
 use std::collections::BTreeMap;
 
 const SOURCE: &str = include_str!("fixtures/rust_roles.rs");
@@ -48,10 +48,8 @@ fn words(colour: impl Fn(usize) -> Option<Hsla>) -> Vec<(usize, usize, String)> 
 
 #[gpui_kit::test]
 fn nothing_changes_its_colour_when_rust_analyzer_answers(cx: &mut TestAppContext) {
-    let on_path = std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("rust-analyzer").is_file()));
-    if !on_path {
-        return common::skipped("rust-analyzer is not on PATH");
+    if ide_core::needs::on_path("rust-analyzer").is_none() {
+        return;
     }
     let manifest: &[u8] =
         b"[package]\nname = \"roles\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[features]\nextra = []\n[workspace]\n";
@@ -75,10 +73,10 @@ fn nothing_changes_its_colour_when_rust_analyzer_answers(cx: &mut TestAppContext
     for theme_id in ["light", "dark"] {
         let (syntax, theme, tokens) = rig.cx.update(|_, cx| {
             let setting = Setting { theme: theme_id.into(), ..cx.global::<Setting>().clone() };
-            ide_gpui::theme::set_setting(setting, false, cx);
+            ide_gpui::ui::theme::set_setting(setting, false, cx);
             let mut highlighter = SyntaxHighlighter::new("rust");
             highlighter.update(None, &gpui_kit::component::input::Rope::from_str(SOURCE), None);
-            let theme = ide_gpui::theme::highlight(cx);
+            let theme = ide_gpui::ui::theme::highlight(cx);
             let syntax = highlighter.styles(&(0..SOURCE.len()), &*theme);
             (syntax, theme, state.read(cx).lsp().semantic_tokens_cache().to_vec())
         });

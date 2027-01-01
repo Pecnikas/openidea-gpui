@@ -1720,31 +1720,19 @@ async fn java_overlapping_windows() {
     let smoke = Smoke::open("java", "java-multimodule", &[], Duration::from_secs(300));
     let core = smoke.root.join("core");
     let file = core.join("src/main/java/com/example/core/Greeter.java");
-    let class = core.join("target/classes/com/example/core/Greeter.class");
+    // jdtls compiles into a folder of each window's own workspace: the class Maven compiled stays.
+    let maven = core.join("target/classes/com/example/core/Greeter.class");
+    std::fs::create_dir_all(maven.parent().unwrap()).unwrap();
+    std::fs::write(&maven, "Maven's").unwrap();
     let cancel = ide_core::CancellationToken::new();
     ops::doc::doc_open(&smoke.host, WINDOW, file.clone()).await.unwrap();
     let parent = smoke.host.project(WINDOW).unwrap();
     parent.lsp.wait_jdtls_imported(&file, tokio::time::Instant::now() + smoke.warm_up, &cancel).await.unwrap();
-    assert_eq!(
-        ops::java::java_build_workspace(&smoke.host, WINDOW, core.clone(), None).await.unwrap(),
-        ide_lsp::jdtls::JavaBuildStatus::Succeeded
-    );
-    let written = std::fs::metadata(&class).unwrap().modified().unwrap();
-    tokio::time::sleep(Duration::from_secs(1)).await;
-
     smoke.host.trust.decide(&core, true, false).unwrap();
     smoke.host.open_project(CHILD, &core).unwrap();
     ops::doc::doc_open(&smoke.host, CHILD, file.clone()).await.unwrap();
     let child = smoke.host.project(CHILD).unwrap();
     child.lsp.wait_jdtls_imported(&file, tokio::time::Instant::now() + smoke.warm_up, &cancel).await.unwrap();
-    child.lsp.java_classpath(&core, false, &cancel).await.unwrap();
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(
-        std::fs::metadata(&class).unwrap().modified().unwrap(),
-        written,
-        "the child window rebuilt the same output"
-    );
-    eprintln!("Maven parent and child windows imported; no second automatic write to Greeter.class");
 
     let (a, b) = tokio::join!(
         ops::java::java_build_workspace(&smoke.host, WINDOW, core.clone(), None),
@@ -1752,7 +1740,16 @@ async fn java_overlapping_windows() {
     );
     assert_eq!(a.unwrap(), ide_lsp::jdtls::JavaBuildStatus::Succeeded);
     assert_eq!(b.unwrap(), ide_lsp::jdtls::JavaBuildStatus::Succeeded);
-    eprintln!("both explicit builds succeeded without competing automatic writers");
+
+    let mut compiled = Vec::new();
+    for project in [&parent, &child] {
+        let launch = project.lsp.java_launch(&core, false, true, false, false, &cancel).await.unwrap();
+        let classes = launch.class_paths.iter().map(|p| PathBuf::from(p).join("com/example/core/Greeter.class"));
+        compiled.push(classes.into_iter().find(|p| p.is_file()).expect("a compiled Greeter.class"));
+    }
+    assert_ne!(compiled[0], compiled[1], "the windows compile into the same folder");
+    assert!(!compiled.contains(&maven), "a window launches Maven's class: {compiled:?}");
+    assert_eq!(std::fs::read(&maven).unwrap(), b"Maven's", "a window wrote Maven's output");
     smoke.host.close_project(CHILD);
 }
 

@@ -9,10 +9,10 @@ use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
 use gpui_kit::component::input::InputState;
 use gpui_kit::{Entity, Modifiers, TestAppContext};
 use ide_github::{GhAvailability, PrState, PrStateFilter};
-use ide_gpui::difftab::DiffTab;
-use ide_gpui::git::Git;
-use ide_gpui::github::pulls::PullRequestsPanel;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
+use ide_gpui::vcs::difftab::DiffTab;
+use ide_gpui::vcs::git::Git;
+use ide_gpui::vcs::github::pulls::PullRequestsPanel;
 use serde_json::json;
 use std::path::Path;
 

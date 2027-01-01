@@ -6,7 +6,7 @@ mod common;
 use common::Rig;
 use gpui_kit::component::input::Position;
 use gpui_kit::{Action, TestAppContext};
-use ide_gpui::cargoexpand::{ExpandMacrosInFile, ExpandMacrosInModule};
+use ide_gpui::lang::rust::cargoexpand::{ExpandMacrosInFile, ExpandMacrosInModule};
 
 const SHOP: &str = "#[derive(Clone)]\npub struct Cart(pub u32);\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {\n        \
                     assert_eq!(super::Cart(1).clone().0, 1);\n    }\n}\n";
@@ -36,14 +36,14 @@ fn expanded(rig: &mut Rig, action: &dyn Action, name: &str) -> (String, bool) {
 fn a_file_and_a_module_open_expanded(cx: &mut TestAppContext) {
     let found = std::process::Command::new("cargo").args(["expand", "--version"]).output();
     if !found.is_ok_and(|o| o.status.success()) {
-        return common::skipped("cargo-expand is not installed");
+        return common::skipped("cargo-expand", "cargo-expand is not installed");
     }
     let manifest: &[u8] = b"[package]\nname = \"my-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
     let files: [(&str, &[u8]); 3] =
         [("Cargo.toml", manifest), ("src/lib.rs", b"pub mod shop;\n"), ("src/shop.rs", SHOP.as_bytes())];
     let mut rig = common::rig_with(cx, &files);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "src/shop.rs");
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());

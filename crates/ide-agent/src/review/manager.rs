@@ -113,7 +113,7 @@ impl AgentManager {
             let checkout = self.shared.review_checkout(state);
             let paths: Vec<_> = state.files.keys().filter(|p| p.starts_with(from)).cloned().collect();
             for path in paths {
-                let target = to.join(path.strip_prefix(from).unwrap());
+                let target = to.join(path.strip_prefix(from).unwrap_or(&path));
                 let target = if path == from { to.to_owned() } else { target };
                 if let Some(mut file) = state.files.remove(&path) {
                     state.revision = state.revision.wrapping_add(1);

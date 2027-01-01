@@ -3,10 +3,10 @@
 use super::prompts::ApiQuestion;
 use super::requests::DatabaseTarget;
 use super::ui::RunCommand;
-use crate::editor::DocView;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::workspace::{ToolId, Workspace};
-use crate::{lsp, plugins::ui};
+use crate::edit::editor::DocView;
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::{code::lsp, plugins::ui};
 use gpui_kit::component::RopeExt as _;
 use gpui_kit::*;
 use ide_core::Pos;
@@ -94,7 +94,7 @@ impl Workspace {
             })
         };
         let prompt = Prompt {
-            title: crate::locale::message("Allow {name} to use another plugin?", "name", &plugin.name),
+            title: crate::app::locale::message("Allow {name} to use another plugin?", "name", &plugin.name),
             body: super::capability_text(&cap),
             input: None,
             choices: vec![answer("Allow", true).grant(), answer("Deny", false).refusal()],
@@ -129,7 +129,7 @@ impl Workspace {
             .ok();
         });
         let prompt = Prompt {
-            title: crate::locale::message("Allow {name} to run?", "name", &plugin.name),
+            title: crate::app::locale::message("Allow {name} to run?", "name", &plugin.name),
             body: super::run_text(plugin),
             input: None,
             choices: vec![allow.grant(), Choice::cancel()],
@@ -280,7 +280,7 @@ impl Workspace {
                     let press = move |_: &mut Window, cx: &mut App| {
                         ws.update(cx, |w, cx| w.run_plugin(run.clone(), cx)).ok();
                     };
-                    (ui::label(&a.label), std::rc::Rc::new(press) as crate::prompt::NoticeAction)
+                    (ui::label(&a.label), std::rc::Rc::new(press) as crate::ui::prompt::NoticeAction)
                 });
                 let buttons = buttons.collect();
                 self.overlay().update(cx, |o, cx| o.notify_with(level, text, buttons, cx));
@@ -409,7 +409,8 @@ impl Workspace {
                 self.tree().clone().update(cx, |t, cx| t.refresh_pane(&pane, directory.as_ref().map(|d| &*d.0), cx));
             }
             PluginEvent::ProjectViewSelect { plugin_id, view_id, path, focus } => {
-                let pane = (view_id != crate::tree::panes::PROJECT).then(|| (plugin_id.clone(), view_id.clone()));
+                let pane =
+                    (view_id != crate::project::tree::panes::PROJECT).then(|| (plugin_id.clone(), view_id.clone()));
                 self.show_tool(ToolId::Project, cx);
                 let tree = self.tree().clone();
                 tree.update(cx, |t, cx| {
