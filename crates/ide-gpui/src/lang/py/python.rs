@@ -19,7 +19,6 @@ pub(crate) use runtargets::is_unittest_module;
 pub use runtargets::{target_config, targets, test_runner, whole_file, with_test_runner};
 
 use crate::backend::{Backend, BackendEvent};
-use crate::exec::targets::{Kind, Target, ident, indent_of};
 use crate::project::homepath::home_relative;
 use gpui_kit::*;
 use ide_core::IdeEvent;
