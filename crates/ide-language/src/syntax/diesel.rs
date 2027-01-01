@@ -144,26 +144,54 @@ fn columns(body: Node, text: &str) -> Vec<DieselColumn> {
     out
 }
 
-/// The attributes above an item or a field.
-fn attributes<'t>(item: Node<'t>, text: &'t str) -> impl Iterator<Item = &'t str> {
-    std::iter::successors(item.prev_named_sibling(), |n| n.prev_named_sibling())
+/// The attributes above an item or a field, and those that a `cfg_attr` adds: `#[cfg_attr(feature = "db", derive(Row))]`
+/// counts as `#[derive(Row)]`.
+pub(super) fn attributes(item: Node, text: &str) -> Vec<String> {
+    let above = std::iter::successors(item.prev_named_sibling(), |n| n.prev_named_sibling())
         .take_while(|n| matches!(n.kind(), "attribute_item" | "line_comment" | "block_comment"))
-        .filter(|n| n.kind() == "attribute_item")
-        .map(|n| &text[n.byte_range()])
+        .filter(|n| n.kind() == "attribute_item");
+    let mut out = Vec::new();
+    for attribute in above.map(|n| &text[n.byte_range()]) {
+        let conditional = attribute.strip_prefix("#[cfg_attr(").and_then(|a| a.trim_end().strip_suffix(")]"));
+        let Some(inner) = conditional else {
+            out.push(attribute.to_owned());
+            continue;
+        };
+        let (mut depth, mut quoted, mut from, mut parts) = (0i32, false, 0, Vec::new());
+        for (at, c) in inner.char_indices() {
+            match c {
+                '"' => quoted = !quoted,
+                _ if quoted => {}
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    parts.push(&inner[from..at]);
+                    from = at + 1;
+                }
+                _ => {}
+            }
+        }
+        parts.push(&inner[from..]);
+        // The first one is the condition.
+        out.extend(parts.iter().skip(1).map(|p| p.trim()).filter(|p| !p.is_empty()).map(|p| format!("#[{p}]")));
+    }
+    out
 }
 
 fn model(item: Node, text: &str) -> Option<DieselModel> {
-    let is_diesel = |a: &&str| a.starts_with("#[diesel(");
-    let table = attributes(item, text).filter(is_diesel).find_map(|a| attribute_value(a, "table_name"))?;
+    let all = attributes(item, text);
+    let is_diesel = |a: &&String| a.starts_with("#[diesel(");
+    let table = all.iter().filter(is_diesel).find_map(|a| attribute_value(a, "table_name"))?;
     let words = |a: &str| a.split(|c: char| !c.is_alphanumeric()).any(|w| BY_NAME.contains(&w));
-    if !attributes(item, text).any(|a| a.starts_with("#[derive(") && words(a)) {
+    if !all.iter().any(|a| a.starts_with("#[derive(") && words(a)) {
         return None;
     }
     let body = item.child_by_field_name("body").filter(|b| b.kind() == "field_declaration_list")?;
     let mut cursor = body.walk();
     let fields = body.named_children(&mut cursor).filter(|f| f.kind() == "field_declaration");
     let field = |f: Node| {
-        let own: Vec<&str> = attributes(f, text).filter(is_diesel).collect();
+        let own = attributes(f, text);
+        let own: Vec<&String> = own.iter().filter(is_diesel).collect();
         // An embedded struct, an expression or a skipped field is no column.
         if own.iter().any(|a| ["embed", "select_expression", "skip"].iter().any(|word| a.contains(word))) {
             return None;
@@ -180,6 +208,18 @@ fn model(item: Node, text: &str) -> Option<DieselModel> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn attributes_of_a_cfg_attr_count_too() {
+        let text = "#[derive(Debug)]\n#[cfg_attr(\n  feature = \"full, db\",\n  derive(Queryable, Selectable), diesel(table_name = crate::schema::users),\n)]\n\
+                    struct User {\n  id: i32,\n  #[cfg_attr(feature = \"full\", diesel(column_name = kind))]\n  sort: i32,\n  #[cfg_attr(feature = \"full\", diesel(embed))]\n  more: More,\n}\n";
+        let models = Syntax::new().diesel_models(text);
+        assert_eq!(models.len(), 1);
+        let fields: Vec<_> = models[0].fields.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!((models[0].table.as_str(), fields), ("users", vec!["id", "kind"]));
+        let text = "#[cfg_attr(feature = \"db\", derive(sqlx::FromRow), sqlx(rename_all = \"camelCase\"))]\nstruct Row { first_name: String }\n";
+        assert_eq!(Syntax::new().sqlx_structs(text)[0].columns, ["firstName"]);
+    }
 
     #[test]
     fn tables_have_their_columns_schema_and_names_in_the_database() {
