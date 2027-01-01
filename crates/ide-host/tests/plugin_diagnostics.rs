@@ -474,3 +474,24 @@ async fn a_line_end_annotation_takes_the_typo_and_weak_styles() {
         )
         .unwrap();
 }
+
+/// The component that ships, on a keymap and on the IDE's own.
+#[test]
+fn gpui_actions_marks_a_key_bound_twice_in_one_context() {
+    let tmp = tempfile::tempdir().unwrap();
+    let host =
+        PluginHost::new(tmp.path().join("plugins"), Arc::new(|_: Option<&str>, _| {}), Limits::default()).unwrap();
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    host.install_from_dir(&repository.join("plugins/official/gpui"), &Consent::all()).unwrap();
+    let text = "fn keys(cx: &mut App) {\n    cx.bind_keys([\n        KeyBinding::new(\"ctrl-o\", Open, None),\n        \
+                KeyBinding::new(\"ctrl-o\", Close, None),\n    ]);\n}\n";
+    let found = host.provide_diagnostics(&doc(tmp.path(), "rust", text), &CancellationToken::new());
+    let [(_, problems)] = &found[..] else { panic!("{found:?}") };
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert_eq!((problems[0].range.start, problems[0].range.end), (Pos::new(3, 24), Pos::new(3, 32)));
+    assert!(problems[0].message.contains("bound to Open in the same context on line 3"), "{}", problems[0].message);
+    let own = std::fs::read_to_string(repository.join("crates/ide-gpui/src/keymap.rs")).unwrap();
+    assert!(own.matches("KeyBinding::new").count() > 400);
+    let found = host.provide_diagnostics(&doc(tmp.path(), "rust", &own), &CancellationToken::new());
+    assert!(found.iter().all(|(_, problems)| problems.is_empty()), "{found:?}");
+}
