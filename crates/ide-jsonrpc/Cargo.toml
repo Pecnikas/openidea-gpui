@@ -16,6 +16,10 @@ thiserror.workspace = true
 tracing.workspace = true
 encoding_rs.workspace = true
 
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
+
 [dev-dependencies]
 tempfile.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }

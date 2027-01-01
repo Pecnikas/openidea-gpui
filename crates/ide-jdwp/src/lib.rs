@@ -2,6 +2,8 @@
 //! `Err`, never a panic.
 
 mod codec;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod ids;
 mod inspector;
 mod link;

@@ -11,6 +11,8 @@ pub mod container;
 pub mod editor_settings;
 pub mod error;
 pub mod event;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod go;
 pub mod gradle;
 pub mod host_path;

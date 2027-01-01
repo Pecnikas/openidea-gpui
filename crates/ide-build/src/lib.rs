@@ -10,6 +10,8 @@ pub mod android_preview;
 pub mod application_update;
 pub mod bytecode;
 pub mod compile;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod gradle;
 mod gradle_deps;
 pub mod jbuild;

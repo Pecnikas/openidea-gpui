@@ -5,6 +5,8 @@ mod bytes;
 mod compare;
 mod decode_stream;
 mod encoding;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod ops;
 mod packages;
 mod private;

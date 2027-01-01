@@ -20,7 +20,7 @@
 //! - **Fallback.** Projects the build compiles with more than javac (Kotlin, Groovy, AspectJ,
 //!   enhancers, another compiler id), multi-release jars and Java modules are left to the build
 //!   tool's own build.
-mod classfile;
+pub(crate) mod classfile;
 mod incremental;
 mod javac;
 mod model;

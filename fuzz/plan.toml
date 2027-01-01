@@ -1,0 +1,10 @@
+# How much `mise run fuzz` does. Work is counted in inputs, never in time, so that every machine does the same.
+seed = 1
+
+[default]
+runs = 1_000_000
+# Bytes of the longest input.
+max_len = 8192
+# Seconds one input may take, and memory the process may use.
+timeout = 10
+memory_mb = 2048

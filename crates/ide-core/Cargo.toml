@@ -21,6 +21,8 @@ tracing.workspace = true
 portable-pty.workspace = true
 
 [features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
 # `testing`: helpers for the tests of crates built on this one.
 testing = []
 

@@ -1066,6 +1066,8 @@ mod compare;
 mod conflict_resolution;
 mod diff;
 mod external_diff;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod github_credential;
 mod history;
 mod ignore;
