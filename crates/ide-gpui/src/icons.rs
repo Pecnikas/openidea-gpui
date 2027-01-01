@@ -91,6 +91,9 @@ pub const GUTTER_OVERRIDING: &str = "ui-icons/expui/gutter/overridingMethod.svg"
 pub const GUTTER_STUB: &str = "ui-icons/expui/general/autoscrollToSource.svg";
 /// A Spring request mapping.
 pub const GUTTER_ENDPOINT: &str = "ui-icons/openidea/gutter/endpoint.svg";
+/// A Koin definition and a place that asks for one.
+pub const GUTTER_KOIN_DEFINITION: &str = "ui-icons/openidea/gutter/koinDefinition.svg";
+pub const GUTTER_KOIN_REQUEST: &str = "ui-icons/openidea/gutter/koinRequest.svg";
 /// A colour of a style sheet, in that colour.
 pub const GUTTER_COLOR: &str = "ui-icons/openidea/color.svg";
 /// The checkbox of a Cargo feature.

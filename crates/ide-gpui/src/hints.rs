@@ -1035,6 +1035,8 @@ pub struct Hints {
     /// The cron expressions of `@Scheduled` methods in words, in Java and Kotlin.
     crons: Vec<InlayHint>,
     pub cron: bool,
+    /// The whole paths of Ktor's routes behind their lines (`routehints.rs`).
+    routes: Vec<InlayHint>,
     /// What plugins wrote after line ends.
     plugins: Vec<InlayHint>,
     shown: Option<Shown>,
@@ -1100,6 +1102,7 @@ impl Hints {
             sig_task: None,
             crons: Vec::new(),
             cron: false,
+            routes: Vec::new(),
             inlay_slot: Slot::default(),
             inlay_task: None,
             answer: Rc::default(),
@@ -1352,6 +1355,13 @@ impl Hints {
         }
     }
 
+    pub fn set_routes(&mut self, routes: Vec<InlayHint>, state: &Entity<EditorState>, cx: &mut App) {
+        if self.routes != routes {
+            self.routes = routes;
+            self.push(state, cx);
+        }
+    }
+
     pub fn has_plugins(&self) -> bool {
         !self.plugins.is_empty()
     }
@@ -1366,7 +1376,7 @@ impl Hints {
 
     /// Moves the hints through an edit the way the kit moves the ones on screen.
     pub fn edited(&mut self, start: usize, old_end: usize, new_end: usize) {
-        for list in [&mut self.lsp, &mut self.values, &mut self.swatches, &mut self.crons] {
+        for list in [&mut self.lsp, &mut self.values, &mut self.swatches, &mut self.crons, &mut self.routes] {
             list.retain(|h| h.offset <= start || h.offset >= old_end);
             for h in list.iter_mut().filter(|h| h.offset >= old_end && h.offset > start) {
                 h.offset = h.offset - old_end + new_end;
@@ -1381,6 +1391,7 @@ impl Hints {
         let mut all = self.lsp.clone();
         all.extend(self.swatches.iter().cloned());
         all.extend(self.crons.iter().cloned());
+        all.extend(self.routes.iter().cloned());
         all.extend(self.values.iter().cloned());
         all.extend(self.plugins.iter().cloned());
         all.sort_by_key(|h| h.offset);

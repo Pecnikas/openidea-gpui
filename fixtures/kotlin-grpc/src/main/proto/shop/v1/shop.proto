@@ -1,0 +1,27 @@
+syntax = "proto3";
+
+package shop.v1;
+
+option java_package = "com.example.shop.v1";
+option java_multiple_files = true;
+
+// Shop sells things.
+service Shop {
+  // GetItem returns one item.
+  rpc GetItem(GetItemRequest) returns (Item);
+  // ListItems sends every item.
+  rpc ListItems(ListItemsRequest) returns (stream Item);
+  // Order is not served yet.
+  rpc Order(Item) returns (Item);
+}
+
+message GetItemRequest {
+  string id = 1;
+}
+
+message ListItemsRequest {}
+
+message Item {
+  string id = 1;
+  string name = 2;
+}

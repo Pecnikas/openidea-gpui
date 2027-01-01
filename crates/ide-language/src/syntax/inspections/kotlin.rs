@@ -1,6 +1,6 @@
 //! Exceptions thrown and results dropped where Arrow's typed errors are at hand: in the block of `either`, `effect`,
 //! `ior` or `recover`, and in a function with a `Raise` receiver or context parameter. Calls that block the thread of a
-//! coroutine, and secrets in string literals.
+//! coroutine, secrets in string literals, and mistyped path parameters of Ktor's routes.
 
 use super::{Finding, LanguageId, fixed, parse};
 use crate::syntax::intentions::{Ask, Intention};
@@ -285,6 +285,28 @@ fn plain(ask: &Ask) -> Option<Tree> {
     let text = without_contexts(ask.text)?;
     let grammar = ask.syntax.grammar(&LanguageId::new(ask.lang))?;
     parse(&grammar.language, &text, None)
+}
+
+/// `call.parameters["nmae"]` in the handler of a Ktor route whose path has `{name}`.
+pub(super) fn path_parameter(ask: &Ask, out: &mut Vec<Finding>) {
+    for found in crate::kotlin_dsl::unknown_path_parameters(ask.text) {
+        let fix = found.meant.as_ref().map(|meant| Intention {
+            title: "Replace with '{name}'".into(),
+            values: vec![("name", meant.clone())],
+            edits: vec![(found.range.clone(), meant.clone())],
+            select: found.range.start + meant.len()..found.range.start + meant.len(),
+            also: None,
+            copy: None,
+        });
+        out.push(Finding {
+            producer: "ktor-path-parameter",
+            reach: found.range.clone(),
+            range: found.range,
+            message: "The path of the route has no parameter '{name}'".into(),
+            values: vec![("name", found.name)],
+            fixes: fix.into_iter().collect(),
+        });
+    }
 }
 
 pub(super) fn throw_in_raise(ask: &Ask, out: &mut Vec<Finding>) {

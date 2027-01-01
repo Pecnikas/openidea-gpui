@@ -25,11 +25,12 @@ pub mod shader_languages;
 pub mod sqlddl;
 mod syntax;
 pub mod ui_toolkit;
-pub use kotlin_dsl::{DslRole, kotlin_dsl};
+pub use kotlin_dsl::{DslRole, GrpcService, grpc_services, kotlin_dsl, ktor_outline};
 pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, project_spelling};
 pub use plugin_point::{PluginLanguages, ServerDecl, parse_server_declaration};
 pub use registry::{FileTypes, LanguageRegistry, NameClassifier, wildcard_match};
 pub use syntax::CsharpType;
+pub use syntax::insert_by_range;
 pub use syntax::moved;
 pub use syntax::{
     ActualStub, DeclShape, JavaCheck, JavaCheckOptions, JavaFinding, JavaFix, JavaRecursion, JavaString,

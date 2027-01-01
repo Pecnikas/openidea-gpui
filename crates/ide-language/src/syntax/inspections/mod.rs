@@ -104,6 +104,7 @@ const KOTLIN: &[Rule] = &[
     rule("kotlin-unused-either", kotlin::unused_either),
     rule("kotlin-blocking-in-coroutine", kotlin::blocking),
     rule("kotlin-hardcoded-secret", kotlin::secret),
+    rule("ktor-path-parameter", kotlin::path_parameter),
 ];
 
 const RUST: &[Rule] =

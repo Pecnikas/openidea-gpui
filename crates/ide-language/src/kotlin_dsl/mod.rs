@@ -1,13 +1,17 @@
-//! The words of Kotlin DSLs, told apart without a language server: Ktor's server and client, Koin and coroutines.
+//! The words of Kotlin DSLs, told apart without a language server: Ktor's server and client, gRPC and kotlinx-rpc, Koin
+//! and coroutines.
 //!
 //! A word counts only when the file imports it from the library, or when it is a member of a block that does: `get` of
 //! a map or of another library's DSL stays an ordinary function.
 
+mod routes;
 mod scan;
 #[cfg(test)]
 mod tests;
 mod words;
 
+pub use routes::ktor_outline;
+pub(crate) use routes::unknown_path_parameters;
 use scan::{Kind, Token};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -31,16 +35,22 @@ pub enum DslRole {
     Annotation,
 }
 
-const LIBRARIES: &[&str] = &["io.ktor", "org.koin", "kotlinx.coroutines"];
+const LIBRARIES: &[&str] = &["io.ktor", "org.koin", "kotlinx.coroutines", "io.grpc", "kotlinx.rpc"];
+/// The names `protoc-gen-grpc-kotlin` gives its classes: a file may import nothing else of gRPC.
+const GENERATED: &[&str] = &["CoroutineImplBase", "CoroutineStub", "GrpcKt"];
+
+fn generated(name: &str) -> Option<&'static str> {
+    GENERATED.iter().copied().find(|end| name.len() > end.len() && name.ends_with(end))
+}
 
 /// The words of the DSLs in a Kotlin file, in order and apart from each other.
 pub fn kotlin_dsl(text: &str) -> Vec<(Range<usize>, DslRole)> {
-    if !LIBRARIES.iter().any(|library| text.contains(library)) {
+    if !LIBRARIES.iter().chain(GENERATED).any(|word| text.contains(word)) {
         return Vec::new();
     }
     let tokens = scan::tokens(text);
     let mut reader = Reader::new(text, &tokens);
-    if reader.names.is_empty() && reader.stars.is_empty() {
+    if reader.names.is_empty() && reader.stars.is_empty() && !GENERATED.iter().any(|word| text.contains(word)) {
         return Vec::new();
     }
     reader.read();
@@ -54,6 +64,14 @@ fn of_library(name: &str, library: &str) -> bool {
     name.strip_prefix(library).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
+/// The package that the name `of` is imported from, without the classes around it.
+fn package_of(text: &str, of: &str) -> Option<String> {
+    let path = text.lines().filter_map(|l| l.trim().strip_prefix("import ")).map(str::trim);
+    let path = path.into_iter().find(|p| p.strip_suffix(of).is_some_and(|rest| rest.ends_with('.')))?;
+    let packages = path.split('.').take_while(|part| !part.starts_with(char::is_uppercase));
+    Some(packages.collect::<Vec<_>>().join("."))
+}
+
 fn of_koin(imported: &[(&str, &str)]) -> bool {
     imported.iter().any(|(package, _)| of_library(package, "org.koin"))
 }
@@ -62,6 +80,8 @@ fn of_koin(imported: &[(&str, &str)]) -> bool {
 #[derive(Clone, Copy)]
 struct Frame<'t> {
     bracket: u8,
+    /// Its place.
+    opened: Option<usize>,
     around: u32,
     /// How many arguments stand before, and the name of this one.
     argument: usize,
@@ -84,9 +104,40 @@ struct Reader<'t> {
     html: bool,
     /// Values known to be HTTP clients.
     clients: HashSet<&'t str>,
+    /// Values known to be stubs of services.
+    stubs: HashSet<&'t str>,
     /// What the block that opens at a token adds to those around it.
     blocks: HashMap<usize, u32>,
     found: Vec<(Range<usize>, DslRole)>,
+    /// The classes that serve gRPC, by the place of their body.
+    services: HashMap<usize, GrpcService>,
+    /// The calls of Ktor's routing DSL.
+    declared: Vec<routes::Declared<'t>>,
+}
+
+/// A class that serves a gRPC service, with what it overrides.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrpcService {
+    /// The name of its class.
+    pub class: Range<usize>,
+    /// `Greeter` of `GreeterCoroutineImplBase`.
+    pub service: String,
+    /// The package of the generated code, when it is imported.
+    pub package: Option<String>,
+    pub methods: Vec<Range<usize>>,
+}
+
+/// The gRPC services that the classes of a Kotlin file serve.
+pub fn grpc_services(text: &str) -> Vec<GrpcService> {
+    if !text.contains("ImplBase") {
+        return Vec::new();
+    }
+    let tokens = scan::tokens(text);
+    let mut reader = Reader::new(text, &tokens);
+    reader.read();
+    let mut found: Vec<GrpcService> = reader.services.into_values().collect();
+    found.sort_by_key(|s| s.class.start);
+    found
 }
 
 /// How a name is used.
@@ -139,10 +190,13 @@ impl<'t> Reader<'t> {
             taken: HashSet::new(),
             html: false,
             clients: HashSet::new(),
+            stubs: HashSet::new(),
             blocks: HashMap::new(),
             found: Vec::new(),
+            services: HashMap::new(),
+            declared: Vec::new(),
         };
-        reader.declared();
+        reader.look_around();
         reader
     }
 
@@ -159,7 +213,7 @@ impl<'t> Reader<'t> {
     }
 
     /// The imports, and the names the file gives to its own functions and clients.
-    fn declared(&mut self) {
+    fn look_around(&mut self) {
         let mut at = 0;
         while at < self.tokens.len() {
             let token = &self.tokens[at];
@@ -174,9 +228,95 @@ impl<'t> Reader<'t> {
                 "HttpClient" if self.is(at.wrapping_sub(1), ":") || self.is(at.wrapping_sub(1), "=") => {
                     self.clients.insert(self.word(at.wrapping_sub(2)));
                 }
+                word if word.ends_with("Stub") && word.starts_with(char::is_uppercase) || word == "withService" => {
+                    self.stubs.extend(self.value_of(at));
+                }
+                "class" | "object" | "interface" => self.service(at),
                 _ => {}
             }
             at += 1;
+        }
+    }
+
+    /// The value that is declared with the type or the expression whose name is at `at`: `stub` of
+    /// `val stub = GreeterGrpcKt.GreeterCoroutineStub(channel)`.
+    fn value_of(&self, at: usize) -> Option<&'t str> {
+        let mut first = at;
+        while first > 0 && (self.is(first - 1, ".") || self.is(first - 1, "?.")) {
+            let mut before = first.checked_sub(2)?;
+            // `client().withService<A>()`
+            while let Some(open) = self.tokens[before].pair.filter(|open| *open < before) {
+                before = open.checked_sub(1)?;
+            }
+            first = before;
+        }
+        // `AStub(channel).many()` is an answer, `AStub(channel).withDeadline()` a stub.
+        let after = self.called(at).and_then(|used| self.tokens[used.arguments?].pair).unwrap_or(at);
+        if self.is(after + 1, ".") && !self.word(after + 2).starts_with("with") {
+            return None;
+        }
+        let assigned = first > 1 && (self.is(first - 1, ":") || self.is(first - 1, "="));
+        Some(self.word(first.checked_sub(2)?)).filter(|name| assigned && !name.is_empty())
+    }
+
+    /// What the body of the class whose keyword is at `at` is for, by what it extends.
+    fn service(&mut self, at: usize) {
+        let mut next = at + 1;
+        let mut around = 0;
+        let mut service = None;
+        // `@Rpc` before the keyword and its modifiers.
+        let annotated = (at.saturating_sub(6)..at).any(|n| {
+            self.is(n, "@") && matches!(self.word(n + 1), "Rpc" | "Grpc") && self.names.contains_key(self.word(n + 1))
+        });
+        if annotated && self.word(at) == "interface" {
+            around |= inside::CALLS;
+        }
+        while let Some(token) = self.tokens.get(next) {
+            match token.kind {
+                Kind::Open(b'{') => break,
+                // The parameters of the class and the arguments of its parent.
+                Kind::Open(_) => match token.pair {
+                    Some(close) => next = close,
+                    None => return,
+                },
+                Kind::Close(_) => return,
+                Kind::Word => {
+                    let name = self.word(next);
+                    if matches!(name, "class" | "interface" | "object" | "fun" | "val" | "var") {
+                        return;
+                    }
+                    let of_grpc = |name| {
+                        self.names
+                            .get(name)
+                            .is_some_and(|all: &Vec<_>| all.iter().any(|(p, _)| of_library(p, "io.grpc")))
+                    };
+                    // `GreeterGrpcKt.GreeterCoroutineImplBase`, and `GreeterGrpc.GreeterImplBase` of the Java stubs.
+                    let base = name.strip_suffix("CoroutineImplBase").or_else(|| {
+                        let of = self.is(next - 1, ".").then(|| self.word(next - 2).strip_suffix("Grpc")).flatten();
+                        name.strip_suffix("ImplBase").filter(|base| of == Some(base))
+                    });
+                    if let Some(base) = base.filter(|base| !base.is_empty() && service.is_none()) {
+                        around |= inside::SERVICE;
+                        // The generated class around it, or the base itself, by an import.
+                        let outer = if self.is(next - 1, ".") { self.word(next - 2) } else { name };
+                        service = Some((base, outer));
+                    }
+                    if name.ends_with("Interceptor") && of_grpc(name) {
+                        around |= inside::SERVICE;
+                    }
+                }
+                _ => {}
+            }
+            next += 1;
+        }
+        if around != 0 && next < self.tokens.len() {
+            self.blocks.insert(next, around);
+        }
+        if let Some((service, outer)) = service.filter(|_| !self.word(at + 1).is_empty()) {
+            let import = package_of(self.text, outer);
+            let class = self.tokens[at + 1].range.clone();
+            let found = GrpcService { class, service: service.to_owned(), package: import, methods: Vec::new() };
+            self.services.insert(next, found);
         }
     }
 
@@ -298,7 +438,8 @@ impl<'t> Reader<'t> {
     }
 
     fn read(&mut self) {
-        let outside = Frame { bracket: 0, around: 0, argument: 0, named: None, path: false, names: false };
+        let outside =
+            Frame { bracket: 0, opened: None, around: 0, argument: 0, named: None, path: false, names: false };
         let mut frames = vec![outside];
         // The blocks of the function being declared, and how deep its body is.
         let mut body: Option<(usize, u32)> = None;
@@ -309,14 +450,16 @@ impl<'t> Reader<'t> {
             let token = &self.tokens[at];
             match token.kind {
                 Kind::Open(bracket) => {
-                    let mut around = frame.around | self.blocks.remove(&at).unwrap_or(0);
+                    // What a service overrides stands in its own body, not in an object inside it.
+                    let outer = if bracket == b'{' { inside::SERVICE | inside::CALLS } else { 0 };
+                    let mut around = frame.around & !outer | self.blocks.remove(&at).unwrap_or(0);
                     if bracket == b'{'
                         && let Some((_, more)) = body.take_if(|(depth, _)| *depth == frames.len())
                     {
                         around |= more;
                     }
                     let own = openings.remove(&at).unwrap_or(outside);
-                    frames.push(Frame { bracket, around, ..own });
+                    frames.push(Frame { bracket, opened: Some(at), around, ..own });
                 }
                 Kind::Close(_) => {
                     // As the scanner paired them: a bracket that closes none is no end.
@@ -349,6 +492,16 @@ impl<'t> Reader<'t> {
                         let (receiver, name) = self.function(at);
                         let more = receiver.and_then(|ty| self.receives(ty)).unwrap_or(0);
                         body = Some((frames.len(), more));
+                        let overrides = at > 0 && (at.saturating_sub(4)..at).any(|n| self.word(n) == "override");
+                        let serves =
+                            frame.around & inside::SERVICE != 0 && overrides || frame.around & inside::CALLS != 0;
+                        if serves && frame.bracket == b'{' && receiver.is_none() && !self.word(name).is_empty() {
+                            self.add(name, DslRole::Entry);
+                            let range = self.tokens[name].range.clone();
+                            if let Some(service) = frame.opened.and_then(|open| self.services.get_mut(&open)) {
+                                service.methods.push(range);
+                            }
+                        }
                         // An anonymous function has no name to pass over.
                         at = if self.word(name).is_empty() { name - 1 } else { name };
                     }
@@ -399,6 +552,12 @@ impl<'t> Reader<'t> {
         if self.is(before, "@") || self.is(before, ":") && self.is(at.wrapping_sub(3), "@") {
             return self.annotation(at, name, openings);
         }
+        // Also as the type a class extends.
+        match generated(name) {
+            Some("GrpcKt") => return self.add(at, DslRole::Name),
+            Some(_) => return self.add(at, DslRole::Structure),
+            None => {}
+        }
         if self.is(before, "::") || self.is(before, ":") {
             return;
         }
@@ -419,6 +578,9 @@ impl<'t> Reader<'t> {
         }
         let Some((role, opens)) = self.meaning(name, receiver, &used, frame) else { return };
         self.add(at, role);
+        if routes::declares(role, name, opens) {
+            self.declared.push(routes::Declared { at, name, arguments: used.arguments, block: used.block });
+        }
         let mut opens = opens;
         let installs = matches!(name, "install");
         if let Some(open) = used.arguments {
@@ -448,14 +610,16 @@ impl<'t> Reader<'t> {
             let koin = ["Single", "Singleton", "Factory", "Scoped", "Scope", "KoinViewModel", "KoinWorker", "Module"];
             let more =
                 ["ComponentScan", "Configuration", "InjectedParam", "Named", "Property", "Provided", "Qualifier"];
-            *star == "org.koin.core.annotation" && (koin.contains(&name) || more.contains(&name))
+            *star == "kotlinx.rpc.annotations" && matches!(name, "Rpc" | "Grpc")
+                || *star == "org.koin.core.annotation" && (koin.contains(&name) || more.contains(&name))
                 || *star == "io.ktor.resources" && name == "Resource"
         });
         let star = star.filter(|_| !self.taken.contains(name));
         let Some(package) = named.or(star) else { return };
         self.add(at, DslRole::Annotation);
         if self.opens(at + 1, b'(') && of_library(package, "io.ktor") {
-            let frame = Frame { bracket: 0, around: 0, argument: 0, named: None, path: true, names: false };
+            let frame =
+                Frame { bracket: 0, opened: None, around: 0, argument: 0, named: None, path: true, names: false };
             openings.insert(at + 1, frame);
         }
     }
@@ -479,6 +643,8 @@ impl<'t> Reader<'t> {
         let mut sort = |package: &str, name: &str, by_name: bool| {
             if package.starts_with("org.koin") {
                 koin = koin.or_else(|| words::koin(package, name, by_name));
+            } else if package.starts_with("kotlinx.rpc") {
+                other = other.or_else(|| words::rpc(package, name));
             } else if package.starts_with("kotlinx.") {
                 other = other.or_else(|| words::coroutines(package, name));
             } else {
@@ -515,6 +681,14 @@ impl<'t> Reader<'t> {
                 }
                 _ => None,
             };
+        }
+        if let Some(receiver) = receiver.filter(|_| other.is_none()) {
+            if self.stubs.contains(receiver) && !name.starts_with("with") && used.arguments.is_some() {
+                return Some((DslRole::Entry, inside::REQUEST));
+            }
+            if self.uses("io.grpc") || !self.stubs.is_empty() {
+                other = words::grpc_member(name).map(|role| (role, 0));
+            }
         }
         // `GlobalContext.startKoin { }`
         if imported.is_none() && receiver.is_some_and(|r| self.names.get(r).is_some_and(|all| of_koin(all))) {
@@ -579,7 +753,12 @@ impl<'t> Reader<'t> {
 
     /// Names that are not called: `call`, the channels of a socket, `HttpMethod.Get`, `X() bind Y::class`.
     fn uncalled(&mut self, at: usize, name: &str, receiver: Option<&str>, frame: &Frame) {
+        let of_grpc = || self.names.get(name).is_some_and(|all| all.iter().any(|(p, _)| of_library(p, "io.grpc")));
         match (name, receiver) {
+            _ if receiver.is_none() && self.is(at + 1, ".") && words::grpc_builder(name) && of_grpc() => {
+                self.add(at, DslRole::Structure);
+            }
+            ("Status", None) if self.is(at + 1, ".") && of_grpc() => self.add(at, DslRole::Name),
             ("call", None | Some("this")) if self.is(at + 1, ".") || self.is(at + 1, "?.") => {
                 let next = self.word(at + 2);
                 let answers = ["respond", "receive"].iter().any(|word| next.starts_with(word));
