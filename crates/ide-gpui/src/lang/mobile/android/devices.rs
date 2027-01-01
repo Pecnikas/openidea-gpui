@@ -172,7 +172,7 @@ pub async fn with_sdk<T: Send + 'static>(
     window: Arc<str>,
     f: impl FnOnce(Option<&Path>) -> IdeResult<T> + Send + 'static,
 ) -> IdeResult<T> {
-    let project = host.project(&window)?;
+    let project = crate::backend::project_here(&host, &window)?;
     ops::blocking(move || {
         let sdk: Option<PathBuf> = ide_host::android_env::tools_sdk(&project);
         f(sdk.as_deref())

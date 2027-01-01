@@ -104,7 +104,7 @@ pub fn offer(
     cx: &mut App,
 ) {
     let data = backend.dirs.data.clone();
-    let project = backend.host.project(&backend.window).ok().map(|p| p.root.to_path_buf());
+    let project = backend.host.project_root(&backend.window).ok();
     if is_muted(&data, &topic.key, project.as_deref()) {
         return;
     }

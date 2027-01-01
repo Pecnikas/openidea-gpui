@@ -106,7 +106,7 @@ async fn library_classes(host: &Host, window: &str, name: &str) -> IdeResult<Vec
     let outer = name.split('$').next().unwrap_or(name);
     let Some((package, class)) = outer.rsplit_once('.') else { return Ok(Vec::new()) };
     host.require_trust(window)?;
-    let key = (host.project(window)?.root.clone(), outer.to_owned());
+    let key = (host.project_root(window)?, outer.to_owned());
     {
         let mut cache = LIBRARY_CLASSES.lock();
         cache.retain(|_, (asked, _)| asked.elapsed() < LIBRARY_CLASS_TTL);
@@ -167,7 +167,7 @@ fn printed_line(logged: &str) -> Option<u32> {
 pub fn known(classes: Vec<Link>, backend: &Backend, cx: &App) -> Task<Vec<Link>> {
     let found = backend.call(cx, move |host, w| async move {
         // The answer holds as long as the pointer stays on the line: one of a half-built index would miss classes.
-        while host.project(&w)?.index.status().indexing {
+        while ops::nav::index_status(&host, &w)?.indexing {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         let mut known = Vec::new();

@@ -72,6 +72,8 @@ pub fn in_file_count(all: &[(PathBuf, Vec<Diagnostic>)], file: &Path) -> usize {
 
 actions!(problems, [ShowQuickFixes]);
 
+const TSC_WATCH: &str = "languages.typescript.watchProblems";
+
 const OPTION_SORT: usize = 0;
 const OPTION_SEVERITY: usize = 1;
 const OPTION_NAME: usize = 2;
@@ -304,24 +306,11 @@ impl ProblemsPanel {
 
     /// Problems › TypeScript project errors: the project's own `tsc --watch` (a project setting).
     pub fn tsc_watch(&self) -> bool {
-        self.backend
-            .host
-            .project(&self.backend.window)
-            .is_ok_and(|p| p.settings.effective().languages.typescript.watch_problems)
+        self.backend.project_switch(TSC_WATCH, |s| s.languages.typescript.watch_problems)
     }
 
     pub fn set_tsc_watch(&mut self, on: bool, cx: &mut Context<Self>) {
-        let task = self.backend.call(cx, move |host, w| async move {
-            use ide_workspace::SettingsScope::Project;
-            ide_host::ops::project::settings_set(
-                &host,
-                &w,
-                Project,
-                "languages.typescript.watchProblems".into(),
-                on.to_string(),
-            )
-            .map(drop)
-        });
+        let task = self.backend.set_project_switch(TSC_WATCH, on, cx);
         let overlay = self.editors.read(cx).overlay().clone();
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {

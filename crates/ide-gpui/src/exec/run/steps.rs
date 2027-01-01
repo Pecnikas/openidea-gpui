@@ -15,15 +15,22 @@ impl Run {
             ));
         }
         let root = self.key.as_ref().map(|k| PathBuf::from(&k.0)).unwrap_or_default();
+        // What a run needs is on the project's machine, which says so itself when something is missing.
+        let elsewhere = self.backend.is_remote();
+        if elsewhere && config.kind == "rustc" {
+            return Err(format!(
+                "'{name}' is compiled on this computer: it cannot run in a window on another machine."
+            ));
+        }
         rustc_found(config, || self.rustc().is_some())?;
-        let has_sh = || runtypes::finds_sh(config, &root);
+        let has_sh = || elsewhere || runtypes::finds_sh(config, &root);
         if let Some(why) = runtypes::unavailable(config, debug, cfg!(windows), has_sh) {
             return Err(why.to_owned());
         }
-        if let Some(why) = runtypes::kotlin_unavailable(config, &root) {
+        if !elsewhere && let Some(why) = runtypes::kotlin_unavailable(config, &root) {
             return Err(why);
         }
-        let has_dx = || ide_dap::adapter::resolve_binary(&config.command, &root).is_some();
+        let has_dx = || elsewhere || ide_dap::adapter::resolve_binary(&config.command, &root).is_some();
         if let Some(why) = runtypes::gpui_unavailable(config, &root, has_dx) {
             return Err(why);
         }

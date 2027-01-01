@@ -55,9 +55,8 @@ impl DocView {
     }
 
     fn idle_save_wanted(&self) -> bool {
-        self.backend.host.project(&self.backend.window).is_ok_and(|p| {
-            p.settings.read_effective(|s| s.languages.rust.check_on_save && s.languages.rust.check_on_the_fly)
-        })
+        let on = |s: &ide_core::settings::Settings| s.languages.rust.check_on_save && s.languages.rust.check_on_the_fly;
+        self.backend.host.project_root(&self.backend.window).is_ok() && self.backend.read_effective(on)
     }
 
     /// Saves this document alone, as an automatic save without the actions on save, when nothing else has

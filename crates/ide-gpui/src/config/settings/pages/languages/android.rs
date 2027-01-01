@@ -95,7 +95,7 @@ impl SdkView {
         self.request += 1;
         let request = self.request;
         let backend = self.draft.read(cx).backend().clone();
-        if backend.host.project(&backend.window).is_err() {
+        if backend.host.project_root(&backend.window).is_err() {
             return;
         }
         let task = backend.call(cx, |host, w| async move { ops::build::android_sdk_status(&host, &w).await });
@@ -125,7 +125,7 @@ impl SdkView {
         let theme = cx.theme();
         let (muted, warning) = (theme.muted_foreground, theme.warning);
         let backend = self.draft.read(cx).backend();
-        if backend.host.project(&backend.window).is_err() {
+        if backend.host.project_root(&backend.window).is_err() {
             return div().text_color(muted).child(text("Open a project to see its SDK.")).into_any_element();
         }
         let status = match &self.answer {
