@@ -176,7 +176,7 @@ impl Content {
             return Self::Plain;
         }
         let read = |language: &str, text: &str| {
-            crate::edit::literals::SYNTAX.with_parsed(&ide_core::LanguageId::new(language), text, &|| false, |p| {
+            crate::literals::SYNTAX.with_parsed(&ide_core::LanguageId::new(language), text, &|| false, |p| {
                 let mut found = Vec::new();
                 strings(p.tree.root_node(), text, &mut found);
                 (found, p.tree.root_node().has_error())
