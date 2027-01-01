@@ -503,4 +503,119 @@ mod tests {
         assert_eq!(names, ["data"]);
         fs.close().await;
     }
+
+    type Files = Arc<std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>>;
+
+    /// Serves `files` (folders end with `/`) to one client. It loses the data connection halfway through `/cut.bin`.
+    async fn file_server(files: Files) -> FtpFs {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        use tokio::net::TcpListener;
+
+        let control = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = control.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (stream, _) = control.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            let mut lines = BufReader::new(read).lines();
+            let mut data: Option<TcpListener> = None;
+            write.write_all(b"220 Ready\r\n").await.unwrap();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let (cmd, arg) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+                if matches!(cmd, "MLSD" | "RETR" | "STOR") {
+                    write.write_all(b"150 Opening data connection\r\n").await.unwrap();
+                    let (mut conn, _) = data.take().unwrap().accept().await.unwrap();
+                    let known = files.lock().unwrap().clone();
+                    let mut reply = "226 Transfer complete\r\n";
+                    if cmd == "STOR" {
+                        let mut body = Vec::new();
+                        let _ = conn.read_to_end(&mut body).await;
+                        files.lock().unwrap().insert(arg.to_owned(), body);
+                    } else if cmd == "MLSD" {
+                        for (path, body) in &known {
+                            let Some(name) = path.strip_prefix(arg).filter(|n| !n.is_empty()) else { continue };
+                            let (name, kind) = name.strip_suffix('/').map_or((name, "file"), |name| (name, "dir"));
+                            if !name.contains('/') {
+                                let entry = format!("type={kind};size={}; {name}\r\n", body.len());
+                                conn.write_all(entry.as_bytes()).await.unwrap();
+                            }
+                        }
+                    } else {
+                        let body = &known[arg];
+                        let cut = arg == "/cut.bin";
+                        conn.write_all(if cut { &body[..body.len() / 2] } else { body }).await.unwrap();
+                        if cut {
+                            reply = "426 Connection closed; transfer aborted\r\n";
+                        }
+                    }
+                    drop(conn);
+                    write.write_all(reply.as_bytes()).await.unwrap();
+                    continue;
+                }
+                let folder = format!("{}/", arg.trim_end_matches('/'));
+                let reply: String = match cmd {
+                    "USER" => "331 Password required\r\n".into(),
+                    "PASS" => "230 Logged in\r\n".into(),
+                    "TYPE" => "200 Type set\r\n".into(),
+                    "PWD" => "257 \"/\" is the current directory\r\n".into(),
+                    "FEAT" => "211-Extensions\r\n MLST type*;size*;\r\n211 End\r\n".into(),
+                    "CWD" if folder == "/" || files.lock().unwrap().contains_key(&folder) => "250 OK\r\n".into(),
+                    "MKD" => {
+                        files.lock().unwrap().insert(folder, Vec::new());
+                        format!("257 \"{arg}\" created\r\n")
+                    }
+                    "DELE" if files.lock().unwrap().remove(arg).is_some() => "250 Deleted\r\n".into(),
+                    "PASV" => {
+                        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                        let p = listener.local_addr().unwrap().port();
+                        data = Some(listener);
+                        format!("227 Entering Passive Mode (127,0,0,1,{},{})\r\n", p >> 8, p & 0xff)
+                    }
+                    _ => "550 Not available\r\n".into(),
+                };
+                write.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let connection = FtpConnection { host: "127.0.0.1".into(), port: Some(port), user: "me".into(), passive: true };
+        FtpFs::connect(&connection, false, Some("pw".into())).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_download_replaces_the_local_file_only_when_it_is_complete() {
+        let files: Files = Arc::default();
+        files.lock().unwrap().extend([("/cut.bin".into(), vec![b'n'; 4000]), ("/whole.bin".into(), vec![b'n'; 4000])]);
+        let fs = file_server(files).await;
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local.bin");
+        std::fs::write(&local, "old").unwrap();
+        fs.download("/cut.bin", &local).await.unwrap_err();
+        assert_eq!(std::fs::read(&local).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "the part that came is not left behind");
+        // The connection is in step with the server again.
+        fs.download("/whole.bin", &local).await.unwrap();
+        assert_eq!(std::fs::read(&local).unwrap(), vec![b'n'; 4000]);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_new_upload_never_replaces_a_file_and_leaves_no_part_when_cancelled() {
+        let files: Files = Arc::default();
+        files.lock().unwrap().insert("/taken.txt".into(), b"theirs".to_vec());
+        let fs = file_server(files.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local.txt");
+        std::fs::write(&local, "mine").unwrap();
+        let cancel = CancellationToken::new();
+        let taken = fs.upload_new(&local, "/taken.txt", &cancel).await.unwrap_err();
+        assert_eq!(taken.kind, ErrorKind::AlreadyExists);
+
+        fs.upload_new(&local, "/a/b/new.txt", &cancel).await.unwrap();
+        cancel.cancel();
+        let cancelled = fs.upload_new(&local, "/a/cancelled.txt", &cancel).await.unwrap_err();
+        assert_eq!(cancelled.kind, ErrorKind::Cancelled);
+        // Asked over the same connection, so the server is done with the upload.
+        assert!(fs.stat("/a/cancelled.txt").await.unwrap().is_none());
+        let left = files.lock().unwrap().clone();
+        assert_eq!(left.keys().collect::<Vec<_>>(), ["/a/", "/a/b/", "/a/b/new.txt", "/taken.txt"]);
+        assert_eq!((left["/taken.txt"].as_slice(), left["/a/b/new.txt"].as_slice()), (&b"theirs"[..], &b"mine"[..]));
+    }
 }

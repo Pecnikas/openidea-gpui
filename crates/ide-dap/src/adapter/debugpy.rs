@@ -80,8 +80,8 @@ mod tests {
         let listen = json!({"listen": {"host": "127.0.0.1", "port": port}});
         let e = require_free_port(&listen).await.unwrap_err();
         assert!(e.to_string().contains(&format!("Cannot listen on 127.0.0.1:{port}")), "{e}");
-        drop(taken);
-        assert!(require_free_port(&listen).await.is_ok());
+        // Port 0 is always free; `taken` would be another test's the moment it is released.
+        assert!(require_free_port(&json!({"listen": {"host": "127.0.0.1", "port": 0}})).await.is_ok());
     }
 
     #[tokio::test]

@@ -37,7 +37,7 @@ fn svn_fast(dir: &Path, args: &[&str]) {
 fn svn_in(dir: &Path, args: &[&str], fast: bool) {
     let mut command = Command::new("svn");
     command.args(args).arg("--non-interactive").arg("--config-dir").arg(config_dir()).current_dir(dir);
-    command.env_remove("LC_ALL").env("LC_MESSAGES", "C");
+    command.env_remove("LC_ALL").envs(TERMINAL_LOCALE);
     if fast {
         command.env("SVN_I_LOVE_CORRUPTED_WORKING_COPIES_SO_DISABLE_SLEEP_FOR_TIMESTAMPS", "yes");
     }
@@ -397,7 +397,9 @@ fn urls_with_spaces_at_signs_and_non_ascii() {
     let folder = named("仓库 dir", "dépôt dir");
     let base = dunce::canonicalize(dir.path()).unwrap().join(folder);
     std::fs::create_dir(&base).unwrap();
-    assert!(Command::new("svnadmin").arg("create").arg(base.join("repo")).status().unwrap().success());
+    let mut create = Command::new("svnadmin");
+    create.arg("create").arg(base.join("repo")).env_remove("LC_ALL").envs(TERMINAL_LOCALE);
+    assert!(create.status().unwrap().success());
     let url = file_url(&base.join("repo"));
     svn_fast(&base, &["mkdir", "-q", "-m", "init", &format!("{url}/trunk"), &format!("{url}/branches")]);
     let wc = checkout_url(&base, &format!("{url}/trunk"), named("工作 copy", "copie à jour"));
