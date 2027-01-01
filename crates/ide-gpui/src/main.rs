@@ -4,11 +4,11 @@
 #[cfg(unix)]
 use futures::StreamExt as _;
 #[cfg(unix)]
+use ide_gpui::app::instance::{self, Claim};
+#[cfg(unix)]
 use ide_gpui::backend::Core;
 use ide_gpui::backend::{Backend, Dirs, IDENTITY};
-#[cfg(unix)]
-use ide_gpui::instance::{self, Claim};
-use ide_gpui::workspace::Workspace;
+use ide_gpui::shell::workspace::Workspace;
 use std::path::PathBuf;
 #[cfg(unix)]
 use std::sync::{Arc, OnceLock};
@@ -29,7 +29,7 @@ fn main() {
     if let [_, flag, dir, abis, density, locale] = raw.as_slice()
         && flag == "--openidea-android-apks"
     {
-        match ide_gpui::android::apk::select(std::path::Path::new(dir), abis, density, locale) {
+        match ide_gpui::lang::mobile::android::apk::select(std::path::Path::new(dir), abis, density, locale) {
             Ok(names) => println!("{}", names.join("\n")),
             Err(e) => {
                 eprintln!("{e}");
@@ -41,25 +41,25 @@ fn main() {
     if let [_, flag] = raw.as_slice()
         && matches!(flag.as_str(), "--version" | "-V")
     {
-        println!("{}", ide_gpui::commands::version());
+        println!("{}", ide_gpui::app::commands::version());
         return;
     }
     if let Ok(exe) = std::env::current_exe() {
-        ide_gpui::android::apk::register(exe);
+        ide_gpui::lang::mobile::android::apk::register(exe);
     }
     if let Some(project) = ide_mcp::stdio_request(&raw) {
         let data = Dirs::from_env().data;
         std::process::exit(ide_mcp::stdio::run(&ide_mcp::discovery_path(&data), project));
     }
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).init();
-    ide_gpui::startup::begin();
+    ide_gpui::app::startup::begin();
     // A Finder launch has no shell PATH. Both calls change the environment, so they run before any thread starts.
     #[cfg(unix)]
     ide_core::process::restore_interrupts();
     ide_core::process::raise_open_file_limit();
-    ide_gpui::daemons::mark_process();
+    ide_gpui::lang::jvm::build::daemons::mark_process();
     let dirs = Dirs::from_env();
-    let args = ide_gpui::commands::arguments(std::env::args_os().skip(1).map(PathBuf::from));
+    let args = ide_gpui::app::commands::arguments(std::env::args_os().skip(1).map(PathBuf::from));
     if args.first().is_some_and(|p| p == std::path::Path::new("--diff")) {
         if !matches!(args.len(), 3 | 4) {
             eprintln!("Usage: openidea-gpui diff LEFT [ORIGINAL] RIGHT");
@@ -95,7 +95,7 @@ fn main() {
     });
     #[cfg(windows)]
     attached.detach();
-    gpui_kit::application().with_assets(ide_gpui::icons::Assets).run(move |cx| {
+    gpui_kit::application().with_assets(ide_gpui::ui::icons::Assets).run(move |cx| {
         // Before the first window: the taskbar groups all windows, and a pinned button, by this id.
         #[cfg(windows)]
         cx.set_app_identity(IDENTITY, "OpenIDEA GPUI");
@@ -105,17 +105,17 @@ fn main() {
             cx.quit();
             return;
         }
-        ide_gpui::startup::mark("backend");
+        ide_gpui::app::startup::mark("backend");
         #[cfg(unix)]
         core.set(Backend::core(cx)).ok();
-        ide_gpui::theme::init(cx);
-        ide_gpui::look::show_splash(cx);
-        ide_gpui::keymap::bind(cx);
+        ide_gpui::ui::theme::init(cx);
+        ide_gpui::ui::look::show_splash(cx);
+        ide_gpui::shell::keymap::bind(cx);
         #[cfg(unix)]
         let ended = {
             let core = Backend::core(cx);
-            ide_gpui::signals::on_terminate(move || {
-                ide_gpui::logcat::stop_streams(std::time::Duration::from_secs(1));
+            ide_gpui::app::signals::on_terminate(move || {
+                ide_gpui::lang::mobile::logcat::stop_streams(std::time::Duration::from_secs(1));
                 futures::executor::block_on(core.shutdown(ide_gpui::backend::SHUTDOWN_LIMIT));
                 std::process::exit(143);
             })
@@ -124,33 +124,33 @@ fn main() {
         if let Err(e) = ended {
             tracing::warn!("cannot handle SIGTERM: {e}");
         }
-        cx.set_menus(ide_gpui::menus::menus());
-        ide_gpui::wintabs::init(cx);
-        ide_gpui::wintabs::update_dock(&Backend::recent_projects(cx), cx);
+        cx.set_menus(ide_gpui::shell::menus::menus());
+        ide_gpui::shell::wintabs::init(cx);
+        ide_gpui::shell::wintabs::update_dock(&Backend::recent_projects(cx), cx);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 Workspace::shutdown_and_quit(cx);
             }
         })
         .detach();
-        ide_gpui::commands::open_arguments(args, cx);
-        ide_gpui::startup::mark("window");
-        ide_gpui::mcp::startup(&Backend::core(cx).host());
-        ide_gpui::filelinks::startup(cx);
-        if ide_gpui::whatsnew::check_after_update(&Backend::core(cx).host()) {
+        ide_gpui::app::commands::open_arguments(args, cx);
+        ide_gpui::app::startup::mark("window");
+        ide_gpui::ai::mcp::startup(&Backend::core(cx).host());
+        ide_gpui::app::filelinks::startup(cx);
+        if ide_gpui::shell::whatsnew::check_after_update(&Backend::core(cx).host()) {
             Workspace::show_whats_new_in_first(cx);
         }
         #[cfg(unix)]
         if let Some(mut rx) = instance {
             cx.spawn(async move |cx: &mut gpui_kit::AsyncApp| {
                 while let Some(args) = rx.next().await {
-                    cx.update(|cx| ide_gpui::commands::open_forwarded(args, cx));
+                    cx.update(|cx| ide_gpui::app::commands::open_forwarded(args, cx));
                 }
             })
             .detach();
         }
-        if let Some(file) = std::env::var_os(ide_gpui::commands::ENV_COMMANDS).map(PathBuf::from) {
-            ide_gpui::commands::watch(file, cx);
+        if let Some(file) = std::env::var_os(ide_gpui::app::commands::ENV_COMMANDS).map(PathBuf::from) {
+            ide_gpui::app::commands::watch(file, cx);
         }
         cx.activate(true);
     });

@@ -7,8 +7,8 @@ mod common;
 
 use common::Rig;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::debug::Debugger;
-use ide_gpui::run::Run;
+use ide_gpui::debugger::debug::Debugger;
+use ide_gpui::exec::run::Run;
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -19,7 +19,7 @@ const SLOW: Duration = Duration::from_secs(900);
 fn has_xcode() -> bool {
     let found = std::process::Command::new("xcodebuild").arg("-version").output().is_ok_and(|o| o.status.success());
     if !found {
-        common::skipped("Xcode is not installed on this machine");
+        common::skipped("xcode", "Xcode is not installed on this machine");
     }
     found
 }

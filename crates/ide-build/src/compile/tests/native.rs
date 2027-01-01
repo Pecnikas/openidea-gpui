@@ -108,9 +108,7 @@ fn makefile_and_meson_projects_build_with_their_tools() {
 
 #[test]
 fn errors_of_a_recursive_make_point_into_the_folder_it_entered() {
-    let search = ide_core::tool_path::search_path();
-    let found = |tool| ide_core::process::find_executable(tool, &search).is_some();
-    if !found("make") || !found("cc") {
+    if !has_make_and_cc() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -160,8 +158,7 @@ fn made_files(root: &Path, last: Stream) -> Vec<(PathBuf, u32)> {
 
 #[cfg(unix)]
 fn has_make_and_cc() -> bool {
-    let search = ide_core::tool_path::search_path();
-    ["make", "cc"].iter().all(|tool| ide_core::process::find_executable(tool, &search).is_some())
+    ["make", "cc"].iter().all(|tool| ide_core::needs::program(tool).is_some())
 }
 
 #[cfg(unix)]

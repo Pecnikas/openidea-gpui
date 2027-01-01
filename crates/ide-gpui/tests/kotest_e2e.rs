@@ -8,9 +8,9 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, point, px};
-use ide_gpui::editor::DocView;
-use ide_gpui::run::Run;
-use ide_gpui::testtree::{Counts, TestEvt, TestPanel};
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::exec::run::Run;
+use ide_gpui::testing::testtree::{Counts, TestEvt, TestPanel};
 
 const SPECS: &str = r#"package shop
 
@@ -96,7 +96,7 @@ fn gutter_run(rig: &mut Rig, view: &Entity<DocView>, row: u32) {
 }
 
 fn junit(rig: &mut Rig, id: &str, params: &[(&str, &str)]) {
-    let ty = ide_gpui::runtypes::type_for("junit").unwrap();
+    let ty = ide_gpui::exec::runtypes::type_for("junit").unwrap();
     let mut q = ty.new_params();
     q.insert("wrapper".into(), String::new());
     q.extend(params.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
@@ -146,7 +146,7 @@ fn kotest_specs_run_from_the_gutter_a_junit_configuration_and_rerun_failed(cx: &
     assert_eq!(code, Some(0));
     assert_eq!((counts.passed, counts.failed), (1, 0), "only `ten percent` ran: {counts:?}");
     let passed = panel.read_with(&rig.cx, |p, _| p.state_of(&["shop.CartSpec".into(), "ten percent".into()]));
-    assert_eq!(passed, Some(ide_gpui::testtree::Status::Passed));
+    assert_eq!(passed, Some(ide_gpui::testing::testtree::Status::Passed));
 
     // A nested DescribeSpec context has its own icon and runs its tests.
     gutter_run(&mut rig, &view, 16);
@@ -182,7 +182,13 @@ fn kotest_specs_run_from_the_gutter_a_junit_configuration_and_rerun_failed(cx: &
     rig.cx.update(|_, cx| panel.update(cx, |_, cx| cx.emit(TestEvt::RerunFailed)));
     let r = run.clone();
     rig.until("the rerun", |cx| r.read_with(cx, |r, _| r.exit_code(3).is_none()));
-    let (code, _, counts) = finished(&mut rig, 3);
-    assert_ne!(code, Some(0));
-    assert_eq!((counts.passed, counts.failed), (0, 2), "only the failed tests ran again: {counts:?}");
+    // Specs with different failed tests rerun one after the other, each in a tab of its own.
+    for (tab, spec) in [(3, "shop.CartSpec"), (4, "shop.OrderSpec")] {
+        let r = run.clone();
+        rig.until("the rerun's tab", |cx| r.read_with(cx, |r, _| r.tab_count() > tab));
+        let (code, panel, counts) = finished(&mut rig, tab);
+        assert_ne!(code, Some(0));
+        assert_eq!((counts.passed, counts.failed), (0, 1), "only the failed test of {spec} ran again: {counts:?}");
+        assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed())[0][0], spec);
+    }
 }
