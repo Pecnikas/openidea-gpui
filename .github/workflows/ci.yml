@@ -137,15 +137,16 @@ jobs:
       # inherit: lldb needs their debug info.
       - name: Keep the dev profile to this checkout
         run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
-      # A test somebody ignored or renamed has to be in one of the lists in testenv/suites.
-      - name: Every ignored test is in a list
-        run: cargo test --locked -p ide-core --test ignored_tests
       - name: Test
         env:
           TARGETS: ${{ needs.changes.outputs.targets }}
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt --targets "$TARGETS"
+      # A test somebody ignored or renamed has to be in one of the lists in testenv/suites.
+      - name: Every ignored test is in a list
+        if: '!cancelled()'
+        run: cargo test --locked -p ide-core --test ignored_tests
 
   linux:
     name: Linux (ide-host and ide-lsp tests)
