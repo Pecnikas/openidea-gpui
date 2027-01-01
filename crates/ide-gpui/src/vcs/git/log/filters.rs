@@ -1,6 +1,7 @@
 //! The filter bar of the log.
 
 use super::*;
+use crate::vcs::git::log::load::DAY_MS;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum FilterKind {
@@ -54,7 +55,7 @@ impl LogPanel {
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0., |d| d.as_millis() as f64);
                     let preset = id.checked_sub(1).and_then(|i| DATE_PRESETS.get(i));
-                    f.since_ms = preset.map(|(_, days)| now - f64::from(*days) * 86_400_000.);
+                    f.since_ms = preset.map(|(_, days)| now - f64::from(*days) * DAY_MS);
                     f.until_ms = None;
                     f.date_label = preset.map(|(label, _)| (*label).to_owned());
                 }
