@@ -336,7 +336,7 @@ impl NotebookService {
         result
     }
 
-    /// Frontend disposal may arrive after project replacement has already retired this id.
+    /// The window's disposal may arrive after project replacement has already retired this id.
     pub async fn close(&self, id: &str) -> IdeResult<()> {
         let document = match self.resolve(id) {
             Ok(document) => document,

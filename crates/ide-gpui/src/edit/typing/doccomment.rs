@@ -1,4 +1,4 @@
-//! Smart Keys › Enter in `/* */` comments (web `editor/core/cm/docComment.ts`): Enter right after a `/**`
+//! Smart Keys › Enter in `/* */` comments: Enter right after a `/**`
 //! that opens a new comment closes it with the tags of the declaration below, the caret on the summary
 //! line; Enter inside a block comment continues its leading asterisks. The comment handling takes the
 //! declaration's tags from the caller, so each language brings its own reader (`c_doc_tags` for C / C++, `java_doc_tags`

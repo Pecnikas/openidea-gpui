@@ -3,6 +3,9 @@ use super::*;
 use futures::channel::oneshot;
 use ide_core::DebugSessionId;
 
+/// A longer line cannot announce a process id.
+const MAX_ANNOUNCEMENT: usize = 512;
+
 pub(super) struct Watch {
     /// The run that started, or why none did.
     pub(super) started: Option<oneshot::Sender<Result<RunId, String>>>,
@@ -24,9 +27,9 @@ impl Watch {
         for part in text.split_inclusive('\n') {
             // A long line of unrelated output cannot be an announcement. Keep an
             // overflow sentinel byte so a subsequent chunk cannot match its tail.
-            if buffer.len() <= 512 {
-                if part.len() + buffer.len() > 512 {
-                    *buffer = " ".repeat(513);
+            if buffer.len() <= MAX_ANNOUNCEMENT {
+                if part.len() + buffer.len() > MAX_ANNOUNCEMENT {
+                    *buffer = " ".repeat(MAX_ANNOUNCEMENT + 1);
                 } else {
                     buffer.push_str(part);
                 }

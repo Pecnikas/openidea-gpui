@@ -420,7 +420,7 @@ impl Debugger {
         self.starting = true;
         let stopped = self.backend.call(cx, move |_, _| async move {
             let pids = ide_dap::rebuild::recheck(running).await?;
-            ide_dap::rebuild::stop_debuggees(pids, std::time::Duration::from_secs(3)).await
+            ide_dap::rebuild::stop_debuggees(pids, DEBUGGEE_GRACE).await
         });
         cx.spawn(async move |this, cx| {
             let stopped = stopped.await;
@@ -542,7 +542,7 @@ impl Debugger {
             };
             // As long as it takes: a second Stop kills it.
             while this.update(cx, |_, cx| previous.iter().any(|l| l.is_running(cx))).unwrap_or(false) {
-                cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+                cx.background_executor().timer(ENDED_POLL).await;
             }
             let (tx, mut ports) = futures::channel::mpsc::unbounded();
             let Ok((mut stop, process)) =

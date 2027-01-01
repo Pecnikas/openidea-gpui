@@ -1,5 +1,4 @@
-//! Caret gestures of the web editor: column mode blocks (`cm/columnMode.ts`, `visibleColumn.ts`) and unselect occurrence
-//! (`cm/editing.ts`), as pure functions over the text and the selections.
+//! Caret gestures: column mode blocks and unselect occurrence, as pure functions over the text and the selections.
 
 use crate::command::Sel;
 
