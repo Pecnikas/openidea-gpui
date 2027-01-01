@@ -81,27 +81,31 @@ static URL: LazyLock<Fancy> = LazyLock::new(|| {
     ))
     .unwrap()
 });
-static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"\\\n]*)"|'([^'\\\n]*)'|`([^`\\\n]*)`"#).unwrap());
+static QUOTED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""([^"\\\n]*)"|'([^'\\\n]*)'|`([^`\\\n]*)`"#).expect("a valid pattern"));
 /// Unquoted targets: Markdown `[x](path)` / `![x](path "title")`, CSS `url(path)`.
-static BARE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"\]\(([^()\s]+)(?:\s+"[^"]*")?\)|\burl\(\s*([^()'"\s]+)\s*\)"#).unwrap());
+static BARE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\]\(([^()\s]+)(?:\s+"[^"]*")?\)|\burl\(\s*([^()'"\s]+)\s*\)"#).expect("a valid pattern")
+});
 /// A JSP expression for the web application's context path at the start of a URL
 /// (`${pageContext.request.contextPath}/js/a.js`, `<%= request.getContextPath() %>/js/a.js`): what follows is served from
 /// the web content folder's root, as a `/` path is.
 static CONTEXT_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:\$\{\s*pageContext\.request\.contextPath\s*\}|<%=\s*request\.getContextPath\(\)\s*%>)/").unwrap()
+    Regex::new(r"^(?:\$\{\s*pageContext\.request\.contextPath\s*\}|<%=\s*request\.getContextPath\(\)\s*%>)/")
+        .expect("a valid pattern")
 });
 /// A Terraform path from its module's folder, without interpolations after it: `"${path.module}/user.tftpl"`.
-static MODULE_PATH: LazyLock<Fancy> =
-    LazyLock::new(|| Fancy::new(r#""\$\{\s*path\.module\s*\}(/(?:[^"\\$%\n]|[$%](?!\{))+)""#).unwrap());
+static MODULE_PATH: LazyLock<Fancy> = LazyLock::new(|| {
+    Fancy::new(r#""\$\{\s*path\.module\s*\}(/(?:[^"\\$%\n]|[$%](?!\{))+)""#).expect("a valid pattern")
+});
 
 const MAX_PATH: usize = 260;
 
 /// Whether a string literal looks like a file path rather than prose or an identifier.
 fn looks_like_path(value: &str) -> bool {
-    static SCHEME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-z][\w+.-]*:").unwrap());
+    static SCHEME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-z][\w+.-]*:").expect("a valid pattern"));
     static FILE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?-u)^\.{0,2}[\w@~-][\w.@~-]*\.[A-Za-z0-9]{1,8}$").unwrap());
+        LazyLock::new(|| Regex::new(r"(?-u)^\.{0,2}[\w@~-][\w.@~-]*\.[A-Za-z0-9]{1,8}$").expect("a valid pattern"));
     let strange = |c: char| c.is_whitespace() || matches!(c, '<' | '>' | '|' | '*' | '?');
     if value.is_empty() || value.len() > MAX_PATH || SCHEME.is_match(value) || value.contains(strange) {
         return false;
@@ -187,7 +191,8 @@ fn decoded(text: &str) -> Option<String> {
 /// The attribute of the element a browser scrolls to for `#fragment`: the first one with that `id`, else the first
 /// `<a name>`. Any other `id` or `name`, then a commented-out one, counts only when there is none.
 fn element_offset(text: &str, fragment: &str) -> Option<usize> {
-    static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<!--(?:-?>|.*?(?:-->|$))").unwrap());
+    static COMMENT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)<!--(?:-?>|.*?(?:-->|$))").expect("a valid pattern"));
     let value = format!(r#"\s*=\s*["']?{}["'\s>]"#, regex::escape(fragment));
     let find = |pattern: String, text: &str| {
         let found = Regex::new(&pattern).ok()?.captures(text)?;
@@ -207,8 +212,10 @@ fn element_offset(text: &str, fragment: &str) -> Option<usize> {
 /// The byte offset a `#fragment` names in `text` of `path`: `L12[,5]`, a Markdown heading, an element id or the start of
 /// `L12-L20`.
 fn fragment_offset(host: &Host, text: &str, path: &Path, fragment: &str) -> Option<usize> {
-    static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^L(\d+)(?:[,:C](\d+))?$").unwrap());
-    static LINES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^L(\d+)(?:C(\d+))?-L?\d+(?:C\d+)?$").unwrap());
+    static LINE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^L(\d+)(?:[,:C](\d+))?$").expect("a valid pattern"));
+    static LINES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^L(\d+)(?:C(\d+))?-L?\d+(?:C\d+)?$").expect("a valid pattern"));
     let start = |row: usize| match row {
         0 => 0,
         _ => text.match_indices('\n').nth(row - 1).map_or(text.len(), |(at, _)| at + 1),

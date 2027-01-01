@@ -4002,12 +4002,13 @@ impl DocView {
         }
         let state = self.state.read(cx);
         let caret = state.selected_range();
-        if !caret.is_empty() || self.provider.is_none() || crate::edit::actions::selections(state).len() > 1 {
+        let on_line = caret.is_empty() && crate::edit::actions::selections(state).len() <= 1;
+        let Some(provider) = self.provider.clone().filter(|_| on_line) else {
             return self.surround_show(templates_only, None, cx);
-        }
+        };
         let text = state.text().clone();
         let line = lsp::pos_at(&text, text.line_start_offset(text.offset_to_point(caret.start).row));
-        let (provider, rev) = (self.provider.clone().unwrap(), self.decor.rev);
+        let rev = self.decor.rev;
         let task = provider.ask(&provider.action, text.len(), cx, move |host, w, id, doc| async move {
             ide_host::ops::syntax::syntax_structural_ranges(&host, &w, doc, line, Some(id)).await
         });

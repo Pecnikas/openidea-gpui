@@ -1,5 +1,7 @@
 //! Widgets and looks every feature shares: the theme, icons, dialogs, popups and pick lists.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod chooser;
 pub mod ctxpop;
 pub mod dialog;

@@ -12,9 +12,10 @@ use ide_host::ops::{
     self, Channel,
     analysis::{self, StructuralEvent},
 };
+use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 mod render;
 actions!(
@@ -530,14 +531,14 @@ impl Panel {
                 let incoming = Arc::new(Mutex::new((vec![], None)));
                 let store = incoming.clone();
                 let sink = Channel::new(move |event| {
-                    let mut output = store.lock().unwrap();
+                    let mut output = store.lock();
                     match event {
                         StructuralEvent::File { file } => output.0.push(file),
                         StructuralEvent::Done { summary } => output.1 = Some(summary),
                     }
                 });
                 analysis::structural_search(&host, &w, id, scope, query, sink).await?;
-                let (mut files, summary) = std::mem::take(&mut *incoming.lock().unwrap());
+                let (mut files, summary) = std::mem::take(&mut *incoming.lock());
                 let summary = summary.ok_or_else(IdeError::cancelled)?;
                 if summary.cancelled {
                     return Err(IdeError::cancelled());

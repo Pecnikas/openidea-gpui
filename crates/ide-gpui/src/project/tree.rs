@@ -2412,7 +2412,7 @@ impl Tree {
         let archives = self.libs.iter().flatten().filter(|(path, dir)| !dir && ide_vfs::is_archive_file(path));
         let archives = archives.map(|(path, _)| ide_vfs::archive_root(path));
         let roots = jdk.chain(archives).chain(own.map(|r| r.path.to_path_buf())).collect();
-        *self.backend.library_roots.lock().unwrap() = roots;
+        *self.backend.library_roots.lock() = roots;
     }
 
     fn is_sdk_node(&self, path: &Path) -> bool {
