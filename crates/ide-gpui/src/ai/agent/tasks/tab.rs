@@ -1,6 +1,6 @@
-//! A task in an editor tab (`SessionEditor.tsx`, `TaskStatusMark.tsx`): a second panel pinned to the task, with its
-//! own subscription to the project's agent events, so the conversation, changes and composer stay in step with the
-//! Agent window. Closing the tab only ends the subscription; the task keeps running.
+//! A task in an editor tab: a second panel pinned to the task, with its own subscription to the project's agent events,
+//! so the conversation, changes and composer stay in step with the Agent window. Closing the tab only ends the
+//! subscription; the task keeps running.
 
 use super::recovery;
 use crate::ai::agent::{AgentPanel, busy, status_label};
