@@ -133,8 +133,11 @@ fn sorted(mut list: Vec<Bookmark>) -> Vec<Bookmark> {
     list
 }
 
+/// Characters kept of a line that names its bookmark.
+const MAX_LABEL: usize = 200;
+
 fn clip(text: &str) -> String {
-    text.trim().chars().take(200).collect()
+    text.trim().chars().take(MAX_LABEL).collect()
 }
 
 /// F3: removes the line's bookmark or adds one.

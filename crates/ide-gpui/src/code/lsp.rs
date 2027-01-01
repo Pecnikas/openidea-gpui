@@ -5,7 +5,7 @@
 //! through [`pos_at`] and [`offset_of`].
 
 use crate::backend::{Backend, BackendEvent};
-use crate::edit::editor::DocView;
+use crate::edit::editor::{DocView, HOST_TEXT_POLL};
 use crate::edit::snippets::snippet::{self, Snippet};
 use crate::shell::workspace::ToolId;
 use futures::future::{Either, Future};
@@ -640,10 +640,10 @@ impl Provider {
     /// Waits until the host holds exactly the text the request was made on.
     /// Waits until the host holds the text of `len` bytes; `None`: whatever text the editor has by then.
     async fn synced(view: &WeakEntity<DocView>, len: Option<usize>, cx: &mut AsyncApp) -> bool {
-        for _ in 0..200 {
+        for _ in 0..HOST_TEXT_POLLS {
             match view.read_with(cx, |v, _| v.sync_state(len.unwrap_or_else(|| v.sync_len()))) {
                 Ok(Some(true)) => return true,
-                Ok(Some(false)) => cx.background_executor().timer(Duration::from_millis(10)).await,
+                Ok(Some(false)) => cx.background_executor().timer(HOST_TEXT_POLL).await,
                 _ => return false,
             }
         }

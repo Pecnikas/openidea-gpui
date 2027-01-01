@@ -207,6 +207,8 @@ impl Global for PreviewOn {}
 
 /// Lines of the file shown around the selected usage.
 const PREVIEW_CONTEXT: usize = 4;
+/// A file this large is not read for the preview.
+const MAX_PREVIEW_BYTES: u64 = 2_000_000;
 
 /// The lines `(number, text)` around `line` (0-based) of `text`, and the index of `line` among them.
 pub fn preview_lines(text: &str, line: usize) -> (Vec<(usize, String)>, usize) {
@@ -345,7 +347,7 @@ impl QuickOpen {
                         Some(text) => text,
                         None => {
                             if host.remote_link().is_none()
-                                && std::fs::metadata(&path).is_ok_and(|m| m.len() >= 2_000_000)
+                                && std::fs::metadata(&path).is_ok_and(|m| m.len() >= MAX_PREVIEW_BYTES)
                             {
                                 return None;
                             }

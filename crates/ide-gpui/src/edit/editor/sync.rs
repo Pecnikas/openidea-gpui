@@ -29,7 +29,7 @@ impl DocView {
     pub(super) fn line_excerpt(&self, line: u32, cx: &App) -> String {
         let text = self.state.read(cx).text();
         let (from, to) = (text.line_start_offset(line as usize), text.line_end_offset(line as usize));
-        text.slice(from..to).to_string().trim().chars().take(300).collect()
+        text.slice(from..to).to_string().trim().chars().take(crate::navigate::search::MAX_LINE).collect()
     }
 
     pub(super) fn on_edits(&mut self, event: &InputEditsEvent, window: &mut Window, cx: &mut Context<Self>) {

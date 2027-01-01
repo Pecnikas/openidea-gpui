@@ -206,7 +206,8 @@ pub(super) fn occurrences(view: &mut DocView, cx: &mut Context<DocView>) {
             },
         )
     } else {
-        let needle = (selection.len() >= 2 && selection.len() <= 200).then(|| text.slice(selection).to_string());
+        let needle = ((2..=crate::edit::find::MAX_SEARCHED_SELECTION).contains(&selection.len()))
+            .then(|| text.slice(selection).to_string());
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(OCCURRENCES_AFTER).await;
             let found = match needle.filter(|n| !n.contains('\n') && !n.trim().is_empty()) {
