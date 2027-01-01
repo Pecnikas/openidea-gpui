@@ -34,10 +34,10 @@ fn words(colour: impl Fn(usize) -> Option<Hsla>) -> Vec<(usize, usize, String)> 
         let mut word: Option<(usize, usize)> = None;
         for (at, c) in line.char_indices().chain([(line.len(), ' ')]) {
             let same = word.is_some_and(|(_, to)| colour(start + to) == colour(start + at));
-            if c.is_whitespace() || !same {
-                if let Some((from, _)) = word.take() {
-                    out.push((row + 1, start + from, line[from..at].to_owned()));
-                }
+            if (c.is_whitespace() || !same)
+                && let Some((from, _)) = word.take()
+            {
+                out.push((row + 1, start + from, line[from..at].to_owned()));
             }
             if !c.is_whitespace() {
                 word = Some((word.map_or(at, |w| w.0), at));
