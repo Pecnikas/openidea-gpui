@@ -18,6 +18,9 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt as _;
 use tokio::process::Command;
 
+/// How long building and starting a dev container may take.
+const UP_LIMIT: Duration = Duration::from_secs(1200);
+
 pub struct Container {
     docker: PathBuf,
     /// Where this machine keeps the limits set for its dev containers.
@@ -189,7 +192,7 @@ pub async fn connect(
         let cli = ide_host::devcontainer::cli(&tools)?;
         let target = devcontainer::Target::new(local, None);
         let up = remember_built(&tools, &endpoint, target.folder(), "", || {
-            devcontainer::up(&cli, &docker, &target, &[], Duration::from_secs(1200), &mut |_| {}, &cancel)
+            devcontainer::up(&cli, &docker, &target, &[], UP_LIMIT, &mut |_| {}, &cancel)
         })?;
         if let Err(e) = checks::apply_saved_override(&tools, &endpoint, target.folder(), "", &up.container) {
             tracing::warn!("Cannot apply the saved limits of the dev container: {}", e.message);
