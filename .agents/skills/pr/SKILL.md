@@ -1,12 +1,15 @@
 ---
 name: pr
-description: Prepare and open an OpenIDEA pull request that a maintainer can accept from its description — scope check, the checks CI runs, evidence chosen by the kind of change, UX consistency review, and a filled-in template. Use before opening or updating a PR ("提 pr", "open a PR", "写 PR 描述", "准备验收证据").
+description: Prepare and open an OpenIDEA pull request that a maintainer can accept from its description — scope check, the checks CI runs, evidence chosen by the kind of change, UX consistency review, and a filled-in template. Use before opening or updating a PR ("open a PR", "write the PR description", "collect the evidence"). The PR is in English, whatever language the request is in.
 ---
 
 # Open a pull request with evidence
 
 A reviewer should be able to accept the PR from its description: what changed, why, and proof
 that it works and didn't break its neighbours. Evidence is the part people skip; it is required.
+
+Title, description, comments and commits are in English, and the commits are by the person you work for
+(`git var GIT_AUTHOR_IDENT`); `CONTRIBUTING.md` has the rules, and the hooks check them.
 
 ## 1. Scope
 
