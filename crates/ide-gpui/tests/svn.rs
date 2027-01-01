@@ -293,7 +293,7 @@ fn incoming_changes_lists_newer_revisions_and_shows_what_they_changed(cx: &mut T
     commit_elsewhere(&server, &url, "a.txt", "two\n", "change a");
     commit_elsewhere(&server, &url, "b.txt", "new\n", "add b");
     let ws = rig.ws.downgrade();
-    let view = rig.cx.update(|window, cx| svnview::open_incoming(git.clone(), ws, window, cx));
+    let view = rig.cx.update(|window, cx| view::open_incoming(git.clone(), ws, window, cx));
     rig.until("the revisions", |cx| view.read_with(cx, |v, _| !v.is_busy()));
     assert_eq!(view.read_with(&rig.cx, |v, _| v.error().map(str::to_owned)), None);
     let subjects: Vec<_> = view.read_with(&rig.cx, |v, _| v.revisions().iter().map(|r| r.message.clone()).collect());
@@ -311,7 +311,7 @@ fn incoming_changes_lists_newer_revisions_and_shows_what_they_changed(cx: &mut T
     assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n", "nothing is updated by looking");
 
     let ws = rig.ws.downgrade();
-    rig.cx.update(|window, cx| svnview::open_incoming(git.clone(), ws, window, cx));
+    rig.cx.update(|window, cx| view::open_incoming(git.clone(), ws, window, cx));
     rig.cx.run_until_parked();
     rig.until("the revisions again", |cx| {
         cx.update(|window, _| window.refresh());
@@ -327,7 +327,7 @@ fn working_copies_shows_each_checkout_and_checks_a_partial_one_out_in_full(cx: &
     let Some((mut rig, git, dir, url, server)) = checkout(cx) else { return };
     commit_elsewhere(&server, &url, "b.txt", "new\n", "add b");
     svn(&dir, &["update", "-q", "--set-depth", "empty"]);
-    let view = rig.cx.update(|window, cx| svnview::open_working_copies(git.clone(), window, cx));
+    let view = rig.cx.update(|window, cx| view::open_working_copies(git.clone(), window, cx));
     rig.until("the working copies", |cx| view.read_with(cx, |v, _| !v.is_busy()));
     let info = view.read_with(&rig.cx, |v, _| v.infos()[0].clone());
     assert_eq!((info.url.as_str(), info.depth.as_str()), (format!("{url}/trunk").as_str(), "empty"));
@@ -345,7 +345,7 @@ fn the_repository_browser_opens_folders_shows_history_and_text_and_changes_the_r
     let Some((mut rig, git, _dir, url, _server)) = checkout(cx) else { return };
     let ws = rig.ws.downgrade();
     let root = url.clone();
-    let view = rig.cx.update(|window, cx| svnview::open_browser(git.clone(), ws, Some(root), window, cx));
+    let view = rig.cx.update(|window, cx| view::open_browser(git.clone(), ws, Some(root), window, cx));
     let ready = |rig: &mut Rig| {
         rig.until("the repository", |cx| view.read_with(cx, |v, _| !v.is_busy()));
         assert_eq!(view.read_with(&rig.cx, |v, _| v.error().map(str::to_owned)), None);
@@ -376,11 +376,11 @@ fn the_repository_browser_opens_folders_shows_history_and_text_and_changes_the_r
         click(rig, "svn-change-ok");
         ready(rig);
     };
-    change(&mut rig, svnview::Change::Folder, &url, "my tags");
+    change(&mut rig, view::Change::Folder, &url, "my tags");
     assert_eq!(names(&rig), ["branches", "my tags", "trunk", "a.txt"]);
-    change(&mut rig, svnview::Change::Copy, &format!("{url}/trunk"), &format!("{url}/v1"));
+    change(&mut rig, view::Change::Copy, &format!("{url}/trunk"), &format!("{url}/v1"));
     assert_eq!(names(&rig), ["branches", "my tags", "trunk", "a.txt", "v1"]);
-    change(&mut rig, svnview::Change::Delete, &format!("{url}/my%20tags"), "");
+    change(&mut rig, view::Change::Delete, &format!("{url}/my%20tags"), "");
     assert_eq!(names(&rig), ["branches", "trunk", "a.txt", "v1"]);
     assert_eq!(svn(rig.dir.path(), &["log", "-q", &url]).lines().filter(|l| l.starts_with('r')).count(), 5);
 
@@ -444,7 +444,7 @@ fn working_copies_converts_a_copy_to_a_newer_format(cx: &mut TestAppContext) {
         serde_json::to_string(&tool).unwrap(),
     )
     .unwrap();
-    let view = rig.cx.update(|window, cx| svnview::open_working_copies(git.clone(), window, cx));
+    let view = rig.cx.update(|window, cx| view::open_working_copies(git.clone(), window, cx));
     rig.until("the working copies", |cx| view.read_with(cx, |v, _| !v.is_busy()));
     click(&mut rig, "svn-copy-convert-0");
     assert!(!log.exists(), "it asks first");
