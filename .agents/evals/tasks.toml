@@ -1,0 +1,116 @@
+# Tasks from the history of this repository. An agent gets `prompt` on the commit before `fix`; then the tests that came
+# with the fix (`files`) are copied in and `tests` must pass. Interfaces that those tests need are named in the prompt.
+
+[[task]]
+id = "vfs-rename"
+source = "a bug fixed without an issue, commit ad90a693"
+fix = "ad90a693"
+package = "ide-vfs"
+target = "vfs"
+files = ["crates/ide-vfs/tests/vfs.rs"]
+tests = ["a_rename_onto_another_name_of_its_file_is_refused", "file_operations"]
+prompt = """
+Renaming a file onto another existing name of the same file replaces that name. Two hard links a.txt and b.txt of one
+file: renaming a.txt to b.txt should be refused as "already exists", like any other rename onto an existing file, and
+both should stay. On Windows the same happens with a symlink that is renamed onto its target. Changing only the case of
+a name (readme.md to README.md) on a file system that ignores case must keep working."""
+
+[[task]]
+id = "csv-undo"
+source = "a bug fixed without an issue, commit 3b97832c"
+fix = "3b97832c"
+package = "ide-workspace"
+target = "documents"
+files = ["crates/ide-workspace/tests/documents.rs"]
+tests = ["undoing", "a_saved_deletion", "a_chain_of_saves_and_undos_brings_back_the_original_bytes"]
+prompt = """
+Undo after a save loses line breaks. A CSV file has CRLF line ends, and one cell holds a text with a plain LF in it.
+Delete the record with that cell, save, undo the deletion, save again: the LF inside the cell is written as CRLF. The
+file should have its original bytes again, also after several rounds of saving and undoing. Lines that were not
+deleted keep the line ends they had at the last save."""
+
+[[task]]
+id = "cmake-install"
+source = "issue #431, commit ab0369b8"
+fix = "ab0369b8"
+package = "ide-run"
+target = "detect"
+files = ["crates/ide-run/tests/detect.rs"]
+tests = [
+    "cmake_installs_the_build_directory_after_building_it",
+    "cmake_names_only_include_context_that_distinguishes_duplicates",
+    "cmake_ignores_malformed_file_api_replies",
+]
+prompt = """
+CMake projects get run configurations for configuring, building and testing, but installing still needs a terminal. Let
+ide-run detect one more, "CMake Install", listed right after "CTest", with the id ending in `:install`. It runs
+`cmake --install <build folder> --config <configuration>` on the same build folder as the others, and builds first, the
+way CTest does. With CMake profiles there is one for each profile; `--config` is left out when the profile has no build
+type. Only the detection in ide-run is wanted, no user interface."""
+
+[[task]]
+id = "nested-projects"
+source = "issue #423, commit 60ecdd59"
+fix = "60ecdd59"
+package = "ide-run"
+target = "import_jetbrains"
+files = ["crates/ide-run/tests/import_jetbrains.rs"]
+tests = [
+    "reads_the_idea_projects_inside_the_opened_folder",
+    "identical_names_in_sibling_projects_keep_their_working_directories",
+    "a_compound_in_each_project_runs_its_own_member_even_when_declared_later",
+]
+prompt = """
+Importing run configurations of JetBrains IDEs reads only the .run and .idea folders of the opened folder. When that is
+a folder of several repositories, the configurations of its children are missed.
+
+Let the import in ide-run also find the projects up to two levels below the opened folder:
+- `$PROJECT_DIR$`, modules and the default working directory belong to the project a configuration comes from; working
+  directories stay relative to the opened folder;
+- two projects may have configurations of the same name: each keeps its own id and folder, a compound runs the members of
+  its own project, and importing again adds nothing;
+- skip hidden folders, dependencies and build output (node_modules, target, generated, Pods, cmake-build-*);
+- a .run or .idea folder, or a file in it, that is a symbolic link is skipped, in the opened folder too;
+- everything else that is read from the opened folder stays as it is.
+Only the import in ide-run is wanted, no user interface."""
+
+[[task]]
+id = "yaml-schema"
+source = "issue #350, commit 998a20e9"
+fix = "998a20e9"
+package = "ide-host"
+target = "yaml_local"
+files = ["crates/ide-host/tests/yaml_local.rs"]
+tests = ["picking_then_clearing", "a_choice_names_only_its_own_file"]
+prompt = """
+Choosing a schema for one YAML file in the status bar hides the `jsonSchemas` mappings of the global settings. The
+picker writes the project's `jsonSchemas` array, and settings arrays replace the inherited value. So with a global
+mapping for deploy/*.yaml, picking a schema for ci.yml takes the schema away from every file in deploy/, and going back
+to Automatic leaves an empty array that still hides it.
+
+Decided by the maintainer: keep choices for single files apart from `jsonSchemas`, as `schema_overrides` in the
+`FileSettings` of ide-core, a map from the path in the project to the schema. Merge it with the mappings only where the
+settings of the language server are built, and remove the entry when Automatic is chosen. Never copy global mappings
+into the project's settings file: they can hold private paths."""
+
+[[task]]
+id = "lsp-selectors"
+source = "issue #424, commit fb1c14e8"
+fix = "fb1c14e8"
+package = "ide-lsp"
+target = "mock_server"
+files = ["crates/ide-lsp/tests/mock_server.rs"]
+tests = ["a_server_is_sent_the_documents_it_registers_a_selector_for"]
+prompt = """
+A language server can register at run time for documents of another language, with a document selector
+(`client/registerCapability` for `textDocument/didOpen` with a `documentSelector`). ide-lsp keeps the capabilities, but
+never sends such a server the documents.
+
+Add `dynamic_documents: bool` (off by default) to `LanguageServerConfig`. For a server that has it:
+- announce `textDocument.synchronization.dynamicRegistration` in `initialize`;
+- apply the language, scheme and glob pattern of the selector: matching documents inside the server's root are opened on
+  it, those already open and those opened later, and each edit is sent once;
+- other documents stay with the servers they have, and a document's own servers keep it;
+- when the registration is taken back, close those documents on it and leave its own ones working;
+- registrations end with the process: after a restart only a new registration counts.
+Don't switch it on for any of the servers in `languages/`."""
