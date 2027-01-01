@@ -17,7 +17,7 @@ fn open(cx: &mut TestAppContext, name: &str, marked: &str) -> (Rig, Entity<Edito
 
 /// The file `name` in an editor, the caret at `caret`.
 fn show(rig: &mut Rig, name: &str, caret: usize) -> Entity<EditorState> {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = dunce::canonicalize(rig.project()).unwrap().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -93,19 +93,22 @@ fn check_regexp_tries_a_literal_and_writes_the_edit_back(cx: &mut TestAppContext
     let source = "x = /ab/g.test(y);\n";
     assert_eq!(text(&rig, &state), source);
     let shown = state.clone();
-    let check = rig.cx.update(|window, cx| ide_gpui::checkregexp::open(&shown, "javascript", 5, window, cx)).unwrap();
+    let check = rig
+        .cx
+        .update(|window, cx| ide_gpui::lang::web::checkregexp::open(&shown, "javascript", 5, window, cx))
+        .unwrap();
     rig.cx.run_until_parked();
     rig.cx.simulate_input("xaby");
     let result = |rig: &Rig| check.read_with(&rig.cx, |c, _| c.result.clone());
     rig.cx.run_until_parked();
-    let part = ide_gpui::checkregexp::Check::Match { text: "ab".into(), whole: false };
+    let part = ide_gpui::lang::web::checkregexp::Check::Match { text: "ab".into(), whole: false };
     assert_eq!(result(&rig), Some(part));
     let field = check.read_with(&rig.cx, |c, _| c.source.clone());
     field.update_in(&mut rig.cx, |f, window, cx| f.focus(window, cx));
     rig.cx.simulate_keystrokes("end");
     rig.cx.simulate_input("+/");
     rig.cx.run_until_parked();
-    assert_eq!(result(&rig), Some(ide_gpui::checkregexp::Check::NoMatch));
+    assert_eq!(result(&rig), Some(ide_gpui::lang::web::checkregexp::Check::NoMatch));
     rig.cx.simulate_keystrokes("escape");
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state), "x = /ab+\\//g.test(y);\n");

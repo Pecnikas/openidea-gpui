@@ -8,8 +8,8 @@ annotation class Tagged(val tags: Array<String> = [], val level: Int = 0)
 typealias Loader<T> = suspend (id: String) -> T
 
 @JvmInline
-value class Cents(val amount: Long) {
-    operator fun plus(other: Cents) = Cents(amount + other.amount)
+value class Pence(val amount: Long) {
+    operator fun plus(other: Pence) = Pence(amount + other.amount)
 }
 
 @Tagged(tags = ["box", "sample"], level = 1)

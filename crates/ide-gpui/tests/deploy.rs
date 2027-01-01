@@ -6,8 +6,8 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::{Entity, Modifiers, TestAppContext};
-use ide_gpui::deploy::{ConfigDialog, PasswordPrompt, RemoteHostPanel, ServerForm, SyncDialog};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::infra::deploy::{ConfigDialog, PasswordPrompt, RemoteHostPanel, ServerForm, SyncDialog};
+use ide_gpui::shell::workspace::ToolId;
 use std::io::Read as _;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -125,7 +125,7 @@ fn until_remote(rig: &mut common::Rig, path: &str, want: &str) {
 #[gpui_kit::test]
 fn upload_sync_and_a_wrong_password_against_a_real_sftp_server(cx: &mut TestAppContext) {
     let Some((_container, port)) = sftp() else {
-        eprintln!("skipped: no Docker daemon");
+        common::skipped("docker", "no Docker daemon, or its image did not start");
         return;
     };
     let mut rig = rig_with(cx, &[("index.html", b"<h1>hi</h1>\n"), ("css/site.css", b"body {}\n")]);
@@ -153,7 +153,7 @@ fn upload_sync_and_a_wrong_password_against_a_real_sftp_server(cx: &mut TestAppC
 
     // Upload to the default server: the unknown host key is trusted, the file arrives.
     open(&mut rig, "index.html");
-    rig.cx.dispatch_action(ide_gpui::deploy::UploadToDefaultServer);
+    rig.cx.dispatch_action(ide_gpui::infra::deploy::UploadToDefaultServer);
     until_remote(&mut rig, "/config/site/index.html", "<h1>hi</h1>");
     rig.until("the report", |cx| {
         ws.read_with(cx, |w, cx| {
@@ -172,7 +172,7 @@ fn upload_sync_and_a_wrong_password_against_a_real_sftp_server(cx: &mut TestAppC
     std::fs::write(rig.project().join("index.html"), "<h1>hello</h1>\n").unwrap();
     let later = std::time::SystemTime::now() + Duration::from_secs(60);
     std::fs::File::options().write(true).open(rig.project().join("index.html")).unwrap().set_modified(later).unwrap();
-    rig.cx.dispatch_action(ide_gpui::deploy::SyncWithDeployed);
+    rig.cx.dispatch_action(ide_gpui::infra::deploy::SyncWithDeployed);
     rig.until("the comparison", |cx| ws.read_with(cx, |w, _| w.deploy_dialog::<SyncDialog>().is_some()));
     let sync: Entity<SyncDialog> = rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog()).unwrap();
     let listed: Vec<String> = sync.read_with(&rig.cx, |s, _| s.entries.iter().map(|e| e.path.clone()).collect());
@@ -190,7 +190,7 @@ fn upload_sync_and_a_wrong_password_against_a_real_sftp_server(cx: &mut TestAppC
     host.ssh.set_secret(&ssh, Some("wrong".into()), false).unwrap();
     std::fs::write(rig.project().join("new.txt"), "new\n").unwrap();
     open(&mut rig, "new.txt");
-    rig.cx.dispatch_action(ide_gpui::deploy::UploadToDefaultServer);
+    rig.cx.dispatch_action(ide_gpui::infra::deploy::UploadToDefaultServer);
     rig.until("the password question", |cx| ws.read_with(cx, |w, _| w.deploy_dialog::<PasswordPrompt>().is_some()));
     let prompt: Entity<PasswordPrompt> = rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog()).unwrap();
     let error = prompt.read_with(&rig.cx, |p, _| p.error.clone()).unwrap_or_default();
@@ -312,7 +312,7 @@ fn choose(rig: &mut common::Rig, label: &str) {
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.cx.update(|window, cx| {
         let action = overlay.update(cx, |o, _| {
-            let offers = |e: &&ide_gpui::prompt::Entry| e.actions.iter().any(|a| a.0 == label);
+            let offers = |e: &&ide_gpui::ui::prompt::Entry| e.actions.iter().any(|a| a.0 == label);
             let entry = o.log().iter().rev().find(offers).expect("the offer");
             let (id, index) = (entry.id, entry.actions.iter().position(|a| a.0 == label).unwrap());
             o.take_action(id, index).unwrap()
@@ -349,7 +349,7 @@ fn a_file_changed_on_the_server_is_overwritten_only_when_asked_to(cx: &mut TestA
     open(&mut rig, "index.html");
     let upload = |rig: &mut common::Rig, text: &str| {
         std::fs::write(project.join("index.html"), text).unwrap();
-        rig.cx.dispatch_action(ide_gpui::deploy::UploadToDefaultServer);
+        rig.cx.dispatch_action(ide_gpui::infra::deploy::UploadToDefaultServer);
     };
     upload(&mut rig, "one\n");
     rig.until("the first upload", |_| held() == "one\n");

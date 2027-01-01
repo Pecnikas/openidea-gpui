@@ -7,10 +7,10 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Modifiers, MouseButton, TestAppContext};
-use ide_gpui::services::ServicesPanel;
-use ide_gpui::services::create::CreateDialog;
-use ide_gpui::services::image::{PullImage, image_at};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::infra::services::ServicesPanel;
+use ide_gpui::infra::services::create::CreateDialog;
+use ide_gpui::infra::services::image::{PullImage, image_at};
+use ide_gpui::shell::workspace::ToolId;
 use std::os::unix::fs::PermissionsExt as _;
 
 const DOCKER: &str = r#"#!/bin/sh
@@ -147,7 +147,7 @@ fn images_are_pulled_and_started_commands_run_and_services_scale(cx: &mut TestAp
     };
     assert!(titled(&rig, "shop-web-1: ls"));
 
-    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.toggle(ide_gpui::services::Node::Images, cx)));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.toggle(ide_gpui::infra::services::Node::Images, cx)));
     menu(&mut rig, "svc-image-team/app:latest", "svc-menu-6");
     let dialog = ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<CreateDialog>()).expect("the dialog");
     let ports = dialog.read_with(&rig.cx, |d, _| d.input(1).clone());

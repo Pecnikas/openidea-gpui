@@ -23,7 +23,11 @@ fn gopls_dir() -> Option<PathBuf> {
 
 /// Saves `main.go` with `settings` until the file on disk shows gopls' edits; the text written.
 fn save_with(cx: &mut TestAppContext, settings: &str) -> Option<String> {
-    let gopls = gopls_dir()?;
+    let gopls = gopls_dir();
+    if gopls.is_none() {
+        common::skipped("gopls", "gopls is not installed");
+    }
+    let gopls = gopls?;
     let settings = settings.to_owned();
     let mut rig =
         rig_prepared(cx, &[("go.mod", b"module demo\n\ngo 1.21\n"), ("main.go", MAIN.as_bytes())], false, |project| {
@@ -61,7 +65,7 @@ fn save_with(cx: &mut TestAppContext, settings: &str) -> Option<String> {
 #[ignore = "needs gopls"]
 fn saving_organizes_imports_and_reformats(cx: &mut TestAppContext) {
     let Some(text) = save_with(cx, "[editor]\nformatOnSave = true\n\n[actionsOnSave]\noptimizeImports = true\n") else {
-        return eprintln!("skipped: no gopls");
+        return;
     };
     eprintln!("{text}");
     assert!(text.contains("import (\n\t\"fmt\"\n\t\"strings\"\n)"), "sorted, the unused one removed:\n{text}");
@@ -73,7 +77,7 @@ fn saving_organizes_imports_and_reformats(cx: &mut TestAppContext) {
 #[ignore = "needs gopls"]
 fn gofumpt_changes_the_saved_output(cx: &mut TestAppContext) {
     let Some(text) = save_with(cx, "[editor]\nformatOnSave = true\n\n[languages.go]\ngofumpt = true\n") else {
-        return eprintln!("skipped: no gopls");
+        return;
     };
     eprintln!("{text}");
     assert!(text.contains("func main() {\n\tfmt.Println("), "gofumpt drops the blank line:\n{text}");

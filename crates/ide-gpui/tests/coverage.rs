@@ -7,9 +7,9 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::component::input::RopeExt as _;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::coverage::{CoveragePanel, LineState};
-use ide_gpui::editor::DocView;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::exec::coverage::{CoveragePanel, LineState};
+use ide_gpui::shell::workspace::ToolId;
 use std::time::Duration;
 
 const PRICES: &str = "package shop;\n\npublic class Prices {\n    public int total(int a) {\n        if (a > 0) return a;\n        return 0;\n    }\n}\n";
@@ -38,7 +38,7 @@ fn an_imported_report_fills_the_window_and_stripes_the_editor(cx: &mut TestAppCo
     let report = "build/reports/jacoco/test/jacocoTestReport.xml";
     let mut rig = rig_with(cx, &[("src/main/java/shop/Prices.java", PRICES.as_bytes()), (report, REPORT.as_bytes())]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let panel: Entity<CoveragePanel> = rig.ws.read_with(&rig.cx, |w, _| w.coverage());
     assert!(panel.read_with(&rig.cx, |p, _| p.active().is_none()));
 
@@ -58,10 +58,10 @@ fn an_imported_report_fills_the_window_and_stripes_the_editor(cx: &mut TestAppCo
     let rows = panel.read_with(&rig.cx, |p, _| p.visible_rows());
     let shown: Vec<_> = rows
         .iter()
-        .map(|r| (r.depth, r.name.as_str(), ide_gpui::coverage::format_percent(r.lines.0, r.lines.1)))
+        .map(|r| (r.depth, r.name.as_str(), ide_gpui::exec::coverage::format_percent(r.lines.0, r.lines.1)))
         .collect();
     assert_eq!(shown, [(0, "src/main/java/shop", "66% (2/3)".to_owned()), (1, "Prices.java", "66% (2/3)".to_owned())]);
-    assert_eq!(ide_gpui::coverage::format_percent(rows[1].branches.0, rows[1].branches.1), "50% (1/2)");
+    assert_eq!(ide_gpui::exec::coverage::format_percent(rows[1].branches.0, rows[1].branches.1), "50% (1/2)");
 
     // Down twice and Enter: the file opens with a stripe on each reported line.
     panel.update_in(&mut rig.cx, |p, window, cx| window.focus(p.focus_handle(), cx));
@@ -78,7 +78,7 @@ fn an_imported_report_fills_the_window_and_stripes_the_editor(cx: &mut TestAppCo
 
     // Split Right shows the file twice: the second view gets the stripes too.
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
-    editors.update(&mut rig.cx, |a, cx| a.split(ide_gpui::groups::Dir::Row, false, cx));
+    editors.update(&mut rig.cx, |a, cx| a.split(ide_gpui::shell::groups::Dir::Row, false, cx));
     let e = editors.clone();
     wait_for(&mut rig, "the second view", |r| e.read_with(&r.cx, |a, _| a.shown().iter().any(|v| *v != view)));
     let second = editors.read_with(&rig.cx, |a, _| a.shown().into_iter().find(|v| *v != view)).unwrap();
@@ -87,11 +87,11 @@ fn an_imported_report_fills_the_window_and_stripes_the_editor(cx: &mut TestAppCo
     assert_eq!(stripes(&rig, &second), expected);
 
     // Hide Coverage clears them; Show Coverage brings them back.
-    rig.cx.dispatch_action(ide_gpui::coverage::HideCoverage);
+    rig.cx.dispatch_action(ide_gpui::exec::coverage::HideCoverage);
     rig.cx.run_until_parked();
     assert!(!panel.read_with(&rig.cx, |p, _| p.visible()));
     assert_eq!(stripes(&rig, &view), []);
-    rig.cx.dispatch_action(ide_gpui::coverage::ShowCoverage);
+    rig.cx.dispatch_action(ide_gpui::exec::coverage::ShowCoverage);
     rig.cx.run_until_parked();
     assert_eq!(stripes(&rig, &view), expected);
 
@@ -191,7 +191,7 @@ fn a_missing_coverage_tool_is_installed_from_its_balloon_and_the_run_goes_on(cx:
         allow_parallel: false,
         extras: Default::default(),
     };
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| ide_gpui::coverage::run(w, config, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| ide_gpui::exec::coverage::run(w, config, cx)));
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let o = overlay.clone();
     // Other notifications such as file watcher warnings may arrive first.
@@ -248,7 +248,7 @@ fn a_bare_python_runs_with_coverage_on_the_projects_interpreter(cx: &mut TestApp
         allow_parallel: false,
         extras: Default::default(),
     };
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| ide_gpui::coverage::run(w, config, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| ide_gpui::exec::coverage::run(w, config, cx)));
     let panel: Entity<CoveragePanel> = rig.ws.read_with(&rig.cx, |w, _| w.coverage());
     wait_for(&mut rig, "the suite", |r| panel.read_with(&r.cx, |p, _| p.active().is_some()));
     assert_eq!(std::fs::read_to_string(bin.join("runs")).unwrap(), "ran\n");
@@ -262,7 +262,7 @@ fn covering_tests_open_the_test_definition_and_new_suites_replace_the_list(cx: &
         &[("app.py", b"answer = 42\n"), ("test_app.py", b"import app\ndef test_answer(): assert app.answer == 42\n")],
     );
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let app = rig.project().join("app.py");
     let test = rig.project().join("test_app.py");
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.coverage());
@@ -289,10 +289,11 @@ fn covering_tests_open_the_test_definition_and_new_suites_replace_the_list(cx: &
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(app.clone(), None, window, cx)));
     wait_for(&mut rig, "the covered line", |r| {
         ws.read_with(&r.cx, |w, cx| {
-            w.active_editor(cx).is_some_and(|view| ide_gpui::coverage::covered_stripe(view.read(cx), 0, cx).is_some())
+            w.active_editor(cx)
+                .is_some_and(|view| ide_gpui::exec::coverage::covered_stripe(view.read(cx), 0, cx).is_some())
         })
     });
-    rig.cx.dispatch_action(ide_gpui::coverage::ShowCoveringTests);
+    rig.cx.dispatch_action(ide_gpui::exec::coverage::ShowCoveringTests);
     rig.until("the test list", |cx| cx.debug_bounds("cov-test-0").is_some());
     let at = rig.cx.debug_bounds("cov-test-0").unwrap().center();
     rig.cx.simulate_click(at, gpui_kit::Modifiers::default());

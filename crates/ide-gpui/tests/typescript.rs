@@ -4,10 +4,10 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 fn open(rig: &mut Rig, name: &str) -> Entity<DocView> {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -74,30 +74,30 @@ fn comment_line_in_a_tsx_file(cx: &mut TestAppContext) {
 /// (skipped without a Node.js that strips types).
 #[test]
 fn run_index_ts_of_the_fixture() {
-    use ide_gpui::targets::TsRuntime;
+    use ide_gpui::exec::targets::TsRuntime;
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ts-app");
     let file = dunce::canonicalize(fixture.join("src/index.ts")).unwrap();
-    let dir = ide_gpui::targets::script_dir(&file, "src/index.ts").unwrap().to_path_buf();
-    ide_gpui::targets::warm_node_version(&dir);
+    let dir = ide_gpui::exec::targets::script_dir(&file, "src/index.ts").unwrap().to_path_buf();
+    ide_gpui::exec::targets::warm_node_version(&dir);
     let start = std::time::Instant::now();
     let version = loop {
-        if let Some(version) = ide_gpui::targets::node_version_of(&dir) {
+        if let Some(version) = ide_gpui::exec::targets::node_version_of(&dir) {
             break version;
         }
         assert!(start.elapsed() < std::time::Duration::from_secs(30), "node --version did not answer");
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    let Some(version) = version else { return eprintln!("no Node.js: skipped") };
-    let runtime = ide_gpui::targets::node_type_stripping(&version);
+    let Some(version) = version else { return common::skipped("node", "node is not installed") };
+    let runtime = ide_gpui::exec::targets::node_type_stripping(&version);
     // The script relative to the working directory, with the platform's separator.
     let script = std::path::Path::new("src").join("index.ts").display().to_string();
     let expected = match runtime {
         Some(TsRuntime::Node) => vec![script.as_str()],
         Some(TsRuntime::NodeFlag) => vec!["--experimental-strip-types", script.as_str()],
-        _ => return eprintln!("Node.js {version} cannot strip types: skipped"),
+        _ => return common::skipped("node-22.6", &format!("Node.js {version} cannot strip types")),
     };
-    let target = ide_gpui::targets::script("src/index.ts").unwrap();
-    let config = ide_gpui::targets::config(&target, &file, "src/index.ts").unwrap();
+    let target = ide_gpui::exec::targets::script("src/index.ts").unwrap();
+    let config = ide_gpui::exec::targets::config(&target, &file, "src/index.ts").unwrap();
     assert_eq!(
         (config.command.as_str(), config.args.iter().map(String::as_str).collect::<Vec<_>>()),
         ("node", expected)
@@ -128,10 +128,14 @@ fn the_editor_menu_runs_and_debugs_a_ts_file(cx: &mut TestAppContext) {
         ],
     );
     let view = open(&mut rig, "src/index.ts");
-    let name = view.read_with(&rig.cx, |v, cx| v.context_target(cx).map(|t| ide_gpui::targets::label(&t)));
+    let name = view.read_with(&rig.cx, |v, cx| v.context_target(cx).map(|t| ide_gpui::exec::targets::label(&t)));
     assert_eq!(name.as_deref(), Some("index.ts"));
     let labels = |name: &str| {
-        let list = ide_gpui::ctxmenu::with_run_items(ide_gpui::ctxmenu::entries(false, false, false), name, true);
+        let list = ide_gpui::shell::ctxmenu::with_run_items(
+            ide_gpui::shell::ctxmenu::entries(false, false, false),
+            name,
+            true,
+        );
         list.iter().filter_map(|e| e.label().map(str::to_owned)).collect::<Vec<_>>()
     };
     let list = labels("index.ts");
@@ -142,9 +146,11 @@ fn the_editor_menu_runs_and_debugs_a_ts_file(cx: &mut TestAppContext) {
     let started = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let s = started.clone();
     rig.cx.update(|_, cx| {
-        cx.subscribe(&view, move |_, e: &ide_gpui::editor::DocEvent, _| match e {
-            ide_gpui::editor::DocEvent::Run(c) => s.borrow_mut().push(("run", c.kind.clone(), c.args.clone())),
-            ide_gpui::editor::DocEvent::Debug(c) => s.borrow_mut().push(("debug", c.kind.clone(), c.args.clone())),
+        cx.subscribe(&view, move |_, e: &ide_gpui::edit::editor::DocEvent, _| match e {
+            ide_gpui::edit::editor::DocEvent::Run(c) => s.borrow_mut().push(("run", c.kind.clone(), c.args.clone())),
+            ide_gpui::edit::editor::DocEvent::Debug(c) => {
+                s.borrow_mut().push(("debug", c.kind.clone(), c.args.clone()))
+            }
             _ => {}
         })
         .detach()

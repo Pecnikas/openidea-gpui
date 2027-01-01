@@ -148,7 +148,7 @@ fn a_read_only_output_folder_is_left_alone() {
         mode(0o555);
         if fs::write(classes.join("probe"), "").is_ok() {
             mode(0o755);
-            eprintln!("skipped: runs as root");
+            needs::skipped("not-root", "root ignores file permissions");
             return;
         }
         let run_from = launched(&f);
