@@ -3,8 +3,8 @@
 
 use crate::edit::actions::{Out, Sel};
 use crate::edit::editor::DocView;
-use crate::edit::literals::literal_at;
 use gpui_kit::{Context, Window};
+use ide_edit::literals::literal_at;
 use ide_text::line_start;
 use regex::Regex;
 use std::sync::LazyLock;

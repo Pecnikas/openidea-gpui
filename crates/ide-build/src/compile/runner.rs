@@ -7,9 +7,10 @@ use crate::compile::output::{Lines, PathMap, parse, progress_of, resolve};
 use crate::process;
 use crate::process::Stream;
 use ide_core::{CancellationToken, IdeError, IdeResult, Range, Severity};
+use parking_lot::{Mutex, MutexGuard};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// One build at a time per project root. Two overlapping starts of the same
@@ -22,7 +23,7 @@ static BUILD_SLOTS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock
 fn build_slot(root: &Path) -> Arc<Mutex<()>> {
     let map = BUILD_SLOTS.get_or_init(|| Mutex::new(HashMap::new()));
     let key = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
-    Arc::clone(map.lock().unwrap().entry(key).or_default())
+    Arc::clone(map.lock().entry(key).or_default())
 }
 
 /// The builds that write Maven's output folders now: the IDE's Java build and Maven's own.
@@ -53,7 +54,7 @@ pub(crate) struct MavenOutputs(u64);
 
 impl Drop for MavenOutputs {
     fn drop(&mut self) {
-        MAVEN_OUTPUTS.lock().unwrap().retain(|claim| claim.id != self.0);
+        MAVEN_OUTPUTS.lock().retain(|claim| claim.id != self.0);
     }
 }
 
@@ -74,12 +75,12 @@ pub(crate) fn claim_maven_outputs(
     let claim = OutputsClaim { id, dirs, maven };
     acquire_turn(
         || {
-            let mut claims = MAVEN_OUTPUTS.lock().unwrap();
+            let mut claims = MAVEN_OUTPUTS.lock();
             if claims.iter().any(|other| claim.excludes(other)) {
-                return Err(std::sync::TryLockError::WouldBlock);
+                return None;
             }
             claims.push(claim.clone());
-            Ok(MavenOutputs(id))
+            Some(MavenOutputs(id))
         },
         cancel,
         || on_event(BuildEvent::Progress { message: WAITING.into(), fraction: None }),
@@ -87,36 +88,32 @@ pub(crate) fn claim_maven_outputs(
 }
 
 /// Waits for the project root's build turn. A cancelled build gives the turn
-/// up without taking it; a poisoned slot (a build panicked mid-step) still
-/// hands out the lock so later builds are not wedged forever.
+/// up without taking it.
 fn acquire_build_turn<'a>(
     slot: &'a Mutex<()>,
     cancel: &CancellationToken,
     on_wait: impl FnOnce(),
-) -> IdeResult<std::sync::MutexGuard<'a, ()>> {
+) -> IdeResult<MutexGuard<'a, ()>> {
     acquire_turn(|| slot.try_lock(), cancel, on_wait)
 }
 
 fn acquire_turn<G>(
-    try_lock: impl Fn() -> std::sync::TryLockResult<G>,
+    try_lock: impl Fn() -> Option<G>,
     cancel: &CancellationToken,
     on_wait: impl FnOnce(),
 ) -> IdeResult<G> {
     let mut on_wait = Some(on_wait);
     loop {
-        match try_lock() {
-            Ok(guard) => return Ok(guard),
-            Err(std::sync::TryLockError::WouldBlock) => {
-                if cancel.is_cancelled() {
-                    return Err(IdeError::cancelled());
-                }
-                if let Some(said) = on_wait.take() {
-                    said();
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            Err(std::sync::TryLockError::Poisoned(p)) => return Ok(p.into_inner()),
+        if let Some(guard) = try_lock() {
+            return Ok(guard);
         }
+        if cancel.is_cancelled() {
+            return Err(IdeError::cancelled());
+        }
+        if let Some(said) = on_wait.take() {
+            said();
+        }
+        std::thread::sleep(Duration::from_millis(50));
     }
 }
 

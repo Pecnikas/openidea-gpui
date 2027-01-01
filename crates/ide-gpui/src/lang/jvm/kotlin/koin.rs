@@ -3,7 +3,6 @@
 
 use crate::edit::editor::DocView;
 use crate::lang::jvm::line_item;
-use crate::navigate::quick::Item;
 use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_host::ops::koin::{KoinPlace, koin_related};
