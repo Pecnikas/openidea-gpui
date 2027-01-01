@@ -72,8 +72,12 @@ fn a_rerun_waits_for_the_program_of_the_ended_session_instead_of_asking(cx: &mut
     let d = dbg.clone();
     rig.until("the session to end", |cx| d.read_with(cx, |d, _| !d.is_live()));
     assert!(ide_core::process::process_alive(first.parse().unwrap()), "the program still runs");
-    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.rerun(cx)));
-    rig.settle(Duration::from_secs(2));
+    // Pressed twice: the second press changes nothing while the first one waits.
+    for _ in 0..2 {
+        rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.rerun(cx)));
+        rig.settle(Duration::from_secs(1));
+        assert!(dbg.read_with(&rig.cx, |d, _| d.is_starting()), "the window says that a session starts");
+    }
     let asked = rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).title().map(|t| t.to_string()));
     assert_eq!(asked, None, "Rerun asked about the program of the ended session");
     assert_eq!(launched(&state).len(), 1, "the program is rebuilt only once it is gone");
@@ -81,6 +85,8 @@ fn a_rerun_waits_for_the_program_of_the_ended_session_instead_of_asking(cx: &mut
     std::fs::write(state.join(format!("leave-{first}")), "").unwrap();
     let d = dbg.clone();
     rig.until("the session again", |cx| launched(&state).len() == 2 && d.read_with(cx, |d, _| d.is_live()));
+    rig.settle(Duration::from_secs(1));
+    assert_eq!(launched(&state).len(), 2, "one session for the two presses");
     for pid in launched(&state) {
         std::fs::write(state.join(format!("leave-{pid}")), "").unwrap();
         std::fs::write(state.join(format!("end-{pid}")), "").unwrap();
