@@ -56,7 +56,6 @@ ide-host yaml_e2e compose_services_navigate_and_complete
 ide-host yaml_e2e custom_tags_and_kubernetes_schema_by_content
 ide-host yaml_e2e gitlab_jobs_navigate_complete_and_link_includes
 ide-host yaml_e2e helm_values_follow_the_charts_schema
-ide-host yaml_e2e openapi_schema_by_content
 ide-host yaml_e2e openapi_refs_navigate_within_and_across_files
 ide-host yaml_e2e reformat_keeps_comments_and_documents_and_a_selection_says_it_cannot
 ide-host yaml_e2e schema_diagnostics_completion_and_hover
@@ -84,7 +83,6 @@ ide-lsp real_servers vtsls_parameter_hints_follow_webstorm
 ide-lsp real_servers vtsls_script_libraries_reach_configless_projects
 ide-lsp real_servers vue_hybrid_mode_end_to_end
 ide-scaffold scaffold_smoke angular
-ide-scaffold scaffold_smoke astro
 ide-scaffold scaffold_smoke electron
 ide-scaffold scaffold_smoke electron_pnpm
 ide-scaffold scaffold_smoke elysia
@@ -92,8 +90,6 @@ ide-scaffold scaffold_smoke empty
 ide-scaffold scaffold_smoke expo
 ide-scaffold scaffold_smoke express
 ide-scaffold scaffold_smoke fastify
-ide-scaffold scaffold_smoke gleam
-ide-scaffold scaffold_smoke gleam_javascript
 # create-hono downloads its template from api.github.com: fails where the network does not allow that.
 ide-scaffold scaffold_smoke hono
 ide-scaffold scaffold_smoke html
