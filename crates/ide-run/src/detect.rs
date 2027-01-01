@@ -1761,7 +1761,16 @@ fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
         ));
     }
     // `src/main.py` runs as `main` with `src` on the path (uvicorn `--app-dir`, a file path for `FLASK_APP`).
-    let apps = [("app.py", "app"), ("wsgi.py", "wsgi"), ("main.py", "main"), ("app/main.py", "app.main")];
+    let apps = [
+        ("app.py", "app"),
+        ("wsgi.py", "wsgi"),
+        ("main.py", "main"),
+        ("app/main.py", "app.main"),
+        // The other places `fastapi dev` looks for an app.
+        ("api.py", "api"),
+        ("app/app.py", "app.app"),
+        ("app/api.py", "app.api"),
+    ];
     let candidates: Vec<(&str, &str, &str, String)> = ["", "src/"]
         .into_iter()
         .flat_map(|dir| apps.map(|(file, module)| (dir, file, module)))
@@ -1773,7 +1782,7 @@ fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
     let mut explicit = false;
     for (dir, file, module, text) in &candidates {
         let (dir, file, module, text) = (*dir, *file, *module, text.as_str());
-        if let Some(var) = web_app(text, "FastAPI") {
+        if let Some(var) = web_app(text, "FastAPI").or_else(|| web_app(text, "Starlette")) {
             explicit = true;
             out.push(fastapi_config(dir, module, var.as_str(), false, env.python()));
         } else if let Some(var) = web_app(text, "Flask") {
@@ -1792,6 +1801,18 @@ fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
                 let target = if dir.is_empty() { module.to_owned() } else { format!("{dir}{file}") };
                 out.push(flask_config(format!("{target}:{factory}()"), env.python()));
             }
+        }
+    }
+    // `[tool.fastapi] entrypoint = "shop.web:app"`, which `fastapi dev` runs.
+    let entry = read_toml(&root.join("pyproject.toml"))
+        .and_then(|t| Some(t.get("tool")?.get("fastapi")?.get("entrypoint")?.as_str()?.to_owned()));
+    if let Some((module, app)) = entry.as_deref().and_then(|e| e.split_once(':')) {
+        let named = module.split('.').all(is_ident) && is_ident(app);
+        let file = format!("{}.py", module.replace('.', "/"));
+        let src = !root.join(&file).is_file() && root.join("src").join(&file).is_file();
+        let config = fastapi_config(if src { "src/" } else { "" }, module, app, false, env.python());
+        if named && !out.iter().any(|c| c.id == config.id) {
+            out.push(config);
         }
     }
     let mut modules = Vec::new();

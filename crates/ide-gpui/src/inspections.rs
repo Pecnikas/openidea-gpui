@@ -775,6 +775,12 @@ pub const BUILTINS: &[Builtin] = &[
         "Dictionary contains duplicate keys",
         InspectionLevel::Warning,
     ),
+    python(
+        "builtin:python-fastapi-path-parameter",
+        "python-fastapi-path-parameter",
+        "Path parameter missing from a FastAPI function",
+        InspectionLevel::Warning,
+    ),
     django("builtin:django-close-tag", "django-close-tag", "Mismatched opening and closing tags"),
     django("builtin:django-broken-line-comment", "django-broken-line-comment", "Broken line comment"),
     django("builtin:django-duplicated-block-names", "django-duplicated-block-names", "Duplicated block names"),

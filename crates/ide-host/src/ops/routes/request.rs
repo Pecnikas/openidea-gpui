@@ -14,7 +14,7 @@ use std::sync::Arc;
 fn default_address(framework: &str) -> &'static str {
     match framework {
         "Flask" => "http://127.0.0.1:5000",
-        "FastAPI" | "Django" | "Laravel" | "Symfony" => "http://127.0.0.1:8000",
+        "FastAPI" | "Starlette" | "Django" | "Laravel" | "Symfony" => "http://127.0.0.1:8000",
         "ASP.NET Core" => "http://localhost:5000",
         "Express" | "Fastify" | "NestJS" | "Koa" | "Hono" | "Axum" => "http://localhost:3000",
         _ => "http://localhost:8080",
@@ -308,7 +308,8 @@ fn plain_parameters(url: &str) -> String {
 
 pub(super) fn block(endpoint: &Endpoint, address: &str, known: &Environments, env: Option<&str>) -> String {
     let address = with_variable(address, known, env).unwrap_or_else(|| address.to_owned());
-    let method = if endpoint.method == "ANY" { "GET" } else { endpoint.method.as_str() };
+    let websocket = endpoint.method == super::python::WEBSOCKET;
+    let method = if endpoint.method == "ANY" || websocket { "GET" } else { endpoint.method.as_str() };
     let url = if endpoint.framework == "Ktor" { plain_parameters(&endpoint.url) } else { endpoint.url.clone() };
     let path = url.replace('{', "{{").replace('}', "}}");
     let query = endpoint.query.iter().map(|q| match q.split_once('=') {
@@ -319,7 +320,14 @@ pub(super) fn block(endpoint: &Endpoint, address: &str, known: &Environments, en
     let sign = if query.is_empty() { "" } else { "?" };
     let target = endpoint.target();
     let title = if target.is_empty() { format!("{method} {}", endpoint.url) } else { target };
-    let body = if endpoint.body { "Content-Type: application/json\n\n{}\n" } else { "" };
+    let body = match () {
+        // The opening handshake, with the key of RFC 6455's example.
+        _ if websocket => {
+            "Connection: Upgrade\nUpgrade: websocket\nSec-WebSocket-Version: 13\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\n"
+        }
+        _ if endpoint.body => "Content-Type: application/json\n\n{}\n",
+        _ => "",
+    };
     format!("### {title}\n{method} {address}{path}{sign}{query}\n{body}")
 }
 
