@@ -88,3 +88,23 @@ fn a_go_variable_with_another_use_stays(cx: &mut TestAppContext) {
     let expected = two.replace("* sum", "* (a + b)");
     inline(&mut rig, &view, "Inline variable \"sum\"", two.rfind("sum").unwrap(), &expected);
 }
+
+#[gpui_kit::test]
+fn an_inlined_rust_call_gets_its_brackets(cx: &mut TestAppContext) {
+    let main = "fn next(x: i32) -> i32 { x + 1 }\nfn f(y: i32) -> i32 { next(y) * 3 - next(y) }\n";
+    let other = "fn g(y: i32) -> i32 { -next(y) }\n";
+    let (mut rig, view) = open(cx, &[("main.rs", main), ("other.rs", other)], "rust-analyzer");
+    let expected = main.replacen("next(y)", "(y + 1)", 1);
+    inline(&mut rig, &view, "Inline `next`", main.find("next(y)").unwrap(), &expected);
+
+    let expected = "\nfn f(y: i32) -> i32 { (y + 1) * 3 - (y + 1) }\n";
+    inline(&mut rig, &view, "Inline into all callers", main.find("next").unwrap(), expected);
+    let file = rig.project().join("other.rs");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), other, "the other file is undone too");
+    rig.cx.dispatch_action(gpui_kit::component::input::Redo);
+    let executor = rig.cx.executor();
+    rig.until("the other file", |_| {
+        executor.advance_clock(Duration::from_millis(50));
+        std::fs::read_to_string(&file).unwrap() == "fn g(y: i32) -> i32 { -(y + 1) }\n"
+    });
+}

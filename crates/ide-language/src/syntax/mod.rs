@@ -82,6 +82,7 @@ mod ruby_conditions;
 mod ruby_conditions_tests;
 mod ruby_interpolation;
 mod rust_generate;
+mod rust_inline;
 mod script_tests;
 mod selection;
 mod sfc;
@@ -152,6 +153,7 @@ pub use python_models::{
 };
 pub use python_property::PythonMethod;
 pub use rust_generate::{RustField, RustStruct};
+pub use rust_inline::RustInlined;
 pub use script_tests::{ScriptTest, merge_script_tests};
 use std::cell::RefCell;
 use std::collections::HashMap;
