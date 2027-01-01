@@ -1,0 +1,19 @@
+worker_processes auto;
+
+events {
+    worker_connections 1024;
+}
+
+http {
+    log_format main '$remote_addr "$request" $status '
+                    '$upstream_response_time';
+    access_log /var/log/nginx/access.log main;
+
+    map $http_upgrade $connection_upgrade {
+        default upgrade;
+        ''      close;
+    }
+
+    gzip on;
+    include /etc/nginx/conf.d/*.conf;
+}

@@ -333,8 +333,8 @@ pub struct DocView {
     /// Edited rows since each producer's last report. A newline change affects all rows below it.
     touched: HashMap<String, Vec<(usize, usize)>>,
     pub(crate) grown: Vec<Vec<crate::edit::actions::Sel>>,
-    pub(crate) chord: crate::edit::carets::Chord,
-    pub(crate) block: Option<crate::edit::carets::Block>,
+    pub(crate) chord: ide_edit::carets::Chord,
+    pub(crate) block: Option<ide_edit::carets::Block>,
     pub tab_size: usize,
     pub margin_column: u32,
     pub indent: crate::edit::indent::Indent,

@@ -195,7 +195,7 @@ fn provider_and_resolved_action_paths_match_ipc_events() {
             data: None,
             file_action: false,
         };
-        assert_eq!(code_action_to_wit(&action).edits[0].path, expected);
+        assert_eq!(super::providers::code_action_to_wit(&action).edits[0].path, expected);
     }
 }
 

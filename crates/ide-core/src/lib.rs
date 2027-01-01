@@ -16,6 +16,8 @@ mod toolchains;
 
 pub mod error;
 pub mod event;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod ids;
 pub mod memory;
 #[cfg(any(test, feature = "testing"))]

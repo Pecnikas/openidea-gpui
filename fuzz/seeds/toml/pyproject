@@ -1,0 +1,5 @@
+[project]
+name = "a"
+dependencies = ["b>=1; python_version<'3.9'"]
+[project.scripts]
+x = "a.b:c"

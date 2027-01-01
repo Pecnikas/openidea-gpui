@@ -1,8 +1,8 @@
 //! "CamelHumps" words: `parseHTMLDocument` stops at parse|HTML|Document, `snake_case_name` at snake_|case_|name; digits
 //! are humps of their own. Positions are byte offsets into the text.
 
-use crate::edit::actions::{Out, Sel};
-use crate::edit::identcase::is_mark;
+use crate::command::{Out, Sel};
+use crate::identcase::is_mark;
 use std::ops::Range;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
