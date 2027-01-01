@@ -5,7 +5,7 @@
 //! folder always wins, and `unmarked` hides a detected root. Paths are
 //! project-relative and `/`-separated; `""` is the project root itself.
 
-mod detect;
+pub(crate) mod detect;
 pub mod eclipse;
 pub(crate) use detect::{BUILD_FILES, virtual_env_marker};
 mod gradle;
@@ -204,7 +204,7 @@ pub fn move_marks(ps: &ProjectStructureSettings, root: &Path, moves: &[FileMove]
         let mut moved: Vec<String> = Vec::with_capacity(list.len());
         for rel in list.iter() {
             let from = root.join(rel);
-            let to = crate::file_moves::moved_path(&from, moves);
+            let to = crate::files::file_moves::moved_path(&from, moves);
             let to = match to.strip_prefix(root) {
                 Ok(to) if from != root.join(to) => to.to_string_lossy().replace('\\', "/"),
                 _ => rel.clone(),

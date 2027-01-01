@@ -2,7 +2,7 @@
 //! `@forward` and `@import`, and through the `additionalData` a bundler puts before every stylesheet
 //! (Vite, Nuxt, Vue CLI). The language server resolves them within one file only.
 
-use crate::file_refs;
+use super::file_refs;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
