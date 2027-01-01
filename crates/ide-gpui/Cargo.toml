@@ -29,6 +29,7 @@ ide-core.workspace = true
 ide-coverage.workspace = true
 ide-profiler.workspace = true
 ide-dap.workspace = true
+ide-edit.workspace = true
 ide-jvm-inspect.workspace = true
 ide-github.workspace = true
 ide-gitlab.workspace = true
@@ -56,6 +57,7 @@ ide-search.workspace = true
 ide-syntax.workspace = true
 ide-text.workspace = true
 num = "0.4"
+parking_lot.workspace = true
 regex.workspace = true
 # The project's own Cucumber patterns: JavaScript, Java and Python ones look around.
 fancy-regex = "0.16"
