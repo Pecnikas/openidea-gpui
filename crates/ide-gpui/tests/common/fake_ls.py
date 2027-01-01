@@ -175,7 +175,11 @@ def handle(req):
         if "FAKE_LS_CLASSPATH" in os.environ:
             send({"jsonrpc": "2.0", "method": "$/progress",
                   "params": {"token": "java-analyzer/load", "value": {"kind": "end"}}})
-        publish(d["uri"])
+        # A file opened again is reported late, or (below zero) not at all.
+        delay = float(os.environ.get("FAKE_LS_REOPEN_DELAY", 0)) if d["uri"] in published else 0
+        time.sleep(max(delay, 0))
+        if delay >= 0:
+            publish(d["uri"])
         # `show: <file>` asks the client to show that file of the folder, its second line's word selected,
         # as sourcekit-lsp's Expand Macro does with the expansion.
         m = re.search(r"show: (\S+)", d["text"])
