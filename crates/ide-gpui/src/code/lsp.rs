@@ -1561,11 +1561,14 @@ impl CompletionProvider for Provider {
                 if let Some((path, rope)) = makefile {
                     let whole = rope.to_string();
                     let found = tokio::task::spawn_blocking(move || {
-                        ide_buildfiles::makefile_names::completion(&path, &whole, offset)
+                        crate::lang::config::makefile::names::completion(&path, &whole, offset)
                     });
                     let items = found.await.ok().flatten().map(|(range, kind, names)| {
-                        let detail =
-                            if kind == ide_buildfiles::makefile_names::Kind::Target { "target" } else { "variable" };
+                        let detail = if kind == crate::lang::config::makefile::names::Kind::Target {
+                            "target"
+                        } else {
+                            "variable"
+                        };
                         let item =
                             |label: String| ide_buildfiles::compose::Item { insert: label.clone(), label, detail };
                         names.into_iter().map(|n| compose_item(&item(n), &rope, range.clone())).collect()
@@ -2638,7 +2641,7 @@ impl Provider {
         let ask = self.ask(&self.definition, text.len(), cx, move |host, w, id, doc| async move {
             if let Some((path, text)) = makefile {
                 let found = tokio::task::spawn_blocking(move || {
-                    ide_buildfiles::makefile_names::definitions(&path, &text, offset)
+                    crate::lang::config::makefile::names::definitions(&path, &text, offset)
                 });
                 let location = |(path, text, at): (PathBuf, String, usize)| {
                     let at = pos_at(&Rope::from(text.as_str()), at);

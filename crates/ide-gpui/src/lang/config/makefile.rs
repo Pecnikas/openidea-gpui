@@ -1,6 +1,8 @@
 //! The run icons of a Makefile: the rules of `Makefile`, `makefile`, `GNUmakefile` and `*.mk` files, and the
 //! configuration that builds one of their goals. Go to Declaration and completion of targets and variables are in
-//! `ide_buildfiles::makefile_names`.
+//! `names`.
+
+pub mod names;
 
 use crate::exec::targets::{Kind, Target};
 use ide_run::RunConfig;
