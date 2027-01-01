@@ -235,7 +235,7 @@ pub(crate) fn config_dir(env: &[(String, String)]) -> Option<PathBuf> {
     let set = env
         .iter()
         .find(|(k, v)| k == "CLAUDE_CONFIG_DIR" && !v.is_empty())
-        .map(|(_, v)| PathBuf::from(crate::provider::expand_home(v)))
+        .map(|(_, v)| PathBuf::from(crate::providers::provider::expand_home(v)))
         .or_else(|| std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()).map(PathBuf::from));
     set.or_else(|| {
         std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(|h| Path::new(&h).join(".claude"))
@@ -433,7 +433,7 @@ mod tests {
 
     #[test]
     fn a_config_dir_under_the_home_folder_can_start_with_a_tilde() {
-        let home = crate::home_dir().unwrap();
+        let home = crate::manager::home_dir().unwrap();
         let dir = config_dir(&[("CLAUDE_CONFIG_DIR".into(), "~/.claude-work".into())]);
         assert_eq!(dir, Some(home.join(".claude-work")));
     }
