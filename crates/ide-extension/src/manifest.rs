@@ -23,7 +23,7 @@
 //!
 //! Manifests in the 0.1 format (`openidea-api = "0.1"`, `permissions = [...]`)
 //! still parse: permissions become required capabilities and the plugin is
-//! activated at start-up, as before.
+//! activated at start-up.
 
 use crate::capability::Capability;
 use crate::plugin_api::{ExportDecl, validate_calls};

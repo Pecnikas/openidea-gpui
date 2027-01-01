@@ -181,7 +181,7 @@ pub fn configure_formatter(
     let (path, profile) = match style.formatter.as_deref() {
         Some("intellij") => {
             let path = data_dir.join("lsp/jdtls").join(profile_file("intellij", overridden.as_deref()));
-            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::create_dir_all(path.parent().unwrap_or(data_dir))?;
             let xml = match overridden {
                 Some(overridden) => patch_profile_xml(XML.to_owned(), &overridden),
                 None => XML.to_owned(),
@@ -214,7 +214,7 @@ pub fn configure_formatter(
             // width. Without an override the built-in style stays.
             let Some(overridden) = overridden else { return Ok(()) };
             let path = data_dir.join("lsp/jdtls").join(profile_file("style", Some(&overridden)));
-            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::create_dir_all(path.parent().unwrap_or(data_dir))?;
             let xml = style_profile_xml(&overridden);
             if std::fs::read_to_string(&path).ok().as_deref() != Some(xml.as_str()) {
                 ide_vfs::write_atomic(&path, xml.as_bytes())?;

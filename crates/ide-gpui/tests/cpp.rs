@@ -60,6 +60,8 @@ fn a_cmake_project_configures_itself_and_follows_its_cmakelists(cx: &mut TestApp
     let run = run(&rig);
     assert_eq!(run.read_with(&rig.cx, |r, _| r.tab_name(0).map(str::to_owned)).as_deref(), Some("CMake Configure"));
 
+    // For two seconds after a configure the IDE takes changes for CMake's own.
+    std::thread::sleep(Duration::from_millis(2100));
     std::fs::write(root.join("second.cpp"), MAIN).unwrap();
     let cmake = [CMAKE, b"add_executable(second second.cpp)\n".as_slice()].concat();
     std::fs::write(root.join("CMakeLists.txt"), cmake).unwrap();

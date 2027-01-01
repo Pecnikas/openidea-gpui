@@ -76,7 +76,7 @@ fn boolean_check(source: &Source, node: Node, ignore_zero: bool, out: &mut Vec<F
 /// overload it, and `is` would change the result.
 fn may_be_overloaded(source: &Source, comparison: Node, left: Node) -> bool {
     static COLUMN: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^_?[A-Z]\w*[a-z]\w*\s*\.|\.\s*(?:c|columns)\s*[.\[]").unwrap());
+        LazyLock::new(|| Regex::new(r"^_?[A-Z]\w*[a-z]\w*\s*\.|\.\s*(?:c|columns)\s*[.\[]").expect("a valid pattern"));
     if matches!(left.kind(), "attribute" | "subscript") && COLUMN.is_match(source.of(left)) {
         return true;
     }

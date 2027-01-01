@@ -2,8 +2,8 @@
 
 use crate::{Overlay, PathFilter, SearchContext, SearchQuery, SearchScope};
 use ide_core::{CancellationToken, IdeResult};
+use parking_lot::Mutex;
 use std::path::PathBuf;
-use std::sync::Mutex;
 
 #[derive(Clone, Debug)]
 pub struct WordQuery {
@@ -50,7 +50,7 @@ pub fn files_with_word(
     let stop = cancel.child_token();
     let found = Mutex::new(WordFiles::default());
     crate::search_filtered(root, &search, filter, overlay, &stop, &|file| {
-        let mut found = found.lock().unwrap_or_else(|e| e.into_inner());
+        let mut found = found.lock();
         if found.files.len() < query.limit {
             found.files.push(file.path.into_path_buf());
         } else {
@@ -58,7 +58,7 @@ pub fn files_with_word(
             stop.cancel();
         }
     })?;
-    Ok(found.into_inner().unwrap_or_else(|e| e.into_inner()))
+    Ok(found.into_inner())
 }
 
 #[cfg(test)]

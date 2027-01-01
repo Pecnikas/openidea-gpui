@@ -1926,6 +1926,22 @@ fn a_reextracted_library_with_the_same_bytes_does_not_compile_from_scratch() {
 }
 
 #[test]
+fn what_javac_looked_up_in_a_reextracted_library_is_kept() {
+    let Some(f) = LibraryFixture::new() else { return };
+    let x = f.jar("x.jar", &[("l/X.java", PICK_LONG)]);
+    write(&f.root, "src/a/A.java", &main_class("import static l.X.*;", "f(1)"));
+    assert_eq!(f.compile(&[&x], &[]), 1);
+
+    // The same bytes under a new timestamp, and a reason to compile.
+    let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
+    fs::OpenOptions::new().write(true).open(&x).unwrap().set_modified(later).unwrap();
+    assert_eq!(f.compile(&[&x], &["-parameters"]), 1);
+
+    let other = f.jar("other.jar", &[("o/O.java", &lib_class("o", "O", ""))]);
+    assert_eq!(f.compile(&[&x, &other], &["-parameters"]), 0, "nothing was looked up in the new library");
+}
+
+#[test]
 fn a_library_that_takes_over_a_name_or_a_constant_recompiles() {
     let Some(f) = LibraryFixture::new() else { return };
     let c = |v: u32| lib_class("l", "C", &format!("public static final int V = {v};"));
@@ -4078,6 +4094,57 @@ fn compile_dependencies_unlocks_independent_modules_in_parallel() {
     assert_eq!(dependents[3], vec![4, 5]);
     assert_eq!(dependents[4], vec![5]);
     assert!(dependents[5].is_empty());
+}
+
+#[test]
+fn a_worker_that_panics_does_not_leave_the_others_waiting() {
+    let project = |name: &str, classpath: &[&str]| ProjectModel {
+        group_id: "demo".into(),
+        artifact_id: name.into(),
+        main: SourceSet {
+            output: PathBuf::from(format!("/out/{name}/classes")),
+            classpath: classpath.iter().map(PathBuf::from).collect(),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let tmp = tempfile::tempdir().unwrap();
+        let (base, app) = (project("base", &[]), project("app", &["/out/base/classes"]));
+        let (service, model) = (JavaBuildService::default(), BuildModel::default());
+        let build = JavaBuild {
+            root: tmp.path(),
+            model: &model,
+            cache: tmp.path(),
+            jar: Path::new(JAR),
+            jar_version: "test",
+            local_repo: None,
+            ignored_maven_compile_goals: &[],
+            javac_vm_options: &[],
+            service: &service,
+            jdk: &|_| None,
+            javac_heap_mb: None,
+            fallback_encoding: None,
+        };
+        let compiled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            build.compile_projects_with_workers(
+                Reactor::Maven(&maven::MavenProject::default()),
+                tmp.path(),
+                &[(&base, false), (&app, false)],
+                &HashMap::new(),
+                &BTreeSet::new(),
+                2,
+                &CancellationToken::new(),
+                &|_| panic!("the compilation of base"),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            )
+        }));
+        send.send(compiled.is_err()).unwrap();
+    });
+    // `app` waits for `base`, whose worker is gone.
+    assert_eq!(receive.recv_timeout(std::time::Duration::from_secs(20)), Ok(true));
 }
 
 #[test]
