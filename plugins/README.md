@@ -4672,7 +4672,7 @@ plugins that extend it depend on it
 
 ## 9. Testing the host
 
-The host's integration tests (`crates/ide-host/tests/plugins.rs`) load the
+The host's integration tests (`crates/ide-host/tests/plugins/plugins.rs`) load the
 checked-in components of the official plugins and of the test fixtures
 (`crates/ide-plugin/tests/fixtures/`).
 Rebuild them after changing a plugin, the SDK or the WIT files:

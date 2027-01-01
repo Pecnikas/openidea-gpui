@@ -62,7 +62,7 @@ pub(crate) fn by_word(
                         r.start
                     }
                 }
-                (true, _) => crate::edit::humps::stop(&text, sel.head, forward, stops),
+                (true, _) => ide_edit::humps::stop(&text, sel.head, forward, stops),
                 (false, _) => word_stop(&text, sel.head, forward, stops),
             };
             Sel { anchor: if select { sel.anchor } else { head }, head }
@@ -86,7 +86,7 @@ pub(crate) fn delete_word(
         return false;
     }
     view.state.clone().update(cx, |s, cx| {
-        let out = crate::edit::humps::delete(&s.text().to_string(), &selections(s), forward, camel);
+        let out = ide_edit::humps::delete(&s.text().to_string(), &selections(s), forward, camel);
         if let Some(out) = out {
             apply(s, out, window, cx);
         }
