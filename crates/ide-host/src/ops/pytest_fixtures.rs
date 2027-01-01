@@ -129,7 +129,7 @@ fn python() -> LanguageId {
     LanguageId::new("python")
 }
 
-type Layer = (PathBuf, Arc<PytestModule>);
+pub(super) type Layer = (PathBuf, Arc<PytestModule>);
 
 /// A project's installed layers: the parsed modules of pytest and its plugins, reused for a short
 /// TTL so each fixture request does not canonicalize and stat every one of them.
@@ -386,6 +386,11 @@ fn target_at(
     }
     let (usage, range) = own.use_or_read_at(pos)?;
     Some((definition_of(&scope.layers(project, syntax, path, own.clone()), usage)?, range))
+}
+
+/// What a file sees, with `own` being its own module.
+pub(super) fn layers_of(project: &Project, syntax: &Syntax, path: &Path, own: Arc<PytestModule>) -> Vec<Layer> {
+    Scope::new(project).layers(project, syntax, path, own)
 }
 
 /// The pytest fixture at a position, found without searching the project (for Rename to
@@ -1049,7 +1054,7 @@ fn module_of(project: &Project, syntax: &Syntax, path: &Path) -> Option<Arc<Pyte
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::{Host, HostConfig};
     use ide_core::{ChangeSet, TextChange};
@@ -1164,7 +1169,7 @@ mod tests {
         assert_eq!(module_file("pkg.none", &search), None);
     }
 
-    fn write_file(path: &Path, text: &str) {
+    pub(crate) fn write_file(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
@@ -1323,7 +1328,7 @@ mod tests {
     }
 
     /// A `Host` with an open project in `base/project`.
-    fn test_host(base: &Path) -> (Host, Arc<Project>) {
+    pub(crate) fn test_host(base: &Path) -> (Host, Arc<Project>) {
         let root = base.join("project");
         std::fs::create_dir_all(&root).unwrap();
         let host = Host::new(HostConfig::for_test(base));

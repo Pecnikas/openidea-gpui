@@ -45,6 +45,9 @@ pub struct PytestFixture {
     pub by_argument: bool,
     /// The function's name, which an import names it by.
     pub function: String,
+    /// The type of what a test gets, as the module writes it: the return annotation, without the generator around it,
+    /// else the class or literal that the function returns or yields.
+    pub gives: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,6 +246,10 @@ fn assigned_fixture(statement: Node, text: &str, idx: &LineIndex, out: &mut Pyte
         let mut c = args.walk();
         args.named_children(&mut c).any(|a| a.kind() == "identifier").then_some(right)
     };
+    let made = right.child_by_field_name("arguments").and_then(|args| {
+        let mut c = args.walk();
+        args.named_children(&mut c).find(|a| a.kind() == "identifier")
+    });
     let Some(named) = factory.or_else(direct).and_then(|call| fixture_call_name(call, text, idx)) else { return };
     let function = text_of(left, text);
     out.fixtures.push(PytestFixture {
@@ -251,7 +258,96 @@ fn assigned_fixture(statement: Node, text: &str, idx: &LineIndex, out: &mut Pyte
         name: named.map_or_else(|| function.clone(), |(name, _)| name),
         class: None,
         function,
+        gives: made.and_then(|f| given_type(top_function(statement, slice(f, text), text)?, text)),
     });
+}
+
+/// The function `name` of the module that `node` is in.
+fn top_function<'t>(node: Node<'t>, name: &str, text: &str) -> Option<Node<'t>> {
+    let root = node.parent()?;
+    let mut c = root.walk();
+    let all = root.named_children(&mut c).map(|n| n.child_by_field_name("definition").unwrap_or(n));
+    all.filter(|n| n.kind() == "function_definition")
+        .find(|n| n.child_by_field_name("name").is_some_and(|n| slice(n, text) == name))
+}
+
+/// See [`PytestFixture::gives`].
+fn given_type(def: Node, text: &str) -> Option<String> {
+    const GENERATORS: [&str; 6] =
+        ["Generator", "Iterator", "Iterable", "AsyncGenerator", "AsyncIterator", "AsyncIterable"];
+    if let Some(written) = def.child_by_field_name("return_type") {
+        let written = slice(written, text).trim_matches(['"', '\'']).trim();
+        let (head, inner) =
+            written.split_once('[').map_or((written, None), |(head, rest)| (head, rest.strip_suffix(']')));
+        if !GENERATORS.contains(&head.rsplit('.').next().unwrap_or(head)) {
+            return Some(written.to_owned()).filter(|t| !t.is_empty() && t != "None");
+        }
+        let inner = inner?;
+        let mut depth = 0;
+        let end = inner.find(|c| {
+            depth += i32::from(c == '[') - i32::from(c == ']');
+            c == ',' && depth == 0
+        });
+        return Some(inner[..end.unwrap_or(inner.len())].trim().to_owned()).filter(|t| t != "None");
+    }
+    let mut given: Vec<Node> = Vec::new();
+    let mut bound: Vec<(&str, Node)> = Vec::new();
+    collect_given(def.child_by_field_name("body")?, text, &mut given, &mut bound);
+    let mut types = given.into_iter().map(|value| {
+        let value = match value.kind() {
+            "identifier" => {
+                let mut own = bound.iter().filter(|(name, _)| *name == slice(value, text));
+                let only = own.next().filter(|_| own.next().is_none());
+                only.map_or(value, |(_, value)| *value)
+            }
+            _ => value,
+        };
+        made_type(value, text)
+    });
+    let first = types.next()??;
+    types.all(|t| t.as_deref() == Some(first.as_str())).then_some(first)
+}
+
+/// `TestClient(app)` is a `TestClient`, `7` an `int`.
+fn made_type(value: Node, text: &str) -> Option<String> {
+    if value.kind() != "call" {
+        return super::python_intentions::literal_type(value, text).map(str::to_owned);
+    }
+    let callee = slice(value.child_by_field_name("function")?, text);
+    let class = callee.rsplit('.').next().is_some_and(|name| name.starts_with(char::is_uppercase));
+    let plain = callee.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'));
+    (class && plain).then(|| callee.to_owned())
+}
+
+/// The values a body returns and yields, and what it binds names to (`c = X()`, `with X() as c`), nested functions left
+/// out.
+fn collect_given<'t, 's>(
+    node: Node<'t>,
+    text: &'s str,
+    given: &mut Vec<Node<'t>>,
+    bound: &mut Vec<(&'s str, Node<'t>)>,
+) {
+    match node.kind() {
+        "function_definition" | "class_definition" | "lambda" => return,
+        "return_statement" => given.extend(node.named_child(0)),
+        // `return (yield x)` and `yield from` give something else.
+        "yield" if node.child(1).is_none_or(|n| n.kind() != "from") => given.extend(node.named_child(0)),
+        "assignment" => {
+            if let (Some(left), Some(right)) = (node.child_by_field_name("left"), node.child_by_field_name("right")) {
+                bound.push((slice(left, text), right));
+            }
+        }
+        "as_pattern" => {
+            if let (Some(value), Some(alias)) = (node.named_child(0), node.child_by_field_name("alias")) {
+                bound.push((slice(alias, text), value));
+            }
+        }
+        _ => {}
+    }
+    let mut c = node.walk();
+    for child in node.named_children(&mut c) {
+        collect_given(child, text, given, bound);
+    }
 }
 
 fn function(
@@ -282,6 +378,7 @@ fn function(
             class: class.map(str::to_owned),
             by_argument: f.is_some(),
             function: name.clone(),
+            gives: given_type(def, text),
         });
     }
     let Some(params) = def.child_by_field_name("parameters") else { return };
@@ -785,6 +882,65 @@ class TestTasks:
         assert_eq!(names(&m), ["mocker", "class_mocker", "db", "y"]);
         assert_eq!((m.fixtures[1].selection.start.line, m.fixtures[1].selection.end.col), (1, 12));
         assert!(m.fixtures[3].by_argument && m.fixtures[3].function == "x");
+    }
+
+    #[test]
+    fn a_fixture_knows_the_type_it_gives() {
+        let m = module(
+            r#"
+@pytest.fixture
+def a() -> Generator[dict[str, int], None, None]: ...
+@pytest.fixture
+def b() -> "django.test.Client": ...
+@pytest.fixture
+def c():
+    return TestClient(app)
+@pytest.fixture
+def d():
+    with orm.Session(engine) as session:
+        yield session
+        session.close()
+@pytest.fixture
+def e(flag):
+    if flag:
+        return 1
+    return 2
+@pytest.fixture
+def f(flag):
+    if flag:
+        return 1
+    return "x"
+@pytest.fixture
+def g():
+    def make(): return 1
+    return make
+@pytest.fixture
+def h() -> None: ...
+@pytest.fixture
+def i():
+    value = A()
+    value = B()
+    return value
+def _mock(x) -> Iterator[MockerFixture]: ...
+mocker = pytest.fixture()(_mock)
+"#,
+        );
+        let given: Vec<_> = m.fixtures.iter().map(|f| (f.name.as_str(), f.gives.as_deref())).collect();
+        assert_eq!(
+            given,
+            [
+                ("a", Some("dict[str, int]")),
+                ("b", Some("django.test.Client")),
+                ("c", Some("TestClient")),
+                ("d", Some("orm.Session")),
+                ("e", Some("int")),
+                ("f", None),
+                ("g", None),
+                ("h", None),
+                ("i", None),
+                ("mocker", Some("MockerFixture")),
+            ]
+        );
     }
 
     #[test]

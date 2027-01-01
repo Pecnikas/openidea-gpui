@@ -4642,6 +4642,7 @@
   "This decorator will not receive the callable it may expect; the previously called decorator '{0}' returns a special object": "Этот декоратор получит не ту функцию, которую ожидает: вызванный до него декоратор «{0}» возвращает особый объект",
   "Remove decorator": "Удалить декоратор",
   "Add parameter '{0}'": "Добавить параметр «{0}»",
+  "Add fixture types for function '{0}'": "Добавить типы фикстур для функции «{0}»",
   "Decorator '{0}' on a method outside the class": "Декоратор «{0}» у функции вне класса",
   "Assignment can be replaced with an augmented assignment": "Присваивание можно заменить составным",
   "Replace assignment with augmented assignment": "Заменить присваивание составным",
