@@ -1,4 +1,4 @@
-//! The gutter play icon on the first block of a Terraform or OpenTofu file (upstream `features/run/terraformGutter.ts`):
+//! The gutter play icon on the first block of a Terraform or OpenTofu file:
 //! Init, Validate, Plan, Apply and Destroy for the file's folder (its root module).
 
 use crate::exec::targets::{Kind, Target};

@@ -530,8 +530,8 @@ const LOG_BATCH: Duration = Duration::from_millis(30);
 
 /// Streams a container's logs (`tail` last lines, then follows while `follow`)
 /// until it ends or `cancel` fires. Lines arrive in batches, at most one per
-/// [`LOG_BATCH`]: a webview delivers each IPC message on its own, so a message
-/// per line made a 1000-line tail take tens of seconds on Windows.
+/// [`LOG_BATCH`]: a client may handle each message on its own, and a message
+/// per line makes a 1000-line tail slow.
 pub fn logs(
     ep: &DockerEndpoint,
     id: &str,

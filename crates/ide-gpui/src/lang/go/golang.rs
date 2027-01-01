@@ -1,6 +1,7 @@
-//! Go commands of the project tree and editor menus (web: `features/run/goGenerate.ts`, `goActions.ts`):
+//! Go commands of the project tree and editor menus:
 //! `go generate` for a file, its package or one directive, and the `go mod` / `go work` commands.
 
+use crate::lang::go::gotargets::escape;
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 
@@ -306,17 +307,6 @@ pub fn go_mod_target(text: &str, row: usize, col: usize, path: &Path, cache: &Pa
 pub enum Scope {
     File,
     Package,
-}
-
-fn escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        if ".*+?^${}()|[]\\".contains(c) {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
 }
 
 fn config(id: String, name: String, args: Vec<String>, dir: &Path) -> RunConfig {

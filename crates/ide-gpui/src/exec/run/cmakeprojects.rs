@@ -4,8 +4,8 @@ use super::*;
 
 impl Run {
     /// CLion loads a CMake project by itself: each root configure whose build directory CMake never described runs once
-    /// in the background (web: `reloadCMakeProjects`), and its targets show up when it is done. A failed configure
-    /// is not repeated until its command changes.
+    /// in the background, and its targets show up when it is done. A failed configure is not repeated until its command
+    /// changes.
     pub(super) fn configure_cmake_projects(&mut self, cx: &mut Context<Self>) {
         let root = self.key.as_ref().map(|k| k.0.to_string_lossy().into_owned()).unwrap_or_default();
         let pending: Vec<RunConfig> = self
@@ -228,9 +228,9 @@ impl Run {
         !cmake::configure_configs(&self.configs).is_empty()
     }
 
-    /// Build › CMake › Reload CMake Project, and Reset Cache and Reload Project with `reset` (web: `reloadCMakeProject`):
-    /// configures each CMake project again, which refreshes its targets and `compile_commands.json`. A reset first
-    /// deletes `CMakeCache.txt` and `CMakeFiles` and keeps the build type the cache held.
+    /// Build › CMake › Reload CMake Project, and Reset Cache and Reload Project with `reset`: configures each CMake
+    /// project again, which refreshes its targets and `compile_commands.json`. A reset first deletes `CMakeCache.txt`
+    /// and `CMakeFiles` and keeps the build type the cache held.
     pub fn reload_cmake(&mut self, reset: bool, cx: &mut Context<Self>) {
         let configures: Vec<RunConfig> = cmake::configure_configs(&self.configs).into_iter().cloned().collect();
         if configures.is_empty() {

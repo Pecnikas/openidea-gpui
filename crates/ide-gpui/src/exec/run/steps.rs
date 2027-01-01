@@ -38,8 +38,8 @@ impl Run {
         Ok(())
     }
 
-    /// The before launch steps in order (as the web's `runBeforeLaunch`): a step that runs a process gets its own
-    /// tab, the next one starts when it exits with 0, the first failure stops the launch.
+    /// The before launch steps in order: a step that runs a process gets its own tab, the next one starts when it exits
+    /// with 0, the first failure stops the launch.
     pub(super) fn steps(&mut self, config: RunConfig, at: usize, mut job: Job, cx: &mut Context<Self>) {
         if let Some(state) = &job.automatic
             && self.scheduled_tab(state).is_none_or(|i| self.tabs[i].exit.is_none())
@@ -203,8 +203,7 @@ impl Run {
         job.fail(self, text, cx);
     }
 
-    /// Runs the before launch steps of `config`, then debugs it (as the web's `debugLaunch` after `prepareLaunch`);
-    /// `done` learns whether the steps succeeded.
+    /// Runs the before launch steps of `config`, then debugs it; `done` learns whether the steps succeeded.
     pub fn debug_after_steps(&mut self, config: RunConfig, done: Done, cx: &mut Context<Self>) {
         self.start_job(config, Job { debug: true, done: Some(done), ..Job::default() }, cx);
     }

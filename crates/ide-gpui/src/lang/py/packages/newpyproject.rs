@@ -1,11 +1,12 @@
-//! File › New Python Project (PyCharm's New Project › Pure Python; the `python` generator of the web version's
-//! New Project wizard): the name and location, the environment (uv, Virtualenv, Poetry or none) with uv's project
+//! File › New Python Project (PyCharm's New Project ›
+//! Pure Python): the name and location, the environment (uv, Virtualenv, Poetry or none) with uv's project
 //! type and Python version or the base interpreter, and a Git repository. The host creates the project with
 //! `scaffold_create` (the environment inside the project, as `.venv`), its tools' output shows in the dialog, and
 //! the workspace then opens the project, whose interpreter is that environment.
 
 use crate::backend::Backend;
 use crate::lang::py::packages::venv::chip;
+use crate::project::homepath::expand_home;
 use crate::ui::theme;
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
@@ -191,10 +192,7 @@ impl NewPythonProjectDialog {
 
     fn location_path(&self, cx: &App) -> PathBuf {
         let text = self.location.read(cx).value().trim().to_owned();
-        match text.strip_prefix("~/").and_then(|rest| dirs::home_dir().map(|h| h.join(rest))) {
-            Some(home) => home,
-            None => PathBuf::from(text),
-        }
+        expand_home(&text).unwrap_or_else(|| PathBuf::from(text))
     }
 
     /// The project folder the dialog would create.

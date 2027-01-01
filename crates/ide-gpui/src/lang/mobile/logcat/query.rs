@@ -1,4 +1,4 @@
-//! Logcat filter expressions in the shape Android Studio accepts (`features/logcat/query.ts`):
+//! Logcat filter expressions in the shape Android Studio accepts:
 //!
 //! ```text
 //! tag:glide            the tag contains "glide"
