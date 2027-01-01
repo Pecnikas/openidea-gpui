@@ -2,7 +2,7 @@
 //!
 //! Builders accumulate in JavaScript and call [`digest_json`] once from `digest()`.
 
-use crate::budget::Budget;
+use crate::script::budget::Budget;
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
 use hmac::{Hmac, KeyInit, Mac};
