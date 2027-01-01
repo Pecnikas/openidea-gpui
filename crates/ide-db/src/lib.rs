@@ -21,7 +21,7 @@ pub use console::history;
 pub use console::history::HistoryEntry;
 pub use engine::jdbc::{DbJdbcDriver, jdbc_driver_classes};
 pub use manager::sources::{is_duckdb, split_target};
-pub use manager::{ConsoleId, DbManager};
+pub use manager::{ConsoleId, DbManager, tool_connection};
 pub use model::{
     ColumnInfo, CompletionColumn, CompletionModel, CompletionTable, ConnectedSourceInfo, Databases, DbKeyKind,
     DbObjectKind, DbPersistence, DbTableKind, ForeignKey, IndexInfo, PackageInfo, RoutineInfo, SchemaObject,
@@ -32,7 +32,7 @@ pub use source::external_tunnel::stop_external_tunnels_on_exit;
 pub use source::{
     DataSource, DbAuth, DbColor, DbDriver, DbDuckLake, DbDuckLakeKind, DbExternalTunnel, DbIntrospection, DbOptions,
     DbProperty, DbSchemaSelection, DbSnowflake, DbSnowflakeAuth, DbSourceFolder, DbSsh, DbSshAuth, DbSslMode, DbTxMode,
-    DbVirtualForeignKey, DbVisibilityChange, plugin, secrets, tool_connection,
+    DbVirtualForeignKey, DbVisibilityChange, plugin, secrets,
 };
 pub use sql::plan::{PlanNode, PlanProperty};
 pub use sql::{CellValue, DbRowEdit, SortKey, assist, format, names, params, plan, split, unsafe_sql};
