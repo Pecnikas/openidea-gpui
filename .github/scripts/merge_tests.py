@@ -175,6 +175,8 @@ def move(repo, tests, crate, area, name):
     subprocess.run(["git", "-C", repo, "mv", old, new], check=True)
     text = old_text = new.read_text()
     text = re.sub(r"^(#\[[^\n]*\]\n)*mod common;$", "use crate::common;", text, flags=re.M)
+    if not re.search(r"\bcommon::|\bcommon\b(?!;)", text.replace("use crate::common;", "")):
+        text = re.sub(r"^use crate::common;\n\n?", "", text, flags=re.M)
     # A folder of modules that only this file has goes along; common/ stays where it is.
     for folder in set(re.findall(r'#\[path = "([^"/]+)/[^"]+"\]', text)) - {"common"}:
         if (tests / folder).is_dir() and not (tests / folder / "main.rs").exists():
