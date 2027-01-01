@@ -445,7 +445,7 @@ fn the_search_popups_wait_for_an_open_question(cx: &mut TestAppContext) {
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask(prompt, window, cx)));
     let open = |rig: &mut Rig| {
         rig.cx.update(|window, cx| {
-            ws.update(cx, |w, cx| w.quick_open(ide_gpui::ui::quick::Mode::Line, window, cx));
+            ws.update(cx, |w, cx| w.quick_open(ide_gpui::navigate::quick::Mode::Line, window, cx));
         });
         let line = rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).is_open());
         let e = show(rig);
@@ -494,7 +494,7 @@ fn going_to_a_file_replaces_search_everywhere(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("needle.txt", b"x\n")]);
     let e = show(&mut rig);
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.quick_open(ide_gpui::ui::quick::Mode::Files, window, cx));
+        rig.ws.update(cx, |w, cx| w.quick_open(ide_gpui::navigate::quick::Mode::Files, window, cx));
     });
     rig.cx.run_until_parked();
     assert!(!e.read_with(&rig.cx, |e, _| e.is_open()));
