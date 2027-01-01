@@ -305,6 +305,23 @@ fn the_log_pages_and_a_commit_lists_its_files(cx: &mut TestAppContext) {
     wait(&mut rig, &git, "the commit files", |g| g.commit_files.len() == 1);
 }
 
+/// The details of a commit whose tree is gone say so: "0 files" would read as a commit that changed nothing.
+#[gpui_kit::test]
+fn the_details_pane_says_why_it_shows_no_files(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir, _) = linear(&mut rig);
+    let id = git.read_with(&rig.cx, |g, _| g.log[1].id.clone());
+    let tree = git_cli(&dir, &["rev-parse", &format!("{id}^{{tree}}")]);
+    let (folder, file) = tree.trim().split_at(2);
+    std::fs::remove_file(dir.join(".git/objects").join(folder).join(file)).unwrap();
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.show_commit(id, cx)));
+    rig.until("the reason", |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("git-details-error").is_some()
+    });
+}
+
 #[gpui_kit::test]
 fn a_long_commit_message_scrolls_inside_the_details_pane(cx: &mut TestAppContext) {
     let mut rig = rig(cx);

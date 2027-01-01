@@ -1911,6 +1911,41 @@ fn a_plugins_check_that_cannot_be_turned_off_says_so(cx: &mut TestAppContext) {
     rig.until("the reason", |cx| errors(cx) > before);
     let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().host.clone());
     assert!(host.global_settings.effective().vcs.commit.disabled_plugin_checks.is_empty());
+/// Stashes that cannot be read any more stay listed, with the reason: an empty list would read as lost work.
+#[gpui_kit::test]
+fn stashes_that_cannot_be_read_do_not_disappear(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir, _) = changed(&mut rig);
+    git_cli(&dir, &["stash"]);
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    wait(&mut rig, &git, "the stash", |g| g.stashes.len() == 1);
+    click(&mut rig, "commit-tab-stash");
+    std::fs::write(dir.join(".git/logs/refs/stash"), "damaged\n").unwrap();
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    rig.until("the reason", |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("stash-error").is_some()
+    });
+    assert_eq!(git.read_with(&rig.cx, |g, _| g.stashes.len()), 1);
+}
+
+/// The check for large files cannot run: the user decides, the commit does not go on by itself.
+#[gpui_kit::test]
+fn a_failed_check_for_large_files_asks_before_the_commit(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (_, dir, panel) = changed(&mut rig);
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            p.set_checked(&[dir.join("a.txt")], true, cx);
+            p.message().clone().update(cx, |m, cx| m.set_value("x", window, cx));
+        })
+    });
+    std::fs::write(dir.join(".git/index"), "damaged").unwrap();
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.commit(window, cx)));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the question", |cx| overlay.read_with(cx, |o, _| o.title() == Some("The files could not be checked")));
+    assert_eq!(overlay.read_with(&rig.cx, |o, _| o.labels()), ["Commit Anyway", "Cancel"]);
 }
 
 #[gpui_kit::test]
