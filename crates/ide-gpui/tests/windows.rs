@@ -678,12 +678,59 @@ fn a_second_launch_puts_a_file_in_the_folder_asked_for_with_it_not_the_window_ar
     assert_eq!(tabs(&pa), Some(0), "{shown:?}");
 }
 
+/// The command line of `words`, as the first launch or a later one takes it.
+fn line(words: &[&str]) -> Vec<PathBuf> {
+    ide_gpui::commands::arguments(words.iter().map(PathBuf::from)).unwrap()
+}
+
+/// Waits until the caret of a window's active tab is at `line`:`column`, both counted from 0.
+fn caret_reaches(cx: &mut TestAppContext, file: &Path, line: u32, column: u32) {
+    for _ in 0..4000 {
+        cx.run_until_parked();
+        let carets: Vec<_> = cx
+            .update(|cx| Workspace::open_windows(cx))
+            .iter()
+            .filter_map(|w| w.read_with(cx, |w, cx| w.active_editor(cx)).ok().flatten())
+            .filter(|v| v.read_with(cx, |v, _| v.path == file))
+            .map(|v| v.read_with(cx, |v, cx| v.state.read(cx).cursor_position()))
+            .collect();
+        if carets.iter().any(|at| (at.line, at.character) == (line, column)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the caret never was at {line}:{column} of {}", file.display());
+}
+
+#[gpui_kit::test]
+fn unity_opens_a_script_at_its_line_at_the_start_and_in_the_running_app(cx: &mut TestAppContext) {
+    let (_dir, pa, pb) = setup(cx);
+    let (script, other) = (pa.join("Player.cs"), pb.join("Enemy.cs"));
+    for file in [&script, &other] {
+        std::fs::write(file, "class A\n{\n    int a;\n    int b;\n}\n").unwrap();
+    }
+    let (project, path) = (pa.to_str().unwrap(), script.to_str().unwrap());
+    let args = line(&[project, "--file", path, "--line", "3", "--column", "5"]);
+    cx.update(|cx| ide_gpui::commands::open_arguments(args, cx));
+    caret_reaches(cx, &script, 2, 4);
+
+    // The next double-click arrives through the instance socket.
+    forwarded(cx, line(&[project, "--file", path, "--line", "4", "--column", "9"]), 1, 1);
+    caret_reaches(cx, &script, 3, 8);
+    // A file of a project that is not open, as a compiler names it.
+    forwarded(cx, line(&[&format!("{}:4:5", other.display())]), 2, 2);
+    caret_reaches(cx, &other, 3, 4);
+    // A window of its own.
+    forwarded(cx, line(&["--new-window", &format!("{path}:2")]), 3, 3);
+    caret_reaches(cx, &script, 1, 0);
+}
+
 #[gpui_kit::test]
 fn new_window_opens_a_file_beside_the_window_of_its_project(cx: &mut TestAppContext) {
     let mut t = two(cx);
     let args = |files: &[PathBuf]| {
         let line = std::iter::once(PathBuf::from("--new-window")).chain(files.iter().cloned());
-        ide_gpui::commands::arguments(line)
+        ide_gpui::commands::arguments(line).unwrap()
     };
     let file = t.a.root.join("only_a.txt");
     // The folder is open already: its window comes to the front, no other one opens.
