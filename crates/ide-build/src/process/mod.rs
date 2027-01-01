@@ -169,25 +169,42 @@ struct RunOptions {
     bounded: bool,
 }
 
+/// Gradle's list of the variables that hold a JDK.
+const JDKS_FROM_ENV: &str = "org.gradle.java.installations.fromEnv";
+
+/// What `gradle.properties` of the build and of the user give for [`JDKS_FROM_ENV`].
+fn own_jdk_variables(build_dir: &Path, env: &BTreeMap<String, String>) -> Vec<String> {
+    let user_home = (env.get("GRADLE_USER_HOME").map(Into::into))
+        .or_else(|| std::env::var_os("GRADLE_USER_HOME").map(std::path::PathBuf::from))
+        .or_else(|| Some(dirs::home_dir()?.join(".gradle")));
+    let files = user_home.iter().map(|home| home.as_path()).chain([build_dir]);
+    let lists = files.filter_map(|dir| crate::gradle::file_properties(dir).remove(JDKS_FROM_ENV));
+    lists.map(|list| list.trim().to_owned()).filter(|list| !list.is_empty()).collect()
+}
+
 /// Gradle's project properties from variables whose name has a dot, as `-P` arguments: `gradlew` and `gradle` are
 /// `/bin/sh` scripts, and dash (Debian, Ubuntu) hands on no variable whose name is not a shell name.
 fn project_properties_as_arguments(
     program: &Path,
     args: &[String],
+    cwd: &Path,
     env: &BTreeMap<String, String>,
 ) -> (Vec<String>, BTreeMap<String, String>) {
-    let (mut args, mut env) = (args.to_vec(), env.clone());
+    let (mut args, mut kept) = (args.to_vec(), env.clone());
     let gradle = program.file_name().is_some_and(|n| n.to_string_lossy().starts_with("gradle"));
     if gradle && !cfg!(windows) {
-        env.retain(|name, value| match name.strip_prefix("ORG_GRADLE_PROJECT_").filter(|p| p.contains('.')) {
+        kept.retain(|name, value| match name.strip_prefix("ORG_GRADLE_PROJECT_").filter(|p| p.contains('.')) {
             Some(property) => {
-                args.insert(0, format!("-P{property}={value}"));
+                // An argument goes before the files: the JDKs they name would be lost.
+                let own = if property == JDKS_FROM_ENV { own_jdk_variables(cwd, env) } else { Vec::new() };
+                let names = std::iter::once(value.clone()).chain(own).collect::<Vec<_>>().join(",");
+                args.insert(0, format!("-P{property}={names}"));
                 false
             }
             None => true,
         });
     }
-    (args, env)
+    (args, kept)
 }
 
 fn run_with_env_capture(
@@ -206,7 +223,7 @@ fn run_with_env_capture(
     let encoding =
         ide_core::output_encoding::fix(program, args, env, |k| std::env::var(k).ok(), "UTF-8", cfg!(windows));
     let program = program_path(program, env, cwd);
-    let (args, env) = &project_properties_as_arguments(&program, args, env);
+    let (args, env) = &project_properties_as_arguments(&program, args, cwd, env);
     let mut command = if ide_core::process::needs_sh(&program) {
         let mut sh = Command::new("/bin/sh");
         sh.arg(&program);
@@ -386,12 +403,21 @@ mod tests {
             (format!("ORG_GRADLE_PROJECT_{property}"), "OPENIDEA_JDK_17,OPENIDEA_JDK_21".to_owned()),
             ("ORG_GRADLE_PROJECT_plain".to_owned(), "kept".to_owned()),
             ("OPENIDEA_JDK_17".to_owned(), "/jdk 17".to_owned()),
+            ("GRADLE_USER_HOME".to_owned(), dir.path().join("home").to_string_lossy().into_owned()),
         ]);
         let cancel = CancellationToken::new();
         let out = run("./gradlew", &["tasks".to_owned()], dir.path(), &env, &cancel, |_, _| {}).unwrap();
         let has = |line: &str| out.text.lines().any(|l| l == line);
         assert!(has(&format!("-P{property}=OPENIDEA_JDK_17,OPENIDEA_JDK_21")), "{}", out.text);
         assert!(has("tasks") && has("OPENIDEA_JDK_17=/jdk 17") && has("ORG_GRADLE_PROJECT_plain=kept"), "{}", out.text);
+
+        // The project and the user have JDKs of their own.
+        std::fs::create_dir(dir.path().join("home")).unwrap();
+        std::fs::write(dir.path().join("home/gradle.properties"), format!("{property}=MINE\n")).unwrap();
+        std::fs::write(dir.path().join("gradle.properties"), format!("a=b\n{property} = JDK8,JDK11\n")).unwrap();
+        let out = run("./gradlew", &[], dir.path(), &env, &cancel, |_, _| {}).unwrap();
+        let all = format!("-P{property}=OPENIDEA_JDK_17,OPENIDEA_JDK_21,MINE,JDK8,JDK11");
+        assert!(out.text.lines().any(|l| l == all), "{}", out.text);
     }
 
     thread_local! {

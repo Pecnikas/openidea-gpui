@@ -12,6 +12,8 @@ mod paths;
 pub mod ci;
 mod complete;
 mod conf;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod graphql;
 pub mod just;
 mod make;
