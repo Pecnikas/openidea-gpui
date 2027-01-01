@@ -1222,7 +1222,7 @@ B/IH5NMS4kiErbD5AiEA4Wk0F+vxMVJd7sengAP1g8tF/qxaLfK1xNwN8AVElc8=
             "cert.pem",
         ]);
         let Ok(created) = openssl.output() else {
-            eprintln!("openssl is unavailable");
+            ide_core::needs::skipped("openssl", "openssl is not installed");
             return;
         };
         assert!(created.status.success(), "{}", String::from_utf8_lossy(&created.stderr));
@@ -1578,11 +1578,8 @@ echo "$result" > .git/hook-config
     #[tokio::test]
     async fn share_uploads_lfs_objects_and_no_pre_push_hook_authenticates_as_the_account() {
         use base64::Engine as _;
-        let runs = |program: &str, arg: &str| {
-            std::process::Command::new(program).arg(arg).output().is_ok_and(|out| out.status.success())
-        };
-        if !runs("git-lfs", "version") || !runs("python3", "--version") {
-            eprintln!("git-lfs or python3 is not installed; skipping");
+        use ide_core::needs::works;
+        if !works("git-lfs", "git-lfs", &["version"]) || !works("python3", "python3", &["--version"]) {
             return;
         }
         use_memory_store();

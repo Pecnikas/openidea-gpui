@@ -276,6 +276,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(tmp.path()).unwrap();
         if !status(&root).found {
+            ide_core::needs::skipped("dotnet", "the .NET SDK is not installed");
             return;
         }
         let xml = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>";
@@ -324,7 +325,7 @@ mod tests {
             command.env("APPDATA", dir);
         }
         let Ok(output) = command.output() else {
-            assert!(std::env::var_os("CI").is_none(), "dotnet is required in CI");
+            ide_core::needs::skipped("dotnet", "dotnet is not installed");
             return;
         };
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
@@ -402,13 +403,10 @@ mod tests {
         assert_eq!((file.in_project, file.version, file.roll_forward.as_deref()), (true, None, Some("latestMajor")));
     }
 
-    /// The real CLI; with `CI` set a missing `dotnet` fails the test instead of skipping it.
+    /// The real CLI.
     #[test]
     fn real_dotnet_resolves_what_the_status_reports() {
-        let Some(dotnet) = crate::exec::which("dotnet") else {
-            assert!(std::env::var_os("CI").is_none(), "dotnet is not on PATH");
-            return;
-        };
+        let Some(dotnet) = ide_core::needs::program("dotnet") else { return };
         let tmp = tempfile::tempdir().unwrap();
         let parent = dunce::canonicalize(tmp.path()).unwrap();
         let project = parent.join("app");

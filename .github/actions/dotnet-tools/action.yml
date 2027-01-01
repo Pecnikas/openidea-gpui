@@ -1,5 +1,5 @@
 name: .NET tools
-description: The .NET SDK and the tools the .NET tests run. With CI set those tests fail, not skip, when one is missing.
+description: The .NET SDK and the tools the .NET tests run, which then fail, not skip, when one is missing.
 runs:
   using: composite
   steps:
@@ -16,3 +16,5 @@ runs:
         done
         dotnet tool install --tool-path "$RUNNER_TEMP/dotnet-t4" --version 3.0.0 dotnet-t4
         echo "T4=$RUNNER_TEMP/dotnet-t4/t4$ext" >> "$GITHUB_ENV"
+        has=dotnet,t4,dotnet-trace,dotnet-counters,dotnet-gcdump
+        echo "OPENIDEA_TEST_HAS=${OPENIDEA_TEST_HAS:+$OPENIDEA_TEST_HAS,}$has" >> "$GITHUB_ENV"

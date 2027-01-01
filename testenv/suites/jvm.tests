@@ -67,9 +67,3 @@ ide-scaffold scaffold_smoke ktor
 ide-scaffold scaffold_smoke maven_archetype
 ide-scaffold scaffold_smoke scala
 ide-streams resolver_oracle oracle_on_real_jdk
-
-# Not run: the image has no java-analyzer.
-# ide-host java_analyzer_encoding copies::java_analyzer_updates_a_copied_package
-# ide-host java_analyzer_encoding hard_wrap::reformat_wraps_at_the_java_hard_wrap_where_editorconfig_names_no_width
-# ide-host java_analyzer_encoding hover_shows_the_comment_of_a_closed_gbk_source
-# ide-lsp real_servers java_analyzer_resolves_project_structure_libraries

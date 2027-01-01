@@ -12,7 +12,7 @@ use std::time::Instant;
 
 /// 256 MiB of 17-byte lines from `yes`, drained by `process::run` with a counting callback.
 #[test]
-#[ignore = "prints elapsed time and retained bytes; see the module docs"]
+#[ignore = "measurement: elapsed time and retained bytes, see the module docs"]
 fn high_output_process_numbers() {
     if cfg!(windows) {
         return;
