@@ -91,6 +91,49 @@ fn code_owners() {
 }
 
 #[test]
+fn exclusions_of_code_owners() {
+    let project = Folder::new(&[("src/main.rs", ""), ("src/gen/api.rs", ""), ("tests/generated/a.rs", "")]);
+    let text = "/src/ @dev\n!/src/gen/\n";
+    let wrong = (2, "owners-negation".to_owned());
+    assert_eq!(project.problems(".github/CODEOWNERS", text), [wrong]);
+    assert_eq!(project.problems(".gitlab/CODEOWNERS", text), []);
+    // Nothing tells whose file it is.
+    for path in ["CODEOWNERS", "docs/CODEOWNERS"] {
+        assert_eq!(project.problems(path, text), [], "{path}");
+    }
+    let sections = "[Tests]\n/tests/ @qa\n!/tests/generated/\n/tests/generated/a.rs @dev\n";
+    assert_eq!(project.problems("CODEOWNERS", sections), [(4, "overridden-owners".to_owned())]);
+
+    // The hover and Go to Declaration leave the excluded files out.
+    assert_eq!(project.hover(".gitlab/CODEOWNERS", text), "Matches 1 path:\n\n- `src/main.rs`");
+    assert_eq!(project.hover(".gitlab/CODEOWNERS", "!/src/gen/\n/src/ @dev"), "Matches 1 path:\n\n- `src/gen/api.rs`");
+    assert_eq!(
+        project.hover(".gitlab/CODEOWNERS", "/tests/ @qa\n!*.rs\n"),
+        "Nothing in the project matches, apart from files that `!` excludes"
+    );
+    assert_eq!(project.hover("CODEOWNERS", text), "Matches 2 paths:\n\n- `src/gen/api.rs`\n- `src/main.rs`");
+
+    // GitLab's pipeline tells too.
+    let pipeline = Folder::new(&[("src/main.rs", ""), ("src/gen/api.rs", ""), (".gitlab-ci.yml", "")]);
+    for path in ["CODEOWNERS", "docs/CODEOWNERS"] {
+        assert_eq!(pipeline.hover(path, text), "Matches 1 path:\n\n- `src/main.rs`", "{path}");
+    }
+    assert_eq!(pipeline.problems(".github/CODEOWNERS", text), [(2, "owners-negation".to_owned())]);
+}
+
+/// Before the index is ready the folders are read, and a folder can be excluded in part.
+#[test]
+fn exclusions_without_the_index() {
+    let project = Folder::new(&[("src/main.rs", ""), ("src/gen/api.rs", "")]);
+    let found = project.with(".gitlab/CODEOWNERS", |format, context| {
+        let context = Context { indexed: &|| None, ..*context };
+        let file = File { format, path: Path::new(".gitlab/CODEOWNERS"), text: "/src/ @dev\n!/src/gen/\n" };
+        ide_formats::hover(file, 0, &context).unwrap().1
+    });
+    assert_eq!(found, "Matches 1 path:\n\n- `src/main.rs`");
+}
+
+#[test]
 fn ignore_files() {
     let shop = shop();
     assert_eq!(shop.problems(".gitignore", "*.log\nnot-yet/\n"), []);

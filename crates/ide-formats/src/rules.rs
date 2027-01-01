@@ -2,7 +2,7 @@
 //! complete, and the files a rule takes.
 
 use crate::complete::escape;
-use crate::path_rules::{self, Kind, Rules};
+use crate::path_rules::{self, Host, Kind, Rules};
 use crate::value::Span;
 use crate::{Context, Entry, File, Fix, Format, Item, ItemKind, Problem, Severity, Target, target_in};
 use ide_docker::dockerfile::{join, parent};
@@ -26,8 +26,20 @@ pub fn format(path: &Path) -> Option<Format> {
     (!own.contains(&name)).then_some(Format::Ignore)
 }
 
-fn kind(format: Format) -> Kind {
-    if format == Format::CodeOwners { Kind::Owners } else { Kind::Ignore }
+fn kind(format: Format, text: &str, context: &Context<'_>) -> Kind {
+    if format != Format::CodeOwners {
+        return Kind::Ignore;
+    }
+    let Some(project) = &context.project else { return Kind::Owners(path_rules::host(text)) };
+    // Each reads its own folder only.
+    Kind::Owners(match parent(project.path).rsplit('/').next() {
+        Some(".github") => Host::GitHub,
+        Some(".gitlab") => Host::GitLab,
+        _ if project.files.entry(&join(base(format, project.path), ".gitlab-ci.yml")) == Some(Entry::File) => {
+            Host::GitLab
+        }
+        _ => path_rules::host(text),
+    })
 }
 
 /// The folder the patterns start from.
@@ -76,7 +88,7 @@ fn convert(of: &path_rules::Problem) -> Problem {
 }
 
 pub fn check(format: Format, text: &str, context: &Context<'_>) -> Vec<Problem> {
-    let rules = path_rules::parse(kind(format), text);
+    let rules = path_rules::parse(kind(format, text, context), text);
     let mut found: Vec<Problem> = rules.problems().iter().map(convert).collect();
     if format == Format::CodeOwners {
         let more = unmatched(&rules, context).into_iter().filter(|p| found.iter().all(|f| f.span != p.span));
@@ -87,8 +99,8 @@ pub fn check(format: Format, text: &str, context: &Context<'_>) -> Vec<Problem> 
     found
 }
 
-pub fn fixes(format: Format, text: &str) -> Vec<Fix> {
-    let problems = path_rules::parse(kind(format), text).problems().into_iter();
+pub fn fixes(format: Format, text: &str, context: &Context<'_>) -> Vec<Fix> {
+    let problems = path_rules::parse(kind(format, text, context), text).problems().into_iter();
     let fix = |p: path_rules::Problem| {
         let (title, new) = p.fix?;
         let mut span = p.at.clone();
@@ -117,11 +129,12 @@ pub fn complete(format: Format, text: &str, offset: usize, context: &Context<'_>
         && let Some(at) = path_rules::owner_at(text, offset)
     {
         let own = &text[at.clone()];
-        let rules = path_rules::parse(Kind::Owners, text);
+        let rules = path_rules::parse(kind(format, text, context), text);
         let owners = rules.owners().into_iter().filter(|o| *o != own || text.matches(own).count() > 1);
         return owners.map(|o| item(o.to_owned(), o, ItemKind::Value, &at)).collect();
     }
-    let (Some(project), Some((folder, at))) = (context.project, path_rules::path_at(kind(format), text, offset)) else {
+    let kind = kind(format, text, context);
+    let (Some(project), Some((folder, at))) = (context.project, path_rules::path_at(kind, text, offset)) else {
         return Vec::new();
     };
     let mut names = project.files.list(&join(base(format, project.path), &folder));
@@ -140,6 +153,8 @@ pub fn complete(format: Format, text: &str, offset: usize, context: &Context<'_>
 struct Taken {
     entries: Vec<(String, Entry)>,
     all: bool,
+    /// Whether `!` rules can have left files out.
+    exclusions: bool,
 }
 
 /// The rule at `offset`: its place, and what it takes.
@@ -151,13 +166,19 @@ fn taken(format: Format, text: &str, offset: usize, context: &Context<'_>, limit
         let rule = ignore.rules.iter().find(|r| r.at.start <= offset && offset <= r.at.end)?;
         return Some((rule.at.clone(), walk(context, base, limit, &|path, _| rule.matches(path))));
     }
-    let rules = path_rules::parse(kind(format), text);
+    let rules = path_rules::parse(kind(format, text, context), text);
     let rule = rules.rule_at(offset)?;
+    let exclusions = rules.has_exclusions(rule);
     let found = match indexed(format, context).filter(|_| format == Format::CodeOwners) {
         Some(files) => {
-            let mut found = files.iter().filter(|f| rule.takes(f)).map(|f| (join(base, f), Entry::File));
+            let mut found = files.iter().filter(|f| rules.takes(rule, f)).map(|f| (join(base, f), Entry::File));
             let entries = found.by_ref().take(limit).collect();
-            Taken { entries, all: found.next().is_none() }
+            Taken { entries, all: found.next().is_none(), exclusions }
+        }
+        // A folder can be excluded in part: its files are looked at one by one.
+        None if exclusions => {
+            let found = walk(context, base, limit, &|path, folder| !folder && rules.takes(rule, path));
+            Taken { exclusions, ..found }
         }
         None => walk(context, base, limit, &|path, folder| rule.is_match(path, folder)),
     };
@@ -166,7 +187,7 @@ fn taken(format: Format, text: &str, offset: usize, context: &Context<'_>, limit
 
 /// The entries below `base` that match; what is in a matching folder goes with it.
 fn walk(context: &Context<'_>, base: &str, limit: usize, matches: &dyn Fn(&str, bool) -> bool) -> Taken {
-    let mut taken = Taken { entries: Vec::new(), all: true };
+    let mut taken = Taken { entries: Vec::new(), all: true, exclusions: false };
     let Some(project) = context.project else { return taken };
     let mut folders = std::collections::VecDeque::from([String::new()]);
     let mut seen = 0;
@@ -197,7 +218,11 @@ fn walk(context: &Context<'_>, base: &str, limit: usize, matches: &dyn Fn(&str, 
 pub fn hover(format: Format, text: &str, offset: usize, context: &Context<'_>) -> Option<(Span, String)> {
     let (at, found) = taken(format, text, offset, context, 1000)?;
     if found.entries.is_empty() {
-        let message = if found.all { "Nothing in the project matches" } else { "Nothing found among the first files" };
+        let message = match (found.all, found.exclusions) {
+            (true, false) => "Nothing in the project matches",
+            (true, true) => "Nothing in the project matches, apart from files that `!` excludes",
+            (false, _) => "Nothing found among the first files",
+        };
         return Some((at, message.into()));
     }
     let count = found.entries.len();
