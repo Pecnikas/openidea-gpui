@@ -136,7 +136,7 @@ jobs:
         with:
           path: "true"
       - name: Tools of the tests
-        run: .github/scripts/install-test-tools.sh dlv npm-fixtures python rust zsh
+        run: .github/scripts/install-test-tools.sh dlv lldb npm-fixtures python rust zsh
       # The debug tests attach lldb-dap to the programs they start; Ubuntu's default (1) lets only a parent attach.
       - name: Allow ptrace
         run: sudo sysctl -w kernel.yama.ptrace_scope=0
@@ -292,7 +292,7 @@ jobs:
         with:
           path: "true"
       - name: Tools of the tests
-        run: .github/scripts/install-test-tools.sh dlv npm-fixtures python rust
+        run: .github/scripts/install-test-tools.sh dlv lldb npm-fixtures python rust
       # The debug tests attach lldb-dap to the programs they start; Ubuntu's default (1) lets only a parent attach.
       - name: Allow ptrace
         run: sudo sysctl -w kernel.yama.ptrace_scope=0

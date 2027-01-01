@@ -1,7 +1,7 @@
 #!/bin/bash
-# Usage: .github/scripts/install-test-tools.sh [dlv] [npm-fixtures] [python] [rust] [zsh]
+# Usage: .github/scripts/install-test-tools.sh [dlv] [lldb] [npm-fixtures] [python] [rust] [zsh]
 # Installs what tests otherwise skip for, side by side, and says how long each took. Versions: tool-versions.env and
-# test-tools/python.txt. In a GitHub job it also promises the tools to the tests (OPENIDEA_TEST_HAS,
+# test-tools. In a GitHub job it also promises the tools to the tests (OPENIDEA_TEST_HAS,
 # crates/ide-core/src/needs.rs), with what the Linux images bring: a test that misses one of them fails.
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 1
@@ -16,20 +16,30 @@ bin=${RUNNER_TEMP:-$PWD/target}/test-tools/bin
 mkdir -p "$bin"
 
 as_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
+# One apt-get at a time: the next waits for the lock.
+apt_install() { as_root apt-get install -y -qq --no-install-recommends -o DPkg::Lock::Timeout=300 "$@"; }
 
 # For the debugger tests in Go. Go checks the source against sum.golang.org.
 install_dlv() { GOBIN=$bin go install "github.com/go-delve/delve/cmd/dlv@$DELVE"; }
 
-# Jest, Vitest, Mocha and Jasmine, which the tests run on copies of the fixtures.
+# Jest, Vitest, Mocha and Jasmine, which the tests run on copies of the fixtures. A fixture has no lock file: the tests
+# copy its files. To make one again, run `npm install --package-lock-only` in a copy of the fixture.
 install_npm_fixtures() {
-  local app pids=() status=0
-  for app in js-app ts-app vitest-app mocha-app jasmine-app; do
-    npm install --prefix "fixtures/$app" --before "$NPM_BEFORE" --no-package-lock --ignore-scripts --no-audit --no-fund &
+  local lock dir pid pids=() status=0
+  for lock in .github/test-tools/npm/*.json; do
+    dir=fixtures/$(basename "$lock" .json)
+    (
+      trap 'rm -f "$dir/package-lock.json"' EXIT
+      cp "$lock" "$dir/package-lock.json" && npm ci --prefix "$dir" --ignore-scripts --no-audit --no-fund
+    ) &
     pids+=($!)
   done
-  for app in "${pids[@]}"; do wait "$app" || status=1; done
+  for pid in "${pids[@]}"; do wait "$pid" || status=1; done
   return "$status"
 }
+
+# The debugger of Rust, C and Swift programs: Ubuntu's own, 18, often misses a stop. The IDE takes the newest.
+install_lldb() { apt_install lldb-20; }
 
 # For `python3` itself, because the tests start that one. pip compares every file with the hash in the list.
 install_python() {
@@ -39,7 +49,7 @@ install_python() {
 
 install_rust() { rustup component add clippy rust-analyzer rust-src; }
 
-install_zsh() { as_root apt-get install -y -qq --no-install-recommends zsh; }
+install_zsh() { apt_install zsh; }
 
 logs=$(mktemp -d)
 trap 'rm -rf "$logs"' EXIT
@@ -47,6 +57,7 @@ declare -A running
 for tool in "$@"; do
   case $tool in
     dlv) has+=,dlv ;;
+    lldb) has+=,lldb-dap ;;
     npm-fixtures) has+=,npm-fixtures ;;
     python) has+=,coverage.py,docutils,ipykernel,matplotlib,memray,pandas,yappi ;;
     rust) has+=,clippy,rust-analyzer ;;
