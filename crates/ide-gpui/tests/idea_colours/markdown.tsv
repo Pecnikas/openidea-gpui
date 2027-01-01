@@ -1,0 +1,8 @@
+# markdown in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+markdown-app/README.md	# Lighthouse handbook	#	MARKDOWN_HEADER_MARKER	#cf8e6d	#0033b3	
+markdown-app/README.md	# Lighthouse handbook	Lighthouse	MARKDOWN_HEADER_LEVEL_1	#c77dbb italic	#871094 italic	
+markdown-app/README.md	- [Set up](docs/guide.md#set-up)	- 	MARKDOWN_LIST_MARKER	#cf8e6d	#0033b3	
+markdown-app/README.md	- [Set up](docs/guide.md#set-up)	Set up	MARKDOWN_LINK_TEXT	#56a8f5 underline #56a8f5	#006dcc underline #006dcc	
+markdown-app/README.md	- [Set up](docs/guide.md#set-up)	docs/guide.md#set-up	MARKDOWN_LINK_DESTINATION	#57aaf7 italic	#00627a italic	
+markdown-app/README.md	Nothing here is wrong	Nothing	MARKDOWN_TEXT	#bcbec4	#080808	

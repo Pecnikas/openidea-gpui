@@ -1,0 +1,3 @@
+# css in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+polyglot/web/src/styles.css	--accent: #3574f0;	#3574f0	CSS.COLOR	#56a8f5	text	

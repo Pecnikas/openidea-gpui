@@ -61,6 +61,42 @@ pub(crate) fn dotenv(text: &str) -> Parts {
     painted(text, ide_language::conf::lines::env(text))
 }
 
+/// Java's `.properties`: keys, separators and values, over the lines a `\` at the end joins.
+pub(crate) fn properties(text: &str) -> Parts {
+    let blank = |c: char| matches!(c, ' ' | '\t' | '\u{c}');
+    let mut value = false;
+    lines(text, |line, start, out| {
+        let mut at = line.len() - line.trim_start_matches(blank).len();
+        if !value && line[at..].starts_with(['#', '!']) {
+            return out.put(start + at..start + line.len(), "comment");
+        }
+        let (mut from, mut escaped) = (at, false);
+        while let Some(c) = line[at..].chars().next() {
+            let end = at + c.len_utf8();
+            if escaped {
+                out.put(start + at - 1..start + end, "string.escape");
+                from = end;
+            } else if c == '\\' {
+                out.put(start + from..start + at, if value { "string" } else { "property" });
+                from = at;
+            } else if !value && (matches!(c, '=' | ':') || blank(c)) {
+                out.put(start + from..start + at, "property");
+                let rest = line[at..].trim_start_matches(blank);
+                let rest = rest.strip_prefix(['=', ':']).unwrap_or(rest).trim_start_matches(blank);
+                from = line.len() - rest.len();
+                out.put(start + at..start + from, "operator");
+                (value, at) = (true, from);
+                continue;
+            }
+            escaped = c == '\\' && !escaped;
+            at = end;
+        }
+        out.put(start + from..start + line.len(), if value { "string" } else { "property" });
+        // A line that ends inside an escape goes on.
+        value &= escaped;
+    })
+}
+
 pub(crate) fn codeowners(text: &str) -> Parts {
     painted(text, ide_language::conf::lines::owners(text))
 }
@@ -611,6 +647,15 @@ mod tests {
         for part in parts {
             assert!(tokens.contains(&format!("{names}: {part}")), "{part} is not {names}: {tokens:?}");
         }
+    }
+
+    #[test]
+    fn properties_have_keys_separators_and_values() {
+        let tokens = styles(properties, "# note\n a.b = 1\\tx\n! c\nkey:one \\\n  two\nbare\n");
+        has(&tokens, "comment", &["# note", "! c"]);
+        has(&tokens, "property", &["a.b", "key", "bare"]);
+        has(&tokens, "string", &["1", "x", "one ", "two"]);
+        has(&tokens, "string.escape", &["\\t"]);
     }
 
     #[test]

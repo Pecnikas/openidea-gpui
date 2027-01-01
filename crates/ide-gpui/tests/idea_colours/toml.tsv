@@ -1,0 +1,7 @@
+# toml in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+polyglot/config/app.toml	[server]	server	org.toml.KEY	#cf8e6d	#0033b3	
+polyglot/config/app.toml	port = 8080	port	org.toml.KEY	#cf8e6d	#0033b3	
+polyglot/config/app.toml	port = 8080	8080	org.toml.NUMBER	#2aacb8	#1750eb	
+polyglot/config/app.toml	read_timeout = "5s"	"5s"	org.toml.STRING	#6aab73	#067d17	
+polyglot/config/app.toml	beta_search = true	true	org.toml.BOOLEAN	#bcbec4	#080808	
