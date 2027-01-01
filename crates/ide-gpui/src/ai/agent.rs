@@ -2,51 +2,17 @@
 //! streams (replies, thoughts, tool calls, plans, permission requests), and a composer with file references, images,
 //! and the session's skills and memory.
 
-pub mod agents;
-mod approvals;
-mod ask;
-pub mod attempts;
-pub mod automations;
-pub mod bgoutput;
 pub mod changes;
-mod compose;
-pub mod composer;
-pub mod diffcomments;
-mod dropin;
-pub mod export;
-mod external;
-mod font;
-pub mod mcp;
-pub mod mcp_catalog;
-pub mod memory;
-mod openfile;
-pub mod organize;
-pub mod outline;
-mod overrides;
-mod pictures;
-pub mod plugins;
-pub mod preview;
-pub mod providers;
-pub mod recovery;
-mod remember;
-pub mod replies;
-pub mod review;
-pub mod rows;
-pub mod sendto;
-pub mod sent;
-pub mod skills;
-pub mod status;
-pub mod strip;
-pub mod tab;
-mod tasklist;
-pub mod timeline;
-pub mod timing;
-pub mod typed;
-pub mod view;
+pub mod conversation;
+pub mod prompt;
+pub mod settings;
+pub mod tasks;
 
 use crate::backend::{Backend, BackendEvent};
 use crate::ui::theme::{self, metrics};
 use base64::Engine as _;
+use changes::diffcomments;
+use conversation::{bgoutput, preview, sent, status, timeline, timing, view};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -64,9 +30,12 @@ use ide_agent::{
 use ide_core::IpcPath;
 use ide_core::settings::{AgentMemoryMode, AgentSkillMode};
 use ide_host::ops;
+use prompt::{approvals, ask, compose, composer, dropin, openfile, overrides, typed};
+use settings::{agents, automations, mcp, memory, plugins, providers, skills};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use tasks::{attempts, external};
 
 actions!(
     agent,
