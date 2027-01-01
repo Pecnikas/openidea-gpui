@@ -9,6 +9,8 @@
 
 mod backend;
 mod cli;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod ops;
 mod shelf;
 mod unversioned;

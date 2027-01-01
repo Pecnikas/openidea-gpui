@@ -369,6 +369,20 @@ fn expand_tokens(template: &str, alias: &str, host: &str, port: u16, remote_user
     out
 }
 
+/// Reads each line of a configuration as every option that is only text.
+#[cfg(any(test, feature = "fuzzing"))]
+pub(crate) fn fuzz(text: &str) {
+    for line in text.lines() {
+        let Some((key, value)) = split_directive(line) else { continue };
+        let words = split_args(value);
+        pattern_list_matches(words.iter().map(String::as_str), key);
+        expand_tokens(strip_quotes(value), key, "host", 22, "me", "me");
+        for direction in [ForwardDirection::Local, ForwardDirection::Remote] {
+            parse_forward(direction, value);
+        }
+    }
+}
+
 /// Runs a `Match exec` command; one that does not finish in time counts as not matching.
 fn eval_match_exec(command: &str) -> bool {
     #[cfg(unix)]

@@ -1,6 +1,5 @@
-//! Compare Directories (`DirectoryCompare.tsx`): the files that differ between two folders and the ones only one
-//! of them has, as a tree; the selected file's diff below it, and Copy to Left / Copy to Right to make a side
-//! match the other.
+//! Compare Directories: the files that differ between two folders and the ones only one of them has, as a tree; the
+//! selected file's diff below it, and Copy to Left / Copy to Right to make a side match the other.
 
 use crate::backend::Backend;
 use crate::shell::workspace::Workspace;

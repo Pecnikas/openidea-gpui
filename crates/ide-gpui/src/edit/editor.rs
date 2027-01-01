@@ -34,8 +34,8 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{
-    Editor, EditorState, GoToDefinition, GutterColumn, IndentInline, InlayHint, InputEditsEvent, InputEvent,
-    InputHitArea, OutdentInline, Position, RopeExt as _, TabSize, ToggleCodeActions,
+    CodeActionItem, Editor, EditorState, GoToDefinition, GutterColumn, IndentInline, InlayHint, InputEditsEvent,
+    InputEvent, InputHitArea, OutdentInline, Position, RopeExt as _, TabSize, ToggleCodeActions, order_code_actions,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -333,8 +333,8 @@ pub struct DocView {
     /// Edited rows since each producer's last report. A newline change affects all rows below it.
     touched: HashMap<String, Vec<(usize, usize)>>,
     pub(crate) grown: Vec<Vec<crate::edit::actions::Sel>>,
-    pub(crate) chord: crate::edit::carets::Chord,
-    pub(crate) block: Option<crate::edit::carets::Block>,
+    pub(crate) chord: ide_edit::carets::Chord,
+    pub(crate) block: Option<ide_edit::carets::Block>,
     pub tab_size: usize,
     pub margin_column: u32,
     pub indent: crate::edit::indent::Indent,
@@ -3931,21 +3931,12 @@ impl DocView {
         let this = cx.weak_entity();
         // The providers read this tab, which is free once its update is over.
         window.defer(cx, move |window, cx| {
-            let range = state.read(cx).selected_range();
-            let providers = state.read(cx).lsp().code_action_providers.clone();
-            let tasks: Vec<_> =
-                providers.iter().map(|p| (p.id(), p.code_actions(state.clone(), range.clone(), window, cx))).collect();
+            let found = Self::ask_for_actions(&state, window, cx);
             cx.spawn(async move |cx| {
-                let (mut items, mut failed) = (Vec::new(), None);
-                for (provider_id, task) in tasks {
-                    let actions = task.await.unwrap_or_else(|e| {
-                        failed.get_or_insert(hints::failure(e.as_ref()));
-                        Vec::new()
-                    });
-                    items.extend(actions.into_iter().map(|action| gpui_kit::component::input::CodeActionItem {
-                        provider_id: provider_id.clone(),
-                        action,
-                    }));
+                let (mut items, failed) = found.await;
+                // Generate keeps the order of its own entries.
+                if only.is_none() {
+                    order_code_actions(&mut items);
                 }
                 // Alt+Enter with nothing to show stays quiet; what the user asked for by name does not.
                 if let Some(only) = only.filter(|_| items.is_empty()) {
@@ -3955,6 +3946,30 @@ impl DocView {
             })
             .detach();
         });
+    }
+
+    /// The actions every provider has for the caret, one provider after the other, and why the first that failed did.
+    fn ask_for_actions(
+        state: &Entity<EditorState>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Task<(Vec<CodeActionItem>, Option<ide_core::IdeError>)> {
+        let range = state.read(cx).selected_range();
+        let providers = state.read(cx).lsp().code_action_providers.clone();
+        let tasks: Vec<_> =
+            providers.iter().map(|p| (p.id(), p.code_actions(state.clone(), range.clone(), window, cx))).collect();
+        cx.spawn(async move |_| {
+            let (mut items, mut failed) = (Vec::new(), None);
+            for (provider_id, task) in tasks {
+                let actions = task.await.unwrap_or_else(|e| {
+                    failed.get_or_insert(hints::failure(e.as_ref()));
+                    Vec::new()
+                });
+                let item = |action| CodeActionItem { provider_id: provider_id.clone(), action };
+                items.extend(actions.into_iter().map(item));
+            }
+            (items, failed)
+        })
     }
 
     fn no_actions(&self, only: Only, failed: Option<ide_core::IdeError>, cx: &mut Context<Self>) {
@@ -3977,22 +3992,25 @@ impl DocView {
     fn apply_quick_fix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.clone();
         state.update(cx, |s, cx| s.clear_hover_state(cx));
-        let range = state.read(cx).selected_range();
-        let Some(provider) = state.read(cx).lsp().code_action_providers.first().cloned() else { return };
         self.all_actions();
-        let task = provider.code_actions(state.clone(), range, window, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let first = task.await.ok().and_then(|all| all.into_iter().next());
-            this.update_in(cx, |this, window, cx| match first {
-                Some(action) => {
-                    let item = gpui_kit::component::input::CodeActionItem { provider_id: provider.id(), action };
-                    this.state.update(cx, |s, cx| s.perform_code_action(&item, window, cx));
-                }
-                None => this.say(Level::Info, "No quick fixes available".into(), cx),
-            })
-            .ok();
-        })
-        .detach();
+        let this = cx.weak_entity();
+        // As in `list_actions`.
+        window.defer(cx, move |window, cx| {
+            let found = Self::ask_for_actions(&state, window, cx);
+            window
+                .spawn(cx, async move |cx| {
+                    let (mut items, _) = found.await;
+                    order_code_actions(&mut items);
+                    this.update_in(cx, |this, window, cx| match items.into_iter().next() {
+                        Some(item) => {
+                            this.state.update(cx, |s, cx| s.perform_code_action(&item, window, cx));
+                        }
+                        None => this.say(Level::Info, "No quick fixes available".into(), cx),
+                    })
+                    .ok();
+                })
+                .detach();
+        });
     }
 
     /// cmd-alt-T and cmd-alt-J: the surrounders of the language and the `$SELECTION$` templates around the selection,

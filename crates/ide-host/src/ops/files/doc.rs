@@ -96,7 +96,7 @@ pub async fn doc_copy_as(host: &Host, window: &str, doc: DocId, path: PathBuf) -
 
 /// Applies a CodeMirror change set; returns the new version. Rejects with
 /// `outOfSync` when `base_version` is stale; the UI then calls `doc_snapshot`.
-#[command(trust = always, desktop_body = async)]
+#[command(trust = always)]
 pub async fn doc_edit(host: &Host, window: &str, doc: DocId, base_version: u32, changes: ChangeSet) -> IdeResult<u32> {
     let project = host.project(window)?;
     blocking(move || project.documents.edit(doc, base_version, changes)).await

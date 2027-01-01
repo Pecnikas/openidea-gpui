@@ -3,11 +3,12 @@ use super::{cached_model, synced_with};
 use crate::gradle::ReportedProject;
 #[cfg(unix)]
 use crate::maven::MavenModel;
+use crate::maven::MissingPom;
 use crate::maven::model::MavenDependency;
 use crate::sync::gradle::{GRADLE_CACHE, GradleCache, apply_gradle_cache, hash_gradle_files};
 use crate::sync::maven::{
-    CachedMavenProject, MAVEN_CACHE, MAVEN_CACHE_VERSION, MavenCache, MissingPom, apply_maven_cache, hash_files,
-    maven_sync_goals, missing_poms, sync_maven_options,
+    CachedMavenProject, MAVEN_CACHE, MAVEN_CACHE_VERSION, MavenCache, apply_maven_cache, hash_files, maven_sync_goals,
+    missing_poms, sync_maven_options,
 };
 #[cfg(unix)]
 use crate::sync::maven::{drop_own_missing_poms, sync_maven, sync_maven_skipping};
