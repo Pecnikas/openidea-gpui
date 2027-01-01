@@ -10,6 +10,9 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
+
 use ide_core::error::ErrorKind;
 use ide_core::{ChangeSet, IdeError, IdeResult, Pos, Range, TextChange, TextEdit};
 use serde::{Deserialize, Serialize};

@@ -9,17 +9,20 @@ enum Frame {
     Code { parens: u32 },
 }
 
-static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r##"//|/\*|#+/|/|#*"|`[^`\n]+`|[()\n]"##).unwrap());
+static TOKEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r##"//|/\*|#+/|/|#*"|`[^`\n]+`|[()\n]"##).expect("a valid pattern"));
 /// What a `/…/` literal follows; after anything else (`n!/2` too) the slash is an operator.
 static BEFORE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[(,=:\[{&|;]|(?:^|[\s(,=:\[{&|])[!?]+|\b(?:return|in|case|try|await|if|while|guard|else|throw|where))\s*$").unwrap()
+    Regex::new(r"(?:^|[(,=:\[{&|;]|(?:^|[\s(,=:\[{&|])[!?]+|\b(?:return|in|case|try|await|if|while|guard|else|throw|where))\s*$").expect("a valid pattern")
 });
-static REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A/(?![\s/*])(?:\\.|[^\\\n/])*/").unwrap());
+static REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\A/(?![\s/*])(?:\\.|[^\\\n/])*/").expect("a valid pattern"));
 /// A `#/…/#` literal: on one line, or over several when nothing follows the opening mark.
-static POUND_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A(#+)/(?:(?:\\.|[^\\\n])*?|[ \t\r]*\n(?:\\(?s:.)|[^\\])*?)/\1").unwrap());
-static TRAILING_COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/\*.*\*/\s*$").unwrap());
-static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.|\[[^\]]*\]").unwrap());
+static POUND_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\A(#+)/(?:(?:\\.|[^\\\n])*?|[ \t\r]*\n(?:\\(?s:.)|[^\\])*?)/\1").expect("a valid pattern")
+});
+static TRAILING_COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/\*.*\*/\s*$").expect("a valid pattern"));
+static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.|\[[^\]]*\]").expect("a valid pattern"));
 
 /// The end of the regex literal that starts at `at`.
 fn regex_end(src: &str, at: usize) -> Option<usize> {
