@@ -661,6 +661,7 @@ async fn openssh_agent_stops_at_partial_success_and_requests_the_password() {
     use std::os::unix::fs::PermissionsExt;
     use std::process::Stdio;
 
+    ide_core::require!("ssh-agent", "ssh-add");
     let mut env = env().await;
     let socket = env._tmp.path().join("agent.sock");
     let mut agent = tokio::process::Command::new("ssh-agent")

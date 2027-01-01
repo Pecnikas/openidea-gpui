@@ -24,5 +24,6 @@ uuid.workspace = true
 mock = []
 
 [dev-dependencies]
+ide-core = { workspace = true, features = ["testing"] }
 ide-gitlab = { path = ".", features = ["mock"] }
 tokio = { workspace = true, features = ["net", "rt-multi-thread", "macros"] }
