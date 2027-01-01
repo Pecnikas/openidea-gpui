@@ -1346,10 +1346,10 @@ pub(crate) fn run_sharing_outputs(
         let per_stream = step.android.is_some() || step.format == Format::Gcc;
         // The folders make (`-w`) and ninja say they work in: their compilers' relative paths start there.
         let mut folders = Folders::new(&step.cwd);
-        let place = |raws: Vec<RawMessage>, below: Option<&str>, folders: &mut Folders, lines: &mut Lines| {
+        let place = |raws: Vec<RawMessage>, folders: &mut Folders, lines: &mut Lines| {
             raws.into_iter()
                 .filter_map(|raw| match step.format {
-                    Format::Gcc => folders.place(raw, below, lines),
+                    Format::Gcc => folders.place(raw, lines),
                     _ => Some((raw, folders.current().to_path_buf())),
                 })
                 .collect::<Vec<_>>()
@@ -1380,16 +1380,16 @@ pub(crate) fn run_sharing_outputs(
                 }
             }
             let stripped = parse::strip_ansi(line);
-            emit(place(parsed.messages, Some(&stripped), &mut folders, &mut lines), &mut messages, &mut lines);
+            emit(place(parsed.messages, &mut folders, &mut lines), &mut messages, &mut lines);
             emit(folders.follow(&stripped, &mut lines), &mut messages, &mut lines);
             if !stripped.trim().is_empty() && !stripped.starts_with('{') {
                 last_error_line = stripped;
             }
         });
         for parser in &mut parsers {
-            emit(place(parser.finish(), None, &mut folders, &mut lines), &mut messages, &mut lines);
+            emit(place(parser.finish(), &mut folders, &mut lines), &mut messages, &mut lines);
         }
-        emit(folders.finish(&mut lines), &mut messages, &mut lines);
+        emit(folders.finish(), &mut messages, &mut lines);
         let out = match out {
             Ok(out) => out,
             Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {
@@ -2580,6 +2580,15 @@ mod tests {
         }
     }
 
+    /// A `main.c` in `a`, `b` and `c`, each with its error on a line of its own.
+    #[cfg(unix)]
+    fn write_files_of_the_same_name(root: &Path) {
+        for (dir, line) in [("a", 1), ("b", 2), ("c", 3)] {
+            let code = format!("{}\tint {dir} = 1 +;\n", "\n".repeat(line));
+            write(root, &format!("{dir}/main.c"), &code);
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn parallel_makes_with_files_of_the_same_name_keep_their_errors_apart() {
@@ -2589,16 +2598,50 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         write(root, "Makefile", "all: a b c\na b c:\n\t-$(MAKE) -C $@\n.PHONY: all a b c\n");
-        for (dir, line) in [("a", 1), ("b", 2), ("c", 3)] {
-            write(root, &format!("{dir}/Makefile"), "main.o: main.c\n\t$(CC) -c main.c\n");
-            let code = format!("{}\tint {dir} = 1 +;\n", "\n".repeat(line));
-            write(root, &format!("{dir}/main.c"), &code);
+        write_files_of_the_same_name(root);
+        // `cat` writes the message at once. clang does so in many small pieces, which the parallel jobs can mix within
+        // a line until no message is left to read; whole lines that are mixed have a test of their own below.
+        let compile = "main.o: main.c\n\t$(CC) -c main.c 2>printed || { cat printed >&2; false; }\n";
+        for dir in ["a", "b", "c"] {
+            write(root, &format!("{dir}/Makefile"), compile);
         }
         // One job at a time still prints all three with `-k`: the order of the folders does not matter.
         for last in [Stream::Stdout, Stream::Stderr] {
             let files = made_files(root, last);
             let expected = [("a/main.c".into(), 1), ("b/main.c".into(), 2), ("c/main.c".into(), 3)];
             assert_eq!(files, expected, "{last:?} read last");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mixed_lines_of_parallel_makes_go_to_the_folder_that_has_the_source_line() {
+        if !has_make_and_cc() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(root, "Makefile", "all: a b c\n\t@cat printed >&2; false\na b c:\n\t@$(MAKE) -C $@\n.PHONY: all a b c\n");
+        write_files_of_the_same_name(root);
+        for dir in ["a", "b", "c"] {
+            write(root, &format!("{dir}/Makefile"), "all:\n\techo built\n");
+        }
+        // `a` stands for the message of a/main.c, `A` for the source line below it, `?` for one mixed up with another.
+        for order in ["abcABC", "abcCBA", "cabBCA", "baABcC", "cbaBAC", "b?acAC", "ba?Ac?"] {
+            let line = |c: char| match c {
+                'a'..='c' => format!("main.c:{}:13: error: expected expression\n", c as u32 - 'a' as u32 + 2),
+                'A'..='C' => {
+                    let (dir, line) = (c.to_ascii_lowercase(), c as u32 - 'A' as u32 + 2);
+                    format!("    {line} |         int {dir} = 1 +;\n      |                    ^\n")
+                }
+                _ => "    3    2 |  | i        nint t\n".to_owned(),
+            };
+            write(root, "printed", &order.chars().map(line).collect::<String>());
+            for last in [Stream::Stdout, Stream::Stderr] {
+                let files = made_files(root, last);
+                let expected = [("a/main.c".into(), 1), ("b/main.c".into(), 2), ("c/main.c".into(), 3)];
+                assert_eq!(files, expected, "{order}, {last:?} read last");
+            }
         }
     }
 
