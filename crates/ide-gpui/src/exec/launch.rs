@@ -1,6 +1,6 @@
-//! Run configuration -> DAP launch configuration. A port of the rules of `src/features/debugger/launch.ts`
-//! for the adapters this front end supports: native programs and cargo (lldb-dap, codelldb, gdb), debugpy,
-//! js-debug (Node), delve and rdbg (Ruby). Everything else answers with a message instead of a guess.
+//! Run configuration -> DAP launch configuration, for the adapters with rules of their own: native programs and cargo
+//! (lldb-dap, codelldb, gdb), debugpy, js-debug (Node), delve and rdbg (Ruby). Everything else answers with a message
+//! instead of a guess.
 
 use ide_core::host_path::is_absolute_anywhere;
 use ide_dap::LaunchConfig;
@@ -689,8 +689,8 @@ fn delve_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
     out
 }
 
-/// rdbg starts the command itself (`rdbg -c -- <command> <args>`, through the bundle in a Bundler project): the
-/// host puts the program and its arguments on rdbg's command line (web: the generic launch of `launchConfigFor`).
+/// rdbg starts the command itself (`rdbg -c -- <command> <args>`, through the bundle in a Bundler project): the host
+/// puts the program and its arguments on rdbg's command line.
 fn rdbg_launch(rc: &RunConfig, cwd: &str) -> Result<LaunchConfig, String> {
     let (command, args) = rake_test_in_process(rc)?.unwrap_or_else(|| (rc.command.clone(), rc.args.clone()));
     Ok(LaunchConfig { program: Some(resolve_command(&command, cwd)), args, ..base(rc, "rdbg", cwd) })

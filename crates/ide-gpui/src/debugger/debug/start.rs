@@ -885,8 +885,6 @@ impl Missing {
     }
 }
 
-// --- the editor's gutter -------------------------------------------------------------------------
-
 /// Handlers of the debug actions on the workspace root, each present only while it can run (so the
 /// menu greys the rest). They run later, outside the workspace's own update, because the debugger
 /// reads the workspace.
