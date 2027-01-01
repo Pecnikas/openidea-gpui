@@ -1142,6 +1142,33 @@ fn a_late_output_of_an_ended_session_does_not_bring_it_back(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_program_that_fails_before_any_breakpoint_says_why_in_the_window(cx: &mut TestAppContext) {
+    use ide_core::event::DebugEvent as E;
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = write_project(&rig);
+    let bps = breakpoints(&mut rig);
+    let dbg = debugger(&mut rig);
+    let session = |rig: &mut Rig, id: u32, code: i32| {
+        let events = [
+            E::Started { name: "Test total".into(), adapter: "lldb-dap".into(), parent: None },
+            E::Output { category: "stderr".into(), output: "Failure: No test bundle found at path /x.xctest\n".into() },
+            E::Exited { code, signal: None },
+            E::Terminated,
+        ];
+        for event in events {
+            rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.deliver(ide_core::DebugSessionId(id), &event, cx)));
+        }
+        dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned))
+    };
+    assert_eq!(session(&mut rig, 1, 1), None, "no breakpoint was waited for");
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&file, LOOP_LINE, cx)));
+    assert_eq!(session(&mut rig, 2, 0), None, "a program that succeeds says nothing");
+    let why = "Test total ended with exit code 1 before it reached a breakpoint: Failure: No test bundle found at path /x.xctest";
+    assert_eq!(session(&mut rig, 3, 1).as_deref(), Some(why));
+}
+
+#[gpui_kit::test]
 fn a_session_that_ended_before_its_start_was_reported_can_be_rerun(cx: &mut TestAppContext) {
     use ide_core::event::DebugEvent as E;
     let mut rig = rig(cx);

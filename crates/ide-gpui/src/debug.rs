@@ -367,6 +367,8 @@ struct Session {
     launch: Option<crate::run::Launch>,
     /// Stop ends the test run too; a test host that is done leaves it running, to write its results.
     stop_tests: Option<dotnettests::StopTests>,
+    /// The user stopped it: how its program exits says nothing.
+    stop_asked: bool,
     /// The folder a Rust Single File session compiled into: removed with the session.
     rundir: Option<crate::runtypes::RunDir>,
     /// The Java module the program was built from: HotSwap compiles it again.
@@ -408,6 +410,7 @@ impl Session {
             stop_run: None,
             launch: None,
             stop_tests: None,
+            stop_asked: false,
             rundir: None,
             flutter_ready: false,
             flutter_service: None,
@@ -1145,6 +1148,10 @@ impl Debugger {
     fn end(&mut self, id: DebugSessionId, cx: &mut Context<Self>) {
         let Some(i) = self.sessions.iter().position(|s| s.id == id) else { return };
         let s = self.sessions.remove(i);
+        let waited_for_stop = s.stops == 0 && !s.stop_asked && self.has_line_breakpoints(cx);
+        if let Some(code) = s.exit.filter(|code| *code != 0 && waited_for_stop) {
+            self.message = Some(ended_early(&s.name, code, &s.console));
+        }
         if let Some(stop) = s.stop_run {
             stop(cx);
         }
@@ -1162,6 +1169,10 @@ impl Debugger {
         if !live && self.backend.effective().debugger.hide_on_termination {
             self.hide_window(cx);
         }
+    }
+
+    fn has_line_breakpoints(&self, cx: &App) -> bool {
+        self.breakpoints.read(cx).for_host().values().flatten().any(|b| b.enabled)
     }
 
     /// What `id` still reports no longer opens a session for it.
@@ -1887,6 +1898,9 @@ impl Debugger {
     }
 
     fn stop_session(&mut self, id: DebugSessionId, cx: &mut Context<Self>) {
+        if let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) {
+            s.stop_asked = true;
+        }
         let tests = self.sessions.iter_mut().find(|s| s.id == id).and_then(|s| s.stop_tests.take());
         if let Some(stop) = tests.and_then(|t| t.take()) {
             stop(cx);
@@ -5480,6 +5494,16 @@ fn first_frame(frames: &[StackFrame], crashed: bool) -> usize {
         .position(|f| f.path.is_some() && !(crashed && hidden(f)))
         .or_else(|| frames.iter().position(|f| f.path.is_some()))
         .unwrap_or(0)
+}
+
+/// Why no breakpoint was reached, as far as the program said: its last error line, else its last line.
+fn ended_early(name: &str, code: i32, console: &[Line]) -> String {
+    let last = |kind: Kind| {
+        let of_kind = console.iter().rev().filter(|l| l.kind == kind);
+        of_kind.map(|l| l.text.trim()).find(|t| !t.is_empty())
+    };
+    let why = last(Kind::Err).or_else(|| last(Kind::Out)).map(|t| format!(": {t}")).unwrap_or_default();
+    format!("{name} ended with exit code {code} before it reached a breakpoint{why}")
 }
 
 /// The console's last line: the exit code, and the signal that ended the program.
