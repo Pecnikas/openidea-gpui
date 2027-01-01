@@ -374,11 +374,17 @@ struct HighlightItem {
     range: Range<usize>,
     /// The highlight name, like `function`, `string`, `comment`, etc.
     name: SharedString,
+    /// OpenIDEA: the language of an injected part: a theme may colour it in its own way.
+    language: Option<SharedString>,
 }
 
 impl HighlightItem {
     pub fn new(range: Range<usize>, name: impl Into<SharedString>) -> Self {
-        Self { range, name: name.into() }
+        Self { range, name: name.into(), language: None }
+    }
+
+    fn of_language(self, language: &SharedString) -> Self {
+        Self { language: Some(language.clone()), ..self }
     }
 }
 
@@ -1288,7 +1294,10 @@ impl SyntaxHighlighter {
                             last_end = node_range.end;
                         }
                         injection_highlights
-                            .push(HighlightItem::new(node_range, SharedString::from(highlight_name.to_string())));
+                            .push(
+                                HighlightItem::new(node_range, SharedString::from(highlight_name.to_string()))
+                                    .of_language(&layer.language_name),
+                            );
                     }
                 }
             }
@@ -1417,7 +1426,8 @@ impl SyntaxHighlighter {
                 continue;
             }
 
-            styles.push((node_range, theme.style_in(&self.language, name.as_ref()).unwrap_or_default()));
+            let language = item.language.as_ref().unwrap_or(&self.language);
+            styles.push((node_range, theme.style_in(language, name.as_ref()).unwrap_or_default()));
         }
 
         // If the matched styles is empty, return a default range.
