@@ -44,6 +44,12 @@ fn main() {
         println!("{}", ide_gpui::app::commands::version());
         return;
     }
+    if let [_, flag] = raw.as_slice()
+        && matches!(flag.as_str(), "--help" | "-h")
+    {
+        println!("{}", ide_gpui::app::commands::USAGE);
+        return;
+    }
     if let Ok(exe) = std::env::current_exe() {
         ide_gpui::lang::mobile::android::apk::register(exe);
     }
@@ -59,7 +65,13 @@ fn main() {
     ide_core::process::raise_open_file_limit();
     ide_gpui::lang::jvm::build::daemons::mark_process();
     let dirs = Dirs::from_env();
-    let args = ide_gpui::app::commands::arguments(std::env::args_os().skip(1).map(PathBuf::from));
+    let args = match ide_gpui::app::commands::arguments(std::env::args_os().skip(1).map(PathBuf::from)) {
+        Ok(args) => args,
+        Err(e) => {
+            eprintln!("{e}\n\n{}", ide_gpui::app::commands::USAGE);
+            std::process::exit(2);
+        }
+    };
     if args.first().is_some_and(|p| p == std::path::Path::new("--diff")) {
         if !matches!(args.len(), 3 | 4) {
             eprintln!("Usage: openidea-gpui diff LEFT [ORIGINAL] RIGHT");

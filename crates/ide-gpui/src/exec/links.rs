@@ -63,34 +63,42 @@ macro_rules! cjk_punctuation {
     };
 }
 pub(crate) use cjk_punctuation;
-static URL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(concat!(r#"(?-u:\b)https?://[^\s<>"'`"#, cjk_punctuation!(), "]+")).unwrap());
+static URL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(r#"(?-u:\b)https?://[^\s<>"'`"#, cjk_punctuation!(), "]+")).expect("a valid pattern")
+});
 /// Node prints ES modules this way, spaces and other characters percent-encoded. A bare `?` or `#` starts a query or a
 /// hash, no part of the file.
 static FILE_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(r#"(?-u:\b)file://(/(?:[A-Za-z]:/)?[^\s:?#<>"'`"#, cjk_punctuation!(), r"]+):(\d+)(?::(\d+))?"))
-        .unwrap()
+        .expect("a valid pattern")
 });
 /// `<string>`, `<stdin>` and `<frozen …>` name no file.
-static PYTHON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"File "([^"<>]+)", line (\d+)"#).unwrap());
+static PYTHON: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"File "([^"<>]+)", line (\d+)"#).expect("a valid pattern"));
 /// `in /abs/x.php on line 12`: PHP messages.
-static ON_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" on line (\d+)").unwrap());
-static IN_ABSOLUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" in (?:[A-Za-z]:)?[\\/]").unwrap());
-static SPACED_PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^[^'"<>]*\.[A-Za-z]\w*$"#).unwrap());
-static INNER_EXTENSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.[A-Za-z]\w*[,;]?\s").unwrap());
+static ON_LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r" on line (\d+)").expect("a valid pattern"));
+static IN_ABSOLUTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r" in (?:[A-Za-z]:)?[\\/]").expect("a valid pattern"));
+static SPACED_PATH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^[^'"<>]*\.[A-Za-z]\w*$"#).expect("a valid pattern"));
+static INNER_EXTENSION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\.[A-Za-z]\w*[,;]?\s").expect("a valid pattern"));
 /// rustc's `--> path:line:col` (`:::` for a second file) and a panic's `panicked at path:line:col:`: the path runs
 /// up to the position, spaces included.
 static RUSTC: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"^(?:\s*(?:-->|:::)\s+|.*\bpanicked at (?:'.*', |".*", )?)(.+\.[A-Za-z][A-Za-z0-9_]{0,9}):(\d+):(\d+):?\s*$"#,
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
-static JVM: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\(([A-Za-z0-9_$.-]+\.(?:java|kt|kts|scala|groovy|clj)):(\d+)\)").unwrap());
-static NODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\.[A-Za-z][A-Za-z0-9_]{0,9}):(\d+):(\d+)").unwrap());
+static JVM: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\(([A-Za-z0-9_$.-]+\.(?:java|kt|kts|scala|groovy|clj)):(\d+)\)").expect("a valid pattern")
+});
+static NODE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(\.[A-Za-z][A-Za-z0-9_]{0,9}):(\d+):(\d+)").expect("a valid pattern"));
 static GENERIC: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(\.[A-Za-z][A-Za-z0-9_]{0,9})(?::\[?(\d+)(?::(\d+)|,(\d+)\])?|\((\d+)(?:,(\d+))?\))").unwrap()
+    Regex::new(r"(\.[A-Za-z][A-Za-z0-9_]{0,9})(?::\[?(\d+)(?::(\d+)|,(\d+)\])?|\((\d+)(?:,(\d+))?\))")
+        .expect("a valid pattern")
 });
 
 /// `c.a.Foo:42`, `c.a.Foo.save:42` in a log line: a class and a line rather than a file name.
@@ -98,7 +106,7 @@ static LOGGER_LOCATION: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
     fancy_regex::Regex::new(
         r"^(?:[\p{Ll}_][\p{L}\p{M}\p{N}_$]*\.)+\p{Lu}[\p{L}\p{M}\p{N}_$]*(?:\.(?!(?:java|kts?|scala|groovy|clj)$)[\p{L}\p{M}\p{N}_$]+)?$",
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 
 fn is_word(c: char) -> bool {
@@ -320,7 +328,7 @@ pub fn find_links(text: &str) -> Vec<Link> {
     }
     if colon && text.contains("file:///") {
         for m in FILE_URL.captures_iter(text) {
-            let all = m.get(0).unwrap();
+            let all = m.get_match();
             // Cut short: `10:30/x.mjs`.
             if text[all.end()..].starts_with(|c: char| is_word(c) || c == '/') {
                 continue;
@@ -332,20 +340,22 @@ pub fn find_links(text: &str) -> Vec<Link> {
     }
     if python {
         for m in PYTHON.captures_iter(text) {
-            let all = m.get(0).unwrap();
+            let all = m.get_match();
             let target = FileTarget { path: m[1].to_owned(), line: num(m.get(2)), col: None, by_name: false };
             push(&mut links, Link::File { start: b2c[all.start()], end: b2c[all.end()], target });
         }
     }
-    if colon && let Some(m) = RUSTC.captures(text) {
-        let (path, col) = (m.get(1).unwrap(), m.get(3).unwrap());
+    if colon
+        && let Some(m) = RUSTC.captures(text)
+        && let (Some(path), Some(col)) = (m.get(1), m.get(3))
+    {
         let target =
             FileTarget { path: path.as_str().to_owned(), line: num(m.get(2)), col: num(Some(col)), by_name: false };
         push(&mut links, Link::File { start: b2c[path.start()], end: b2c[col.end()], target });
     }
     if paren && colon && dot {
         for m in JVM.captures_iter(text) {
-            let all = m.get(0).unwrap();
+            let all = m.get_match();
             let paren_at = b2c[all.start()];
             let file = &m[1];
             let class = jvm_class_before(&t, paren_at);
@@ -358,7 +368,7 @@ pub fn find_links(text: &str) -> Vec<Link> {
     if colon && dot {
         let mut min = 0;
         for m in NODE.captures_iter(text) {
-            let all = m.get(0).unwrap();
+            let all = m.get_match();
             let (dot_at, end) = (b2c[all.start()], b2c[all.end()]);
             let ext_end = dot_at + m[1].chars().count();
             let Some(ps) = path_start(&t, dot_at, min) else { continue };
@@ -382,7 +392,7 @@ pub fn find_links(text: &str) -> Vec<Link> {
     if dot && (colon || paren) {
         let mut min = 0;
         for m in GENERIC.captures_iter(text) {
-            let all = m.get(0).unwrap();
+            let all = m.get_match();
             let (dot_at, end) = (b2c[all.start()], b2c[all.end()]);
             let ext_end = dot_at + m[1].chars().count();
             let Some(ps) = path_start(&t, dot_at, min) else { continue };
@@ -410,7 +420,7 @@ pub fn find_links(text: &str) -> Vec<Link> {
     if on_line {
         let mut from = 0;
         for m in ON_LINE.captures_iter(text) {
-            let all = m.get(0).unwrap();
+            let all = m.get_match();
             if let Some(at) = trailing_path(&text[from..all.start()]) {
                 let path = text[from + at..all.start()].to_owned();
                 let target = FileTarget { path, line: num(m.get(1)), col: None, by_name: false };

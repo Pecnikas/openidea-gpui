@@ -12,12 +12,13 @@ static LOCK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^-\s+(waiting to lock|waiting on|parking to wait for|waiting to re-lock in wait\(\)|locked)\s+<(0x[0-9a-f]+)>\s+\(",
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 static CLASS_INIT_WAIT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^-\s+waiting on the ({CLASS_INIT}.+)$")).unwrap());
-static CLASS_INIT_FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^at (.+)\.<clinit>\(").unwrap());
-static OWNABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^-\s+<(0x[0-9a-f]+)>\s+\(").unwrap());
+    LazyLock::new(|| Regex::new(&format!(r"^-\s+waiting on the ({CLASS_INIT}.+)$")).expect("a valid pattern"));
+static CLASS_INIT_FRAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^at (.+)\.<clinit>\(").expect("a valid pattern"));
+static OWNABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^-\s+<(0x[0-9a-f]+)>\s+\(").expect("a valid pattern"));
 
 #[derive(Default)]
 struct Locks {
