@@ -1,5 +1,4 @@
-//! Manage Remotes (add, rename, change the URL, remove) and tag deletion with Restore and Delete on Remote: ports of
-//! `RemotesDialog` in `gitMenuDialogs.tsx` and `deleteTag` / `pushTag` in `branchOps.ts`.
+//! Manage Remotes (add, rename, change the URL, remove) and tag deletion with Restore and Delete on Remote.
 
 use super::{Git, GitEvent};
 use crate::ui::prompt::{Choice, Level, Prompt};
@@ -19,7 +18,7 @@ use std::rc::Rc;
 /// A button of a notification.
 type NoticeAction = Rc<dyn Fn(&mut Window, &mut App)>;
 
-/// Why `name` cannot name a remote (`existing`: the other remotes), as the web's `validateRemoteName`.
+/// Why `name` cannot name a remote (`existing`: the other remotes).
 pub fn remote_problem(name: &str, existing: &[String]) -> Option<String> {
     let n = name.trim();
     if n.is_empty() {
@@ -140,7 +139,7 @@ impl Git {
         self.remote("Pushing the tag\u{2026}", RemoteOp::PushTag { tag, remote }, notice, cx);
     }
 
-    /// Delete Tag of the log: asks first, as the web's tag menu does for a destructive item.
+    /// Delete Tag of the log: asks first.
     pub fn confirm_delete_tag(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
         let git = cx.entity();
         let prompt = Prompt {
