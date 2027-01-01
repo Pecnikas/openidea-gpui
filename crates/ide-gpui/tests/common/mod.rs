@@ -6,7 +6,6 @@ use gpui_kit::{
 };
 use ide_gpui::backend::{Backend, Dirs};
 use ide_gpui::workspace::Workspace;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -494,4 +493,8 @@ pub fn make_executable(path: &Path) {
     ide_core::script::make_executable(path);
 }
 
-pub use ide_core::needs::skipped;
+/// [`ide_core::needs::skipped`], for the many files that have `common` at hand.
+#[track_caller]
+pub fn skipped(need: &str, why: &str) {
+    ide_core::needs::skipped(need, why);
+}
