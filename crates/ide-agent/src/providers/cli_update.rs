@@ -240,7 +240,7 @@ fn npm_path(prefix: &Path) -> IdeResult<&str> {
     prefix.to_str().ok_or_else(|| IdeError::invalid("Invalid managed CLI prefix"))
 }
 
-fn folder(path: &Path) -> io::Result<&Path> {
+fn parent_folder(path: &Path) -> io::Result<&Path> {
     path.parent().ok_or_else(|| io::ErrorKind::NotFound.into())
 }
 
@@ -290,7 +290,7 @@ impl Installation {
         let owns = fs::symlink_metadata(&self.link)?.is_symlink() && dunce::canonicalize(&self.link)? == entry;
         #[cfg(windows)]
         let owns = {
-            let prefix = dunce::canonicalize(folder(&self.link)?)?;
+            let prefix = dunce::canonicalize(parent_folder(&self.link)?)?;
             let Ok(target) = entry.strip_prefix(prefix) else { return Ok(None) };
             let needle = format!("%dp0%\\{}\"", target.display()).to_lowercase();
             fs::read_to_string(&self.link)?.replace('/', "\\").to_lowercase().contains(&needle)
@@ -299,7 +299,7 @@ impl Installation {
     }
 
     fn writable(&self) -> io::Result<bool> {
-        for dir in [&*self.folder, folder(&self.folder)?, &self.modules, folder(&self.link)?] {
+        for dir in [&*self.folder, parent_folder(&self.folder)?, &self.modules, parent_folder(&self.link)?] {
             #[cfg(unix)]
             let access: io::Result<()> =
                 rustix::fs::accessat(rustix::fs::CWD, dir, rustix::fs::Access::WRITE_OK, rustix::fs::AtFlags::empty())
