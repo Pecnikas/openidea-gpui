@@ -437,6 +437,16 @@ pub struct DocView {
     _subscriptions: Vec<Subscription>,
 }
 
+/// The note above a big JSON Lines file, whose lines are checked at any size.
+fn json_lines_note(too_large: bool) -> &'static str {
+    const { assert!(ide_formats::jsonl::MAX_CHECKED == 100 << 20, "the note names the limit") };
+    if too_large {
+        "The file is too large: editing is disabled. Its records are checked up to 100 MB, other code insight is disabled."
+    } else {
+        "The file is large: its records are checked, other code insight is disabled."
+    }
+}
+
 /// Sets the squiggles of `state` to `diags` (typos aside), ranges in its current text.
 pub(crate) fn show_diags(state: &Entity<EditorState>, diags: Vec<lsp::Diag>, cx: &mut App) {
     state.update(cx, |state, cx| {
@@ -941,7 +951,9 @@ impl DocView {
             iface: None,
             moving: None,
             chooser: None,
-            note: if info.too_large {
+            note: if info.language.as_str() == "jsonl" && (info.too_large || info.large) {
+                Some(json_lines_note(info.too_large))
+            } else if info.too_large {
                 Some("The file is too large: editing and code insight are disabled.")
             } else if info.read_only {
                 Some(if info.text.is_empty() {

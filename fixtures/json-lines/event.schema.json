@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Event",
+  "type": "object",
+  "required": ["ts", "level", "msg"],
+  "properties": {
+    "ts": { "type": "string", "description": "When it happened, in UTC" },
+    "level": { "enum": ["debug", "info", "warn", "error"] },
+    "msg": { "type": "string" }
+  }
+}
