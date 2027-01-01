@@ -3,7 +3,7 @@
 //! symbols of callbacks (`before_action :load_user`) and of the conditions of any call (`validates :name, if: :admin?`),
 //! and on the controller actions of `config/routes.rb`.
 
-use crate::edit::actions::{line_end, line_start};
+use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};

@@ -5,7 +5,6 @@
 //! prelude ahead of the driver that answers its completion requests (`pyconsole.py`).
 
 use crate::backend::{Backend, BackendEvent};
-use crate::edit::actions::{line_end, line_start};
 use crate::edit::editor::EditorArea;
 use crate::terminal::term::TermView;
 use crate::ui::theme::{self, metrics};
@@ -18,6 +17,7 @@ use gpui_kit::*;
 use ide_core::{IdeEvent, RunId};
 use ide_host::ops::{self, Channel};
 use ide_run::{OutputChunk, RunConfig};
+use ide_text::{line_end, line_start};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

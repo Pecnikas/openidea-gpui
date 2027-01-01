@@ -2,8 +2,8 @@
 //! one of those the elements it does not have yet. An artifact chosen without its group brings the group and, unless
 //! `<dependencyManagement>` decides it, the version.
 
-use crate::edit::actions::line_start;
 use ide_build::maven::completion::PomCompletionOption;
+use ide_text::line_start;
 use std::ops::Range;
 use std::path::Path;
 

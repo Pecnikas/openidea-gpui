@@ -1,11 +1,11 @@
 //! Completion in pip requirements files: the names of the packages the file's interpreter has installed. Nothing is asked
 //! of PyPI.
 
-use crate::edit::actions::line_start;
 use ide_core::RequestId;
 use ide_host::Host;
 use ide_host::ops::sdk::{sdk_python_effective, sdk_python_packages};
 use ide_lsp::types::{CompletionItem, CompletionKind, CompletionList};
+use ide_text::line_start;
 use std::path::Path;
 
 fn in_name(c: char) -> bool {

@@ -6,10 +6,10 @@
 
 use super::detekt::kotlin;
 use super::newest::Newest;
-use crate::edit::actions::pos_of;
 use crate::edit::editor::DocView;
 use gpui_kit::*;
 use ide_core::{CancellationToken, Diagnostic, IdeError, IdeResult, Pos, Range, Severity, TextEdit};
+use ide_text::pos_of;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};

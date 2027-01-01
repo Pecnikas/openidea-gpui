@@ -1,8 +1,8 @@
 //! Completion in `.http` files: the method that starts a request, and the script API inside `< {% … %}` and
 //! `> {% … %}` blocks. Where a request can start is also where its live templates apply.
 
-use crate::edit::actions::line_start;
 use crate::edit::paint::templatehl::{address, http, request_method, script_open};
+use ide_text::line_start;
 use std::ops::Range;
 
 /// The context of the live templates that write a request.

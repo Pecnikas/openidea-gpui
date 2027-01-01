@@ -1,11 +1,11 @@
 //! The `{{ end }}` of block actions in Go templates and Helm files: finishing a block's start adds it when the file
 //! lacks one, typing it by hand replaces the added one, and Enter between the two opens a line.
 
-use crate::edit::actions::line_start;
 use crate::edit::actions::{Out, Sel};
 use crate::edit::editor::DocView;
 use crate::edit::paint::helm::action_end;
 use gpui_kit::{Context, Window};
+use ide_text::line_start;
 use std::ops::Range;
 
 struct Action<'t> {

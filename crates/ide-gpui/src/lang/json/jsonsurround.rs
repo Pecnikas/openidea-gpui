@@ -1,8 +1,8 @@
 //! What Surround With wraps in JSON: whole values or properties, without the commas around them, in an object, an array
 //! or a string.
 
-use crate::edit::actions::line_end;
 use crate::edit::snippets::templates::{Entry, Var};
+use ide_text::line_end;
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,8 +180,8 @@ pub fn surrounded(entry: &Entry, selection: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::edit::actions::line_start;
     use core::prelude::v1::test;
+    use ide_text::line_start;
 
     /// What is covered between `«` and `»`, or on the line of `|`.
     fn covered(marked: &str) -> Option<(String, Kind)> {

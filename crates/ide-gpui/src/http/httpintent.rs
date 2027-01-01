@@ -2,7 +2,6 @@
 //! in an `.http` file, the parameters of a request on lines of their own.
 
 use crate::backend::Backend;
-use crate::edit::actions::{line_end, line_start};
 use crate::edit::editor::{DocEvent, DocView};
 use crate::http::regex;
 use crate::lang::py::pyintent::{Carried, stamp};
@@ -11,6 +10,7 @@ use gpui_kit::*;
 use ide_core::LanguageId;
 use ide_http::parse::HttpRequestBlock;
 use ide_language::{Literal, LiteralKind};
+use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;

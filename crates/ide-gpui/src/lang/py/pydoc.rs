@@ -2,13 +2,13 @@
 //! Documentation shows. The analysis is `ide_language`'s.
 
 use crate::backend::{Backend, read_text};
-use crate::edit::actions::line_start;
 use crate::edit::editor::DocView;
 use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::{DocId, IdeResult};
 use ide_host::Host;
 use ide_language::PythonImport;
+use ide_text::line_start;
 use std::path::PathBuf;
 
 /// The name at the caret of an open Python file.

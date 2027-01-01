@@ -2,8 +2,8 @@
 //! web): `[text](address "title")` and `[text][label]` with a definition `[label]: address "title"`. Every link with
 //! the same address and title, or with the same label, is converted with it.
 
-use crate::edit::actions::line_start;
 use ide_language::Intention;
+use ide_text::line_start;
 use markdown::mdast::{Node, ReferenceKind};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
