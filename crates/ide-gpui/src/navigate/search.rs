@@ -28,6 +28,8 @@ actions!(search, [ResultUp, ResultDown, ResultOpen, FindInFiles]);
 
 /// Matches kept; the host stops there and the list says so.
 pub const MAX_MATCHES: u32 = 1000;
+/// Characters of a line that a list of places shows.
+pub(crate) const MAX_LINE: usize = 300;
 
 pub struct Hit {
     pub line: u32,
@@ -1894,7 +1896,7 @@ pub fn references_in(
             rest = file[rest..].find('\n').map_or(file.len(), |i| rest + i + 1);
             at += 1;
         }
-        let text: String = file[rest..].lines().next().unwrap_or_default().chars().take(300).collect();
+        let text: String = file[rest..].lines().next().unwrap_or_default().chars().take(MAX_LINE).collect();
         let end = if range.end.line == range.start.line { range.end.col } else { text.encode_utf16().count() as u32 };
         let hit = Hit {
             line: range.start.line,

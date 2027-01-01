@@ -5,7 +5,7 @@
 
 use crate::code::lsp;
 use crate::debugger::breakpoints::RowEdit;
-use crate::edit::editor::DocView;
+use crate::edit::editor::{DocView, HOST_TEXT_POLL};
 use crate::edit::paint::outline::{self, Outline};
 use crate::exec::targets::{self, Target};
 use crate::ui::theme;
@@ -46,6 +46,8 @@ const IMPLEMENTED_AFTER: Duration = Duration::from_millis(500);
 /// How often a server that found no implementations is asked again when it has news.
 const ASKED_AGAIN: u8 = 3;
 const STUBS_AFTER_EDIT: Duration = Duration::from_millis(500);
+/// Places of a file that one pass asks the server about.
+const MAX_ASKED: usize = 100;
 const BRACKET_SCAN: usize = 20_000;
 const SELECTION_MATCHES: usize = 500;
 
@@ -545,7 +547,7 @@ where
         loop {
             match this.read_with(cx, |v, _| v.sync_state(len)) {
                 Ok(Some(true)) => break,
-                Ok(Some(false)) => cx.background_executor().timer(Duration::from_millis(10)).await,
+                Ok(Some(false)) => cx.background_executor().timer(HOST_TEXT_POLL).await,
                 _ => return,
             }
         }
@@ -959,7 +961,7 @@ fn implemented_positions(view: &DocView) -> Vec<Pos> {
     (0..outline.len())
         .filter(|&i| wants_implementations(outline.node(i).kind, outline.parent_kind(i)))
         .map(|i| Pos::new(outline.node(i).at.0, outline.node(i).at.1))
-        .take(100)
+        .take(MAX_ASKED)
         .collect()
 }
 
@@ -1081,7 +1083,7 @@ fn impl_queries(outline: &Outline) -> Vec<(u32, Pos, bool)> {
             out.push((at.0, Pos::new(at.0, at.1), true));
         }
     }
-    out.truncate(100);
+    out.truncate(MAX_ASKED);
     out
 }
 
@@ -1178,7 +1180,7 @@ fn recursive_later(view: &mut DocView, cx: &mut Context<DocView>) {
                 Ok(syntax.java_recursive_calls(&ide_core::LanguageId::new("java"), &text))
             })
             .await?;
-            calls.truncate(100);
+            calls.truncate(MAX_ASKED);
             if calls.is_empty() {
                 return Ok(Vec::new());
             }

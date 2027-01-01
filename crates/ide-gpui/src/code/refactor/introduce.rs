@@ -171,10 +171,13 @@ fn imported(text: &str, from: usize) -> bool {
     ["import ", "use ", "using ", "from "].iter().any(|word| line.starts_with(word))
 }
 
+/// The cells of the table that compares two versions of a file by their tokens.
+const MAX_COMPARED: usize = 4_000_000;
+
 /// Tokens of `after` outside the longest common token subsequence with `before`.
 fn inserted<'a>(before: &[Token<'_>], after: &'a [Token<'a>]) -> Vec<&'a Token<'a>> {
     let (n, m) = (before.len(), after.len());
-    if n * m > 4_000_000 {
+    if n * m > MAX_COMPARED {
         return after.iter().collect();
     }
     let at = |i: usize, j: usize| i * (m + 1) + j;
