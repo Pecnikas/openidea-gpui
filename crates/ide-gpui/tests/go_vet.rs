@@ -7,8 +7,8 @@ use common::{Rig, rig_fake_with};
 use gpui_kit::{Entity, TestAppContext};
 use ide_core::{Diagnostic, Pos, Range, Severity};
 use ide_gpui::backend::BackendEvent;
-use ide_gpui::inspect::Scope;
-use ide_gpui::structural::{self, Panel};
+use ide_gpui::code::analysis::inspect::Scope;
+use ide_gpui::code::analysis::structural::{self, Panel};
 use std::time::{Duration, Instant};
 
 const PRINTF: &str = "package m\n\nimport \"fmt\"\n\nfunc F() string { return fmt.Sprintf(\"%d\", \"x\") }\n";
@@ -43,7 +43,7 @@ fn headings(rig: &Rig, panel: &Entity<Panel>) -> Vec<String> {
 #[gpui_kit::test]
 fn the_action_groups_findings_by_module_and_a_rerun_replaces_only_its_results(cx: &mut TestAppContext) {
     if !go_available() {
-        return common::skipped("no go");
+        return common::skipped("go", "no go");
     }
     let files: [(&str, &[u8]); 6] = [
         ("go.work", b"go 1.22\n\nuse (\n\t./a\n\t./b\n)\n"),
@@ -59,13 +59,14 @@ fn the_action_groups_findings_by_module_and_a_rerun_replaces_only_its_results(cx
         let env = "[languages.go.modules.env]\nGOPROXY = \"off\"\nGOFLAGS = \"-mod=readonly\"\n";
         std::fs::write(config.join("settings.toml"), env).unwrap();
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let root = dunce::canonicalize(rig.project()).unwrap();
     let a_go = root.join("a/a.go");
 
     // Another tool's results: Inspect Code finds the fake server's error, Problems has a `test` diagnostic.
-    rig.cx
-        .update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::inspect::start(w, Scope::Project, None, window, cx)));
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| ide_gpui::code::analysis::inspect::start(w, Scope::Project, None, window, cx))
+    });
     let inspection = rig.ws.read_with(&rig.cx, |w, _| w.inspection());
     wait(&mut rig, "Inspect Code", |r| inspection.read_with(&r.cx, |p, _| !p.running() && p.summary().is_some()));
     let found = inspection.read_with(&rig.cx, |p, _| p.summary().unwrap().problems);

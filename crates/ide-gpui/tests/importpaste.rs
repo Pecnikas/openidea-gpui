@@ -42,7 +42,7 @@ fn pasted_at(cx: &mut TestAppContext, mode: &str, doc: &[u8], at: (u32, u32), cl
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
     let text = view.read_with(&rig.cx, |v, cx| v.text(cx));
-    let menu = view.read_with(&rig.cx, |v, _| ide_gpui::importpaste::listed(v));
+    let menu = view.read_with(&rig.cx, |v, _| ide_gpui::code::importpaste::listed(v));
     (text, menu)
 }
 
@@ -74,9 +74,12 @@ fn a_paste_at_column_zero_before_indented_text_keeps_its_import(cx: &mut TestApp
 }
 
 /// A Python file served by the fake server, with the import popup on and the caret at the end of its unresolved name.
-fn on_unresolved(cx: &mut TestAppContext, code: &str) -> (common::Rig, gpui_kit::Entity<ide_gpui::editor::DocView>) {
+fn on_unresolved(
+    cx: &mut TestAppContext,
+    code: &str,
+) -> (common::Rig, gpui_kit::Entity<ide_gpui::edit::editor::DocView>) {
     let (mut rig, _) = common::rig_fake_with(cx, &[("a.py", code.as_bytes())], common::fake_python);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     ide_host::ops::project::settings_set(
         &backend.host,
@@ -124,9 +127,9 @@ fn several_imports_of_a_name_are_listed_with_the_preferred_style_first(cx: &mut 
     assert_eq!(hint, "shop.UnresolvedTwice? (multiple choices\u{2026})");
     rig.cx.simulate_keystrokes("alt-enter");
     rig.cx.run_until_parked();
-    let titles = view.read_with(&rig.cx, |v, _| ide_gpui::importpaste::titles(v));
+    let titles = view.read_with(&rig.cx, |v, _| ide_gpui::code::importpaste::titles(v));
     assert_eq!(titles, ["from shop import UnresolvedTwice", "import shop.UnresolvedTwice"]);
-    assert!(view.read_with(&rig.cx, |v, _| ide_gpui::importpaste::listed(v)));
+    assert!(view.read_with(&rig.cx, |v, _| ide_gpui::code::importpaste::listed(v)));
     // Moving the caret away ends a hint, which does not come back for the same name.
     rig.cx.simulate_keystrokes("escape right");
     rig.cx.run_until_parked();

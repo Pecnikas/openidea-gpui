@@ -16,8 +16,9 @@ const MAIN: &[u8] =
 /// Runs in every check and takes a while: the status bar shows only tasks that last.
 const BUILD: &[u8] = b"fn main() {\n    println!(\"cargo:rerun-if-changed=missing\");\n    std::thread::sleep(std::time::Duration::from_secs(2));\n}\n";
 
-fn on_path(tool: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(tool).is_file()))
+fn has_analyzer_and_clippy() -> bool {
+    ide_core::needs::on_path("rust-analyzer").is_some()
+        && ide_core::needs::works("clippy", "cargo", &["clippy", "--version"])
 }
 
 /// The project under its real path, as the language server sees it: the temporary folder is reached through a
@@ -35,14 +36,12 @@ fn settle(cx: &mut VisualTestContext) {
 
 #[gpui_kit::test]
 fn clippy_chosen_with_extra_arguments_reports_its_lint_on_save_and_alt_enter_applies_its_fix(cx: &mut TestAppContext) {
-    let clippy = std::process::Command::new("cargo").args(["clippy", "--version"]).output();
-    if !on_path("rust-analyzer") || !clippy.is_ok_and(|o| o.status.success()) {
-        println!("skipped: rust-analyzer or cargo clippy is not installed");
+    if !has_analyzer_and_clippy() {
         return;
     }
     let mut rig = common::rig_with(cx, &[("Cargo.toml", MANIFEST), ("build.rs", BUILD), ("src/main.rs", MAIN)]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
 
     // Code › Rust External Linter: Clippy, with the lint denied so its severity shows the arguments arrived.
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.choose_rust_linter(window, cx)));
@@ -128,9 +127,8 @@ fn clippy_chosen_with_extra_arguments_reports_its_lint_on_save_and_alt_enter_app
 /// The level goes into `Cargo.toml` with its comments, and Clippy follows it in the next check.
 #[gpui_kit::test]
 fn a_lint_is_allowed_in_the_manifest_with_alt_enter(cx: &mut TestAppContext) {
-    let clippy = std::process::Command::new("cargo").args(["clippy", "--version"]).output();
-    if !on_path("rust-analyzer") || !clippy.is_ok_and(|o| o.status.success()) {
-        return common::skipped("rust-analyzer or cargo clippy is not installed");
+    if !has_analyzer_and_clippy() {
+        return;
     }
     let manifest = [MANIFEST, b"\n[lints.clippy]\n# All of them.\nall = \"warn\"\n"].concat();
     let mut rig = common::rig_prepared(cx, &[("Cargo.toml", &manifest), ("src/main.rs", MAIN)], false, |project| {
@@ -139,7 +137,7 @@ fn a_lint_is_allowed_in_the_manifest_with_alt_enter(cx: &mut TestAppContext) {
         std::fs::write(config.join("settings.toml"), "[languages.rust]\ncheckCommand = \"clippy\"\n").unwrap();
     });
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let path = real(&rig.project()).join("src/main.rs");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
     let ws = rig.ws.clone();
@@ -190,9 +188,7 @@ fn a_lint_is_allowed_in_the_manifest_with_alt_enter(cx: &mut TestAppContext) {
 /// Run external linter on the fly: the edit is never saved by the test, only the idle save (a second of the test
 /// clock after the last edit) makes the external tool report on the typed text.
 fn on_the_fly(cx: &mut TestAppContext, command: &str, typed: &str, message: &str) {
-    let clippy = std::process::Command::new("cargo").args(["clippy", "--version"]).output();
-    if !on_path("rust-analyzer") || !clippy.is_ok_and(|o| o.status.success()) {
-        println!("skipped: rust-analyzer or cargo clippy is not installed");
+    if !has_analyzer_and_clippy() {
         return;
     }
     let settings = format!("[languages.rust]\ncheckOnTheFly = true\ncheckCommand = \"{command}\"\n");
