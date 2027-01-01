@@ -139,3 +139,36 @@ fn a_docstring_is_fixed_in_one_edit() {
         assert!(fixes.iter().all(|f| *f == fixes[0]));
     }
 }
+
+#[test]
+fn a_path_parameter_the_route_s_function_lacks_is_marked() {
+    let found = |signature: &str, decorator: &str| -> Vec<(String, String)> {
+        let text = format!(
+            "from fastapi import APIRouter\nclass Item(BaseModel): ...\n@router.{decorator}\ndef f({signature}): ...\n"
+        );
+        let only = |p: &str| p == "python-fastapi-path-parameter";
+        let all = Syntax::new().python_problems(&LanguageId::new("python"), &text, "    ", only, |_, _| false);
+        all.iter().map(|p| (text[p.bytes.clone()].to_owned(), fixed(&text, p.fix.as_ref().unwrap()))).collect()
+    };
+    let one = found("", "get(\"/items/{id}/{file:path}\")");
+    assert_eq!(one.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["id", "file"]);
+    assert!(one[0].1.contains("def f(id): ..."));
+    let one = found("item: Item, q: str | None = None", "post('/items/{id}')");
+    assert!(one[0].1.contains("def f(id, item: Item, q: str | None = None): ..."), "{one:?}");
+    for (signature, decorator) in [
+        ("id: int", "get(\"/items/{id}\")"),
+        ("*, id: Annotated[int, Path(ge=1)] = 1", "get(\"/items/{id:int}\")"),
+        // What these take is not known here.
+        ("item = Depends(load)", "get(\"/items/{id}\")"),
+        ("item: LoadedItem", "get(\"/items/{id}\")"),
+        ("request: Request", "get(\"/items/{id}\")"),
+        ("item_id: Annotated[int, Path(alias=\"id\")]", "get(\"/items/{id}\")"),
+        ("**values", "get(\"/items/{id}\")"),
+        ("self", "get(\"/items/{id}\")"),
+        ("", "get(\"/items/{id}\", dependencies=[Depends(load)])"),
+        ("", "get(f\"/items/{id}\")"),
+        ("", "patch(\"app.{id}\")"),
+    ] {
+        assert!(found(signature, decorator).is_empty(), "{signature} {decorator}");
+    }
+}
