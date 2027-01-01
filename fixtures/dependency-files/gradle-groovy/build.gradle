@@ -10,6 +10,10 @@ ext {
     junitVersion = '5.11.3'
 }
 
+java {
+    toolchain { languageVersion = JavaLanguageVersion.of(21) }
+}
+
 repositories {
     mavenCentral()
     maven { url = 'https://repo.example.com/releases' }
@@ -25,5 +29,6 @@ dependencies {
 
 // Prints a line.
 tasks.register('report') {
+    dependsOn 'classes'
     doLast { println "Nothing to report" }
 }
