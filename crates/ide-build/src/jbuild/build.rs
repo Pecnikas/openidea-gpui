@@ -11,7 +11,7 @@ use crate::jbuild::sources::{java_sources, subdir};
 use ide_core::{CancellationToken, IdeError, IdeResult, Severity};
 use parking_lot::{Condvar, Mutex};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -449,12 +449,9 @@ impl JavaBuild<'_> {
         let workers = workers.min(total);
         if workers <= 1 {
             for (i, (project, tests)) in projects.iter().enumerate() {
-                on_event(BuildEvent::Progress {
-                    message: format!("Compiling {}", project.artifact_id),
-                    fraction: Some(i as f32 / total.max(1) as f32),
-                });
                 let set = SetBuild { top, dir, project, test: *tests, outputs, force };
-                if self.compile_set(&set, cancel, on_event, messages, written_classes)? {
+                let fraction = i as f32 / total.max(1) as f32;
+                if self.compile_or_error(&set, fraction, cancel, on_event, messages, written_classes)? {
                     return Ok(true);
                 }
             }
@@ -511,25 +508,16 @@ impl JavaBuild<'_> {
                         let set = SetBuild { top, dir, project, test: tests, outputs, force };
                         let mut local_messages = Vec::new();
                         let mut local_written = Vec::new();
-                        let outcome = catch_unwind(AssertUnwindSafe(|| {
-                            on_event(BuildEvent::Progress {
-                                message: format!("Compiling {}", project.artifact_id),
-                                fraction: Some(fraction),
-                            });
-                            self.compile_set(&set, cancel, on_event, &mut local_messages, &mut local_written)
-                        }));
+                        let outcome = self.compile_or_error(
+                            &set,
+                            fraction,
+                            cancel,
+                            on_event,
+                            &mut local_messages,
+                            &mut local_written,
+                        );
                         let mut s = state.lock();
                         s.in_flight -= 1;
-                        let outcome = match outcome {
-                            Ok(outcome) => outcome,
-                            Err(panic) => {
-                                // The others wait as long as a set is being compiled.
-                                s.failed = true;
-                                drop(s);
-                                cv.notify_all();
-                                resume_unwind(panic);
-                            }
-                        };
                         match outcome {
                             Ok(failed) => {
                                 s.results[idx] = Some((local_messages, local_written));
@@ -569,6 +557,29 @@ impl JavaBuild<'_> {
             written_classes.extend(result.1);
         }
         Ok(s.failed)
+    }
+
+    /// [`Self::compile_set`] with its progress. A panic becomes an error: the other workers wait as
+    /// long as a set is being compiled, and after an error Maven or Gradle builds instead.
+    fn compile_or_error(
+        &self,
+        set: &SetBuild,
+        fraction: f32,
+        cancel: &CancellationToken,
+        on_event: &(dyn Fn(BuildEvent) + Sync),
+        messages: &mut Vec<BuildMessage>,
+        written_classes: &mut Vec<PathBuf>,
+    ) -> IdeResult<bool> {
+        let name = &set.project.artifact_id;
+        catch_unwind(AssertUnwindSafe(|| {
+            on_event(BuildEvent::Progress { message: format!("Compiling {name}"), fraction: Some(fraction) });
+            self.compile_set(set, cancel, on_event, messages, written_classes)
+        }))
+        .unwrap_or_else(|panic| {
+            let text = panic.downcast_ref::<String>().map(String::as_str);
+            let text = text.or_else(|| panic.downcast_ref::<&str>().copied()).unwrap_or("no message");
+            Err(IdeError::internal(format!("compiling {name} panicked: {text}")))
+        })
     }
 
     /// Compiles what changed in one source set (see [`incremental`]). Returns whether it failed.
