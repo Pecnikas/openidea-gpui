@@ -4,7 +4,7 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::{Entity, Modifiers, TestAppContext};
-use ide_gpui::csvpreview::{CsvPreview, PAGE, tab_key};
+use ide_gpui::database::csvpreview::{CsvPreview, PAGE, tab_key};
 
 fn click(rig: &mut common::Rig, selector: &'static str) {
     rig.cx.update(|window, _| window.refresh());

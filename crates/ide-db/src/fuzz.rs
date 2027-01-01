@@ -1,6 +1,7 @@
 //! What the fuzz targets in `fuzz/` run, one function for each; the test replays their saved inputs.
 
-use crate::{DbDriver, assist, conn, jdbc, split, unsafe_sql};
+use crate::engine::jdbc;
+use crate::{DbDriver, assist, conn, split, unsafe_sql};
 
 const DRIVERS: [DbDriver; 9] = [
     DbDriver::Sqlite,

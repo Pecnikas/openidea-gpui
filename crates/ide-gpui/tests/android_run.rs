@@ -5,8 +5,8 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::run::Run;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::exec::run::Run;
+use ide_gpui::shell::workspace::ToolId;
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -203,7 +203,7 @@ fn the_form_edits_the_variant_the_launch_and_the_device(cx: &mut TestAppContext)
     let _guard = lock();
     let mut rig = project(cx);
     let config = detected(&mut rig);
-    let kind = ide_gpui::runtypes::type_for("android").unwrap();
+    let kind = ide_gpui::exec::runtypes::type_for("android").unwrap();
     let mut params = kind.form_params(&config).unwrap();
     params.insert("variant".into(), "freeRelease".into());
     params.insert("launch".into(), "activity".into());
@@ -231,7 +231,7 @@ fn the_device_field_wins_over_the_watched_device(cx: &mut TestAppContext) {
     let mut rig = project(cx);
     let config = detected(&mut rig);
     watch_phone(&mut rig);
-    let kind = ide_gpui::runtypes::type_for("android").unwrap();
+    let kind = ide_gpui::exec::runtypes::type_for("android").unwrap();
     let mut params = kind.form_params(&config).unwrap();
     params.insert("device".into(), "emulator-5554".into());
     params.insert("launch".into(), "none".into());
@@ -251,8 +251,8 @@ fn debug_starts_the_app_waiting_and_announces_its_forwarded_jdwp_port_until_it_e
     let _guard = lock();
     let mut rig = project(cx);
     let config = detected(&mut rig);
-    assert!(ide_gpui::jvmagent::debuggable(&config));
-    let mut launch = ide_gpui::jvmagent::launch(&config, None, None).unwrap();
+    assert!(ide_gpui::lang::jvm::jvmagent::debuggable(&config));
+    let mut launch = ide_gpui::lang::jvm::jvmagent::launch(&config, None, None).unwrap();
     launch.env.insert("ANDROID_SERIAL".into(), "emulator-5554".into());
     let (tx, mut ports) = futures::channel::mpsc::unbounded();
     let run = run(&rig);
@@ -279,9 +279,9 @@ fn debug_starts_the_app_waiting_and_announces_its_forwarded_jdwp_port_until_it_e
 #[test]
 fn an_app_that_is_only_installed_has_nothing_to_debug() {
     fake(); // adb is looked up once per process: the fake must be there first.
-    let mut config = ide_gpui::android::run_config(
+    let mut config = ide_gpui::lang::mobile::android::run_config(
         Path::new("/p"),
-        &ide_gpui::android::AppModule {
+        &ide_gpui::lang::mobile::android::AppModule {
             dir: "/p/app".into(),
             path: ":app".into(),
             application_id: Some("com.example.app".into()),
@@ -290,9 +290,9 @@ fn an_app_that_is_only_installed_has_nothing_to_debug() {
         },
     )
     .unwrap();
-    assert!(ide_gpui::jvmagent::debuggable(&config));
+    assert!(ide_gpui::lang::jvm::jvmagent::debuggable(&config));
     config.extras.params.insert("launch".into(), "none".into());
-    assert!(!ide_gpui::jvmagent::debuggable(&config));
+    assert!(!ide_gpui::lang::jvm::jvmagent::debuggable(&config));
 }
 
 // Android Debug is not available on Windows (`runtypes::unavailable`): the script that keeps the
@@ -350,7 +350,7 @@ fn install(apks: &[&str], metadata: Option<&str>) -> std::process::Output {
         .env("ANDROID_SERIAL", "s1")
         .args([
             "-c",
-            ide_gpui::runtypes::ANDROID_SCRIPT,
+            ide_gpui::exec::runtypes::ANDROID_SCRIPT,
             "android-run",
             "true",
             ":app:assembleDebug",
@@ -403,7 +403,7 @@ fn extracted_bundle_splits_install_together_for_the_device() {
 
 #[gpui_kit::test]
 fn android_attach_lists_jdwp_only_and_detaches_without_stopping_the_existing_app(cx: &mut TestAppContext) {
-    use ide_gpui::android::attach;
+    use ide_gpui::lang::mobile::android::attach;
     let _guard = lock();
     let mut rig = project(cx);
     let mut config = detected(&mut rig);
@@ -445,7 +445,7 @@ fn android_attach_lists_jdwp_only_and_detaches_without_stopping_the_existing_app
 
 #[gpui_kit::test]
 fn android_attach_does_not_point_adb_at_the_simulator_logcat_watches(cx: &mut TestAppContext) {
-    use ide_gpui::android::attach;
+    use ide_gpui::lang::mobile::android::attach;
     let _guard = lock();
     let mut rig = project(cx);
     detected(&mut rig);
@@ -467,7 +467,7 @@ fn android_attach_does_not_point_adb_at_the_simulator_logcat_watches(cx: &mut Te
 
 #[test]
 fn dropping_a_jdwp_forward_does_not_wait_for_adb() {
-    use ide_gpui::android::attach;
+    use ide_gpui::lang::mobile::android::attach;
     let _guard = lock();
     std::fs::write(fake().join("app-running"), "").unwrap();
     let forward = attach::Forward::open("emulator-5554".into(), &(4242, "com.example.app".into())).unwrap();
@@ -574,7 +574,7 @@ fn a_run_on_a_stopped_virtual_device_starts_its_emulator_first(cx: &mut TestAppC
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_wrong_pairing_code_keeps_the_dialog_open_and_the_right_one_closes_it(cx: &mut TestAppContext) {
-    use ide_gpui::android::devices::{PairDevices, PairDialog};
+    use ide_gpui::lang::mobile::android::devices::{PairDevices, PairDialog};
     let _guard = lock();
     let sdk = sdk_with_an_avd();
     let (mut rig, _) = with_sdk(cx, sdk.path());
@@ -605,7 +605,7 @@ fn build_apk_runs_the_wrapper_and_names_the_file(cx: &mut TestAppContext) {
     detected(&mut rig);
     let gradle = rig.ws.read_with(&rig.cx, |w, _| w.gradle().clone());
     rig.until("the Gradle build", move |cx| gradle.read_with(cx, |p, _| !p.models().is_empty()));
-    rig.cx.dispatch_action(ide_gpui::android::build::BuildApk);
+    rig.cx.dispatch_action(ide_gpui::lang::mobile::android::build::BuildApk);
     let ws = rig.ws.clone();
     rig.until("the notification", move |cx| {
         ws.read_with(cx, |w, cx| {

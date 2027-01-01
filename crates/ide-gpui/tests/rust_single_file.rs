@@ -7,9 +7,9 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::run::Run;
-use ide_gpui::testtree::{CargoParser, Counts, Results, rerun_failed};
-use ide_gpui::{links, targets};
+use ide_gpui::exec::run::Run;
+use ide_gpui::testing::testtree::{CargoParser, Counts, Results, rerun_failed};
+use ide_gpui::{exec::links, exec::targets};
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -108,7 +108,7 @@ fn run_to_end(rig: &mut Rig, config: &RunConfig) -> (usize, Option<i32>, String)
 /// The folders this process made in the run cache and has not removed.
 fn our_folders() -> Vec<String> {
     let prefix = format!("rustc-run-{}-", std::process::id());
-    let Ok(entries) = std::fs::read_dir(ide_gpui::runtypes::run_dir()) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(ide_gpui::exec::runtypes::run_dir()) else { return Vec::new() };
     let names = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned());
     names.filter(|n| n.starts_with(&prefix)).collect()
 }
@@ -142,7 +142,7 @@ fn rig_of(cx: &mut TestAppContext, files: &[(&str, &[u8])]) -> Rig {
 #[gpui_kit::test]
 fn a_main_in_a_folder_with_spaces_runs_and_leaves_nothing_behind(cx: &mut TestAppContext) {
     if !has_rustc() {
-        return common::skipped("rustc is not installed");
+        return common::skipped("rustc", "rustc is not installed");
     }
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let files: &[(&str, &[u8])] = &[("sample code/hello.rs", HELLO), ("sample code/my file.rs", HELLO)];
@@ -167,7 +167,7 @@ fn a_main_in_a_folder_with_spaces_runs_and_leaves_nothing_behind(cx: &mut TestAp
 #[gpui_kit::test]
 fn a_test_only_file_runs_with_the_test_harness_and_reruns_its_failure(cx: &mut TestAppContext) {
     if !has_rustc() {
-        return common::skipped("rustc is not installed");
+        return common::skipped("rustc", "rustc is not installed");
     }
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut rig = rig_of(cx, &[("sample code/units.rs", UNITS)]);
@@ -202,7 +202,7 @@ fn a_test_only_file_runs_with_the_test_harness_and_reruns_its_failure(cx: &mut T
 #[gpui_kit::test]
 fn a_compile_error_after_a_good_run_starts_nothing(cx: &mut TestAppContext) {
     if !has_rustc() {
-        return common::skipped("rustc is not installed");
+        return common::skipped("rustc", "rustc is not installed");
     }
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut rig = rig_of(cx, &[("sample code/hello.rs", HELLO)]);
@@ -234,7 +234,7 @@ fn a_compile_error_after_a_good_run_starts_nothing(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn stop_and_run_again_starts_the_new_binary_and_removes_the_old_folder(cx: &mut TestAppContext) {
     if !has_rustc() {
-        return common::skipped("rustc is not installed");
+        return common::skipped("rustc", "rustc is not installed");
     }
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut rig = rig_of(cx, &[("sample code/sleeper.rs", SLEEPER)]);
@@ -267,7 +267,7 @@ fn stop_and_run_again_starts_the_new_binary_and_removes_the_old_folder(cx: &mut 
 #[gpui_kit::test]
 fn the_title_bar_rerun_while_it_runs_starts_the_new_binary(cx: &mut TestAppContext) {
     if !has_rustc() {
-        return common::skipped("rustc is not installed");
+        return common::skipped("rustc", "rustc is not installed");
     }
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut rig = rig_of(cx, &[("sample code/sleeper.rs", SLEEPER)]);

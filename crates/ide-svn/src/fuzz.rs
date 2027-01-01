@@ -1,6 +1,7 @@
 //! What the fuzz targets in `fuzz/` run, one function for each; the test replays their saved inputs.
 
-use crate::{cli, ops, xml};
+use crate::ops::{merge, update};
+use crate::{cli, xml};
 use std::path::Path;
 
 pub fn svn_xml(data: &[u8]) {
@@ -16,9 +17,9 @@ pub fn svn_xml(data: &[u8]) {
 /// What svn prints for people: progress, prompts and errors.
 pub fn svn_output(data: &[u8]) {
     let text = String::from_utf8_lossy(data);
-    ops::parse_update(&text, Path::new("/project"));
-    ops::parse_update_output(text.lines().map(str::to_owned).collect());
-    ops::parse_merge_output(text.lines().map(str::to_owned).collect());
+    update::parse_update(&text, Path::new("/project"));
+    update::parse_update_output(text.lines().map(str::to_owned).collect());
+    merge::parse_merge_output(text.lines().map(str::to_owned).collect());
     cli::parse_prompt(&text);
     cli::parse_version(&text);
     cli::classify(&text);
