@@ -1,10 +1,10 @@
 //! What plugins draw over files: marked text, messages at line ends and hover cards in the editors, and the badges,
 //! notes, colours and icons of files in the Project view.
 
-use super::ui::{self, RunCommand};
 use crate::backend::Backend;
 use crate::code::lsp::Slot;
 use crate::edit::editor::DocView;
+use crate::plugins::ui::{self, RunCommand};
 use crate::ui::ctxpop::{self, Row};
 use crate::ui::theme::{self, Palette, metrics};
 use gpui_kit::component::ActiveTheme as _;

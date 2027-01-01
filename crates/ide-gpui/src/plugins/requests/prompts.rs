@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
-pub(super) fn level(level: NotificationLevel) -> Level {
+pub(in crate::plugins) fn level(level: NotificationLevel) -> Level {
     match level {
         NotificationLevel::Error => Level::Error,
         NotificationLevel::Warning => Level::Warning,
@@ -135,7 +135,7 @@ fn dom_key(key: &Keystroke) -> String {
 }
 
 /// Whether `plugin` may call the API `cap` is for.
-pub(super) struct ApiQuestion {
+pub(in crate::plugins) struct ApiQuestion {
     pub plugin: PluginInfo,
     pub cap: CapabilityInfo,
     pub shown: Rc<()>,
@@ -183,7 +183,12 @@ impl Workspace {
     }
 
     /// Asks about the APIs a running plugin calls, once no other question is on screen.
-    pub(super) fn ask_apis(&mut self, questions: Vec<ApiQuestion>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::plugins) fn ask_apis(
+        &mut self,
+        questions: Vec<ApiQuestion>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.plugin_prompts.apis.extend(questions);
         self.next_plugin_prompt(window, cx);
     }

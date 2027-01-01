@@ -425,21 +425,17 @@ impl Render for SettingsView {
             .on_click(|_, window, cx| window.close_dialog(cx));
         let apply = {
             let draft = self.draft.clone();
-            Button::new("settings-apply")
-                .label(tr("Apply"))
-                .small()
-                .disabled(!modified || applying)
-                .on_click(move |_, window, cx| crate::plugins::settings::apply(&draft, false, window, cx).detach())
+            Button::new("settings-apply").label(tr("Apply")).small().disabled(!modified || applying).on_click(
+                move |_, window, cx| crate::plugins::page::settings::apply(&draft, false, window, cx).detach(),
+            )
         };
-        let ok = {
-            let draft = self.draft.clone();
-            Button::new("settings-ok")
-                .label(tr("OK"))
-                .primary()
-                .small()
-                .disabled(applying)
-                .on_click(move |_, window, cx| crate::plugins::settings::apply(&draft, true, window, cx).detach())
-        };
+        let ok =
+            {
+                let draft = self.draft.clone();
+                Button::new("settings-ok").label(tr("OK")).primary().small().disabled(applying).on_click(
+                    move |_, window, cx| crate::plugins::page::settings::apply(&draft, true, window, cx).detach(),
+                )
+            };
         div()
             .key_context("SettingsDialog")
             .flex()
