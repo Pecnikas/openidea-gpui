@@ -1,0 +1,13 @@
+Index: module/a.txt
+===================================================================
+--- module/a.txt	(revision 1)
++++ module/a.txt	(working copy)
+@@ -4 +4 @@
+-four
++4
+
+Property changes on: module/a.txt
+___
+Added: x
+## -0,0 +1 ##
++y

@@ -170,8 +170,10 @@ pub(crate) fn terminal_env(user: &BTreeMap<String, String>) -> BTreeMap<String, 
     env.insert("COLORTERM".to_owned(), "truecolor".to_owned());
     env.insert("TERM_PROGRAM".to_owned(), "OpenIDEA".to_owned());
     env.insert("TERM_PROGRAM_VERSION".to_owned(), env!("CARGO_PKG_VERSION").to_owned());
+    // Linux: the IDE's own environment has a UTF-8 locale that is installed ([`ide_core::locale`]). `en_US.UTF-8` often
+    // is not, and would put programs back to ASCII.
     let has_lang = user.contains_key("LANG") || std::env::var_os("LANG").is_some_and(|v| !v.is_empty());
-    if !has_lang {
+    if !has_lang && !cfg!(target_os = "linux") {
         env.insert("LANG".to_owned(), "en_US.UTF-8".to_owned());
     }
     env.extend(user.iter().map(|(k, v)| (k.clone(), v.clone())));

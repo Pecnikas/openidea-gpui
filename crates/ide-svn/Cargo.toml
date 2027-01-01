@@ -16,6 +16,10 @@ quick-xml = "0.42"
 tempfile.workspace = true
 which = "8"
 
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
 

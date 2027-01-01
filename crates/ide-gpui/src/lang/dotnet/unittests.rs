@@ -550,9 +550,7 @@ impl UnitTestsPanel {
     /// Runs, debugs or covers the selected tests, or all of them.
     pub fn start(&mut self, mode: Mode, cx: &mut Context<Self>) {
         let runs = self.tests.runs(&self.selected);
-        if runs.is_empty() {
-            return;
-        }
+        let Some(first) = runs.first().cloned() else { return };
         if mode != Mode::Run && runs.len() > 1 {
             let text = "Select the tests of one project to debug them or run them with coverage.";
             return cx.emit(UnitTestsEvent::Tell(text.into()));
@@ -562,8 +560,8 @@ impl UnitTestsPanel {
         }
         cx.emit(match mode {
             Mode::Run => UnitTestsEvent::Run(runs.into()),
-            Mode::Debug => UnitTestsEvent::Debug(Box::new(runs.into_iter().next().unwrap())),
-            Mode::Coverage => UnitTestsEvent::Coverage(Box::new(runs.into_iter().next().unwrap())),
+            Mode::Debug => UnitTestsEvent::Debug(Box::new(first)),
+            Mode::Coverage => UnitTestsEvent::Coverage(Box::new(first)),
         });
         cx.notify();
     }
