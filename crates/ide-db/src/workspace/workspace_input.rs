@@ -2,7 +2,7 @@
 use crate::conn::db_err;
 use crate::engine::jdbc::WorkspaceDuckDbSource;
 use crate::manager::DbManager;
-use crate::source::route::RouteUse;
+use crate::manager::route::RouteUse;
 use crate::{DataSource, DbDriver, Pool, sql};
 use futures::TryStreamExt;
 use ide_core::{CancellationToken, IdeError, IdeResult, error::ErrorKind};

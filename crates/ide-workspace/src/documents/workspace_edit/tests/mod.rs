@@ -669,6 +669,15 @@ fn a_file_cut_short_by_undo_is_put_back_in_place_by_its_rollback() {
         [(2, false, false), (usize::MAX, false, false), (2, true, false), (2, false, true)]
     {
         let tmp = tempfile::tempdir().unwrap();
+        if locked {
+            use std::os::unix::fs::PermissionsExt;
+            let probe = tmp.path().join("probe");
+            fs::write(&probe, "").unwrap();
+            fs::set_permissions(&probe, fs::Permissions::from_mode(0o444)).unwrap();
+            if fs::OpenOptions::new().write(true).open(&probe).is_ok() {
+                return ide_core::needs::skipped("not-root", "root ignores file permissions");
+            }
+        }
         let file = tmp.path().join("a.txt");
         let link = tmp.path().join("b.txt");
         fs::write(&file, "old\n").unwrap();

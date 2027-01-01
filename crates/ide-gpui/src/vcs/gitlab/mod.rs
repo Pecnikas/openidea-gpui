@@ -242,7 +242,7 @@ pub fn status_label(status: &str) -> String {
     }
 }
 
-/// "3 minutes ago" for an ISO time, as the web shows it.
+/// "3 minutes ago" for an ISO time.
 pub fn ago(iso: Option<&str>) -> String {
     let Some(at) = iso.and_then(|s| s.parse::<jiff::Timestamp>().ok()) else { return String::new() };
     ago_from(at, jiff::Timestamp::now())
