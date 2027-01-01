@@ -11,9 +11,9 @@ description: "OpenIDEA 的设置保存在哪里、全局文件与项目文件如
 
 1. 内置默认值。
 2. 全局文件，即配置目录中的 `settings.toml`：
-   - macOS：`~/Library/Application Support/ai.l0ng.openidea/settings.toml`
-   - Windows：`%APPDATA%\ai.l0ng.openidea\settings.toml`
-   - Linux：`~/.config/ai.l0ng.openidea/settings.toml`
+   - macOS：`~/Library/Application Support/io.github.pecnikas.openidea-gpui/settings.toml`
+   - Windows：`%APPDATA%\io.github.pecnikas.openidea-gpui\settings.toml`
+   - Linux：`~/.config/io.github.pecnikas.openidea-gpui/settings.toml`
 3. 项目文件 `<项目>/.openidea/settings.toml`，在设置页选中 **此项目** 并保存时写入。
 
 每个文件只保存与下层不同的值。表（table）按键逐个合并；而单个值或数组会整个替换下层的值（例如在项目中设置 `files.exclude`，会替换全局的整个列表）。
@@ -228,4 +228,4 @@ exclude = ["**/.git", "**/node_modules", "**/target", "**/dist"]
 | `externalTools`                                  | 工具 › 外部工具中的条目。                                                                                                       |
 | `[plugins.<plugin-id>]`                          | 插件声明的设置。                                                                                                                |
 
-完整的配置键和默认值见源码：[`crates/ide-core/src/settings.rs`](https://github.com/l0ng-ai/openidea/blob/main/crates/ide-core/src/settings.rs) 及同目录下的其他 `*_settings.rs` 文件。
+完整的配置键和默认值见源码：[`crates/ide-core/src/config/settings.rs`](https://github.com/Pecnikas/openidea-gpui/blob/main/crates/ide-core/src/config/settings.rs) 及同目录下的其他 `*_settings.rs` 文件。
