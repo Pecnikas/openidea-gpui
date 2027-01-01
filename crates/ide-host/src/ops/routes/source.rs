@@ -270,6 +270,11 @@ impl<'a> Source<'a> {
         (offset < found.outer.end).then(|| found.outer.clone())
     }
 
+    /// Every literal, with its quotes.
+    pub fn literal_ranges(&self) -> impl Iterator<Item = Range<usize>> + '_ {
+        self.literals.iter().map(|l| l.outer.clone())
+    }
+
     /// What is between the quotes of every literal.
     pub fn literal_texts(&self) -> impl Iterator<Item = &str> {
         self.literals.iter().map(|l| &self.text[l.inner.clone()])

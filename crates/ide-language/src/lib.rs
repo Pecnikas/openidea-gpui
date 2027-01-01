@@ -53,7 +53,7 @@ pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKi
 pub use syntax::{DieselColumn, DieselModel, DieselTable};
 pub use syntax::{
     DocstringStyle, PYTHON_INSPECTIONS, PythonFile, PythonFix, PythonImport, PythonInspection, PythonMethod,
-    PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
+    PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of, python_imports,
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
 pub use syntax::{

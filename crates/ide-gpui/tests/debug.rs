@@ -2972,6 +2972,7 @@ fn value(name: &str, value: &str, type_name: &str) -> ide_gpui::debug::Node {
         variable: None,
         evaluate_name: None,
         read_only: true,
+        shape: None,
     }
 }
 

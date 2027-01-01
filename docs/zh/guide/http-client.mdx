@@ -299,9 +299,9 @@ Flask、FastAPI 和 Starlette 的路由也会建立索引，来源是导入了�
 - 在其他模块注册的蓝图和路由器会顺着导入找到，经由包的 `__init__.py` 转手导入的也一样。路径、前缀或方法列表可以是模块常量或配置属性（`settings = Settings()` 时的 `settings.API_V1_STR`），用 `+` 拼接或写在 f-string 里（`f"{settings.API_V1_STR}/users"`）也可以；只有运行时才能确定路径或前缀的路由（计算出的值）不会列出，以免显示错误的 URL。
 - 只有已知应用、蓝图或路由器上的装饰器才算路由，测试里的 `@mock.patch(...)` 不算。
 - 路径参数写成 `{name}`（Flask 的 `<int:id>` 变成 `{id}`）。这些路由会出现在随处搜索的 **端点** 标签页中，在 `.http` 文件里参与补全，请求 URL 也能跳转到对应的视图函数。
-- 每个路由旁有生成请求的边栏图标，保存文件时更新，请求发往 `http://127.0.0.1:5000`（Flask）或 `http://127.0.0.1:8000`（FastAPI、Starlette、Django）。FastAPI 的请求带有函数的查询参数及其默认值，函数接收模型时还带有 JSON 请求体。可在 **设置 › 编辑器 › 常规 › 边栏图标** 中用 **Python web routes** 关闭。
+- 每个路由旁有生成请求的边栏图标，保存文件时更新，请求发往 `http://127.0.0.1:5000`（Flask）或 `http://127.0.0.1:8000`（FastAPI、Starlette、Django）。FastAPI 的请求带有函数的查询参数及其默认值，函数接收 Pydantic 模型时还带有包含其字段的 JSON 请求体：有默认值的用默认值，否则用该类型的示例值；继承的字段、别名、枚举和嵌套模型会顺着项目的导入查找。可在 **设置 › 编辑器 › 常规 › 边栏图标** 中用 **Python web routes** 关闭。
 - WebSocket 路由的方法显示为 `WS`，生成的请求是握手请求。
-- 在 Python 客户端调用的路径上（`client.get("/items/1")`、`await ac.post(f"/items/{id}")`、`client.websocket_connect("/ws")`）使用 **转到声明**，会打开响应它的路由。完整 URL 支持 `localhost`、`127.0.0.1`、`testserver` 和 `test`。
+- 在 Python 客户端调用的路径上（`client.get("/items/1")`、`await ac.post(f"/items/{id}")`、`client.websocket_connect("/ws")`）使用 **转到声明**，会打开响应它的路由。完整 URL 支持 `localhost`、`127.0.0.1`、`testserver` 和 `test`。反过来，在这些框架的路由上使用 **查找客户端** 会列出它响应的调用及其所在的测试。
 
 ### Django
 
