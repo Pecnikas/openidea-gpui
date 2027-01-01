@@ -1,6 +1,5 @@
 //! Variables made up on the spot: `$uuid`, `$random`, time.
 
-
 pub(super) fn dynamic(name: &str) -> Option<String> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
     match name {
