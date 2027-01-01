@@ -1645,8 +1645,10 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].dependency.package, "@types/node");
         assert_eq!(found[0].versions, ["20.11.0", "18.19.3"]);
-        // Inspections (no offset) and positions outside a version ask nothing.
-        assert!(dependency_versions(&host, "main", info.id, None, RequestId(421)).await.unwrap().is_empty());
+        // Without an offset every dependency is asked for: `^20` takes the newest version already.
+        let all = dependency_versions(&host, "main", info.id, None, RequestId(421)).await.unwrap();
+        assert!(all.len() == 1 && all[0].update.is_none());
+        // Outside of a version nothing is.
         assert!(dependency_versions(&host, "main", info.id, Some(2), RequestId(422)).await.unwrap().is_empty());
         host.close_project("main");
     }
