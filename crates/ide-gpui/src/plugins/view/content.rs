@@ -353,7 +353,7 @@ impl Render for ContentView {
 impl Workspace {
     /// Shows an output channel of a plugin in a tab of its own, at its end; an open one that was scrolled up stays
     /// where it is.
-    pub(super) fn reveal_plugin_output(
+    pub(in crate::plugins) fn reveal_plugin_output(
         &mut self,
         plugin: &str,
         channel: &str,
@@ -378,7 +378,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn plugin_output_changed(
+    pub(in crate::plugins) fn plugin_output_changed(
         &mut self,
         plugin: &str,
         channel: &str,
@@ -392,7 +392,7 @@ impl Workspace {
         }
     }
 
-    pub(super) fn open_plugin_content(
+    pub(in crate::plugins) fn open_plugin_content(
         &mut self,
         plugin: &str,
         tab: ContentTab,
@@ -423,7 +423,7 @@ impl Workspace {
         self.editors.read(cx).extra(key)?.downcast().ok()
     }
 
-    pub(super) fn plugin_content_reply(
+    pub(in crate::plugins) fn plugin_content_reply(
         &mut self,
         plugin: &str,
         request: &str,
@@ -457,7 +457,7 @@ impl Workspace {
 
     /// A plugin's two texts in the diff viewer, scrolled to `at`; `name` picks the highlighting and is no file of the
     /// disk.
-    pub(super) fn plugin_diff(
+    pub(in crate::plugins) fn plugin_diff(
         &mut self,
         diff: &ide_plugin::FileDiff,
         name: &str,

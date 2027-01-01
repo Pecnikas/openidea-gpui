@@ -1,9 +1,9 @@
 //! A plugin's change review (`review = true` of `contributes.views`): the files it compares as a tree like the Commit
 //! window's, with the diff of the selected one beneath, and the discussions it keeps on the lines of a diff.
 
-use super::ui::{self, MenuEntry};
-use super::view::{Line, lines_of};
+use super::{Line, lines_of};
 use crate::backend::Backend;
+use crate::plugins::ui::{self, MenuEntry};
 use crate::shell::workspace::Workspace;
 use crate::ui::ctxpop::{self, Row as MenuRow};
 use crate::ui::icons;
@@ -73,7 +73,7 @@ const DISCUSSION: &str = "plugin-review:";
 impl Workspace {
     /// Opens a plugin's diff with the discussions on its lines, or shows the tab `session` has already; scrolled to
     /// `at`.
-    pub(super) fn plugin_discussion(
+    pub(in crate::plugins) fn plugin_discussion(
         &mut self,
         session: &str,
         diff: &FileDiff,
@@ -777,7 +777,7 @@ impl ChangeReview {
             let press = cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.reload(Some(ReviewRequest::Tree(ViewEvent::Button { id: id.clone() })), cx)
             });
-            super::view::button(i, b, press, cx)
+            super::button(i, b, press, cx)
         });
         let own: Vec<_> = own.collect();
         div()

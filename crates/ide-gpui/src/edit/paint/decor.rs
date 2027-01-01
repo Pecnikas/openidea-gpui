@@ -66,7 +66,7 @@ pub enum MarkKind {
         places: Vec<ide_host::ops::koin::KoinPlace>,
     },
     /// A plugin's line marker.
-    Plugin(Arc<crate::plugins::markers::PluginMark>),
+    Plugin(Arc<crate::plugins::editor::markers::PluginMark>),
     /// A colour of the line, with the declaration of the variable that gives it.
     Color(Hsla, Option<(PathBuf, Pos)>),
     /// The checkbox of a Cargo feature, `package/feature`.
@@ -570,8 +570,8 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     run_targets(view, Duration::ZERO, cx);
     commands_later(view, Duration::ZERO, cx);
     crate::edit::paint::lens::later(view, crate::edit::paint::lens::AFTER, cx);
-    crate::plugins::markers::open(view, cx);
-    crate::plugins::tabtitles::refresh(view, cx);
+    crate::plugins::editor::markers::open(view, cx);
+    crate::plugins::editor::tabtitles::refresh(view, cx);
     crate::lang::native::cppcode::open(view, cx);
     crate::lang::rust::packages::cargofeatures::refresh(view, cx);
 }
@@ -579,8 +579,8 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
 pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, cx: &mut Context<DocView>) {
     use crate::backend::BackendEvent;
     use ide_core::IdeEvent;
-    crate::plugins::markers::on_event(view, event, cx);
-    crate::plugins::tabtitles::on_event(view, event, cx);
+    crate::plugins::editor::markers::on_event(view, event, cx);
+    crate::plugins::editor::tabtitles::on_event(view, event, cx);
     crate::code::hints::backend_event(view, event, cx);
     match event {
         BackendEvent::Ide(IdeEvent::VcsChanged { .. }) => changes(view, CHANGES_AFTER_VCS, cx),
@@ -670,7 +670,7 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     run_targets(view, RUN_AFTER_EDIT, cx);
     commands_later(view, RUN_AFTER_EDIT, cx);
     crate::edit::paint::lens::later(view, crate::edit::paint::lens::AFTER, cx);
-    crate::plugins::markers::edited(view, cx);
+    crate::plugins::editor::markers::edited(view, cx);
     view.fields = None;
     crate::lang::native::cppcode::edited(view, cx);
     crate::lang::rust::packages::cargofeatures::refresh(view, cx);
@@ -2025,7 +2025,7 @@ pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<
         MarkKind::Recursive | MarkKind::Suspend => {}
         MarkKind::Plugin(mark) => {
             if let Some(action) = mark.action() {
-                crate::plugins::markers::run(view, action, cx);
+                crate::plugins::editor::markers::run(view, action, cx);
                 return true;
             }
             let mut places = mark.places();

@@ -314,7 +314,7 @@ pub struct StatusBar {
     /// Projects the MCP server holds open without a window, and where their menu is open.
     pub background: Vec<ide_host::mcp::McpBackgroundProject>,
     background_menu: Option<Point<Pixels>>,
-    pub(crate) plugins: crate::plugins::status::Items,
+    pub(crate) plugins: crate::plugins::ui::status::Items,
     widths: RefCell<Widths>,
     _subscription: Subscription,
     /// The connection of a remote window.
@@ -630,7 +630,7 @@ impl StatusBar {
     }
 
     /// The items plugins show.
-    pub fn plugin_list(&self) -> &[crate::plugins::status::Item] {
+    pub fn plugin_list(&self) -> &[crate::plugins::ui::status::Item] {
         self.plugins.list()
     }
 
@@ -1909,7 +1909,7 @@ impl Render for StatusBar {
                     .text_color(p.fg)
                     .child(text)
             }))
-            .children(self.plugin_items(crate::plugins::status::Side::Left, cx))
+            .children(self.plugin_items(crate::plugins::ui::status::Side::Left, cx))
             .child(div().flex_1().min_w_0())
             .children(restricted.then(|| {
                 div().px(px(4.)).flex_none().text_color(p.warning).child(crate::app::locale::text("Restricted mode"))
@@ -1941,7 +1941,7 @@ impl Render for StatusBar {
                         this.workspace.update(cx, |w, cx| w.toggle_mcp_server(cx)).ok();
                     }))
             }))
-            .children(self.plugin_items(crate::plugins::status::Side::Right, cx))
+            .children(self.plugin_items(crate::plugins::ui::status::Side::Right, cx))
             .children(self.plugin_item_menu(cx))
             .children(more)
             .children(shown)

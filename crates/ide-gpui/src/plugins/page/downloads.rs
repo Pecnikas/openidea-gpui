@@ -1,7 +1,7 @@
 //! The marketplace part of the Plugins page that takes time: a download with its progress and Cancel, and reading the
 //! list again, with when it was last read.
 
-use super::*;
+use crate::plugins::*;
 use ide_core::{CancellationToken, error::ErrorKind};
 use ide_host::plugins::DownloadWatch;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -11,7 +11,7 @@ type Read = BTreeMap<String, (u64, Option<u64>)>;
 
 /// One install from the marketplace: the packages it reads and how much of each is here.
 #[derive(Clone, Default)]
-pub(super) struct Download {
+pub(in crate::plugins) struct Download {
     cancel: CancellationToken,
     /// Bytes read and, once the server said so, how many there are, by plugin.
     read: Arc<Mutex<Read>>,
@@ -145,12 +145,12 @@ impl PluginsPage {
         }
     }
 
-    pub(super) fn cancel_downloads(&mut self) {
+    pub(in crate::plugins) fn cancel_downloads(&mut self) {
         self.downloads.values().for_each(|d| d.cancel.cancel());
     }
 
     /// The bar with how much of plugin `id` is here, while it is downloaded.
-    pub(super) fn download_bar(&self, id: &str, cx: &App) -> Option<AnyElement> {
+    pub(in crate::plugins) fn download_bar(&self, id: &str, cx: &App) -> Option<AnyElement> {
         const WIDTH: f32 = 160.;
         let p = *theme::palette(cx);
         let (text, fraction) = self.downloads.get(id)?.state();
@@ -171,7 +171,7 @@ impl PluginsPage {
     }
 
     /// Cancel in the place of Install, while plugin `id` is downloaded.
-    pub(super) fn cancel_button(&self, id: &str, cx: &mut Context<Self>) -> Option<Button> {
+    pub(in crate::plugins) fn cancel_button(&self, id: &str, cx: &mut Context<Self>) -> Option<Button> {
         self.downloads.get(id)?;
         let (id, selector) = (id.to_owned(), format!("market-cancel-{id}"));
         Some(
@@ -188,7 +188,7 @@ impl PluginsPage {
         )
     }
 
-    pub(super) fn load_market(&mut self, refresh: bool, cx: &mut Context<Self>) {
+    pub(in crate::plugins) fn load_market(&mut self, refresh: bool, cx: &mut Context<Self>) {
         let Some(plugins) = self.backend.plugins() else { return };
         let backend = self.backend.clone();
         self.reading += usize::from(refresh);
@@ -244,7 +244,7 @@ impl PluginsPage {
     }
 
     /// The button that reads the marketplace again, and when it was last read.
-    pub(super) fn list_status(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    pub(in crate::plugins) fn list_status(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         use crate::app::locale::{message, text};
         let p = *theme::palette(cx);
         let failed = self.market_error.clone().filter(|_| self.reading == 0);

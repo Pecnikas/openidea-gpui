@@ -1,7 +1,11 @@
 //! What plugins declare for the window's menus, toolbars and status bar, projected onto the app's own widgets: the
 //! entries of a menu whose `when` holds, as rows of [`crate::ui::ctxpop`] that dispatch [`RunCommand`].
 
-use super::when::{self, Facts};
+pub mod buildtools;
+pub mod console;
+pub mod status;
+pub mod when;
+
 use crate::backend::Backend;
 use crate::ui::ctxpop::Row;
 use crate::ui::theme::{self, metrics};
@@ -13,6 +17,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use when::Facts;
 
 /// Runs a plugin's command with what a menu says it is about.
 #[derive(Clone, Debug, Default, PartialEq, Action, serde::Serialize, serde::Deserialize, Eq)]
