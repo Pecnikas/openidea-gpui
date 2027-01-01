@@ -3,7 +3,7 @@ use crate::cpptests::{CppFramework, parser};
 use crate::testtree::{Event, Results, Status};
 use serde::Deserialize;
 
-/// A failure's output and the values Show Diff opens for it, from l0ng-ai/openidea's tests of the same readers.
+/// A failure's output and the values Show Diff opens for it.
 #[derive(Deserialize)]
 struct Case {
     name: String,
