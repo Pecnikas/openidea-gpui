@@ -39,7 +39,7 @@ Everything a job keeps is in `/var/lib/openidea-ci`, or in `$OPENIDEA_CI_ROOT`:
 | `home/`   | The test user's home. Only the downloads of Cargo, rustup, Maven, Gradle, npm and Go outlive a job  | 2 to 6 GB each                            |
 | `tools/`  | Node, Go, Maven, Gradle and Swift                                                                   | one version of each                       |
 
-A folder over its limit is emptied at the start of the next job, which then builds from scratch.
+`target/` is checked at the start and at the end of every job, the downloads at the start. A folder over its limit is emptied; without `target/` the next job builds from scratch.
 
 - **Memory:** Cargo starts one compiler per 1.5 GB of memory.
 - **Debugger:** `ptrace_scope` stays at Ubuntu's default, 1. A debugger may still start a program itself, and the debug session of `everything.rs` passes with it.
