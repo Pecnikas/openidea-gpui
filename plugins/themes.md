@@ -260,6 +260,8 @@ The full table is `UI_KEYS` in [`src/features/plugins/intellijTheme.ts`](../src/
 | `--syn-self`, `--syn-keyword-arg`, `--syn-docstring`, `--syn-predefined` | `PY.SELF_PARAMETER`, `PY.KEYWORD_ARGUMENT`, `PY.DOC_COMMENT`, `PY.BUILTIN_NAME` |
 | `--ansi-*` | `CONSOLE_*_OUTPUT` (`CONSOLE_DARKGRAY_OUTPUT` is bright black, `CONSOLE_GRAY_OUTPUT` white) |
 
+`--syn-dsl-structure`, `--syn-dsl-entry`, `--syn-dsl-call`, `--syn-dsl-name` and `--syn-dsl-parameter` colour the words of Kotlin DSLs (Ktor, Koin, coroutines) and have no `.icls` option. A theme that sets none of them gives these words its function, annotation and escape colours.
+
 The full tables are `ICLS_COLORS` and `ICLS_ATTRIBUTES` in the same file. An
 attribute written as `<value />` has no colours of its own and shows as plain
 text (`TEXT`'s foreground), as in IntelliJ, not with the parent scheme's colour.
