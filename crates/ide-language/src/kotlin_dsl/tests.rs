@@ -472,3 +472,19 @@ class None : MyImplBase() { override fun a() { } }
         ]
     );
 }
+
+#[test]
+fn infix_extensions_of_kotlin_are_known() {
+    let text = "fun a(to: Int) { val x = mapOf(\"a\" to 1, b to (2)); for (i in 0 until 9 step 2) f(to) }";
+    let want =
+        ["PackageCall: mapOf", "ExtensionCall: to", "ExtensionCall: to", "ExtensionCall: until", "ExtensionCall: step"];
+    assert_eq!(words(text), want);
+}
+
+#[test]
+fn the_body_of_a_class_is_no_lambda() {
+    let text = "class A : Base() {\n    val x = 1\n}\nfun a() = run { 1 }";
+    let found = kotlin_paints(text, KtorVersion::default());
+    let braces = found.iter().filter(|(_, role)| *role == KotlinRole::LambdaBrace);
+    assert_eq!(braces.map(|(range, _)| range.start).collect::<Vec<_>>(), [text.find("{ 1").unwrap(), text.len() - 1]);
+}

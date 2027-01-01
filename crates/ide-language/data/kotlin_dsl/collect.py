@@ -61,6 +61,9 @@ def blank(text):
         elif text.startswith('"""', i):
             end = text.find('"""', i + 3)
             end = n if end < 0 else end + 3
+            # More quotes before the closing ones belong to the string.
+            while 0 < end < n and text[end] == '"':
+                end += 1
         elif text[i] in "\"'":
             end = i + 1
             while end < n and text[end] != text[i] and text[end] != "\n":
