@@ -10,6 +10,7 @@ anyhow = "1"
 base64.workspace = true
 dunce.workspace = true
 encoding_rs.workspace = true
+parking_lot.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 specta.workspace = true

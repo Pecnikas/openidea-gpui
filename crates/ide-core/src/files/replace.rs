@@ -1,9 +1,10 @@
 //! Replacing files atomically where another process may have the target open.
 
+use parking_lot::{Condvar, Mutex};
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 static TARGETS: Mutex<BTreeSet<Arc<PathBuf>>> = Mutex::new(BTreeSet::new());
@@ -15,7 +16,7 @@ pub struct TargetGuard(Arc<PathBuf>);
 
 impl Drop for TargetGuard {
     fn drop(&mut self) {
-        TARGETS.lock().unwrap().remove(&self.0);
+        TARGETS.lock().remove(&self.0);
         RELEASED.notify_all();
     }
 }
@@ -43,12 +44,12 @@ fn try_claim(targets: &mut BTreeSet<Arc<PathBuf>>, key: &Arc<PathBuf>) -> Option
 /// A streaming commit holds this lock for a full read of the published file to verify its contents.
 pub fn lock_target(path: &Path) -> TargetGuard {
     let key = target_key(path);
-    let mut targets = TARGETS.lock().unwrap();
+    let mut targets = TARGETS.lock();
     loop {
         if let Some(guard) = try_claim(&mut targets, &key) {
             return guard;
         }
-        targets = RELEASED.wait(targets).unwrap();
+        RELEASED.wait(&mut targets);
     }
 }
 
@@ -127,7 +128,7 @@ mod tests {
 
         let try_lock = |path: &Path| {
             let key = target_key(path);
-            try_claim(&mut TARGETS.lock().unwrap(), &key)
+            try_claim(&mut TARGETS.lock(), &key)
         };
         assert!(try_lock(&alias).is_none());
         let _other = try_lock(&dir.path().join("other")).expect("unrelated write");

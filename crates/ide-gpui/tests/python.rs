@@ -111,7 +111,7 @@ fn the_chosen_interpreter_reaches_basedpyright_and_a_vanished_one_is_invalid(cx:
         std::fs::read_to_string(&settings).is_ok_and(|s| s.contains("envs/with-lib/bin/python"))
     });
     let p = python.clone();
-    rig.until("the label follows", move |cx| {
+    rig.until_clocked("the label follows", move |cx| {
         p.read_with(cx, |p, _| p.status().and_then(|s| s.python.clone()))
             .is_some_and(|py| py.ends_with("envs/with-lib/bin/python"))
     });
@@ -131,7 +131,7 @@ fn the_chosen_interpreter_reaches_basedpyright_and_a_vanished_one_is_invalid(cx:
     std::fs::remove_dir_all(root.join("envs")).unwrap();
     rig.cx.update(|_, cx| python.update(cx, |p, cx| p.refresh(cx)));
     let p = python.clone();
-    rig.until("the invalid interpreter", move |cx| {
+    rig.until_clocked("the invalid interpreter", move |cx| {
         p.read_with(cx, |p, _| !p.busy() && p.status().is_some_and(|s| s.invalid()))
     });
     assert_eq!(label(&rig, &python).as_deref(), Some("Invalid interpreter"));

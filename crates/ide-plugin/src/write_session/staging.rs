@@ -23,7 +23,12 @@ impl Staged {
                 {
                     use rustix::fs::{Mode, OFlags, openat};
                     let flags = OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
-                    Ok(File::from(openat(&directory, path.file_name().unwrap(), flags, Mode::RUSR | Mode::WUSR)?))
+                    Ok(File::from(openat(
+                        &directory,
+                        path.file_name().unwrap_or_default(),
+                        flags,
+                        Mode::RUSR | Mode::WUSR,
+                    )?))
                 }
                 #[cfg(windows)]
                 create_private(path)
@@ -38,7 +43,7 @@ impl Staged {
     }
 
     pub fn file(&mut self) -> &mut File {
-        self.file.as_mut().unwrap()
+        self.file.as_mut().expect("only retain takes the file, and it takes self")
     }
 
     pub fn path(&self) -> &Path {
@@ -56,7 +61,7 @@ impl Drop for Staged {
     fn drop(&mut self) {
         let Some(file) = &self.file else { return };
         #[cfg(unix)]
-        let result = discard(&self.parent, self.path.file_name().unwrap(), file);
+        let result = discard(&self.parent, self.path.file_name().unwrap_or_default(), file);
         #[cfg(windows)]
         let result = discard(file);
         if let Err(e) = result {

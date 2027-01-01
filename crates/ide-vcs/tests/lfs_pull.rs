@@ -11,7 +11,7 @@ fn git(root: &Path, args: &[&str]) -> String {
 #[test]
 fn pull_sets_up_lfs_despite_an_existing_hook_and_downloads_the_objects() {
     if Command::new("git").args(["lfs", "version"]).output().is_ok_and(|out| !out.status.success()) {
-        eprintln!("git-lfs is not installed; skipping");
+        ide_core::needs::skipped("git-lfs", "git-lfs is not installed");
         return;
     }
     // No global or system LFS filters, so the repository's own setup is what runs.

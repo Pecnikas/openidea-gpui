@@ -811,7 +811,7 @@ async fn gopls_large_file_semantic_tokens_by_range() {
     let tokens = mgr.semantic_tokens_range(doc, range, Default::default()).await.unwrap().unwrap();
     let types: Vec<&str> = tokens.data.chunks(5).map(|t| tokens.token_types[t[3] as usize].as_str()).collect();
     assert!(tokens.data.chunks(5).all(|t| (first..=first + 2).contains(&t[0])), "{:?}", tokens.data);
-    for kind in ["function", "parameter", "type", "variable"] {
+    for kind in ["function", "parameter", "type", "property"] {
         assert!(types.contains(&kind), "{kind} missing from {types:?}");
     }
     tokio::time::timeout(Duration::from_secs(10), mgr.shutdown_all()).await.unwrap();
@@ -1721,7 +1721,7 @@ const MDX_BUTTON: &str =
 const MDX_DOC: &str = "import { Button } from \"./Button\"\n\nexport const count = 2\n\n# Hello\n\n<Button label=\"hi\" />\n\n<Button label={count} />\n\n{count.toFixed()}\n";
 
 /// The MDX Language Server with the `typescript.tsdk` the launcher adds. Set
-/// `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @mdx-js/language-server
+/// `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @mdx-js/language-server@0.6.4
 /// typescript@6 @types/react`; the project is created inside it, so that it
 /// resolves the React types.
 #[tokio::test(flavor = "multi_thread")]
