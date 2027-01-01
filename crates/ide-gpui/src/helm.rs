@@ -117,18 +117,7 @@ impl InputHighlighter for LayeredHighlighter {
         range: &Range<usize>,
         resolver: &dyn HighlightStyleResolver,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
-        // The tokens are in order and do not overlap: only those in `range` are styled.
-        let first = self.tokens.partition_point(|(r, _)| r.end <= range.start);
-        let tokens: Vec<_> = self.tokens[first..]
-            .iter()
-            .take_while(|(r, _)| r.start < range.end)
-            .map(|(r, name)| {
-                (
-                    r.clone(),
-                    if name.is_empty() { HighlightStyle::default() } else { resolver.style(name).unwrap_or_default() },
-                )
-            })
-            .collect();
+        let tokens = token_styles(self.language, &self.tokens, range, resolver);
         overlay(self.tree.styles(range, resolver), &self.actions, &tokens, range)
     }
 
@@ -140,6 +129,19 @@ impl InputHighlighter for LayeredHighlighter {
             _ => Vec::new(),
         }
     }
+}
+
+/// The styles a theme gives the tokens of `language` in `range`.
+pub(crate) fn token_styles(
+    language: &str,
+    tokens: &[Token],
+    range: &Range<usize>,
+    resolver: &dyn HighlightStyleResolver,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    // The tokens are in order and do not overlap: only those in `range` are styled.
+    let first = tokens.partition_point(|(r, _)| r.end <= range.start);
+    let style = |name: &str| resolver.style_in(language, name).filter(|_| !name.is_empty()).unwrap_or_default();
+    tokens[first..].iter().take_while(|(r, _)| r.start < range.end).map(|(r, name)| (r.clone(), style(name))).collect()
 }
 
 /// Replaces `base` (ordered runs covering `range`) inside `actions` with the runs of `tokens`,
