@@ -5,7 +5,7 @@ description: "查找日志，以及解决常见问题：受限模式、缺少代
 
 ## 查找日志
 
-**帮助 › 在访达中显示日志**（macOS）、**帮助 › 在资源管理器中显示日志**（Windows）或 **帮助 › 在文件管理器中显示日志**（Linux）会打开日志目录并选中当前日志。日志文件名为 `openidea.<日期>.log`。日志位置以及如何用 `RUST_LOG` 输出更详细的日志，参见[数据目录与日志](/zh/reference/data-directories)。
+OpenIDEA 把日志写到标准输出。在终端中用 `RUST_LOG=info` 启动应用即可看到。参见[数据目录与日志](/zh/reference/data-directories)。
 
 ## 什么都运行不了，也没有代码洞察
 
@@ -33,7 +33,7 @@ Java 语言服务器（jdtls）会分析它导入的每个模块，所以大型 
 
 ## 结果过期或不正确
 
-如果导航、搜索或高亮与文件内容不符，用 **文件 › 清除缓存…** 并选择 **清除并重启** 重建缓存。符号索引总会重建。语言服务器保留了旧的项目数据时，再勾选 **清除语言服务器工作区（Java 导入数据和索引）**；构建文件出问题后，可以勾选 **清除构建工具缓存（Maven / Gradle 同步结果）**。
+如果导航、搜索或高亮与文件内容不符，请退出 OpenIDEA，删除[数据文件夹](/zh/reference/data-directories)中的 `index/` 和 `cache/`。语言服务器保留了旧的项目数据时，再删除 `lsp/`。这些内容都会重新建立。
 
 ## 快捷键没有反应
 
@@ -45,26 +45,6 @@ Java 语言服务器（jdtls）会分析它导入的每个模块，所以大型 
 
 Windows 安装包目前还没有代码签名，Microsoft Defender SmartScreen 可能提示“未知发布者”。点击 **更多信息**，再点击 **仍要运行**。参见[安装](/zh/guide/install)。
 
-## Linux 上窗口空白或无响应
-
-在部分 Wayland 环境中，WebKitGTK 的 DMA-BUF 渲染器会出错。在使用 NVIDIA 驱动的 Wayland 会话中，OpenIDEA 会为自身关闭驱动的显式同步（`__NV_DISABLE_EXPLICIT_SYNC=1`），这样既能避开问题，又能保留该渲染器。如果在其他环境下窗口一片空白、显示异常，或启动几秒后键盘和鼠标都没有反应，先退出 OpenIDEA，再在终端中通过 XWayland 启动：
-
-```sh
-GDK_BACKEND=x11 ./OpenIDEA_<version>_amd64.AppImage
-```
-
-这样页面仍由 GPU 绘制；在非整数缩放比例下，窗口可能不够清晰。如果仍有问题，改为关闭 DMA-BUF 渲染器启动：
-
-```sh
-WEBKIT_DISABLE_DMABUF_RENDERER=1 ./OpenIDEA_<version>_amd64.AppImage
-```
-
-这样页面不再用 GPU 绘制，拖动较大的面板可能变慢。使用 deb 或 rpm 包时，如果希望从应用菜单启动也带上其中一个设置，把 `/usr/share/applications/OpenIDEA.desktop` 复制到 `~/.local/share/applications/`，并修改其中的 `Exec=` 一行，例如改成 `Exec=env GDK_BACKEND=x11 openidea`。
-
-## 启动时提示数据目录错误并退出
-
-`OPENIDEA_LOCAL_DATA_DIR` 被设成了相对路径或不可写的文件夹。修正或删除这个变量即可。参见[数据目录与日志](/zh/reference/data-directories)。
-
 ## 设置不生效
 
 如果手动编辑的 `settings.toml` 无法解析，或者某个值类型不对，OpenIDEA 会忽略整个文件，并在日志中写入类似 “has invalid settings, ignoring it” 的警告。修正文件，或改用设置窗口修改（设置窗口写入的 TOML 一定有效）。参见[设置项](/zh/reference/settings)。
@@ -72,7 +52,6 @@ WEBKIT_DISABLE_DMABUF_RENDERER=1 ./OpenIDEA_<version>_amd64.AppImage
 ## 下载或更新缓慢、失败
 
 - 检查 **设置 › 外观与行为 › 系统设置 › HTTP 代理**。**检查连接…** 可以用当前代理设置测试某个 URL。
-- 在国内，可以在 **设置 › 外观与行为 › 系统设置 › 更新** 中把 **更新源** 设为 **CNB（国内镜像）**。下载失败或被取消时，通知中会提供改用另一个来源重试的按钮。
 
 ## 报告问题
 
