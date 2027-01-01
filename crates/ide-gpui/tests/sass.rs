@@ -42,7 +42,7 @@ fn members_of_a_used_file_complete_and_open(cx: &mut TestAppContext) {
             w.active_editor(cx).is_some_and(|v| {
                 let v = v.read(cx);
                 let s = v.state.read(cx);
-                v.path == tokens && ide_gpui::lsp::pos_at(s.text(), s.cursor()).line == 1
+                v.path == tokens && ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line == 1
             })
         })
     });

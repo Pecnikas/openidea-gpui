@@ -1,3 +1,11 @@
+pub mod django;
+pub mod plots;
+pub mod pydantic_fields;
+pub mod pytest_fixture_types;
+pub(in crate::ops) mod pytest_fixtures;
+pub mod python_stubs;
+pub mod rst;
+
 use crate::project::Project;
 use ide_core::IdeResult;
 use ide_dap::LaunchConfig;

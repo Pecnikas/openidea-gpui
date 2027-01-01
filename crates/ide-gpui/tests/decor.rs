@@ -9,9 +9,9 @@ use gpui_kit::component::input::{FoldRange, Position, RopeExt as _};
 use gpui_kit::{Entity, EntityInputHandler as _, TestAppContext};
 use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};
 use ide_gpui::backend::BackendEvent;
-use ide_gpui::decor;
-use ide_gpui::editor::DocView;
-use ide_gpui::theme::Palette;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::edit::paint::decor;
+use ide_gpui::ui::theme::Palette;
 use std::path::Path;
 
 fn open(rig: &mut Rig, name: &str) -> Entity<DocView> {
@@ -219,7 +219,7 @@ fn the_outline_feeds_breadcrumbs_sticky_lines_and_the_status_path(cx: &mut TestA
     state.update_in(&mut rig.cx, |s, window, cx| s.set_cursor_position(Position::new(5, 4), window, cx));
     let root = rig.project();
     let labels = view.read_with(&rig.cx, |v, cx| {
-        ide_gpui::deco_ui::crumbs(v, Some(&root), cx).into_iter().map(|c| c.label).collect::<Vec<_>>()
+        ide_gpui::edit::paint::deco_ui::crumbs(v, Some(&root), cx).into_iter().map(|c| c.label).collect::<Vec<_>>()
     });
     assert_eq!(&labels[1..4], ["src", "main.rs", "impl Shop"].map(String::from).as_slice().get(0..3).unwrap());
     assert!(labels.last().unwrap().contains("open"));
@@ -239,8 +239,8 @@ fn the_outline_feeds_breadcrumbs_sticky_lines_and_the_status_path(cx: &mut TestA
         let at = s.text().line_start_offset(s.visible_row_range().unwrap().start);
         let code_x = s.range_to_bounds(&(at..at)).unwrap().left();
         (
-            ide_gpui::deco_ui::sticky_columns(v, cx).unwrap(),
-            ide_gpui::deco_ui::pinned(v, cx),
+            ide_gpui::edit::paint::deco_ui::sticky_columns(v, cx).unwrap(),
+            ide_gpui::edit::paint::deco_ui::pinned(v, cx),
             code_x,
             s.input_bounds().left(),
         )
@@ -350,7 +350,7 @@ fn the_status_bar_branch_opens_its_popup_and_the_theme_has_a_current_line(cx: &m
 #[gpui_kit::test]
 fn f2_and_shift_f2_walk_the_problems(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"one\ntwo bad\nthree bad\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(&mut rig, "a.txt");
     let file = rig.project().join("a.txt");
     fake_diagnostics(
@@ -588,7 +588,7 @@ fn the_hunk_popup_marks_the_changed_words_until_it_closes(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn a_style_sheet_shows_its_colours_and_paints_them_behind_the_text_on_request(cx: &mut TestAppContext) {
-    use ide_gpui::decor::MarkKind;
+    use ide_gpui::edit::paint::decor::MarkKind;
     let css = "a {\n  color: #ff0000;\n  background: var(--brand);\n}\n";
     let mut rig =
         common::rig_with(cx, &[("a.css", css.as_bytes()), ("vars.css", b":root {\n  --brand: #336699;\n}\n")]);
@@ -600,7 +600,7 @@ fn a_style_sheet_shows_its_colours_and_paints_them_behind_the_text_on_request(cx
     // The other file's variable is known once the project is indexed.
     let v = view.clone();
     rig.until("both swatches", |cx| {
-        v.update(cx, ide_gpui::decor::open);
+        v.update(cx, ide_gpui::edit::paint::decor::open);
         v.read_with(cx, |v, _| v.decor.marks.nth(1, 0).is_some() && v.decor.marks.nth(2, 0).is_some())
     });
     let mark = |rig: &Rig, row| view.read_with(&rig.cx, |v, _| v.decor.marks.nth(row, 0)).unwrap().kind;
@@ -620,7 +620,7 @@ fn a_style_sheet_shows_its_colours_and_paints_them_behind_the_text_on_request(cx
     .unwrap();
     let v = view.clone();
     rig.until("the painted colours", |cx| {
-        v.update(cx, ide_gpui::decor::open);
+        v.update(cx, ide_gpui::edit::paint::decor::open);
         v.read_with(cx, |v, cx| v.decor.swatch_ranges(cx).len() == 2)
     });
 }
@@ -673,7 +673,7 @@ fn a_fold_that_hides_a_usage_takes_the_usage_colour(cx: &mut TestAppContext) {
         view.read_with(&rig.cx, |v, _| v.decor.fold_tints.borrow().clone())
     };
     let folded = tints(&mut rig, true);
-    let colour = rig.cx.read(|cx| ide_gpui::theme::palette(cx).identifier_read);
+    let colour = rig.cx.read(|cx| ide_gpui::ui::theme::palette(cx).identifier_read);
     assert_eq!(folded.into_iter().collect::<Vec<_>>(), [(1, colour)], "only the block that hides `abc`");
     assert!(tints(&mut rig, false).is_empty());
 }

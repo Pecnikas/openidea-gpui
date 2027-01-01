@@ -1,7 +1,7 @@
 //! The init scripts of Gradle debug and profile launches in a build with and without Isolated Projects.
 //! Needs `JAVA_HOME` and Gradle 8.8+ (`OPENIDEA_TEST_GRADLE`, else `gradle` on the search path); skipped without them.
 
-use ide_gpui::{jvmagent, profiler};
+use ide_gpui::{exec::profiler, lang::jvm::jvmagent};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -12,15 +12,18 @@ public class Main {
 "#;
 
 fn gradle() -> Option<PathBuf> {
-    std::env::var_os("JAVA_HOME")?;
-    let gradle = std::env::var_os("OPENIDEA_TEST_GRADLE")
-        .map(PathBuf::from)
-        .or_else(|| ide_core::process::find_executable("gradle", &ide_core::tool_path::search_path()))?;
+    ide_core::needs::java_home()?;
+    let gradle =
+        std::env::var_os("OPENIDEA_TEST_GRADLE").map(PathBuf::from).or_else(|| ide_core::needs::program("gradle"))?;
     let out = Command::new(&gradle).arg("--version").output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout).into_owned();
     let version = text.lines().find_map(|l| l.strip_prefix("Gradle "))?.trim().to_owned();
     let mut parts = version.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
-    ((parts.next()?, parts.next().unwrap_or(0)) >= (8, 8)).then_some(gradle)
+    let recent = (parts.next()?, parts.next().unwrap_or(0)) >= (8, 8);
+    if !recent {
+        ide_core::needs::skipped("gradle-8.8", &format!("Gradle {version} has no Isolated Projects"));
+    }
+    recent.then_some(gradle)
 }
 
 fn run(gradle: &Path, root: &Path, script: &str, args: &[&str]) -> String {
@@ -40,10 +43,7 @@ fn run(gradle: &Path, root: &Path, script: &str, args: &[&str]) -> String {
 
 #[test]
 fn debug_and_profile_scripts_configure_each_project() {
-    let Some(gradle) = gradle() else {
-        eprintln!("skipped: needs JAVA_HOME and Gradle 8.8+ (OPENIDEA_TEST_GRADLE)");
-        return;
-    };
+    let Some(gradle) = gradle() else { return };
     let temp = tempfile::tempdir().unwrap();
     let profile = profiler::gradle_script(&["-Dopenidea.vm=1".to_owned()]);
     let isolated = "org.gradle.configuration-cache=true\norg.gradle.unsafe.isolated-projects=true\n";
