@@ -64,9 +64,10 @@ def sample(mutants, limit, seed):
 
 def config(plan, crate, only=None, matrix=False, args="args"):
     """The settings of cargo-mutants for a crate, as TOML: JSON strings and lists are TOML too."""
-    tests = list(crate.get("test_args", []))
-    if matrix:
-        tests.append("--no-fail-fast")
+    # The first failure decides, so the tests beside it need not end.
+    tests = ["--no-fail-fast"] if matrix else ["--max-fail=1:immediate"]
+    if args == "args" and "filter" in crate:
+        tests += ["-E", crate["filter"]]
     settings = {
         "test_tool": "nextest",
         "additional_cargo_args": crate.get(args, plan["args"]),
@@ -212,7 +213,7 @@ def failed_tests(log):
     """The tests in the log of a mutant that failed or were stopped, in the words of nextest."""
     names = []
     for line in log.splitlines():
-        match = re.match(r"\s*(?:FAIL|TIMEOUT|SIG\w+|ABORT|LEAK-FAIL)\s+\[[^\]]*\]\s+(?:\([^)]*\)\s+)?(\S+) (\S+)", line)
+        match = re.match(r"\s*(?:FAIL|TIMEOUT|SIG(?!TERM)\w+|ABORT|LEAK-FAIL)\s+\[[^\]]*\]\s+(?:\([^)]*\)\s+)?(\S+) (\S+)", line)
         if match and " ".join(match.groups()) not in names:
             names.append(" ".join(match.groups()))
     return names
