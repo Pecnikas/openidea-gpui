@@ -121,7 +121,7 @@ fn target_paths(targets: &Value, workspace: &Path, project: &Path) -> Vec<PathBu
 
 #[cfg(test)]
 mod tests {
-    use crate::file_refs::{complete, resolve};
+    use crate::files::file_refs::{complete, resolve};
     use std::path::{Path, PathBuf};
 
     fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
