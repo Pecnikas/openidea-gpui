@@ -151,6 +151,15 @@ def hidden_tests(task, folder):
     return bool(passed and int(passed[1]) >= len(task["tests"])), (ran.stdout + ran.stderr)[-3000:]
 
 
+def formatted(folder, name):
+    """Whether a changed file is, or was not before: some of the old commits have files that are not."""
+    def clean(text):
+        return sh("rustfmt", "--edition", "2024", "--config-path", str(folder), check=False, input=text).stdout == text
+
+    path = folder / name
+    return not path.exists() or clean(path.read_text()) or not clean(sh("git", "show", f"HEAD:{name}", cwd=folder, check=False).stdout)
+
+
 def grade(task, folder, log):
     """What the change is like, then whether the hidden tests pass."""
     message = folder / MESSAGE
@@ -158,12 +167,12 @@ def grade(task, folder, log):
     good_message = message.exists() and sh("perl", checker, "message", str(message), check=False).returncode == 0
     message.unlink(missing_ok=True)
     git(folder, "add", "-A")
-    changed = [row.split("\t") for row in git(folder, "diff", "--cached", "--numstat").splitlines()]
+    changed = [row.split("\t") for row in git(folder, "diff", "--cached", "--numstat", "--no-renames").splitlines()]
     diff = git(folder, "diff", "--cached", "--unified=0", "--", "*.rs", ":!**/tests/**", ":!**/tests.rs")
     added = [line for line in git(folder, "diff", "--cached", "--unified=0").splitlines() if line.startswith("+")]
     result = {
         "message": good_message,
-        "format": sh("cargo", "fmt", "-p", task["package"], "--check", cwd=folder, check=False).returncode == 0,
+        "format": all(formatted(folder, name) for _, _, name in changed if name.endswith(".rs")),
         "own test": any(re.search(r"#\[(?:tokio::)?test\b", line) for line in added),
         "unwraps": sum(line.startswith("+") and ".unwrap()" in line for line in diff.splitlines()),
         "files": len(changed),
