@@ -109,7 +109,7 @@ pub fn perform(view: &WeakEntity<DocView>, action: &lsp_types::CodeAction, windo
                     crate::lang::py::pyproperty::convert(view, at, window, cx);
                 }
             }
-            Special::InjectLanguage => crate::code::inspect::langcomments::choose(window, cx),
+            Special::InjectLanguage => crate::code::analysis::langcomments::choose(window, cx),
         })
         .ok();
     });

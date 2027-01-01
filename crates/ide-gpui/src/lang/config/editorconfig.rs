@@ -343,7 +343,7 @@ impl CodeActionProvider for Fixes {
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
         let text = state.read(cx).text().to_string();
-        let on = |producer: &str| crate::code::inspect::inspections::is_on_in(&self.backend, producer);
+        let on = |producer: &str| crate::code::analysis::inspections::is_on_in(&self.backend, producer);
         let actions = fixes(&text, range, on).into_iter().map(|(fix, carried)| lsp_types::CodeAction {
             title: tr(match fix {
                 Fix::Remove => "Remove property",

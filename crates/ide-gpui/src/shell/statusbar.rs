@@ -1306,7 +1306,7 @@ impl StatusBar {
                 d.child(div().child(label.clone())).child(progress(fraction, px(80.), &p))
             })
             .when(item == Item::Servers, |d| {
-                let (errors, warnings) = crate::code::inspect::problems::counts(self.intel.read(cx));
+                let (errors, warnings) = crate::code::analysis::problems::counts(self.intel.read(cx));
                 let (name, tint) = match (errors, warnings) {
                     (0, 0) => ("check", None),
                     (0, _) => ("warning", Some(p.warning)),
@@ -1376,7 +1376,7 @@ impl StatusBar {
             Item::Memory | Item::Vim | Item::Remote => return None,
             Item::Servers => {
                 let is_typescript = self.view(cx).is_some_and(|v| v.read(cx).is_typescript());
-                let (errors, warnings) = crate::code::inspect::problems::counts(self.intel.read(cx));
+                let (errors, warnings) = crate::code::analysis::problems::counts(self.intel.read(cx));
                 let servers = self.intel.read(cx).server_lines();
                 frame(260., cx)
                     .child(

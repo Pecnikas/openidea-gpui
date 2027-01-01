@@ -326,14 +326,14 @@ pub const BUILTINS: &[Builtin] = &[
     ),
     builtin(
         "builtin:properties-trailing-spaces",
-        crate::code::inspect::configinspect::TRAILING_SPACES,
+        crate::code::analysis::configinspect::TRAILING_SPACES,
         "Trailing spaces in property",
         "Properties files",
         Some(InspectionLevel::Warning),
     ),
     builtin(
         "builtin:xml-empty-tag-body",
-        crate::code::inspect::configinspect::EMPTY_ELEMENT,
+        crate::code::analysis::configinspect::EMPTY_ELEMENT,
         "Empty element content",
         "XML",
         Some(InspectionLevel::Warning),
@@ -382,7 +382,7 @@ pub const BUILTINS: &[Builtin] = &[
     ),
     builtin(
         "builtin:gradle-catalog-unresolved-reference",
-        crate::code::inspect::configinspect::CATALOG_REFERENCE,
+        crate::code::analysis::configinspect::CATALOG_REFERENCE,
         "Unresolved reference in version catalog",
         "Gradle",
         Some(InspectionLevel::Warning),
@@ -661,7 +661,7 @@ pub const BUILTINS: &[Builtin] = &[
     ),
     builtin(
         "builtin:kotlin-hardcoded-secret",
-        crate::code::inspect::textinspect::KOTLIN_SECRET,
+        crate::code::analysis::textinspect::KOTLIN_SECRET,
         "Secret in a string literal",
         "Kotlin",
         Some(InspectionLevel::None),

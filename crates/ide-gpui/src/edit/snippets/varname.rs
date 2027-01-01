@@ -1,7 +1,7 @@
 //! The variable name a template suggests for an expression, IDEA-style: `getUserName()` gives `userName`.
 
-use crate::edit::templates::postfixscan::c_family;
-use crate::edit::templates::templates::{camel_case, decapitalize, snake_case};
+use crate::edit::snippets::postfixscan::c_family;
+use crate::edit::snippets::templates::{camel_case, decapitalize, snake_case};
 use regex::Regex;
 use std::sync::OnceLock;
 

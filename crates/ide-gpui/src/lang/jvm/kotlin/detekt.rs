@@ -896,7 +896,7 @@ impl Workspace {
                         this.notify(Level::Info, LIGHT, cx);
                     }
                     if shown > 0 {
-                        this.problems().update(cx, |p, cx| p.set_tab(crate::code::inspect::problems::Tab::Project, cx));
+                        this.problems().update(cx, |p, cx| p.set_tab(crate::code::analysis::problems::Tab::Project, cx));
                         this.show_tool(ToolId::Problems, cx);
                     } else if skipped == 0 {
                         this.notify(Level::Info, "detekt found no issues", cx);

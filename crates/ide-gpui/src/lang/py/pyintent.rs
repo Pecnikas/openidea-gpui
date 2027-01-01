@@ -232,7 +232,7 @@ impl CodeActionProvider for Intentions {
                 })
             });
             let mut found: Vec<lsp_types::CodeAction> = task.await.unwrap_or_default();
-            cx.update(|_| found.iter_mut().for_each(|a| a.title = crate::code::inspect::langactions::title(&a.title)));
+            cx.update(|_| found.iter_mut().for_each(|a| a.title = crate::code::analysis::langactions::title(&a.title)));
             Ok(found)
         })
     }

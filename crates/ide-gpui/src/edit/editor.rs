@@ -20,7 +20,7 @@ use crate::edit::docsync::{DocSync, Replace, Request};
 use crate::edit::paint::deco_ui;
 use crate::edit::paint::decor::{self, Decor};
 use crate::edit::paint::lens::{self, Lens};
-use crate::edit::templates::snippet::{self, Session};
+use crate::edit::snippets::snippet::{self, Session};
 use crate::navigate::everywhere::SearchEverywhere;
 use crate::navigate::nav::{Edits, History, Place, Visit, Visits};
 use crate::shell::groups::{Dir, Node};
@@ -292,7 +292,7 @@ pub struct DocView {
     pub pomdup: crate::lang::jvm::build::pomdup::Check,
     pub pommodel: crate::lang::jvm::build::pommodel::Check,
     pub javainspect: crate::lang::jvm::java::javainspect::Check,
-    pub configinspect: crate::code::inspect::configinspect::Check,
+    pub configinspect: crate::code::analysis::configinspect::Check,
     pub axumroutes: crate::lang::rust::axumroutes::Check,
     pub diesel: crate::lang::rust::diesel::Check,
     /// The checks of the Python inspections.
@@ -304,7 +304,7 @@ pub struct DocView {
     /// The check of the SQL in strings.
     pub sql: crate::database::sqlstrings::Check,
     pub cucumber: crate::testing::cucumber::Check,
-    pub text_inspections: crate::code::inspect::textinspect::Check,
+    pub text_inspections: crate::code::analysis::textinspect::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
     pub(crate) snippet: Option<Session>,
     /// The `{{ end }}`s added to a Go template that are still as they were written.
@@ -374,7 +374,7 @@ pub struct DocView {
     pub lens: Lens,
     jumped: bool,
     pub(crate) menu: Option<crate::shell::ctxmenu::Menu>,
-    pub(crate) surround: Option<crate::edit::templates::tplui::Surround>,
+    pub(crate) surround: Option<crate::edit::snippets::tplui::Surround>,
     /// What a smart key just typed, until the next key.
     pub(crate) added: Option<crate::edit::typing::smartkeys::Added>,
     /// What Find Next steps through after Find Usages in File.
@@ -579,7 +579,7 @@ impl DocView {
                 Hints::install(provider, hints.answer(), state);
                 crate::lang::jvm::build::pomdup::Fix::install(weak.clone(), &info.path, state);
                 if language == "properties" {
-                    let fix = crate::code::inspect::configinspect::Fix { view: weak.clone() };
+                    let fix = crate::code::analysis::configinspect::Fix { view: weak.clone() };
                     state.lsp_mut().code_action_providers.push(Rc::new(fix));
                 }
                 if language == "rust" {
@@ -645,7 +645,7 @@ impl DocView {
                 crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
-        if let Some(producer) = crate::code::inspect::configinspect::producer(&language) {
+        if let Some(producer) = crate::code::analysis::configinspect::producer(&language) {
             crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
         }
         if provider.is_some() && !info.read_only && crate::lang::web::cssintent::applies(&language) {
@@ -685,9 +685,9 @@ impl DocView {
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(pull)));
         }
         if let Some(provider) =
-            provider.as_ref().filter(|_| crate::code::inspect::intentions::supported(&backend, &language))
+            provider.as_ref().filter(|_| crate::code::analysis::intentions::supported(&backend, &language))
         {
-            let intentions = crate::code::inspect::intentions::Intentions {
+            let intentions = crate::code::analysis::intentions::Intentions {
                 backend: backend.clone(),
                 language: language.to_string(),
                 provider: provider.clone(),
@@ -701,9 +701,9 @@ impl DocView {
             provider.cargo_manifest.set(!info.read_only);
             if !info.read_only {
                 let toggle = crate::lang::rust::packages::cargofeatures::Toggle { view: cx.weak_entity() };
-                let specification = crate::code::inspect::intentions::Intentions {
+                let specification = crate::code::analysis::intentions::Intentions {
                     backend: backend.clone(),
-                    language: crate::code::inspect::langactions::CARGO.to_owned(),
+                    language: crate::code::analysis::langactions::CARGO.to_owned(),
                     provider: provider.clone(),
                     view: cx.weak_entity(),
                 };
@@ -832,7 +832,7 @@ impl DocView {
             );
         }
         if provider.is_some() && !info.read_only {
-            crate::code::inspect::textinspect::install(&backend, &language, &info.path, &intel, &state, cx);
+            crate::code::analysis::textinspect::install(&backend, &language, &info.path, &intel, &state, cx);
         }
         let find = crate::edit::find::Find::new(&state, window, cx);
         let rename_marks = crate::code::refactor::rename::new_marks(&state, cx);
@@ -1159,7 +1159,7 @@ impl DocView {
         crate::lang::markup::mdproblems::schedule(&mut this, true, cx);
         crate::lang::jvm::build::pomdup::schedule(&mut this, true, cx);
         crate::lang::jvm::java::javainspect::schedule(&mut this, true, cx);
-        crate::code::inspect::configinspect::schedule(&mut this, true, cx);
+        crate::code::analysis::configinspect::schedule(&mut this, true, cx);
         crate::lang::rust::axumroutes::schedule(&mut this, true, cx);
         crate::lang::rust::diesel::schedule(&mut this, true, cx);
         crate::lang::py::pyinspect::schedule(&mut this, true, cx);
@@ -1167,7 +1167,7 @@ impl DocView {
         crate::database::sqlstrings::schedule(&mut this, true, cx);
         crate::lang::go::gojet::schedule(&mut this, true, cx);
         crate::testing::cucumber::schedule(&mut this, true, cx);
-        crate::code::inspect::textinspect::schedule(&mut this, true, cx);
+        crate::code::analysis::textinspect::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
         // The file may have its lost lines again since it was last open.
@@ -3355,7 +3355,7 @@ impl DocView {
         crate::lang::config::editorconfig::schedule(self, false, cx);
         crate::lang::markup::mdproblems::schedule(self, false, cx);
         crate::lang::jvm::build::pomdup::schedule(self, false, cx);
-        crate::code::inspect::configinspect::schedule(self, false, cx);
+        crate::code::analysis::configinspect::schedule(self, false, cx);
         crate::lang::rust::axumroutes::schedule(self, false, cx);
         crate::lang::rust::diesel::schedule(self, false, cx);
         crate::lang::jvm::java::javainspect::schedule(self, false, cx);
@@ -3364,7 +3364,7 @@ impl DocView {
         crate::database::sqlstrings::schedule(self, false, cx);
         crate::lang::go::gojet::schedule(self, false, cx);
         crate::testing::cucumber::schedule(self, false, cx);
-        crate::code::inspect::textinspect::schedule(self, false, cx);
+        crate::code::analysis::textinspect::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
         let mut pasted_cr = false;
@@ -3996,7 +3996,7 @@ impl DocView {
     /// cmd-alt-T and cmd-alt-J: the surrounders of the language and the `$SELECTION$` templates around the selection,
     /// or around the line at the caret.
     fn surround_with(&mut self, templates_only: bool, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::edit::templates::templates as t;
+        use crate::edit::snippets::templates as t;
         if self.read_only {
             return;
         }
@@ -4039,7 +4039,7 @@ impl DocView {
     }
 
     fn surround_show(&mut self, templates_only: bool, target: Option<std::ops::Range<usize>>, cx: &mut Context<Self>) {
-        use crate::edit::templates::templates as t;
+        use crate::edit::snippets::templates as t;
         let state = self.state.read(cx);
         let text = state.text().to_string();
         let sel = state.selected_range();
@@ -4095,8 +4095,8 @@ impl DocView {
             return;
         }
         let at = state.range_to_bounds(&(sel.start..sel.start)).unwrap_or_default();
-        crate::ui::ctxpop::preselect(crate::edit::templates::tplui::MENU, 0, cx);
-        self.surround = Some(crate::edit::templates::tplui::Surround {
+        crate::ui::ctxpop::preselect(crate::edit::snippets::tplui::MENU, 0, cx);
+        self.surround = Some(crate::edit::snippets::tplui::Surround {
             at: point(at.origin.x, at.origin.y + at.size.height),
             entries,
             range: from..to,
@@ -4112,7 +4112,7 @@ impl DocView {
     /// Asks for the abbreviation that goes around the text of `pop`; one with no place for it is asked for again.
     fn ask_emmet_wrap(
         &mut self,
-        pop: crate::edit::templates::tplui::Surround,
+        pop: crate::edit::snippets::tplui::Surround,
         typed: String,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -4135,11 +4135,11 @@ impl DocView {
                 let whole = this.state.read(cx).selected_range().is_empty();
                 let syntax = crate::edit::typing::emmet::wrap::syntax(&this.language, &text, pop.range.clone(), whole);
                 let selection =
-                    crate::edit::templates::templates::dedent_selection(&pop.selection, &pop.indent).join("\n");
+                    crate::edit::snippets::templates::dedent_selection(&pop.selection, &pop.indent).join("\n");
                 let wrapped = syntax.and_then(|s| crate::edit::typing::emmet::wrap::wrap(&abbreviation, &selection, s));
                 let Some(wrapped) = wrapped else { return this.ask_emmet_wrap(pop, abbreviation, window, cx) };
-                let snippet = crate::edit::templates::templates::reindent(&wrapped, &pop.indent, &this.indent.unit());
-                this.replace_with_snippet(pop.range, crate::edit::templates::snippet::parse(&snippet), window, cx);
+                let snippet = crate::edit::snippets::templates::reindent(&wrapped, &pop.indent, &this.indent.unit());
+                this.replace_with_snippet(pop.range, crate::edit::snippets::snippet::parse(&snippet), window, cx);
             };
             view.update(cx, done).ok();
         });
@@ -4197,7 +4197,7 @@ impl DocView {
     }
 
     pub(crate) fn surround_pick(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::edit::templates::templates as t;
+        use crate::edit::snippets::templates as t;
         let Some(pop) = self.surround.take() else { return };
         cx.notify();
         if pop.rev.is_some_and(|rev| rev != self.decor.rev) {
@@ -4235,7 +4235,7 @@ impl DocView {
             unit: &unit,
             go_return: None,
         };
-        let snippet = crate::edit::templates::snippet::parse(&t::surround_snippet(entry, &selection, &indent, &site));
+        let snippet = crate::edit::snippets::snippet::parse(&t::surround_snippet(entry, &selection, &indent, &site));
         provider.extras.expect(range.start, snippet.clone());
         self.state.update(cx, |s, cx| {
             let units = |b: usize| text.offset_to_offset_utf16(b);
@@ -4247,7 +4247,7 @@ impl DocView {
     /// Tab on a live template abbreviation or a postfix key: the word (and expression) before the caret becomes the
     /// expanded template, as one edit; false when there is nothing to expand.
     fn expand_template(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        use crate::edit::templates::templates as t;
+        use crate::edit::snippets::templates as t;
         let (Some(provider), false) = (self.provider.clone(), self.read_only) else { return false };
         let state = self.state.read(cx);
         let range = state.selected_range();
@@ -4336,8 +4336,8 @@ impl DocView {
                             template: false,
                         })
                         .collect();
-                    crate::ui::ctxpop::preselect(crate::edit::templates::tplui::MENU, 0, cx);
-                    this.surround = Some(crate::edit::templates::tplui::Surround {
+                    crate::ui::ctxpop::preselect(crate::edit::snippets::tplui::MENU, 0, cx);
+                    this.surround = Some(crate::edit::snippets::tplui::Surround {
                         at: point(at.origin.x, at.origin.y + at.size.height),
                         entries,
                         range: range.clone(),
@@ -4371,12 +4371,12 @@ impl DocView {
 
     pub(crate) fn apply_row(
         &mut self,
-        row: &crate::edit::templates::templates::Row,
+        row: &crate::edit::snippets::templates::Row,
         caret: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::edit::templates::templates as t;
+        use crate::edit::snippets::templates as t;
         self.replace_with_snippet(t::spans(row, caret), t::snippet_of(row), window, cx);
     }
 
@@ -4387,7 +4387,7 @@ impl DocView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        use crate::edit::templates::templates as t;
+        use crate::edit::snippets::templates as t;
         if self.read_only
             || self.provider.is_none()
             || self.snippet.is_some()
@@ -4410,7 +4410,7 @@ impl DocView {
         let Some((at, snippet)) = found else { return false };
         let line = &text[text[..at.start].rfind('\n').map_or(0, |i| i + 1)..];
         let indent = t::indentation(line);
-        let snippet = crate::edit::templates::snippet::parse(&t::reindent(&snippet, indent, &self.indent.unit()));
+        let snippet = crate::edit::snippets::snippet::parse(&t::reindent(&snippet, indent, &self.indent.unit()));
         self.replace_with_snippet(at, snippet, window, cx);
         true
     }
@@ -4419,7 +4419,7 @@ impl DocView {
     fn replace_with_snippet(
         &mut self,
         at: std::ops::Range<usize>,
-        snippet: crate::edit::templates::snippet::Snippet,
+        snippet: crate::edit::snippets::snippet::Snippet,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -4557,7 +4557,7 @@ impl DocView {
         crate::lang::config::cinames::on_event(self, event, cx);
         crate::lang::dotnet::csharpunused::on_event(self, event, cx);
         crate::lang::jvm::build::pomdup::on_event(self, event, cx);
-        crate::code::inspect::configinspect::on_event(self, event, cx);
+        crate::code::analysis::configinspect::on_event(self, event, cx);
         crate::lang::rust::axumroutes::on_event(self, event, cx);
         crate::lang::rust::diesel::on_event(self, event, cx);
         crate::lang::py::pyinspect::on_event(self, event, cx);
@@ -4565,7 +4565,7 @@ impl DocView {
         crate::database::sqlstrings::on_event(self, event, cx);
         crate::lang::go::gojet::on_editor_event(self, event, cx);
         crate::testing::cucumber::on_event(self, event, cx);
-        crate::code::inspect::textinspect::on_event(self, event, cx);
+        crate::code::analysis::textinspect::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
             event
             && (self.path.extension().is_some_and(|e| e == "dart")
@@ -5411,13 +5411,13 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &crate::shell::menus::RunContext, w, cx| this.run_context(false, w, cx)))
             .on_action(cx.listener(|this, _: &crate::shell::menus::DebugContext, w, cx| this.run_context(true, w, cx)))
-            .on_action(cx.listener(|this, _: &crate::edit::templates::templates::InsertLiveTemplate, w, cx| {
+            .on_action(cx.listener(|this, _: &crate::edit::snippets::templates::InsertLiveTemplate, w, cx| {
                 this.insert_live_template(w, cx)
             }))
-            .on_action(cx.listener(|this, _: &crate::edit::templates::templates::SurroundWith, w, cx| {
+            .on_action(cx.listener(|this, _: &crate::edit::snippets::templates::SurroundWith, w, cx| {
                 this.surround_with(false, w, cx)
             }))
-            .on_action(cx.listener(|this, _: &crate::edit::templates::templates::SurroundWithLiveTemplate, w, cx| {
+            .on_action(cx.listener(|this, _: &crate::edit::snippets::templates::SurroundWithLiveTemplate, w, cx| {
                 this.surround_with(true, w, cx)
             }))
             .on_action(cx.listener(|this, _: &ExpandMacroRecursively, window, cx| {
@@ -5819,7 +5819,7 @@ impl Render for DocView {
                                 .children(
                                     self.surround
                                         .as_ref()
-                                        .map(|s| crate::edit::templates::tplui::view(s, &cx.entity(), cx)),
+                                        .map(|s| crate::edit::snippets::tplui::view(s, &cx.entity(), cx)),
                                 )
                                 .child(self.blame.clone()),
                         ),

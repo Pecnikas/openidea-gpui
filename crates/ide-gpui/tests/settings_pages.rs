@@ -474,7 +474,7 @@ fn a_todo_pattern_of_the_settings_shows_its_matches_in_the_todo_window(cx: &mut 
 #[gpui_kit::test]
 fn an_edited_live_template_expands_with_its_new_text_after_apply(cx: &mut TestAppContext) {
     use ide_gpui::config::settings::pages::templates::LiveTemplatesView;
-    use ide_gpui::edit::templates::templates as t;
+    use ide_gpui::edit::snippets::templates as t;
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let draft = draft(&mut rig);
     let view = rig.cx.update(|window, cx| cx.new(|cx| LiveTemplatesView::new(draft.clone(), window, cx)));
@@ -514,7 +514,7 @@ fn an_edited_live_template_expands_with_its_new_text_after_apply(cx: &mut TestAp
 #[gpui_kit::test]
 fn a_postfix_template_of_the_user_is_added_edited_and_deleted(cx: &mut TestAppContext) {
     use ide_gpui::config::settings::pages::postfix::PostfixView;
-    use ide_gpui::edit::templates::templates::CustomPostfix;
+    use ide_gpui::edit::snippets::templates::CustomPostfix;
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let draft = draft(&mut rig);
     let view = rig.cx.update(|window, cx| cx.new(|cx| PostfixView::new(draft.clone(), window, cx)));
@@ -547,7 +547,7 @@ fn a_postfix_template_of_the_user_is_added_edited_and_deleted(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn a_built_in_postfix_template_is_edited_copied_and_restored(cx: &mut TestAppContext) {
     use ide_gpui::config::settings::pages::postfix::{PostfixView, builtin};
-    use ide_gpui::edit::templates::templates::CustomPostfix;
+    use ide_gpui::edit::snippets::templates::CustomPostfix;
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let draft = draft(&mut rig);
     let view = rig.cx.update(|window, cx| cx.new(|cx| PostfixView::new(draft.clone(), window, cx)));

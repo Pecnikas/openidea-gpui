@@ -129,7 +129,7 @@ impl CodeActionProvider for Fixes {
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
         let text = state.read(cx).text().to_string();
         let all = PRODUCERS.into_iter().chain([crate::lang::config::workflowneeds::UNDEFINED]);
-        let on: Vec<&str> = all.filter(|p| crate::code::inspect::inspections::is_on_in(&self.backend, p)).collect();
+        let on: Vec<&str> = all.filter(|p| crate::code::analysis::inspections::is_on_in(&self.backend, p)).collect();
         let checked = Checked::new(&self.backend, &self.path);
         cx.background_executor().spawn(async move {
             let action = |fix: Fix| {
@@ -218,7 +218,7 @@ mod tests {
     #[test]
     fn every_check_is_an_inspection_and_its_texts_are_translated() {
         for producer in PRODUCERS {
-            assert!(crate::code::inspect::inspections::BUILTINS.iter().any(|b| b.producer == producer), "{producer}");
+            assert!(crate::code::analysis::inspections::BUILTINS.iter().any(|b| b.producer == producer), "{producer}");
         }
         let translations: serde_json::Value = serde_json::from_str(include_str!("../../../data/ru.json")).unwrap();
         for text in MESSAGES {

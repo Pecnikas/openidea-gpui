@@ -3,7 +3,7 @@
 //! listed to pick from.
 
 use crate::edit::editor::DocView;
-use crate::edit::templates::templates::{Entry, Row};
+use crate::edit::snippets::templates::{Entry, Row};
 use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_lsp::types::KotlinFill;
@@ -71,8 +71,8 @@ impl DocView {
                 template: false,
             })
             .collect();
-        crate::ui::ctxpop::preselect(crate::edit::templates::tplui::MENU, 0, cx);
-        self.surround = Some(crate::edit::templates::tplui::Surround {
+        crate::ui::ctxpop::preselect(crate::edit::snippets::tplui::MENU, 0, cx);
+        self.surround = Some(crate::edit::snippets::tplui::Surround {
             at: point(at.origin.x, at.origin.y + at.size.height),
             entries,
             range: end..end,

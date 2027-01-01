@@ -150,8 +150,8 @@ impl CodeActionProvider for Fix {
             // Show Quick Fixes asks from inside the view's own update: it is read once that is over.
             let found = cx.update(|cx| {
                 let v = view.upgrade()?.read(cx);
-                let on = crate::code::inspect::inspections::is_on(
-                    &crate::code::inspect::inspections::profile_of(&v.backend.effective()),
+                let on = crate::code::analysis::inspections::is_on(
+                    &crate::code::analysis::inspections::profile_of(&v.backend.effective()),
                     PRODUCER,
                 );
                 (on && v.axumroutes.fixes.0 == stamp(&text)).then(|| v.axumroutes.fixes.1.clone())

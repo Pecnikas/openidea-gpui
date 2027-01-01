@@ -382,7 +382,7 @@ pub fn check(ws: &mut Workspace, cx: &mut Context<Workspace>) {
                 }
             });
             if report.issues.values().any(|i| !i.is_empty()) {
-                ws.problems().update(cx, |p, cx| p.set_tab(crate::code::inspect::problems::Tab::Project, cx));
+                ws.problems().update(cx, |p, cx| p.set_tab(crate::code::analysis::problems::Tab::Project, cx));
                 ws.show_tool(ToolId::Problems, cx);
             } else if !report.issues.is_empty() && report.failed.is_empty() {
                 ws.notify(Level::Info, "No problems in the dependencies", cx);

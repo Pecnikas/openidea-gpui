@@ -1,7 +1,7 @@
 //! Syntax search, replacements, duplicate groups and Java analyses in the Inspection window.
 //! A run owns its preview. Editing a field, switching tools or cancelling invalidates that run.
 use crate::app::backend::Backend;
-use crate::code::inspect::inspect::{self, Scope};
+use crate::code::analysis::inspect::{self, Scope};
 use crate::shell::workspace::{ToolId, Workspace};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;

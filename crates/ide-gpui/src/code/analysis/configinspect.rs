@@ -326,8 +326,8 @@ impl CodeActionProvider for Fix {
             let found = cx.update(|cx| {
                 let v = view.upgrade()?.read(cx);
                 let producer = of(v)?;
-                let on = crate::code::inspect::inspections::is_on(
-                    &crate::code::inspect::inspections::profile_of(&v.backend.effective()),
+                let on = crate::code::analysis::inspections::is_on(
+                    &crate::code::analysis::inspections::profile_of(&v.backend.effective()),
                     producer,
                 );
                 (on && v.configinspect.found.0 == stamp(&text)).then(|| v.configinspect.found.1.clone())

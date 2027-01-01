@@ -301,13 +301,13 @@ impl CodeActionProvider for Fix {
             // Show Quick Fixes asks from inside the view's own update: it is read once that is over.
             let found = cx.update(|cx| {
                 let v = view.upgrade()?.read(cx);
-                let profile = crate::code::inspect::inspections::profile_of(&v.backend.effective());
+                let profile = crate::code::analysis::inspections::profile_of(&v.backend.effective());
                 let of = &v.pommodel.found;
                 (!v.read_only && of.0 == stamp(&text)).then(|| (profile, of.1.clone()))
             });
             let Some((profile, found)) = found else { return Ok(Vec::new()) };
             let fixes =
-                fixes(&text, &range, &found, |producer| crate::code::inspect::inspections::is_on(&profile, producer));
+                fixes(&text, &range, &found, |producer| crate::code::analysis::inspections::is_on(&profile, producer));
             let actions = fixes.into_iter().map(|(title, (range, insert, caret), preferred)| {
                 let edits = vec![(range.start, range.end, insert)];
                 let carried = Carried { stamp: stamp(&text), edits, select: (caret, caret), also: None };

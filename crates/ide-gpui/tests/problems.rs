@@ -7,7 +7,7 @@ use gpui_kit::component::input::Position;
 use gpui_kit::{AppContext as _, TestAppContext};
 use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};
 use ide_gpui::app::backend::BackendEvent;
-use ide_gpui::code::inspect::problems::{Opt, ProblemsPanel, Tab};
+use ide_gpui::code::analysis::problems::{Opt, ProblemsPanel, Tab};
 use std::path::Path;
 
 fn send(rig: &mut Rig, path: &Path, severity: Severity, line: u32) {
@@ -79,7 +79,7 @@ fn a_warning_from_the_build_and_the_server_is_counted_once(cx: &mut TestAppConte
     }
     rig.cx.run_until_parked();
     let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
-    assert_eq!(rig.cx.read(|cx| ide_gpui::code::inspect::problems::counts(intel.read(cx))), (0, 1));
+    assert_eq!(rig.cx.read(|cx| ide_gpui::code::analysis::problems::counts(intel.read(cx))), (0, 1));
 }
 
 #[gpui_kit::test]
@@ -105,7 +105,7 @@ fn the_counts_with_thousands_of_problems_are_read_not_recomputed(cx: &mut TestAp
     let start = std::time::Instant::now();
     let mut seen = (0, 0);
     for _ in 0..2000 {
-        seen = intel.read_with(&rig.cx, |i, _| ide_gpui::code::inspect::problems::counts(i));
+        seen = intel.read_with(&rig.cx, |i, _| ide_gpui::code::analysis::problems::counts(i));
     }
     assert_eq!(seen, (2500, 2500));
     assert!(start.elapsed() < std::time::Duration::from_millis(250), "2000 reads took {:?}", start.elapsed());
@@ -116,7 +116,7 @@ fn the_options_menu_of_the_window_sorts_and_shows_the_preview(cx: &mut TestAppCo
     let mut rig = rig_with(cx, &[("a.txt", b"l0\n")]);
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Problems, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.problems());
-    type Check = fn(ide_gpui::code::inspect::problems::Options) -> bool;
+    type Check = fn(ide_gpui::code::analysis::problems::Options) -> bool;
     let checks: [(&str, Check); 2] = [("problems-menu-1", |o| o.by_severity), ("problems-menu-3", |o| o.preview)];
     for (item, on) in checks {
         rig.cx.run_until_parked();
@@ -423,7 +423,7 @@ fn a_newline_above_a_problem_marks_its_row_out_of_date_until_the_next_report(cx:
     rig.cx.run_until_parked();
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
     let old = |rig: &Rig, line: u32| {
-        editors.read_with(&rig.cx, |e, cx| ide_gpui::code::inspect::problems::out_of_date(e, &file, line, cx))
+        editors.read_with(&rig.cx, |e, cx| ide_gpui::code::analysis::problems::out_of_date(e, &file, line, cx))
     };
     assert!(!old(&rig, 1));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
@@ -437,7 +437,7 @@ fn a_newline_above_a_problem_marks_its_row_out_of_date_until_the_next_report(cx:
     rig.cx.run_until_parked();
     assert!(old(&rig, 1), "the problem reported at line 2 now sits on line 3");
     let other = rig.project().join("b.fk");
-    assert!(!rig.ws.read_with(&rig.cx, |w, cx| ide_gpui::code::inspect::problems::out_of_date(
+    assert!(!rig.ws.read_with(&rig.cx, |w, cx| ide_gpui::code::analysis::problems::out_of_date(
         w.editors().read(cx),
         &other,
         1,
@@ -445,7 +445,7 @@ fn a_newline_above_a_problem_marks_its_row_out_of_date_until_the_next_report(cx:
     )));
     send(&mut rig, &file, Severity::Warning, 2);
     rig.until("the next report", |cx| {
-        !editors.read_with(cx, |e, cx| ide_gpui::code::inspect::problems::out_of_date(e, &file, 2, cx))
+        !editors.read_with(cx, |e, cx| ide_gpui::code::analysis::problems::out_of_date(e, &file, 2, cx))
     });
 }
 
@@ -462,7 +462,7 @@ fn a_problem_between_two_edits_stays_current(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
     let old = |rig: &Rig, line: u32| {
-        editors.read_with(&rig.cx, |e, cx| ide_gpui::code::inspect::problems::out_of_date(e, &file, line, cx))
+        editors.read_with(&rig.cx, |e, cx| ide_gpui::code::analysis::problems::out_of_date(e, &file, line, cx))
     };
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());

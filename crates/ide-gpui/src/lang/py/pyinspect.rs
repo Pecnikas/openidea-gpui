@@ -2,7 +2,7 @@
 //! Show Context Actions what fixes the problem at the caret or silences it with a `# noinspection` comment.
 
 use crate::app::backend::BackendEvent;
-use crate::code::inspect::inspections;
+use crate::code::analysis::inspections;
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
@@ -79,7 +79,7 @@ fn diagnostic(problem: &PythonProblem) -> Diagnostic {
     Diagnostic {
         range: problem.range,
         severity: Severity::Warning,
-        message: crate::code::inspect::langactions::title(&problem.message),
+        message: crate::code::analysis::langactions::title(&problem.message),
         source: Some("Python".into()),
         code: None,
         unnecessary: false,
@@ -169,7 +169,7 @@ impl CodeActionProvider for Fixes {
             // Titles are put into the interface language here: its catalog belongs to this thread.
             let mut shown: Vec<lsp_types::CodeAction> = Vec::new();
             for mut action in actions {
-                action.title = crate::code::inspect::langactions::title(&action.title);
+                action.title = crate::code::analysis::langactions::title(&action.title);
                 if !shown.iter().any(|s| s.title == action.title) {
                     shown.push(action);
                 }

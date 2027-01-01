@@ -3,7 +3,7 @@
 //! the language, `ide_db`'s `names` reads them. Nothing here connects a data source.
 
 use crate::app::backend::BackendEvent;
-use crate::code::inspect::inspections;
+use crate::code::analysis::inspections;
 use crate::edit::editor::DocView;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, LanguageId, Pos, Severity};
@@ -189,7 +189,7 @@ fn diagnostic(problem: Unresolved, text: &str) -> Diagnostic {
     Diagnostic {
         range: ide_core::Range { start: at(problem.range.start), end: at(problem.range.end) },
         severity: Severity::Warning,
-        message: crate::code::inspect::langactions::title(&problem.message),
+        message: crate::code::analysis::langactions::title(&problem.message),
         source: Some("SQL".into()),
         code: None,
         unnecessary: false,

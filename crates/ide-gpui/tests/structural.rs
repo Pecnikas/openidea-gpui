@@ -4,8 +4,8 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
 use ide_core::Severity;
-use ide_gpui::code::inspect::inspect::{Node, Scope};
-use ide_gpui::code::inspect::structural::{self, Panel};
+use ide_gpui::code::analysis::inspect::{Node, Scope};
+use ide_gpui::code::analysis::structural::{self, Panel};
 use std::time::{Duration, Instant};
 
 fn wait(rig: &mut Rig, what: &str, done: impl Fn(&Rig) -> bool) {
@@ -182,7 +182,7 @@ fn duplicate_scan_replaces_cancelled_results_and_navigates_both_fragments(cx: &m
 fn inspect(rig: &mut Rig) {
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.inspection());
     rig.cx.update(|w, cx| {
-        rig.ws.update(cx, |ws, cx| ide_gpui::code::inspect::inspect::start(ws, Scope::Project, None, w, cx))
+        rig.ws.update(cx, |ws, cx| ide_gpui::code::analysis::inspect::start(ws, Scope::Project, None, w, cx))
     });
     wait(rig, "Inspect Code", |r| panel.read_with(&r.cx, |p, _| !p.running()));
     panel.read_with(&rig.cx, |p, _| assert_eq!(p.error(), None));

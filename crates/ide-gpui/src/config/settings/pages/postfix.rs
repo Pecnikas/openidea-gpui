@@ -4,7 +4,7 @@
 
 use crate::app::locale::text as tr;
 use crate::config::settings::{Draft, Opt, PageSpec, Section, groups};
-use crate::edit::templates::templates::{self as t, CustomPostfix, Options};
+use crate::edit::snippets::templates::{self as t, CustomPostfix, Options};
 use crate::ui::theme::metrics;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -275,7 +275,7 @@ impl Render for PostfixView {
         let builtin = self.selected.as_deref().is_some_and(is_builtin);
         let deletable = self.selected.as_ref().is_some_and(|id| !builtin || options.overrides.contains_key(id));
         let kinds = div().flex().flex_wrap().items_center().gap_x_3().gap_y_1().child(tr("Expression types")).children(
-            crate::edit::templates::postfixtypes::KINDS.iter().map(|(id, name)| {
+            crate::edit::snippets::postfixtypes::KINDS.iter().map(|(id, name)| {
                 Checkbox::new(SharedString::from(format!("postfix-type-{id}")))
                     .label(tr(name))
                     .checked(self.expression_types.iter().any(|t| t == id))

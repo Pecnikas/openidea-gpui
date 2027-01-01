@@ -1,6 +1,6 @@
 //! A settings.zip preview lives in this view until Import Selected. Only Apply writes the draft.
 use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
-use crate::edit::templates::templates::{self, Live, Var};
+use crate::edit::snippets::templates::{self, Live, Var};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _};

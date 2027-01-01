@@ -6,7 +6,7 @@
 
 use crate::app::backend::{Backend, BackendEvent};
 use crate::edit::editor::DocView;
-use crate::edit::templates::snippet::{self, Snippet};
+use crate::edit::snippets::snippet::{self, Snippet};
 use crate::shell::workspace::ToolId;
 use futures::future::{Either, Future};
 use gpui_kit::component::input::{CompletionProvider, DefinitionProvider, HoverProvider, Rope, RopeExt as _};
@@ -710,7 +710,7 @@ pub fn template_context(language: &str, text: &Rope, offset: usize) -> Option<&'
         "http" => {
             crate::http::httpedit::starts_request(&text.to_string(), offset).then_some(crate::http::httpedit::REQUEST)
         }
-        "python" => crate::edit::templates::templates::python_context(&text.to_string(), offset),
+        "python" => crate::edit::snippets::templates::python_context(&text.to_string(), offset),
         _ => None,
     }
 }
@@ -718,7 +718,7 @@ pub fn template_context(language: &str, text: &Rope, offset: usize) -> Option<&'
 /// `Site::go_return` at `offset`, when a Go postfix key is typed there.
 pub fn go_return(backend: &Backend, language: &str, text: &Rope, offset: usize, cx: &App) -> Task<Option<String>> {
     if language != "go"
-        || crate::edit::templates::templates::postfix_target(&text_before(text, offset), language).is_none()
+        || crate::edit::snippets::templates::postfix_target(&text_before(text, offset), language).is_none()
     {
         return Task::ready(None);
     }
@@ -736,8 +736,8 @@ fn template_rows(
     only_templates: bool,
     go_return: Option<&str>,
     cx: &mut AsyncApp,
-) -> Vec<crate::edit::templates::templates::Row> {
-    use crate::edit::templates::templates as t;
+) -> Vec<crate::edit::snippets::templates::Row> {
+    use crate::edit::snippets::templates as t;
     let Ok((language, path, unit, in_code)) = view.read_with(cx, |v, cx| {
         (v.language.clone(), v.path.to_string_lossy().into_owned(), v.indent.unit(), in_code(v.state.read(cx), offset))
     }) else {
@@ -871,7 +871,7 @@ fn any_matches(items: &[CompletionItem], text: &Rope, offset: usize) -> bool {
 }
 
 /// A template row as a snippet item that replaces `from` bytes before the caret.
-fn template_item(row: &crate::edit::templates::templates::Row, text: &Rope, offset: usize) -> CompletionItem {
+fn template_item(row: &crate::edit::snippets::templates::Row, text: &Rope, offset: usize) -> CompletionItem {
     let range = ide_core::Range { start: pos_at(text, offset - row.from), end: pos_at(text, offset) };
     CompletionItem {
         label: row.label.clone(),
@@ -1460,7 +1460,7 @@ impl CompletionProvider for Provider {
         // The id of a `language=` comment.
         let ids = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
             let v = v.read(cx);
-            crate::code::inspect::langcomments::complete(&v.backend.host, &v.language, &text, offset)
+            crate::code::analysis::langcomments::complete(&v.backend.host, &v.language, &text, offset)
         });
         // The tags of a Python docstring.
         let ids = ids.or_else(|| {
@@ -2930,7 +2930,7 @@ pub struct Intel {
     servers: BTreeMap<u32, Server>,
     warnings: Vec<String>,
     /// The inspection profile in effect (Settings › Editor › Inspections).
-    profile: crate::code::inspect::inspections::Profile,
+    profile: crate::code::analysis::inspections::Profile,
     /// The Cucumber steps and step definitions of the project.
     pub cucumber: crate::testing::cucumber::Index,
     backend: Option<Backend>,
@@ -2960,20 +2960,20 @@ impl Intel {
 
     /// Whether the inspection of `producer` is on.
     pub fn reports_from(&self, producer: &str) -> bool {
-        crate::code::inspect::inspections::is_on(&self.profile, producer)
+        crate::code::analysis::inspections::is_on(&self.profile, producer)
     }
 
     pub fn backend(&self) -> Option<Backend> {
         self.backend.clone()
     }
 
-    fn read_profile(&self) -> crate::code::inspect::inspections::Profile {
+    fn read_profile(&self) -> crate::code::analysis::inspections::Profile {
         let Some(backend) = &self.backend else { return Default::default() };
         let settings = match backend.host.project(&backend.window) {
             Ok(project) => project.settings.effective(),
             Err(_) => backend.host.global_settings.effective(),
         };
-        crate::code::inspect::inspections::profile_of(&settings)
+        crate::code::analysis::inspections::profile_of(&settings)
     }
 
     /// The settings changed: a new profile shows every file's problems again.
@@ -3113,7 +3113,8 @@ impl Intel {
 
     /// `items` reported under `source` as the inspection profile shows them.
     fn shown(&self, source: &str, items: &[ide_core::Diagnostic]) -> Vec<ide_core::Diagnostic> {
-        if self.profile.is_empty() && crate::code::inspect::inspections::BUILTINS.iter().all(|b| b.producer != source) {
+        if self.profile.is_empty() && crate::code::analysis::inspections::BUILTINS.iter().all(|b| b.producer != source)
+        {
             return items.to_vec();
         }
         let mut out = Vec::with_capacity(items.len());
@@ -3125,7 +3126,7 @@ impl Intel {
                 .iter()
                 .position(|d| d.server.as_deref().unwrap_or(source) != producer)
                 .map_or(items.len(), |n| start + n);
-            out.extend(crate::code::inspect::inspections::apply(&self.profile, producer, &items[start..end]));
+            out.extend(crate::code::analysis::inspections::apply(&self.profile, producer, &items[start..end]));
             start = end;
         }
         out

@@ -5,7 +5,7 @@
 use crate::code::lsp::{Intel, Provider, offset_of, pos_at};
 use crate::edit::editor::DocView;
 use crate::edit::literals::SYNTAX;
-use crate::edit::templates::snippet;
+use crate::edit::snippets::snippet;
 use crate::lang::py::pyintent::stamp;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;

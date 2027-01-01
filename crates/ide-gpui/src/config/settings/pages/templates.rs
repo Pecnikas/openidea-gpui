@@ -5,7 +5,7 @@
 
 use crate::app::locale::text as tr;
 use crate::config::settings::{Draft, Opt, PageSpec, Section, groups};
-use crate::edit::templates::templates::{self as t, Live};
+use crate::edit::snippets::templates::{self as t, Live};
 use crate::ui::theme::metrics;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;

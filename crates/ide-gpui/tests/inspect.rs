@@ -6,7 +6,7 @@ mod common;
 use common::{Rig, rig_fake};
 use gpui_kit::TestAppContext;
 use ide_core::Severity;
-use ide_gpui::code::inspect::inspect::{Node, Scope};
+use ide_gpui::code::analysis::inspect::{Node, Scope};
 use ide_gpui::shell::workspace::ToolId;
 use std::time::Duration;
 
@@ -25,7 +25,7 @@ fn wait_for(rig: &mut Rig, what: &str, done: impl Fn(&mut Rig) -> bool) {
 
 fn inspect(rig: &mut Rig, scope: Scope) {
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| ide_gpui::code::inspect::inspect::start(w, scope, None, window, cx))
+        rig.ws.update(cx, |w, cx| ide_gpui::code::analysis::inspect::start(w, scope, None, window, cx))
     });
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.inspection());
     wait_for(rig, "the inspection", |r| panel.read_with(&r.cx, |p, _| !p.running() && p.summary().is_some()));
@@ -111,7 +111,7 @@ fn code_cleanup_applies_the_safe_fixes_as_one_undo_step(cx: &mut TestAppContext)
     let s = state.clone();
     wait_for(&mut rig, "the text", |r| s.read_with(&r.cx, |s, _| s.text().len() > 0));
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-    rig.cx.dispatch_action(ide_gpui::code::inspect::inspect::CodeCleanup);
+    rig.cx.dispatch_action(ide_gpui::code::analysis::inspect::CodeCleanup);
     let v = view.clone();
     wait_for(&mut rig, "the cleanup", |r| v.read_with(&r.cx, |v, cx| v.text(cx)).starts_with("// organized\n"));
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), "// organized\nlet value = 1;\n");
@@ -128,7 +128,7 @@ fn an_inspection_by_name_takes_a_file_mask(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     inspect(&mut rig, Scope::Project);
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| ide_gpui::code::inspect::inspect::choose_by_name(w, window, cx))
+        rig.ws.update(cx, |w, cx| ide_gpui::code::analysis::inspect::choose_by_name(w, window, cx))
     });
     let quick = rig.ws.read_with(&rig.cx, |w, _| w.quick().clone());
     let labels = |rig: &Rig| {

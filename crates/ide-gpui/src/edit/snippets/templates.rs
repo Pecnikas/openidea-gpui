@@ -2,9 +2,9 @@
 //! The built-in tables are `data/templates.json`, the source of truth. A template expands to a snippet (`snippet.rs`): variables become tab stops,
 //! repeated ones mirrors, `$END$` the final stop. User changes come from the files named in [`User::load`].
 
-pub use crate::edit::templates::postfixscan::{Target, c_family, is_compound, postfix_target, text_targets, widen};
-use crate::edit::templates::snippet::{self, Snippet};
-pub use crate::edit::templates::varname::suggest_variable_name;
+pub use crate::edit::snippets::postfixscan::{Target, c_family, is_compound, postfix_target, text_targets, widen};
+use crate::edit::snippets::snippet::{self, Snippet};
+pub use crate::edit::snippets::varname::suggest_variable_name;
 use gpui_kit::actions;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -87,7 +87,7 @@ impl Wrap {
         match self {
             Self::Never => false,
             Self::Compound => is_compound(expr) || (language == "php" && crate::lang::php::phppostfix::joined(expr)),
-            Self::Loose => crate::edit::templates::postfixtypes::binds_looser_than_comparison(expr),
+            Self::Loose => crate::edit::snippets::postfixtypes::binds_looser_than_comparison(expr),
         }
     }
 }
@@ -1303,7 +1303,7 @@ pub fn live_rows(site: &Site, user: &User, only_exact: bool) -> Vec<Row> {
 fn usable<'a>(t: &'a Postfix, targets: &'a [Target], language: &'a str) -> impl Iterator<Item = &'a Target> {
     let fits = move |expr: &str| {
         t.expression_types.is_empty()
-            || crate::edit::templates::postfixtypes::kind(expr, language)
+            || crate::edit::snippets::postfixtypes::kind(expr, language)
                 .is_some_and(|k| t.expression_types.iter().any(|t| t == k))
     };
     targets.iter().filter(move |c| (c.statement || !t.statement) && fits(&c.expr))

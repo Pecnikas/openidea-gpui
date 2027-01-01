@@ -320,7 +320,7 @@ fn clangd_completes_navigates_reports_fixes_formats_and_refactors_a_cmake_projec
         rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.intel().clone(), w.editors().clone()));
     let panel = rig.cx.update(|_, cx| {
         gpui_kit::AppContext::new(cx, |cx| {
-            ide_gpui::code::inspect::problems::ProblemsPanel::new(backend, intel, editors, cx)
+            ide_gpui::code::analysis::problems::ProblemsPanel::new(backend, intel, editors, cx)
         })
     });
     let m = main.clone();
@@ -1390,7 +1390,7 @@ fn create_definition_writes_the_missing_function_into_the_source_file_and_genera
         rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.intel().clone(), w.editors().clone()));
     let panel = rig.cx.update(|_, cx| {
         gpui_kit::AppContext::new(cx, |cx| {
-            ide_gpui::code::inspect::problems::ProblemsPanel::new(backend, intel, editors, cx)
+            ide_gpui::code::analysis::problems::ProblemsPanel::new(backend, intel, editors, cx)
         })
     });
     let h = header.clone();

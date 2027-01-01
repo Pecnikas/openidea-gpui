@@ -644,7 +644,7 @@ impl TodoPanel {
         let path = file.path.to_path_buf();
         let root = self.backend.host.project_root(&self.backend.window).ok();
         let rel = if file.rel_path.starts_with('/') {
-            crate::code::inspect::problems::shown(&path, root.as_deref())
+            crate::code::analysis::problems::shown(&path, root.as_deref())
         } else {
             file.rel_path
         };

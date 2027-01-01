@@ -466,7 +466,7 @@ pub fn choose_scope(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Wo
         .into_iter()
         .map(|scope| {
             let detail = match &scope {
-                Scope::Module(path) | Scope::File(path) => crate::code::inspect::problems::shown(path, Some(&root)),
+                Scope::Module(path) | Scope::File(path) => crate::code::analysis::problems::shown(path, Some(&root)),
                 _ => String::new(),
             };
             let (weak, chosen) = (weak.clone(), scope.clone());
@@ -643,7 +643,7 @@ pub(crate) async fn search_scope(host: &Host, w: &str, scope: Scope) -> IdeResul
 
 pub struct InspectPanel {
     workspace: WeakEntity<Workspace>,
-    pub analysis: Option<Entity<crate::code::inspect::structural::Panel>>,
+    pub analysis: Option<Entity<crate::code::analysis::structural::Panel>>,
     backend: Backend,
     editors: Entity<EditorArea>,
     intel: Entity<Intel>,
@@ -1031,10 +1031,10 @@ impl InspectPanel {
             .flat_map(|(path, items)| items.into_iter().map(move |item| (path.clone(), item.range)))
             .collect();
         let panel = cx.new(|cx| {
-            crate::code::inspect::structural::Panel::new(
+            crate::code::analysis::structural::Panel::new(
                 self.workspace.clone(),
                 self.backend.clone(),
-                crate::code::inspect::structural::Mode::Replace,
+                crate::code::analysis::structural::Mode::Replace,
                 vec![Scope::Project],
                 None,
                 query.language.clone(),

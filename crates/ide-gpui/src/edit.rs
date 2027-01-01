@@ -14,6 +14,6 @@ pub mod literals;
 pub mod paint;
 pub mod recorder;
 pub mod saveclean;
-pub mod templates;
+pub mod snippets;
 pub mod typing;
 pub mod vim;

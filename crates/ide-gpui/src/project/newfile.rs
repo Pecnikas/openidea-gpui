@@ -725,9 +725,9 @@ pub fn context(project: &str) -> Vec<(&'static str, String)> {
         ("SECOND", "ss"),
     ];
     let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
-    let now = crate::edit::templates::templates::local_time();
+    let now = crate::edit::snippets::templates::local_time();
     let mut values = vec![("USER", user), ("PROJECT_NAME", project.to_owned())];
-    values.extend(DATES.map(|(name, format)| (name, crate::edit::templates::templates::format_tm(format, &now))));
+    values.extend(DATES.map(|(name, format)| (name, crate::edit::snippets::templates::format_tm(format, &now))));
     values
 }
 

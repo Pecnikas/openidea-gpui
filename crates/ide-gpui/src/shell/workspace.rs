@@ -13,7 +13,7 @@ pub use windowing::{Side, is_linked_worktree};
 
 use crate::app::backend::{Backend, BackendEvent};
 use crate::app::recovery::{Found, Recovery};
-use crate::code::inspect::problems::ProblemsPanel;
+use crate::code::analysis::problems::ProblemsPanel;
 use crate::code::lsp::{self, Intel, IntelEvent};
 use crate::debugger::breakpoints::Breakpoints;
 use crate::debugger::debug::{DebugPanel, Debugger};
@@ -830,7 +830,7 @@ impl Workspace {
             (
                 ToolId::Inspection,
                 cx.new(|cx| {
-                    crate::code::inspect::inspect::InspectPanel::new(
+                    crate::code::analysis::inspect::InspectPanel::new(
                         weak.clone(),
                         backend.clone(),
                         editors.clone(),
@@ -3941,7 +3941,8 @@ impl Workspace {
                         }
                     });
                     if count > 0 {
-                        this.problems().update(cx, |p, cx| p.set_tab(crate::code::inspect::problems::Tab::Project, cx));
+                        this.problems()
+                            .update(cx, |p, cx| p.set_tab(crate::code::analysis::problems::Tab::Project, cx));
                         this.show_tool(ToolId::Problems, cx);
                     } else if dirs.is_empty() {
                         this.notify(Level::Info, "golangci-lint found no issues", cx);
@@ -7203,7 +7204,7 @@ impl Workspace {
             return self.plugin_tool_badge(t, cx);
         }
         let n = match tool {
-            ToolId::Problems => crate::code::inspect::problems::counts(self.intel.read(cx)).0,
+            ToolId::Problems => crate::code::analysis::problems::counts(self.intel.read(cx)).0,
             ToolId::Agent => self.agent_panel().read(cx).badge_count(),
             ToolId::Commit => {
                 let git = self.git_bar.read(cx).git().read(cx);
@@ -7409,7 +7410,7 @@ impl Workspace {
         self.panel(ToolId::Coverage).downcast().expect("the coverage panel")
     }
 
-    pub fn inspection(&self) -> Entity<crate::code::inspect::inspect::InspectPanel> {
+    pub fn inspection(&self) -> Entity<crate::code::analysis::inspect::InspectPanel> {
         self.panel(ToolId::Inspection).downcast().expect("the inspection panel")
     }
 
@@ -7593,52 +7594,62 @@ impl Render for Workspace {
                     this.editors.update(cx, |a, cx| a.close_active(window, cx))
                 }),
             )
-            .on_action(cx.listener(|this, _: &crate::code::inspect::structural::SearchStructurally, window, cx| {
-                crate::code::inspect::structural::show(this, crate::code::inspect::structural::Mode::Search, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &crate::code::inspect::structural::ReplaceStructurally, window, cx| {
-                crate::code::inspect::structural::show(
+            .on_action(cx.listener(|this, _: &crate::code::analysis::structural::SearchStructurally, window, cx| {
+                crate::code::analysis::structural::show(
                     this,
-                    crate::code::inspect::structural::Mode::Replace,
+                    crate::code::analysis::structural::Mode::Search,
                     window,
                     cx,
                 )
             }))
-            .on_action(cx.listener(|this, _: &crate::code::inspect::structural::LocateDuplicates, window, cx| {
-                crate::code::inspect::structural::show(
+            .on_action(cx.listener(|this, _: &crate::code::analysis::structural::ReplaceStructurally, window, cx| {
+                crate::code::analysis::structural::show(
                     this,
-                    crate::code::inspect::structural::Mode::Duplicates,
+                    crate::code::analysis::structural::Mode::Replace,
                     window,
                     cx,
                 )
             }))
-            .on_action(cx.listener(|this, _: &crate::code::inspect::structural::PackageCycles, window, cx| {
-                crate::code::inspect::structural::show(this, crate::code::inspect::structural::Mode::Cycles, window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &crate::code::inspect::structural::DataFlowTo, window, cx| {
-                crate::code::inspect::structural::show(
+            .on_action(cx.listener(|this, _: &crate::code::analysis::structural::LocateDuplicates, window, cx| {
+                crate::code::analysis::structural::show(
                     this,
-                    crate::code::inspect::structural::Mode::Sources,
+                    crate::code::analysis::structural::Mode::Duplicates,
                     window,
                     cx,
                 )
             }))
-            .on_action(cx.listener(|this, _: &crate::code::inspect::structural::DataFlowFrom, window, cx| {
-                crate::code::inspect::structural::show(
+            .on_action(cx.listener(|this, _: &crate::code::analysis::structural::PackageCycles, window, cx| {
+                crate::code::analysis::structural::show(
                     this,
-                    crate::code::inspect::structural::Mode::Consumers,
+                    crate::code::analysis::structural::Mode::Cycles,
                     window,
                     cx,
                 )
             }))
-            .on_action(cx.listener(|this, _: &crate::code::inspect::inspect::InspectCode, window, cx| {
-                crate::code::inspect::inspect::choose_scope(this, window, cx)
+            .on_action(cx.listener(|this, _: &crate::code::analysis::structural::DataFlowTo, window, cx| {
+                crate::code::analysis::structural::show(
+                    this,
+                    crate::code::analysis::structural::Mode::Sources,
+                    window,
+                    cx,
+                )
             }))
-            .on_action(cx.listener(|this, _: &crate::code::inspect::inspect::InspectCurrentFile, window, cx| {
-                crate::code::inspect::inspect::inspect_current_file(this, window, cx)
+            .on_action(cx.listener(|this, _: &crate::code::analysis::structural::DataFlowFrom, window, cx| {
+                crate::code::analysis::structural::show(
+                    this,
+                    crate::code::analysis::structural::Mode::Consumers,
+                    window,
+                    cx,
+                )
             }))
-            .on_action(cx.listener(|this, _: &crate::code::inspect::inspect::RunInspectionByName, window, cx| {
-                crate::code::inspect::inspect::choose_by_name(this, window, cx)
+            .on_action(cx.listener(|this, _: &crate::code::analysis::inspect::InspectCode, window, cx| {
+                crate::code::analysis::inspect::choose_scope(this, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::code::analysis::inspect::InspectCurrentFile, window, cx| {
+                crate::code::analysis::inspect::inspect_current_file(this, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::code::analysis::inspect::RunInspectionByName, window, cx| {
+                crate::code::analysis::inspect::choose_by_name(this, window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::lang::jvm::build::maven::ShowEffectivePom, window, cx| {
                 let maven = this.maven.clone();
@@ -7653,8 +7664,8 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::lang::jvm::bytecode::ShowBytecode, window, cx| {
                 crate::lang::jvm::bytecode::show(this, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &crate::code::inspect::inspect::CodeCleanup, window, cx| {
-                crate::code::inspect::inspect::cleanup_current(this, window, cx)
+            .on_action(cx.listener(|this, _: &crate::code::analysis::inspect::CodeCleanup, window, cx| {
+                crate::code::analysis::inspect::cleanup_current(this, window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::navigate::gototest::GotoTest, window, cx| {
                 crate::navigate::gototest::run(this, false, window, cx)

@@ -3,7 +3,7 @@
 //! nothing until the profile gives them one; their fix is offered all the same.
 
 use crate::app::backend::Backend;
-use crate::code::inspect::inspections::{Profile, is_on, producer_id};
+use crate::code::analysis::inspections::{Profile, is_on, producer_id};
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
@@ -92,7 +92,7 @@ fn options(profile: &Profile) -> JavaCheckOptions {
 /// Whether what `producer` finds is marked under `profile`.
 fn is_marked(profile: &Profile, producer: &str) -> bool {
     let own = profile.get(&producer_id(producer)).and_then(|o| o.severity);
-    let level = own.or_else(|| crate::code::inspect::inspections::default_level(producer));
+    let level = own.or_else(|| crate::code::analysis::inspections::default_level(producer));
     is_on(profile, producer) && level != Some(InspectionLevel::None)
 }
 
@@ -103,7 +103,7 @@ fn inspect(
     unit: String,
     cx: &App,
 ) -> (Profile, Task<ide_core::IdeResult<Vec<JavaFinding>>>) {
-    let profile = crate::code::inspect::inspections::profile_of(&backend.effective());
+    let profile = crate::code::analysis::inspections::profile_of(&backend.effective());
     let options = options(&profile);
     let task = backend.call(cx, move |host, _| async move {
         let syntax = host.syntax();

@@ -1,7 +1,7 @@
 //! What Surround With wraps in JSON: whole values or properties, without the commas around them, in an object, an array
 //! or a string.
 
-use crate::edit::templates::templates::{Entry, Var};
+use crate::edit::snippets::templates::{Entry, Var};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

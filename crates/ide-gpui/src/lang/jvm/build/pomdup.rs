@@ -184,7 +184,7 @@ impl CodeActionProvider for Fix {
             // Show Quick Fixes asks from inside the view's own update: it is read once that is over.
             let found = cx.update(|cx| {
                 let v = view.upgrade()?.read(cx);
-                let profile = crate::code::inspect::inspections::profile_of(&v.backend.effective());
+                let profile = crate::code::analysis::inspections::profile_of(&v.backend.effective());
                 let off = profile.get(INSPECTION).is_some_and(|o| o.enabled == Some(false));
                 (!off && !v.read_only && v.pomdup.found.0 == stamp(&text)).then(|| v.pomdup.found.1.clone())
             });

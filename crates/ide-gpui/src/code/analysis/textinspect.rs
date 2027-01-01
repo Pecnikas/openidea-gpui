@@ -2,7 +2,7 @@
 //! text has rested, with their fixes in Show Context Actions (Alt+Enter).
 
 use crate::app::backend::{Backend, BackendEvent};
-use crate::code::inspect::inspections::{is_on, is_shown, producer_name, profile_of};
+use crate::code::analysis::inspections::{is_on, is_shown, producer_name, profile_of};
 use crate::code::lsp::{Intel, pos_at};
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
@@ -58,7 +58,7 @@ fn style_of(unit: String, settings: &ide_core::settings::Settings) -> IntentionS
 
 fn translated(text: &str, values: &[(&'static str, String)]) -> String {
     if values.is_empty() {
-        return crate::code::inspect::langactions::title(text);
+        return crate::code::analysis::langactions::title(text);
     }
     let values: Vec<(&str, &str)> = values.iter().map(|(n, v)| (*n, v.as_str())).collect();
     crate::app::locale::messages(text, &values)

@@ -899,7 +899,7 @@ fn basedpyright_and_ruff_complete_hover_navigate_fix_organize_and_format(cx: &mu
         rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.intel().clone(), w.editors().clone()));
     let panel = rig.cx.update(|_, cx| {
         gpui_kit::AppContext::new(cx, |cx| {
-            ide_gpui::code::inspect::problems::ProblemsPanel::new(backend, intel, editors, cx)
+            ide_gpui::code::analysis::problems::ProblemsPanel::new(backend, intel, editors, cx)
         })
     });
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.show_quick_fixes(main.clone(), Pos::new(2, 7), cx)));

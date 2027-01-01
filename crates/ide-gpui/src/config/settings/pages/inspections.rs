@@ -2,7 +2,7 @@
 //! and export, and the inspections it turns on and off. All of it is staged in the dialog's [`Draft`] until Apply.
 
 use crate::app::locale::{message, text as tr};
-use crate::code::inspect::inspections::{self, BUILTINS, Profile};
+use crate::code::analysis::inspections::{self, BUILTINS, Profile};
 use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use crate::ui::theme::metrics;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};

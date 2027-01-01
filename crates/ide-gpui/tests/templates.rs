@@ -472,7 +472,7 @@ fn surround_with_emmet_asks_until_the_text_has_a_place(cx: &mut TestAppContext) 
         s.set_selected_range(11..22, cx);
     });
     rig.cx.run_until_parked();
-    rig.cx.dispatch_action(ide_gpui::edit::templates::templates::SurroundWithLiveTemplate);
+    rig.cx.dispatch_action(ide_gpui::edit::snippets::templates::SurroundWithLiveTemplate);
     rig.cx.run_until_parked();
     // Emmet is the last row.
     let row = |i: usize| Box::leak(format!("surround-menu-{i}").into_boxed_str());

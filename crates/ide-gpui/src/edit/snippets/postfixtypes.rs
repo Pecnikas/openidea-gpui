@@ -189,7 +189,7 @@ pub fn kind(expression: &str, language: &str) -> Option<&'static str> {
     if NUMBER.is_match(s) {
         return Some("number");
     }
-    if is_function(s, crate::edit::templates::templates::c_family(language)) {
+    if is_function(s, crate::edit::snippets::templates::c_family(language)) {
         return Some("function");
     }
     if s.strip_prefix("new").is_some_and(|r| r.starts_with([' ', '\t', '\n', '['])) && shape.last().is_some() {

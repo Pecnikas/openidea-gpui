@@ -3,7 +3,7 @@
 //! templates.
 
 use crate::app::backend::BackendEvent;
-use crate::code::inspect::inspections;
+use crate::code::analysis::inspections;
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState, Rope, RopeExt as _};
@@ -272,7 +272,7 @@ fn diagnostic(problem: &ops::DjangoProblem, text: &str) -> Diagnostic {
     Diagnostic {
         range: ide_core::Range { start: at(problem.from), end: at(problem.to) },
         severity: Severity::Warning,
-        message: crate::code::inspect::langactions::title(&problem.message),
+        message: crate::code::analysis::langactions::title(&problem.message),
         source: Some(if problem.producer.starts_with("jinja") { "Jinja2" } else { "Django" }.into()),
         code: None,
         unnecessary: false,
@@ -302,7 +302,7 @@ impl Fixes {
 
 fn fix(title: String, data: serde_json::Value) -> lsp_types::CodeAction {
     lsp_types::CodeAction {
-        title: crate::code::inspect::langactions::title(&title),
+        title: crate::code::analysis::langactions::title(&title),
         kind: Some(lsp_types::CodeActionKind::QUICKFIX),
         data: Some(data),
         ..Default::default()

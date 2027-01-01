@@ -109,7 +109,7 @@ fn golangci_lint_issues_reach_problems_and_nolint_silences_them(cx: &mut TestApp
         (Some(ide_gpui::shell::workspace::ToolId::Problems), _)
             | (_, Some(ide_gpui::shell::workspace::ToolId::Problems))
     ));
-    assert_eq!(project_tab, ide_gpui::code::inspect::problems::Tab::Project);
+    assert_eq!(project_tab, ide_gpui::code::analysis::problems::Tab::Project);
 
     // The suppress action of the issue writes `//nolint:errcheck` on its line.
     let text = std::fs::read_to_string(&file).unwrap();

@@ -1,11 +1,11 @@
 //! Code intelligence shared by all languages: the language-server client, hints, documentation and navigation fallbacks.
 
+pub mod analysis;
 pub mod cmdform;
 pub mod doclinks;
 pub mod hints;
 pub mod importhint;
 pub mod importpaste;
-pub mod inspect;
 pub mod lsp;
 pub mod lspconsole;
 pub mod overloads;

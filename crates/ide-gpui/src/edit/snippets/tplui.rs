@@ -2,7 +2,7 @@
 //! `templates::surround_entries` at the caret, picked by the mouse or the menu's keys.
 
 use crate::edit::editor::DocView;
-use crate::edit::templates::templates::Entry;
+use crate::edit::snippets::templates::Entry;
 use crate::ui::ctxpop::{self, Row};
 use gpui_kit::*;
 use std::ops::Range;
@@ -14,7 +14,7 @@ pub struct Surround {
     pub selection: String,
     pub indent: String,
     /// The expansions of the "Expressions" chooser, one per entry; empty for Surround With.
-    pub postfix: Vec<crate::edit::templates::templates::Row>,
+    pub postfix: Vec<crate::edit::snippets::templates::Row>,
     /// The values or properties JSON's own surrounders wrap instead of `range`.
     pub json: Option<Range<usize>>,
     /// The document revision the entries were made for; a pick after an edit does nothing.

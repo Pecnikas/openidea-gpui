@@ -1,7 +1,7 @@
 //! The PHP expressions before a postfix key. In `$a && $b.if` PHP reads the dot as a concatenation that goes on into
 //! the next line, so the text is parsed only up to the dot, with what is still open closed.
 
-use crate::edit::templates::postfixscan::Target;
+use crate::edit::snippets::postfixscan::Target;
 use tree_sitter::Node;
 
 const EXPRESSIONS: [&str; 41] = [
@@ -157,7 +157,7 @@ fn of_expression<R>(text: &str, f: impl FnOnce(Node, &str) -> Option<R>) -> Opti
     })
 }
 
-/// The kind of the value of `text` ([`crate::edit::templates::postfixtypes::KINDS`]), where it can be told.
+/// The kind of the value of `text` ([`crate::edit::snippets::postfixtypes::KINDS`]), where it can be told.
 pub fn kind(text: &str) -> Option<&'static str> {
     of_expression(text, |mut node, code| {
         while node.kind() == "parenthesized_expression" {

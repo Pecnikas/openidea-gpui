@@ -192,9 +192,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             ShrinkSelection,
             AddNextOccurrence,
             SelectAllOccurrences,
-            crate::edit::templates::templates::InsertLiveTemplate,
-            crate::edit::templates::templates::SurroundWith,
-            crate::edit::templates::templates::SurroundWithLiveTemplate,
+            crate::edit::snippets::templates::InsertLiveTemplate,
+            crate::edit::snippets::templates::SurroundWith,
+            crate::edit::snippets::templates::SurroundWithLiveTemplate,
             OptimizeImports,
             RearrangeCode,
             crate::edit::actions::RemoveUnusedImports,
@@ -1044,8 +1044,8 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project == Some(true), crate::lang::jvm::kotlin::detekt::AddToDetektBaseline, |this, window, cx| {
         this.add_to_detekt_baseline(window, cx)
     });
-    on!(project == Some(true), crate::code::inspect::structural::GoVetProject, |this, window, cx| {
-        crate::code::inspect::structural::show(this, crate::code::inspect::structural::Mode::GoVet, window, cx)
+    on!(project == Some(true), crate::code::analysis::structural::GoVetProject, |this, window, cx| {
+        crate::code::analysis::structural::show(this, crate::code::analysis::structural::Mode::GoVet, window, cx)
     });
     on!(project == Some(true), crate::lang::go::golang::GoGeneratePackage, |this, _, cx| {
         this.go_generate(crate::lang::go::golang::Scope::Package, cx)
@@ -1099,8 +1099,8 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, crate::shell::wintabs::MergeAllWindows, |_this, window, _cx| window.merge_all_windows());
     on!(true, crate::shell::wintabs::MoveTabToNewWindow, |_this, window, _cx| window.move_tab_to_new_window());
     on!(true, crate::shell::wintabs::ShowAllTabs, |_this, window, _cx| window.toggle_window_tab_overview());
-    on!(ws.active_editor(cx).is_some(), crate::code::inspect::inspect::ConfigureCurrentFile, |this, window, cx| {
-        crate::code::inspect::inspect::configure_current_file(this, window, cx)
+    on!(ws.active_editor(cx).is_some(), crate::code::analysis::inspect::ConfigureCurrentFile, |this, window, cx| {
+        crate::code::analysis::inspect::configure_current_file(this, window, cx)
     });
     {
         use crate::shell::workspace::Side;
@@ -1608,8 +1608,11 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Replace\u{2026}", ReplaceInFile),
                 MenuItem::action("Find in Files\u{2026}", FindInFiles),
                 MenuItem::action("Replace in Files\u{2026}", crate::navigate::find_popup::ReplaceInFiles),
-                MenuItem::action("Search Structurally\u{2026}", crate::code::inspect::structural::SearchStructurally),
-                MenuItem::action("Replace Structurally\u{2026}", crate::code::inspect::structural::ReplaceStructurally),
+                MenuItem::action("Search Structurally\u{2026}", crate::code::analysis::structural::SearchStructurally),
+                MenuItem::action(
+                    "Replace Structurally\u{2026}",
+                    crate::code::analysis::structural::ReplaceStructurally,
+                ),
             ],
         ),
         menu("View", tools()),
@@ -1680,21 +1683,21 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Reformat with Prettier", crate::edit::actions::ReformatWithPrettier),
                 MenuItem::action("Optimize Imports", OptimizeImports),
                 MenuItem::action("Rearrange Code", RearrangeCode),
-                MenuItem::action("Code Cleanup", crate::code::inspect::inspect::CodeCleanup),
+                MenuItem::action("Code Cleanup", crate::code::analysis::inspect::CodeCleanup),
                 MenuItem::action("Run golangci-lint", crate::lang::go::golint::RunGolangciLint),
-                MenuItem::action("Check Project with go vet", crate::code::inspect::structural::GoVetProject),
+                MenuItem::action("Check Project with go vet", crate::code::analysis::structural::GoVetProject),
                 MenuItem::action("Remove Unused Imports", crate::edit::actions::RemoveUnusedImports),
                 MenuItem::action("Add Missing Imports", crate::edit::actions::AddMissingImports),
                 MenuItem::action("Fix All Problems in File", crate::edit::actions::FixAllProblems),
                 MenuItem::action("Fix ESLint Problems", crate::edit::actions::FixEslintProblems),
                 MenuItem::action("Restart TypeScript Service", crate::code::lsp::RestartTypeScriptService),
                 MenuItem::action("Completion", ShowCompletions),
-                MenuItem::action("Insert Live Template\u{2026}", crate::edit::templates::templates::InsertLiveTemplate),
-                MenuItem::action("Surround With\u{2026}", crate::edit::templates::templates::SurroundWith),
+                MenuItem::action("Insert Live Template\u{2026}", crate::edit::snippets::templates::InsertLiveTemplate),
+                MenuItem::action("Surround With\u{2026}", crate::edit::snippets::templates::SurroundWith),
                 MenuItem::action("Unwrap/Remove\u{2026}", crate::edit::actions::Unwrap),
                 MenuItem::action(
                     "Surround with Live Template\u{2026}",
-                    crate::edit::templates::templates::SurroundWithLiveTemplate,
+                    crate::edit::snippets::templates::SurroundWithLiveTemplate,
                 ),
                 MenuItem::separator(),
                 MenuItem::action("Override Methods\u{2026}", crate::ui::memberchooser::OverrideMethods),
@@ -1739,21 +1742,21 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Add Selection for Next Occurrence", AddNextOccurrence),
                 MenuItem::action("Select All Occurrences", SelectAllOccurrences),
                 MenuItem::separator(),
-                MenuItem::action("Inspect Code\u{2026}", crate::code::inspect::inspect::InspectCode),
+                MenuItem::action("Inspect Code\u{2026}", crate::code::analysis::inspect::InspectCode),
                 MenuItem::action("Run Detekt", crate::lang::jvm::kotlin::detekt::RunDetekt),
-                MenuItem::action("Locate Duplicates\u{2026}", crate::code::inspect::structural::LocateDuplicates),
+                MenuItem::action("Locate Duplicates\u{2026}", crate::code::analysis::structural::LocateDuplicates),
                 MenuItem::action(
                     "Analyze Java Package Cycles\u{2026}",
-                    crate::code::inspect::structural::PackageCycles,
+                    crate::code::analysis::structural::PackageCycles,
                 ),
-                MenuItem::action("Data Flow to Here\u{2026}", crate::code::inspect::structural::DataFlowTo),
-                MenuItem::action("Data Flow from Here\u{2026}", crate::code::inspect::structural::DataFlowFrom),
-                MenuItem::action("Inspect Current File", crate::code::inspect::inspect::InspectCurrentFile),
+                MenuItem::action("Data Flow to Here\u{2026}", crate::code::analysis::structural::DataFlowTo),
+                MenuItem::action("Data Flow from Here\u{2026}", crate::code::analysis::structural::DataFlowFrom),
+                MenuItem::action("Inspect Current File", crate::code::analysis::inspect::InspectCurrentFile),
                 MenuItem::action(
                     "Configure Current File Analysis\u{2026}",
-                    crate::code::inspect::inspect::ConfigureCurrentFile,
+                    crate::code::analysis::inspect::ConfigureCurrentFile,
                 ),
-                MenuItem::action("Run Inspection by Name\u{2026}", crate::code::inspect::inspect::RunInspectionByName),
+                MenuItem::action("Run Inspection by Name\u{2026}", crate::code::analysis::inspect::RunInspectionByName),
                 MenuItem::action("Rust External Linter\u{2026}", RustExternalLinter),
                 MenuItem::action("Install Dependencies", crate::project::installdeps::InstallDependencies),
                 MenuItem::action(

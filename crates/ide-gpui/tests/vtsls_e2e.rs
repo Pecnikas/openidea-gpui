@@ -411,7 +411,7 @@ fn the_errors_of_the_file_are_in_problems(cx: &mut TestAppContext) {
     let path = view.read_with(&rig.cx, |v, _| v.path.clone());
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Problems, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.problems());
-    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_tab(ide_gpui::code::inspect::problems::Tab::Project, cx)));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_tab(ide_gpui::code::analysis::problems::Tab::Project, cx)));
     let listed = panel.read_with(&rig.cx, |p, cx| p.arranged(cx));
     let (_, items) = listed.iter().find(|(f, _)| *f == path).expect("src/index.ts in Problems");
     assert!(items.iter().any(|(d, _)| d.message.contains("unusedHelper")), "{items:?}");

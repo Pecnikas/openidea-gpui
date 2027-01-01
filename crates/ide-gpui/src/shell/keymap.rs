@@ -96,8 +96,8 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("shift-f3", FindPrevious, ed),
         KeyBinding::new("ctrl-p", ParameterInfo, ed),
         KeyBinding::new("alt-insert", GenerateCode, ed),
-        KeyBinding::new("ctrl-alt-t", crate::edit::templates::templates::SurroundWith, ed),
-        KeyBinding::new("ctrl-alt-j", crate::edit::templates::templates::SurroundWithLiveTemplate, ed),
+        KeyBinding::new("ctrl-alt-t", crate::edit::snippets::templates::SurroundWith, ed),
+        KeyBinding::new("ctrl-alt-j", crate::edit::snippets::templates::SurroundWithLiveTemplate, ed),
         KeyBinding::new("ctrl-shift-up", MoveStatementUp, ed),
         KeyBinding::new("ctrl-shift-down", MoveStatementDown, ed),
         KeyBinding::new("ctrl-shift-enter", crate::edit::actions::CompleteStatement, ed),
@@ -303,9 +303,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-shift-s", crate::lang::markup::mdstyle::ToggleStrikethrough, Some(MARKDOWN)),
         KeyBinding::new("cmd-shift-c", crate::lang::markup::mdstyle::ToggleCodeSpan, Some(MARKDOWN)),
         // code.insertLiveTemplate, code.surroundWith, code.surroundWithLiveTemplate
-        KeyBinding::new("cmd-j", crate::edit::templates::templates::InsertLiveTemplate, ed),
-        KeyBinding::new("cmd-alt-t", crate::edit::templates::templates::SurroundWith, ed),
-        KeyBinding::new("cmd-alt-j", crate::edit::templates::templates::SurroundWithLiveTemplate, ed),
+        KeyBinding::new("cmd-j", crate::edit::snippets::templates::InsertLiveTemplate, ed),
+        KeyBinding::new("cmd-alt-t", crate::edit::snippets::templates::SurroundWith, ed),
+        KeyBinding::new("cmd-alt-j", crate::edit::snippets::templates::SurroundWithLiveTemplate, ed),
         // editor.nextTab / prevTab
         KeyBinding::new("cmd-shift-]", NextTab, ws),
         KeyBinding::new("cmd-shift-[", PrevTab, ws),
@@ -461,10 +461,10 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-shift-t", crate::navigate::gototest::GotoTest, ws),
         KeyBinding::new("cmd-alt-shift-t", ReopenClosedTab, ws),
         // analyze.inspectFile and Run Inspection by Name, as in IntelliJ
-        KeyBinding::new("alt-shift-i", crate::code::inspect::inspect::InspectCurrentFile, ws),
-        KeyBinding::new("cmd-alt-shift-h", crate::code::inspect::inspect::ConfigureCurrentFile, ws),
-        KeyBinding::new("cmd-alt-shift-i", crate::code::inspect::inspect::RunInspectionByName, ws),
-        KeyBinding::new("alt-enter", crate::code::inspect::inspect::InspectionQuickFixes, Some("InspectionResults")),
+        KeyBinding::new("alt-shift-i", crate::code::analysis::inspect::InspectCurrentFile, ws),
+        KeyBinding::new("cmd-alt-shift-h", crate::code::analysis::inspect::ConfigureCurrentFile, ws),
+        KeyBinding::new("cmd-alt-shift-i", crate::code::analysis::inspect::RunInspectionByName, ws),
+        KeyBinding::new("alt-enter", crate::code::analysis::inspect::InspectionQuickFixes, Some("InspectionResults")),
         KeyBinding::new("cmd-q", Quit, Some(ALWAYS)),
         // toolwindow.project, find, commit, run, debug, problems, git, terminal
         KeyBinding::new("cmd-1", ViewProject, ws),
@@ -478,7 +478,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("f3", crate::navigate::bookmarks::ToggleBookmark, ws),
         KeyBinding::new("cmd-f3", crate::navigate::bookmarks::ShowBookmarks, ws),
         KeyBinding::new("alt-f3", crate::navigate::bookmarks::ToggleBookmarkWithMnemonic, ws),
-        KeyBinding::new("alt-enter", crate::code::inspect::problems::ShowQuickFixes, Some("ProblemsPanel")),
+        KeyBinding::new("alt-enter", crate::code::analysis::problems::ShowQuickFixes, Some("ProblemsPanel")),
         KeyBinding::new("cmd-c", crate::navigate::todo::CopyTodo, Some("TodoPanel")),
         KeyBinding::new("f4", crate::navigate::todo::JumpToTodo, Some("TodoPanel")),
         KeyBinding::new("enter", crate::navigate::bookmarks::OpenBookmark, Some("BookmarksPanel")),
@@ -833,29 +833,29 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<FindPrevious>("Find", "find.previous", "Find Previous"),
         a::<FindInFiles>("Find", "find.inPath", "Find in Files\u{2026}"),
         a::<crate::navigate::find_popup::ReplaceInFiles>("Find", "find.replaceInPath", "Replace in Files\u{2026}"),
-        a::<crate::code::inspect::structural::SearchStructurally>(
+        a::<crate::code::analysis::structural::SearchStructurally>(
             "Find",
             "analysis.searchStructurally",
             "Search Structurally\u{2026}",
         ),
-        a::<crate::code::inspect::structural::ReplaceStructurally>(
+        a::<crate::code::analysis::structural::ReplaceStructurally>(
             "Find",
             "analysis.replaceStructurally",
             "Replace Structurally\u{2026}",
         ),
-        a::<crate::code::inspect::structural::LocateDuplicates>(
+        a::<crate::code::analysis::structural::LocateDuplicates>(
             "Code",
             "analysis.locateDuplicates",
             "Locate Duplicates\u{2026}",
         ),
-        a::<crate::code::inspect::structural::PackageCycles>(
+        a::<crate::code::analysis::structural::PackageCycles>(
             "Code",
             "analysis.packageCycles",
             "Analyze Java Package Cycles\u{2026}",
         ),
-        a::<crate::code::inspect::structural::GoVetProject>("Code", "go.vetProject", "Check Project with go vet"),
-        a::<crate::code::inspect::structural::DataFlowTo>("Code", "analysis.dataFlowTo", "Data Flow to Here\u{2026}"),
-        a::<crate::code::inspect::structural::DataFlowFrom>(
+        a::<crate::code::analysis::structural::GoVetProject>("Code", "go.vetProject", "Check Project with go vet"),
+        a::<crate::code::analysis::structural::DataFlowTo>("Code", "analysis.dataFlowTo", "Data Flow to Here\u{2026}"),
+        a::<crate::code::analysis::structural::DataFlowFrom>(
             "Code",
             "analysis.dataFlowFrom",
             "Data Flow from Here\u{2026}",
@@ -927,7 +927,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<CompareWithClipboard>("Edit", "compare.withClipboard", "Compare with Clipboard"),
         a::<ReformatWithPrettier>("Code", "code.reformatWithPrettier", "Reformat with Prettier"),
         a::<OptimizeImports>("Code", "code.optimizeImports", "Optimize Imports"),
-        a::<crate::code::inspect::inspect::ConfigureCurrentFile>(
+        a::<crate::code::analysis::inspect::ConfigureCurrentFile>(
             "Code",
             "editor.highlightingLevel",
             "Configure Current File Analysis\u{2026}",
@@ -968,14 +968,14 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::lang::go::golang::GoModGet>("Code", "go.addModule", "Add Go Module\u{2026}"),
         a::<crate::lang::go::gojet::RegenerateGoJetCode>("Code", "go.regenerateJet", crate::lang::go::gojet::TITLE),
         a::<crate::lang::go::gojet::ShowGoJetTable>("Code", "go.showJetTable", crate::lang::go::gojet::SHOW),
-        a::<crate::edit::templates::templates::InsertLiveTemplate>(
+        a::<crate::edit::snippets::templates::InsertLiveTemplate>(
             "Code",
             "code.insertLiveTemplate",
             "Insert Live Template\u{2026}",
         ),
-        a::<crate::edit::templates::templates::SurroundWith>("Code", "code.surroundWith", "Surround With\u{2026}"),
+        a::<crate::edit::snippets::templates::SurroundWith>("Code", "code.surroundWith", "Surround With\u{2026}"),
         a::<crate::edit::actions::Unwrap>("Code", "code.unwrap", "Unwrap/Remove\u{2026}"),
-        a::<crate::edit::templates::templates::SurroundWithLiveTemplate>(
+        a::<crate::edit::snippets::templates::SurroundWithLiveTemplate>(
             "Code",
             "code.surroundWithLiveTemplate",
             "Surround with Live Template\u{2026}",

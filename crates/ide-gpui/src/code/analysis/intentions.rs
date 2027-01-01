@@ -28,7 +28,7 @@ fn action(found: ide_language::Intention, stamp: u64) -> lsp_types::CodeAction {
         also: found.also.map(|r| (r.start, r.end)),
     };
     let title = if values.is_empty() {
-        crate::code::inspect::langactions::title(&found.title)
+        crate::code::analysis::langactions::title(&found.title)
     } else {
         crate::app::locale::messages(&found.title, &values)
     };
@@ -55,7 +55,7 @@ fn table_of_contents(host: &ide_host::Host, text: &str, caret: usize) -> Vec<ide
 pub fn supported(backend: &Backend, language: &str) -> bool {
     backend.host.syntax().has_intentions(&LanguageId::new(language))
         || crate::lang::web::cssactions::supported(language)
-        || crate::code::inspect::langactions::supported(language)
+        || crate::code::analysis::langactions::supported(language)
 }
 
 impl CodeActionProvider for Intentions {
@@ -98,14 +98,14 @@ impl CodeActionProvider for Intentions {
                     };
                     let php_level = Some(level).filter(|l| !l.is_empty());
                     let style = ide_language::IntentionStyle { unit, php_level, python };
-                    let special = crate::code::inspect::langactions::find(&host, &language, &text, range.clone());
+                    let special = crate::code::analysis::langactions::find(&host, &language, &text, range.clone());
                     let mut found = host.syntax().intentions(&language, &text, range.clone(), &style);
                     if language.as_str() == "python"
                         && !crate::lang::py::pyintent::has_templates(&host, &w, &path, &style.python, &found).await
                     {
                         found.retain(|i| !crate::lang::py::pyintent::TEMPLATE_TITLES.contains(&i.title.as_ref()));
                     }
-                    if language.0 == crate::code::inspect::langactions::CARGO && range.is_empty() {
+                    if language.0 == crate::code::analysis::langactions::CARGO && range.is_empty() {
                         found.extend(ide_language::cargo_specification(&text, at).map(Into::into));
                     }
                     if range.is_empty() {
@@ -128,7 +128,7 @@ impl CodeActionProvider for Intentions {
             });
             let Ok((found, stamp, regexp, special)) = task.await else { return Ok(Vec::new()) };
             let mut actions: Vec<_> = cx.update(|_| {
-                let special = special.into_iter().map(crate::code::inspect::langactions::action);
+                let special = special.into_iter().map(crate::code::analysis::langactions::action);
                 found.into_iter().map(|i| action(i, stamp)).chain(special).collect()
             });
             actions.extend(regexp.map(|at| lsp_types::CodeAction {
@@ -157,7 +157,7 @@ impl CodeActionProvider for Intentions {
             });
             return Task::ready(Ok(()));
         }
-        if crate::code::inspect::langactions::perform(&self.view, &action, window, cx) {
+        if crate::code::analysis::langactions::perform(&self.view, &action, window, cx) {
             return Task::ready(Ok(()));
         }
         if let Some(serde_json::Value::String(text)) = action.data {

@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn the_text_is_not_read_as_a_snippet() {
         let text = "${1:x} \\ $y";
-        assert_eq!(crate::edit::templates::snippet::parse(&html("p", text).unwrap()).text, format!("<p>{text}</p>"));
+        assert_eq!(crate::edit::snippets::snippet::parse(&html("p", text).unwrap()).text, format!("<p>{text}</p>"));
     }
 
     #[test]

@@ -10,7 +10,7 @@ mod common;
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;
 use ide_core::Severity;
-use ide_gpui::code::inspect::inspect::{Node, Scope};
+use ide_gpui::code::analysis::inspect::{Node, Scope};
 use std::time::{Duration, Instant};
 
 const PRICES: &str = "package shop;\n\nimport java.util.UUID;\nimport java.io.File;\nimport java.util.List;\n\npublic class Prices {\n    public int total(List<Integer> prices) {\n        int unused = 42;\n        return prices.stream().mapToInt(Integer::intValue).sum();\n    }\n}\n";
@@ -36,7 +36,7 @@ fn inspect_module(rig: &mut Rig) {
     loop {
         let scope = Scope::Module(module.clone());
         rig.cx.update(|window, cx| {
-            rig.ws.update(cx, |w, cx| ide_gpui::code::inspect::inspect::start(w, scope, None, window, cx))
+            rig.ws.update(cx, |w, cx| ide_gpui::code::analysis::inspect::start(w, scope, None, window, cx))
         });
         let p = panel.clone();
         let limit = Duration::from_secs(300);
@@ -116,7 +116,7 @@ fn inspect_code_with_jdtls_opens_fixes_and_cleans_up(cx: &mut TestAppContext) {
     let s = state.clone();
     wait_for(&mut rig, "the text", Duration::from_secs(30), |r| s.read_with(&r.cx, |s, _| s.text().len() > 0));
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-    rig.cx.dispatch_action(ide_gpui::code::inspect::inspect::CodeCleanup);
+    rig.cx.dispatch_action(ide_gpui::code::analysis::inspect::CodeCleanup);
     let v = view.clone();
     wait_for(&mut rig, "the cleanup", Duration::from_secs(60), |r| {
         !v.read_with(&r.cx, |v, cx| v.text(cx)).contains("import java.util.Map;")

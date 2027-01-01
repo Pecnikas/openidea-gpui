@@ -87,7 +87,7 @@ pub fn tidy(backend: &Backend, actions: &mut Vec<ide_lsp::types::CodeAction>) {
         let code = a.diagnostics.first()?.server.as_deref()?;
         LINKS.into_iter().find(|l| *l == code)
     };
-    actions.retain(|a| of(a).is_none_or(|producer| crate::code::inspect::inspections::is_on_in(backend, producer)));
+    actions.retain(|a| of(a).is_none_or(|producer| crate::code::analysis::inspections::is_on_in(backend, producer)));
     for action in actions.iter_mut().filter(|a| of(a).is_some()) {
         action.title = worded(&action.title).unwrap_or_else(|| action.title.clone());
     }
@@ -239,7 +239,7 @@ impl CodeActionProvider for Fixes {
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
         let text = state.read(cx).text().to_string();
-        let on = |producer: &str| crate::code::inspect::inspections::is_on_in(&self.backend, producer);
+        let on = |producer: &str| crate::code::analysis::inspections::is_on_in(&self.backend, producer);
         let found = fixes(&self.backend.host.syntax(), &text, range, on);
         let action = |(title, carried): (&'static str, Carried)| lsp_types::CodeAction {
             title: tr(title).to_string(),

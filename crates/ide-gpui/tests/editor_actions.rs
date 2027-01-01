@@ -98,7 +98,7 @@ fn the_highlighting_level_takes_problems_then_colours_out_of_the_editor(cx: &mut
         |v: &Entity<DocView>, cx: &gpui_kit::VisualTestContext| v.read_with(cx, |v, cx| v.diagnostics_shown(cx));
     rig.until("the problem", |cx| problems(&v, cx) > 0);
     let pick = |rig: &mut Rig, name: &str| {
-        run(rig, ide_gpui::code::inspect::inspect::ConfigureCurrentFile);
+        run(rig, ide_gpui::code::analysis::inspect::ConfigureCurrentFile);
         rig.cx.simulate_input(name);
         rig.cx.run_until_parked();
         rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
