@@ -1,6 +1,8 @@
 //! Types and the [`JvmInspector`] trait for reading live JVM objects while a debug session is
 //! suspended. Implementations live elsewhere (jdtls bundle for Java, JDWP link for Kotlin).
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod coroutines;
 mod exceptions;
 pub mod kotlin_expr;

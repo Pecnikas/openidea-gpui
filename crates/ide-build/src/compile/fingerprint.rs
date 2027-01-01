@@ -1,10 +1,18 @@
 //! Metadata fingerprints for successful Maven launch builds.
 use super::*;
+use crate::compile::launch::launch_plan;
+use crate::compile::plans::maven::maven_launch_projects;
+use crate::compile::plans::{plan, rel_str, subdir};
+use crate::{BuildModel, maven, process};
 use ide_core::maven_config::MavenConfig;
+use ide_core::{CancellationToken, IdeError, IdeResult};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsString;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::Read;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// `(byte length, mtime, blake3 hex)`; the hash is recorded for files inside the project only.
@@ -451,6 +459,12 @@ impl LaunchFingerprint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{BuildModel, maven};
+    use ide_core::CancellationToken;
+
+    use std::collections::BTreeMap;
+
+    use std::path::{Path, PathBuf};
 
     fn write(root: &Path, rel: &str, value: &str) {
         let path = root.join(rel);
