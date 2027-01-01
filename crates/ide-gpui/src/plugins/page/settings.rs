@@ -2,10 +2,10 @@
 //! control their schema asks for, its secrets, the page's own actions, and what the plugin may do. Settings wait in
 //! the window's [`Draft`] for Apply; secrets and permissions take effect at once, as they are no settings.
 
-use super::ui;
 use crate::app::locale::{message, messages, text as tr};
 use crate::backend::Backend;
 use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::plugins::ui;
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -1406,7 +1406,7 @@ impl PluginSettings {
                     })
                     .child(
                         Checkbox::new(SharedString::from(selector))
-                            .label(super::capability_text(cap))
+                            .label(crate::plugins::capability_text(cap))
                             .small()
                             .checked(cap.granted)
                             // Without a required one the plugin does not run: that is what Disable is for.

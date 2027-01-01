@@ -44,7 +44,7 @@ pub(super) fn change_text(plugin: &str, change: &ProgramChange, remote: bool) ->
 
 impl Workspace {
     /// Asks whether the replaced executable may run; Escape denies it, and the keyboard reaches Deny first.
-    pub(super) fn ask_program_change(
+    pub(in crate::plugins) fn ask_program_change(
         &mut self,
         plugin: &str,
         change: &ProgramChange,
@@ -52,7 +52,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let plugin = super::ui::plugin_name(plugin, cx);
+        let plugin = crate::plugins::ui::plugin_name(plugin, cx);
         let question = Prompt {
             title: tr("Approve plugin executable").to_string(),
             body: change_text(&plugin, change, self.backend.is_remote()),
@@ -77,7 +77,7 @@ impl Workspace {
                     return;
                 }
                 let text = message("{path} changed since you approved it.", "path", &key.1);
-                let text = format!("{}: {text}", super::ui::plugin_name(&key.0, cx));
+                let text = format!("{}: {text}", crate::plugins::ui::plugin_name(&key.0, cx));
                 let me = cx.weak_entity();
                 let review = move |window: &mut Window, cx: &mut App| {
                     let (key, change, revision) = (key.clone(), change.clone(), revision.clone());

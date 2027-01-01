@@ -35,7 +35,7 @@ fn install_downloaded(plugins: &PluginHost) -> (Vec<DownloadedPluginUpdate>, Vec
             if asks(&preview) {
                 return Ok(false);
             }
-            plugins.install_from_dir(&update.dir, &super::consent_for(&preview)).map(|_| true)
+            plugins.install_from_dir(&update.dir, &crate::plugins::consent_for(&preview)).map(|_| true)
         };
         match done() {
             Ok(true) => installed.push(update),
@@ -53,7 +53,7 @@ impl Workspace {
     }
 
     /// The marketplace offers newer versions.
-    pub(super) fn plugin_updates_offered(&mut self, updates: &[PluginUpdate], cx: &mut Context<Self>) {
+    pub(in crate::plugins) fn plugin_updates_offered(&mut self, updates: &[PluginUpdate], cx: &mut Context<Self>) {
         let (check, download) = self.plugin_update_settings();
         if !check || cx.default_global::<Announced>().0 == updates {
             return;
@@ -100,7 +100,7 @@ impl Workspace {
         let show = move |window: &mut Window, cx: &mut App| {
             me.update(cx, |this, cx| {
                 let page = this.open_plugins(window, cx);
-                page.update(cx, |p, cx| p.show(super::PageTab::Marketplace, cx));
+                page.update(cx, |p, cx| p.show(crate::plugins::PageTab::Marketplace, cx));
             })
             .ok();
         };

@@ -61,7 +61,7 @@ fn target(plugin: &PluginInfo, market: &[MarketPlugin]) -> Option<Target> {
 }
 
 /// [`target`] by the marketplace index that is here; none is read for it.
-pub(super) fn target_for(plugins: &PluginHost, plugin: &PluginInfo) -> Option<Target> {
+pub(in crate::plugins) fn target_for(plugins: &PluginHost, plugin: &PluginInfo) -> Option<Target> {
     let market = plugins.market_read_at().and_then(|_| plugins.market_listing(false).ok()).unwrap_or_default();
     target(plugin, &market)
 }
@@ -126,7 +126,7 @@ fn issue_url(new_issue: &str, title: &str, body: &str) -> String {
 
 impl Workspace {
     /// Says that a plugin failed, with the reason and, for a plugin whose author can be reached, Report to Author.
-    pub(super) fn plugin_failed(
+    pub(in crate::plugins) fn plugin_failed(
         &mut self,
         plugin: &str,
         name: &str,

@@ -498,7 +498,7 @@ pub struct Workspace {
     pub(crate) go_jet: crate::lang::go::gojet::Check,
     /// The pick list of New Scratch File, Run Anything and New from Template.
     pub(crate) chooser: Entity<crate::ui::chooser::Chooser>,
-    pub(crate) plugin_prompts: crate::plugins::prompts::Prompts,
+    pub(crate) plugin_prompts: crate::plugins::requests::prompts::Prompts,
     /// The replaced executables of plugins' language servers a review was offered for, by plugin and program.
     pub(crate) reviewed_programs: HashMap<(String, String), String>,
     plugin_navigation: Entity<crate::plugins::navigation::Navigation>,
