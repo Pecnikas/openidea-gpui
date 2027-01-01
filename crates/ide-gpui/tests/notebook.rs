@@ -10,8 +10,8 @@ use common::{Rig, rig_fake_with, rig_with};
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, Focusable as _, Modifiers, TestAppContext};
 use ide_core::Pos;
-use ide_gpui::notebook::{NotebookView, Output, VariablesPanel, mime_text, outputs};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::lang::py::notebook::{NotebookView, Output, VariablesPanel, mime_text, outputs};
+use ide_gpui::shell::workspace::ToolId;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -150,7 +150,7 @@ fn shift_enter_runs_the_cell_shows_its_time_and_adds_a_cell_after_the_last(cx: &
     };
     let mut rig = rig_with(cx, &[("sums.ipynb", NOTEBOOK.as_bytes())]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (path, view) = open_dirty_notebook(&mut rig);
     view.update(&mut rig.cx, |v, _| v.python = Some(python));
     let focus = |rig: &mut Rig, cell: &str| {
@@ -163,7 +163,10 @@ fn shift_enter_runs_the_cell_shows_its_time_and_adds_a_cell_after_the_last(cx: &
         rig.until("the run", |cx| {
             v.read_with(cx, |v, _| {
                 let cells = &v.snapshot.as_ref().unwrap().cells;
-                !v.running && cells.iter().any(|c| c.id == ran && ide_gpui::notebook::last_run(&c.metadata).is_some())
+                !v.running
+                    && cells
+                        .iter()
+                        .any(|c| c.id == ran && ide_gpui::lang::py::notebook::last_run(&c.metadata).is_some())
             })
         });
     };
@@ -188,7 +191,7 @@ fn shift_enter_runs_the_cell_shows_its_time_and_adds_a_cell_after_the_last(cx: &
     let v = view.clone();
     rig.until("the save", |cx| v.read_with(cx, |v, cx| !v.is_dirty(cx)));
     let saved: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-    assert!(ide_gpui::notebook::last_run(&saved["cells"][1]["metadata"]).is_some());
+    assert!(ide_gpui::lang::py::notebook::last_run(&saved["cells"][1]["metadata"]).is_some());
 }
 
 fn open_dirty_notebook(rig: &mut common::Rig) -> (std::path::PathBuf, Entity<NotebookView>) {
@@ -224,7 +227,7 @@ fn closing_a_dirty_notebook_tab_asks_and_save_writes_it(cx: &mut TestAppContext)
     rig.trust();
     let (path, _) = open_dirty_notebook(&mut rig);
     let close: &'static str =
-        Box::leak(format!("extra-tab-close-{}", ide_gpui::notebook::tab_key(&path)).into_boxed_str());
+        Box::leak(format!("extra-tab-close-{}", ide_gpui::lang::py::notebook::tab_key(&path)).into_boxed_str());
 
     click(&mut rig, close);
     assert_eq!(prompt(&rig).as_deref(), Some("Save changes to sums.ipynb?"));
@@ -251,7 +254,7 @@ fn dont_save_closes_a_dirty_notebook_and_window_close_asks(cx: &mut TestAppConte
     answer(&mut rig, "Cancel");
 
     let close: &'static str =
-        Box::leak(format!("extra-tab-close-{}", ide_gpui::notebook::tab_key(&path)).into_boxed_str());
+        Box::leak(format!("extra-tab-close-{}", ide_gpui::lang::py::notebook::tab_key(&path)).into_boxed_str());
     click(&mut rig, close);
     answer(&mut rig, "Don't Save");
     assert!(rig.ws.read_with(&rig.cx, |w, cx| w.notebook(&path, cx)).is_none());
@@ -276,7 +279,7 @@ fn the_save_all_action_writes_a_dirty_notebook(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("sums.ipynb", NOTEBOOK.as_bytes())]);
     rig.trust();
     let (path, view) = open_dirty_notebook(&mut rig);
-    rig.cx.dispatch_action(ide_gpui::workspace::SaveAll);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::SaveAll);
     rig.until("the notebook to be written and clean", |cx| {
         std::fs::read_to_string(&path).is_ok_and(|t| t.contains("x = 7")) && !view.read_with(cx, |v, cx| v.is_dirty(cx))
     });
@@ -320,7 +323,7 @@ fn close_tab_closes_the_notebook_in_front_not_the_file_behind_it(cx: &mut TestAp
     let p = nb.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(p.clone(), None, window, cx)));
     rig.until("the notebook", |cx| ws.read_with(cx, |w, cx| w.notebook(&p, cx).is_some()));
-    rig.cx.dispatch_action(ide_gpui::workspace::CloseTab);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::CloseTab);
     rig.cx.run_until_parked();
     assert!(rig.ws.read_with(&rig.cx, |w, cx| w.notebook(&nb, cx)).is_none());
     assert_eq!(rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).tabs().len()), 1);
@@ -398,7 +401,7 @@ fn reported(rig: &Rig, path: &Path, cell: &str) -> Vec<ide_core::Diagnostic> {
 }
 
 fn reported_in(
-    ws: &Entity<ide_gpui::workspace::Workspace>,
+    ws: &Entity<ide_gpui::shell::workspace::Workspace>,
     cx: &gpui_kit::VisualTestContext,
     path: &Path,
     cell: &str,

@@ -44,11 +44,11 @@ fn rig_with_samples(cx: &mut TestAppContext, settings: Option<&'static str>) -> 
             std::fs::write(config.join("settings.toml"), settings).unwrap();
         }
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig
 }
 
-fn open(rig: &mut Rig, name: &str, text: &str) -> gpui_kit::Entity<ide_gpui::editor::DocView> {
+fn open(rig: &mut Rig, name: &str, text: &str) -> gpui_kit::Entity<ide_gpui::edit::editor::DocView> {
     let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -61,7 +61,7 @@ fn open(rig: &mut Rig, name: &str, text: &str) -> gpui_kit::Entity<ide_gpui::edi
     view
 }
 
-fn text(rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::editor::DocView>) -> String {
+fn text(rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::edit::editor::DocView>) -> String {
     view.read_with(&rig.cx, |v, cx| v.text(cx))
 }
 
@@ -73,7 +73,7 @@ fn rearrange_code_reorders_scripts_and_python_and_one_undo_restores_the_text(cx:
         let view = open(&mut rig, name, original);
         let state = view.read_with(&rig.cx, |v, _| v.state.clone());
         state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-        rig.cx.dispatch_action(ide_gpui::actions::RearrangeCode);
+        rig.cx.dispatch_action(ide_gpui::edit::actions::RearrangeCode);
         let v = view.clone();
         rig.until(&format!("the rearranged text of {name}"), |cx| v.read_with(cx, |v, cx| v.text(cx)) == expected);
         rig.cx.simulate_keystrokes(UNDO);
@@ -88,7 +88,7 @@ fn probe(text: &str) -> &'static str {
     if text.contains("render(") { "render(" } else { "b(" }
 }
 
-type View = gpui_kit::Entity<ide_gpui::editor::DocView>;
+type View = gpui_kit::Entity<ide_gpui::edit::editor::DocView>;
 
 fn set_caret(rig: &mut Rig, view: &View, at: usize) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -122,7 +122,7 @@ fn the_caret_follows_the_method_it_is_in_when_it_moves(cx: &mut TestAppContext) 
         state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
         let word = original.find(probe(original)).unwrap() + 1;
         set_caret(&mut rig, &view, word);
-        rig.cx.dispatch_action(ide_gpui::actions::RearrangeCode);
+        rig.cx.dispatch_action(ide_gpui::edit::actions::RearrangeCode);
         let v = view.clone();
         rig.until(&format!("the rearranged text of {name}"), |cx| v.read_with(cx, |v, cx| v.text(cx)) == expected);
         assert_eq!(

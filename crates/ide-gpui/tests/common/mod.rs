@@ -5,7 +5,7 @@ use gpui_kit::{
     VisualTestContext, WindowOptions,
 };
 use ide_gpui::backend::{Backend, Dirs};
-use ide_gpui::workspace::Workspace;
+use ide_gpui::shell::workspace::Workspace;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -235,14 +235,14 @@ pub fn rig_opened(
     prepare(&project);
     let base = dir.path().to_path_buf();
     if decided {
-        ide_gpui::trust::record_restricted(&Dirs::under(&base).data, &project);
+        ide_gpui::app::trust::record_restricted(&Dirs::under(&base).data, &project);
     }
     let start = project.clone();
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         Backend::init(cx, Dirs::under(&base)).unwrap();
         // Never the developer's own ~/.ideavimrc.
-        ide_gpui::vim::set_rc_home(base.join("home"), cx);
+        ide_gpui::edit::vim::set_rc_home(base.join("home"), cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| Workspace::new(Some(start), window, cx))
         })
