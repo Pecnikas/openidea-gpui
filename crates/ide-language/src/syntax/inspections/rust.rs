@@ -32,9 +32,15 @@ fn calls<'t>(ask: &Ask<'t>) -> Vec<(Node<'t>, &'t str)> {
     let Some(tree) = ask.tree.filter(|_| ask.text.contains("tokio") && !ask.text.contains("gpui")) else {
         return Vec::new();
     };
+    // The functions beside the tests of a file serve them.
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    if root.named_children(&mut cursor).any(|n| n.kind() == "function_item" && is_test(n, ask.text)) {
+        return Vec::new();
+    }
     let mut out = Vec::new();
     // Whether the node runs on the runtime, and the function it is in.
-    let mut stack = vec![(tree.root_node(), false, "")];
+    let mut stack = vec![(root, false, "")];
     while let Some((node, on_runtime, function)) = stack.pop() {
         let mut inside = (on_runtime, function);
         match node.kind() {
@@ -125,6 +131,10 @@ pub(super) fn blocking_files(ask: &Ask, out: &mut Vec<Finding>) {
         // What a program reads before it serves anybody holds up nobody.
         let Some((callee, path)) = path(call, ask).filter(|_| function != "main") else { continue };
         let Some(name) = path.strip_prefix("std::fs::") else { continue };
+        // `Permissions::from_mode` and `OpenOptions::new` touch no file.
+        if name.contains("::") && !matches!(name, "File::open" | "File::create" | "File::create_new") {
+            continue;
+        }
         let fixes =
             if FILES.contains(&name) { awaited(call, callee, format!("tokio::fs::{name}")) } else { Vec::new() };
         out.push(finding("rust-blocking-files-in-async", callee.byte_range(), &path, fixes));
@@ -168,6 +178,8 @@ mod tests {
             "#[tokio::test]\nasync fn a() { std::fs::read(p); std::thread::sleep(D); }",
             "#[cfg(test)]\nmod tests { async fn a() { std::fs::read(p); std::thread::sleep(D); } } // tokio",
             "#[tokio::main]\nasync fn main() { std::fs::read(p); }",
+            "async fn a() { std::fs::Permissions::from_mode(1); std::fs::OpenOptions::new(); } // tokio",
+            "async fn help() { std::fs::read(p); std::thread::sleep(D); }\n#[tokio::test]\nasync fn a() { help().await; }",
             "async fn a() { fn b() { std::fs::read(p); std::thread::sleep(D); } } // tokio",
         ] {
             assert_eq!(found("rust-blocking-in-async", text), [], "{text}");
