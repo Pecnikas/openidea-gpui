@@ -9,6 +9,9 @@ inputs:
   save-cache:
     description: Whether this run saves the cache.
     default: "true"
+  nextest:
+    description: Whether the job runs tests with cargo-nextest. The project's own runner always has it.
+    default: "false"
   compiler-cache:
     description: >
       Whether sccache keeps what the compiler makes, crate by crate, in the cache of GitHub Actions. Only for
@@ -32,6 +35,10 @@ runs:
         rustup toolchain install "$version" --profile minimal --no-self-update
         rustup default "$version"
         rustc --version
+    - name: cargo-nextest
+      if: inputs.nextest == 'true' && runner.environment == 'github-hosted'
+      shell: bash
+      run: .github/scripts/install-nextest.sh
     - name: Linux libraries
       if: runner.os == 'Linux' && runner.environment == 'github-hosted'
       shell: bash

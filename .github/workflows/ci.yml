@@ -86,7 +86,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            crates/ide-host/tests
+            crates/ide-gpui/tests
       - id: changes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -120,6 +123,7 @@ jobs:
         with:
           cache-key: ci-linux-gpui
           save-cache: "false"
+          nextest: "true"
           compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       - name: Restore the Maven repository
@@ -176,6 +180,7 @@ jobs:
         with:
           cache-key: ci-linux
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          nextest: "true"
           compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       # Saved by the job below.

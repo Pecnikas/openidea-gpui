@@ -3,7 +3,8 @@
 # Says what the CI of a pull request has to run, from the files it changes, one `<status><TAB><path>` a line (the
 # statuses of GitHub's list of changed files; a renamed file is listed with both of its names). Prints outputs:
 #   run=nothing   only documentation, which no test and no build reads
-#   run=targets   besides documentation only integration test files; `targets` names them, as <package>:<file>
+#   run=targets   besides documentation only integration test files; `targets` names them, as <package>:<file>, or
+#                 <package>:<area>:<module> for a file of tests/<area>/
 #   run=all       anything else, and everything this script is not sure about
 # Only what cannot change another test is left out: a shared module in tests/<folder>/, a fixture or a
 # Cargo.toml is `all`.
@@ -33,10 +34,18 @@ while IFS=$'\t' read -r status path; do
   esac
   # Of the Markdown files only those at the top: a crate, a plugin or a fixture may embed or test its own.
   [[ ! $path =~ ^[A-Za-z_]+\.md$ ]] || continue
-  [[ $path =~ ^crates/([a-z0-9-]+)/tests/([A-Za-z0-9_]+)\.rs$ ]] || all "$path"
-  target=${BASH_REMATCH[1]}:${BASH_REMATCH[2]}
+  if [[ $path =~ ^crates/([a-z0-9-]+)/tests/([A-Za-z0-9_]+)\.rs$ ]]; then
+    target=${BASH_REMATCH[1]}:${BASH_REMATCH[2]} listed="$target "
+  elif [[ $path =~ ^crates/([a-z0-9-]+)/tests/([A-Za-z0-9_]+)/([A-Za-z0-9_]+)\.rs$ ]] &&
+    [ -f "crates/${BASH_REMATCH[1]}/tests/${BASH_REMATCH[2]}/main.rs" ]; then
+    # A module of the test binary of an area; its main.rs says which modules there are.
+    target=${BASH_REMATCH[1]}:${BASH_REMATCH[2]} listed="$target "
+    [ "${BASH_REMATCH[3]}" = main ] || { listed+=${BASH_REMATCH[3]}:: && target+=:${BASH_REMATCH[3]}; }
+  else
+    all "$path"
+  fi
   # Some of its tests run on macOS only.
-  ! grep -q "^$target " "$skips" || all "$path has tests for the macOS job"
+  ! grep -qF "$listed" "$skips" || all "$path has tests for the macOS job"
   # Deleted: nothing to run.
   [ "$status" != removed ] || continue
   targets+=("$target")
