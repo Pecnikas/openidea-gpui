@@ -21,6 +21,7 @@ pub use formatter::sql_style;
 pub mod github_auth;
 pub mod gitlab;
 mod go_signature;
+mod inlined;
 mod java_runtime;
 mod kotlin_bridge;
 pub mod mcp;
