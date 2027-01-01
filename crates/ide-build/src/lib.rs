@@ -8,10 +8,12 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
 pub use android::android_preview;
-use gradle::gradle_deps;
 pub use jbuild::{application_update, bytecode};
+pub use maven::MissingPom;
 pub use maven::{pom_edit, surefire};
+use sync::gradle_deps;
 pub mod android;
+mod build_turn;
 
 pub mod compile;
 #[cfg(any(test, feature = "fuzzing"))]
@@ -30,9 +32,6 @@ mod sync;
 pub mod web;
 mod xml;
 
-pub use gradle::gradle_deps::{
-    GradleDependency, GradleReport, gradle_dependencies, gradle_reports, save_gradle_report,
-};
 pub use gradle::{
     GradleModel, GradleProject, GradleTask, KotlinCompilation, KotlinProject, KotlinSourceSet, KotlinTarget,
     NativeBinary,
@@ -40,8 +39,9 @@ pub use gradle::{
 pub use maven::model::{MavenDependency, MavenPlugin, MavenProfile, Omission};
 pub use maven::{MavenModel, MavenProject};
 pub use sbt::{SbtBuild, SbtProject};
+pub use sync::gradle_deps::{GradleDependency, GradleReport, gradle_dependencies, gradle_reports, save_gradle_report};
 pub use sync::{
-    MissingPom, SyncOptions, SyncProgress, drop_own_missing_poms, maven_offline, maven_profiles, save_maven_offline,
+    SyncOptions, SyncProgress, drop_own_missing_poms, maven_offline, maven_profiles, save_maven_offline,
     save_maven_profiles, sync_gradle, sync_gradle_model, sync_maven, sync_maven_skipping, sync_sbt,
 };
 

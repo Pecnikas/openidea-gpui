@@ -828,7 +828,7 @@ mod tests {
             c.kind = kind.into();
             assert_eq!(visible(&c), cfg!(target_os = "macos"));
         }
-        assert_eq!(KINDS.contains(&"xcode"), cfg!(target_os = "macos"));
+        assert_eq!(super::super::form::KINDS.contains(&"xcode"), cfg!(target_os = "macos"));
         assert_eq!(runtypes::type_for("xcode").is_some(), cfg!(target_os = "macos"));
         let actions = crate::shell::keymap::keymap_actions();
         for name in [

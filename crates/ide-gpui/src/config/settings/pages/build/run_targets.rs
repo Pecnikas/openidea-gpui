@@ -70,7 +70,7 @@ fn compose_services(root: &Path, files: &[String]) -> Vec<String> {
         files => files.iter().filter_map(|f| read(f)).collect(),
     };
     let mut names: Vec<String> = Vec::new();
-    for name in texts.iter().flat_map(|t| crate::infra::compose::targets(t)).filter_map(|t| t.service) {
+    for name in texts.iter().flat_map(|t| ide_buildfiles::compose::targets(t)).filter_map(|t| t.service) {
         if !names.contains(&name) {
             names.push(name);
         }

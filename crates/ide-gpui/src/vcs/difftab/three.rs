@@ -118,7 +118,7 @@ impl DiffTab {
             "diff-three",
             t.rows.len(),
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                let t = this.three.as_ref().unwrap();
+                let Some(t) = &this.three else { return Vec::new() };
                 let p = *theme::palette(cx);
                 let (font, _) = theme::code_font();
                 let (size, height) = (crate::shell::viewopts::code_size(), crate::shell::viewopts::code_line_height());

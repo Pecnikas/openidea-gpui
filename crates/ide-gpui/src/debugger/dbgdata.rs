@@ -352,14 +352,15 @@ pub fn load(path: &Path, root: &Path) -> Saved {
 pub fn save(path: &Path, root: &Path, saved: &Saved) {
     let mut all: All = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
     all.insert(root.to_string_lossy().into_owned(), saved.clone());
-    let write = || -> std::io::Result<()> {
+    let write = || -> ide_core::IdeResult<()> {
+        ide_core::user_file::keep_damaged::<All>(path)?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        std::fs::write(path, serde_json::to_vec(&all)?)
+        Ok(std::fs::write(path, serde_json::to_vec(&all).map_err(std::io::Error::other)?)?)
     };
     if let Err(e) = write() {
-        tracing::warn!("debugger state not saved: {e}");
+        tracing::warn!("debugger state not saved: {}", e.message);
     }
 }
 
@@ -473,6 +474,16 @@ pub fn is_map(full: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn damaged_watches_are_kept_beside_the_new_ones() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("debugger.json");
+        std::fs::write(&file, "{\"/p\": {").unwrap();
+        super::save(&file, std::path::Path::new("/p"), &super::Saved::default());
+        assert_eq!(std::fs::read_to_string(dir.path().join("debugger.json.damaged")).unwrap(), "{\"/p\": {");
+        assert!(serde_json::from_slice::<super::All>(&std::fs::read(file).unwrap()).is_ok());
+    }
+
     #[test]
     fn a_type_reads_without_paths_and_default_arguments() {
         use super::{is_map, short_type};
