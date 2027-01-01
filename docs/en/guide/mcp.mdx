@@ -38,7 +38,7 @@ The stdio configuration looks like this (the path is the one on your machine):
   "mcpServers": {
     "openidea": {
       "type": "stdio",
-      "command": "/Applications/OpenIDEA.app/Contents/MacOS/openidea",
+      "command": "/Applications/OpenIDEA GPUI.app/Contents/MacOS/openidea-gpui",
       "args": ["--mcp-stdio", "--project", "/path/to/project"]
     }
   }
@@ -52,7 +52,7 @@ The stdio configuration looks like this (the path is the one on your machine):
     Add the server for the current project from a terminal in the project directory:
 
     ```sh
-    claude mcp add openidea -- /Applications/OpenIDEA.app/Contents/MacOS/openidea --mcp-stdio
+    claude mcp add openidea -- "/Applications/OpenIDEA GPUI.app/Contents/MacOS/openidea-gpui" --mcp-stdio
     ```
 
     Or paste the copied JSON into a `.mcp.json` file at the project root to share it with your team.
@@ -63,7 +63,7 @@ The stdio configuration looks like this (the path is the one on your machine):
 
     ```toml
     [mcp_servers.openidea]
-    command = "/Applications/OpenIDEA.app/Contents/MacOS/openidea"
+    command = "/Applications/OpenIDEA GPUI.app/Contents/MacOS/openidea-gpui"
     args = ["--mcp-stdio"]
     ```
 

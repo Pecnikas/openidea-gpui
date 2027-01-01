@@ -206,6 +206,9 @@ pub(crate) fn declaration_range(text: &str, name: &str) -> Range {
     let mut fallback = None;
     let mut field = None;
     let mut block_comment = false;
+    if name.is_empty() {
+        return Range::default();
+    }
     for (line_no, line) in text.lines().enumerate() {
         let trimmed = line.trim_start();
         if block_comment {
@@ -404,6 +407,12 @@ mod tests {
     }
 
     const EXTENSIONS: &str = "package org.springframework.boot\n\nimport kotlin.reflect.KClass\n\n/**\n * Top-level function acting as a Kotlin shortcut allowing to write\n * `runApplication<Foo>(arg1, arg2)` instead of `SpringApplication.run(Foo::class.java, arg1, arg2)`.\n */\ninline fun <reified T : Any> runApplication(vararg args: String): ConfigurableApplicationContext =\n\t\tSpringApplication.run(T::class.java, *args)\n";
+
+    /// The name comes from a server's answer. Searching a line for nothing would never reach its end.
+    #[test]
+    fn a_symbol_without_a_name_is_declared_nowhere() {
+        assert_eq!(declaration_range("class Example", ""), Range::default());
+    }
 
     #[test]
     fn parses_both_jar_uri_forms() {
