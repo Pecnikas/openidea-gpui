@@ -23,12 +23,12 @@ use crate::edit::paint::lens::{self, Lens};
 use crate::edit::snippets::snippet::{self, Session};
 use crate::navigate::everywhere::SearchEverywhere;
 use crate::navigate::nav::{Edits, History, Place, Visit, Visits};
+use crate::navigate::quick::OpenFile;
 use crate::shell::groups::{Dir, Node};
 use crate::shell::workspace::Services;
 use crate::ui::ctxpop::{self, Row};
 use crate::ui::icons;
 use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
-use crate::ui::quick::OpenFile;
 use crate::ui::theme::{self, metrics};
 use crate::vcs::difftab::DiffTab;
 use gpui_kit::EntityInputHandler as _;
@@ -266,9 +266,9 @@ pub struct DocView {
     /// Move of a Python module's top-level elements (`pymove.rs`).
     pub moving: Option<crate::lang::py::pymove::MoveCard>,
     pub intro: Option<crate::lang::jvm::java::javadlg::IntroduceCard>,
-    pub chooser: Option<crate::ui::memberchooser::Chooser>,
+    pub chooser: Option<crate::code::refactor::memberchooser::Chooser>,
     pub(crate) cpp: crate::lang::native::cppcode::State,
-    pub(crate) fields: Option<crate::ui::fieldchooser::FieldChooser>,
+    pub(crate) fields: Option<crate::code::refactor::fieldchooser::FieldChooser>,
     /// The file changed (`Some(false)`) or vanished (`Some(true)`) on disk under unsaved edits.
     pub conflict: Option<bool>,
     /// Recovered unsaved text of a file that no longer exists on disk.
@@ -1545,14 +1545,14 @@ impl DocView {
             .or_else(|| self.java_card_view(cx))
             .or_else(|| self.move_card_view(cx))
             .or_else(|| self.chooser_view(cx))
-            .or_else(|| crate::ui::fieldchooser::render(self, cx))?;
+            .or_else(|| crate::code::refactor::fieldchooser::render(self, cx))?;
         let view = cx.weak_entity();
         let close = move |window: &mut Window, cx: &mut App| {
             view.update(cx, |this, cx| {
                 this.close_card(window, cx);
                 this.close_move_card(window, cx);
                 this.close_chooser(window, cx);
-                crate::ui::fieldchooser::close(this, window, cx);
+                crate::code::refactor::fieldchooser::close(this, window, cx);
             })
             .ok();
         };
@@ -1978,7 +1978,7 @@ impl DocView {
                             (i.path.clone(), ide_core::Range::new(i.pos.unwrap_or_default(), i.pos.unwrap_or_default()))
                         })
                         .collect();
-                    let find = crate::ui::quick::Item {
+                    let find = crate::navigate::quick::Item {
                         label: "Open in Find window".into(),
                         detail: format!("{n} usages"),
                         path: items[0].path.clone(),
@@ -2075,7 +2075,7 @@ impl DocView {
                     .iter()
                     .map(|t| {
                         let shown = root.as_ref().and_then(|r| t.path.strip_prefix(r).ok()).unwrap_or(&t.path);
-                        crate::ui::quick::Item {
+                        crate::navigate::quick::Item {
                             label: t.label.clone().unwrap_or_else(|| shown.display().to_string()),
                             detail: t.group.label().to_owned(),
                             path: t.path.clone(),
@@ -5448,14 +5448,14 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &ApplyQuickFix, w, cx| this.apply_quick_fix(w, cx)))
             .on_action(cx.listener(|this, _: &GenerateCode, w, cx| this.actions_only(Only::Generate, w, cx)))
-            .on_action(cx.listener(|this, _: &crate::ui::memberchooser::OverrideMethods, w, cx| {
+            .on_action(cx.listener(|this, _: &crate::code::refactor::memberchooser::OverrideMethods, w, cx| {
                 if this.language == "java" {
                     this.start_generate(ide_lsp::jdtls::JavaGenerate::Override, w, cx)
                 } else {
                     this.actions_only(Only::Generate, w, cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::ui::memberchooser::ImplementMethods, w, cx| {
+            .on_action(cx.listener(|this, _: &crate::code::refactor::memberchooser::ImplementMethods, w, cx| {
                 if this.language == "java" {
                     this.start_generate(ide_lsp::jdtls::JavaGenerate::Implement, w, cx)
                 } else {
@@ -7302,7 +7302,7 @@ impl EditorArea {
                 let secs = now.duration_since(v.at).map_or(0, |d| d.as_secs());
                 let name = v.place.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let changed = if v.changed { " \u{b7} changed" } else { "" };
-                crate::ui::quick::Item {
+                crate::navigate::quick::Item {
                     label: if v.text.is_empty() { format!("{name}:{}", v.place.line + 1) } else { v.text.clone() },
                     detail: format!("{} \u{b7} {}{changed}", v.place.line + 1, crate::navigate::nav::ago(secs)),
                     path: v.place.path.clone(),
@@ -9675,8 +9675,8 @@ const EMPTY_HINTS: [(&str, Option<HintAction>); 6] = [
     ("Search Everywhere", Some(|| Box::new(SearchEverywhere))),
     ("Project", Some(|| Box::new(crate::shell::menus::ViewProject))),
     ("Go to File", Some(|| Box::new(OpenFile))),
-    ("Recent Files", Some(|| Box::new(crate::ui::quick::RecentFiles))),
-    ("Navigation Bar", Some(|| Box::new(crate::ui::quick::NavigationBar))),
+    ("Recent Files", Some(|| Box::new(crate::navigate::quick::RecentFiles))),
+    ("Navigation Bar", Some(|| Box::new(crate::navigate::quick::NavigationBar))),
     ("Drop files here to open them", None),
 ];
 
