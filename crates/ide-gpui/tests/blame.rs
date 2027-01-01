@@ -228,6 +228,20 @@ fn an_option_that_is_not_saved_says_so(cx: &mut TestAppContext) {
     wait(&mut rig, "the reason", |cx| blame.read_with(cx, |b, _| b.notice.is_some()));
 }
 
+/// Annotate where the history cannot be read: the gutter says why, it does not stay empty.
+#[gpui_kit::test]
+fn annotate_says_why_there_is_nothing_to_show(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    rig.trust();
+    let view = open(&mut rig, "a.txt");
+    let blame = view.read_with(&rig.cx, |v, _| v.blame.clone());
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.toggle_annotate(cx)));
+    wait(&mut rig, "the blame", |cx| blame.read_with(cx, |b, _| b.is_fresh()));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("blame-badge").is_some(), "the project has no repository");
+}
+
 /// A link of the project to a file of a repository elsewhere is annotated with the history of that file.
 #[cfg(unix)]
 #[gpui_kit::test]
