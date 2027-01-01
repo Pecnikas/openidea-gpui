@@ -18,6 +18,10 @@ def ctrlc():
         for program, mark in (("python -u zzloop.py", "zzloop.py"), ("node zzloop.js", "zzloop.js")):
             stopped = []
             for i in range(6):
+                if procs(mark):
+                    for p in procs(mark):
+                        subprocess.run(["taskkill", "/F", "/PID", p.split()[0]], capture_output=True)
+                    time.sleep(1)
                 s.ui.text(program + "\n")
                 time.sleep(2)
                 if not procs(mark):
@@ -161,7 +165,6 @@ def restart():
             for f in ("compose.yaml", "nginx.conf"):
                 ide.call("open_file_in_editor", filePath=f)
                 time.sleep(1)
-            ui.key("alt+6")
             ui.key("ctrl+end")
             ui.text("# unsaved")
             time.sleep(1)

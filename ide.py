@@ -25,6 +25,10 @@ class Ide:
         if self.discovery.exists():
             self.discovery.unlink()
         self.log = open(self.home / "app.log", "ab")
+        if WIN and not os.environ.get("KEEP_CTRL_C_IGNORED"):
+            # A program started from Explorer does not ignore Ctrl+C; one started by another tool may have inherited that.
+            import ctypes
+            ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
         self.app = subprocess.Popen([self.exe, self.project, *map(str, files)], env=env, stdin=subprocess.DEVNULL,
                                     stdout=self.log, stderr=self.log)
         self.bridge = None
