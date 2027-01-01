@@ -6,10 +6,16 @@ use ide_command::command;
 use ide_core::{IdeEvent, IdeResult, SharedSink};
 use ide_run::plots::Plots;
 use notify::event::{AccessKind, AccessMode, EventKind};
-use notify::{RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, PollWatcher, RecommendedWatcher, RecursiveMode, Watcher};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
+
+/// How often the folder is read where the system has no watch to give.
+const POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+pub(crate) type DirWatch = Box<dyn Watcher + Send>;
 
 /// The backend and plots folder for a Python or R run of `project`, installed and watched on first use
 /// (off the async runtime: the first use empties the folder); `None` when Settings › Python turns
@@ -51,8 +57,16 @@ fn watch(project: &Project, dir: &Path) -> io::Result<()> {
 
 /// Sends `PlotAdded` for each finished figure in `dir`. A file can be reported more than once
 /// (created, renamed, modified); the window lists each path once.
-fn watch_dir(dir: &Path, sink: SharedSink) -> io::Result<RecommendedWatcher> {
-    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+fn watch_dir(dir: &Path, sink: SharedSink) -> io::Result<DirWatch> {
+    watch_with::<RecommendedWatcher>(dir, sink.clone(), Config::default()).or_else(|e| {
+        // Linux gives a user a limited number of watches, which other programs can have used up.
+        tracing::warn!("no watch for {}, which is read every {POLL_INTERVAL:?} instead: {e}", dir.display());
+        watch_with::<PollWatcher>(dir, sink, Config::default().with_poll_interval(POLL_INTERVAL))
+    })
+}
+
+fn watch_with<W: Watcher + Send + 'static>(dir: &Path, sink: SharedSink, config: Config) -> io::Result<DirWatch> {
+    let on_event = move |res: notify::Result<notify::Event>| {
         let Ok(event) = res else { return };
         // On Linux reading the PNG trailer can itself generate access events.
         if event.kind.is_access() && event.kind != EventKind::Access(AccessKind::Close(AccessMode::Write)) {
@@ -63,10 +77,10 @@ fn watch_dir(dir: &Path, sink: SharedSink) -> io::Result<RecommendedWatcher> {
                 sink.emit(IdeEvent::PlotAdded { path: path.to_string_lossy().into_owned() });
             }
         }
-    })
-    .map_err(io::Error::other)?;
+    };
+    let mut watcher = W::new(on_event, config).map_err(io::Error::other)?;
     watcher.watch(dir, RecursiveMode::NonRecursive).map_err(io::Error::other)?;
-    Ok(watcher)
+    Ok(Box::new(watcher))
 }
 
 /// A native watcher can miss the last write or be unavailable in a sandbox. Reconcile only
@@ -157,7 +171,7 @@ ide_command::domain!(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     #[test]
     fn only_finished_pngs_are_plots() {
@@ -223,13 +237,24 @@ mod tests {
 
     #[test]
     fn reports_a_figure_once_it_is_renamed_into_place() {
+        reports_a_renamed_figure(watch_dir);
+    }
+
+    #[test]
+    fn a_folder_the_system_cannot_watch_is_read_again_and_again() {
+        reports_a_renamed_figure(|dir, sink| {
+            watch_with::<PollWatcher>(dir, sink, Config::default().with_poll_interval(Duration::from_millis(50)))
+        });
+    }
+
+    fn reports_a_renamed_figure(watch: impl FnOnce(&Path, SharedSink) -> io::Result<DirWatch>) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = dunce::canonicalize(tmp.path()).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let sink: SharedSink = Arc::new(move |e: IdeEvent| {
             let _ = tx.send(e);
         });
-        let _watch = watch_dir(&dir, sink).unwrap();
+        let _watch = watch(&dir, sink).unwrap();
         std::fs::write(dir.join(".1-2-0.png"), b"png").unwrap();
         std::fs::rename(dir.join(".1-2-0.png"), dir.join("1-2-0.png")).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
