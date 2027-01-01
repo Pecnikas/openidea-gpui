@@ -85,9 +85,11 @@ async fn find(host: &Host, target: &Target) -> IdeResult<Found> {
     let primary = matching.next();
     let stale: Vec<DockerContainer> = matching.collect();
     let mut siblings = Vec::new();
-    if let Some(project) = primary.as_ref().and_then(|p| p.compose_project.clone()) {
+    if let Some(first) = primary.as_ref()
+        && let Some(project) = first.compose_project.clone()
+    {
         let members = ops::containers_with_labels(host, ep(), vec![format!("{COMPOSE_PROJECT}={project}")]).await?;
-        siblings = siblings_of(primary.as_ref().unwrap(), members);
+        siblings = siblings_of(first, members);
     }
     Ok(Found { primary, stale, siblings })
 }

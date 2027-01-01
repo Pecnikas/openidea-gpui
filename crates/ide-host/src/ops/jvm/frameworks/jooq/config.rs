@@ -146,7 +146,7 @@ fn assigned(text: &str) -> Option<Vec<Option<String>>> {
         Regex::new(
             r"\blocations\s*(?:\+?=|\.set\s*\(|\.addAll\s*\()\s*(?:(?:arrayOf|listOf|mutableListOf|setOf)\s*\(|\[)?",
         )
-        .unwrap()
+        .expect("the pattern is a constant")
     });
     let mut found = Vec::new();
     for head in LOCATIONS.find_iter(text) {
@@ -203,13 +203,16 @@ pub(super) struct Filter {
 impl Filter {
     /// Reads what the build file `name` configures; other plugins have `includes` too, which only leaves more out.
     pub(super) fn read(&mut self, name: &str, text: &str) {
-        static ASSIGNED: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"\b(?:with)?([iI]ncludes|[eE]xcludes)\s*(?:=|\.set\s*\(|\()?\s*").unwrap());
-        static TAG: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"<(includes|excludes)>([^<]*)</(?:includes|excludes)>").unwrap());
+        static ASSIGNED: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"\b(?:with)?([iI]ncludes|[eE]xcludes)\s*(?:=|\.set\s*\(|\()?\s*")
+                .expect("the pattern is a constant")
+        });
+        static TAG: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"<(includes|excludes)>([^<]*)</(?:includes|excludes)>").expect("the pattern is a constant")
+        });
         static OTHER: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r"\b(?:with|is)?(?:[iI]ncludeExcludeColumns|[iI]ncludeTables|(?:in|ex)cludeSql|(?:In|Ex)cludeSql|[rR]egexFlags|[cC]onfigurationFiles?|[cC]onfigFile)\b")
-                .unwrap()
+                .expect("the pattern is a constant")
         });
         if !text.to_lowercase().contains("jooq") {
             return;

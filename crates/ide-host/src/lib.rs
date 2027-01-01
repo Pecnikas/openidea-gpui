@@ -2,6 +2,7 @@
 //! processes, settings and the remote services. The desktop app wraps one
 //! [`Host`] and adds windows and menus; `openidea-server`
 //! runs one on a remote machine and serves it over JSON-RPC ([`rpc`]).
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
 pub mod agent_secrets;
 pub mod automations;

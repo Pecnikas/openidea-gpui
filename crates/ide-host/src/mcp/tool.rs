@@ -332,14 +332,14 @@ impl Tool {
         schema["description"] = param.description.into();
         self.metadata.input_schema["properties"][param.name] = schema;
         if param.required {
-            self.metadata.input_schema["required"].as_array_mut().unwrap().push(param.name.into());
+            self.metadata.input_schema["required"].as_array_mut().expect("made as an array").push(param.name.into());
         }
         self
     }
     pub fn schema_param(mut self, name: &'static str, required: bool, schema: Value) -> Self {
         self.metadata.input_schema["properties"][name] = schema;
         if required {
-            self.metadata.input_schema["required"].as_array_mut().unwrap().push(name.into());
+            self.metadata.input_schema["required"].as_array_mut().expect("made as an array").push(name.into());
         }
         self
     }

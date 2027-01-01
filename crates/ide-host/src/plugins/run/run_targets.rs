@@ -129,7 +129,12 @@ impl PluginHost {
             let info = ide_plugin::RunTargetLaunch {
                 operation,
                 program: ide_run::wrap::program_name(&config.command),
-                cwd: wrapped.cwd.as_ref().unwrap().to_string_lossy().into_owned(),
+                cwd: wrapped
+                    .cwd
+                    .as_ref()
+                    .ok_or_else(|| IdeError::internal("the wrapped run has no directory"))?
+                    .to_string_lossy()
+                    .into_owned(),
             };
             let project_root = root.to_path_buf();
             let invocation =
@@ -222,7 +227,7 @@ pub fn answer(
             }
         }
     }
-    std::fs::create_dir_all(file.parent().unwrap())?;
+    std::fs::create_dir_all(file.parent().expect("joined with a file name"))?;
     std::fs::write(file, if use_target { "use" } else { "not-now" })?;
     target.prompt = false;
     drop(targets);

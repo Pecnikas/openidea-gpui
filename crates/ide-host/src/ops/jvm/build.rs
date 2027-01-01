@@ -2807,10 +2807,10 @@ fn service_build_result(
     on_event: &Channel<BuildEvent>,
 ) -> IdeResult<Option<BuildResult>> {
     let started = std::time::Instant::now();
-    let title = std::sync::Mutex::new(String::new());
+    let title = parking_lot::Mutex::new(String::new());
     let forward = |event: BuildEvent| {
         if let BuildEvent::Started { title: t, .. } = &event {
-            *title.lock().unwrap() = t.clone();
+            *title.lock() = t.clone();
         }
         let _ = on_event.send(event);
     };
@@ -2824,7 +2824,7 @@ fn service_build_result(
         |severity: ide_core::Severity| outputs.messages.iter().filter(|m| m.severity == severity).count() as u32;
     Ok(Some(BuildResult {
         system: compile::BuildSystem::Javac,
-        title: title.into_inner().unwrap(),
+        title: title.into_inner(),
         success: outputs.failure.is_none(),
         errors: count(ide_core::Severity::Error),
         warnings: count(ide_core::Severity::Warning),
