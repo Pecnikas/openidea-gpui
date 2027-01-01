@@ -1,7 +1,7 @@
 //! What a plugin's running code asks of the window it was run in, and how the window runs a plugin's command.
 
-use super::prompts::ApiQuestion;
 use super::requests::DatabaseTarget;
+use super::requests::prompts::ApiQuestion;
 use super::ui::RunCommand;
 use crate::edit::editor::DocView;
 use crate::shell::workspace::{ToolId, Workspace};
@@ -231,7 +231,7 @@ impl Workspace {
         };
         facts.insert("projectOpen".into(), self.project.is_some().into());
         if let Some(project) = &self.project {
-            facts.insert(super::when::PROJECT_ROOT.into(), project.root.to_string_lossy().into_owned().into());
+            facts.insert(super::ui::when::PROJECT_ROOT.into(), project.root.to_string_lossy().into_owned().into());
         }
         if ui::set_window_facts(&self.backend, facts, cx) {
             self.status_bar.update(cx, |_, cx| cx.notify());
@@ -250,12 +250,12 @@ impl Workspace {
             PluginEvent::CommandsChanged => self.refresh_plugins(cx),
             PluginEvent::ConsoleRulesChanged { .. } | PluginEvent::ConsoleLinksChanged { .. } => {
                 if let Some(plugins) = self.backend.plugins() {
-                    super::console::refresh(&self.backend.window, &plugins, cx);
+                    super::ui::console::refresh(&self.backend.window, &plugins, cx);
                 }
             }
             PluginEvent::DecorationsChanged { plugin_id, sets } => {
                 if let Some(plugins) = self.backend.plugins() {
-                    super::decorations::set(&plugins, plugin_id, sets.clone(), cx);
+                    super::editor::decorations::set(&plugins, plugin_id, sets.clone(), cx);
                 }
             }
             PluginEvent::ConflictResolved { path, .. } => {
@@ -267,7 +267,7 @@ impl Workspace {
                 cx.refresh_windows();
             }
             PluginEvent::Notification { plugin_id, level, title, body, actions } => {
-                let level = super::prompts::level(*level);
+                let level = super::requests::prompts::level(*level);
                 let text = if body.is_empty() { title.clone() } else { format!("{title}: {body}") };
                 let buttons = actions.iter().map(|a| {
                     let run = ui::RunCommand {
@@ -382,7 +382,8 @@ impl Workspace {
             }
             PluginEvent::OpenSettings { plugin_id, page, permissions } => {
                 let page = page.as_deref();
-                if super::settings::open_page(&self.backend, plugin_id, page, *permissions, window, cx).is_none() {
+                if super::page::settings::open_page(&self.backend, plugin_id, page, *permissions, window, cx).is_none()
+                {
                     self.open_plugins(window, cx);
                 }
             }

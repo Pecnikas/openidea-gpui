@@ -33,19 +33,19 @@ fn kit_replacement(path: &str) -> Option<&'static str> {
     })
 }
 
-/// The app's assets (fonts, icons), then the breakpoint dot, then the kit's own icons.
+/// The app's assets (fonts, icons), then the kit's own icons.
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
         match Embedded::get(path).or_else(|| Embedded::get(kit_replacement(path)?)) {
             Some(file) => Ok(Some(file.data)),
-            None => crate::debugger::breakpoints::Assets.load(path),
+            None => gpui_kit::assets::Assets.load(path),
         }
     }
 
     fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
-        crate::debugger::breakpoints::Assets.list(path)
+        gpui_kit::assets::Assets.list(path)
     }
 }
 
