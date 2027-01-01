@@ -193,6 +193,8 @@ impl Core {
             done.send(()).ok();
         });
         finished.await.ok();
+        // The process may exit without returning to `main`.
+        crate::app::log::flush();
     }
 }
 

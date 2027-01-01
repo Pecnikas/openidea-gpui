@@ -260,7 +260,7 @@ fn sdk_dependency(explicit: Option<&str>, plugin_dir: &Path) -> Result<String, S
     Ok(format!("{{ path = \"{}\" }}", path.to_string_lossy().replace('\\', "/")))
 }
 
-const REPOSITORY: &str = "https://github.com/Pecnikas/openidea-gpui";
+const REPOSITORY: &str = ide_core::addresses::REPOSITORY;
 
 /// The version the repository's release tags name.
 const RELEASE: &str = env!("CARGO_PKG_VERSION");

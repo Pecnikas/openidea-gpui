@@ -1,4 +1,4 @@
-//! File › New Project (`features/app/NewProject.tsx`): the generators of `generators/*.toml` on the left, the chosen
+//! File › New Project: the generators of `generators/*.toml` on the left, the chosen
 //! one's name, location and options on the right with the programs it needs; Create writes the project (trusted) and
 //! opens it.
 

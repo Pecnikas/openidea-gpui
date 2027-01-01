@@ -1,4 +1,4 @@
-//! Jupyter notebooks (`features/notebook`): an `.ipynb` file opens in a tab of cells that run on a kernel, with
+//! Jupyter notebooks: an `.ipynb` file opens in a tab of cells that run on a kernel, with
 //! their outputs below them, and the Jupyter Variables tool window lists the values of the kernel.
 
 use crate::backend::{Backend, BackendEvent};

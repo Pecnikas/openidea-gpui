@@ -1,5 +1,5 @@
-//! node:test, Mocha and Jasmine results: the reporter and hooks in `data/` (from the web version), loaded
-//! through `NODE_OPTIONS`, print a record per finished test (`@@openidea:test@@{…}`, web `records.ts`). The test
+//! node:test, Mocha and Jasmine results: the reporter and hooks in `data/`, loaded
+//! through `NODE_OPTIONS`, print a record per finished test (`@@openidea:test@@{…}`). The test
 //! tree reads the records; the console hides them. Jest and Vitest print their own JSON report instead
 //! ([`ReportParser`]).
 

@@ -832,7 +832,7 @@ fn is_c_expression(text: &str) -> bool {
 
 /// `targets` and the wider expressions of the syntax tree: `ranges` (bytes of `before`, from the host's selection
 /// ranges around the expression's last character) that start earlier and end between the dot and the caret.
-/// shortcut: no node names, so the web's STOP_NODE filter becomes the text rules alone.
+/// shortcut: the ranges have no node names, so the rules of the text alone say where an expression ends.
 pub fn widen(before: &str, targets: Vec<Target>, ranges: &[Range<usize>], language: &str) -> Vec<Target> {
     // The syntax tree told all of PHP's.
     let Some(first) = targets.first().filter(|_| language != "php") else { return targets };

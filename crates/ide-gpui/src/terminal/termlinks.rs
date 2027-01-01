@@ -1,6 +1,6 @@
-//! Places in terminal output that a pattern alone doesn't tell: rows of results grouped under their file (upstream
-//! `features/terminal/groupedLinks.ts`) and names without an extension (`Makefile:12`) or scripts in a shell's error
-//! (`run.sh: line 12:`), which are links only when the file exists. Columns are char indexes of the line.
+//! Places in terminal output that a pattern alone doesn't tell: rows of results grouped under their file, and names
+//! without an extension (`Makefile:12`) or scripts in a shell's error (`run.sh: line 12:`), which are links only when
+//! the file exists. Columns are char indexes of the line.
 
 use crate::exec::links::{FileTarget, Link};
 use regex::Regex;

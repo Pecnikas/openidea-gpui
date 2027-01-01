@@ -1,4 +1,4 @@
-//! JS/TS test calls: a port of the frontend's `features/run/jsTargets.ts`. Jest / Vitest
+//! JS/TS test calls: Jest / Vitest
 //! `describe` / `test` / `it` (Mocha's `specify` and Jasmine's `fdescribe` / `fit` / `xdescribe` /
 //! `xit` too), and Playwright's `test.describe` and modifiers. A call may span lines: a `.each`
 //! table, or a title below `test(`.

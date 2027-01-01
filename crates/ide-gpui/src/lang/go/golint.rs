@@ -1,4 +1,4 @@
-//! golangci-lint (new, not in upstream; GoLand's golangci-lint plugin): Run golangci-lint lints the Go module,
+//! golangci-lint (GoLand's golangci-lint plugin): Run golangci-lint lints the Go module,
 //! shows each issue in Problems and the editor under the source `golangci-lint`, and Alt+Enter on one
 //! offers to suppress it with `//nolint:<linter>`.
 

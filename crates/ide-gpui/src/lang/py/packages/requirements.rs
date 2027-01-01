@@ -1,5 +1,5 @@
 //! Requirements of `requirements*.txt` / `pyproject.toml` that the project interpreter does not satisfy
-//! (`features/dependencies/python.ts` of the web version, PyCharm's "Package requirements are not
+//! (PyCharm's "Package requirements are not
 //! satisfied"): a warning on each, an Install quick fix per line, and a banner that installs them all with
 //! pip (or `uv pip`) as the interpreter settings do. Installs run one at a time as a status bar task.
 
@@ -43,7 +43,7 @@ pub fn pos_of(text: &str, offset: u32) -> Pos {
     Pos { line, col }
 }
 
-/// The warnings of one check, as the web version words them.
+/// The warnings of one check.
 pub fn diagnostics(found: &PythonRequirements, text: &str) -> Vec<Diagnostic> {
     found
         .unsatisfied

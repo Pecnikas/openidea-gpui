@@ -53,6 +53,7 @@ fn every_area_has_a_menu() {
     ] {
         assert_eq!(view.iter().filter(|n| *n == name).count(), 1, "{name}");
     }
+    assert!(items("Help").iter().any(|n| n.starts_with("Show Log in ")), "the bug form asks for it");
     assert!(items("Navigate").iter().any(|n| n.starts_with("Go to Definition")));
     assert!(items("Code").iter().any(|n| n.starts_with("Rename")));
     for name in ["Extract Interface", "Extract Superclass"] {

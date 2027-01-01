@@ -27,8 +27,7 @@ const LOOP_LINE: u32 = 4;
 fn write_project(rig: &Rig) -> PathBuf {
     let dir = rig.project();
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"dbgtest\"\nversion = \"0.1.0\"\nedition = \"2021\"\n")
-        .unwrap();
+    std::fs::write(dir.join("Cargo.toml"), common::debuggable_manifest("dbgtest")).unwrap();
     std::fs::write(dir.join("src/main.rs"), PROGRAM).unwrap();
     dunce::canonicalize(&dir).unwrap().join("src/main.rs")
 }
@@ -677,7 +676,7 @@ fn one_test_of_the_library_or_of_tests_is_debugged_from_the_gutter(cx: &mut Test
                assert_eq!(super::twice(1), 2);\n    }\n\n    #[test]\n    fn second() {\n        assert_eq!(super::twice(21), 42);\n    }\n}\n";
     let api = "#[test]\nfn first() {\n    assert_eq!(shop::twice(1), 2);\n}\n\n#[test]\nfn second() {\n    \
                assert_eq!(shop::twice(21), 42);\n}\n";
-    let manifest = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
+    let manifest = common::debuggable_manifest("shop") + "\n[workspace]\n";
     let main = "fn main() {\n    println!(\"{}\", shop::twice(3));\n}\n";
     let files: [(&str, &[u8]); 4] = [
         ("Cargo.toml", manifest.as_bytes()),
