@@ -24,8 +24,6 @@ use native::{MAKEFILES, cmake_steps, make_steps, meson_steps};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------- planning
-
 fn has(dir: &Path, names: &[&str]) -> bool {
     names.iter().any(|n| dir.join(n).is_file())
 }
