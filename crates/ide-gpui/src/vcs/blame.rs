@@ -1,12 +1,10 @@
-//! Annotate (git blame) gutter and the inline blame after the caret line, as `blame.ts` and `inlineBlame.ts`:
-//! the blame is read for the editor's text (so lines edited since the commit come back uncommitted), 300 ms after
-//! the last edit or caret move; lines edited meanwhile are marked uncommitted at once, and nothing is shown or
-//! clickable for an uncommitted line.
+//! Annotate (git blame) gutter and the inline blame after the caret line: the blame is read for the editor's text (so
+//! lines edited since the commit come back uncommitted), 300 ms after the last edit or caret move; lines edited
+//! meanwhile are marked uncommitted at once, and nothing is shown or clickable for an uncommitted line.
 //!
-//! The gutter's context menu has the options of `blame.ts`: Annotate Previous Revision (the text blamed as of the
-//! line's commit's parent, so the lines that commit and later ones changed show as not committed yet), Ignore
-//! Whitespace (the `vcs.git.annotate.ignoreWhitespace` setting), Show Commit Details and Add to
-//! `.git-blame-ignore-revs`.
+//! The gutter's context menu has Annotate Previous Revision (the text blamed as of the line's commit's parent, so the
+//! lines that commit and later ones changed show as not committed yet), Ignore Whitespace (the
+//! `vcs.git.annotate.ignoreWhitespace` setting), Show Commit Details and Add to `.git-blame-ignore-revs`.
 
 use crate::backend::{Backend, BackendEvent};
 use crate::ui::theme::{self, metrics};
@@ -46,7 +44,7 @@ fn placeholder() -> BlameLine {
     }
 }
 
-/// "3 days ago", the web's `relativeBlameDate`.
+/// "3 days ago".
 pub fn relative_date(time_ms: f64, now_ms: f64) -> String {
     let seconds = ((now_ms - time_ms) / 1000.).max(0.);
     let units = [("year", 365. * 86400.), ("month", 30. * 86400.), ("day", 86400.), ("hour", 3600.), ("minute", 60.)];
@@ -79,8 +77,8 @@ pub fn shift(lines: &mut Vec<BlameLine>, start: usize, old_end: usize, new_end: 
     lines.splice(start..=end, std::iter::repeat_with(placeholder).take(new_end.saturating_sub(start) + 1));
 }
 
-/// `shortAuthorName` of the web with Last Name, its default: an `<email>` part is dropped (it stands in for a
-/// missing name) and a bare email's local part is split on delimiters and capitalized.
+/// The author's last name: an `<email>` part is dropped (it stands in for a missing name) and a bare email's local part
+/// is split on delimiters and capitalized.
 pub fn short_author(author: &str) -> String {
     let raw = author.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut name = raw.clone();

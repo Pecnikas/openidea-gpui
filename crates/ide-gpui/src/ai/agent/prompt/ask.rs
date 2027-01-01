@@ -1,5 +1,5 @@
-//! What an agent asks the user (`QuestionForm.tsx`, `FormCard.tsx`): `AskUserQuestion` questions in a permission request
-//! or a non-blocking `Question` entry, answered by picking options or typing; and an elicitation form with typed fields.
+//! What an agent asks the user: `AskUserQuestion` questions in a permission request or a non-blocking `Question` entry,
+//! answered by picking options or typing; and an elicitation form with typed fields.
 
 use crate::ai::agent::{AgentPanel, SendPrompt};
 use crate::ui::theme::{self, metrics};
