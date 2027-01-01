@@ -118,22 +118,35 @@ pub async fn build(
         Some(result) => result,
         None => {
             err_task.abort();
-            if let Some(pid) = child.id() {
-                let _ = tokio::task::spawn_blocking(move || {
-                    #[cfg(windows)]
-                    if let Some(job) = job {
-                        job.terminate();
-                        return;
-                    }
-                    ide_core::process::kill_tree_of(pid);
-                })
-                .await;
-            }
+            end_tree(
+                child.id(),
+                #[cfg(windows)]
+                job,
+            )
+            .await;
             let _ = child.kill().await;
             Err(IdeError::cancelled())
         }
     }
 }
+
+/// Ends cargo with the compilers and test binaries it started: one left behind keeps the lock of the target folder.
+async fn end_tree(pid: Option<u32>, #[cfg(windows)] job: Option<ide_core::process::Job>) {
+    let Some(pid) = pid else { return };
+    let _ = tokio::task::spawn_blocking(move || {
+        #[cfg(windows)]
+        if let Some(job) = job {
+            job.terminate();
+            return;
+        }
+        ide_core::process::kill_tree_of(pid);
+    })
+    .await;
+}
+
+/// The longest command line of tests a program is started with: Windows takes 32,767 characters in all, Linux a few
+/// hundred thousand with the environment.
+const MAX_ARGUMENTS: usize = if cfg!(windows) { 30_000 } else { 500_000 };
 
 /// The test binary to debug and what its harness gets to run the tests that nextest selects.
 #[derive(Debug, PartialEq)]
@@ -161,8 +174,9 @@ fn selected(list: &Value) -> Option<Selected> {
         }
         let Some(program) = suite.get("binary-path").and_then(Value::as_str) else { continue };
         let mut args = Vec::new();
-        // Thousands of names may not fit on a command line; all of them need none.
-        if chosen.len() < tests.len() {
+        // All tests need no names. The harness leaves the ignored ones out by itself.
+        let left_out = |t: &Value| !matches(t) && t.pointer("/filter-match/reason") != Some(&"ignored".into());
+        if tests.values().any(left_out) {
             args.extend(chosen.iter().map(|(name, _)| (*name).clone()));
             args.push("--exact".to_owned());
         }
@@ -181,13 +195,40 @@ pub async fn nextest_selection(
     cancel: &ide_core::CancellationToken,
 ) -> IdeResult<Selected> {
     let cargo = find_binary("cargo", cwd).ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
+    nextest_selection_of(&cargo, cwd, args, cancel).await
+}
+
+async fn nextest_selection_of(
+    cargo: &Path,
+    cwd: &Path,
+    args: &[String],
+    cancel: &ide_core::CancellationToken,
+) -> IdeResult<Selected> {
     let mut cmd = tokio::process::Command::new(cargo);
-    cmd.current_dir(cwd).args(args).stdin(Stdio::null()).kill_on_drop(true);
+    cmd.current_dir(cwd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.kill_on_drop(true);
     ide_core::process::prepare(cmd.as_std_mut());
+    ide_core::process::own_group(cmd.as_std_mut());
+    let failed = |e: std::io::Error| IdeError::unavailable(format!("failed to run cargo: {e}"));
+    let child = cmd.spawn().map_err(failed)?;
+    let pid = child.id();
+    #[cfg(windows)]
+    let job = pid.and_then(ide_core::process::Job::for_pid);
+    let output = child.wait_with_output();
+    tokio::pin!(output);
     let out = tokio::select! {
         biased;
-        _ = cancel.cancelled() => return Err(IdeError::cancelled()),
-        out = cmd.output() => out.map_err(|e| IdeError::unavailable(format!("failed to run cargo: {e}")))?,
+        _ = cancel.cancelled() => None,
+        out = &mut output => Some(out.map_err(failed)?),
+    };
+    let Some(out) = out else {
+        end_tree(
+            pid,
+            #[cfg(windows)]
+            job,
+        )
+        .await;
+        return Err(IdeError::cancelled());
     };
     if !out.status.success() {
         let said = ide_core::output_encoding::decode_tool_output(&out.stderr);
@@ -195,7 +236,17 @@ pub async fn nextest_selection(
     }
     let list: Value =
         serde_json::from_slice(&out.stdout).map_err(|e| IdeError::internal(format!("cargo nextest list: {e}")))?;
-    selected(&list).ok_or_else(|| IdeError::invalid("No test matches the filter of this nextest configuration"))
+    let found =
+        selected(&list).ok_or_else(|| IdeError::invalid("No test matches the filter of this nextest configuration"))?;
+    // Each in quotes and behind a space.
+    if found.args.iter().map(|a| a.len() + 3).sum::<usize>() > MAX_ARGUMENTS {
+        return Err(IdeError::invalid(format!(
+            "The filter selects {} tests, too many names for the command line of a debugged program. Select fewer, or \
+             every test of a binary.",
+            found.args.len()
+        )));
+    }
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -238,5 +289,35 @@ mod tests {
         let found = selected(&list(json!({ "app::it": all }))).unwrap();
         assert_eq!(found.args, ["--include-ignored"], "every test of the binary");
         assert_eq!(selected(&list(json!({ "app": none }))), None);
+        // `all()` with an ignored test, which nextest does not select either.
+        let ignored = json!({ "ignored": true, "filter-match": { "status": "mismatch", "reason": "ignored" } });
+        let most = suite("/t/most", json!({ "e": test(false, "matches"), "slow": ignored }));
+        assert!(selected(&list(json!({ "app::most": most }))).unwrap().args.is_empty());
+    }
+    /// As cargo starts rustc or nextest a test binary that hangs.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stopping_while_nextest_lists_ends_what_cargo_started() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let (cargo, pid) = (dir.path().join("cargo"), dir.path().join("pid"));
+        std::fs::write(&cargo, "#!/bin/sh\nsleep 300 &\necho $! > pid.new\nmv pid.new pid\nwait\n").unwrap();
+        std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let cancel = ide_core::CancellationToken::new();
+        let stop = async {
+            while !pid.is_file() {
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            cancel.cancel();
+        };
+        let (answer, ()) = tokio::join!(nextest_selection_of(&cargo, dir.path(), &[], &cancel), stop);
+        assert_eq!(answer.unwrap_err().kind, ide_core::error::ErrorKind::Cancelled);
+        let pid: libc::pid_t = std::fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        // SAFETY: signal 0 only asks whether the process exists.
+        while unsafe { libc::kill(pid, 0) } == 0 {
+            assert!(std::time::Instant::now() < end, "{pid} is still running");
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
     }
 }

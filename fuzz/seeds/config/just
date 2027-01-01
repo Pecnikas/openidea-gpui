@@ -1,0 +1,10 @@
+set shell := ["bash", "-c"]
+x := `ls` + "a" / env("B", 'c')
+alias b := build
+[private]
+build target="all" *args: (dep "x") && after
+    @echo {{target}} {{ if x == "a" { "1" } else { "2" } }}
+dep a:
+after:
+  #!/bin/sh
+  ls

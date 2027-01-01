@@ -1121,12 +1121,13 @@ pub async fn missing_debugpy(host: &ide_host::Host, window: &str, error: &str) -
 
 /// Text before the caret that may be inside a parameter list or a `usefixtures` / `getfixturevalue` string.
 static FIXTURE_SLOT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r#"\bdef\s+\w+\s*\([^)]*$|\b(?:usefixtures|getfixturevalue)\s*\([^)]*["']\w*$"#).unwrap()
+    regex::Regex::new(r#"\bdef\s+\w+\s*\([^)]*$|\b(?:usefixtures|getfixturevalue)\s*\([^)]*["']\w*$"#)
+        .expect("a valid pattern")
 });
 
 /// Text before the caret that may be inside a string argument of a decorator (`@field_validator("`, or its alias).
 static PYDANTIC_SLOT: std::sync::LazyLock<regex::Regex> =
-    std::sync::LazyLock::new(|| regex::Regex::new(r#"@\s*[\w.]+\s*\([^)]*["']\w*$"#).unwrap());
+    std::sync::LazyLock::new(|| regex::Regex::new(r#"@\s*[\w.]+\s*\([^)]*["']\w*$"#).expect("a valid pattern"));
 
 /// Whether a fixture name may go at the end of `before` (the text before the caret).
 pub fn maybe_fixture_slot(before: &str) -> bool {

@@ -1,0 +1,29 @@
+@host = example.com
+### First
+# @name one
+# @no-redirect
+POST https://{{host}}/a?b=c HTTP/1.1
+Content-Type: multipart/form-data; boundary=x
+
+--x
+Content-Disposition: form-data; name="f"; filename="a"
+
+< ./a.txt
+--x--
+
+> {%
+ client.test("ok", () => {});
+%}
+>> out.json
+###
+GET /next
+  &more=1
+Accept: */*
+
+<> old.json
+### g
+GRAPHQL http://x/graphql
+
+query { a }
+
+{"v": 1}

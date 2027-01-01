@@ -1,0 +1,11 @@
+Updating '.':
+U    a.txt
+ U   dir
+   C b.txt
+G  C c é.txt
+Restored 'x'
+Skipped 'y' -- Node remains in conflict
+--- Merging r2 through r4 into '.':
+Updated to revision 12.
+Summary of conflicts:
+  Text conflicts: 1

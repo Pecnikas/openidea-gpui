@@ -4620,8 +4620,11 @@ impl PluginHost {
 
     fn save_state(&self) {
         let json = serde_json::to_string_pretty(&*self.state.lock()).unwrap_or_default();
-        if let Err(e) = std::fs::write(self.plugins_dir.join(STATE_FILE), json) {
-            tracing::warn!("saving plugin state: {e}");
+        let file = self.plugins_dir.join(STATE_FILE);
+        let saved =
+            ide_core::user_file::keep_damaged::<PersistedState>(&file).and_then(|_| Ok(std::fs::write(file, json)?));
+        if let Err(e) = saved {
+            tracing::warn!("saving plugin state: {}", e.message);
         }
     }
 
@@ -4685,7 +4688,9 @@ impl PluginHost {
 
     fn save_links(&self, links: &Links) -> IdeResult<()> {
         let json = serde_json::to_string_pretty(links).map_err(|e| IdeError::internal(e.to_string()))?;
-        std::fs::write(self.plugins_dir.join(LINKS_FILE), json)?;
+        let file = self.plugins_dir.join(LINKS_FILE);
+        ide_core::user_file::keep_damaged::<Links>(&file)?;
+        std::fs::write(file, json)?;
         Ok(())
     }
 
