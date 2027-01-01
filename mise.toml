@@ -18,7 +18,7 @@ description = "Run the tests of the plugin SDK and of the official plugins, whic
 run = ".github/scripts/plugin-tests.sh"
 
 [tasks.flaky]
-description = "Run tests again and again, alone and under load: mise run flaky ide-gpui:debug <part of the test's name>"
+description = "Run tests again and again, alone and under load: mise run flaky ide-gpui:debugger <part of the test's name>"
 run = "python3 scripts/flaky-hunt.py"
 
 [tasks.check]
