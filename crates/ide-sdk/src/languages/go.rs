@@ -389,7 +389,7 @@ mod command_tests {
 
     #[test]
     fn debug_targets_resolve_imports_and_reject_multiple_packages() {
-        if crate::exec::which("go").is_none() {
+        if ide_core::needs::program("go").is_none() {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -442,9 +442,7 @@ mod command_tests {
 
     #[test]
     fn the_selected_go_compiler_precedes_the_existing_path() {
-        let Some(go) = crate::exec::which("go") else {
-            return;
-        };
+        let Some(go) = ide_core::needs::program("go") else { return };
         let mut env = BTreeMap::from([("PATH".into(), "/unrelated".into())]);
         let extra = Some(json!({"__goExecutable":go}).to_string());
         prepare_debug_compiler(&mut env, &extra).unwrap();
@@ -478,7 +476,7 @@ mod command_tests {
 
     #[test]
     fn file_tests_debug_the_real_package_and_keep_sibling_test_helpers() {
-        if crate::exec::which("go").is_none() {
+        if ide_core::needs::program("go").is_none() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -509,7 +507,7 @@ mod command_tests {
 
     #[test]
     fn a_test_file_target_debugs_its_package_without_the_other_files_tests() {
-        if crate::exec::which("go").is_none() {
+        if ide_core::needs::program("go").is_none() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();

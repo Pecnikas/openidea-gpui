@@ -6927,6 +6927,7 @@ dependencies = [
 name = "ide-jvm-attach"
 version = "0.1.56"
 dependencies = [
+ "ide-core",
  "libc",
  "tempfile",
  "thiserror 2.0.21",

@@ -203,7 +203,7 @@ mod python_tests {
 
     #[test]
     fn external_libraries_list_user_paths_outside_the_project_only() {
-        let Some(python) = crate::exec::which("python3") else { return };
+        let Some(python) = ide_core::needs::program("python3") else { return };
         let tmp = tempfile::tempdir().unwrap();
         let base = tmp.path().canonicalize().unwrap();
         let (root, attached, shared) = (base.join("app"), base.join("attached"), base.join("shared"));
@@ -256,7 +256,7 @@ mod python_tests {
 
     #[test]
     fn sys_path_is_the_interpreters_own_and_can_be_cancelled() {
-        let Some(python) = crate::exec::which("python3") else { return };
+        let Some(python) = ide_core::needs::program("python3") else { return };
         let paths = python_sys_path(&python, &CancellationToken::new()).unwrap();
         // Site hooks can add non-filesystem entries for editable packages.
         assert!(paths.iter().any(|p| p.is_absolute()), "{paths:?}");

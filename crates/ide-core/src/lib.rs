@@ -18,6 +18,9 @@ pub mod error;
 pub mod event;
 pub mod ids;
 pub mod memory;
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub mod needs;
 pub mod platform;
 pub mod task;
 pub mod updates;

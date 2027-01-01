@@ -332,7 +332,10 @@ const WIDE_MODEL: &str = "package a.model\n\nenum class Kind { A, B }\n\ndata cl
 
 fn tsc_check(what: &str, c: &TsClient, calls: &str) {
     let Some(tsc) = find_tsc() else {
-        println!("SKIPPED {what}: no TypeScript compiler (set OPENIDEA_TSC to tsc.js, or put tsc on PATH)");
+        ide_core::needs::skipped(
+            "tsc",
+            &format!("{what}: no TypeScript compiler (set OPENIDEA_TSC to tsc.js, or put tsc on PATH)"),
+        );
         return;
     };
     assert!(c.problems.is_empty(), "{:?}", c.problems);

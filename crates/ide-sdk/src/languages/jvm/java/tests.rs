@@ -426,11 +426,9 @@ fn only_excluded_jdks_change_the_generated_workspace() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Unix paths and shells")]
 fn jdtls_workspace_and_runtimes() {
     let fixtures = tempfile::tempdir().unwrap();
-    if cfg!(windows) {
-        return; // Unix paths and shells
-    }
     let mut cfg: LanguageServerConfig = toml::from_str("name = \"jdtls\"\ncommand = \"jdtls\"").unwrap();
     let jdks = [
         test_jdk(fixtures.path(), 25, "/jdk25"),

@@ -304,6 +304,7 @@ fn configured_index_reads_uv_configuration() {
     let overridden =
         ["PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL", "UV_INDEX_URL", "UV_EXTRA_INDEX_URL", "UV_DEFAULT_INDEX", "UV_INDEX"];
     if overridden.iter().any(|key| std::env::var_os(key).is_some()) {
+        ide_core::needs::skipped("no-python-index", "the environment names a package index");
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -460,6 +461,7 @@ mod fake_pip_tests {
     #[test]
     fn configured_index_reuses_a_fake_pips_config_until_the_config_or_interpreter_changes() {
         if ["PIP_INDEX_URL", "PIP_EXTRA_INDEX_URL"].iter().any(|key| std::env::var_os(key).is_some()) {
+            ide_core::needs::skipped("no-python-index", "the environment names a package index");
             return;
         }
         let tmp = tempfile::tempdir().unwrap();

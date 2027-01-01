@@ -17,7 +17,11 @@ fn runs(python: &str, code: &str) -> bool {
 fn yappi_python() -> Option<String> {
     let name =
         std::env::var("YAPPI_PYTHON").unwrap_or_else(|_| (if cfg!(windows) { "python" } else { "python3" }).into());
-    runs(&name, "import yappi").then_some(name)
+    let ok = runs(&name, "import yappi");
+    if !ok {
+        ide_core::needs::skipped("yappi", &format!("{name} cannot import yappi"));
+    }
+    ok.then_some(name)
 }
 
 fn config(python: &str, cwd: &Path, args: &[&str]) -> RunConfig {
@@ -403,7 +407,7 @@ fn a_virtualenv_with_yappi_is_profiled_with_it_and_one_without_falls_back() {
 
 #[test]
 fn uv_runs_are_probed_through_uv() {
-    if !Command::new("uv").arg("--version").output().is_ok_and(|o| o.status.success()) {
+    if !ide_core::needs::works("uv", "uv", &["--version"]) {
         return;
     }
     let project = tempfile::tempdir().unwrap();

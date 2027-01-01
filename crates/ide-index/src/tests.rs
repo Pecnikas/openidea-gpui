@@ -783,7 +783,7 @@ fn second_window_on_same_project_works_in_memory() {
 /// Synthetic 100k-file project. Run with:
 /// `cargo test --release -p ide-index bench_large_project -- --ignored --nocapture`
 #[test]
-#[ignore]
+#[ignore = "measurement: indexes 100,000 files"]
 fn bench_large_project() {
     use std::time::Instant;
     let n: usize = std::env::var("OPENIDEA_BENCH_FILES").ok().and_then(|v| v.parse().ok()).unwrap_or(100_000);
@@ -2383,8 +2383,8 @@ fn reported_folder_keeps_files_below_a_subfolder_it_cannot_read() {
     let private = fx.root.join("a/b/private");
     std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o000)).unwrap();
     if std::fs::read_dir(&private).is_ok() {
-        // Running as root: the folder stays readable.
         std::fs::set_permissions(&private, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::needs::skipped("not-root", "root reads any folder");
         return;
     }
     idx.update(&[fx.root.join("a")], &[]);

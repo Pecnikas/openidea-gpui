@@ -83,7 +83,7 @@ fn unlinked_poms_come_with_their_modules_without_reading_the_other_poms() {
 
 /// `cargo test -p ide-build --release -- --ignored unlinked_load_time --nocapture`
 #[test]
-#[ignore = "measurement"]
+#[ignore = "measurement: the load time of 800 unlinked modules"]
 fn unlinked_load_time() {
     let tmp = tempfile::tempdir().unwrap();
     for i in 0..800 {

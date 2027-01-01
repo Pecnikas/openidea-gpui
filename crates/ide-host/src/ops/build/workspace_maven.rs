@@ -425,10 +425,7 @@ mod tests {
     /// The consumer has no installed copy of this dependency, and must see edits in the same build.
     #[tokio::test]
     async fn workspace_maven_menu_builds_linked_sources_once() {
-        if std::env::var_os("JAVA_HOME").is_none()
-            || ide_core::process::find_executable("mvn", &ide_core::tool_path::search_path()).is_none()
-        {
-            eprintln!("skipped: needs JAVA_HOME and mvn");
+        if ide_core::needs::java_home().is_none() || ide_core::needs::program("mvn").is_none() {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -535,10 +532,7 @@ mod tests {
     /// taken for the project's classes.
     #[tokio::test]
     async fn a_linked_project_with_a_tracked_output_folder_is_compiled_elsewhere() {
-        if std::env::var_os("JAVA_HOME").is_none()
-            || ide_core::process::find_executable("mvn", &ide_core::tool_path::search_path()).is_none()
-        {
-            eprintln!("skipped: needs JAVA_HOME and mvn");
+        if ide_core::needs::java_home().is_none() || ide_core::needs::program("mvn").is_none() {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -588,10 +582,7 @@ mod tests {
     /// Two consumers must share the producer even when neither covers the whole workspace.
     #[tokio::test]
     async fn workspace_maven_menu_shared_producer() {
-        if std::env::var_os("JAVA_HOME").is_none()
-            || ide_core::process::find_executable("mvn", &ide_core::tool_path::search_path()).is_none()
-        {
-            eprintln!("skipped: needs JAVA_HOME and mvn");
+        if ide_core::needs::java_home().is_none() || ide_core::needs::program("mvn").is_none() {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -682,10 +673,7 @@ mod tests {
     /// Exercise the menu command with real class files, including a delegated sibling.
     #[tokio::test]
     async fn workspace_maven_menu_reuses_unchanged_classes() {
-        if std::env::var_os("JAVA_HOME").is_none()
-            || ide_core::process::find_executable("mvn", &ide_core::tool_path::search_path()).is_none()
-        {
-            eprintln!("skipped: needs JAVA_HOME and mvn");
+        if ide_core::needs::java_home().is_none() || ide_core::needs::program("mvn").is_none() {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();

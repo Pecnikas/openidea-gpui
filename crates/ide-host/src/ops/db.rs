@@ -1594,7 +1594,8 @@ mod tests {
 
     /// A data source `id` on the server that `variable` (`host:port:user:password`) names.
     async fn server_source(host: &Host, variable: &str, id: &str, driver: DbDriver, database: &str) -> bool {
-        let Ok(server) = std::env::var(variable) else { return false };
+        let need = if driver == DbDriver::Mysql { "mysql" } else { "sqlserver" };
+        let Some(server) = ide_core::needs::variable(variable, need) else { return false };
         let mut parts = server.splitn(4, ':');
         let source = DataSource {
             id: id.into(),
