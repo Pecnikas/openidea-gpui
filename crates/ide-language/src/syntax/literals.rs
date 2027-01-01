@@ -1,7 +1,7 @@
 //! Comments and string literals of a text, for Find in Files' search context
 //! filter ("In comments", "Except string literals", …).
 
-use super::{TreeError, folding::is_comment};
+use super::{TreeError, structure::folding::is_comment};
 use regex_lite::Regex;
 use std::{collections::HashSet, sync::LazyLock};
 use tree_sitter::{Node, Tree, TreeCursor};
