@@ -1,6 +1,8 @@
 //! Gradle build scripts in Kotlin and Groovy: what is declared in `dependencies`, `plugins` and `repositories`.
 //!
-//! The Kotlin grammar colours the rest of a `.gradle.kts`. Groovy has no grammar here, so a `.gradle` is coloured whole.
+//! The Kotlin grammar colours the rest of a `.gradle.kts`, but it takes the words of Gradle's own language for any call:
+//! blocks, tasks and infix words get the colour of a function here. Groovy has no grammar here, so a `.gradle` is coloured
+//! whole. Both look the same, at once and without a language server.
 
 use super::{Paints, Role, versions};
 use crate::value::Span;
@@ -9,6 +11,63 @@ use crate::value::Span;
 struct Open<'t> {
     brace: bool,
     of: &'t str,
+    /// The commas so far.
+    commas: usize,
+}
+
+/// Before a bracket in Kotlin these are no calls.
+const KOTLIN_KEYWORDS: &[&str] = &[
+    "as",
+    "by",
+    "catch",
+    "class",
+    "constructor",
+    "do",
+    "else",
+    "finally",
+    "for",
+    "fun",
+    "if",
+    "import",
+    "in",
+    "init",
+    "is",
+    "object",
+    "return",
+    "super",
+    "this",
+    "throw",
+    "try",
+    "val",
+    "var",
+    "when",
+    "while",
+];
+
+/// What takes the name of a task, a source set or a configuration.
+const NAMED: &[&str] = &[
+    "register",
+    "named",
+    "create",
+    "maybeCreate",
+    "getByName",
+    "dependsOn",
+    "mustRunAfter",
+    "shouldRunAfter",
+    "finalizedBy",
+];
+
+/// Whether a value assigned to `label` is a version: `jvmTarget`, `junitVersion`, `sourceCompatibility`.
+fn holds_version(label: &str) -> bool {
+    let lower = label.to_ascii_lowercase();
+    lower.ends_with("version") || lower.ends_with("compatibility") || lower == "jvmtarget"
+}
+
+/// The length of the type arguments `rest` starts with: `<Copy>`.
+fn type_arguments(rest: &str) -> usize {
+    let named = |c: char| is_word(c) || matches!(c, '<' | '>' | '.' | ',' | ' ' | '*' | '?');
+    let end = rest.find(|c| !named(c)).unwrap_or(rest.len());
+    if rest.starts_with('<') && rest[..end].trim_end().ends_with('>') { end } else { 0 }
 }
 
 const KEYWORDS: &[&str] = &[
@@ -154,6 +213,19 @@ fn whole_string(span: Span, parts: Paints, templates: &[Span], out: &mut Paints)
     out.push((at..span.end, Role::Text));
 }
 
+/// Whether a call or a string ends right before the word after `before`.
+fn closes_call(before: &str) -> bool {
+    before.len() > before.trim_end_matches([' ', '\t']).len()
+        && before.trim_end_matches([' ', '\t']).ends_with([')', '"', '\''])
+}
+
+/// Whether the word after `before` is a part of `libs.ktor.client`.
+fn path_of_catalog(before: &str) -> bool {
+    let start = before.rfind(|c| !is_word(c) && c != '.').map_or(0, |at| at + 1);
+    // The bracket before it may be wider than a byte.
+    before.get(start..).is_some_and(|path| path.starts_with("libs."))
+}
+
 /// What a string says by where it is.
 fn contents(text: &str, span: Span, open: &[Open<'_>], word: &str, label: &str) -> Paints {
     let (value, start) = (&text[span.clone()], span.start);
@@ -165,10 +237,12 @@ fn contents(text: &str, span: Span, open: &[Open<'_>], word: &str, label: &str) 
         Some(o) if !o.brace && !o.of.is_empty() => o.of,
         _ => word,
     };
+    let argument = open.last().map_or(0, |o| if o.brace { 0 } else { o.commas });
     let only = |role| vec![(span.clone(), role)];
     match label {
         "name" | "module" if declares => return only(Role::Package),
-        "version" => {
+        "artifactId" => return only(Role::Package),
+        _ if holds_version(label) && value.starts_with(|c: char| c.is_ascii_digit() || matches!(c, '[' | '(')) => {
             versions::range(value, start, &mut out);
             return out;
         }
@@ -177,6 +251,15 @@ fn contents(text: &str, span: Span, open: &[Open<'_>], word: &str, label: &str) 
         _ => {}
     }
     match call {
+        // A catalog written in the settings: `version("ktor", "3.0")`, `library("core", "io.ktor:core:3.0")`.
+        "version" | "library" | "plugin" | "bundle" if within(&["versionCatalogs"]) => match (call, argument) {
+            (_, 0) => return only(Role::Package),
+            ("version", _) => versions::range(value, start, &mut out),
+            ("library", 1) if !value.contains(':') => {}
+            ("library", 1) => _ = versions::coordinates(value, start, &mut out),
+            _ => return only(Role::Package),
+        },
+        _ if NAMED.contains(&call) && !value.contains([' ', '/']) => return only(Role::Package),
         "version" | "strictly" | "prefer" | "require" | "reject" => versions::range(value, start, &mut out),
         "id" | "kotlin" if within(&["plugins", "dependencies"]) => return only(Role::Package),
         "plugin" => return only(Role::Package),
@@ -249,7 +332,7 @@ pub(super) fn paint(text: &str, groovy: bool, out: &mut Paints) {
                 len
             }
             '(' | '[' | '{' => {
-                open.push(Open { brace: c == '{', of: word });
+                open.push(Open { brace: c == '{', of: word, commas: 0 });
                 (word, label, first) = ("", "", c == '{');
                 1
             }
@@ -266,6 +349,9 @@ pub(super) fn paint(text: &str, groovy: bool, out: &mut Paints) {
             }
             ',' => {
                 label = "";
+                if let Some(o) = open.last_mut() {
+                    o.commas += 1;
+                }
                 1
             }
             _ if is_word(c) || c == '@' => {
@@ -276,6 +362,9 @@ pub(super) fn paint(text: &str, groovy: bool, out: &mut Paints) {
                 let member = text[..at].ends_with('.');
                 let declares =
                     matches!(open.last(), Some(o) if o.brace && matches!(o.of, "dependencies" | "constraints"));
+                // `register<Copy>("…")`
+                let generic = after[type_arguments(after)..].trim_start_matches([' ', '\t']);
+                let opens = generic.starts_with(['(', '{']);
                 let calls = after.starts_with(['(', '"', '\''])
                     || after.len() < rest.len() - len && after.starts_with(|c: char| c.is_alphabetic());
                 let keyword = groovy && !member && KEYWORDS.contains(&name);
@@ -283,13 +372,20 @@ pub(super) fn paint(text: &str, groovy: bool, out: &mut Paints) {
                     Some(Role::Keyword)
                 } else if declares && was_first && calls && !matches!(name, "val" | "var" | "for" | "if" | "else") {
                     Some(scope(name))
+                } else if !member && matches!(name, "version" | "apply") && closes_call(&text[..at]) {
+                    // `id("…") version "…" apply false`
+                    Some(Role::Scope)
+                } else if member && path_of_catalog(&text[..at]) && groovy {
+                    Some(Role::Package)
                 } else if !groovy {
-                    None
+                    // A type with brackets is a constructor, and a name after `fun` is declared.
+                    let call = opens && c.is_lowercase() && !KOTLIN_KEYWORDS.contains(&name) && word != "fun";
+                    call.then_some(Role::Scope)
                 } else if c.is_ascii_digit() {
                     Some(Role::Version)
                 } else if c == '@' {
                     Some(Role::ScopeTest)
-                } else if after.starts_with(['(', '{']) || was_first && calls && !after.starts_with("instanceof") {
+                } else if opens || was_first && calls && !after.starts_with("instanceof") {
                     Some(Role::Scope)
                 } else {
                     None
@@ -298,7 +394,9 @@ pub(super) fn paint(text: &str, groovy: bool, out: &mut Paints) {
                 if !keyword {
                     word = name;
                 }
-                len
+                // The types are no words of their own: `register` is what the bracket after them belongs to.
+                let types = type_arguments(after);
+                if opens && types > 0 { rest.len() - after.len() + types } else { len }
             }
             _ => c.len_utf8(),
         };

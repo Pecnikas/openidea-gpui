@@ -113,6 +113,8 @@ pub(crate) fn definition(file: File<'_>, offset: usize, context: &Context<'_>) -
         Some(Manifest::PackageJson) => npm(file, here, value, context),
         Some(Manifest::Cargo) => cargo(file, &all, here, value, context),
         Some(Manifest::Pyproject) => pyproject(file, &all, here, value, context),
+        // On a declaration, as elsewhere: its usages, which are in the build scripts.
+        Some(Manifest::Catalog) if here.kind == Kind::Key => return references(file, offset, context),
         Some(Manifest::Catalog) => catalog(&all, here, value).map(|leaf| in_file(&leaf.span)),
         _ => of_tsconfig(file, here, value, context),
     };
