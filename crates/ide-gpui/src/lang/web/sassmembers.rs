@@ -2,6 +2,7 @@
 //! bundler puts before every stylesheet): Go to Declaration and completion. The language server knows those of the open
 //! stylesheet only.
 
+use crate::edit::actions::{line_end, line_start};
 use ide_host::ops::nav::SassMember;
 use ide_workspace::sass_members::SassMemberKind as Kind;
 use regex::{Captures, Regex};
@@ -178,8 +179,8 @@ fn stylesheet<'a>(language: &str, text: &'a str, offset: usize) -> Option<&'a st
 
 /// The line of `offset` in `text`: its start, and the line.
 fn line_at(text: &str, offset: usize) -> (usize, &str) {
-    let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[offset..].find('\n').map_or(text.len(), |i| offset + i);
+    let start = line_start(text, offset);
+    let end = line_end(text, offset);
     (start, &text[start..end])
 }
 

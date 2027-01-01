@@ -1,6 +1,7 @@
 //! Introduce ruleset in Show Context Actions (Alt+Enter) on declarations of a CSS, SCSS or Less rule: moves them to a
 //! new rule with the same selector, where that changes nothing of what the browser computes.
 
+use crate::edit::actions::line_start;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
@@ -505,7 +506,7 @@ fn introduced(text: &str, at: Range<usize>, language: &str) -> Option<(TextEdits
         return None;
     }
 
-    let line = text[..rule.range.start].rfind('\n').map_or(0, |i| i + 1);
+    let line = line_start(text, rule.range.start);
     let margin = &text[line..rule.range.start];
     let indent = &margin[..margin.len() - margin.trim_start().len()];
     let (first, last) = (moved.first()?, moved.last()?);

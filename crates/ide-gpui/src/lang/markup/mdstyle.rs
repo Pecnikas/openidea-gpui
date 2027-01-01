@@ -3,6 +3,7 @@
 //! styled on its own.
 
 use crate::edit::actions::{Out, Sel};
+use crate::edit::actions::{line_end, line_start};
 use crate::edit::editor::DocView;
 use gpui_kit::*;
 use std::ops::Range;
@@ -416,8 +417,8 @@ pub fn toggle(text: &str, sels: &[Sel], style: Style) -> Option<Out> {
         let range = sel.anchor.min(sel.head)..sel.anchor.max(sel.head);
         if range.is_empty() {
             let at = range.start;
-            let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
-            let line = line..text[line..].find('\n').map_or(text.len(), |i| line + i);
+            let line = line_start(text, at);
+            let line = line..line_end(text, line);
             // The space typed after a line's last word is not in its block.
             let found = blocks.iter().position(|(b, _)| b.start <= at && at <= b.end).or_else(|| {
                 let last = blocks.iter().rposition(|(b, _)| line.start <= b.start && b.end < at)?;
@@ -563,8 +564,8 @@ pub fn toggle(text: &str, sels: &[Sel], style: Style) -> Option<Out> {
 
 /// Whether the line at `at` is in a fence, front matter or an HTML block: a letter put there makes no text block.
 pub(crate) fn in_code(text: &str, at: usize) -> bool {
-    let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[line..].find('\n').map_or(text.len(), |i| line + i);
+    let line = line_start(text, at);
+    let end = line_end(text, line);
     let probe = format!("{}a{}", &text[..line], &text[end..]);
     !blocks(&probe).iter().any(|b| b.start == line)
 }

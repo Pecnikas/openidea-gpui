@@ -2,12 +2,13 @@
 //! an open editor's unsaved text is kept.
 
 use crate::app::locale;
+use crate::edit::actions::pos_of;
 use crate::project::tree::solution::Place;
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
+use ide_core::IdeResult;
 use ide_core::text::{FileEdit, Range, TextEdit, WorkspaceEdit};
-use ide_core::{IdeResult, Pos};
 use ide_host::{Host, ops};
 use ide_run::solution::folders::{self, INVALID_NAME_CHARS, NameProblem};
 use std::path::Path;
@@ -32,11 +33,6 @@ impl Operation {
 async fn read(host: &Host, window: &str, solution: &Path) -> IdeResult<String> {
     let text = ops::fs::fs_read_text(host, window, solution.to_path_buf()).await?;
     Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
-}
-
-fn pos(text: &str, at: usize) -> Pos {
-    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    Pos::new(text[..start].matches('\n').count() as u32, text[start..at].encode_utf16().count() as u32)
 }
 
 pub fn run(ws: &mut Workspace, operation: Operation, place: Place, window: &mut Window, cx: &mut Context<Workspace>) {
@@ -163,7 +159,7 @@ fn edit(ws: &mut Workspace, operation: Operation, place: Place, name: String, cx
         }?;
         let (range, new_text) = folders::replacement(&text, &next);
         let edit = TextEdit {
-            range: Range::new(pos(&text, range.start), pos(&text, range.end)),
+            range: Range::new(pos_of(&text, range.start), pos_of(&text, range.end)),
             new_text: new_text.to_owned(),
         };
         let files = vec![FileEdit::Edit { path: file.into(), edits: vec![edit], version: None }];

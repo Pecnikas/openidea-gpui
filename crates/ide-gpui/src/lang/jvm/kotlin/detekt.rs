@@ -2,8 +2,10 @@
 //! file is checked alone, in a trusted project. The findings are problems of their files under the source `detekt`.
 //! "Add to Detekt Baseline…" (Problems) previews and writes one `<ID>` into the project's baseline (detekt 1.x).
 
+use super::newest::Newest;
 use crate::backend::Backend;
 use crate::code::lsp::Intel;
+use crate::edit::actions::line_start;
 use crate::edit::editor::DocView;
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::editpreview::{self, Handlers, Row, Spec};
@@ -291,7 +293,7 @@ pub fn read_baseline(text: &str) -> Result<Baseline, String> {
 }
 
 fn indent_before(text: &str, at: usize) -> &str {
-    let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at];
+    let line = &text[line_start(text, at)..at];
     if line.trim().is_empty() { line } else { "" }
 }
 
@@ -326,7 +328,7 @@ pub fn add_to_baseline(text: &str, id: &str) -> Result<Insertion, String> {
         None => format!("{tag_indent}{}", indent_unit(text, tag_indent)),
     };
     if let Some(close) = section.close {
-        let line_start = text[..close].rfind('\n').map_or(0, |i| i + 1);
+        let line_start = line_start(text, close);
         if text[line_start..close].trim().is_empty() {
             return Ok(Insertion { start: line_start, end: line_start, text: format!("{}{line}{eol}", child()) });
         }
@@ -596,27 +598,8 @@ fn major(bin: &Path, root: &Path) -> Result<u32, String> {
 
 // ---- results
 
-/// The newest run of each file, or of the project (by its root): a newer one stops the one running.
-static RUNS: LazyLock<Mutex<HashMap<PathBuf, (u64, CancellationToken)>>> = LazyLock::new(Default::default);
-
-fn begin(key: &Path) -> (u64, CancellationToken) {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let token = CancellationToken::new();
-    if let Some((_, older)) = RUNS.lock().insert(key.to_path_buf(), (number, token.clone())) {
-        older.cancel();
-    }
-    (number, token)
-}
-
-fn end(key: &Path, number: u64) -> bool {
-    let mut runs = RUNS.lock();
-    let newest = runs.get(key).is_some_and(|(n, _)| *n == number);
-    if newest {
-        runs.remove(key);
-    }
-    newest
-}
+/// By file, or by the root of a project.
+static RUNS: LazyLock<Newest> = LazyLock::new(Newest::default);
 
 /// What the baseline needs of a finding, and the text it was found in.
 #[derive(Clone, Debug)]
@@ -789,7 +772,7 @@ fn start(
         Scope::Project => (root.clone(), root.clone()),
         Scope::File(path) => (path.clone(), path.clone()),
     };
-    let (number, cancel) = begin(&key);
+    let (number, cancel) = RUNS.begin(&key);
     let run_scope = scope.clone();
     let task = backend.call_trusted(cx, move |host, window| async move {
         let id = matches!(run_scope, Scope::Project).then(ide_core::TaskId::next);
@@ -815,7 +798,7 @@ fn start(
     let intel = intel.clone();
     cx.spawn(async move |cx| {
         let result = task.await;
-        if !end(&key, number) {
+        if !RUNS.end(&key, number) {
             return Ok(None);
         }
         let out = match result {
@@ -1066,8 +1049,8 @@ async fn write(host: &ide_host::Host, window: &str, p: Prepared) -> IdeResult<()
         return Err(IdeError::invalid(CHANGED));
     }
     let range = Range::new(
-        crate::lang::jvm::kotlin::ktlint::pos_of(&p.text, p.insertion.start),
-        crate::lang::jvm::kotlin::ktlint::pos_of(&p.text, p.insertion.end),
+        crate::edit::actions::pos_of(&p.text, p.insertion.start),
+        crate::edit::actions::pos_of(&p.text, p.insertion.end),
     );
     let edit = WorkspaceEdit {
         files: vec![FileEdit::Edit {

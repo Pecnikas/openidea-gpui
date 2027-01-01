@@ -2,6 +2,7 @@
 //! Rails app, plain `irb` without a Gemfile) in a Run tab on a terminal, so IRB's own history and completion work.
 //! Restart and Stop are the Run window's. Execute Selection in IRB Console sends the selection, or the caret's line,
 //! from a Ruby editor, starting the console first when it is not running; the focus stays in the editor.
+use crate::edit::actions::{line_end, line_start};
 use crate::edit::editor::DocView;
 use crate::shell::workspace::{ToolId, Workspace};
 use gpui_kit::*;
@@ -84,8 +85,8 @@ pub fn restart_if_running(ws: &mut Workspace, cx: &mut Context<Workspace>) {
 pub fn code_at_caret(text: &str, selection: std::ops::Range<usize>, caret: usize) -> Option<String> {
     let code = if selection.is_empty() {
         let caret = caret.min(text.len());
-        let start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
-        let end = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
+        let start = line_start(text, caret);
+        let end = line_end(text, caret);
         &text[start..end]
     } else {
         text.get(selection)?

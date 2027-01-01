@@ -1,6 +1,7 @@
 //! The `{{ end }}` of block actions in Go templates and Helm files: finishing a block's start adds it when the file
 //! lacks one, typing it by hand replaces the added one, and Enter between the two opens a line.
 
+use crate::edit::actions::line_start;
 use crate::edit::actions::{Out, Sel};
 use crate::edit::editor::DocView;
 use crate::edit::paint::helm::action_end;
@@ -185,7 +186,7 @@ fn open_line(text: &str, caret: usize) -> Option<Out> {
     if action.range.end != caret || !is_block(action.word) {
         return None;
     }
-    let line = &text[text[..caret].rfind('\n').map_or(0, |i| i + 1)..caret];
+    let line = &text[line_start(text, caret)..caret];
     let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
     let caret_after = caret + 1 + indent.len();
     Some(Out { edits: vec![(caret..caret, format!("\n{indent}\n{indent}"))], sels: vec![Sel::caret(caret_after)] })

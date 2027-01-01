@@ -2,8 +2,8 @@
 //! definition to the places that ask for it. The gutter icons (`decor.rs`) lead there too.
 
 use crate::edit::editor::DocView;
+use crate::lang::jvm::line_item;
 use crate::ui::prompt::Level;
-use crate::ui::quick::Item;
 use gpui_kit::*;
 use ide_host::ops::koin::{KoinPlace, koin_related};
 
@@ -24,7 +24,7 @@ pub fn go(view: &mut DocView, places: &[KoinPlace], cx: &mut Context<DocView>) {
         [] => view.say(Level::Info, "No related symbols found".into(), cx),
         [one] => view.intel.update(cx, |i, cx| i.open(one.path.to_path_buf(), Some(one.pos), cx)),
         _ => {
-            let items = places.iter().map(item).collect();
+            let items = places.iter().map(|p| line_item(&p.path.to_path_buf(), &p.text, p.pos)).collect();
             view.intel.update(cx, |i, cx| i.pick_items("Related Symbol", items, cx));
         }
     }
@@ -41,18 +41,5 @@ pub fn go_to(view: &mut DocView, places: Vec<(std::path::PathBuf, ide_core::Pos)
             let items = places.into_iter().map(named).collect();
             view.intel.update(cx, |i, cx| i.pick("Related Symbol", items, cx));
         }
-    }
-}
-
-fn item(place: &KoinPlace) -> Item {
-    let path = place.path.to_path_buf();
-    Item {
-        label: path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-        detail: place.text.clone(),
-        path,
-        pos: Some(place.pos),
-        find: None,
-        run: None,
-        pinned: false,
     }
 }

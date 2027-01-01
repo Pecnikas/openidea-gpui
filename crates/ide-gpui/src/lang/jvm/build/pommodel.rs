@@ -3,6 +3,7 @@
 //! and profiles; Show Context Actions adds what is missing or removes an exact repetition.
 
 use crate::code::lsp::Slot;
+use crate::edit::actions::line_start;
 use crate::edit::editor::DocView;
 use crate::lang::jvm::build::pomdup::{offset, removal};
 use crate::lang::py::pyintent::{Carried, stamp};
@@ -196,7 +197,7 @@ fn project_properties(text: &str) -> (Option<Properties>, Option<usize>) {
 
 /// The blank text between the start of the line and `at`, if there is nothing else.
 fn indent(text: &str, at: usize) -> Option<&str> {
-    let before = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at];
+    let before = &text[line_start(text, at)..at];
     before.chars().all(|c| matches!(c, ' ' | '\t')).then_some(before)
 }
 

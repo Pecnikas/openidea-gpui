@@ -129,6 +129,12 @@ pub(crate) fn line_end(t: &str, at: usize) -> usize {
     t[at..].find('\n').map_or(t.len(), |i| at + i)
 }
 
+/// The position of byte `at` of `t`.
+pub(crate) fn pos_of(t: &str, at: usize) -> ide_core::Pos {
+    let start = line_start(t, at);
+    ide_core::Pos::new(t[..start].matches('\n').count() as u32, t[start..at].encode_utf16().count() as u32)
+}
+
 /// Whole lines (start of the first, end of the last, without the break) a selection touches.
 fn lines_of(t: &str, r: &Range<usize>) -> Range<usize> {
     let last = if r.end > r.start && t[..r.end].ends_with('\n') { r.end - 1 } else { r.end };

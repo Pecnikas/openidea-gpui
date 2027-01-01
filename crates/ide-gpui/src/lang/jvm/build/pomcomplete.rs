@@ -2,6 +2,7 @@
 //! one of those the elements it does not have yet. An artifact chosen without its group brings the group and, unless
 //! `<dependencyManagement>` decides it, the version.
 
+use crate::edit::actions::line_start;
 use ide_build::maven::completion::PomCompletionOption;
 use std::ops::Range;
 use std::path::Path;
@@ -201,7 +202,7 @@ pub fn elements(text: &str, offset: usize, unit: &str) -> Option<(Range<usize>, 
     if end > offset && ends_an_element(&text[end..], in_dependency) {
         return None;
     }
-    let line = text[..start].rfind('\n').map_or(0, |i| i + 1);
+    let line = line_start(text, start);
     let indent: String = text[line..start].chars().take_while(|c| matches!(c, ' ' | '\t')).collect();
     let laid_out = |snippet: &str| snippet.replace('\n', &format!("\n{indent}")).replace('\t', unit);
     let found = if in_dependency {
@@ -237,7 +238,7 @@ pub fn siblings(text: &str, at: usize, option: &PomCompletionOption) -> Vec<(Ran
     else {
         return Vec::new();
     };
-    let line = text[..artifact.element.start].rfind('\n').map_or(0, |i| i + 1);
+    let line = line_start(text, artifact.element.start);
     let indent = &text[line..artifact.element.start];
     let separator = if indent.trim().is_empty() { format!("\n{indent}") } else { String::new() };
     let mut out = Vec::new();

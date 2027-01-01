@@ -2,6 +2,7 @@
 //! server knows only as text: contexts, their properties from the file itself, and functions; and where the file itself
 //! declares what a name in them stands for.
 
+use crate::edit::actions::line_start;
 use ide_formats::ci::github::PROPERTIES;
 use regex::Regex;
 use std::ops::Range;
@@ -304,7 +305,7 @@ fn path_to(text: &str, node: Node<'_>) -> Option<Vec<String>> {
 /// The path of the scalar `at` is in or after on the same line, and the scalar's text up to `at`; no text after a bare
 /// `key:`.
 fn scalar_before<'a>(text: &'a str, root: Node<'_>, at: usize) -> Option<(Vec<String>, &'a str)> {
-    let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line = line_start(text, at);
     let end = line + text[line..at].trim_end().len();
     let scalar_at = |at: usize| {
         let mut node = root.descendant_for_byte_range(at.checked_sub(1)?, at)?;

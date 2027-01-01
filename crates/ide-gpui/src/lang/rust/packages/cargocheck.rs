@@ -3,6 +3,7 @@
 //! brings the crate in. Those of the three that are installed run; nothing is installed or changed.
 
 use crate::backend::BackendEvent;
+use crate::edit::actions::pos_of;
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::prompt::Level;
 use gpui_kit::*;
@@ -173,11 +174,7 @@ impl Places {
 }
 
 fn range(text: &str, span: &std::ops::Range<usize>) -> Range {
-    let pos = |at: usize| {
-        let before = &text[..text.floor_char_boundary(at)];
-        let line = before.rfind('\n').map_or(0, |i| i + 1);
-        Pos::new(before.matches('\n').count() as u32, before[line..].encode_utf16().count() as u32)
-    };
+    let pos = |at: usize| pos_of(text, text.floor_char_boundary(at));
     Range::new(pos(span.start), pos(span.end))
 }
 

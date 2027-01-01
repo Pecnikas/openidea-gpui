@@ -4,6 +4,7 @@
 
 use crate::backend::BackendEvent;
 use crate::code::analysis::inspections;
+use crate::edit::actions::line_start;
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState, Rope, RopeExt as _};
@@ -188,7 +189,7 @@ pub fn kind(kind: OptionKind) -> ide_lsp::types::CompletionKind {
 /// Enter between a block's tags: a line of its own for the caret, one step in, and the end tag below it.
 pub fn enter(text: &str, caret: usize, unit: &str) -> Option<ide_language::Change> {
     let open = empty_block(text, caret)?;
-    let line = &text[text[..open].rfind('\n').map_or(0, |n| n + 1)..];
+    let line = &text[line_start(text, open)..];
     let indent = &line[..line.find(|c| c != ' ' && c != '\t').unwrap_or(line.len())];
     let inner = format!("\n{indent}{unit}");
     let after = caret + inner.len();

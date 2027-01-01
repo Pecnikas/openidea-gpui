@@ -6,6 +6,7 @@
 //! Offsets are byte offsets in the text; comments, literals and preprocessor lines are masked first so
 //! braces and semicolons can be counted.
 
+use crate::edit::actions::{line_end, line_start};
 use regex::Regex;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -154,13 +155,9 @@ fn split_top_level(s: &str, ch: u8) -> Vec<&str> {
     parts
 }
 
-fn line_start(text: &str, at: usize) -> usize {
-    text[..at].rfind('\n').map_or(0, |i| i + 1)
-}
-
 fn line_of(text: &str, at: usize) -> &str {
     let start = line_start(text, at);
-    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let end = line_end(text, at);
     &text[start..end]
 }
 
