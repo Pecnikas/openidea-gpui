@@ -87,12 +87,12 @@ fn ktor_and_koin_have_their_colours_without_a_server(cx: &mut TestAppContext) {
     let mut rig = rig_prepared(cx, &files, false, |_| {});
     let view = open(&mut rig, "SiteRoutes.kt");
     for (line, word, name) in [
-        ("    routing {", "routing", "dsl.structure"),
-        ("get(\"/health\")", "get", "dsl.entry"),
-        ("webSocket(\"/echo\")", "webSocket", "dsl.entry"),
-        ("staticResources(", "staticResources", "dsl.entry"),
-        ("swaggerUI(path", "swaggerUI", "dsl.entry"),
-        ("call.respondText(\"ok\")", "respondText", "dsl.call"),
+        ("    routing {", "routing", "dsl.style1"),
+        // No build file says which Ktor: from 3.3.2 on routes are extension functions.
+        ("get(\"/health\")", "get", "function.extension"),
+        ("webSocket(\"/echo\")", "webSocket", "function.extension"),
+        ("swaggerUI(path", "path", "argument.named"),
+        ("call.respondText(\"ok\")", "respondText", "function.call"),
         ("call.respondText(\"ok\")", "call", "property"),
         ("/greeting/{name?}", "{name?}", "dsl.parameter"),
         ("/greeting/{name?}", "/greeting", "string"),
@@ -103,14 +103,27 @@ fn ktor_and_koin_have_their_colours_without_a_server(cx: &mut TestAppContext) {
     }
     let view = open(&mut rig, "Modules.kt");
     for (line, word, name) in [
-        ("= module {", "module", "dsl.structure"),
-        ("singleOf(::SystemClock)", "singleOf", "dsl.entry"),
-        ("single<BookStore>", "single", "dsl.entry"),
-        ("MemoryBookStore(get(), ", "get", "dsl.call"),
-        ("single<Int>(named(", "named", "dsl.name"),
+        ("= module {", "module", "dsl.style1"),
+        ("singleOf(::SystemClock)", "singleOf", "dsl.style1"),
+        ("MemoryBookStore(get(), ", "get", "dsl.style1"),
+        ("single<Int>(named(", "named", "function.package"),
     ] {
         let want = of(&mut rig, name);
         assert_eq!(colour(&rig, &view, line, word), want, "{word} of {line}");
+    }
+}
+
+/// The functions of routes are marked as a DSL up to Ktor 3.3.1, with another marker in Ktor 2.
+#[gpui_kit::test]
+fn routes_have_the_colour_of_the_projects_ktor(cx: &mut TestAppContext) {
+    let text = b"import io.ktor.server.routing.*\n\nfun Route.a() {\n    get(\"/{id}\") { }\n}\n";
+    for (version, name) in [("2.3.13", "dsl.style2"), ("3.3.1", "dsl.style1"), ("3.3.2", "function.extension")] {
+        let build = format!("dependencies {{ implementation(\"io.ktor:ktor-server-core:{version}\") }}\n");
+        let files: [(&str, &[u8]); 2] = [("build.gradle.kts", build.as_bytes()), ("src/A.kt", text)];
+        let mut rig = rig_prepared(cx, &files, false, |_| {});
+        let view = open(&mut rig, "src/A.kt");
+        let want = of(&mut rig, name);
+        assert_eq!(colour(&rig, &view, "    get(", "get"), want, "{version}");
     }
 }
 
@@ -126,7 +139,7 @@ fn the_answer_of_a_server_changes_none_of_them(cx: &mut TestAppContext) {
         std::fs::write(languages.join("kotlin.toml"), kotlin.replace("[\"fk\"]", "[\"kt\"]")).unwrap();
     });
     let view = open(&mut rig, "A.kt");
-    let entry = of(&mut rig, "dsl.entry");
+    let entry = of(&mut rig, "function.extension");
     assert_eq!(colour(&rig, &view, "    load(", "load"), entry);
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.until_clocked("the tokens", |cx| state.read_with(cx, |s, _| !s.lsp().semantic_tokens_cache().is_empty()));

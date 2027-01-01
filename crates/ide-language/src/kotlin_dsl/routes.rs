@@ -1,7 +1,7 @@
 //! The routes a Kotlin file writes down, as its structure shows them, and the parameters their handlers read.
 
 use super::scan::{Kind, Token};
-use super::{DslRole, Reader, inside, scan};
+use super::{Reader, scan};
 use ide_core::{OutlineItem, SymbolKind};
 use std::borrow::Cow;
 use std::ops::Range;
@@ -15,10 +15,38 @@ pub(super) struct Declared<'t> {
     pub block: Option<usize>,
 }
 
-pub(super) fn declares(role: DslRole, name: &str, opens: u32) -> bool {
-    let files = name.starts_with("static") || matches!(name, "singlePageApplication" | "swaggerUI" | "openAPI");
-    let client = opens & inside::REQUEST != 0 && !matches!(name, "route" | "routing");
-    !client && (opens & inside::ROUTE != 0 || role == DslRole::Entry && files)
+/// The packages of Ktor's server and of the kotlinx-rpc on it that declare routes.
+fn routing(package: &str) -> bool {
+    package.starts_with("io.ktor.server.") || package.starts_with("kotlinx.rpc.") && package.contains(".server")
+}
+
+/// Whether the first argument of a call is a path.
+pub(super) fn has_path(package: &str, name: &str) -> bool {
+    let route = matches!(
+        name,
+        "route"
+            | "get"
+            | "post"
+            | "put"
+            | "patch"
+            | "delete"
+            | "head"
+            | "options"
+            | "webSocket"
+            | "webSocketRaw"
+            | "sse"
+            | "rpc"
+            | "grpc"
+            | "swaggerUI"
+            | "openAPI"
+            | "singlePageApplication"
+    );
+    routing(package) && !package.ends_with(".sessions") && (route || name.starts_with("static"))
+}
+
+pub(super) fn declares(package: &str, name: &str) -> bool {
+    has_path(package, name)
+        || routing(package) && matches!(name, "routing" | "authenticate" | "rateLimit" | "method" | "handle")
 }
 
 /// The path of a route as the file has it.
@@ -48,7 +76,7 @@ struct Routes<'t> {
 
 impl<'t> Routes<'t> {
     fn of(text: &'t str, tokens: &'t [Token]) -> Self {
-        let mut reader = Reader::new(text, tokens);
+        let mut reader = Reader::new(text, tokens, Default::default());
         reader.read();
         let mut declared = std::mem::take(&mut reader.declared);
         declared.sort_by_key(|d| d.at);
