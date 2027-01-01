@@ -9,14 +9,12 @@ use common::rig_with;
 use gpui_kit::TestAppContext;
 
 fn on_path(tool: &str) -> bool {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    ide_core::process::find_executable(tool, &path).is_some()
+    ide_core::needs::on_path(tool).is_some()
 }
 
 #[gpui_kit::test]
 fn real_kotlinc_runs_a_kt_file_and_a_kts_script(cx: &mut TestAppContext) {
     if !on_path("kotlinc") || !on_path("java") {
-        eprintln!("skipped: needs kotlinc and java on the PATH");
         return;
     }
     let files: &[(&str, &[u8])] = &[

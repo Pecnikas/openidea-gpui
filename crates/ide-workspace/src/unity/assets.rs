@@ -1,7 +1,8 @@
 //! Filesystem operations for assets under a Unity project's Assets directory.
 //! Metadata moves with the asset; duplication gets new GUIDs before publication.
 
-use crate::{file_moves::FileMove, file_ops::execute_moves};
+use crate::files::file_moves::FileMove;
+use crate::files::file_ops::execute_moves;
 use ide_core::{IdeError, IdeResult, error::ErrorKind};
 use std::{
     collections::HashMap,
@@ -10,7 +11,7 @@ use std::{
 };
 
 mod duplicate;
-mod workspace_edit;
+pub(crate) mod workspace_edit;
 pub(crate) use workspace_edit::{expand_workspace_edit, validate_workspace_edit_paths};
 #[cfg(test)]
 mod tests;

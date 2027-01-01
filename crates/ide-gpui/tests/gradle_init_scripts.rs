@@ -27,10 +27,8 @@ class LTest {
 const JUNIT: &str = "org.junit.jupiter:junit-jupiter:5.11.0";
 
 fn gradle() -> Option<PathBuf> {
-    std::env::var_os("JAVA_HOME")?;
-    std::env::var_os("OPENIDEA_TEST_GRADLE")
-        .map(PathBuf::from)
-        .or_else(|| ide_core::process::find_executable("gradle", &ide_core::tool_path::search_path()))
+    ide_core::needs::java_home()?;
+    std::env::var_os("OPENIDEA_TEST_GRADLE").map(PathBuf::from).or_else(|| ide_core::needs::program("gradle"))
 }
 
 fn write(root: &Path, files: &[(&str, &str)]) {
@@ -87,10 +85,7 @@ fn version(gradle: &Path) -> (u32, u32) {
 
 #[test]
 fn run_debug_and_test_scripts_configure_each_project() {
-    let Some(gradle) = gradle() else {
-        eprintln!("skipped: needs JAVA_HOME and gradle (OPENIDEA_TEST_GRADLE)");
-        return;
-    };
+    let Some(gradle) = gradle() else { return };
     let temp = tempfile::tempdir().unwrap();
     let base = dunce::canonicalize(temp.path()).unwrap();
     let jvm = ide_run::gradle_jvm::init_script(&["-Dopenidea.vm=1".to_owned()]);
