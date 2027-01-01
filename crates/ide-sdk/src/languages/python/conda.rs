@@ -23,7 +23,7 @@ pub(crate) struct CondaMetaStamp {
     pub(crate) records: Vec<OsString>,
 }
 
-struct CachedCondaOwned {
+pub(crate) struct CachedCondaOwned {
     pub(crate) stamp: CondaMetaStamp,
     pub(crate) owned: HashMap<String, String>,
 }

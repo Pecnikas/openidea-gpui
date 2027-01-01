@@ -1,4 +1,4 @@
-use super;
+use crate::install::partial;
 use crate::platform::Platform;
 use crate::{Tools, sources};
 use ide_core::{CancellationToken, IdeResult};

@@ -48,7 +48,7 @@ pub(crate) enum SourceScan {
 }
 
 impl SourceScan {
-    fn accepts(self, path: &Path) -> bool {
+    pub(crate) fn accepts(self, path: &Path) -> bool {
         let extensions: &[&str] = match self {
             Self::Java => &["java"],
             Self::Python => &["py", "pyw", "pyi", "ipynb"],
@@ -56,7 +56,7 @@ impl SourceScan {
         path.extension().is_some_and(|e| extensions.iter().any(|x| e.eq_ignore_ascii_case(x)))
     }
 
-    fn limit(self) -> usize {
+    pub(crate) fn limit(self) -> usize {
         match self {
             Self::Java => 4000,
             // Scripts of a project in another language are often few.

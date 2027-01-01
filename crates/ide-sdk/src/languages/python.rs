@@ -6,13 +6,15 @@ mod index;
 mod requirements;
 use crate::exec::{query_in, query_in_cancellable, query_in_cancellable_input, stream, which};
 use crate::{Sdk, bin_dir, exe, venv_of};
+#[cfg(test)]
 pub(crate) use conda::{
     CONDA_OWNED_CACHE_LIMIT, CondaMetaStamp, CondaOwnedCache, cached_conda_owned, cached_conda_owned_in, conda_change,
-    conda_constraint, conda_install, conda_meta_stamp, conda_of_env, conda_owned, conda_package_args, conda_prefix,
-    read_conda_owned,
+    conda_constraint, conda_meta_stamp, read_conda_owned,
 };
+pub(crate) use conda::{conda_install, conda_of_env, conda_owned, conda_package_args, conda_prefix};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 pub use index::configured_index;
+#[cfg(test)]
 pub(crate) use index::{IndexCache, cached_configured_index_in, index_stamp, pip_config_index, uv_config_index};
 use parking_lot::Mutex;
 pub use requirements::{ImportMetadata, Unsatisfied, import_metadata, unsatisfied_requirements};

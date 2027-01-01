@@ -889,18 +889,10 @@ impl StoreData {
             Ok(cmd) => cmd,
             Err(e) => return Ok(Err(e)),
         };
+        let window = self.window()?.to_owned();
         Ok(self
             .with_process_review(|s, review| {
-                s.host.open_terminal_session(
-                    s.window()?,
-                    key,
-                    title,
-                    cmd,
-                    cwd,
-                    &s.cancel.token(),
-                    s.remaining(),
-                    review,
-                )
+                s.host.open_terminal_session(&window, key, title, cmd, cwd, &s.cancel.token(), s.remaining(), review)
             })
             .map_err(to_wit))
     }

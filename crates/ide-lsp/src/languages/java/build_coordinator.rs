@@ -323,6 +323,7 @@ mod tests {
     use super::*;
     use ide_core::LanguageId;
     use ide_language::LanguageServerConfig;
+    use std::time::Duration;
 
     fn server(root: &Path) -> Arc<Server> {
         let cfg: LanguageServerConfig = serde_json::from_value(json!({"name": "jdtls", "command": "jdtls"})).unwrap();
