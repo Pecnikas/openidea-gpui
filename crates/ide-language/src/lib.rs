@@ -4,6 +4,8 @@
 //! (embedded at build time). Tree-sitter gives zero-config outline, folding
 //! and symbol tags; LSP/DAP configs are consumed by `ide-lsp` / `ide-dap`.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 use ide_core::{LanguageId, Range, SymbolKind};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -110,7 +112,7 @@ pub struct LanguageConfig {
     pub block_comment: Option<(String, String)>,
     #[serde(default)]
     pub indent: Option<IndentConfig>,
-    /// Name of the CodeMirror/Lezer language the UI should load for instant highlighting.
+    /// Name of the highlighter the UI falls back to for a language without a grammar.
     #[serde(default)]
     pub ui_mode: Option<String>,
     /// Modes replacing `ui_mode` in a framework's projects (Angular templates);
@@ -219,7 +221,7 @@ pub struct FormatterConfig {
     pub range: bool,
 }
 
-/// A CodeMirror mode for the files of a framework's projects.
+/// A `ui-mode` for the files of a framework's projects.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct FrameworkUiMode {

@@ -843,15 +843,13 @@ impl WorkingCopy {
             Some(before) => revs.into_iter().filter(|&r| r < before).collect(),
             None => revs,
         };
-        if filtered.is_empty() {
-            return Ok(EligibleRevisionsPage { items: Vec::new(), has_more: false, total });
-        }
         let take_n = limit.clamp(1, 200);
         let has_more = filtered.len() > take_n;
         let page_revs: Vec<u64> = filtered.into_iter().take(take_n).collect();
+        let (Some(max_rev), Some(min_rev)) = (page_revs.first(), page_revs.last()) else {
+            return Ok(EligibleRevisionsPage { items: Vec::new(), has_more: false, total });
+        };
         let wanted: std::collections::HashSet<u64> = page_revs.iter().copied().collect();
-        let min_rev = *page_revs.last().unwrap();
-        let max_rev = *page_revs.first().unwrap();
         let range = format!("{max_rev}:{min_rev}");
         let mut log_argv = args(["log", "--xml", "-r", &range, "--"]);
         log_argv.push(url_target(source_url));

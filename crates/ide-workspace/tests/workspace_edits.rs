@@ -170,6 +170,7 @@ fn undo_restores_a_hard_linked_file_in_a_read_only_folder() {
     // Privileged test runners can bypass directory permissions.
     if std::fs::File::create(dir.join("probe")).is_ok() {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::needs::skipped("not-root", "root ignores file permissions");
         return;
     }
     let undone = docs.undo_workspace_edit(undo_id(&events));
@@ -835,6 +836,50 @@ fn preflight_never_writes_through_copied_or_moved_symlinks() {
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert!(!moved.exists());
     }
+}
+
+#[test]
+fn an_edit_that_moves_a_folder_into_itself_or_overwrites_one_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("tree");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("kept.txt"), "kept").unwrap();
+    let first = tmp.path().join("first.txt");
+    std::fs::write(&first, "old").unwrap();
+    let docs = documents();
+    for (last, reason) in [
+        (
+            FileEdit::Rename { from: dir.clone().into(), to: dir.join("inner/tree").into() },
+            "cannot move a directory into itself",
+        ),
+        (FileEdit::Create { path: dir.clone().into(), overwrite: true }, "cannot overwrite a directory"),
+    ] {
+        // The edit before it is taken back.
+        let files = vec![edit(&first, "new"), last];
+        let error = docs.apply_workspace_edit(&WorkspaceEdit { files, ..Default::default() }).unwrap_err();
+        assert!(error.message.contains(reason), "{error}");
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(dir.join("kept.txt")).unwrap(), "kept");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_edit_below_links_that_lead_to_each_other_is_refused() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let (first, second) = (tmp.path().join("first"), tmp.path().join("second"));
+    symlink(&second, &first).unwrap();
+    symlink(&first, &second).unwrap();
+    let created = tmp.path().join("created.txt");
+    let files = vec![
+        FileEdit::Create { path: created.clone().into(), overwrite: false },
+        FileEdit::Create { path: first.join("below.txt").into(), overwrite: false },
+    ];
+    let error = documents().apply_workspace_edit(&WorkspaceEdit { files, ..Default::default() }).unwrap_err();
+    assert!(error.message.contains("too many symbolic links"), "{error}");
+    assert!(!created.exists());
 }
 
 #[test]

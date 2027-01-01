@@ -15,6 +15,7 @@ the folders `cargo test` adds to PATH and without its CARGO_* variables.
 """
 
 import argparse
+import contextlib
 import json
 import multiprocessing
 import os
@@ -24,6 +25,9 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+
+
+PANIC = re.compile(r"thread '([^']*)'[^\n]* panicked at ([^\n]*)\n([^\n]*)")
 
 
 def busy():
@@ -56,7 +60,7 @@ def kill(process):
 
 
 def once(command, folder, seed, log, timeout):
-    """Runs the tests once; the words for the summary when it failed, else None."""
+    """Runs the tests once; what failed in the words for the summary, nothing when all passed."""
     env = {**os.environ, "SEED": str(seed), "RUST_BACKTRACE": os.environ.get("RUST_BACKTRACE", "1")}
     # A file and not a pipe: a process the test leaves behind would hold the pipe open.
     with open(log, "wb") as out:
@@ -68,7 +72,7 @@ def once(command, folder, seed, log, timeout):
         except subprocess.TimeoutExpired:
             kill(process)
             process.wait()
-            return f"no end after {timeout} s"
+            return [f"no end after {timeout} s"]
         except KeyboardInterrupt:
             kill(process)
             raise
@@ -76,9 +80,13 @@ def once(command, folder, seed, log, timeout):
     if status == 0:
         if "running 0 tests" in text:
             sys.exit(f"no test ran: {' '.join(command)}")
-        return None
-    said = re.search(r"panicked at ([^\n]*)\n([^\n]*)", text)
-    return f"{said[1]} {said[2]}"[:400] if said else f"exit status {status}"
+        return []
+    panics = {name: f"{at} {words}"[:400] for name, at, words in PANIC.findall(text)}
+    failed = re.search(r"\nfailures:\n((?:    \S+\n)+)\ntest result", text)
+    names = failed[1].split() if failed else []
+    if command[-2:] == ["--exact", *names]:
+        return [panics.get(names[0]) or next(iter(panics.values()), f"exit status {status}")]
+    return [f"{name}: {panics.get(name, 'see the log')}" for name in names] or [f"exit status {status}"]
 
 
 def main():
@@ -117,9 +125,10 @@ def main():
         tests = [test for test in tests if test not in left]
     if not tests:
         sys.exit("no such test")
-    jobs = {args.target: [exe, *ignored, "--exact", *tests]} if args.whole else {
-        test: [exe, *ignored, "--exact", test] for test in tests
-    }
+    if args.whole:
+        jobs = {args.target: [exe, *ignored, *args.filter, *(["--exact"] if args.exact else [])]}
+    else:
+        jobs = {test: [exe, *ignored, "--exact", test] for test in tests}
 
     logs = Path(args.logs)
     logs.mkdir(parents=True, exist_ok=True)
@@ -138,13 +147,16 @@ def main():
                     start = time.monotonic()
                     wrong = once(command, folder, seed, log, args.timeout)
                     slowest = max(slowest, time.monotonic() - start)
-                    if wrong is None:
-                        log.unlink()
+                    if not wrong:
+                        # Windows keeps a file that a process the test left behind still has open.
+                        with contextlib.suppress(PermissionError):
+                            log.unlink()
                         continue
                     failed += 1
-                    if wrong not in said:
-                        print(f"FAILED {name}, {setting}, seed {seed}: {wrong}\n    {log}", flush=True)
-                    said.setdefault(wrong, []).append(seed)
+                    for words in wrong:
+                        if words not in said:
+                            print(f"FAILED {name}, {setting}, seed {seed}: {words}\n    {log}", flush=True)
+                        said.setdefault(words, []).append(seed)
                     if args.fail_fast:
                         sys.exit(1)
                 failures += failed
