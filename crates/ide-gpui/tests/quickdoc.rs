@@ -5,7 +5,7 @@ mod common;
 use common::{Rig, rig_fake};
 use gpui_kit::TestAppContext;
 
-fn open(cx: &mut TestAppContext) -> (Rig, gpui_kit::Entity<ide_gpui::editor::DocView>) {
+fn open(cx: &mut TestAppContext) -> (Rig, gpui_kit::Entity<ide_gpui::edit::editor::DocView>) {
     open_source(cx, b"let value = 1;\nfn helper() {}\n", 5)
 }
 
@@ -13,9 +13,9 @@ fn open_source(
     cx: &mut TestAppContext,
     source: &[u8],
     caret: usize,
-) -> (Rig, gpui_kit::Entity<ide_gpui::editor::DocView>) {
+) -> (Rig, gpui_kit::Entity<ide_gpui::edit::editor::DocView>) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", source)]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = dunce::canonicalize(rig.project()).unwrap().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -32,7 +32,7 @@ fn open_source(
     (rig, view)
 }
 
-fn shown(rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::editor::DocView>) {
+fn shown(rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::edit::editor::DocView>) {
     let v = view.clone();
     rig.until_clocked("the window", |cx| v.read_with(cx, |v, _| v.quick_doc().is_some()));
 }
@@ -51,7 +51,7 @@ fn an_unpinned_window_closes_when_the_caret_moves(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn escape_that_leaves_a_vim_mode_closes_the_window(cx: &mut TestAppContext) {
     let (mut rig, view) = open(cx);
-    rig.cx.update(|_, cx| ide_gpui::vim::set_enabled(true, cx));
+    rig.cx.update(|_, cx| ide_gpui::edit::vim::set_enabled(true, cx));
     rig.cx.simulate_keystrokes("v f1");
     shown(&mut rig, &view);
     rig.cx.simulate_keystrokes("escape");
@@ -125,7 +125,7 @@ fn the_signature_below_a_diagnostic_is_wrapped_too(cx: &mut TestAppContext) {
 fn go_documentation_links_lead_to_the_documentation_of_what_they_name(cx: &mut TestAppContext) {
     let source = b"import \"example.com/store\"\nPrint(note)\n";
     let (mut rig, _) = rig_fake(cx, &[("a.fk", source), ("store.fk", b"one\nfn Note\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = dunce::canonicalize(rig.project()).unwrap().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();

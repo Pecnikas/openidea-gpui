@@ -7,7 +7,7 @@ mod common;
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use ide_core::Severity;
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -44,7 +44,7 @@ fn hints(rig: &common::Rig, path: &Path) -> Vec<ide_core::Diagnostic> {
     intel
         .read_with(&rig.cx, |i, _| i.diagnostics_for(path))
         .into_iter()
-        .filter(|d| d.server.as_deref() == Some(ide_gpui::manifest::PRODUCER))
+        .filter(|d| d.server.as_deref() == Some(ide_gpui::lang::rust::packages::manifest::PRODUCER))
         .collect()
 }
 
@@ -63,7 +63,7 @@ fn an_outdated_crate_is_a_problem_and_alt_enter_updates_it(cx: &mut TestAppConte
     let mut rig = common::rig_with(cx, &[("Cargo.toml", MANIFEST), ("src/lib.rs", b"")]);
     seed(&rig, "crates-io-anyhow", &["1.0.99", "1.0.98", "1.0.1", "1.0.0"]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let path = rig.project().join("Cargo.toml");
     let view = open(&mut rig);
     let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
@@ -90,7 +90,7 @@ fn an_outdated_crate_is_a_problem_and_alt_enter_updates_it(cx: &mut TestAppConte
         move |cx: &mut VisualTestContext| ws.read_with(cx, |w, cx| w.editors().read(cx).shown().len() == n)
     };
     rig.cx.update(|_, cx| {
-        rig.ws.update(cx, |w, cx| w.editors().update(cx, |a, cx| a.split(ide_gpui::groups::Dir::Row, false, cx)))
+        rig.ws.update(cx, |w, cx| w.editors().update(cx, |a, cx| a.split(ide_gpui::shell::groups::Dir::Row, false, cx)))
     });
     rig.until("the second view", views(2));
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.editors().update(cx, |a, cx| a.close_active(window, cx))));
@@ -177,7 +177,7 @@ fn typing_a_crate_name_offers_it_from_crates_io_with_its_latest_version(cx: &mut
     }
     seed(&rig, "crates-io-serde", &["1.0.228", "1.0.227", "1.0.1", "1.0.0"]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let state = open_at(&mut rig, Position::new(6, 0));
     rig.cx.simulate_keystrokes("s e r d");
     let s = state.clone();
@@ -206,7 +206,7 @@ serde = { version = \"1.0\", features = [\"\"] }\n";
     let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/lib.rs", b"")]);
     seed(&rig, &hashed("crates-io-features", "serde\n1.0"), &["alloc", "derive", "rc", "serde_derive", "std"]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let at = "serde = { version = \"1.0\", features = [\"".len() as u32;
     let state = open_at(&mut rig, Position::new(6, at));
     rig.cx.simulate_keystrokes("d");
@@ -264,7 +264,7 @@ own = { path = \"own\", features = [\"fast\", \"\"] }\n";
         &[("Cargo.toml", manifest), ("src/lib.rs", b""), ("own/Cargo.toml", own), ("own/src/lib.rs", b"")],
     );
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let at = "own = { path = \"own\", features = [\"fast\", \"".len() as u32;
     let state = open_at(&mut rig, Position::new(6, at));
     rig.cx.simulate_keystrokes("f");
