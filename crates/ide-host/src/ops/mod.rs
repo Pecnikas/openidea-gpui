@@ -157,19 +157,56 @@ pub(crate) fn join_error(e: tokio::task::JoinError) -> IdeError {
 
 /// Runs blocking work (disk I/O, parsing, large copies) on the ambient runtime's blocking
 /// pool, keeping it off the main thread and the async runtime's workers.
-pub async fn blocking<T: Send + 'static>(f: impl FnOnce() -> IdeResult<T> + Send + 'static) -> IdeResult<T> {
-    tokio::task::spawn_blocking(f).await.map_err(join_error)?
+pub fn blocking<T: Send + 'static>(f: impl FnOnce() -> IdeResult<T> + Send + 'static) -> Blocking<T> {
+    Blocking(BlockingState::Idle(None, Box::new(f)))
 }
 
 /// [`blocking`] for work that cannot fail: only a panic or cancellation is an error.
-pub(crate) async fn blocking_value<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> IdeResult<T> {
-    tokio::task::spawn_blocking(f).await.map_err(join_error)
+pub(crate) fn blocking_value<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Blocking<T> {
+    blocking(move || Ok(f()))
 }
 
 impl Host {
     /// [`blocking`] on this host's runtime instead of the ambient one.
-    pub async fn blocking<T: Send + 'static>(&self, f: impl FnOnce() -> IdeResult<T> + Send + 'static) -> IdeResult<T> {
-        self.runtime.spawn_blocking(f).await.map_err(join_error)?
+    pub fn blocking<T: Send + 'static>(&self, f: impl FnOnce() -> IdeResult<T> + Send + 'static) -> Blocking<T> {
+        Blocking(BlockingState::Idle(Some(self.runtime.clone()), Box::new(f)))
+    }
+}
+
+/// The future of [`blocking`]: the work starts when it is first polled, and goes on when the future is dropped.
+///
+/// A named type that doesn't carry the closure's type: an `async fn` would make every caller prove the closure's
+/// bounds again for each `.await`, which was a third of this crate's borrow check.
+pub struct Blocking<T>(BlockingState<T>);
+
+type BlockingWork<T> = Box<dyn FnOnce() -> IdeResult<T> + Send>;
+
+enum BlockingState<T> {
+    /// Not polled yet: the runtime to run on (the ambient one if `None`) and the work.
+    Idle(Option<tokio::runtime::Handle>, BlockingWork<T>),
+    Running(tokio::task::JoinHandle<IdeResult<T>>),
+    Done,
+}
+
+impl<T: Send + 'static> Future for Blocking<T> {
+    type Output = IdeResult<T>;
+
+    fn poll(mut self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<Self::Output> {
+        use std::task::Poll;
+        let state = &mut self.0;
+        *state = match std::mem::replace(state, BlockingState::Done) {
+            BlockingState::Idle(Some(runtime), work) => BlockingState::Running(runtime.spawn_blocking(work)),
+            BlockingState::Idle(None, work) => BlockingState::Running(tokio::task::spawn_blocking(work)),
+            polled => polled,
+        };
+        let BlockingState::Running(task) = state else {
+            panic!("`Blocking` polled after completion");
+        };
+        let Poll::Ready(joined) = std::pin::Pin::new(task).poll(cx) else {
+            return Poll::Pending;
+        };
+        *state = BlockingState::Done;
+        Poll::Ready(joined.map_err(join_error).and_then(|result| result))
     }
 }
 
