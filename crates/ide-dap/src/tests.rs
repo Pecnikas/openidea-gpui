@@ -1156,6 +1156,27 @@ async fn a_line_of_lldb_s_disassembly_is_not_put_in_the_source_file() {
     assert_eq!(frames[0].presentation_hint.as_deref(), Some("normal"));
 }
 
+/// Stop signals the program an adapter names. To `kill`, these ids mean every process of the user.
+/// The session is attached, so nothing is signalled here even when the id is taken.
+#[tokio::test]
+async fn an_adapter_cannot_name_all_processes_as_the_program() {
+    for pid in [1, u32::MAX] {
+        let h = harness(Script { debuggee_pid: Some(pid), ..Script::default() });
+        let id = h.start(LaunchConfig { request: "attach".into(), ..config() }).await.unwrap();
+        // The stop is reported after the program.
+        let session = h.manager.session(id).unwrap();
+        for _ in 0..500 {
+            if session.suspended.ticket() != 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_ne!(session.suspended.ticket(), 0);
+        assert!(h.manager.debuggee_pids().is_empty(), "{pid}");
+        h.manager.stop(id).await.unwrap();
+    }
+}
+
 /// A new launch waits for the program of an ended session, but never for one the user started.
 #[tokio::test]
 async fn only_a_launched_program_counts_as_ending_after_its_session() {

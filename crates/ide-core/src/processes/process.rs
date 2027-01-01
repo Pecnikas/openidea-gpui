@@ -295,19 +295,39 @@ pub fn kill_tree(child: &mut Child) {
 /// [`kill_tree`] for a child known by its process id (a `tokio` child): `SIGKILL` to its
 /// process group (spawn it with [`own_group`]) or `taskkill /T /F` and a wait for what the
 /// child started to be gone. Call it before the child is reaped, so the id still names it.
-/// The child itself is left to its owner to kill and reap.
+/// The child itself is left to its owner to kill and reap. Does nothing for an id that is no
+/// [`signal_target`].
 pub fn kill_tree_of(pid: u32) {
+    let Some(pid) = signal_target(pid.into()) else {
+        tracing::error!(pid, "not stopping a process tree: no child has this id");
+        return;
+    };
     #[cfg(unix)]
-    if let Ok(pid) = libc::pid_t::try_from(pid) {
-        // SAFETY: plain syscall; see `signal_group`.
+    {
+        // SAFETY: plain syscall; see `signal_group`. `signal_target` leaves out what `kill` reads as all processes
+        // or as this one's group.
         unsafe {
             libc::kill(-pid, libc::SIGKILL);
         }
     }
     #[cfg(windows)]
-    taskkill_tree_of(pid);
+    taskkill_tree_of(pid.unsigned_abs());
     #[cfg(not(any(unix, windows)))]
     let _ = pid;
+}
+
+/// `pid` when it can be a program somebody started, so that a signal to it or to its group reaches nothing else.
+/// To `kill`, 0 is the caller's own group and -1 every process of the user; the group of process 1 is that -1, and
+/// an id above `i32::MAX` wraps into the negative ones. This process and the leader of its group are left out too.
+/// For an id that came from outside, such as a debug adapter's answer.
+pub fn signal_target(pid: i64) -> Option<i32> {
+    let pid = i32::try_from(pid).ok().filter(|pid| *pid > 1)?;
+    // SAFETY: reads this process's group id; it cannot fail.
+    #[cfg(unix)]
+    let own_group = unsafe { libc::getpgrp() } == pid;
+    #[cfg(not(unix))]
+    let own_group = false;
+    (!own_group && i64::from(pid) != i64::from(std::process::id())).then_some(pid)
 }
 
 /// Whether a process with this id exists. PID reuse makes this conservative: a reused id keeps
@@ -1758,6 +1778,21 @@ mod tests {
         // Elsewhere they are three variables.
         assert_eq!(get("Path").is_none(), cfg!(windows));
         assert_eq!(get("path").is_none(), cfg!(windows));
+    }
+
+    /// Asks only the guard: a mistake in it must not end this process or the user's others.
+    #[test]
+    fn only_ids_of_other_programs_are_signalled() {
+        for pid in [0, 1, -1, i64::from(i32::MIN), i64::from(i32::MAX) + 1, i64::from(u32::MAX), i64::MAX] {
+            assert_eq!(signal_target(pid), None, "{pid}");
+        }
+        assert_eq!(signal_target(std::process::id().into()), None);
+        #[cfg(unix)]
+        assert_eq!(signal_target(unsafe { libc::getpgrp() }.into()), None);
+        let child = if std::process::id() == 4242 { 4243 } else { 4242 };
+        #[cfg(unix)]
+        let child = if unsafe { libc::getpgrp() } == child { child + 2 } else { child };
+        assert_eq!(signal_target(child.into()), Some(child));
     }
 
     #[test]
