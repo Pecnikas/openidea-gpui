@@ -1,5 +1,7 @@
 //! The editor tab and editing commands that need only the text.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod actions;
 pub mod caretmove;
 pub mod carets;
