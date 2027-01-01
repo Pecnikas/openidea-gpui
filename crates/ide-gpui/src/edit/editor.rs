@@ -71,6 +71,9 @@ pub(crate) use saving::{SaveStep, is_script_language, organize_imports_action, s
 /// Pause in typing after which a Rust file is saved for the external linter (Run external linter on the fly).
 const IDLE_SAVE: Duration = Duration::from_millis(1000);
 
+/// Between two looks at whether the host has the text of the editor ([`DocView::sync_state`]).
+pub(crate) const HOST_TEXT_POLL: Duration = Duration::from_millis(10);
+
 pub enum DocEvent {
     /// The text changed: lists of places in the file follow.
     TextMoved(crate::navigate::search::TextMove),
