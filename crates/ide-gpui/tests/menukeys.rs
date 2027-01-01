@@ -68,7 +68,7 @@ fn rig(cx: &mut TestAppContext) -> Rig {
     }
     let project: PathBuf = project.canonicalize().unwrap();
     let base = dir.path().to_path_buf();
-    ide_gpui::app::trust::record_restricted(&Dirs::under(&base).data, &project);
+    ide_gpui::shell::entry::trust::record_restricted(&Dirs::under(&base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         ide_gpui::shell::keymap::bind(cx);
