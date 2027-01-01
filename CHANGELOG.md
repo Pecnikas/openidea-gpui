@@ -4,6 +4,10 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
+### Fixed
+
+- Errors of `make -j` with clang no longer open the file of the same name in another folder when the output of several folders is mixed.
+
 ## [0.5.0] - 2027-01-01
 
 Configuration files without language servers, and toolkits for the libraries Kotlin, Go and Rust projects are built on.
