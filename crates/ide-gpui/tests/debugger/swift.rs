@@ -557,13 +557,18 @@ esac
         );
         let path = std::env::var_os("PATH").unwrap_or_default();
         let paths = std::iter::once(tools.path().to_owned()).chain(std::env::split_paths(&path));
-        let result = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["xcode_coverage_shares_the_bundle_with_the_test_tree", "--nocapture"])
+        let module = module_path!().split_once("::").unwrap().1;
+        let name = format!("{module}::xcode_coverage_shares_the_bundle_with_the_test_tree");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--nocapture"])
             .env(CHILD, "1")
             .env("PATH", std::env::join_paths(paths).unwrap())
-            .status()
+            .stderr(std::process::Stdio::inherit())
+            .output()
             .unwrap();
-        assert!(result.success(), "{result}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        // A name that matches no test also exits with 0.
+        assert!(out.status.success() && said.contains("1 passed"), "{name}: {}\n{said}", out.status);
         return;
     }
 

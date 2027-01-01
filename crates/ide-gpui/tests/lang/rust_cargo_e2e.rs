@@ -135,18 +135,18 @@ async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
     // `NEXTEST_PROFILE` for the tests it runs), the test runs again in a process without them.
     let own = ["RUST_BACKTRACE", "NEXTEST_PROFILE"];
     if own.iter().any(|name| std::env::var_os(name).is_some()) {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "rust_cargo_e2e::cargo_form_and_nextest_runs_of_the_rust_fixture",
-                "--ignored",
-                "--nocapture",
-            ])
+        let module = module_path!().split_once("::").unwrap().1;
+        let name = format!("{module}::cargo_form_and_nextest_runs_of_the_rust_fixture");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name, "--ignored", "--nocapture"])
             .env_remove(own[0])
             .env_remove(own[1])
-            .status()
+            .stderr(std::process::Stdio::inherit())
+            .output()
             .unwrap();
-        assert!(status.success(), "{status}");
+        let said = String::from_utf8_lossy(&out.stdout);
+        // A name that matches no test also exits with 0.
+        assert!(out.status.success() && said.contains("1 passed"), "{name}: {}\n{said}", out.status);
         return;
     }
     let Env { _tmp, root, host, events } = setup();
