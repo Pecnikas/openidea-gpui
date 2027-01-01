@@ -5,6 +5,7 @@ mod common;
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};
 use ide_gpui::shell::workspace::ToolId;
+use ide_gpui::ui::prompt::Level;
 use ide_gpui::vcs::git::{CommitPanel, Git, RepoState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1866,6 +1867,26 @@ fn a_plugins_check_holds_a_commit_until_the_user_insists_or_turns_it_off(cx: &mu
     commit(&mut rig, "nobody asks", &["n.txt"]);
     wait(&mut rig, &git, "the last commit", |g| g.changes.len() == 1);
     assert_eq!(subjects(), "nobody asks\nstill no type\nfirst\n");
+}
+
+/// The check stays on when the setting cannot be saved, and a notification says why.
+#[gpui_kit::test]
+fn a_plugins_check_that_cannot_be_turned_off_says_so(cx: &mut TestAppContext) {
+    let (mut rig, ..) = with_commit_plugin(cx);
+    let settings = rig.ws.read_with(&rig.cx, |w, _| w.backend().dirs.config.join("settings.toml"));
+    std::fs::remove_file(&settings).ok();
+    std::fs::create_dir_all(settings.join("in the way")).unwrap();
+    click(&mut rig, "commit-options-button");
+    let at = bounds(&mut rig, "commit-check-test.commit/markers");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let errors = |cx: &gpui_kit::VisualTestContext| {
+        overlay.read_with(cx, |o, _| o.log().iter().filter(|e| e.level == Level::Error).count())
+    };
+    let before = errors(&rig.cx);
+    rig.cx.simulate_click(at.origin + gpui_kit::point(gpui_kit::px(8.), gpui_kit::px(8.)), Modifiers::default());
+    rig.until("the reason", |cx| errors(cx) > before);
+    let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().host.clone());
+    assert!(host.global_settings.effective().vcs.commit.disabled_plugin_checks.is_empty());
 }
 
 #[gpui_kit::test]
