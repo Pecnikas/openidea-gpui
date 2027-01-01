@@ -1125,7 +1125,7 @@ fn scheme(id: &str, red_green: bool) -> Syn {
             Syn {
                 keyword: p(0xcf8e6d, 0x0033b3),
                 string: p(0x6aab73, 0x067d17),
-                ty: p(0xbcbec4, 0x000000),
+                ty: p(0xbcbec4, 0x080808),
                 plain: p(0xbcbec4, 0x080808),
                 property: p(0xc77dbb, 0x871094),
                 link: p(0x548af7, 0x006dcc),
@@ -1300,6 +1300,74 @@ fn rust_rover(dark: bool) -> LanguageStyles {
     out
 }
 
+/// What the Islands schemes of IDEA colour in their own way in the other languages.
+fn islands_languages(id: &str, red_green: bool, out: &mut LanguageStyles) {
+    let (s, dark) = (scheme(id, red_green), id == "dark");
+    let mut set = |languages: &[&str], names: &[&str], style: serde_json::Value| {
+        for language in languages {
+            let styles = out.entry(*language).or_insert_with(|| serde_json::json!({}));
+            names.iter().for_each(|name| styles[*name] = style.clone());
+        }
+    };
+    let (keyword, plain) = (style(h(s.keyword)), style(h(s.plain)));
+    // IDEA colours neither the attributes of an object nor constants and built-in functions of Python.
+    set(&["python"], &["property", "constant", "function.builtin"], plain.clone());
+    set(&["yaml", "toml", "properties"], &["property"], keyword.clone());
+    set(&["toml"], &["type"], keyword);
+    set(&["yaml", "toml"], &["boolean", "constant.builtin"], plain.clone());
+    set(&["yaml"], &["number", "type"], plain.clone());
+    set(&["yaml"], &["comment"], italic(h(s.doc)));
+    // The open sources have no dark colours for Go's own names.
+    set(&["go"], &["type.builtin", "function.builtin"], plain.clone());
+    // `Int` is a class of Kotlin.
+    set(&["kotlin"], &["type.builtin"], plain.clone());
+    set(&["html", "xml"], &["attribute"], style(h(if dark { s.plain } else { 0x174ad4 })));
+    if dark {
+        set(
+            &["html", "xml"],
+            &["punctuation", "punctuation.bracket", "punctuation.delimiter", "constant"],
+            style(h(s.tag)),
+        );
+    } else {
+        set(&["html"], &["constant"], plain.clone());
+    }
+    let attribute = style(h(if dark { s.plain } else { 0x174ad4 }));
+    set(&["xml"], &["property"], attribute);
+    set(&["xml"], &["number", "string.special"], style(h(s.string)));
+    set(&["markdown"], &["punctuation.special", "punctuation.list_marker"], style(h(s.keyword)));
+    let static_function = if dark && !red_green { 0x57aaf7 } else { s.function };
+    set(&["markdown"], &["link_uri"], italic(h(static_function)));
+    let link = h(if dark { s.function } else { s.link });
+    set(&["markdown"], &["link_text"], serde_json::json!({ "color": hex(link), "underline": true }));
+    let call = style(h(s.function));
+    let static_call = if dark { static_function } else { s.plain };
+    set(&["java"], &["function.call.static"], italic(h(static_call)));
+    set(&["java"], &["attribute.member"], if dark { plain } else { style(h(s.attribute)) });
+    set(SCRIPT, &["function.call", "function.builtin"], call);
+    if red_green {
+        return;
+    }
+    let global = if dark { italic(h(0xc77dba)) } else { style(h(0x830091)) };
+    set(SCRIPT, &["variable.builtin"], global);
+    if dark {
+        set(&["css"], &["string.special"], style(h(0x56a8f5)));
+    }
+    if !dark {
+        set(&["yaml"], &["label"], style(h(0x0000e6)));
+        set(&["properties"], &["property"], style(h(0x083080)));
+        set(&["go"], &["boolean", "constant.builtin", "function.builtin", "type.builtin"], style(h(s.keyword)));
+        for (name, color) in [
+            ("constant", 0x871094),
+            ("function", 0x286d73),
+            ("function.call", 0x36666b),
+            ("type", 0x336ecc),
+            ("type.namespace", 0x805900),
+        ] {
+            set(&["go"], &[name], style(h(color)));
+        }
+    }
+}
+
 /// What the languages colour in their own way in a scheme. The red-green variants keep to their own colours.
 fn language_styles(id: &str, red_green: bool) -> LanguageStyles {
     let mut java = LanguageStyles::new();
@@ -1326,6 +1394,9 @@ fn language_styles(id: &str, red_green: bool) -> LanguageStyles {
     }
     out.insert("java".into(), java.into());
     out.insert("kotlin".into(), kotlin.into());
+    if matches!(id, "dark" | "light") {
+        islands_languages(id, red_green, &mut out);
+    }
     if !red_green && matches!(id, "dark" | "light") {
         out.insert("csharp".into(), rider(id == "dark").into());
         out.insert("rust".into(), rust_rover(id == "dark").into());
@@ -1344,15 +1415,16 @@ fn syntax(id: &str, red_green: bool) -> serde_json::Value {
     let property = style(h(s.property));
     let link = style(h(s.link));
     let number = style(h(s.number));
-    // Solarized sets `--syn-comment-style: italic`.
-    let comment = if solarized { italic(h(s.comment)) } else { style(h(s.comment)) };
+    let islands = matches!(builtin(id).0, "dark" | "light");
+    // Solarized sets `--syn-comment-style: italic`, as the Light scheme of IDEA has it.
+    let comment = if solarized || builtin(id).0 == "light" { italic(h(s.comment)) } else { style(h(s.comment)) };
     let mut syntax = serde_json::json!({
         "attribute": style(h(s.attribute)),
-        "boolean": number,
+        "boolean": if islands { keyword.clone() } else { number.clone() },
         "comment": comment,
-        "comment.doc": if solarized { italic(h(s.doc)) } else { style(h(s.doc)) },
+        "comment.doc": if solarized || islands { italic(h(s.doc)) } else { style(h(s.doc)) },
         "comment.inactive": style(h(s.unused)),
-        "constant": property,
+        "constant": if islands { italic(h(s.property)) } else { property.clone() },
         "constructor": ty,
         "embedded": plain,
         "emphasis": { "font_style": "italic" },
@@ -1383,14 +1455,18 @@ fn syntax(id: &str, red_green: bool) -> serde_json::Value {
         "tag": style(h(s.tag)),
         "tag.doctype": comment,
         "text.literal": string,
-        "title": italic(h(if builtin(id).2 { s.keyword } else { s.property })),
+        "title": italic(h(if builtin(id).2 && !islands { s.keyword } else { s.property })),
         "type": ty,
         "variable": plain,
         "variable.special": plain,
         "variant": ty,
     });
+    // IDEA's keyword covers the primitive types.
+    if islands {
+        syntax["type.builtin"] = keyword.clone();
+    }
     for (name, color) in doc_tags(id, s.keyword, s.plain) {
-        syntax[name] = style(h(color));
+        syntax[name] = if islands { italic(h(color)) } else { style(h(color)) };
     }
     for (name, color) in dsl(id, red_green) {
         syntax[name] = style(h(color));
@@ -1565,7 +1641,7 @@ fn apply_overrides(
 /// The syntax colours of a theme file and the highlight names they paint.
 const SYNTAX_TOKENS: &[(&str, &[&str])] = &[
     ("--fg-editor", &["embedded", "primary", "label"]),
-    ("--syn-keyword", &["keyword", "preproc"]),
+    ("--syn-keyword", &["keyword", "preproc", "boolean", "type.builtin"]),
     ("--syn-string", &["string", "string.special", "string.special.symbol", "text.literal"]),
     ("--syn-type", &["type", "constructor", "enum", "variant"]),
     ("--syn-function", &["function"]),
@@ -1574,7 +1650,7 @@ const SYNTAX_TOKENS: &[(&str, &[&str])] = &[
     ("--syn-comment", &["comment", "tag.doctype"]),
     ("--syn-doc-comment", &["comment.doc"]),
     ("--syn-annotation", &["attribute"]),
-    ("--syn-number", &["number", "boolean"]),
+    ("--syn-number", &["number"]),
     ("--syn-punct", PUNCTUATION),
     ("--syn-variable", &["variable", "variable.special"]),
     ("--syn-param", &["variable.parameter"]),
@@ -2431,7 +2507,8 @@ mod tests {
         for (dark, number, plain) in [(true, 0x2aacb8, 0xbcbec4), (false, 0x1750eb, 0x080808)] {
             let syntax = config(dark).highlight.expect("highlight").syntax;
             let color = |name: &str| syntax.style(name).and_then(|s| s.color);
-            assert_eq!(color("constant.builtin"), Some(h(number)), "literals are numbers");
+            assert_eq!(color("constant.builtin"), color("keyword"), "`true` and `null` are keywords");
+            assert_eq!(color("number"), Some(h(number)));
             for call in ["function.call", "function.macro", "function.method", "operator"] {
                 assert_eq!(color(call), Some(h(plain)), "{call} has the default colour");
             }

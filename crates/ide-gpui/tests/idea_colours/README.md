@@ -1,7 +1,12 @@
 # The colours of IntelliJ IDEA, word by word
 
 One table per language: a word of a file in `fixtures/`, the text attribute key IDEA gives it, and the colour and font
-that key has in Islands Dark and Islands Light. `text` is the editor's default text colour.
+that key has in Islands Dark and Islands Light. `text` is the editor's default text colour, `?` a colour the open sources
+do not have (the plugins for Go, JavaScript, CSS and SQL are closed: their rows have what the schemes name and the
+platform's default for a keyword, a string and the like).
+
+`src/ideacolours.rs` checks the editor against the tables of every language but Kotlin and Gradle. A note `server: …`
+is the token of a language server the row is about.
 
 The tables come from the sources of IntelliJ IDEA 2026.3.2 (JetBrains/intellij-community, tag `idea/2026.3.2`, Apache
 2.0), not from a running IDE: the keys from the highlighters and analyzers of each plugin, the colours from the schemes,

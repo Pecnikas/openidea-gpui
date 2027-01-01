@@ -36,6 +36,7 @@ pub fn factory(language: &str) -> Option<InputHighlighterFactory> {
         "nginx" => ("nginx", "text", crate::linehl::nginx),
         "systemd" => ("systemd", "text", crate::linehl::systemd),
         "dotenv" => ("dotenv", "text", crate::linehl::dotenv),
+        "properties" => ("properties", "text", crate::linehl::properties),
         "codeowners" => ("codeowners", "text", crate::linehl::codeowners),
         "ignore" => ("ignore", "text", crate::linehl::ignore),
         REQUIREMENTS => (REQUIREMENTS, "text", crate::linehl::requirements),
