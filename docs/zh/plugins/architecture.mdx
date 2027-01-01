@@ -9,11 +9,11 @@ description: "插件代码如何运行：WebAssembly 组件、WIT world、宿主
 
 | 部分     | 位置                                                                                                       | 作用                                                                                   |
 | -------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| 插件 API | [`wit/`](https://github.com/l0ng-ai/openidea/tree/main/wit)                                                | 契约：WIT 包 `openidea:plugin@1.7.0`、其中的 interface 和 world                        |
-| Rust SDK | [`sdk/rust/openidea-plugin`](https://github.com/l0ng-ai/openidea/tree/main/sdk/rust/openidea-plugin)       | WIT 的类型化封装、`Plugin` trait、`register_plugin!`，以及给 `cargo test` 用的模拟宿主 |
-| 插件包   | [`crates/ide-extension`](https://github.com/l0ng-ai/openidea/tree/main/crates/ide-extension)               | 清单、能力及其风险等级、授权记录、贡献点、`.oiplugin` 包和插件市场索引                 |
-| 运行时   | [`crates/ide-plugin`](https://github.com/l0ng-ai/openidea/tree/main/crates/ide-plugin)                     | wasmtime 引擎、每个插件一个 `Store`、各项限制、每个活跃插件一个 actor 线程             |
-| 宿主     | [`crates/ide-host/src/plugins`](https://github.com/l0ng-ai/openidea/tree/main/crates/ide-host/src/plugins) | 实现宿主 API，负责安装和监管插件；桌面应用和 `openidea-server` 运行的是同一份代码      |
+| 插件 API | [`wit/`](https://github.com/Pecnikas/openidea-gpui/tree/main/wit)                                                | 契约：WIT 包 `openidea:plugin@1.7.0`、其中的 interface 和 world                        |
+| Rust SDK | [`sdk/rust/openidea-plugin`](https://github.com/Pecnikas/openidea-gpui/tree/main/sdk/rust/openidea-plugin)       | WIT 的类型化封装、`Plugin` trait、`register_plugin!`，以及给 `cargo test` 用的模拟宿主 |
+| 插件包   | [`crates/ide-extension`](https://github.com/Pecnikas/openidea-gpui/tree/main/crates/ide-extension)               | 清单、能力及其风险等级、授权记录、贡献点、`.oiplugin` 包和插件市场索引                 |
+| 运行时   | [`crates/ide-plugin`](https://github.com/Pecnikas/openidea-gpui/tree/main/crates/ide-plugin)                     | wasmtime 引擎、每个插件一个 `Store`、各项限制、每个活跃插件一个 actor 线程             |
+| 宿主     | [`crates/ide-host/src/plugins`](https://github.com/Pecnikas/openidea-gpui/tree/main/crates/ide-host/src/plugins) | 实现宿主 API，负责安装和监管插件；桌面应用和 `openidea-server` 运行的是同一份代码      |
 
 宿主内部如何组织，见贡献者文档中的 [插件宿主](/zh/contribute/architecture/plugin-host)。
 
@@ -81,7 +81,7 @@ Web 视图和 Web 自定义编辑器运行在 `<iframe sandbox="allow-scripts">`
 | 内存                                                  | 256 MiB 线性内存                            |
 | 空闲实例                                              | 5 分钟没有调用就回收                        |
 
-等待用户操作（选择器、输入框、确认框）的时间不计入时间限制。各个宿主函数还有自己的上限（文件大小、句柄数、响应大小等），详见 [`plugins/README.md`](https://github.com/l0ng-ai/openidea/blob/main/plugins/README.md)。
+等待用户操作（选择器、输入框、确认框）的时间不计入时间限制。各个宿主函数还有自己的上限（文件大小、句柄数、响应大小等），详见 [`plugins/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/plugins/README.md)。
 
 ## 线程与崩溃
 

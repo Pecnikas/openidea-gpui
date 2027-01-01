@@ -1,8 +1,16 @@
 //! The build model of a Maven reactor or Gradle build as the build tool itself configures it,
 //! recorded by the prepare run (`toolkits/java/java-build` `BuildModel`, `gradle-build.init.gradle`), and when that run is due.
 use super::*;
+use crate::compile::fingerprint::LaunchFingerprint;
+use crate::compile::{BuildStep, fingerprint, gradle_build_step, maven_build_step};
+use crate::jbuild::sources::subdir;
+use crate::{maven, process};
+use ide_core::{CancellationToken, IdeError, IdeResult};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::hash::{Hash, Hasher};
+use std::path::{Path, PathBuf};
 
 /// `model.json` of the prepare run (see `BuildModel.java`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
