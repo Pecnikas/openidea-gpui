@@ -1,0 +1,15 @@
+"delete field" mutants ignore examine_re and exclude_re in 27.1.0: every call would run all of them, those of excluded
+functions too.
+--- a/src/visit.rs
++++ b/src/visit.rs
+@@ -744,7 +744,9 @@
+                             struct_name: struct_name.clone(),
+                         }),
+                     );
+-                    self.mutants.push(mutant);
++                    if self.options.allows_mutant(&mutant) {
++                        self.mutants.push(mutant);
++                    }
+                 }
+             }
+         }
