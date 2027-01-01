@@ -192,7 +192,9 @@ impl DebugManager {
             });
             if !explicit_env {
                 spec.env.extend(config.env.iter().map(|(k, v)| (k.clone(), v.clone())));
-                arguments.as_object_mut().unwrap().remove("env");
+                if let Some(arguments) = arguments.as_object_mut() {
+                    arguments.remove("env");
+                }
             }
         }
         if let Some(cargo) = arguments.as_object_mut().and_then(|o| o.remove("cargo")) {
