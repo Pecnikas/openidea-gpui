@@ -8,7 +8,6 @@ use parking_lot::Mutex;
 use reqwest::Url;
 use reqwest::header::{HeaderMap, HeaderValue, SET_COOKIE};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::net::IpAddr;
 use std::path::PathBuf;
 
@@ -18,7 +17,7 @@ pub const MAX_COOKIES: usize = 300;
 /// Name and value of a longer cookie are ignored, as browsers do.
 const MAX_COOKIE_BYTES: usize = 4096;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpCookie {
     pub name: String,

@@ -12,7 +12,6 @@ use crate::Syntax;
 pub(crate) use declarations::INTERFACES;
 use ide_core::LanguageId;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 pub(crate) use types::{
@@ -20,7 +19,7 @@ pub(crate) use types::{
 };
 
 /// Kotlin converted from Java.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct JavaToKotlin {
     pub text: String,
     /// What was left as commented Java, as `line N: what` with the line of the Java text.

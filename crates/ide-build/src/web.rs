@@ -2,10 +2,9 @@
 use crate::BuildModel;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::{collections::BTreeMap, fs, path::Path};
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebArtifact {
     pub id: String,

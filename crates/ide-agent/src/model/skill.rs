@@ -4,10 +4,9 @@ use crate::model::mcp::default_true;
 use ide_core::IpcPath;
 use ide_core::settings::AgentSkillMode;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// Which CLI's own folders a skill was discovered in (Settings › Agents › Skills groups by it).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentSkillSource {
     /// The project's `.agents/skills` and `.openidea/skills`.
@@ -44,7 +43,7 @@ impl AgentSkillSource {
 }
 
 /// One discovered skill: a folder with a `SKILL.md`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSkill {
     /// The frontmatter `name`, else the folder's name.
@@ -77,17 +76,15 @@ pub struct AgentSkill {
     pub warnings: Vec<String>,
     /// Parent agent plugin ID when this skill comes from an agent plugin bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub plugin_id: Option<String>,
     /// Display name of the parent agent plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub plugin_name: Option<String>,
 }
 
 /// A skill as Settings › Agents › Skills shows it: discovery plus the effective mode and
 /// which layer decided it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSkillState {
     pub skill: AgentSkill,
@@ -98,7 +95,7 @@ pub struct AgentSkillState {
 }
 
 /// Which layer decided a skill's [`AgentSkillState::mode`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentSkillOrigin {
     #[default]

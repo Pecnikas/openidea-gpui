@@ -14,7 +14,6 @@ use ide_jvm_inspect::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use specta::Type;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,7 +27,7 @@ const RESUME_TIMEOUT: Duration = Duration::from_secs(30);
 /// The bundle reaches the JVM through java-debug's own session.
 const ADAPTER: &str = "java-debug";
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraceProgress {
     pub phase: TracePhase,
@@ -38,7 +37,7 @@ pub struct TraceProgress {
     pub elapsed_ms: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TracePhase {
     Arming,
@@ -71,7 +70,7 @@ pub enum TraceRun {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TraceUnavailable {
     /// Not a java-debug session, or no JDT LS bundle behind it.
