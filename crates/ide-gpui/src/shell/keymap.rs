@@ -16,16 +16,16 @@ use crate::debugger::debug::{
 use crate::edit::actions::*;
 use crate::edit::fileusages::FindUsagesInFile;
 use crate::edit::find::{FindInFile, ReplaceInFile};
+use crate::navigate::quick::{
+    GoToLine, NavigationBar, OpenClass, OpenFile, OpenSymbol, QuickClose, QuickDown, QuickLeft, QuickRight, QuickUp,
+    RecentFiles,
+};
 use crate::navigate::search::{FindInFiles, ResultDown, ResultOpen, ResultUp};
 use crate::project::tree;
 use crate::shell::menus::*;
 use crate::shell::workspace::{
     CloseNotifications, CloseTab, NextSplitter, NextTab, OpenFolder, PrevSplitter, PrevTab, Quit, ReopenClosedTab,
     SaveAll, SplitRight,
-};
-use crate::ui::quick::{
-    GoToLine, NavigationBar, OpenClass, OpenFile, OpenSymbol, QuickClose, QuickDown, QuickLeft, QuickRight, QuickUp,
-    RecentFiles,
 };
 use gpui_kit::component::input::{
     self, GoToDefinition, MoveToEnd, MoveToStart, SelectToEnd, SelectToStart, ShowCompletions, ToggleCodeActions,
@@ -444,8 +444,8 @@ pub fn bind(cx: &mut App) {
         // code.convertJavaToKotlin
         KeyBinding::new("cmd-alt-shift-k", ConvertJavaToKotlin, ed),
         // code.overrideMethods, code.implementMethods
-        KeyBinding::new("ctrl-o", crate::ui::memberchooser::OverrideMethods, ed),
-        KeyBinding::new("ctrl-i", crate::ui::memberchooser::ImplementMethods, ed),
+        KeyBinding::new("ctrl-o", crate::code::refactor::memberchooser::OverrideMethods, ed),
+        KeyBinding::new("ctrl-i", crate::code::refactor::memberchooser::ImplementMethods, ed),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-i", crate::lang::markup::mdstyle::ToggleItalic, Some(MARKDOWN)),
         // refactor.changeSignature, safeDelete
@@ -643,7 +643,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("escape", QuickClose, Some("QuickOpen > Input")),
         KeyBinding::new("tab", crate::navigate::everywhere::NextScope, Some("QuickOpen > Input")),
         KeyBinding::new("shift-tab", crate::navigate::everywhere::PrevScope, Some("QuickOpen > Input")),
-        KeyBinding::new("tab", crate::ui::quick::TickRow, Some("TickList > Input")),
+        KeyBinding::new("tab", crate::navigate::quick::TickRow, Some("TickList > Input")),
         KeyBinding::new("up", ResultUp, Some("SearchResults")),
         KeyBinding::new("down", ResultDown, Some("SearchResults")),
         KeyBinding::new("enter", ResultOpen, Some("SearchResults")),

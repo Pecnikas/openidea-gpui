@@ -20,6 +20,7 @@ use crate::debugger::debug::{DebugPanel, Debugger};
 use crate::edit::editor::{AreaEvent, DocView, EditorArea};
 use crate::exec::run::{Run, RunBar};
 use crate::navigate::find_popup::{FindPopup, PopupEvent, ReplaceInFiles};
+use crate::navigate::quick::{GoToLine, Mode, NavigationBar, OpenFile, OpenSymbol, QuickOpen, RecentFiles};
 use crate::navigate::search::{FindInFiles, SearchPanel};
 use crate::project::tree::{FileCommand, Tree, TreeEvent};
 use crate::shell::groups::Dir;
@@ -28,7 +29,6 @@ use crate::shell::welcome::{Welcome, WelcomeEvent};
 use crate::terminal::term::TermPanel;
 use crate::ui::icons;
 use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
-use crate::ui::quick::{GoToLine, Mode, NavigationBar, OpenFile, OpenSymbol, QuickOpen, RecentFiles};
 use crate::ui::theme::{self, metrics};
 use crate::vcs::difftab::ChainFile;
 use crate::vcs::git::{CommitPanel, ConflictsDialog, Git, GitBar, LogPanel, SyncDialog};
@@ -7734,7 +7734,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::navigate::everywhere::SearchActions, window, cx| {
                 this.search_everywhere(crate::navigate::everywhere::Tab::Actions, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &crate::ui::quick::OpenClass, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::navigate::quick::OpenClass, window, cx| {
                 this.quick_open(Mode::Classes, window, cx)
             }))
             .on_modifiers_changed(cx.listener(|this, ev: &ModifiersChangedEvent, window, cx| {
