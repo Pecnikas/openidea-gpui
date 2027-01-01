@@ -227,7 +227,11 @@ impl PluginHost {
             let _ = host.terminals.kill(info.id);
             return Err(IdeError::cancelled());
         }
-        entries.push(WebPtySession { id: info.id, host: crate::back_ref::BackRef::new(host), window: window.to_owned() });
+        entries.push(WebPtySession {
+            id: info.id,
+            host: crate::back_ref::BackRef::new(host),
+            window: window.to_owned(),
+        });
         Ok(info)
     }
 
