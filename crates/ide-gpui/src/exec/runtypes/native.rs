@@ -32,7 +32,7 @@ fn exe() -> &'static str {
     if cfg!(windows) { ".exe" } else { "" }
 }
 
-/// The binary a C/C++ Single File configuration compiles `file` into, in the run cache (web: `compiled`).
+/// The binary a C/C++ Single File configuration compiles `file` into, in the run cache.
 pub fn cc_output(file: &str) -> String {
     compiled(file, "", exe())
 }

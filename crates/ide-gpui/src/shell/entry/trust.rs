@@ -1,5 +1,5 @@
-//! Project trust (`features/project-trust`): the question on the first open of a folder and the Trusted Locations
-//! dialog. The Restricted-mode banner of the workspace stays the way to trust a project later.
+//! Project trust: the question on the first open of a folder and the Trusted Locations dialog. The Restricted-mode
+//! banner of the workspace stays the way to trust a project later.
 
 use crate::backend::Backend;
 use crate::ui::dialog;
