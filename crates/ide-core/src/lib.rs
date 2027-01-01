@@ -4,60 +4,40 @@
 //! feature crates depend on `ide-core` and never on each other's internals.
 //! All IPC-facing types derive `specta::Type`.
 
-pub mod build_jobs;
-pub mod cli_process;
-pub mod cmake_file_api;
-pub mod container;
-pub mod editor_settings;
+mod config;
+mod encoding;
+mod files;
+mod ipc;
+mod processes;
+mod project;
+mod toolchains;
+
 pub mod error;
 pub mod event;
-pub mod go;
-pub mod gradle;
-pub mod host_path;
 pub mod ids;
-pub mod ignored;
-pub mod input;
-pub mod inspection_settings;
-pub mod ipc_bytes;
-pub mod ipc_path;
-pub mod jar_manifest;
-pub mod java_runtime;
-pub mod jsonc;
-pub mod maven_config;
 pub mod memory;
-pub mod network_path;
-pub mod output_encoding;
-pub mod output_rate;
 pub mod platform;
-pub mod private_temp;
-pub mod process;
-pub mod project_dir;
-pub mod project_env;
-pub mod project_roots;
-pub mod proxy_settings;
-pub mod pty;
-pub mod real_path;
-pub mod remote_settings;
-pub mod replace;
-#[cfg(any(test, feature = "testing"))]
-#[doc(hidden)]
-pub mod script;
-pub mod settings;
-pub mod subtrees;
 pub mod task;
-pub mod text;
-pub mod tool_path;
 pub mod updates;
-pub mod utf8;
-pub mod version_managers;
-pub mod workflow_settings;
-pub mod wsl;
 
+pub use config::{editor_settings, inspection_settings, proxy_settings, remote_settings, settings, workflow_settings};
+pub use encoding::text::*;
+pub use encoding::{json, jsonc, text, utf8};
 pub use error::{IdeError, IdeResult};
 pub use event::{EventSink, IdeEvent, NullSink, SharedSink};
+pub use files::subtrees::Subtrees;
+pub use files::{host_path, ignored, network_path, private_temp, real_path, replace, subtrees, wsl};
 pub use ids::*;
-pub use ipc_bytes::IpcBytes;
-pub use ipc_path::IpcPath;
-pub use subtrees::Subtrees;
-pub use text::*;
+pub use ipc::ipc_bytes::IpcBytes;
+pub use ipc::ipc_path::IpcPath;
+pub use ipc::{ipc_bytes, ipc_path};
+#[cfg(any(test, feature = "testing"))]
+#[doc(hidden)]
+pub use processes::script;
+pub use processes::{cli_process, input, output_encoding, output_rate, process, pty};
+pub use project::{project_dir, project_env, project_roots};
 pub use tokio_util::sync::CancellationToken;
+pub use toolchains::{
+    build_jobs, cmake_file_api, container, go, gradle, jar_manifest, java_runtime, maven_config, tool_path,
+    version_managers,
+};
