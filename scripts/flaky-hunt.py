@@ -15,6 +15,7 @@ the folders `cargo test` adds to PATH and without its CARGO_* variables.
 """
 
 import argparse
+import contextlib
 import json
 import multiprocessing
 import os
@@ -139,7 +140,9 @@ def main():
                     wrong = once(command, folder, seed, log, args.timeout)
                     slowest = max(slowest, time.monotonic() - start)
                     if wrong is None:
-                        log.unlink()
+                        # Windows keeps a file that a process the test left behind still has open.
+                        with contextlib.suppress(PermissionError):
+                            log.unlink()
                         continue
                     failed += 1
                     if wrong not in said:
