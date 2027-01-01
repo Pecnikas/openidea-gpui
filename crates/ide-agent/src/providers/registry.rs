@@ -101,8 +101,6 @@ pub struct AgentRegistry {
     pub warning: Option<String>,
 }
 
-// ---- the index (https://github.com/agentclientprotocol/registry) ----
-
 #[derive(Clone, Debug, Deserialize)]
 struct Entry {
     id: String,
@@ -327,8 +325,6 @@ fn on_path(command: &str) -> bool {
     ide_core::process::find_executable(command, &ide_core::tool_path::search_path()).is_some()
 }
 
-// ---- listing ----
-
 /// Registry agents this machine can run, except built-in ones and ids the user's own
 /// agent files take. Falls back to the saved index when the registry is unreachable.
 pub fn list(paths: &RegistryPaths, cancel: &CancellationToken) -> IdeResult<AgentRegistry> {
@@ -458,8 +454,6 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     fs::write(&tmp, bytes)?;
     fs::rename(&tmp, path)
 }
-
-// ---- install / remove ----
 
 /// Installs (or updates to) the registry's current version of `id`, streaming progress
 /// through `emit`, and points the agent file at it.
