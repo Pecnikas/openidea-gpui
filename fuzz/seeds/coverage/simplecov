@@ -1,0 +1,1 @@
+{"RSpec": {"coverage": {"/app/a.rb": {"lines": [1, null, 0, "ignored"], "branches": {"[:if, 0, 1, 2, 3, 4]": {"[:then, 1, 1, 2, 3, 4]": 2}}}, "/app/b.rb": [null, 2]}, "timestamp": 1}}

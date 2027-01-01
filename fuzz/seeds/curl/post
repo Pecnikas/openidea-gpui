@@ -1,0 +1,2 @@
+curl -X POST 'https://example.com/a' -H 'A: b' --data-raw $'{\'a\': \u00e9}' -u me:pw --compressed -F 'f=@a.txt;type=x' -G \
+ -k

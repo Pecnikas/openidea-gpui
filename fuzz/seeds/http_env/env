@@ -1,0 +1,1 @@
+﻿{"dev": {"host": "a", "n": 1, "list": [1, {"b": null}], "SSLConfiguration": {"verifyHostCertificate": false}}, "$shared": {"x": "{{host}}"}}
