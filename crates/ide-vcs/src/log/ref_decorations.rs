@@ -296,7 +296,7 @@ impl RefDecorations {
         }
 
         let has_tags = if old_ref_unchanged {
-            self.state.as_ref().unwrap().has_tags
+            self.state.as_ref().is_some_and(|s| s.has_tags)
         } else {
             self.tags
                 .as_ref()
@@ -305,7 +305,7 @@ impl RefDecorations {
                 .unwrap_or_else(|| has_any_tag(repo))
         };
 
-        let state = self.state.as_mut().unwrap();
+        let state = self.state.as_mut().expect("set above when it was missing");
         let head_changed = state.head_bytes != head_bytes;
         let trusted_changed = state.trusted != trusted;
         let has_tags_changed = state.has_tags != has_tags;
