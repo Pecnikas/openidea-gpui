@@ -342,15 +342,15 @@ fn gradle_kotlin_dependencies_and_plugins() {
         "Extension version",
         "Version 1.2",
         "Extension apply",
+        "Keyword false",
         "Marked alias",
         "Property libs",
         "Property plugins",
         "Property y",
         "Property application",
         "Property `maven-publish`",
-        "Property version",
+        "Mutable version",
         "Version 0.1",
-        "Field junitVersion",
         "Version 5.11",
         "Extension repositories",
         "Extension maven",
@@ -375,7 +375,6 @@ fn gradle_kotlin_dependencies_and_plugins() {
         "Extension debugRuntimeOnly",
         "Separator :",
         "Package c",
-        "Field url",
     ];
     assert_eq!(parts(Manifest::GradleKotlin, text), expected);
     survives(Manifest::GradleKotlin, text);
@@ -408,7 +407,7 @@ fn gradle_tasks_source_sets_and_publications() {
         "Extension publishing",
         "Extension create",
         "Package maven",
-        "Property artifactId",
+        "Mutable artifactId",
         "Package core",
     ];
     assert_eq!(parts(Manifest::GradleKotlin, text), expected);
@@ -423,7 +422,7 @@ fn gradle_words_mean_what_their_place_says() {
         let found = Manifest::GradleKotlin.paints(text).into_iter().find(|(span, _)| span.contains(&at));
         found.map(|(_, role)| role)
     };
-    use Role::{Argument, Extension, Field, Marked, Property};
+    use Role::{Argument, Extension, Keyword, Marked, Mutable, Property};
     for (text, word, expected) in [
         // A method goes before an extension of its name, unless it can't be called so.
         ("repositories { mavenCentral() }", "mavenCentral", None),
@@ -445,12 +444,17 @@ fn gradle_words_mean_what_their_place_says() {
         ("application {\n    mainClass = \"a.B\"\n}", "mainClass", Some(Property)),
         ("apply(plugin = \"java\")", "plugin", Some(Argument)),
         ("apply(plugin = \"java\")", "apply", Some(Extension)),
-        // The script's own names are its fields, those inside a block are plain.
-        ("val a = 1\nprintln(a)", "a)", Some(Field)),
+        // The script's own names are plain.
+        ("val a = 1\nprintln(a)", "a)", None),
         ("tasks { val own = 1\n println(own) }", "own)", None),
         ("fun run(own: String) { println(own) }", "own)", None),
         ("listOf(1).forEach { own -> println(own) }", "own)", None),
-        ("tasks { val group = 1 }\ngroup = \"a\"", "group = \"a", Some(Property)),
+        ("tasks { val group = 1 }\ngroup = \"a\"", "group = \"a", Some(Mutable)),
+        ("publishing { publications { create<A>(\"a\") { pom { url = \"b\" } } } }", "url", Some(Property)),
+        ("rootProject.name = \"a\"", "name", Some(Mutable)),
+        ("tasks.test { }", "test", Some(Property)),
+        ("tasks.all { }", "all", None),
+        ("a(true)", "true", Some(Keyword)),
         ("import a.b.group\n", "group", None),
         ("buildscript { dependencies { classpath(\"a:b:1\") } }", "buildscript", Some(Marked)),
         ("buildscript { dependencies { classpath(\"a:b:1\") } }", "classpath", Some(Extension)),
@@ -520,6 +524,7 @@ fn a_groovy_script_is_coloured_whole() {
         "Package junit",
         "Version 4.13",
         "Source :lib",
+        "Field tasks",
         "Package hi",
     ];
     assert_eq!(parts(Manifest::GradleGroovy, text), expected);
