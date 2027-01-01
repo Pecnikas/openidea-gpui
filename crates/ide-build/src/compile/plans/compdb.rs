@@ -308,9 +308,7 @@ mod tests {
 
     #[test]
     fn a_makefile_project_gets_the_database_of_its_compilations() {
-        let Some(_) = ide_core::process::find_executable("make", &ide_core::tool_path::search_path()) else {
-            return;
-        };
+        let Some(_) = ide_core::needs::program("make") else { return };
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         std::fs::create_dir_all(dir.join("src")).unwrap();

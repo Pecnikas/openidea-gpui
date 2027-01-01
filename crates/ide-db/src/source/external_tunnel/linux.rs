@@ -56,7 +56,7 @@ fn address(address: SocketAddrV4, ipv6: bool) -> String {
         return format!("{:08X}:{port:04X}", u32::from_ne_bytes(ip.octets()));
     }
     let octets = ip.to_ipv6_mapped().octets();
-    let [a, b, c, d] = octets.as_chunks::<4>().0 else { unreachable!() };
+    let [a, b, c, d] = octets.as_chunks::<4>().0 else { unreachable!("16 octets") };
     format!(
         "{:08X}{:08X}{:08X}{:08X}:{port:04X}",
         u32::from_ne_bytes(*a),

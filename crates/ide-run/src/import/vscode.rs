@@ -196,7 +196,7 @@ impl Cx<'_> {
         }
         if let Some(file) = self.string(obj, "envFile")? {
             // Only dotenv syntax: the loader reads `.yaml`/`.json` files in their own formats.
-            if crate::envfile::format_of(Path::new(&file)) == crate::envfile::Format::Dotenv {
+            if crate::config::envfile::format_of(Path::new(&file)) == crate::config::envfile::Format::Dotenv {
                 c.extras.env_files.push(self.path_from(file, self.root));
             } else {
                 ignored.push("envFile".into());

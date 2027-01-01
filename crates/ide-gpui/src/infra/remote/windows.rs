@@ -293,6 +293,7 @@ mod tests {
         std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
         std::fs::write(&cached, b"a server").unwrap();
         if std::env::var_os("OPENIDEA_SERVER_BINARY").is_some() {
+            ide_core::needs::skipped("no-server-binary", "OPENIDEA_SERVER_BINARY names the server");
             return;
         }
         let command = attach_command(&session, &data, "C:/src/my app").await.unwrap();

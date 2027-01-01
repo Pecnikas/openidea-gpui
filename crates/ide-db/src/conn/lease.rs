@@ -269,7 +269,7 @@ impl Held {
             Held::Mysql(c) => fetch!(&mut ****c, sql, max, Cells::Text),
             Held::SqlServer(c) => mssql_fetch(c, sql, 0, max).await,
             Held::Oracle(c) => crate::engine::oracle::run(c, sql, 0, max, Cells::Text, &CancellationToken::new()).await,
-            Held::Clickhouse(_) | Held::Snowflake(..) => unreachable!(),
+            Held::Clickhouse(_) | Held::Snowflake(..) => unreachable!("they run statements themselves"),
         };
         if result.is_ok() {
             self.after_statement(sql);
@@ -344,7 +344,7 @@ impl Held {
                     Held::Postgres(c) => sqlx::raw_sql(sql).execute(&mut ****c).await.map(drop),
                     Held::Mysql(c) => sqlx::raw_sql(sql).execute(&mut ****c).await.map(drop),
                     Held::SqlServer(_) | Held::Clickhouse(_) | Held::Oracle(_) | Held::Snowflake(..) => {
-                        unreachable!()
+                        unreachable!("handled above")
                     }
                 }
                 .map_err(db_err)
@@ -472,7 +472,7 @@ impl Held {
                 }
             }
             Held::Oracle(c) => crate::engine::oracle::run(c, sql, skip, max_rows, Cells::Display, cancel).await?,
-            Held::Clickhouse(_) | Held::Snowflake(..) => unreachable!(),
+            Held::Clickhouse(_) | Held::Snowflake(..) => unreachable!("they run statements themselves"),
         };
         self.after_statement(sql);
         Ok(query_result(sql, fetched, started))
