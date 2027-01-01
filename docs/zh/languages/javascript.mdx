@@ -184,6 +184,8 @@ Vue、Astro 和 Angular 服务器也会使用这里选择的版本。在 Vue 项
 
 在 `package.json` 中，每个 `scripts` 条目旁的边栏图标可以直接运行或调试该脚本。
 
+脚本中的命令按 shell 着色：程序、选项、变量和 `&&`。一个脚本运行的另一个脚本是指向它的链接：`npm run x`、`pnpm x`、`yarn x`、`bun run x`、`node --run x`，以及 `npm-run-all`、`run-s`、`run-p` 和 `concurrently` 的名称与模式。“转到声明”、“查找用法”和补全都适用于这些名称；`prebuild` 和 `postbuild` 中的 `build` 指向它们前后运行的脚本；悬停在名称上会显示其命令。没有对应脚本的名称会显示警告。在 `yarn` 和 `pnpm` 之后，它也可能是依赖提供的程序，因此只有安装了 `node_modules` 后才检查。转到其他包的调用（`-w`、`--filter`、`--prefix`）不检查。
+
 在源文件中使用 **运行上下文配置**（`⌃⇧R` / `Ctrl+Shift+F10`）：
 
 - 测试文件（`*.test.*`、`*.spec.*`，或 `__tests__/` 下的文件）通过最近的测试脚本运行，并把该文件作为参数传入。`test`、`it`、`describe` 块旁的边栏图标通过追加 `-t <name>` 只运行单个测试或测试组。

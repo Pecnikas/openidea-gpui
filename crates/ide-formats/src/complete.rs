@@ -127,7 +127,7 @@ pub(crate) fn complete(format: Format, text: &str, offset: usize, schema: Pick<'
         return Vec::new();
     }
     match format {
-        Format::Json | Format::Jsonc => in_json(text, offset, schema),
+        Format::Json | Format::Jsonc => in_json(text, offset, schema, &|_| Vec::new()),
         Format::Toml => in_toml(text, offset, schema),
         Format::Yaml => in_yaml(text, offset, schema, indent),
         _ => Vec::new(),
@@ -160,13 +160,16 @@ fn in_json_comment(text: &str, offset: usize) -> bool {
     false
 }
 
-fn in_json(text: &str, offset: usize, schema: Pick<'_>) -> Vec<Item> {
+/// The keys other documents have at a path: each with its type and what its value starts from.
+pub(crate) type KeysElsewhere<'a> = &'a dyn Fn(&[Step]) -> Vec<(String, &'static str, &'static str)>;
+
+pub(crate) fn in_json(text: &str, offset: usize, schema: Pick<'_>, elsewhere: KeysElsewhere<'_>) -> Vec<Item> {
     if in_json_comment(text, offset) {
         return Vec::new();
     }
     let Some(root) = json::parse(text, true).0 else { return Vec::new() };
     let Some(place) = root.locate(offset) else { return Vec::new() };
-    let Some(schema) = schema(&root) else { return Vec::new() };
+    let schema = schema(&root);
     let empty = ["\"$1\"", "[$1]", "{$1}"];
     let render = |v: &Value| v.to_string();
     let keys = |path: &[Step], replace: Span, valued: bool| -> Vec<Item> {
@@ -183,8 +186,19 @@ fn in_json(text: &str, offset: usize, schema: Pick<'_>) -> Vec<Item> {
         // Without the name being typed: it would hide the property of that name.
         let mut root = root.clone();
         remove_key(&mut root, path, &replace);
-        schema.properties(&root, path).iter().map(item).collect()
+        let mut items: Vec<Item> = schema.iter().flat_map(|s| s.properties(&root, path)).map(|p| item(&p)).collect();
+        let there = root.at(path).map(Node::entries).unwrap_or_default();
+        for (key, kind, seed) in elsewhere(path) {
+            if items.iter().any(|i| i.label == key) || there.iter().any(|e| e.key == key) {
+                continue;
+            }
+            let quoted = crate::jsonl::quoted_key(&key);
+            let insert = if valued { quoted } else { format!("{quoted}: {seed}{comma}") };
+            items.push(crate::jsonl::key_item(&key, kind, insert, &replace));
+        }
+        items
     };
+    let about = |root: &Node, path: &[Step]| schema.as_ref().map(|s| s.about(root, path)).unwrap_or_default();
     match place.kind {
         PlaceKind::Key(entry) => {
             let valued = text[entry.key_span.end..].trim_start().starts_with(':');
@@ -211,7 +225,7 @@ fn in_json(text: &str, offset: usize, schema: Pick<'_>) -> Vec<Item> {
                 let Data::Array(items) = &node.data else { return Vec::new() };
                 let at = items.iter().filter(|n| n.span.end <= node.span.start + index).count();
                 let path: Vec<Step> = place.path.iter().cloned().chain([Step::Index(at)]).collect();
-                value_items(&schema.about(&root, &path), &(offset..offset), &render)
+                value_items(&about(&root, &path), &(offset..offset), &render)
             }
             data => {
                 let replace = if matches!(data, Data::Missing) {
@@ -225,7 +239,7 @@ fn in_json(text: &str, offset: usize, schema: Pick<'_>) -> Vec<Item> {
                 };
                 let mut root = root.clone();
                 clear(&mut root, &place.path);
-                value_items(&schema.about(&root, &place.path), &replace, &render)
+                value_items(&about(&root, &place.path), &replace, &render)
             }
         },
     }
@@ -365,6 +379,15 @@ fn in_yaml(text: &str, offset: usize, schema: Pick<'_>, indent: &str) -> Vec<Ite
 pub(crate) fn hover(format: Format, text: &str, offset: usize, schema: Pick<'_>) -> Option<(Span, String)> {
     let (documents, _) = crate::documents(format, text);
     let document = documents.iter().find(|d| d.span.start <= offset && offset <= d.span.end)?;
+    hover_in(document, text, offset, schema)
+}
+
+/// [`hover`] in a JSON document that is parsed already.
+pub(crate) fn hover_json(document: &Node, offset: usize, schema: Pick<'_>) -> Option<(Span, String)> {
+    hover_in(document, "", offset, schema)
+}
+
+fn hover_in(document: &Node, text: &str, offset: usize, schema: Pick<'_>) -> Option<(Span, String)> {
     let place = document.locate(offset)?;
     let schema = schema(document)?;
     let (span, path, value) = match place.kind {

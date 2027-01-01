@@ -1,6 +1,6 @@
 //! `fixtures/docker-app`: the project is sound, and `broken/` shows what is reported.
 
-use ide_formats::{Context, DiskFiles, File, Files, Format, Project, Severity};
+use ide_formats::{Context, DiskFiles, File, Files, Format, Project, Severity, check};
 use std::path::{Path, PathBuf};
 
 fn problems(path: &str) -> Vec<String> {
@@ -48,4 +48,26 @@ fn the_broken_folder_is_wrong_everywhere() {
     assert_eq!(lines(".gitignore"), [2, 4, 5]);
     assert_eq!(lines("CODEOWNERS"), [1, 2, 2]);
     assert_eq!(lines("compose.yaml"), [5, 6, 6, 8, 10, 12, 13]);
+}
+
+/// `fixtures/json-lines`: the lines its README names.
+#[test]
+fn json_lines_are_wrong_where_the_readme_says() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/json-lines");
+    let lines = |name: &str, severity: Severity| -> Vec<usize> {
+        let path = root.join(name);
+        // As it is, and as Git checks it out on Windows.
+        let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+        let found = |text: &str| {
+            let of = check(File { format: Format::JsonLines, path: &path, text }, &Context::NONE);
+            let of = of.into_iter().filter(|p| p.severity == severity);
+            of.map(|p| text[..p.span.start].matches('\n').count() + 1).collect::<Vec<_>>()
+        };
+        assert_eq!(found(&text), found(&text.replace('\n', "\r\n")));
+        found(&text)
+    };
+    assert_eq!(lines("broken.ndjson", Severity::Error), [2, 3, 4, 7, 8, 9]);
+    assert_eq!(lines("broken.ndjson", Severity::Warning), [10]);
+    assert_eq!(lines("broken.ndjson", Severity::Hint), [12]);
+    assert_eq!(lines("events.jsonl", Severity::Error), [0; 0]);
 }

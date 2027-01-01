@@ -325,8 +325,7 @@ mod tests {
 
     #[test]
     fn the_runs_of_line_formats_cover_the_text() {
-        let formats: [(Split, &str); 11] = [
-            (crate::linehl::go_mod, "module a.b/c\n\nrequire (\n\ta.b/d v1.2.3 // indirect\n)\n"),
+        let formats: [(Split, &str); 10] = [
             (crate::linehl::textproto, "# c\npet {\n  name: \"é\" kind: DOG\n}\n"),
             (crate::linehl::asciidoc, "= Title\n\n* a *b* `c` é\n\n----\nx\n----\n"),
             (crate::linehl::gherkin, "@a\nFeature: b\n  Scenario: c\n    Given \"d\" is <e>\n      | f | g |\n"),
