@@ -171,6 +171,17 @@ The inspection **Exception thrown in an Arrow Raise scope** marks `throw`, `requ
 
 **Secret in a string literal** marks a literal given to a name that ends with `password`, `secret`, `token`, `apiKey` and the like. It is off by default; turn it on in **Settings › Editor › Inspections**. Placeholders, templates and the sources of tests are left out.
 
+### Ktor, Koin and coroutine colors
+
+Kotlin files that use [Ktor](https://ktor.io), [Koin](https://insert-koin.io) or coroutines tell the words of these DSLs apart by what they are for. The colors need no language server and stay the same when one answers:
+
+- Builders: `routing`, `route`, `authenticate`, `install`, `HttpClient`, `module`, `startKoin`, `launch`, `withContext`, `flow`.
+- Entries: the HTTP methods, `webSocket`, `sse`, `staticResources`, `exception` of StatusPages, and the definitions of Koin (`single`, `factoryOf`, `viewModel`).
+- Requests and answers: `call.respond…`, `call.receive…`, `setBody`, `bearerAuth`, `get()` and `by inject()` of Koin, `collect`, `emit`.
+- Names of plugins, engines and qualifiers, and the parts of a route's path that are no literal text: `{id}`, `{name?}`, `{path...}` and `*`.
+
+A word counts when the file imports it from the library, or when it stands in a block that has it: `get` of a map or of another library looks like any other function. Operators of a flow such as `map` and `filter` stay plain. Change the colors in **Settings › Editor › Color Scheme** with the attribute ids `kotlin.dslStructure`, `kotlin.dslEntry`, `kotlin.dslCall`, `kotlin.dslName` and `kotlin.dslParameter`.
+
 ## Documentation comments
 
 Enter after `/**`, or after `///` for a Markdown documentation comment (Java 23), above a method, constructor, record or generic type lists the `@param`, `@return` and `@throws` lines the declaration calls for, with the caret on the summary line. Turn this off with **Insert documentation comment stub** in **Settings › Editor › General › Smart Keys**. Inside the comment, Enter continues it with `*` or `///`. Tags, `@param` names, HTML and the `[links]` of a Markdown comment are highlighted.
