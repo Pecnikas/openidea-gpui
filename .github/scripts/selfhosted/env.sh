@@ -11,3 +11,24 @@ CI_TARGET=$CI_ROOT/target
 CI_TOOLS=$CI_ROOT/tools
 # Short: the path of a Unix socket has at most 107 bytes.
 CI_TMP=/tmp/openidea-ci
+
+# empty <folder> [name to keep]...: deletes what is in a folder of the test user.
+empty() {
+  local dir=$1 keep=() k
+  shift
+  [[ $dir == "$CI_HOME"* || $dir == "$CI_TARGET" ]] || { echo "::error::not a folder of the test user"; exit 1; }
+  [ -d "$dir" ] || return 0
+  for k in "$@"; do keep+=(! -name "$k"); done
+  find "${dir:?}" -mindepth 1 -maxdepth 1 "${keep[@]}" -exec rm -rf -- {} +
+}
+# limit <folder> <GB>: empties a cache that outgrew its limit; the next build fills it again.
+limit() {
+  local gb
+  [ -d "$1" ] || return 0
+  gb=$(($(du -sm "$1" | cut -f1) / 1024))
+  echo "$(basename "$1"): $gb GB of at most $2"
+  if [ "$gb" -ge "$2" ]; then
+    echo "over the limit, emptied"
+    empty "$1"
+  fi
+}
