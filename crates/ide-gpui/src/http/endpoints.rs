@@ -603,7 +603,7 @@ impl EndpointsPanel {
                         .flex_1()
                         .min_h_0()
                         .overflow_scroll()
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_family())
                         .text_size(metrics::fs_small())
                         .children(self.request.iter().flat_map(|r| r.lines()).map(|l| div().child(l.to_owned()))),
                 )

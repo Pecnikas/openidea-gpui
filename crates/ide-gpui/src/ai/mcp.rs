@@ -263,7 +263,7 @@ impl Render for Confirm {
                         .p_2()
                         .rounded(metrics::control_radius())
                         .bg(p.island)
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_family())
                         .text_size(metrics::fs_small())
                         .children(detail.lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>()),
                 )
