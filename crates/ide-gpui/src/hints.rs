@@ -412,7 +412,7 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
         let dim = provider.dims_inactive();
         let painter = provider.view().upgrade().and_then(|v| {
             let v = v.read(cx);
-            crate::paintedhl::painter(&v.language, &v.path)
+            crate::paintedhl::painter(&v.language, &v.path).or_else(|| crate::manifesthl::painter(&v.language, &v.path))
         });
         cx.spawn(async move |cx| {
             let len = text.len();

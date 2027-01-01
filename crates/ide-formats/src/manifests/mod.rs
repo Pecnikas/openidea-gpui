@@ -47,6 +47,12 @@ pub enum Role {
     /// What a command runs, and a function an entry point leads to.
     Program,
     Flag,
+    /// A block of a build script: `dependencies { … }`.
+    Block,
+    /// A call in a build script, and the words between its parts: `id("…") version "…"`.
+    Call,
+    /// What a build script assigns: `group = "…"`.
+    Property,
     /// What a dependency is for: `implementation`.
     Scope,
     /// A dependency that is passed on to the users of the module: `api`.
