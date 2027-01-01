@@ -37,7 +37,7 @@ stdio 配置大致如下（路径以你机器上的为准）：
   "mcpServers": {
     "openidea": {
       "type": "stdio",
-      "command": "/Applications/OpenIDEA.app/Contents/MacOS/openidea",
+      "command": "/Applications/OpenIDEA GPUI.app/Contents/MacOS/openidea-gpui",
       "args": ["--mcp-stdio", "--project", "/path/to/project"]
     }
   }
@@ -51,7 +51,7 @@ stdio 配置大致如下（路径以你机器上的为准）：
     在项目目录的终端中为当前项目添加服务器：
 
     ```sh
-    claude mcp add openidea -- /Applications/OpenIDEA.app/Contents/MacOS/openidea --mcp-stdio
+    claude mcp add openidea -- "/Applications/OpenIDEA GPUI.app/Contents/MacOS/openidea-gpui" --mcp-stdio
     ```
 
     也可以把复制的 JSON 放到项目根目录的 `.mcp.json` 中，与团队共享。
@@ -62,7 +62,7 @@ stdio 配置大致如下（路径以你机器上的为准）：
 
     ```toml
     [mcp_servers.openidea]
-    command = "/Applications/OpenIDEA.app/Contents/MacOS/openidea"
+    command = "/Applications/OpenIDEA GPUI.app/Contents/MacOS/openidea-gpui"
     args = ["--mcp-stdio"]
     ```
 

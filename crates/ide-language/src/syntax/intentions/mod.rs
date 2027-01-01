@@ -175,7 +175,7 @@ fn finders(lang: &str) -> &'static [Finder] {
         "markdown" => &[markdown::find, tables::find],
         "mdx" => &[tables::find],
         "properties" => &[properties::find],
-        "python" => &[python::find, super::python_conversions::find],
+        "python" => &[python::find, super::python::rewrites::conversions::find],
         "php" | "go" | "ruby" => &[super::rewrites::find],
         "html" | "vue" | "svelte" => &[javascript::find, tags::find, elements::find],
         "xml" | "axaml" | "uxml" | "astro" => &[tags::find, elements::find],
