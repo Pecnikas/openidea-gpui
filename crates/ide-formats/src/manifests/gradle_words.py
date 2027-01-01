@@ -154,6 +154,35 @@ top = {
 getter = lambda m: m.acc & 1 and re.match(r"get[A-Z]", m.name) and not parameters(m)
 properties = {m.name[3].lower() + m.name[4:] for m in api["org/gradle/api/Project"].methods if getter(m)}
 
+
+
+def mutable(classes):
+    """Properties some class has a setter for, unless another has one of Gradle's own `Property` values of the name."""
+    with_setter, values = set(), set()
+    for c in classes:
+        setters = {m.name[3:] for m in c.methods if m.acc & 1 and m.name.startswith("set") and len(parameters(m)) == 1}
+        for m in c.methods:
+            found = re.fullmatch(r"(?:get|is)([A-Z]\w*)", m.name)
+            if not found or not m.acc & 1 or parameters(m):
+                continue
+            name = found.group(1)[0].lower() + found.group(1)[1:]
+            if "org/gradle/api/provider/" in m.desc or "org/gradle/api/file/" in m.desc:
+                values.add(name)
+            elif found.group(1) in setters:
+                with_setter.add(name)
+    return with_setter - values
+
+
+def inherited(name):
+    found, queue = [], [name]
+    while queue:
+        c = api.get(queue.pop())
+        if c:
+            found.append(c)
+            queue += [parent for parent in [c.sup] + c.ifs if parent]
+    return found
+
+
 print("//! Written by `gradle_words.py`: don't change it by hand.")
 write("SCRIPT", "Of the script itself, which has a DSL marker.", marked(DSL + "KotlinBuildScript") | marked(DSL + "KotlinSettingsScript") - {"apply"})
 write("PLUGINS", "Of `plugins { … }`, which has a DSL marker.", marked(DSL + "PluginDependenciesSpecScope"))
@@ -164,5 +193,11 @@ write("MEMBERS_WITH_VALUE", "Those that are methods of a class too, taking a str
 write("PROJECT_WITH_BLOCK", "Methods of a project or the settings that take a block.", {m.name for m in project + settings if with_block(m)})
 write("PROJECT_WITH_VALUE", "Methods of a project or the settings that take something else.", {m.name for m in project + settings if not with_block(m)})
 write("PROJECT_PROPERTIES", "Properties of a project.", properties)
+write("PROJECT_VARIABLES", "Properties of a project or the settings that can be set.", mutable([api["org/gradle/api/Project"], api["org/gradle/api/initialization/Settings"]]))
+# In `pom { … }` and `descriptor { … }` the same names are `Property` values: the script's blocks tell.
+described = re.compile(r"/(MavenPom|IvyModuleDescriptor)")
+classes = [c for c in api.values() if c.acc & 1 and not c.name.startswith(DSL) and not described.search(c.name)]
+write("VARIABLES", "Properties that can be set, outside of `pom` and `descriptor`.", mutable(classes))
+write("CONTAINER", "Methods of a container such as `tasks`: another word with a block there is an element.", {m.name for c in inherited("org/gradle/api/tasks/TaskContainer") + inherited("org/gradle/api/artifacts/ConfigurationContainer") + inherited("org/gradle/api/tasks/SourceSetContainer") for m in c.methods if public(m)} | extension)
 write("DEPENDENCIES", "Methods of `dependencies { … }`: another word there is a configuration.", {m.name for m in methods("org/gradle/api/artifacts/dsl/DependencyHandler")})
 write("LIBRARY", "Functions of Kotlin's library: extensions, unless a class of Gradle has one of the name, and those of no class.", library | top)
