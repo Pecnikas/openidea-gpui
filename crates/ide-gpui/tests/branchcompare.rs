@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, git_cli, rig_with};
 use gpui_kit::{Modifiers, TestAppContext};
-use ide_gpui::menus::GitCompareWithRevision;
+use ide_gpui::shell::menus::GitCompareWithRevision;
 use std::path::PathBuf;
 
 /// `release` holds four files; the branch checked out changed, moved and dropped some and added one.

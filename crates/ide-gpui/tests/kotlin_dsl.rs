@@ -5,8 +5,8 @@ mod common;
 
 use common::{Rig, rig_fake_with, rig_prepared};
 use gpui_kit::{Entity, Hsla, TestAppContext};
-use ide_gpui::decor;
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::edit::paint::decor;
 use std::path::Path;
 use std::time::Duration;
 
@@ -27,7 +27,7 @@ fn copy_dir(from: &Path, to: &Path) {
 fn rig_of(cx: &mut TestAppContext, name: &str) -> Rig {
     let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name).join("src");
     let mut rig = rig_prepared(cx, &[], false, |project| copy_dir(&sources, &project.join("src")));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     rig
 }
@@ -76,7 +76,7 @@ fn colour(rig: &Rig, view: &Entity<DocView>, line: &str, word: &str) -> Option<H
 /// The colour a scheme gives to `name` in Kotlin.
 fn of(rig: &mut Rig, name: &str) -> Option<Hsla> {
     use gpui_kit::component::input::HighlightStyleResolver;
-    rig.cx.update(|_, cx| ide_gpui::theme::highlight(cx).style_in("kotlin", name).and_then(|s| s.color))
+    rig.cx.update(|_, cx| ide_gpui::ui::theme::highlight(cx).style_in("kotlin", name).and_then(|s| s.color))
 }
 
 #[gpui_kit::test]
@@ -196,7 +196,7 @@ fn a_grpc_call_and_the_method_that_serves_it_lead_to_each_other(cx: &mut TestApp
         s.set_cursor_position(gpui_kit::component::input::Position::new(at.line, 6), window, cx);
         s.focus(window, cx);
     });
-    rig.cx.dispatch_action(ide_gpui::lsp::GotoRelated);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::GotoRelated);
     let ws = rig.ws.clone();
     rig.until("the method", |cx| {
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("ShopService.kt")))

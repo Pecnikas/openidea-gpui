@@ -9,8 +9,8 @@ mod common;
 
 use common::{Rig, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
-use ide_gpui::profiler::{self, Pane, ProfilerView};
-use ide_gpui::workspace::Workspace;
+use ide_gpui::exec::profiler::{self, Pane, ProfilerView};
+use ide_gpui::shell::workspace::Workspace;
 use ide_profiler::ProfileMode;
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
@@ -300,7 +300,7 @@ fn an_npm_script_profiles_its_node_process_and_a_cpuprofile_opens_from_the_proje
     let saved = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).next().expect("a .cpuprofile");
     let before = profiler_tabs(&rig.ws, &mut rig.cx).len();
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
-    rig.cx.update(|_, cx| tree.update(cx, |_, cx| cx.emit(ide_gpui::tree::TreeEvent::Open(saved.clone()))));
+    rig.cx.update(|_, cx| tree.update(cx, |_, cx| cx.emit(ide_gpui::project::tree::TreeEvent::Open(saved.clone()))));
     rig.cx.run_until_parked();
     let ws = rig.ws.clone();
     rig.until("the snapshot's tab", |cx| profiler_tabs(&ws, cx).len() == before + 1);
@@ -388,7 +388,7 @@ fn a_saved_flight_recording_opens_from_the_project_tree(cx: &mut TestAppContext)
     let file = rig.project().join("server.jfr");
     std::fs::write(&file, include_bytes!("../../ide-profiler/testdata/busy.jfr")).unwrap();
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
-    rig.cx.update(|_, cx| tree.update(cx, |_, cx| cx.emit(ide_gpui::tree::TreeEvent::Open(file.clone()))));
+    rig.cx.update(|_, cx| tree.update(cx, |_, cx| cx.emit(ide_gpui::project::tree::TreeEvent::Open(file.clone()))));
     let view = profiler_tab(&mut rig);
     assert_eq!(
         view.read_with(&rig.cx, |v, _| (v.profile().profiler.clone(), v.profile().mode)),

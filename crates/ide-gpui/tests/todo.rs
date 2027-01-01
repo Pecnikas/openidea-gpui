@@ -4,8 +4,8 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{AppContext as _, Entity, Modifiers, MouseButton, TestAppContext};
-use ide_gpui::todo::{Scoped, TodoPanel};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::navigate::todo::{Scoped, TodoPanel};
+use ide_gpui::shell::workspace::ToolId;
 use std::time::Duration;
 
 type Shown = Vec<(String, Vec<(u32, String, String)>)>;
@@ -137,7 +137,7 @@ fn copied(rig: &mut Rig) -> Option<String> {
 #[gpui_kit::test]
 fn the_row_menu_copies_the_item_and_its_location_and_jumps_to_it(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.rs", b"fn a() {}\n// TODO: later\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Todo, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.todo());
     scanned(&mut rig, &panel);
