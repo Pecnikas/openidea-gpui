@@ -51,7 +51,8 @@ fn is_solution(path: &Path) -> bool {
     has_extension(path, &["sln", "slnx"])
 }
 
-fn is_project(path: &Path) -> bool {
+/// Whether `path` is a project file of C#, F# or Visual Basic.
+pub(super) fn is_project(path: &Path) -> bool {
     has_extension(path, &["csproj", "fsproj", "vbproj"])
 }
 

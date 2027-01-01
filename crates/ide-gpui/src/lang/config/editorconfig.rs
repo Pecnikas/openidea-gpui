@@ -3,6 +3,7 @@
 //! read, properties a later line of the same section overrides, and `root` inside a section.
 
 use crate::app::locale::{message, messages, text as tr};
+use crate::code::analysis::CHECK_DELAY;
 use crate::edit::actions::{line_end, line_start};
 use crate::edit::editor::DocView;
 use crate::infra::compose::Item;
@@ -13,13 +14,11 @@ use ide_core::{Diagnostic, Pos, Severity};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
-use std::time::Duration;
 
 pub const INVALID_VALUE: &str = "editorconfig-invalid-value";
 pub const DUPLICATE_PROPERTY: &str = "editorconfig-duplicate-property";
 pub const MISPLACED_ROOT: &str = "editorconfig-misplaced-root";
 pub const PRODUCERS: [&str; 3] = [INVALID_VALUE, DUPLICATE_PROPERTY, MISPLACED_ROOT];
-const DELAY: Duration = Duration::from_millis(300);
 
 pub fn applies(path: &Path) -> bool {
     path.file_name().is_some_and(|n| n == ".editorconfig")
@@ -278,7 +277,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.editorconfig = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         this.update(cx, |v, cx| {
             let text = v.text(cx);

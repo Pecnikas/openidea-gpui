@@ -2,6 +2,7 @@
 //! duplicate dependency in Show Context Actions. The host resolves the coordinates with the POM's parents and profiles.
 
 use crate::backend::BackendEvent;
+use crate::code::analysis::CHECK_DELAY;
 use crate::code::lsp::Slot;
 use crate::edit::actions::line_start;
 use crate::edit::editor::DocView;
@@ -12,12 +13,10 @@ use ide_build::maven::PomDuplicateDependency;
 use ide_core::{Diagnostic, IdeEvent, Pos, Severity};
 use std::ops::Range;
 use std::path::Path;
-use std::time::Duration;
 
 /// The producer of the problems, as the inspection profile names it.
 pub const PRODUCER: &str = "maven-duplicate-dependencies";
 const INSPECTION: &str = "builtin:maven-duplicate-dependencies";
-const DELAY: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
 pub struct Check {
@@ -60,7 +59,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     let slot = view.pomdup.slot.clone();
     view.pomdup.task = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let asked = this.update(cx, |v, cx| {
             let text = v.text(cx);
