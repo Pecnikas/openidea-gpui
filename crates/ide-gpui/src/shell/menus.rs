@@ -330,10 +330,11 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(project == Some(true), crate::ai::agent::AgentSettings, |this, window, cx| {
         this.show_tool(ToolId::Agent, cx);
-        this.agent_panel().update(cx, |a, cx| a.open_settings(crate::ai::agent::mcp::SettingsTab::Agents, window, cx))
+        this.agent_panel()
+            .update(cx, |a, cx| a.open_settings(crate::ai::agent::settings::mcp::SettingsTab::Agents, window, cx))
     });
     {
-        use crate::ai::agent::review::{self, hunks};
+        use crate::ai::agent::changes::review::{self, hunks};
         let waiting = !ws.reviews().read(cx).is_empty();
         on!(waiting, review::NextAgentChange, |this, window, cx| this.go_to_agent_change(true, window, cx));
         on!(waiting, review::PreviousAgentChange, |this, window, cx| this.go_to_agent_change(false, window, cx));
