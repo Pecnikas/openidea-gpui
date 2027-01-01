@@ -3717,11 +3717,15 @@ fn status_skips_a_directory_it_cannot_read() {
     std::fs::create_dir(&locked).unwrap();
     std::fs::write(locked.join("inside.txt"), "x").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::read_dir(&locked).is_ok();
     let st = fx.repo().status();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     let st = st.unwrap();
     assert_eq!(status_of(&st, "a.txt").unstaged, Some(ChangeKind::Modified));
     assert_eq!(status_of(&st, "new.txt").unstaged, Some(ChangeKind::Untracked));
+    if readable {
+        ide_core::needs::skipped("not-root", "root reads any folder");
+    }
 }
 
 #[test]
