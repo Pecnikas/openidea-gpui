@@ -72,30 +72,26 @@ fn rust_files(dir: &Path, into: &mut Vec<PathBuf>) {
 }
 
 /// The test target of a file in `tests/`: `a.rs`, `a/main.rs`, or a module of either, which another target may take
-/// with `#[path = "a/b.rs"]`.
-fn target(tests: &Path, file: &Path) -> String {
+/// with `#[path = "a/b.rs"]`. None for a module several targets share, such as `common`.
+fn target(tests: &Path, file: &Path) -> Option<String> {
     let relative = file.strip_prefix(tests).unwrap();
     let first = Path::new(relative.components().next().unwrap().as_os_str()).file_stem().unwrap().to_string_lossy();
     if relative.components().count() == 1
         || tests.join(format!("{first}.rs")).is_file()
         || tests.join(&*first).join("main.rs").is_file()
     {
-        return first.into_owned();
+        return Some(first.into_owned());
     }
     let attribute = format!("#[path = \"{}\"]", relative.to_string_lossy().replace('\\', "/"));
     let mut targets = Vec::new();
     rust_files(tests, &mut targets);
     let target = targets.iter().find(|t| std::fs::read_to_string(t).unwrap().contains(&attribute));
-    target
-        .unwrap_or_else(|| panic!("no test target has {}", file.display()))
-        .file_stem()
-        .unwrap()
-        .to_string_lossy()
-        .into()
+    Some(target?.file_stem().unwrap().to_string_lossy().into())
 }
 
-fn in_source(crates: &Path) -> BTreeMap<Test, String> {
-    let mut tests = BTreeMap::new();
+/// The ignored tests of every crate with their reasons, and all functions.
+fn in_source(crates: &Path) -> (BTreeMap<Test, String>, BTreeSet<Test>) {
+    let (mut tests, mut functions) = (BTreeMap::new(), BTreeSet::new());
     for entry in std::fs::read_dir(crates).unwrap() {
         let dir = entry.unwrap().path();
         let package = dir.file_name().unwrap().to_string_lossy().into_owned();
@@ -103,18 +99,26 @@ fn in_source(crates: &Path) -> BTreeMap<Test, String> {
         rust_files(&dir.join("src"), &mut files);
         rust_files(&dir.join("tests"), &mut files);
         for file in files {
-            let found = ignored(&std::fs::read_to_string(&file).unwrap());
-            if found.is_empty() {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let found = ignored(&text);
+            let in_lib = file.starts_with(dir.join("src"));
+            let target = if in_lib { Some("lib".to_owned()) } else { target(&dir.join("tests"), &file) };
+            let Some(target) = target else {
+                assert!(found.is_empty(), "no test target has {}", file.display());
                 continue;
-            }
-            let target =
-                if file.starts_with(dir.join("src")) { "lib".into() } else { target(&dir.join("tests"), &file) };
+            };
+            functions.extend(text.lines().filter_map(|l| function(l.trim())).map(|name| Test {
+                package: package.clone(),
+                target: target.clone(),
+                name: name.into(),
+            }));
             for (name, reason) in found {
                 tests.insert(Test { package: package.clone(), target: target.clone(), name }, reason);
             }
         }
     }
-    tests
+    functions.extend(tests.keys().cloned());
+    (tests, functions)
 }
 
 /// The tests of a list: `<crate> <target> <test> ..` in each line that is not empty or a comment.
@@ -136,7 +140,7 @@ fn in_list(path: &Path) -> Vec<(Test, String)> {
 #[test]
 fn every_ignored_test_belongs_to_a_suite_or_says_why_nothing_runs_it() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let source = in_source(&root.join("crates"));
+    let (source, functions) = in_source(&root.join("crates"));
     let suites = root.join("testenv/suites");
     let mut problems = BTreeSet::new();
     let mut listed = BTreeMap::new();
@@ -151,8 +155,16 @@ fn every_ignored_test_belongs_to_a_suite_or_says_why_nothing_runs_it() {
             if not_run && !rest.starts_with("# ") {
                 problems.insert(format!("{list}: {test} gives no reason (`# why`)"));
             }
-            if !source.contains_key(&test) {
-                problems.insert(format!("{list}: {test} is no ignored test"));
+            let known = if not_run {
+                source.contains_key(&test)
+            } else if test.name == "*" {
+                functions.iter().any(|f| (&f.package, &f.target) == (&test.package, &test.target))
+            } else {
+                functions.contains(&test)
+            };
+            if !known {
+                let what = if not_run { "ignored test" } else { "test" };
+                problems.insert(format!("{list}: {test} is no {what}"));
             }
             if let Some(other) = listed.insert(test.clone(), list.clone())
                 && (not_run || other == "not-run.txt")
@@ -162,10 +174,12 @@ fn every_ignored_test_belongs_to_a_suite_or_says_why_nothing_runs_it() {
         }
     }
     for (test, reason) in &source {
+        let whole_target = Test { name: "*".into(), ..test.clone() };
+        let in_a_list = listed.contains_key(test) || listed.contains_key(&whole_target);
         let is_test = !NOT_TESTS.iter().any(|r| reason.starts_with(r));
         if reason.is_empty() {
             problems.insert(format!("{test}: #[ignore] without a reason"));
-        } else if is_test && !listed.contains_key(test) {
+        } else if is_test && !in_a_list {
             problems.insert(format!("{test} ({reason}) is in no list of testenv/suites"));
         } else if !is_test && listed.contains_key(test) {
             problems.insert(format!("{test} ({reason}) is not a test to run, but a list names it"));

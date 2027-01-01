@@ -6,9 +6,13 @@ pub use terminal::apply_terminal_sdks;
 
 use crate::discover::{project_venv_python, workspace_tsdk};
 use crate::exec::{path_with, search_path, which};
-use crate::npm::{has_ts_api, native_typescript, own_typescript};
-use crate::{angular, astro, godot, pinned, svelte, vue};
+use crate::languages::javascript::npm::{has_ts_api, native_typescript, own_typescript};
 use crate::{bin_dir, exe, venv_of};
+use crate::{
+    godot,
+    languages::javascript::{angular, astro, svelte, vue},
+    pinned,
+};
 use ide_core::settings::{
     DependencyScope, InspectionLevel, InspectionSettings, LanguageServerSettings, ProjectLibrary, Settings, TsServerLog,
 };
@@ -2303,7 +2307,7 @@ pub fn configure_server_with_trust(
             Default::default()
         };
         // The project's own Vite / Rollup / esbuild aliases replace the Vue template's `@`.
-        paths.extend(crate::path_aliases::paths(server_root));
+        paths.extend(crate::languages::javascript::path_aliases::paths(server_root));
         cfg.tsserver_project_extras.paths = paths;
     }
     if name == vue::SERVER {
@@ -2366,12 +2370,12 @@ pub fn configure_server_with_trust(
     if trusted
         && name == "biome"
         && cfg.command == "biome"
-        && let Some(bin) = crate::npm::project_bin("biome", ts_root, server_root)
+        && let Some(bin) = crate::languages::javascript::npm::project_bin("biome", ts_root, server_root)
     {
         cfg.command = bin.to_string_lossy().into_owned();
     }
-    if name == crate::mdx::SERVER {
-        crate::mdx::configure(cfg, root, ts_root, server_root, s, trusted);
+    if name == crate::languages::javascript::mdx::SERVER {
+        crate::languages::javascript::mdx::configure(cfg, root, ts_root, server_root, s, trusted);
     }
     if name == crate::arduino::SERVER {
         crate::arduino::configure(cfg, root, server_root, s);
@@ -2420,11 +2424,12 @@ pub fn configure_path_aliases(cfg: &mut LanguageServerConfig, server_root: &Path
     if cfg.name != "vtsls" || !cfg.tsserver_project {
         return false;
     }
-    let packages = crate::path_aliases::packages(server_root);
+    let packages = crate::languages::javascript::path_aliases::packages(server_root);
     if packages.is_empty() {
         return false;
     }
-    let Some(plugin) = crate::path_aliases::tsserver_plugin(data_dir, server_root, &packages) else {
+    let Some(plugin) = crate::languages::javascript::path_aliases::tsserver_plugin(data_dir, server_root, &packages)
+    else {
         return false;
     };
     push_global_plugin(cfg, plugin);
@@ -2438,7 +2443,7 @@ pub fn configure_css_modules(cfg: &mut LanguageServerConfig, server_root: &Path,
     if cfg.name != "vtsls" || !cfg.tsserver_project {
         return false;
     }
-    let Some(location) = location.filter(|_| crate::css_modules::enabled(server_root)) else {
+    let Some(location) = location.filter(|_| crate::languages::javascript::css_modules::enabled(server_root)) else {
         return false;
     };
     // Both are Volar plugins sharing the tools' one `@volar/typescript`, which decorates a
@@ -2446,7 +2451,7 @@ pub fn configure_css_modules(cfg: &mut LanguageServerConfig, server_root: &Path,
     // CSS Modules Kit goes first; a Vue project keeps Vue's (`<style module>` is Vue's own).
     // ponytail: a monorepo whose root isn't the Vue package gives CSS Modules Kit the project.
     let before = (!vue::vue_project(server_root)).then_some(vue::PLUGIN);
-    insert_global_plugin(cfg, crate::css_modules::tsserver_plugin(location), before);
+    insert_global_plugin(cfg, crate::languages::javascript::css_modules::tsserver_plugin(location), before);
     true
 }
 
@@ -2457,10 +2462,10 @@ pub fn configure_styled(cfg: &mut LanguageServerConfig, server_root: &Path, loca
     if cfg.name != "vtsls" || !cfg.tsserver_project {
         return false;
     }
-    let Some(location) = location.filter(|_| crate::styled::used(server_root)) else {
+    let Some(location) = location.filter(|_| crate::languages::javascript::styled::used(server_root)) else {
         return false;
     };
-    push_global_plugin(cfg, crate::styled::tsserver_plugin(location));
+    push_global_plugin(cfg, crate::languages::javascript::styled::tsserver_plugin(location));
     true
 }
 
@@ -2498,7 +2503,9 @@ fn insert_global_plugin(cfg: &mut LanguageServerConfig, plugin: Value, before: O
 /// Leaves out CSS's vtsls route (`languages/css.toml`) while the CSS Modules Kit plugin is not
 /// installed: without it vtsls has nothing for CSS files.
 pub fn drop_css_modules_route(servers: &mut Vec<LanguageServerConfig>) {
-    servers.retain(|c| c.name != "vtsls" || !c.root_markers.iter().any(|m| m == crate::css_modules::MARKER));
+    servers.retain(|c| {
+        c.name != "vtsls" || !c.root_markers.iter().any(|m| m == crate::languages::javascript::css_modules::MARKER)
+    });
 }
 
 /// Lets vtsls load the tsserver plugins that the project's tsconfig.json / jsconfig.json
@@ -2518,9 +2525,11 @@ pub fn configure_tsconfig_plugins(cfg: &mut LanguageServerConfig, server_root: &
         .iter()
         .filter_map(|p| p.get("name")?.as_str().map(str::to_owned))
         .collect();
-    let mut declared = crate::tsconfig_plugins::declared(server_root);
+    let mut declared = crate::languages::javascript::tsconfig_plugins::declared(server_root);
     declared.packages.retain(|name, _| !global.contains(name));
-    let Some(location) = crate::tsconfig_plugins::probe_location(data_dir, server_root, &declared) else {
+    let Some(location) =
+        crate::languages::javascript::tsconfig_plugins::probe_location(data_dir, server_root, &declared)
+    else {
         return false;
     };
     merge_init_options(cfg, json!({ "typescript": { "tsserver": { "pluginPaths": [location] } } }));
@@ -2654,7 +2663,7 @@ pub fn server_protocol_overrides(cfg: &mut LanguageServerConfig, s: &Settings) {
         cfg.code_action_kinds = kinds.clone();
     }
     if let Some(options) = &ls.initialization_options {
-        let resolved_tsdk = matches!(cfg.name.as_str(), astro::SERVER | crate::mdx::SERVER)
+        let resolved_tsdk = matches!(cfg.name.as_str(), astro::SERVER | crate::languages::javascript::mdx::SERVER)
             .then(|| cfg.initialization_options.as_ref()?.get("typescript")?.get("tsdk")?.as_str().map(str::to_owned))
             .flatten();
         merge_init_options(cfg, options.clone());
