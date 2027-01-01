@@ -1,0 +1,74 @@
+name: Flaky hunt (temporary)
+on:
+  push:
+    branches: ["check/flaky-*"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+jobs:
+  hunt:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: "W fixed crates", os: windows-2025, hunt: "--runs 20", tests: "ide-run:stop_tree\nide-agent:lib timeout_stops_the_process_tree deleting_a_task_waits_for_its_agent\nide-formats:lib links_tests\nide-sdk:lib the_levels_are_the_packages_own\nide-host:lib plots::"}
+          - {name: "M fixed crates", os: macos-15, hunt: "--runs 20", tests: "ide-agent:lib timeout_stops_the_process_tree deleting_a_task_waits_for_its_agent\nide-host:unity\nide-host:lib plots::"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.os == 'Windows'
+        with:
+          python-version: "3.12"
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Cache key environment
+        if: runner.os == 'macOS'
+        run: printf 'CARGO_PROFILE_DEV_DEBUG=0\nCARGO_PROFILE_DEV_STRIP=debuginfo\n' >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ${{ runner.os == 'macOS' && 'ci-macos' || runner.os == 'Windows' && 'platform-windows' || 'ci-linux' }}
+          save-cache: "false"
+      - name: Dev profile
+        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
+      - name: Test tools
+        run: |
+          rustup component add rust-analyzer rust-src
+          if [ "$RUNNER_OS" = macOS ]; then
+            mkdir -p "$RUNNER_TEMP/tmp"
+            echo "TMPDIR=$(cd "$RUNNER_TEMP/tmp" && pwd -P)/" >> "$GITHUB_ENV"
+          fi
+          if [ "$RUNNER_OS" = Windows ] && ! python3 --version 2>/dev/null; then
+            python=$(cygpath -u "$(python -c 'import sys; print(sys.executable)')")
+            cp "$python" "$(dirname "$python")/python3.exe"
+          fi
+          if [ "${{ matrix.fish }}" = true ]; then brew install fish; fi
+      - name: Hunt
+        env:
+          LINES: ${{ matrix.tests }}
+          HUNT: ${{ matrix.hunt }}
+        run: |
+          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
+          status=0
+          while read -r target filters; do
+            [ -n "$target" ] || continue
+            echo "=== $target $filters"
+            python3 scripts/flaky-hunt.py $HUNT --cargo=--locked "$target" $filters < /dev/null || status=1
+          done <<< "$LINES"
+          exit $status
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: logs-${{ strategy.job-index }}
+          path: target/flaky-hunt/
+          if-no-files-found: ignore
+          retention-days: 3
