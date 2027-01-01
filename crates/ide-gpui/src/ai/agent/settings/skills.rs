@@ -1,8 +1,8 @@
-//! Agent skills (`SkillsPage.tsx`, `InstallSkillDialog.tsx`, `skillsModel.ts`): the Skills page of Agent Settings
-//! lists every skill the project, the user's folders, plugins and the agents' own folders expose, grouped by where it
-//! was found, sets how each may run (Auto, Slash only, Off) for the user or the workspace without touching its
-//! `SKILL.md`, shows its path and validation, and opens it. Install Skill… fetches a GitHub source, previews a skill
-//! with its files and the static scan's warnings, and installs it for the user or the workspace.
+//! Agent skills: the Skills page of Agent Settings lists every skill the project, the user's folders, plugins and the
+//! agents' own folders expose, grouped by where it was found, sets how each may run (Auto, Slash only, Off) for the
+//! user or the workspace without touching its `SKILL.md`, shows its path and validation, and opens it. Install Skill…
+//! fetches a GitHub source, previews a skill with its files and the static scan's warnings, and installs it for the
+//! user or the workspace.
 
 use crate::ai::agent::{AgentPanel, AgentPanelEvent, icon_button};
 use crate::ui::theme::{self, metrics};

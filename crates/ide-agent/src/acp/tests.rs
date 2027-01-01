@@ -1,11 +1,11 @@
 //! The dialect layer against frames captured from `claude-agent-acp` 0.97.0
 //! (`tests/fixtures/acp-v2/*.jsonl`: `{ dir, msg }` per line, `in` = agent → client).
 
-use super::normalize::{Normalizer, base64};
+use super::normalize::Normalizer;
 use super::*;
 use crate::conversation::Conversation;
 use crate::conversation::timeline::Timeline;
-use crate::model::{AgentEntry, AgentSubagentStatus, AgentToolStatus};
+use crate::model::{AgentEntry, AgentSubagentStatus, AgentToolStatus, base64};
 use ide_core::IpcPath;
 use ide_jsonrpc::Framing;
 use std::time::Duration;

@@ -1,6 +1,6 @@
-//! The Agent tool window (`features/agents`): the project's agent tasks, the conversation of the selected one as it
-//! streams (replies, thoughts, tool calls, plans, permission requests), and a composer with file references, images,
-//! and the session's skills and memory.
+//! The Agent tool window: the project's agent tasks, the conversation of the selected one as it streams (replies,
+//! thoughts, tool calls, plans, permission requests), and a composer with file references, images, and the session's
+//! skills and memory.
 
 pub mod changes;
 pub mod conversation;

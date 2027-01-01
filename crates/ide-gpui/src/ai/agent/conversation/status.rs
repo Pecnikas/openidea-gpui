@@ -1,6 +1,6 @@
-//! What a task is doing and what it uses (`WorkingRow.tsx`, `ContextMeter.tsx`, `SessionStatus.tsx`): the working row
-//! with the turn's elapsed time or the agent's API retry, the context window meter with its breakdown, the session's
-//! cost, the account's usage limits, and the agent's background tasks with Stop.
+//! What a task is doing and what it uses: the working row with the turn's elapsed time or the agent's API retry, the
+//! context window meter with its breakdown, the session's cost, the account's usage limits, and the agent's background
+//! tasks with Stop.
 
 use crate::ai::agent::{AgentPanel, busy, now_ms};
 use crate::ui::theme::{self, metrics};

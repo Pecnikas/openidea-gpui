@@ -116,6 +116,18 @@ pub fn without_missing(mut env: Vec<(OsString, OsString)>) -> Vec<(OsString, OsS
     env
 }
 
+/// Gives `cmd` the `C` locale, so that its messages can be parsed, and on Linux a UTF-8 character set with it: what the
+/// tool starts in turn (a Git hook in Java) sees file names as they are.
+pub fn c_with_utf8(cmd: &mut Command) -> &mut Command {
+    if !cfg!(target_os = "linux") {
+        return cmd.env("LC_ALL", "C").env("LANG", "C");
+    }
+    for name in VARIABLES {
+        cmd.env_remove(name);
+    }
+    cmd.env("LANG", "C").env("LC_CTYPE", utf8_locale())
+}
+
 /// A UTF-8 locale this machine has, for a tool that must get one: the user's own, else an installed one.
 pub fn utf8_locale() -> &'static str {
     static LOCALE: OnceLock<String> = OnceLock::new();

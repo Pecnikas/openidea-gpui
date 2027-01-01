@@ -3,6 +3,7 @@ mod common;
 
 mod plugin_agent_limits;
 mod plugin_apis;
+#[cfg(target_os = "linux")]
 mod plugin_cli;
 mod plugin_clipboard;
 mod plugin_code_semantics;

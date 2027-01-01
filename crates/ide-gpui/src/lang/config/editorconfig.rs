@@ -4,10 +4,10 @@
 
 use crate::app::locale::{message, messages, text as tr};
 use crate::edit::editor::DocView;
-use crate::infra::compose::Item;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
+use ide_buildfiles::compose::Item;
 use ide_core::{Diagnostic, Pos, Severity};
 use std::collections::HashMap;
 use std::ops::Range;
