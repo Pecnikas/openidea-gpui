@@ -1,0 +1,90 @@
+name: Flaky hunt (temporary)
+on:
+  push:
+    branches: ["check/flaky-*"]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+jobs:
+  hunt:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {name: "U crates a", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 2 --runs 10", tests: "ide-agent:lib\nide-core:lib\nide-core:manual_proxy\nide-core:pty_unix\nide-jsonrpc:lib\nide-terminal:lib\nide-run:lib\nide-run:config\nide-run:detect\nide-run:dotnet\nide-run:dotnet_cli\nide-run:dotnet_tests_cli\nide-run:gradle_encoding\nide-run:ignored_interrupt\nide-run:import_jetbrains\nide-run:import_vscode\nide-run:manual_proxy\nide-run:process\nide-run:stop_group\nide-run:stop_tree\nide-run:tomcat_artifact\nide-run:windows_output\nide-dap:lib\nide-dap:debugpy\nide-dap:godot\nide-dap:php_debug\nide-dap:real_adapters\nide-dap:rust_lldb_dap\nide-dap:script_debuggers\nide-dap:swiftpm_bundle\nide-dap:unity\nide-android:lib\nide-android:device\nide-docker:lib\nide-docker:dockerfile\nide-docker:dockerfile_edit\nide-docker:dockerignore\nide-docker:old_docker\nide-docker:parse\nide-docker:podman\nide-flutter:lib"}
+          - {name: "W crates a", os: windows-2025, clean: true, hunt: "--whole --only load --load 2 --runs 6", tests: "ide-agent:lib\nide-core:lib\nide-core:manual_proxy\nide-core:pty_unix\nide-jsonrpc:lib\nide-terminal:lib\nide-run:lib\nide-run:config\nide-run:detect\nide-run:dotnet\nide-run:dotnet_cli\nide-run:dotnet_tests_cli\nide-run:gradle_encoding\nide-run:ignored_interrupt\nide-run:import_jetbrains\nide-run:import_vscode\nide-run:manual_proxy\nide-run:process\nide-run:stop_group\nide-run:stop_tree\nide-run:tomcat_artifact\nide-run:windows_output\nide-dap:lib\nide-dap:debugpy\nide-dap:godot\nide-dap:php_debug\nide-dap:real_adapters\nide-dap:rust_lldb_dap\nide-dap:script_debuggers\nide-dap:swiftpm_bundle\nide-dap:unity\nide-android:lib\nide-android:device\nide-docker:lib\nide-docker:dockerfile\nide-docker:dockerfile_edit\nide-docker:dockerignore\nide-docker:old_docker\nide-docker:parse\nide-docker:podman\nide-flutter:lib"}
+          - {name: "U crates b", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 2 --runs 10", tests: "ide-db:lib\nide-db:clickhouse\nide-db:jdbc\nide-db:mongodb\nide-db:mysql\nide-db:pg_console_sessions\nide-db:pg_console_transactions\nide-db:postgres\nide-db:snowflake\nide-db:sqlite\nide-db:sqlite_console_sessions\nide-db:sqlserver\nide-db:ssh_tunnel\nide-http:lib\nide-http:cookie_jar\nide-http:curl_paste\nide-http:file_body\nide-http:grpc\nide-http:import_run\nide-http:json_body\nide-http:pre_request_scripts\nide-http:request_tags\nide-http:response_cap\nide-http:response_download\nide-http:response_handlers\nide-http:splitting\nide-http:streaming\nide-http:text_bodies\nide-http:tls\nide-svn:lib\nide-svn:feedback\nide-svn:ij_auth\nide-svn:ij_changelists\nide-svn:ij_committed\nide-svn:ij_externals\nide-svn:ij_files\nide-svn:ij_history\nide-svn:ij_merge\nide-svn:ij_rename_rollback\nide-svn:incoming_and_branches\nide-svn:linked_folders\nide-svn:matrix\nide-svn:merge_ui\nide-svn:process\nide-svn:remote_browser\nide-svn:settings\nide-svn:shelf\nide-svn:tool_window\nide-svn:uncommitted_add\nide-svn:unversioned_dirs\nide-svn:wc_ops\nide-svn:working_copy\nide-workspace:lib\nide-workspace:documents\nide-workspace:file_operations\nide-workspace:workspace_edits\nide-workspace:write_load_invariant\nide-vcs:lib\nide-vcs:blame_cache\nide-vcs:blame_home_paths\nide-vcs:blame_ignore\nide-vcs:block_history\nide-vcs:case_rename\nide-vcs:clone\nide-vcs:git_workflows\nide-vcs:history_ops\nide-vcs:ignore\nide-vcs:lfs\nide-vcs:lfs_image\nide-vcs:lfs_pull\nide-vcs:log_list\nide-vcs:log_lock\nide-vcs:log_projection\nide-vcs:log_shape\nide-vcs:many_repositories\nide-vcs:partial_clone\nide-vcs:patch_user_config\nide-vcs:repo\nide-vcs:stash_paths\nide-vcs:submodule_init\nide-vcs:submodule_update\nide-vcs:volume_loss\nide-vfs:lib\nide-vfs:save_in_place\nide-vfs:vfs\nide-ssh:lib\nide-ssh:os_credential_store\nide-ssh:pqc\nide-ssh:session\nide-remote:lib\nide-remote:local\nide-remote:remote\nide-mcp:lib\nide-mcp:server\nide-index:lib\nide-index:file_memory\nide-index:symbol_memory\nide-index:warm_start_memory\nide-notebook:lib\nide-notebook:document\nide-notebook:kernel_runtime\nide-profiler:lib\nide-profiler:async_profiler_jvm\nide-profiler:dotnet_diag\nide-profiler:dotnet_trace\nide-profiler:go_pprof\nide-profiler:gradle_jfr\nide-profiler:jfr_dump\nide-profiler:python_cprofile\nide-profiler:python_memray\nide-profiler:python_yappi\nide-profiler:rust_perf\nide-jvm-attach:lib\nide-jvm-attach:real_jvm"}
+          - {name: "W crates b", os: windows-2025, clean: true, hunt: "--whole --only load --load 2 --runs 6", tests: "ide-db:lib\nide-db:clickhouse\nide-db:jdbc\nide-db:mongodb\nide-db:mysql\nide-db:pg_console_sessions\nide-db:pg_console_transactions\nide-db:postgres\nide-db:snowflake\nide-db:sqlite\nide-db:sqlite_console_sessions\nide-db:sqlserver\nide-db:ssh_tunnel\nide-http:lib\nide-http:cookie_jar\nide-http:curl_paste\nide-http:file_body\nide-http:grpc\nide-http:import_run\nide-http:json_body\nide-http:pre_request_scripts\nide-http:request_tags\nide-http:response_cap\nide-http:response_download\nide-http:response_handlers\nide-http:splitting\nide-http:streaming\nide-http:text_bodies\nide-http:tls\nide-svn:lib\nide-svn:feedback\nide-svn:ij_auth\nide-svn:ij_changelists\nide-svn:ij_committed\nide-svn:ij_externals\nide-svn:ij_files\nide-svn:ij_history\nide-svn:ij_merge\nide-svn:ij_rename_rollback\nide-svn:incoming_and_branches\nide-svn:linked_folders\nide-svn:matrix\nide-svn:merge_ui\nide-svn:process\nide-svn:remote_browser\nide-svn:settings\nide-svn:shelf\nide-svn:tool_window\nide-svn:uncommitted_add\nide-svn:unversioned_dirs\nide-svn:wc_ops\nide-svn:working_copy\nide-workspace:lib\nide-workspace:documents\nide-workspace:file_operations\nide-workspace:workspace_edits\nide-workspace:write_load_invariant\nide-vcs:lib\nide-vcs:blame_cache\nide-vcs:blame_home_paths\nide-vcs:blame_ignore\nide-vcs:block_history\nide-vcs:case_rename\nide-vcs:clone\nide-vcs:git_workflows\nide-vcs:history_ops\nide-vcs:ignore\nide-vcs:lfs\nide-vcs:lfs_image\nide-vcs:lfs_pull\nide-vcs:log_list\nide-vcs:log_lock\nide-vcs:log_projection\nide-vcs:log_shape\nide-vcs:many_repositories\nide-vcs:partial_clone\nide-vcs:patch_user_config\nide-vcs:repo\nide-vcs:stash_paths\nide-vcs:submodule_init\nide-vcs:submodule_update\nide-vcs:volume_loss\nide-vfs:lib\nide-vfs:save_in_place\nide-vfs:vfs\nide-ssh:lib\nide-ssh:os_credential_store\nide-ssh:pqc\nide-ssh:session\nide-remote:lib\nide-remote:local\nide-remote:remote\nide-mcp:lib\nide-mcp:server\nide-index:lib\nide-index:file_memory\nide-index:symbol_memory\nide-index:warm_start_memory\nide-notebook:lib\nide-notebook:document\nide-notebook:kernel_runtime\nide-profiler:lib\nide-profiler:async_profiler_jvm\nide-profiler:dotnet_diag\nide-profiler:dotnet_trace\nide-profiler:go_pprof\nide-profiler:gradle_jfr\nide-profiler:jfr_dump\nide-profiler:python_cprofile\nide-profiler:python_memray\nide-profiler:python_yappi\nide-profiler:rust_perf\nide-jvm-attach:lib\nide-jvm-attach:real_jvm"}
+          - {name: "U crates c", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 2 --runs 10", tests: "ide-lsp:lib\nide-lsp:mock_server\nide-lsp:real_servers\nide-lsp:stdio_crash\nide-lsp:stdio_hung\nide-lsp:stdio_stop\nide-lsp:tcp_server\nide-sdk:lib\nide-sdk:gleam_pins\nide-sdk:jdk_library_memory\nide-sdk:nvmrc\nide-sdk:python_import_metadata\nide-sdk:typescript_auto_tsdk\nide-sdk:version_managers\nide-tools:lib\nide-tools:black\nide-tools:prettier\nide-tools:ruff\nide-plugin:lib\nide-plugin:api_compat\nide-plugin:check_component\nide-plugin:p0_probe\nide-language:lib\nide-language:server_configs\nide-search:lib\nide-search:bounded_memory\nide-search:replace\nide-search:search\nide-search:streaming\nide-build:lib"}
+          - {name: "W crates c", os: windows-2025, clean: true, hunt: "--whole --only load --load 2 --runs 6", tests: "ide-lsp:lib\nide-lsp:mock_server\nide-lsp:real_servers\nide-lsp:stdio_crash\nide-lsp:stdio_hung\nide-lsp:stdio_stop\nide-lsp:tcp_server\nide-sdk:lib\nide-sdk:gleam_pins\nide-sdk:jdk_library_memory\nide-sdk:nvmrc\nide-sdk:python_import_metadata\nide-sdk:typescript_auto_tsdk\nide-sdk:version_managers\nide-tools:lib\nide-tools:black\nide-tools:prettier\nide-tools:ruff\nide-plugin:lib\nide-plugin:api_compat\nide-plugin:check_component\nide-plugin:p0_probe\nide-language:lib\nide-language:server_configs\nide-search:lib\nide-search:bounded_memory\nide-search:replace\nide-search:search\nide-search:streaming\nide-build:lib"}
+          - {name: "U host 1", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 2 --runs 6", tests: "ide-host:lib\nide-host:agent_env_secrets\nide-host:android_env_overhead\nide-host:close_project\nide-host:crlf_targets\nide-host:db_lazy\nide-host:direnv\nide-host:external_log\nide-host:go_signature\nide-host:groovy_excluded_classpath\nide-host:java_analyzer_encoding\nide-host:jdtls_excluded_checkout\nide-host:light_edit\nide-host:mcp_formats\nide-host:nav_string_keys\nide-host:outer_ignore_random\nide-host:plugin_code_semantics\nide-host:plugin_data_tools\nide-host:plugin_hover\nide-host:plugin_install_set\nide-host:plugin_problems_changed\nide-host:plugin_remote_events\nide-host:plugin_revision_comparison\nide-host:plugin_script_libraries\nide-host:plugin_syntax_decorations\nide-host:plugin_window_focus\nide-host:project_smoke\nide-host:pytest_fixtures\nide-host:remote_daemon\nide-host:replace_all\nide-host:roslyn_hints\nide-host:run_configs\nide-host:settings_folder_events\nide-host:ssh_terminal\nide-host:terminal_activation\nide-host:trust_git_binary\nide-host:vcs_blame_watch\nide-host:vcs_flow\nide-host:vcs_shelf_roots\nide-host:windows_host\nide-host:xcode_setup"}
+          - {name: "U host 2", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 2 --runs 6", tests: "ide-host:added_jdk_gradle\nide-host:agent_mcp\nide-host:android_problems\nide-host:container_php_real\nide-host:csharpier\nide-host:debug_jvm_memory_ipc\nide-host:distribution\nide-host:folder_moved\nide-host:go_vet\nide-host:ij_svn_roots\nide-host:java_analyzer_exclusions\nide-host:kotlin_refactor\nide-host:linked_formats\nide-host:mcp_secrets\nide-host:network_images\nide-host:plugin_agent_limits\nide-host:plugin_commit\nide-host:plugin_database_open\nide-host:plugin_indexing\nide-host:plugin_language_features\nide-host:plugin_project_structure\nide-host:plugin_remote_fonts\nide-host:plugin_run_anything\nide-host:plugin_semantic_tokens\nide-host:plugin_timers\nide-host:plugin_workbench\nide-host:properties\nide-host:python_move\nide-host:remote_env\nide-host:replace_stale\nide-host:roslyn_metadata_as_source\nide-host:sbt_linkage\nide-host:settings_sync\nide-host:svn\nide-host:terminal_images\nide-host:trust_vcs_sweep\nide-host:vcs_delete_added\nide-host:vcs_mailmap_watch\nide-host:vcs_watcher_moved_repository\nide-host:workspace_edits\nide-host:yaml_e2e"}
+          - {name: "U host 3", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 2 --runs 6", tests: "ide-host:agent_approvals\nide-host:agent_model_refresh\nide-host:attached_excludes\nide-host:container_python_real\nide-host:data_dirs\nide-host:deployment_external\nide-host:docker_run_targets\nide-host:formats\nide-host:gradle_linkage\nide-host:ilspy\nide-host:java_build\nide-host:kotlin_ts_client\nide-host:maven_external\nide-host:mixed_usages_e2e\nide-host:open_project\nide-host:plugin_apis\nide-host:plugin_completion_list\nide-host:plugin_dependencies\nide-host:plugin_inlay_hints\nide-host:plugin_merge_editor\nide-host:plugin_project_view\nide-host:plugin_rename\nide-host:plugin_run_output\nide-host:plugin_server_commands\nide-host:plugin_view_badge\nide-host:plugins\nide-host:proxy\nide-host:python_signature\nide-host:remote_link\nide-host:roslyn_doc_comment\nide-host:roslyn_project_references\nide-host:search_encoding\nide-host:spell_check\nide-host:swift_e2e\nide-host:terminal_sdks\nide-host:unity\nide-host:vcs_documents\nide-host:vcs_move\nide-host:vcs_worktrees\nide-host:workspace_framework_modes\nide-host:yaml_local"}
+          - {name: "U host 4", os: ubuntu-24.04, clean: true, hunt: "--whole --only load --load 2 --runs 6", tests: "ide-host:agent_automations\nide-host:agent_review\nide-host:binary_args\nide-host:cpp_build_e2e\nide-host:db_consoles\nide-host:directory_sync\nide-host:docker_run_targets_real\nide-host:go_modules\nide-host:gradle_toolchain_e2e\nide-host:inline_e2e\nide-host:java_to_kotlin\nide-host:language_smoke\nide-host:mcp\nide-host:nav_inheritance\nide-host:outer_ignore\nide-host:plugin_clipboard\nide-host:plugin_completion_resolve\nide-host:plugin_diagnostics\nide-host:plugin_inline_completion\nide-host:plugin_net_start\nide-host:plugin_refactoring\nide-host:plugin_rename_policy\nide-host:plugin_run_refresh\nide-host:plugin_symbols\nide-host:plugin_watch_paths\nide-host:pom_encoding\nide-host:pydantic_fields\nide-host:python_signature_ops\nide-host:remote_plugins\nide-host:roslyn_editorconfig\nide-host:rpc\nide-host:server_interrupt\nide-host:spell_dictionary\nide-host:syntax_functions\nide-host:trust\nide-host:vcs_backends\nide-host:vcs_encoding\nide-host:vcs_roots\nide-host:web_content_refs\nide-host:workspaces"}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: runner.os == 'Windows'
+        with:
+          python-version: "3.12"
+      - name: Free disk space
+        if: runner.os == 'Linux'
+        run: sudo rm -rf /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Cache key environment
+        if: runner.os == 'macOS'
+        run: printf 'CARGO_PROFILE_DEV_DEBUG=0\nCARGO_PROFILE_DEV_STRIP=debuginfo\n' >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ${{ runner.os == 'macOS' && 'ci-macos' || runner.os == 'Windows' && 'platform-windows' || 'ci-linux' }}
+          save-cache: "false"
+      - name: Dev profile
+        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
+      - name: Test tools
+        run: |
+          rustup component add rust-analyzer rust-src
+          if [ "$RUNNER_OS" = macOS ]; then
+            mkdir -p "$RUNNER_TEMP/tmp"
+            echo "TMPDIR=$(cd "$RUNNER_TEMP/tmp" && pwd -P)/" >> "$GITHUB_ENV"
+          fi
+          if [ "$RUNNER_OS" = Windows ] && ! python3 --version 2>/dev/null; then
+            python=$(cygpath -u "$(python -c 'import sys; print(sys.executable)')")
+            cp "$python" "$(dirname "$python")/python3.exe"
+          fi
+          if [ "${{ matrix.fish }}" = true ]; then brew install fish; fi
+      - name: Hunt
+        env:
+          LINES: ${{ matrix.tests }}
+          HUNT: ${{ matrix.hunt }}
+        run: |
+          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
+          status=0
+          # As long as cargo test makes it on a full build: cmd then finds no program by its name.
+          if [ "${{ matrix.pad }}" = true ]; then
+            for i in $(seq 1 200); do PATH="$PATH:/c/padding/that/makes/the/path/longer/than/cmd/reads/$i"; done
+            echo "PATH has ${#PATH} characters"
+          fi
+          while read -r target filters; do
+            [ -n "$target" ] || continue
+            echo "=== $target $filters"
+            python3 scripts/flaky-hunt.py $HUNT --cargo=--locked "$target" $filters < /dev/null || status=1
+            if [ "${{ matrix.clean }}" = true ]; then
+              find target/debug -type f -size +150M ! -name '*.rlib' ! -name '*.rmeta' ! -name '*.a' ! -name '*.lib' -delete || true
+            fi
+          done <<< "$LINES"
+          exit $status
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: logs-${{ strategy.job-index }}
+          path: target/flaky-hunt/
+          if-no-files-found: ignore
+          retention-days: 3
