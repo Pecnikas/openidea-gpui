@@ -52,7 +52,7 @@ when = "editorFocus"                  # optional enablement
 
 ## Run the command
 
-Implement [`Plugin::run_command`](https://github.com/l0ng-ai/openidea/blob/main/sdk/rust/openidea-plugin/src/lib.rs)
+Implement [`Plugin::run_command`](https://github.com/Pecnikas/openidea-gpui/blob/main/sdk/rust/openidea-plugin/src/lib.rs)
 (WIT export `commands.run`). `ctx` is the invoking window: `ctx.project()`,
 `ctx.editor()` and `ctx.selected_paths()`.
 
@@ -86,7 +86,7 @@ register_plugin!(WordTools);
 
 This needs `editor.read` and `editor.write` under `[capabilities]`
 ([Capabilities](/en/plugins/capabilities)). The
-[String Tools](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/string-tools)
+[String Tools](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/string-tools)
 plugin is a complete example with 26 commands.
 
 What the result means:
@@ -419,8 +419,8 @@ project that an `fs.read` grant covers (a directory flat, at most 32 paths) and 
 `watched-files-changed` with absolute paths; the watches end with the project, its window or
 the grant, and nothing remote is watched. Kinds
 newer than the SDK arrive as `Event::Other { kind, data }`; match the
-`#[non_exhaustive]` enum with a `_` arm. [Key Promoter](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/key-promoter)
-(`action-performed`) and [Git Toolbox](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/git-toolbox)
+`#[non_exhaustive]` enum with a `_` arm. [Key Promoter](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/key-promoter)
+(`action-performed`) and [Git Toolbox](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/git-toolbox)
 (`on-schedule`, `vcs-changed`) are working examples.
 
 ## Commits

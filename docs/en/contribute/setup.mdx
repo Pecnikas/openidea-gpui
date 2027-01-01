@@ -44,7 +44,7 @@ Other everyday commands:
 | `cargo build --release -p ide-gpui -p ide-host --bin openidea-gpui --bin openidea-server` | Builds the app and its companion server for packaging. |
 | `packaging/macos/bundle.sh [--dmg]`                      | Wraps the release build into `dist/OpenIDEA GPUI.app`.  |
 | `cargo build -p ide-host --bin openidea-server`          | The remote development server.                          |
-| `cargo nextest run --workspace` / `cargo test --workspace` | Tests. GPUI tests open windows: use `xvfb-run` on Linux without a display. |
+| `cargo test -p <crate> --test <file>`                    | The tests you need. The unit tests of `ide-gpui` take over 8 GB of memory to build, the whole workspace 32 GB. GPUI tests open windows: use `xvfb-run` on Linux without a display. |
 | `mise run flaky <crate>:<test file> <test>` | Runs a test ten times alone and ten times under load: to reproduce a flaky test, and to show that it is stable afterwards (`scripts/flaky-hunt.py --help`). |
 
 ## Worktrees
