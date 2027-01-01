@@ -747,7 +747,8 @@ impl DocView {
             }
             if provider.is_some() && !info.read_only {
                 let fixes = crate::cinames::Fixes { backend: backend.clone(), path: info.path.to_path_buf() };
-                state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+                // Ahead of the intentions of YAML: what is wrong is fixed first.
+                state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(fixes)));
             }
         }
         if crate::pomdup::is_xml(&info.path) {
