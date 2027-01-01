@@ -21,6 +21,8 @@ testenv/run.sh jvm -E 'test(gradle)'   # only these tests of the suite
 The scripts need bash 4.4 or later (macOS has 3.2: `brew install bash`), Docker, cargo-nextest and jq.
 
 - `suites/<suite>.tests` lists the tests, `suites/<suite>.env` their variables, `suites/<suite>.setup.sh` what starts
-  once in the container. A new ignored test belongs in one of the lists; the name `*` stands for all tests of a target.
-- Results: `target/testenv/results/<suite>/*.xml` (JUnit).
+  once in the container. A new ignored test belongs in one of the lists, where the name `*` stands for all tests of a
+  target, or in `suites/not-run.txt` with the reason why nothing runs it; `crates/ide-core/tests/ignored_tests.rs` checks that.
+- Results: `target/testenv/results/<suite>/*.xml` (JUnit), and `skips.jsonl` with the tests that passed without testing
+  because something is missing in the image; `run.sh` prints them at the end.
 - The tests at once follow the machine's CPUs and memory; `TESTENV_THREADS` sets another number.
