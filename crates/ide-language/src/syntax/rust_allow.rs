@@ -48,6 +48,27 @@ fn ends_with(node: Node, token: &str) -> bool {
 }
 
 impl Syntax {
+    /// The names of the `mod … { }` around `offset` from the outside in, and whether one of them is `#[cfg(test)]`.
+    pub fn rust_modules_at(&self, text: &str, offset: usize) -> (Vec<String>, bool) {
+        let found = self.analyze(&LanguageId::new("rust"), text, |_, tree, text| {
+            let leaf = tree.root_node().descendant_for_byte_range(offset, offset)?;
+            let (mut names, mut tests) = (Vec::new(), false);
+            for module in std::iter::once(leaf).chain(ancestors(leaf)) {
+                if module.kind() != "mod_item" || module.child_by_field_name("body").is_none() {
+                    continue;
+                }
+                names.push(text[module.child_by_field_name("name")?.byte_range()].to_owned());
+                let before = std::iter::successors(module.prev_named_sibling(), Node::prev_named_sibling);
+                tests |= before
+                    .take_while(|n| matches!(n.kind(), "attribute_item" | "line_comment" | "block_comment"))
+                    .any(|n| text[n.byte_range()].split_whitespace().collect::<String>() == "#[cfg(test)]");
+            }
+            names.reverse();
+            Some((names, tests))
+        });
+        found.unwrap_or_default()
+    }
+
     /// The places for an `#[allow(…)]` that covers `offset`: the statement or field, the item, the file.
     pub fn rust_allow_sites(&self, text: &str, offset: usize) -> Vec<AllowSite> {
         let found = self.analyze(&LanguageId::new("rust"), text, |_, tree, text| {

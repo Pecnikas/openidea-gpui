@@ -143,10 +143,17 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
     v
 }
 
-/// A Rust file's menu also has Expand Macro Recursively, after Go To, and Paste JSON as Structs, after Paste.
+/// A Rust file's menu also has the expansions of macros, after Go To, and Paste JSON as Structs, after Paste.
 pub fn with_rust_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
     let at = v.iter().position(|e| e.label() == Some("Go To")).map_or(v.len(), |i| i + 1);
-    v.insert(at, Entry::Item("Expand Macro Recursively".into(), Box::new(ExpandMacroRecursively), false));
+    let expand = |label: &'static str, action: Box<dyn Action>| Entry::Item(label.into(), action, false);
+    v.splice(
+        at..at,
+        [
+            expand("Expand Macro Recursively", Box::new(ExpandMacroRecursively)),
+            expand("Expand Macros in File", Box::new(crate::cargoexpand::ExpandMacrosInFile)),
+        ],
+    );
     let at = v.iter().position(|e| e.label() == Some("Paste")).map_or(v.len(), |i| i + 1);
     v.insert(at, Entry::Item("Paste JSON as Structs".into(), Box::new(PasteJsonAsStructs), read_only));
     v
