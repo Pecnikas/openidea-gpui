@@ -2,7 +2,8 @@ name: Release
 # A pushed tag v<version> (the version in crates/ide-gpui/Cargo.toml) builds the macOS arm64 DMG,
 # the Linux x86_64 tarball, the Windows x86_64 ZIP and the remote development servers
 # (openidea-server-<os>-<arch>.gz with its .sha256, which the app downloads for a host it has no
-# build for) and publishes them in a GitHub Release with that tag; a tag with a suffix
+# build for) and publishes them in a GitHub Release with that tag, next to the plugin marketplace
+# (plugins-index.json and the official plugins, signed with the secret PLUGIN_SIGNING_KEY); a tag with a suffix
 # (v0.2.0-rc.1) makes a prerelease. The notes are the version's section of CHANGELOG.md, else the
 # tag message. An existing release keeps its notes and gets the files replaced.
 #
@@ -35,6 +36,8 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+  # The public half of PLUGIN_SIGNING_KEY: the app takes official plugins signed with it, and no others.
+  OPENIDEA_OFFICIAL_PLUGIN_KEYS: ${{ vars.OPENIDEA_OFFICIAL_PLUGIN_KEYS }}
 
 jobs:
   version:
@@ -123,9 +126,22 @@ jobs:
           cache-key: release-linux
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build
-        run: cargo build --release --locked -p ide-gpui -p ide-host --bin openidea-gpui --bin openidea-server
+        run: cargo build --release --locked -p ide-gpui -p ide-host --bin openidea-gpui --bin openidea-server --bin openidea-plugin
       - name: Tarball
         run: packaging/linux/package.sh
+      - name: Plugin marketplace
+        env:
+          PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PLUGIN_SIGNING_KEY" ]; then
+            packaging/plugins.sh
+            exit 0
+          fi
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$PLUGIN_SIGNING_KEY" > "$key"
+          packaging/plugins.sh "$key"
       - name: Check the installed remote server
         run: |
           stage=$(mktemp -d)
@@ -142,6 +158,8 @@ jobs:
             dist/*.tar.gz
             dist/*.tar.gz.sha256
             dist/openidea-server-*
+            dist/plugins-index.json
+            dist/*.oiplugin
           if-no-files-found: error
 
   windows:
