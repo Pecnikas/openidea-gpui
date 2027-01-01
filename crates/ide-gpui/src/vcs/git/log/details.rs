@@ -200,10 +200,19 @@ impl LogPanel {
                     )))
                     .children(committed.map(|t| div().child(t))),
             )
-            .child(div().mt_2().flex_none().text_color(p.fg_secondary).child(match files.len() {
-                1 => crate::app::locale::text("1 file").to_string(),
-                n => crate::app::locale::message("{count} files", "count", &n.to_string()),
-            }))
+            .child(match git.commit_files_error.clone() {
+                Some(error) => div()
+                    .debug_selector(|| "git-details-error".to_owned())
+                    .mt_2()
+                    .flex_none()
+                    .whitespace_normal()
+                    .text_color(p.danger)
+                    .child(error),
+                None => div().mt_2().flex_none().text_color(p.fg_secondary).child(match files.len() {
+                    1 => crate::app::locale::text("1 file").to_string(),
+                    n => crate::app::locale::message("{count} files", "count", &n.to_string()),
+                }),
+            })
             .child(
                 div()
                     .flex_1()
