@@ -514,13 +514,12 @@ mod tests {
         assert_eq!(err.kind, ErrorKind::InvalidInput, "{err:?}");
     }
 
-    /// Downloads a real JDK from Adoptium: `OPENIDEA_LIVE_JDK=25 cargo nextest run -p ide-tools live_download`;
+    /// Downloads a real JDK from Adoptium: `OPENIDEA_LIVE_JDK=25 cargo nextest run -p ide-tools --run-ignored only live_download`;
     /// `OPENIDEA_LIVE_JDK_OS=windows|linux` fetches and unpacks another platform's archive (not run).
     #[test]
+    #[ignore = "downloads a JDK from Adoptium"]
     fn live_download() {
-        let Some(feature) = std::env::var("OPENIDEA_LIVE_JDK").ok().and_then(|v| v.parse::<u32>().ok()) else {
-            return;
-        };
+        let feature = std::env::var("OPENIDEA_LIVE_JDK").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(21);
         let tmp = tempfile::tempdir().unwrap();
         let other = match std::env::var("OPENIDEA_LIVE_JDK_OS").as_deref() {
             Ok("windows") => Some(WIN_X64),

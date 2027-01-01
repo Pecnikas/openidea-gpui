@@ -337,7 +337,7 @@ mod test_scope_tests {
 
     #[test]
     fn rejects_names_shared_by_internal_and_external_test_packages() {
-        if Command::new("go").arg("version").output().is_err() {
+        if !ide_core::needs::works("go", "go", &["version"]) {
             return;
         }
         let dir = tempfile::tempdir().unwrap();

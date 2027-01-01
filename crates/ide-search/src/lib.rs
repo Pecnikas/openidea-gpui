@@ -7,6 +7,8 @@
 //! unsaved editor buffers (the overlay) take precedence over disk content,
 //! and all columns are UTF-16.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod binary;
 mod engine;
 mod files;

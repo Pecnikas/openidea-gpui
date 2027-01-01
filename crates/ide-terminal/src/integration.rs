@@ -532,10 +532,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn zsh_points_zdotdir_at_generated_files() {
-        if cfg!(windows) {
-            return; // Unix paths and shells
-        }
         let mut args = vec!["-l".to_owned()];
         let mut env = BTreeMap::from([("ZDOTDIR".to_owned(), "/home/me/zsh".to_owned())]);
         assert!(apply("zsh", &mut args, &mut env, None));
