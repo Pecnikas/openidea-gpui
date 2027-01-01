@@ -18,6 +18,8 @@
 //!    thread (`spawn_blocking`), never from a command or UI thread. Parsing and
 //!    the query loops honour the [`CancellationToken`].
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod identifiers;
 mod jvm;
 mod kinds;
@@ -236,8 +238,7 @@ impl StructureService {
             return Ok(locals);
         }
         if self.web_container(snap.language) {
-            // Template markup: no TypeScript identifier here; the frontend
-            // treats `noIdentifier` as "nothing at this position".
+            // Template markup: no TypeScript identifier here.
             return Ok(Locals::NoIdentifier);
         }
         self.run(snap, cancel, |cx| locals::locals(cx, pos))

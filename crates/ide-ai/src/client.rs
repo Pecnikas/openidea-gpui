@@ -35,7 +35,8 @@ impl AiService {
         self.validate()?;
         let request = self.auth(protocol, request).timeout(Duration::from_secs(self.timeout_seconds.into()));
         let failed = || IdeError::unavailable("Provider request failed");
-        for attempt in 0..MAX_ATTEMPTS {
+        let mut attempt = 0;
+        loop {
             let mut response = request.try_clone().ok_or_else(failed)?.send().await.map_err(|_| failed())?;
             let status = response.status();
             if status.is_success() {
@@ -54,8 +55,8 @@ impl AiService {
                 return Err(IdeError::unavailable(format!("HTTP {code}")));
             }
             tokio::time::sleep(Duration::from_millis(RETRY_BASE_MS << attempt)).await;
+            attempt += 1;
         }
-        unreachable!("the loop returns on its last attempt")
     }
 
     pub async fn list_models(&self) -> IdeResult<Vec<String>> {

@@ -1,5 +1,4 @@
-//! `structure.json`: `[text, [[producer, from, to, message], …]]` in UTF-16 offsets, as the web version found them;
-//! `{%- if a==b -%}` is read here too.
+//! `structure.json`: `[text, [[producer, from, to, message], …]]` in UTF-16 offsets.
 
 use super::*;
 
@@ -30,8 +29,7 @@ type Found = (usize, usize, usize, usize);
 type Mark = (String, usize, usize);
 type UrlCase = (String, Vec<String>, Vec<String>, Vec<Mark>);
 
-/// `references.json`: what the web version found, offsets in UTF-16. It reported no name outside a namespace while
-/// any namespace was open; here only the open one is spared.
+/// `references.json`, offsets in UTF-16.
 #[derive(serde::Deserialize)]
 struct References {
     /// Text, caret, `[from, to, line, column]` of the name and its declaration.

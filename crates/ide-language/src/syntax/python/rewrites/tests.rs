@@ -1,4 +1,4 @@
-//! The cases of the web version's `semantic/python/*.test.ts` for [`super`]. `¦` is the caret.
+//! `¦` is the caret.
 
 use crate::{Intention, IntentionStyle, LanguageId, Syntax};
 
