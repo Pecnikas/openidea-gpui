@@ -15,8 +15,10 @@
 //!   permission requests get the v1 `toolCall`. OpenCode's child updates become subagent and
 //!   background task updates.
 
+pub(crate) mod openidea;
+
 pub(crate) mod discover;
-mod normalize;
+pub(crate) mod normalize;
 
 pub(crate) use normalize::base64 as normalize_base64;
 
@@ -312,7 +314,7 @@ impl Dialect {
             // The agent can start a turn of its own after our prompt has settled.
             drop(turns);
             if let Some(state @ ("running" | "idle")) = update["state"].as_str() {
-                self.deliver(session, json!({"sessionUpdate": crate::SESSION_STATE_UPDATE, "state": state}));
+                self.deliver(session, json!({"sessionUpdate": openidea::SESSION_STATE_UPDATE, "state": state}));
             }
             return;
         };
@@ -395,9 +397,9 @@ impl Dialect {
         }
         let tasks: Vec<Value> = children
             .keys()
-            .map(|id| json!({ "task_id": id, "task_type": "local_agent", (crate::CHILD_SESSION): true }))
+            .map(|id| json!({ "task_id": id, "task_type": "local_agent", (openidea::CHILD_SESSION): true }))
             .collect();
-        self.deliver(&root, json!({ "sessionUpdate": crate::BACKGROUND_TASKS_UPDATE, "tasks": tasks }));
+        self.deliver(&root, json!({ "sessionUpdate": openidea::BACKGROUND_TASKS_UPDATE, "tasks": tasks }));
     }
 
     /// The children at work end with their agent. What it still reports of them is ignored:
