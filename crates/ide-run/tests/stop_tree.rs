@@ -153,10 +153,7 @@ fn a_stop_kills_a_launch_whose_launcher_is_still_up() {
 /// or debug launch). Runs where a JDK is installed (CI's Windows runners have one).
 #[test]
 fn a_stop_kills_the_jvm_a_launcher_started() {
-    let Some(javac) = which_javac() else {
-        eprintln!("skipped: no javac on this machine");
-        return;
-    };
+    let Some(javac) = which_javac() else { return };
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(
         tmp.path().join("HoldPort.java"),
@@ -194,6 +191,9 @@ fn a_stop_kills_the_jvm_a_launcher_started() {
 
 /// `javac` as the run would resolve it: on the process's PATH.
 fn which_javac() -> Option<std::path::PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    ide_core::process::find_executable("javac", &path)
+    let javac = ide_core::process::find_executable("javac", &std::env::var_os("PATH").unwrap_or_default());
+    if javac.is_none() {
+        ide_core::needs::skipped("jdk", "javac is not on PATH");
+    }
+    javac
 }

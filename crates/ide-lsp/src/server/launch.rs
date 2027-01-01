@@ -554,7 +554,7 @@ mod proxy_tests {
 
     /// Exercises the real machine setup when a broken rustup proxy is present.
     #[test]
-    #[ignore]
+    #[ignore = "needs rustup's proxy of rust-analyzer in ~/.cargo/bin and a toolchain that has it"]
     fn broken_rustup_proxy_falls_back_to_a_toolchain() {
         let home = PathBuf::from(std::env::var_os("HOME").unwrap());
         let proxy = home.join(".cargo/bin/rust-analyzer");

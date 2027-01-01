@@ -142,7 +142,7 @@ impl Tools {
         } else if let Some(custom) = custom {
             (custom.to_path_buf(), matches!(custom.extension().and_then(|s| s.to_str()), Some("js" | "cjs" | "mjs")))
         } else if let Some(manifest) = find_up(file, &manifest) {
-            (package_bin(manifest.parent().unwrap(), tool)?, true)
+            (package_bin(manifest.parent().unwrap_or(&manifest), tool)?, true)
         } else if self.root.join(&manifest).is_file() {
             (package_bin(&self.root.join(&package), tool)?, true)
         } else if let Some(path) = self.managed_executable(tool) {
@@ -375,14 +375,14 @@ impl Tools {
 
 /// Runs a [`Tools::php_cs_fixer_command`], which rewrites its target file in place.
 pub fn run_php_cs_fixer(mut command: Command, cancel: &CancellationToken) -> IdeResult<String> {
-    crate::process::run_input(&mut command, "", Duration::from_secs(30), cancel)
+    crate::process::run_input(&mut command, "", PHP_FORMAT_TIMEOUT, cancel)
         .map_err(|e| IdeError::invalid(format!("PHP-CS-Fixer: {}", e.message.trim())))
 }
 
 /// Runs a [`Tools::pint_command`] (or its container form), which rewrites `copy` in place; `copy`
 /// is the target as Pint names it.
 pub fn run_pint(mut command: Command, copy: &str, cancel: &CancellationToken) -> IdeResult<()> {
-    let run = crate::process::collect_input(&mut command, "", Duration::from_secs(30), cancel).map_err(|mut e| {
+    let run = crate::process::collect_input(&mut command, "", PHP_FORMAT_TIMEOUT, cancel).map_err(|mut e| {
         e.message = format!("Laravel Pint: {}", e.message.trim());
         e
     })?;
@@ -399,6 +399,8 @@ pub fn run_pint(mut command: Command, copy: &str, cancel: &CancellationToken) ->
 }
 
 /// The lines of a failed Pint run's text that reach the user.
+/// For PHP-CS-Fixer and Laravel Pint to rewrite one file.
+const PHP_FORMAT_TIMEOUT: Duration = Duration::from_secs(30);
 const PINT_MESSAGE_LINES: usize = 5;
 
 /// What a failed Pint run reports. Pint prints its errors on stdout: a JSON line when it decides
@@ -612,10 +614,12 @@ mod tests {
             fn GetACP() -> u32;
         }
         let Some(page @ (437 | 850)) = console_code_page() else {
+            ide_core::needs::skipped("oem-code-page", "the console uses neither code page 437 nor 850");
             return;
         };
         // SAFETY: GetACP reads the system ANSI code page and has no preconditions.
         if page == unsafe { GetACP() } {
+            ide_core::needs::skipped("oem-code-page", "the console uses the ANSI code page");
             return;
         }
         // Give cmd its own console so chcp only changes this launcher's output.

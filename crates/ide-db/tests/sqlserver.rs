@@ -1,13 +1,13 @@
 //! Live SQL Server checks, skipped unless OPENIDEA_TEST_SQLSERVER=host:port:user:password
 //! names a throwaway server.
 
-use ide_core::CancellationToken;
+use ide_core::{CancellationToken, needs};
 use ide_db::{DataSource, DbDriver, DbManager, DbSslMode, Held, Pool};
 use std::time::Duration;
 
 #[tokio::test]
 async fn sqlserver_values_paging_transactions_and_cancellation() {
-    let Ok(server) = std::env::var("OPENIDEA_TEST_SQLSERVER") else { return };
+    let Some(server) = needs::variable("OPENIDEA_TEST_SQLSERVER", "sqlserver") else { return };
     let mut parts = server.splitn(4, ':');
     let source = DataSource {
         driver: DbDriver::SqlServer,
@@ -99,7 +99,7 @@ async fn sqlserver_values_paging_transactions_and_cancellation() {
 /// Edits made from what the grid shows: a binary cell is `0x…` hex.
 #[tokio::test]
 async fn sqlserver_submits_binary_keys_and_values_as_bytes() {
-    let Ok(server) = std::env::var("OPENIDEA_TEST_SQLSERVER") else { return };
+    let Some(server) = needs::variable("OPENIDEA_TEST_SQLSERVER", "sqlserver") else { return };
     let mut parts = server.splitn(4, ':');
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().to_path_buf();
@@ -160,7 +160,7 @@ async fn sqlserver_submits_binary_keys_and_values_as_bytes() {
 
 #[tokio::test]
 async fn sqlserver_scripts_keep_go_batches_and_routine_bodies_whole() {
-    let Ok(server) = std::env::var("OPENIDEA_TEST_SQLSERVER") else { return };
+    let Some(server) = needs::variable("OPENIDEA_TEST_SQLSERVER", "sqlserver") else { return };
     let mut parts = server.splitn(4, ':');
     let source = DataSource {
         driver: DbDriver::SqlServer,
@@ -198,7 +198,7 @@ async fn sqlserver_scripts_keep_go_batches_and_routine_bodies_whole() {
 
 #[tokio::test]
 async fn sqlserver_creates_from_a_held_model_and_force_drops_a_held_database() {
-    let Ok(server) = std::env::var("OPENIDEA_TEST_SQLSERVER") else { return };
+    let Some(server) = needs::variable("OPENIDEA_TEST_SQLSERVER", "sqlserver") else { return };
     let mut parts = server.splitn(4, ':');
     let (host, port, user, password) = (
         parts.next().unwrap(),
@@ -241,7 +241,7 @@ async fn sqlserver_creates_from_a_held_model_and_force_drops_a_held_database() {
 #[tokio::test]
 async fn sqlserver_introspection_works_under_a_case_sensitive_collation() {
     use ide_db::sql;
-    let Ok(server) = std::env::var("OPENIDEA_TEST_SQLSERVER") else { return };
+    let Some(server) = needs::variable("OPENIDEA_TEST_SQLSERVER", "sqlserver") else { return };
     let parts = server.splitn(4, ':');
     let source = |database: &str| DataSource {
         driver: DbDriver::SqlServer,
@@ -297,7 +297,7 @@ async fn sqlserver_introspection_works_under_a_case_sensitive_collation() {
 }
 
 async fn manager(tmp: &tempfile::TempDir) -> Option<DbManager> {
-    let server = std::env::var("OPENIDEA_TEST_SQLSERVER").ok()?;
+    let server = needs::variable("OPENIDEA_TEST_SQLSERVER", "sqlserver")?;
     let mut parts = server.splitn(4, ':');
     let root = tmp.path().to_path_buf();
     let ssh = std::sync::Arc::new(ide_ssh::SshManager::new(root.join("ssh-passwords.json")));
