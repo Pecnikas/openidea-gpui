@@ -1,5 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/agent.rs"]
+mod rig;
 
 mod agent;
 mod agent_cli;

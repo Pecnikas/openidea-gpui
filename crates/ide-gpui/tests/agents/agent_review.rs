@@ -1,14 +1,9 @@
 //! Review of an agent's edits in the editor (`agents.reviewEdits`), against a scripted agent that edits files.
 
-use crate::common;
-#[allow(dead_code)]
-#[path = "../common/agent.rs"]
-mod rig;
-
+use crate::rig::{self, AgentRig, agent_rig, click, shown, until};
 use gpui_kit::{Entity, Modifiers, TestAppContext, px};
 use ide_gpui::ai::agent::changes::review::{self, Answer, button_bounds};
 use ide_gpui::edit::editor::DocView;
-use rig::{AgentRig, agent_rig, click, shown, until};
 use std::path::PathBuf;
 
 const BASE: &str = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";

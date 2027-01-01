@@ -3,14 +3,10 @@
 #![cfg(unix)]
 
 use crate::common;
-#[allow(dead_code)]
-#[path = "../common/agent.rs"]
-mod rig;
-
+use crate::rig::{self, AgentRig, agent_rig, click};
 use gpui_kit::TestAppContext;
 use ide_agent::AgentProvider;
 use ide_gpui::ai::agent::settings::agents::{Update, provider_status, uses_managed_cli};
-use rig::{AgentRig, agent_rig, click};
 
 /// `npm view` prints the version in `latest`; `npm install` lays that version out under the prefix it is given.
 const NPM: &str = r#"#!/bin/sh
