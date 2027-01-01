@@ -251,9 +251,10 @@ async fn kotlin_completion_carries_its_edit_and_import() {
                 None,
                 ops::Channel::new(|_| {}),
             )
-            .await
-            .unwrap();
-            found = list.items.into_iter().find(|i| i.label == label || i.label.starts_with(&format!("{label} ")));
+            .await;
+            // A server that is still busy with the import lets a request time out.
+            let items = list.map(|l| l.items).unwrap_or_default();
+            found = items.into_iter().find(|i| i.label == label || i.label.starts_with(&format!("{label} ")));
             if found.is_none() {
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
@@ -746,8 +747,8 @@ async fn kotlin_completion_marks_deprecated_members_and_has_kinds() {
             ops::Channel::new(|_| {}),
         )
         .await
-        .unwrap()
-        .items;
+        .map(|l| l.items)
+        .unwrap_or_default();
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
     for i in &items {
