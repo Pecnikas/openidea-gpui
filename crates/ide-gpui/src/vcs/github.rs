@@ -1,6 +1,5 @@
-//! GitHub views: the accounts page (Settings › Version Control › GitHub of the web, `GithubSettingsPage.tsx`):
-//! the `gh` keyring accounts with their status against the project's repository and the account the project uses
-//! (`vcs.github.account`), which the pull requests and the commit checks then run as.
+//! GitHub views: the accounts page: the `gh` keyring accounts with their status against the project's repository and
+//! the account the project uses (`vcs.github.account`), which the pull requests and the commit checks then run as.
 
 pub mod actions;
 pub mod issues;

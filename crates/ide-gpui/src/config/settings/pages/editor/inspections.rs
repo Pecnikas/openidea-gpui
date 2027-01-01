@@ -1,5 +1,5 @@
-//! Editor › Inspections (web: `InspectionsBody.tsx`, `inspectionsModel.ts`): the profile in effect, its copies, import
-//! and export, and the inspections it turns on and off. All of it is staged in the dialog's [`Draft`] until Apply.
+//! Editor › Inspections: the profile in effect, its copies, import and export, and the inspections it turns on and off.
+//! All of it is staged in the dialog's [`Draft`] until Apply.
 
 use crate::app::locale::{message, text as tr};
 use crate::code::analysis::inspections::{self, BUILTINS, Profile};

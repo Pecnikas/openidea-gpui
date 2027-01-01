@@ -22,18 +22,19 @@ pub struct Lookup {
 /// How far before a lookup its receiver is searched.
 const REACH: usize = 400;
 
-static CALL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"\bfind(Library|Bundle|Version|Plugin)\s*\(\s*["']([\w.-]*)"#).unwrap());
+static CALL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"\bfind(Library|Bundle|Version|Plugin)\s*\(\s*["']([\w.-]*)"#).expect("a valid pattern")
+});
 static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?s)//[^\n]*|/\*.*?(?:\*/|$)|""".*?(?:"""|$)|'''.*?(?:'''|$)|"(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?"#,
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 
 /// Whether a Kotlin, Java or Groovy source is build logic that looks up catalog entries.
 fn has_lookups(text: &str) -> bool {
-    static GRADLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\borg\.gradle\b").unwrap());
+    static GRADLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\borg\.gradle\b").expect("a valid pattern"));
     CALL.is_match(text) && GRADLE.is_match(text)
 }
 
@@ -63,8 +64,9 @@ fn code_of(text: &str, strings: bool) -> String {
 
 /// Where the declaration that `from` is in ends: at a line break, unless the expression goes on.
 fn declaration_end(code: &str, from: usize) -> usize {
-    static BY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bby\s*$").unwrap());
-    static GOES_ON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:\??\.|[=:{]|by\b|get\s*\()").unwrap());
+    static BY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bby\s*$").expect("a valid pattern"));
+    static GOES_ON: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*(?:\??\.|[=:{]|by\b|get\s*\()").expect("a valid pattern"));
     let (mut depth, mut last) = (0usize, ' ');
     for (i, c) in code[from..].char_indices().map(|(i, c)| (from + i, c)) {
         match c {
@@ -91,7 +93,8 @@ fn declaration_end(code: &str, from: usize) -> usize {
 /// The catalog `name` holds at `pos`: `val name = ….named("libs")`, also as a getter or `by lazy { … }`. The closest
 /// declaration above counts, or one below (a property). A parameter hides others.
 fn assigned_catalog(code: &str, name: &str, pos: usize) -> Option<String> {
-    static NAMED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bnamed\s*\(\s*(?:"(\w+)"|'(\w+)')\s*\)"#).unwrap());
+    static NAMED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\bnamed\s*\(\s*(?:"(\w+)"|'(\w+)')\s*\)"#).expect("a valid pattern"));
     let declaration = Regex::new(&format!(
         r"\b(?:val|var|def|final|VersionCatalog)\s+(?:VersionCatalog\s+)?(?:\w+\.)*({name})\b|\b({name})\s*:\s*VersionCatalog\b"
     ))
@@ -107,15 +110,16 @@ fn assigned_catalog(code: &str, name: &str, pos: usize) -> Option<String> {
 
 /// The lookup whose alias byte `pos` is in or next to.
 pub fn at(text: &str, pos: usize) -> Option<Lookup> {
-    static NAMED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\bnamed\s*\(\s*(?:"(\w+)"|'(\w+)')\s*\)\s*\??\.\s*$"#).unwrap());
-    static RECEIVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\w+)\s*(?:\(\s*\)\s*)?\??\.\s*$").unwrap());
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"\bnamed\s*\(\s*(?:"(\w+)"|'(\w+)')\s*\)\s*\??\.\s*$"#).expect("a valid pattern")
+    });
+    static RECEIVER: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(\w+)\s*(?:\(\s*\)\s*)?\??\.\s*$").expect("a valid pattern"));
     let line = text[..pos].rfind('\n').map_or(0, |i| i + 1);
     let end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
-    let call = CALL.captures_iter(&text[line..end]).find(|m| {
-        let alias = m.get(2).unwrap().range();
-        (line + alias.start..=line + alias.end).contains(&pos)
-    })?;
+    let call = CALL
+        .captures_iter(&text[line..end])
+        .find(|m| m.get(2).is_some_and(|alias| (line + alias.start()..=line + alias.end()).contains(&pos)))?;
     let (kind, alias) = (&call[1], call.get(2)?);
     let range = line + alias.start()..line + alias.end();
     // A computed name (`"lib-$name"`) names no entry.
@@ -151,7 +155,8 @@ pub fn at(text: &str, pos: usize) -> Option<Lookup> {
 /// a literal path.
 fn includes_build(outer: &Path, settings: &str, dir: &Path) -> bool {
     static INCLUDE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\bincludeBuild\s*\(?\s*(?:file\s*\(\s*)?(?:"([^"$\n]+)"|'([^'\n]+)')\s*(.?)"#).unwrap()
+        Regex::new(r#"\bincludeBuild\s*\(?\s*(?:file\s*\(\s*)?(?:"([^"$\n]+)"|'([^'\n]+)')\s*(.?)"#)
+            .expect("a valid pattern")
     });
     let same =
         |path: &Path| dunce::canonicalize(path).ok().zip(dunce::canonicalize(dir).ok()).is_some_and(|(a, b)| a == b);
