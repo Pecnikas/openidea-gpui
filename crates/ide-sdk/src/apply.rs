@@ -6,25 +6,25 @@ mod java;
 mod maven;
 mod run;
 mod typescript;
-pub(crate) use gradle::{
-    add_gradle_installations, gradle_distribution_version, gradle_import_env, is_gradle_build, jdtls_gradle_command,
-    kotlin_gradle_jvm, resolve_gradle_command,
-};
+pub(crate) use gradle::{add_gradle_installations, is_gradle_build, resolve_gradle_command};
 pub use gradle::{
     add_gradle_toolchain_env, configure_gradle_classpath, configure_gradle_import, configure_gradle_runtime,
     configure_gradle_toolchains, configure_kotlin_gradle_jvm, gradle_build_env, gradle_command, gradle_env,
     gradle_jdk_to_download, hold_gradle_import_without_toolchain, missing_gradle_toolchain,
     refresh_buildship_toolchain_args,
 };
+#[cfg(test)]
+pub(crate) use gradle::{gradle_distribution_version, gradle_import_env, jdtls_gradle_command, kotlin_gradle_jvm};
 pub use java::{
     SERIAL_VERSION_INSPECTION, configure_java_analyzer_exclusions, configure_java_analyzer_hard_wrap,
     configure_java_analyzer_libraries, configure_java_compiler, configure_java_compiler_with_level,
     effective_java_language_level, jdbc_jdks, jdtls_jdk, maven_build_env, maven_jdk, module_jdk, project_jdk,
 };
+#[cfg(test)]
+pub(crate) use maven::{MVN, maven_user_settings_for_m2e_in, settings_repository, with_local_repository};
 pub(crate) use maven::{
-    MVN, add_maven_options, configured_maven, default_maven_repository_in, generated_maven_goal, m2e_user_settings,
-    maven_goal_prefix, maven_option_flag, maven_option_groups, maven_user_settings, maven_user_settings_for_m2e_in,
-    plain_maven, settings_repository, with_local_repository,
+    add_maven_options, configured_maven, default_maven_repository_in, generated_maven_goal, m2e_user_settings,
+    maven_goal_prefix, maven_option_flag, maven_option_groups, maven_user_settings, plain_maven,
 };
 pub use maven::{
     apply_maven_env, configure_maven_import, configure_maven_sources, default_maven_repository, maven_command,

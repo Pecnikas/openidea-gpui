@@ -25,7 +25,7 @@ pub(crate) const INTERFACES: &[&str] = &[
     "ThreadFactory",
 ];
 
-pub(crate) fn vis(m: &Mods, public_default: bool) -> &'static str {
+fn vis(m: &Mods, public_default: bool) -> &'static str {
     if m.has("private") {
         "private "
     } else if m.has("protected") {
@@ -37,7 +37,7 @@ pub(crate) fn vis(m: &Mods, public_default: bool) -> &'static str {
     }
 }
 
-pub(crate) fn property_of(method: &str) -> Option<String> {
+fn property_of(method: &str) -> Option<String> {
     let rest = ["get", "set", "is"].iter().find_map(|p| method.strip_prefix(p))?;
     let mut chars = rest.chars();
     let first = chars.next().filter(|c| c.is_uppercase())?;

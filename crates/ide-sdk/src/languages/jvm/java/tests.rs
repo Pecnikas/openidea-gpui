@@ -387,7 +387,7 @@ fn slow_java_probe_does_not_hold_the_cache_lock() {
         // Another test can hold it for a moment, but not for half as long as this probe runs.
         let free = (0..100).any(|_| {
             std::thread::sleep(Duration::from_millis(10));
-            JAVA_PROBES.try_lock().is_ok()
+            JAVA_PROBES.try_lock().is_some()
         });
         assert!(free, "a running java -version must not lock out cached or unrelated probes");
         assert!(probe.join().unwrap());

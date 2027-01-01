@@ -7,7 +7,7 @@ use crate::*;
 /// for the same result instead of failing with "already being installed".
 /// A second Settings window (its own JS state) hits this when it re-installs
 /// while a first window's install is still running.
-struct InstallSlot {
+pub(crate) struct InstallSlot {
     pub(crate) cancel: CancellationToken,
     pub(crate) listeners: Mutex<Vec<mpsc::SyncSender<InstallEvent>>>,
     pub(crate) result: std::sync::OnceLock<IdeResult<ToolInfo>>,

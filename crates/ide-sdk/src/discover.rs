@@ -12,18 +12,23 @@ use crate::{Sdk, SdkKind, bin_dir, exe, home_dir, pinned, venv_of};
 use ide_core::process::{host_var_os, host_var_os_in};
 use ide_core::version_managers::{self, Tool};
 pub use jvm::jdk_sdk;
-pub(crate) use jvm::{jdk, maven, release_value};
+pub(crate) use jvm::{jdk, maven};
 pub(crate) use native::{dotnet, dotnet_sdks, go, rust, xcode, zig};
+#[cfg(test)]
+pub(crate) use node::node_source;
+#[cfg(any(windows, test))]
+pub(crate) use node::nvm_windows_nodes;
+pub(crate) use node::package_managers;
 pub use node::{detect_node, node_version};
-pub(crate) use node::{node_source, nvm_windows_nodes, package_managers};
 use parking_lot::Mutex;
-pub(crate) use php::{is_versioned_php_name, php, php_source, versioned_php_in};
-pub(crate) use probes::{Fingerprint, Probe, VersionCache, fingerprint, is_shim, version_cached};
+pub(crate) use php::php;
+#[cfg(test)]
+pub(crate) use php::{is_versioned_php_name, php_source, versioned_php_in};
+pub(crate) use probes::{Fingerprint, Probe, fingerprint, is_shim, version_cached};
 pub use python::python_interpreter_sdk;
 pub(crate) use python::{
-    conda_env_home, conda_env_list_prefixes, conda_env_name, conda_exe, conda_exe_for, conda_run_env,
-    hatch_project_config, hatch_sdk, pipfile_dir, project_venv_python, python, python_sdk, python_sdk_from_version,
-    python_version, pyvenv_value, pyvenv_version, usable,
+    conda_env_home, conda_env_list_prefixes, conda_exe, conda_exe_for, conda_run_env, hatch_project_config, hatch_sdk,
+    pipfile_dir, project_venv_python, python, python_sdk, python_sdk_from_version, pyvenv_value, pyvenv_version,
 };
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};

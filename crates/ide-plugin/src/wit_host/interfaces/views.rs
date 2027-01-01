@@ -108,10 +108,11 @@ impl views::Host for StoreData {
         if let Err(e) = self.require_window() {
             return Ok(Err(e));
         }
+        let window = self.window()?;
         Ok(self
             .host
             .require_api("views.reply-diff-review", 24)
-            .and_then(|()| self.host.reply_diff_review(self.window()?, &request_id, reply.map(Into::into)))
+            .and_then(|()| self.host.reply_diff_review(window, &request_id, reply.map(Into::into)))
             .map_err(to_wit))
     }
 
@@ -143,10 +144,11 @@ impl views::Host for StoreData {
             views::ReviewSide::Right => crate::ReviewSide::Right,
         };
         let at = crate::DiffPosition { line, side };
+        let window = self.window()?;
         Ok(self
             .host
             .require_api("views.open-file-diff-at", 24)
-            .and_then(|()| self.host.open_diff(self.window()?, diff.into(), file_name, Some(at)))
+            .and_then(|()| self.host.open_diff(window, diff.into(), file_name, Some(at)))
             .map_err(to_wit))
     }
     fn open_revision_comparison(&mut self, comparison: views::RevisionComparison) -> Fallible<()> {

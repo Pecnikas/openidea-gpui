@@ -46,19 +46,24 @@ use crate::wit_host::{
     indexing_bindings, inlay_bindings, providers_bindings, semantic_bindings, syntax_bindings,
     syntax_decoration_bindings, views_bindings,
 };
-pub(crate) use engine::{Lazy, link_error};
+#[cfg(test)]
+pub(crate) use engine::Lazy;
+pub(crate) use engine::link_error;
 pub use engine::{PluginEngine, check_api, component_api, host_api};
+#[cfg(test)]
 pub(crate) use events::event_to_wit;
 use ide_core::CancellationToken;
 use ide_core::ipc_path::to_ipc;
 use ide_extension::Capability;
 use parking_lot::Mutex;
-pub(crate) use providers::{MAX_PROVIDER_ITEMS, code_action_to_wit, edit_from_wit};
+pub(crate) use providers::{MAX_PROVIDER_ITEMS, edit_from_wit};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-pub(crate) use views::{MAX_VIEW_ITEMS, event_to_wit_view, view_from_wit};
+#[cfg(test)]
+pub(crate) use views::view_from_wit;
+pub(crate) use views::{MAX_VIEW_ITEMS, event_to_wit_view};
 use wasmtime::component::{Component, HasSelf, Linker, Resource, ResourceTable};
 use wasmtime::{Config, Engine, Store, UpdateDeadline};
 use wasmtime_wasi::{WasiCtx, WasiCtxView, WasiView};

@@ -20,28 +20,37 @@ mod rust;
 mod zig;
 use crate::exe;
 use crate::exec::{QueryOutcome, query_in, query_in_cancellable, query_in_cancellable_outcome, which};
+#[cfg(test)]
+pub(crate) use cache::cached;
 pub(crate) use cache::{
     CACHE, Cached, CachedPythonProbe, FAILED_CARGO_CACHE, FailedCargo, PYTHON_PROBE_CACHE, PYTHON_PROBE_CACHE_LIMIT,
     SOURCES_CACHE, SourceScan, Stamp, all_watched, cached_cancellable, cached_optional, canonical_or_owned,
     cargo_failure_stamp, cargo_home_dir, cargo_workspace, is_watched_path, last_found, stamp,
 };
 pub use cache::{WatchedLibraryRoot, invalidate_go, invalidate_watched_paths, watch_library_root};
-pub(crate) use go::{go_groups, parse_go_modules};
+pub(crate) use go::go_groups;
+#[cfg(test)]
+pub(crate) use go::parse_go_modules;
 use ide_core::CancellationToken;
 use ide_core::settings::Settings;
-pub(crate) use jvm::{
-    classpath_entries, classpath_groups, gradle_jar, gradle_user_home, jdk_groups, jdk_library, jdk_name,
-    jdk_suggested_name, project_structure_groups, release_value,
-};
+#[cfg(test)]
+pub(crate) use jvm::dependency_libraries;
+#[cfg(test)]
+pub(crate) use jvm::{classpath_entries, jdk_library, jdk_name, jdk_suggested_name};
+pub(crate) use jvm::{classpath_groups, jdk_groups, project_structure_groups};
 pub use jvm::{dependency_groups, library_class_paths, published_version_catalog};
 pub use node::node_libraries;
 pub(crate) use node::{node_groups, package_dependencies};
 use parking_lot::Mutex;
-pub(crate) use python::{parse_python_paths, python_groups, python_library_paths, python_probe_version};
+pub(crate) use python::python_groups;
+#[cfg(test)]
+pub(crate) use python::{parse_python_paths, python_library_paths, python_probe_version};
 pub use python::{python_libraries, python_sys_path};
 use quick_xml::{Reader, XmlVersion, events::Event};
 pub use rust::cargo_packages;
-pub(crate) use rust::{cargo_lock_roots, parse_cargo_metadata, rust_groups};
+pub(crate) use rust::rust_groups;
+#[cfg(test)]
+pub(crate) use rust::{cargo_lock_roots, parse_cargo_metadata};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;

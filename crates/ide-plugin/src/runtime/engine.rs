@@ -12,7 +12,7 @@ pub(crate) struct Lazy<T> {
 }
 
 impl<T> Default for Lazy<T> {
-    pub(crate) fn default() -> Self {
+    fn default() -> Self {
         Self { value: OnceLock::new(), making: Mutex::new(()) }
     }
 }

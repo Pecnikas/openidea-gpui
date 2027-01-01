@@ -8,14 +8,14 @@ const INDEX_CACHE_LIMIT: usize = 16;
 /// What [`configured_index`] depends on besides the interpreter: the installer kind, the
 /// package-index environment variables, the project and the configuration files.
 #[derive(PartialEq)]
-struct IndexStamp {
+pub(crate) struct IndexStamp {
     pub(crate) uv: bool,
     pub(crate) project_root: Option<PathBuf>,
     pub(crate) env: Vec<(&'static str, Option<OsString>)>,
     pub(crate) files: crate::libraries::Stamp,
 }
 
-struct CachedIndex {
+pub(crate) struct CachedIndex {
     pub(crate) fingerprint: crate::discover::Fingerprint,
     pub(crate) stamp: IndexStamp,
     pub(crate) index: Option<String>,

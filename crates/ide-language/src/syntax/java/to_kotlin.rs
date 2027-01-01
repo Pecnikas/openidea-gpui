@@ -9,7 +9,7 @@ mod expressions;
 mod statements;
 mod types;
 use crate::Syntax;
-pub(crate) use declarations::{INTERFACES, property_of, vis};
+pub(crate) use declarations::INTERFACES;
 use ide_core::LanguageId;
 use serde::{Deserialize, Serialize};
 use specta::Type;
