@@ -54,7 +54,7 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "kotlin" => "file-kotlin-script",
         "zig" | "zig-application" => "file-zig",
         "native" => "file-binary",
-        "python" | "pytest" | "unittest" | "doctest" | "django" | "sphinx" => "file-python",
+        kind if ide_run::is_python_kind(kind) => "file-python",
         "phpunit" | "composer" => "file-php",
         "dart-command" => "file-dart",
         _ if is_test => "check",

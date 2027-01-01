@@ -1917,6 +1917,9 @@ mod tests {
         assert_eq!(config_icon("cargo", false), "file-cargo");
         assert_eq!(config_icon("cargo", true), "file-cargo", "a test configuration shows its tool");
         assert_eq!(config_icon("gizmo", true), "check", "one without an icon of its own");
+        for kind in ["python", "pytest", "django", "django-test", "flask", "fastapi", "celery", "sphinx"] {
+            assert_eq!(config_icon(kind, kind == "django-test"), "file-python", "{kind}");
+        }
     }
 
     #[test]
