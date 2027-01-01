@@ -25,7 +25,7 @@ A mutant is code nobody has read. One in `ide-db` turned a process id into 1, an
 
 ## The plan
 
-`scripts/mutants/plan.toml` lists the crates, the test targets that judge each one, the size of its sample, and what is left out with the reason. A new crate belongs in it.
+`scripts/mutants/plan.toml` lists the crates, the test targets that judge each one, the size of its sample, and what is left out with the reason. A new crate belongs in it. When a file or a test target that it names has moved, the run stops and says which: an exclude that matches nothing would let its mutants through.
 
 The same commit and the same plan give the same mutants in the same order, on every machine: a sample is chosen by a hash of each mutant's name, without line numbers, so a mutant stays in it when code above it moves. The toolchain comes from `mise.toml`, the tools are pinned in `scripts/mutants/Dockerfile`, property tests use a fixed seed, and time limits are multiples of what the unchanged crate takes. Only the number of workers follows the CPUs and the memory of the machine.
 

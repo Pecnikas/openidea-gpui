@@ -12,7 +12,7 @@ use ide_core::CancellationToken;
 use ide_core::cli_process::{CliTool, Decoding, Input};
 use parking_lot::Mutex;
 
-use crate::TerminalId;
+use ide_core::TerminalId;
 
 const FISH: CliTool = CliTool::new("fish", Decoding::Utf8Lossy);
 const TIME_LIMIT: Duration = Duration::from_secs(1);

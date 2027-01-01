@@ -30,9 +30,7 @@ fn go_module_fallback_respects_exclusions_cancellation_and_explicit_workspaces()
 
 #[test]
 fn go_workspace_build_commands_compile_members_with_local_dependencies() {
-    let Some(go) = ide_core::process::find_executable("go", &ide_core::tool_path::search_path()) else {
-        return;
-    };
+    let Some(go) = ide_core::needs::program("go") else { return };
     let tmp = tempfile::tempdir().unwrap();
     let root = &tmp.path().join("workspace");
     write(root, "go.work", "go 1.22\nuse (\n ./app\n ./lib\n ../external\n)\n");

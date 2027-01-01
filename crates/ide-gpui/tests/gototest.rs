@@ -357,7 +357,7 @@ fn ruby_fixture_opens_its_only_spec_and_goes_back_from_its_minitest_test(cx: &mu
 
 #[gpui_kit::test]
 fn a_go_to_chooser_shows_the_file_color_of_tests(cx: &mut TestAppContext) {
-    use ide_gpui::ui::quick::Item;
+    use ide_gpui::navigate::quick::Item;
     let mut rig = common::rig_with(cx, &[("src/a.go", b"package a\n"), ("src/a_test.go", b"package a\n")]);
     let item = |name: &str| Item {
         label: name.into(),
