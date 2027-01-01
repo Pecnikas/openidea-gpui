@@ -61,6 +61,10 @@
 	"as"
 ] @keyword
 
+(type_modifiers "suspend" @keyword)
+(context_parameters "context" @keyword)
+(backing_field "field" @keyword)
+
 (class_declaration name: (identifier) @type)
 (object_declaration name: (identifier) @type)
 (companion_object name: (identifier) @type)
