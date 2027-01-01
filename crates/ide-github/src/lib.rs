@@ -7,11 +7,11 @@
 
 mod account;
 mod model;
-mod process;
 
 pub use account::{GhAccountRepo, GhAccountRepos, account_repositories, parse_account_repos};
 pub use model::*;
 
+use ide_core::cli_process::{CliTool, Decoding, Input, Stream};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_vcs::Repo;
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,8 @@ use std::process::Command;
 use std::time::Duration;
 
 /// API calls normally answer within a few seconds.
+pub(crate) const GH: CliTool = CliTool::new("gh", Decoding::Utf8Lossy);
+
 const QUICK: Duration = Duration::from_secs(60);
 
 /// Locates the gh executable (GUI apps on macOS have a minimal `PATH`, and the IDE can
@@ -79,7 +81,7 @@ fn failure(stderr: &str, stdout: &str) -> IdeError {
 }
 
 fn run(root: &Path, args: &[&str]) -> IdeResult<String> {
-    let out = process::run(command(root, args)?, QUICK, None)?;
+    let out = GH.run(command(root, args)?, QUICK, None)?;
     if out.success { Ok(out.stdout) } else { Err(failure(&out.stderr, &out.stdout)) }
 }
 
@@ -90,8 +92,8 @@ fn run_streaming(
     on_output: &dyn Fn(String),
 ) -> IdeResult<String> {
     let mut stdout = String::new();
-    let (ok, stderr) = process::stream(command(root, args)?, cancel, &mut |stream, line| {
-        if stream == process::Stream::Stdout {
+    let (ok, stderr) = GH.stream(command(root, args)?, cancel, &mut |stream, line| {
+        if stream == Stream::Stdout {
             stdout.push_str(&line);
             stdout.push('\n');
         }
@@ -122,7 +124,7 @@ pub fn availability(root: &Path) -> GhAvailability {
     let (repo, login) = std::thread::scope(|s| {
         let repo = s.spawn(|| {
             let cmd = command(root, &["repo", "view", "--json", REPO_FIELDS])?;
-            process::run(cmd, QUICK, None)
+            GH.run(cmd, QUICK, None)
         });
         let login = s.spawn(|| run(root, &["api", "user", "--jq", ".login"]));
         (repo.join(), login.join())
@@ -375,7 +377,7 @@ pub fn api(root: &Path, req: &GhApiRequest) -> IdeResult<String> {
     let mut args = api_args(req)?;
     let run = |args: &[String]| {
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        process::run_with_input(command(root, &refs)?, req.body.as_deref(), QUICK, None)
+        GH.run_with_input(command(root, &refs)?, req.body.as_deref().map(Input::Threaded), QUICK, None)
     };
     let mut out = run(&args)?;
     // Recent gh refuses plain-text bodies with terminal escape sequences (coloured Actions job

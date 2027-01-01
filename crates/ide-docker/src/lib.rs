@@ -12,14 +12,13 @@ pub mod dockerignore;
 mod engine;
 mod model;
 mod podman;
-mod process;
 
 pub use connection::*;
 pub use model::*;
 
+use ide_core::cli_process::{CliTool, Decoding, Input, Stream};
 use ide_core::container::is_podman;
 use ide_core::{CancellationToken, IdeError, IdeResult};
-use process::Stream;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::{Path, PathBuf};
@@ -29,6 +28,8 @@ use std::time::Duration;
 
 /// Listing and lifecycle commands normally answer in well under a second; a
 /// wedged daemon must not keep a worker thread forever.
+const DOCKER: CliTool = CliTool::new("docker", Decoding::ToolOutput);
+
 const QUICK: Duration = Duration::from_secs(20);
 /// Stop / restart wait for the container's grace period (10 s by default).
 const LIFECYCLE: Duration = Duration::from_secs(90);
@@ -167,7 +168,7 @@ fn command(ep: &ResolvedEndpoint<'_>, args: &[&str]) -> IdeResult<Command> {
 
 /// Runs a docker command, mapping a non-zero exit to an error with docker's message.
 fn run(ep: &ResolvedEndpoint<'_>, args: &[&str], timeout: Duration) -> IdeResult<String> {
-    let out = process::run(command(ep, args)?, timeout, None)?;
+    let out = DOCKER.run(command(ep, args)?, timeout, None)?;
     if out.success { Ok(out.stdout) } else { Err(failure(args, &out.stderr, &out.stdout)) }
 }
 
@@ -210,7 +211,7 @@ fn availability_for(ep: &ResolvedEndpoint<'_>) -> DockerAvailability {
     let Ok(cmd) = command(ep, &["version", "--format", "{{json .}}"]) else {
         return DockerAvailability::NotInstalled;
     };
-    match process::run(cmd, Duration::from_secs(15), None) {
+    match DOCKER.run(cmd, Duration::from_secs(15), None) {
         Ok(out) => parse_version(&out.stdout, &out.stderr, out.success),
         Err(e) => DockerAvailability::DaemonDown { message: e.message, context: None },
     }
@@ -595,7 +596,7 @@ fn stream_logs(
         args.push("--timestamps");
     }
     args.push(id);
-    let (ok, stderr) = process::stream(command(ep, &args)?, cancel, &mut |stream, text| {
+    let (ok, stderr) = DOCKER.stream(command(ep, &args)?, cancel, &mut |stream, text| {
         on_line(DockerLogLine { stderr: stream == Stream::Stderr, text })
     })?;
     if ok { Ok(()) } else { Err(failure(&args, &stderr.join("\n"), "")) }
@@ -605,7 +606,7 @@ fn stream_logs(
 pub fn watch_events(ep: &DockerEndpoint, cancel: &CancellationToken, on_event: &dyn Fn(DockerEvent)) -> IdeResult<()> {
     let args = ["events", "--format", "{{json .}}"];
     let ep = &resolve(ep);
-    let (ok, stderr) = process::stream(command(ep, &args)?, cancel, &mut |stream, line| {
+    let (ok, stderr) = DOCKER.stream(command(ep, &args)?, cancel, &mut |stream, line| {
         if stream == Stream::Stdout
             && let Some(e) = parse_event(&line)
         {
@@ -648,7 +649,7 @@ fn run_streaming(
     if let Some(dir) = config {
         registry_config(&mut cmd, dir);
     }
-    let (ok, stderr) = process::stream(cmd, cancel, &mut |_, line| {
+    let (ok, stderr) = DOCKER.stream(cmd, cancel, &mut |_, line| {
         if !line.trim().is_empty() {
             on_output(line);
         }
@@ -745,7 +746,7 @@ fn login_in(
     }
     let mut cmd = command(ep, &args)?;
     registry_config(&mut cmd, config);
-    let out = process::run_with_input(cmd, QUICK, cancel, Some(&auth.password))?;
+    let out = DOCKER.run_with_input(cmd, Some(Input::Inline(&auth.password)), QUICK, cancel)?;
     if out.success {
         Ok(out.stdout.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("Login Succeeded").to_owned())
     } else {
@@ -972,7 +973,7 @@ pub fn compose_config(ep: &DockerEndpoint, dir: &Path, files: &[String]) -> IdeR
     let ep = &resolve(ep);
     let mut cmd = command(ep, &args)?;
     cmd.current_dir(dir);
-    let out = process::run(cmd, QUICK, None)?;
+    let out = DOCKER.run(cmd, QUICK, None)?;
     if out.success { Ok(out.stdout) } else { Err(failure(&args, &out.stderr, &out.stdout)) }
 }
 
@@ -991,7 +992,7 @@ pub fn cli(
     if let Some(dir) = dir {
         cmd.current_dir(dir);
     }
-    let out = process::run(cmd, timeout, cancel)?;
+    let out = DOCKER.run(cmd, timeout, cancel)?;
     if out.success { Ok(out.stdout) } else { Err(failure(&args, &out.stderr, &out.stdout)) }
 }
 
