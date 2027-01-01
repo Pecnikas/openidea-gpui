@@ -6661,7 +6661,6 @@ dependencies = [
  "ide-formats",
  "ide-github",
  "ide-gitlab",
- "ide-gpui",
  "ide-host",
  "ide-http",
  "ide-index",
