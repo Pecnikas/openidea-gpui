@@ -1,9 +1,9 @@
 //! What stands out in Go strings besides SQL: the verbs of a format, JSON, regular expressions, the keys and options of
 //! a struct's tags, and the method and parameters of a route. Go's own grammar has one colour for a whole string.
 
-use super::super::highlight::SyntaxHighlightKind as K;
-use super::super::java_embedded::Tokens;
 use super::{Host, children};
+use crate::syntax::java::embedded::Tokens;
+use crate::syntax::structure::highlight::SyntaxHighlightKind as K;
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;

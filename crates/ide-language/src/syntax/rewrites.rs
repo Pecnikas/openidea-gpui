@@ -2,7 +2,7 @@
 //! Python and Cargo.toml share.
 
 use super::intentions::Ask;
-use super::python_intentions::PythonIntention;
+use super::python::intentions::PythonIntention;
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
@@ -15,10 +15,10 @@ pub type Edit = (Range<usize>, String);
 pub(crate) fn find(ask: &Ask, out: &mut Vec<super::Intention>) {
     let (Some(at), Some(tree), text) = (ask.caret(), ask.tree, ask.text) else { return };
     let found = match ask.lang {
-        "php" => super::php_rewrites::rewrites(tree, text, at, ask.style),
-        "go" => super::go_tags::rewrites(tree, text, at),
-        "ruby" => super::ruby_blocks::rewrite_at(tree, text, at)
-            .or_else(|| super::ruby_conditions::rewrite_at(tree, text, at))
+        "php" => super::php::rewrites::rewrites(tree, text, at, ask.style),
+        "go" => super::go::tags::rewrites(tree, text, at),
+        "ruby" => super::ruby::blocks::rewrite_at(tree, text, at)
+            .or_else(|| super::ruby::conditions::rewrite_at(tree, text, at))
             .into_iter()
             .collect(),
         _ => Vec::new(),

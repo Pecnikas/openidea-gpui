@@ -2,7 +2,7 @@
 //! pattern wins for a node, and no predicates the editor does not know.
 
 use super::grammars::SPECS;
-use super::highlight::{Paint, SyntaxHighlightKind as K, lua_pattern_to_regex, paint_for};
+use super::structure::highlight::{Paint, SyntaxHighlightKind as K, lua_pattern_to_regex, paint_for};
 use tree_sitter::Language;
 
 /// Parts of the node kinds that call a function.
