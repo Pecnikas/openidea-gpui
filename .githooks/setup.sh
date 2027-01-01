@@ -1,6 +1,6 @@
 #!/bin/sh
-# Turns on the hooks of this folder for this clone. Run it once after cloning; Claude Code runs it at the
-# start of a session (.claude/settings.json).
+# Turns on the hooks of this folder for this clone. Run it once after cloning; Claude Code and Codex run it at the
+# start of a session (.agents/hooks/session-start.sh).
 set -eu
 cd "$(dirname "$0")/.."
 git config core.hooksPath .githooks
