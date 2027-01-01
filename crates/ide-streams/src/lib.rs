@@ -1,5 +1,7 @@
 //! Java Stream Debugger engine. Pure computation: no IO, no debugger transport.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod catalog;
 mod chain;
 mod model;
