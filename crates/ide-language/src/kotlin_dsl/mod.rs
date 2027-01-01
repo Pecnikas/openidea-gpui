@@ -440,6 +440,11 @@ impl<'t> Reader<'t> {
                     next = close;
                 }
                 Kind::Close(_) => return None,
+                // `<T : Any>` has no supertypes.
+                Kind::Symbol if self.is(next, "<") => {
+                    next = self.type_arguments(next).unwrap_or(next + 1);
+                    continue;
+                }
                 Kind::Symbol if self.is(next, ":") => constructor = true,
                 Kind::Symbol if self.is(next, "=") => return None,
                 Kind::Word if matches!(self.word(next), "fun" | "val" | "var" | "class" | "interface" | "import") => {
@@ -745,8 +750,10 @@ impl<'t> Reader<'t> {
             (0, _) => KotlinRole::PackageProperty,
             (_, Some(_)) if mutable => KotlinRole::MutableProperty,
             (_, Some(_)) => KotlinRole::InstanceProperty,
-            // A parameter of a constructor; its own grammar rule colours it.
-            (b'(', _) => return at + 1,
+            // `when (val a = …)` declares a variable, which is plain.
+            (b'(', _) if !self.is(at + 2, ":") => return at + 1,
+            (b'(', _) if mutable => KotlinRole::MutableProperty,
+            (b'(', _) => KotlinRole::InstanceProperty,
             _ => {
                 declare(&mut frame.locals, name, mutable);
                 if mutable {
@@ -1123,10 +1130,13 @@ impl<'t> Reader<'t> {
             return known(KotlinRole::SuspendCall);
         }
         let block = used.block.is_some() && used.arguments.is_none() && WITH_BLOCK.contains(&name);
+        let of_collection = matches!(name, "plus" | "minus")
+            && receiver
+                .is_some_and(|r| matches!(r, "listOf" | "setOf" | "mapOf" | "emptyList" | "emptySet" | "emptyMap"));
         // `getString().toInt()`: that of a number is a member.
         let of_string = matches!(name, "toInt" | "toLong" | "toDouble" | "toBoolean" | "trim" | "lowercase")
             && receiver.is_some_and(|r| r.ends_with("String") || r.ends_with("Text"));
-        if receiver.is_some() && (EXTENSIONS.contains(&name) || block || of_string) {
+        if receiver.is_some() && (EXTENSIONS.contains(&name) || block || of_string || of_collection) {
             return known(KotlinRole::ExtensionCall);
         }
         None
