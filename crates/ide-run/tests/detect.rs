@@ -249,6 +249,82 @@ fn cargo_multiple_bins() {
 }
 
 #[test]
+fn cargo_examples_and_benchmarks_run_with_their_features() {
+    let manifest = "[package]\nname = \"app\"\n[[bin]]\nname = \"admin\"\npath = \"src/admin.rs\"\n\
+                    required-features = [\"cli\"]\n[[example]]\nname = \"show\"\npath = \"examples/demo.rs\"\n\
+                    required-features = [\"ui\", \"net\"]\n[[example]]\nname = \"plugin\"\ncrate-type = [\"cdylib\"]\n\
+                    [[bench]]\nname = \"speed\"\nharness = false\n";
+    let dir = project(&[
+        ("Cargo.toml", manifest),
+        ("src/lib.rs", ""),
+        ("src/admin.rs", ""),
+        ("examples/demo.rs", ""),
+        ("examples/plugin.rs", ""),
+        ("examples/plain.rs", ""),
+        ("examples/big/main.rs", ""),
+        ("examples/shared/mod.rs", ""),
+        ("examples/notes.md", ""),
+        ("benches/speed.rs", ""),
+    ]);
+    let c = detect(dir.path());
+    let listed: Vec<_> = c.iter().map(|c| (c.name.as_str(), cmdline(c))).collect();
+    assert_eq!(
+        listed.iter().map(|(name, line)| (*name, line.as_str())).collect::<Vec<_>>(),
+        [
+            ("cargo run admin", "cargo run --features cli"),
+            ("cargo run --example show", "cargo run --example show --features ui,net"),
+            ("cargo run --example big", "cargo run --example big"),
+            ("cargo run --example plain", "cargo run --example plain"),
+            ("cargo bench speed", "cargo bench --bench speed"),
+            ("cargo test", "cargo test"),
+            ("cargo build", "cargo build"),
+        ]
+    );
+    assert!(find(&c, "cargo:bench:app:speed").is_test);
+    assert_eq!(find(&c, "cargo:example:app:show").debug_adapter.as_deref(), Some("codelldb"));
+    let off = project(&[
+        ("Cargo.toml", "[package]\nname = \"app\"\nautoexamples = false\nautobenches = false\n"),
+        ("examples/demo.rs", ""),
+        ("benches/speed.rs", ""),
+    ]);
+    assert_eq!(ids(&detect(off.path())), ["cargo:test", "cargo:build"]);
+}
+
+#[test]
+fn many_examples_do_not_fill_the_list_of_a_cargo_workspace() {
+    let mut files = vec![
+        ("Cargo.toml".to_owned(), "[package]\nname = \"top\"\n[workspace]\nmembers = [\"crates/*\"]\n".to_owned()),
+        ("examples/tour.rs".to_owned(), String::new()),
+    ];
+    let add = |files: &mut Vec<(String, String)>, n: usize| {
+        files.push((format!("crates/p{n}/Cargo.toml"), format!("[package]\nname = \"p{n}\"\n")));
+        files.push((format!("crates/p{n}/examples/basic.rs"), String::new()));
+        files.push((format!("crates/p{n}/benches/speed.rs"), String::new()));
+    };
+    let listed = |files: &[(String, String)]| {
+        let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+        let c = detect(project(&files).path());
+        let of = |kind: &str| c.iter().filter(|c| c.id.starts_with(kind)).map(cmdline).collect::<Vec<_>>();
+        let names = c.iter().filter(|c| c.id.starts_with("cargo:example")).map(|c| c.name.clone()).collect::<Vec<_>>();
+        (of("cargo:example"), of("cargo:bench"), names)
+    };
+    add(&mut files, 0);
+    add(&mut files, 1);
+    let (examples, benches, names) = listed(&files);
+    assert_eq!(
+        examples,
+        ["cargo run -p top --example tour", "cargo run -p p0 --example basic", "cargo run -p p1 --example basic"]
+    );
+    assert_eq!(names[1..], ["cargo run --example basic (p0)", "cargo run --example basic (p1)"]);
+    assert_eq!(benches, ["cargo bench -p p0 --bench speed", "cargo bench -p p1 --bench speed"]);
+
+    (2..30).for_each(|n| add(&mut files, n));
+    let (examples, benches, _) = listed(&files);
+    assert_eq!(examples, ["cargo run -p top --example tour"], "the root package's own");
+    assert_eq!(benches, ["cargo bench --workspace"], "all of them at once");
+}
+
+#[test]
 fn cargo_workspace() {
     let dir = project(&[
         ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\", \"cli\"]\nexclude = [\"crates/skip\"]\n"),
