@@ -920,6 +920,48 @@ mod tests {
     }
 
     #[test]
+    fn what_the_user_takes_back_is_forgotten() {
+        let asked = req("1.0.0", "h", &["net:ask"], &["net:setting:url", "fs.read:setting:dir"]);
+        let (subject, url, dir) = (&asked.subject, asked.optional[0].clone(), asked.optional[1].clone());
+        let mut l = Ledger::in_memory();
+        l.confirm(&asked, &[url.clone(), dir.clone()], BTreeMap::new());
+        let before = l.get(subject).cloned();
+        assert!(l.remember_net_host(subject, "a.org"));
+        assert!(l.remember_setting_host(subject, &url, "b.org"));
+        assert!(l.remember_setting_fs_path(subject, &dir, "/data"));
+        assert!(l.forget_net_host(subject, "a.org"));
+        assert!(!l.forget_net_host(subject, "a.org"));
+        assert!(l.forget_setting_host(subject, &url));
+        assert!(l.forget_setting_fs_path(subject, &dir));
+        assert_eq!(l.get(subject).cloned(), before);
+
+        // Nothing is remembered for a grant that is gone, and a rolled back one returns as it was.
+        assert_eq!(l.remove(subject), before);
+        assert!(l.get(subject).is_none());
+        assert!(!l.remember_net_host(subject, "a.org"));
+        l.restore(subject, before.clone());
+        assert_eq!(l.get(subject).cloned(), before);
+        l.restore(subject, None);
+        assert!(l.get(subject).is_none());
+    }
+
+    #[test]
+    fn only_a_confirmed_grant_that_asks_remembers_a_host_or_a_folder() {
+        let r = req("1.0.0", "h", &["project.read"], &["net:ask", "fs.read:setting:dir"]);
+        let dir = r.optional[1].clone();
+        let mut l = Ledger::in_memory();
+        l.confirm(&r, &[], BTreeMap::new());
+        assert!(!l.remember_net_host(&r.subject, "a.org"));
+        assert!(!l.remember_setting_fs_path(&r.subject, &dir, "/data"));
+        l.confirm(&r, &r.optional, BTreeMap::new());
+        assert!(l.remember_net_host(&r.subject, "a.org"));
+        assert!(!l.remember_setting_fs_path(&r.subject, &Capability::NetAsk, "/data"));
+        l.grants.get_mut(&r.subject).unwrap().confirmed = false;
+        assert!(!l.remember_net_host(&r.subject, "b.org"));
+        assert!(!l.remember_setting_fs_path(&r.subject, &dir, "/data"));
+    }
+
+    #[test]
     fn a_program_chosen_for_a_project_is_pinned_there_only() {
         let tmp = tempfile::tempdir().unwrap();
         let program = |name: &str| {
