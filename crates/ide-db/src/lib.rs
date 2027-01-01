@@ -8,6 +8,8 @@ pub mod catalog;
 pub mod conn;
 mod console;
 mod engine;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod manager;
 mod model;
 pub mod source;
