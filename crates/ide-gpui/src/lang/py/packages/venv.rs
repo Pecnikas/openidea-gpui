@@ -1,4 +1,4 @@
-//! Create Virtual Environment (the "Generate new" side of `AddInterpreterDialog.tsx` of the web version): a
+//! Create Virtual Environment: a
 //! tool among the installed ones (venv, uv, Poetry, Pipenv, conda), the base interpreter, the location and
 //! whether the base's packages are inherited. The host creates the environment through
 //! `sdk_python_create_venv` as a background task after the dialog has closed, and the new interpreter becomes the
@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 
 actions!(python, [CreateVirtualEnvironment]);
 
-/// The tools in the web version's order, with the command each needs on PATH.
+/// The tools in the order of the dialog, with the command each needs on PATH.
 const TOOLS: [(VenvTool, &str, &str); 5] = [
     (VenvTool::Venv, "Virtualenv", ""),
     (VenvTool::Uv, "uv", "uv"),

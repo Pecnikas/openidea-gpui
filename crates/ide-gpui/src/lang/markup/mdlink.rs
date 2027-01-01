@@ -1,4 +1,4 @@
-//! Create Link in a Markdown file (`markdownLink.ts` of the web): the selection becomes the text of a link and the URL
+//! Create Link in a Markdown file: the selection becomes the text of a link and the URL
 //! in the clipboard its address, a selected URL the address of a link without text. In a link only its text is left.
 
 use crate::edit::actions::{Out, Sel};

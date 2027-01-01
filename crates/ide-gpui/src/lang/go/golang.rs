@@ -1,4 +1,4 @@
-//! Go commands of the project tree and editor menus (web: `features/run/goGenerate.ts`, `goActions.ts`):
+//! Go commands of the project tree and editor menus:
 //! `go generate` for a file, its package or one directive, and the `go mod` / `go work` commands.
 
 use crate::lang::go::gotargets::escape;
