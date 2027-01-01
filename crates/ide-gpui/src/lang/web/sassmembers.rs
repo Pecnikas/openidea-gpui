@@ -2,8 +2,8 @@
 //! bundler puts before every stylesheet): Go to Declaration and completion. The language server knows those of the open
 //! stylesheet only.
 
-use crate::edit::actions::{line_end, line_start};
 use ide_host::ops::nav::SassMember;
+use ide_text::{line_end, line_start};
 use ide_workspace::sass_members::SassMemberKind as Kind;
 use regex::{Captures, Regex};
 use std::ops::Range;

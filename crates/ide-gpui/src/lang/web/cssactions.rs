@@ -2,9 +2,9 @@
 //! properties of a shorthand to that shorthand. They read the text as `colors.rs` does, since the
 //! Sass and Less files have no grammar.
 
-use crate::edit::actions::line_start;
 use crate::edit::paint::colors::{self, code_of, sheets};
 use ide_language::Intention;
+use ide_text::line_start;
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;

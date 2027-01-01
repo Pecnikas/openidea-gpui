@@ -1,8 +1,8 @@
 //! Version catalog lookups by name, as convention plugins make them (the generated `libs.…` accessors don't exist
 //! there): `extensions.getByType<VersionCatalogsExtension>().named("libs").findLibrary("x")`.
 
-use crate::edit::actions::{line_end, line_start};
 use crate::lang::jvm::build::catalog::{self, Catalog, Entry, Section};
+use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::ops::Range;
 use std::path::Path;

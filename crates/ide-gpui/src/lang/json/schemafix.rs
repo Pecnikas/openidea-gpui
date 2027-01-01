@@ -3,7 +3,6 @@
 //! with quotes, the brackets of its type, its default, the properties it requires.
 
 use crate::code::lsp::{Intel, Provider, offset_of, pos_at};
-use crate::edit::actions::{line_end, line_start};
 use crate::edit::editor::DocView;
 use crate::edit::literals::SYNTAX;
 use crate::edit::snippets::snippet;
@@ -11,6 +10,7 @@ use crate::lang::py::pyintent::stamp;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_lsp::types::CompletionItem;
+use ide_text::{line_end, line_start};
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;

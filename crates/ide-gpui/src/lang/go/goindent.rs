@@ -1,11 +1,11 @@
 //! Enter in a Go file where gofmt indents by more than the bracket at the end of the line: inside a list that goes on
 //! (`query(ctx,`), before the first `case` of a `switch` and after a `case`.
 
-use crate::edit::actions::line_start;
 use crate::edit::actions::{Out, Sel};
 use crate::edit::editor::DocView;
 use crate::edit::literals::literal_at;
 use gpui_kit::{Context, Window};
+use ide_text::line_start;
 use regex::Regex;
 use std::sync::LazyLock;
 

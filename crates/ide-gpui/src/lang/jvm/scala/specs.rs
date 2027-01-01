@@ -3,7 +3,7 @@
 //! the project's own `UnitSpec`) doesn't have to tell the style.
 
 use super::patterns;
-use crate::edit::actions::line_start;
+use ide_text::line_start;
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 

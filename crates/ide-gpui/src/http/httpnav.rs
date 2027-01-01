@@ -1,11 +1,11 @@
 //! Go to Declaration on the URL of a request in an `.http` file: the handlers of the endpoints it reaches, matched by
 //! method and path.
 
-use crate::edit::actions::line_start;
 use crate::http::regex;
 use ide_core::{IdeResult, Location, Pos};
 use ide_host::Host;
 use ide_host::ops::routes::{self, Endpoint};
+use ide_text::line_start;
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;

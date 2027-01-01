@@ -2,12 +2,12 @@
 //! in the clipboard its address, a selected URL the address of a link without text. In a link only its text is left.
 
 use crate::edit::actions::{Out, Sel};
-use crate::edit::actions::{line_end, line_start};
 use crate::edit::editor::DocView;
 use crate::lang::markup::mdstyle::{
     Inline, Span, Style, blocks, covers, in_code, inlines, link, overlap, trimmed, widen, word,
 };
 use gpui_kit::*;
+use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::cell::OnceCell;
 use std::collections::HashSet;

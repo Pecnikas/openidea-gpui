@@ -16,6 +16,7 @@ use gpui_kit::base::input::{
 };
 use gpui_kit::component::input::{Copy, Cut, EditorState, IndentInline, Paste};
 use gpui_kit::*;
+pub(crate) use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -119,20 +120,6 @@ impl Sel {
 pub struct Out {
     pub edits: Vec<(Range<usize>, String)>,
     pub sels: Vec<Sel>,
-}
-
-pub(crate) fn line_start(t: &str, at: usize) -> usize {
-    t[..at].rfind('\n').map_or(0, |i| i + 1)
-}
-
-pub(crate) fn line_end(t: &str, at: usize) -> usize {
-    t[at..].find('\n').map_or(t.len(), |i| at + i)
-}
-
-/// The position of byte `at` of `t`.
-pub(crate) fn pos_of(t: &str, at: usize) -> ide_core::Pos {
-    let start = line_start(t, at);
-    ide_core::Pos::new(t[..start].matches('\n').count() as u32, t[start..at].encode_utf16().count() as u32)
 }
 
 /// Whole lines (start of the first, end of the last, without the break) a selection touches.

@@ -2,7 +2,6 @@
 //! an open editor's unsaved text is kept.
 
 use crate::app::locale;
-use crate::edit::actions::pos_of;
 use crate::project::tree::solution::Place;
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::{Choice, Level, Prompt};
@@ -11,6 +10,7 @@ use ide_core::IdeResult;
 use ide_core::text::{FileEdit, Range, TextEdit, WorkspaceEdit};
 use ide_host::{Host, ops};
 use ide_run::solution::folders::{self, INVALID_NAME_CHARS, NameProblem};
+use ide_text::pos_of;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
