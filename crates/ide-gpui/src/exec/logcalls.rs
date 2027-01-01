@@ -6,20 +6,24 @@ use std::sync::LazyLock;
 
 /// Strings (kept) and comments (blanked), so that neither hides in the other.
 static STRING_OR_COMMENT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#""""(?s:.)*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|/\*(?s:.)*?\*/|//[^\n]*"#).unwrap()
+    Regex::new(r#""""(?s:.)*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|/\*(?s:.)*?\*/|//[^\n]*"#)
+        .expect("a valid pattern")
 });
 static CALL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\b\w*log(?:ger)?\w*(?:\(\))?\s*(?:\?|!!)?\.\s*(?:at\w+\(\)\s*\.\s*)?(?:trace|debug|info|warn|warning|error|fatal|severe|config|fine|finer|finest|log)\s*[({]",
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 /// `{}`, `{0}`, `%s`, `%5.2f`, `$name`, `${…}`: values the logger or the language filled in.
-static PLACEHOLDER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\{\d*\}|%[-+#0,( ]*\d*(?:\.\d+)?[a-zA-Z]|\$\{[^}]*\}|\$\w+").unwrap());
-static TOKEN: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#""""(?s:.)*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[()\[\]{},]"#).unwrap());
-static LITERAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""""(?s:.)*?"""|"(?:\\.|[^"\\\n])*""#).unwrap());
+static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\{\d*\}|%[-+#0,( ]*\d*(?:\.\d+)?[a-zA-Z]|\$\{[^}]*\}|\$\w+").expect("a valid pattern")
+});
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#""""(?s:.)*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|[()\[\]{},]"#).expect("a valid pattern")
+});
+static LITERAL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""""(?s:.)*?"""|"(?:\\.|[^"\\\n])*""#).expect("a valid pattern"));
 
 /// The arguments of the call whose bracket opens at `open`, two at most: a marker or a level may come first.
 fn first_arguments(code: &str, open: usize) -> Vec<&str> {

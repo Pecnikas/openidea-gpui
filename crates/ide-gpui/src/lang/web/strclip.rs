@@ -53,7 +53,7 @@ fn literals(language: &str, text: &str, sels: &[Sel], unit: &str) -> Option<Vec<
         return None;
     }
     let find = |root: Node| sels.iter().map(|s| literal(kind, root, text, s.range(), unit)).collect::<Option<Vec<_>>>();
-    crate::edit::literals::SYNTAX
+    ide_edit::literals::SYNTAX
         .with_parsed(&ide_core::LanguageId::new(language), text, &|| false, |p| find(p.tree.root_node()))
         .ok()?
 }

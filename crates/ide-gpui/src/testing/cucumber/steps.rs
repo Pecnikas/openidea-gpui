@@ -73,7 +73,8 @@ const UNKNOWN: char = '\u{FFFC}';
 /// The step definitions of the script at `path`.
 pub fn definitions(text: &str, path: &Path) -> Vec<Definition> {
     static DEFINE: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"\b(?:Given|When|Then|And|But|Step|defineStep)\s*(?:<[^<>()]*>\s*)?\(\s*").unwrap()
+        regex::Regex::new(r"\b(?:Given|When|Then|And|But|Step|defineStep)\s*(?:<[^<>()]*>\s*)?\(\s*")
+            .expect("a valid pattern")
     });
     if has_extension(path, &["py"]) {
         return python::definitions(text);
@@ -474,8 +475,9 @@ impl Dialect {
     }
 }
 
-static DIALECTS: LazyLock<HashMap<String, Dialect>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../../data/gherkin.json")).unwrap());
+static DIALECTS: LazyLock<HashMap<String, Dialect>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../../../data/gherkin.json")).expect("the bundled data is valid")
+});
 
 /// What a section of a feature file is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -576,7 +578,8 @@ fn cells(row: &str) -> Vec<String> {
 
 /// `text` with the `<name>` placeholders `values` knows filled in.
 fn fill(text: &str, values: &HashMap<&str, &str>) -> String {
-    static PLACEHOLDER: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new("<([^<>]+)>").unwrap());
+    static PLACEHOLDER: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new("<([^<>]+)>").expect("a valid pattern"));
     let value = |c: &regex::Captures| values.get(&c[1]).map_or_else(|| c[0].to_owned(), |v| v.to_string());
     PLACEHOLDER.replace_all(text, value).into_owned()
 }
@@ -684,7 +687,8 @@ pub enum Style {
 
 /// How the definitions of a step file are written.
 pub fn style_of(path: &Path, text: &str) -> Style {
-    static BDD: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"\bcreateBdd\s*\(").unwrap());
+    static BDD: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\bcreateBdd\s*\(").expect("a valid pattern"));
     if has_extension(path, &["java"]) {
         Style::Java
     } else if has_extension(path, &["kt", "kts"]) {
@@ -741,7 +745,8 @@ const COMMENT: &str = "// Write code here that turns the phrase above into concr
 /// and Kotlin ones are annotated methods, indented for a class body.
 pub fn snippet(keyword: &str, text: &str, style: Style) -> Snippet {
     static VALUE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?<![\w.-])("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?\d+\.\d+|-?\d+)(?![\w.])"#).unwrap()
+        Regex::new(r#"(?<![\w.-])("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|-?\d+\.\d+|-?\d+)(?![\w.])"#)
+            .expect("a valid pattern")
     });
     if let Style::Python(framework) = style {
         return python::snippet(keyword, text, framework);
@@ -819,8 +824,9 @@ pub struct Insertion {
 /// also get the keyword's `io.cucumber.java.en` import when the file imports others from there. With the line and columns
 /// of the snippet's body in the file after the insertions.
 pub fn insertions(file: &str, keyword: &str, snippet: &Snippet, style: Style) -> (Vec<Insertion>, u32, Range<u32>) {
-    static IMPORT: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"(?m)^import\s+io\.cucumber\.java\.en\.(\w+|\*);?[ \t]*$").unwrap());
+    static IMPORT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?m)^import\s+io\.cucumber\.java\.en\.(\w+|\*);?[ \t]*$").expect("a valid pattern")
+    });
     let mut out = Vec::new();
     let (at, insert) = if matches!(style, Style::Java | Style::Kotlin) {
         let close = file.rfind('}');
@@ -835,7 +841,7 @@ pub fn insertions(file: &str, keyword: &str, snippet: &Snippet, style: Style) ->
         {
             let semicolon = if style == Style::Java { ";" } else { "" };
             let text = format!("\nimport io.cucumber.java.en.{keyword}{semicolon}");
-            out.push(Insertion { at: last.get(0).unwrap().end(), text });
+            out.push(Insertion { at: last.get_match().end(), text });
         }
         (at, insert)
     } else {

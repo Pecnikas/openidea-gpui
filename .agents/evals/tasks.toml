@@ -80,7 +80,7 @@ source = "issue #350, commit 998a20e9"
 fix = "998a20e9"
 package = "ide-host"
 target = "yaml_local"
-files = ["crates/ide-host/tests/yaml_local.rs"]
+files = ["crates/ide-host/tests/lang/yaml_local.rs"]
 tests = ["picking_then_clearing", "a_choice_names_only_its_own_file"]
 prompt = """
 Choosing a schema for one YAML file in the status bar hides the `jsonSchemas` mappings of the global settings. The

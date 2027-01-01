@@ -6,13 +6,13 @@
 
 use crate::backend::{Backend, BackendEvent};
 use crate::edit::editor::DocView;
-use crate::edit::snippets::snippet::{self, Snippet};
 use crate::shell::workspace::ToolId;
 use futures::future::{Either, Future};
 use gpui_kit::component::input::{CompletionProvider, DefinitionProvider, HoverProvider, Rope, RopeExt as _};
 use gpui_kit::*;
 use ide_core::event::ServerStatus;
 use ide_core::{DocId, IdeEvent, Location, Pos, RequestId, Severity};
+use ide_edit::snippet::{self, Snippet};
 use ide_host::Host;
 use ide_language::InheritDoc;
 use ide_lsp::types::{CompletionItem, GotoKind, Hover};
@@ -1234,7 +1234,8 @@ fn lsp_item(
 }
 
 /// rust-analyzer's note of the import an item brings: ` (use std::time::Duration)`.
-static RUST_IMPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\(use ([^\s,()]+)[^()]*\)").unwrap());
+static RUST_IMPORT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s*\(use ([^\s,()]+)[^()]*\)").expect("a valid pattern"));
 
 /// What stands beside the label and in the type column. An item that brings an import names its module there: types of
 /// the same name are told apart by it.
@@ -2626,7 +2627,7 @@ impl Provider {
             .map(|v| v.read(cx).path.clone())
             .filter(|p| crate::lang::jvm::java::javanav::applies(p));
         let jvm = jvm.map(|path| (path, text.to_string()));
-        let libraries = self.backend.library_roots.lock().unwrap().clone();
+        let libraries = self.backend.library_roots.lock().clone();
         let makefile = self.view.upgrade().filter(|v| v.read(cx).language == "makefile");
         let makefile = makefile.map(|v| (v.read(cx).path.clone(), text.to_string()));
         let strings = self
@@ -2757,7 +2758,7 @@ impl Provider {
             let mut found = found;
             if let Ok((path, language)) = view.read_with(cx, |v, _| (v.path.clone(), v.language.clone())) {
                 let source = text.to_string();
-                crate::lang::web::shorthand::without_itself(&mut found, &language, &path, &source, offset, pos);
+                ide_edit::shorthand::without_itself(&mut found, &language, &path, &source, offset, pos);
             }
             // The whole path of an `#include` line is its link, as clangd's document link is.
             let row = text.offset_to_point(offset).row;

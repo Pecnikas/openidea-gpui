@@ -9,8 +9,6 @@ use std::collections::{HashMap, HashSet};
 
 use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------- inheritance
-
 /// Everything a POM inherits, with raw (uninterpolated) values: Maven interpolates
 /// after inheritance, so `${project.version}` in a parent means the child's version.
 #[derive(Clone, Debug, Default)]

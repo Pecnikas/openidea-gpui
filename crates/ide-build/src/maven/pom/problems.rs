@@ -6,6 +6,7 @@ use super::{
 };
 use crate::maven::model::raw::parse_pom;
 use crate::maven::pom::completion_context::{PomCompletionContext, completion_context};
+use crate::maven::pom::is_project_element;
 use crate::maven::pom::undefined::{has_core_extensions, infers_coordinates};
 use crate::maven::schema;
 use ide_core::{Pos, Range};
@@ -94,16 +95,10 @@ pub fn pom_model_problems_with(text: &str, path: &Path, options: PomNavigationOp
         return Vec::new();
     };
     let root = doc.root_element();
-    if root.tag_name().name() != "project" {
+    if !is_project_element(root) {
         return Vec::new();
     }
     let root_ns = root.tag_name().namespace();
-    if !root_ns.is_none_or(|ns| {
-        let lower = ns.trim().to_ascii_lowercase();
-        lower.starts_with("http://maven.apache.org/pom/") || lower.starts_with("https://maven.apache.org/pom/")
-    }) {
-        return Vec::new();
-    }
     let lines = LineIndex::new(text);
     let mut out = Vec::new();
     let inferred = infers_coordinates(root, root_ns);

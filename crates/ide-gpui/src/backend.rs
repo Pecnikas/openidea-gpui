@@ -117,7 +117,7 @@ pub enum BackendEvent {
     /// What Settings › Files cleans in the text about to be written.
     SaveClean {
         doc: DocId,
-        found: crate::edit::saveclean::Cleaning,
+        found: ide_edit::saveclean::Cleaning,
     },
     /// The host undid (or redid) the refactoring `id` over all its files.
     Refactored {
@@ -250,7 +250,7 @@ pub struct Backend {
     pub store: Arc<Store>,
     tx: UnboundedSender<Tagged>,
     /// The folders and archives (`<archive>!`) External Libraries lists, which hold Java packages.
-    pub library_roots: Arc<Mutex<Vec<PathBuf>>>,
+    pub library_roots: Arc<parking_lot::Mutex<Vec<PathBuf>>>,
 }
 
 type FileStamp = Option<(std::time::SystemTime, u64)>;
