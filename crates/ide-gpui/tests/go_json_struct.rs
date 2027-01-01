@@ -7,9 +7,9 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::component::input::Paste;
 use gpui_kit::{Action as _, ClipboardItem, Entity, Modifiers, TestAppContext};
-use ide_gpui::editor::DocView;
-use ide_gpui::gojson::JsonToGoStruct;
-use ide_gpui::jsonstructs::JsonStructsDialog;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::lang::go::gojson::JsonToGoStruct;
+use ide_gpui::lang::json::jsonstructs::JsonStructsDialog;
 
 const JSON: &str =
     r#"{"user_id": 1, "profile": {"name": "Ann"}, "extra": null, "items": [{"sku": "a", "price": 1.5}, {"sku": "b"}]}"#;
@@ -22,7 +22,7 @@ fn source(json: &str) -> String {
 
 fn open(cx: &mut TestAppContext, text: &str, select: Option<&str>, clipboard: &str) -> Rig {
     let mut rig = rig_with(cx, &[("go.mod", b"module x\n\ngo 1.21\n"), ("main.go", text.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("main.go");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();

@@ -4,8 +4,8 @@ mod common;
 
 use common::{Rig, rig_with, skipped};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};
-use ide_gpui::build::Job;
-use ide_gpui::dotnetcmds::{self, Command, DotnetDialog};
+use ide_gpui::exec::build::Job;
+use ide_gpui::lang::dotnet::dotnetcmds::{self, Command, DotnetDialog};
 use std::path::PathBuf;
 
 const PROJECT: &[u8] = b"<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>";
@@ -54,7 +54,7 @@ fn publishing_from_the_tree_uses_the_profile_or_the_fields(cx: &mut TestAppConte
     rig.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     rig.cx.run_until_parked();
     let publish = dotnetcmds::COMMANDS.iter().position(|c| *c == Command::Publish).unwrap();
-    click(&mut rig, format!("tree-menu-{}", ide_gpui::tree::cmd::DOTNET + publish).leak());
+    click(&mut rig, format!("tree-menu-{}", ide_gpui::project::tree::cmd::DOTNET + publish).leak());
 
     let shown = dialog(&mut rig);
     let job = |rig: &Rig, d: &Entity<DotnetDialog>| d.read_with(&rig.cx, |d, cx| d.job(cx));
@@ -130,7 +130,8 @@ fn a_detected_project_is_built_then_runs_with_its_launch_profile(cx: &mut TestAp
     let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config, cx)));
     let r = run.clone();
-    let text = |r: &ide_gpui::run::Run, cx: &gpui_kit::App| r.view(0).map(|v| v.read(cx).text()).unwrap_or_default();
+    let text =
+        |r: &ide_gpui::exec::run::Run, cx: &gpui_kit::App| r.view(0).map(|v| v.read(cx).text()).unwrap_or_default();
     rig.until("the program's end", |cx| r.read_with(cx, |r, cx| text(r, cx).contains("Process finished")));
     let text = run.read_with(&rig.cx, |r, cx| text(r, cx));
     assert!(text.contains("hello Ada L dev"), "{text}");
@@ -177,7 +178,7 @@ fn a_breakpoint_stops_a_detected_project(cx: &mut TestAppContext) {
 fn three_slashes_insert_the_documentation_stub(cx: &mut TestAppContext) {
     let source = "public class Shop\n{\n    //\n    public int Add(int a, int b) => a + b;\n}\n";
     let mut rig = rig_with(cx, &[("App.csproj", PROJECT), ("Shop.cs", source.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let file = dunce::canonicalize(rig.project()).unwrap().join("Shop.cs");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
@@ -237,9 +238,10 @@ fn a_breakpoint_stops_a_test_and_its_result_is_shown(cx: &mut TestAppContext) {
     rig.trust();
     let root = dunce::canonicalize(rig.project()).unwrap();
     let source = root.join("CartTests.cs");
-    let target = ide_gpui::targets::find("CartTests.cs", tests).into_iter().find(|t| t.name.contains("Adds")).unwrap();
-    let config = ide_gpui::targets::config(&target, &source, "CartTests.cs").unwrap();
-    assert!(ide_gpui::targets::can_debug(&target, &config));
+    let target =
+        ide_gpui::exec::targets::find("CartTests.cs", tests).into_iter().find(|t| t.name.contains("Adds")).unwrap();
+    let config = ide_gpui::exec::targets::config(&target, &source, "CartTests.cs").unwrap();
+    assert!(ide_gpui::exec::targets::can_debug(&target, &config));
     let bps = rig.ws.read_with(&rig.cx, |w, _| w.breakpoints().clone());
     rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&source, 8, cx)));
     let dbg = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
@@ -257,7 +259,8 @@ fn a_breakpoint_stops_a_test_and_its_result_is_shown(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
     let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
     let r = run.clone();
-    let text = |r: &ide_gpui::run::Run, cx: &gpui_kit::App| r.view(0).map(|v| v.read(cx).text()).unwrap_or_default();
+    let text =
+        |r: &ide_gpui::exec::run::Run, cx: &gpui_kit::App| r.view(0).map(|v| v.read(cx).text()).unwrap_or_default();
     rig.until("the end of the run", |cx| r.read_with(cx, |r, cx| text(r, cx).contains("Process finished")));
     let text = run.read_with(&rig.cx, |r, cx| text(r, cx));
     assert!(text.contains("exit code 0"), "{text}");
@@ -313,7 +316,7 @@ fn the_unit_tests_window_lists_a_project_that_was_just_trusted(cx: &mut TestAppC
     let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/dotnet-tests/Broken.Tests/Broken.Tests.csproj");
     let mut rig = rig_with(cx, &[("Broken.Tests/Broken.Tests.csproj", &std::fs::read(project).unwrap())]);
-    rig.cx.dispatch_action(ide_gpui::unittests::ShowUnitTests);
+    rig.cx.dispatch_action(ide_gpui::lang::dotnet::unittests::ShowUnitTests);
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.unit_tests());
     let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
     rig.until("the restricted project", |cx| run.read_with(cx, |r, _| r.loaded()));
@@ -331,8 +334,8 @@ fn the_unit_tests_window_lists_and_runs_tests(cx: &mut TestAppContext) {
     if !std::process::Command::new("dotnet").arg("--version").output().is_ok_and(|o| o.status.success()) {
         return skipped("dotnet", "dotnet is not installed");
     }
-    use ide_gpui::testtree::Status;
-    use ide_gpui::unittests::ShowUnitTests;
+    use ide_gpui::lang::dotnet::unittests::ShowUnitTests;
+    use ide_gpui::testing::testtree::Status;
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/dotnet-tests");
     let names = [
         "Shop/Shop.csproj",
@@ -399,8 +402,9 @@ fn a_project_is_built_and_profiled(cx: &mut TestAppContext) {
     rig.until("the configuration", |cx| r.read_with(cx, |r, _| r.configs().iter().any(|c| c.kind == "dotnet")));
     let config = run.read_with(&rig.cx, |r, _| r.configs().iter().find(|c| c.kind == "dotnet").unwrap().clone());
     let ws = rig.ws.clone();
-    rig.cx
-        .update(|_, cx| ws.update(cx, |w, cx| ide_gpui::profiler::run(w, config, ide_profiler::ProfileMode::Cpu, cx)));
+    rig.cx.update(|_, cx| {
+        ws.update(cx, |w, cx| ide_gpui::exec::profiler::run(w, config, ide_profiler::ProfileMode::Cpu, cx))
+    });
     rig.until("the profile", |cx| {
         ws.read_with(cx, |w, cx| w.editors().read(cx).view_tabs().iter().any(|t| t.title.contains("Primes")))
     });
@@ -410,7 +414,7 @@ fn a_project_is_built_and_profiled(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 #[ignore = "needs dotnet-counters and dotnet-gcdump on PATH"]
 fn a_running_program_shows_its_counters_and_heap(cx: &mut TestAppContext) {
-    use ide_gpui::dotnetdiag::{self, CountersView, HeapView, Watch};
+    use ide_gpui::lang::dotnet::dotnetdiag::{self, CountersView, HeapView, Watch};
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/dotnet-memory");
     let texts = ["Shop.csproj", "Program.cs"].map(|n| (n, std::fs::read(fixture.join(n)).unwrap()));
     let files: Vec<(&str, &[u8])> = texts.iter().map(|(n, t)| (*n, t.as_slice())).collect();
@@ -516,7 +520,7 @@ fn the_solution_pane_shows_folders_projects_and_their_files(cx: &mut TestAppCont
     rig.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     rig.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     rig.cx.run_until_parked();
-    click(&mut rig, format!("tree-menu-{}", ide_gpui::tree::cmd::ADD_DOTNET_PROJECT).leak());
+    click(&mut rig, format!("tree-menu-{}", ide_gpui::project::tree::cmd::ADD_DOTNET_PROJECT).leak());
     let ws = rig.ws.clone();
     rig.until("the form", |cx| ws.read_with(cx, |w, _| w.new_project_dialog().is_some()));
     let form = rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().cloned()).unwrap();
@@ -526,7 +530,7 @@ fn the_solution_pane_shows_folders_projects_and_their_files(cx: &mut TestAppCont
 
     // The Project pane is one command away.
     rig.cx.update(|window, cx| {
-        tree.update(cx, |t, cx| t.run_command(ide_gpui::tree::cmd::PANE, window, cx));
+        tree.update(cx, |t, cx| t.run_command(ide_gpui::project::tree::cmd::PANE, window, cx));
     });
     rig.cx.run_until_parked();
     assert!(!tree.read_with(&rig.cx, |t, _| t.is_solution_pane()));
@@ -536,7 +540,7 @@ fn the_solution_pane_shows_folders_projects_and_their_files(cx: &mut TestAppCont
 /// New Solution Folder, Rename and Remove change the solution file and the Solution pane, never what is in the folder.
 #[gpui_kit::test]
 fn solution_folders_are_added_renamed_and_removed(cx: &mut TestAppContext) {
-    use ide_gpui::tree::cmd;
+    use ide_gpui::project::tree::cmd;
     const SOLUTION: &[u8] = b"<Solution>\r\n  <Folder Name=\"/libs/\">\r\n    <Project Path=\"App/App.csproj\" />\r\n  </Folder>\r\n</Solution>\r\n";
     let project = b"<Project Sdk=\"Microsoft.NET.Sdk\" />";
     let mut rig = rig_with(cx, &[("All.slnx", SOLUTION), ("App/App.csproj", project)]);

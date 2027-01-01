@@ -90,14 +90,17 @@ fn run_debug_and_test_scripts_configure_each_project() {
     let base = dunce::canonicalize(temp.path()).unwrap();
     let jvm = ide_run::gradle_jvm::init_script(&["-Dopenidea.vm=1".to_owned()]);
     // The JVMs do not wait here: no debugger attaches.
-    let debug = ide_gpui::jvmagent::gradle_script().replace("suspend=y", "suspend=n");
+    let debug = ide_gpui::lang::jvm::jvmagent::gradle_script().replace("suspend=y", "suspend=n");
     write(
         &base,
         &[
             ("scripts/jvm.init.gradle", &jvm),
             ("scripts/encoding.init.gradle", ide_core::output_encoding::GRADLE_FILE_ENCODING_SCRIPT),
             ("scripts/debug.init.gradle", &debug),
-            ("scripts/profile.init.gradle", &ide_gpui::profiler::gradle_script(&["-Dopenidea.profile=1".to_owned()])),
+            (
+                "scripts/profile.init.gradle",
+                &ide_gpui::exec::profiler::gradle_script(&["-Dopenidea.profile=1".to_owned()]),
+            ),
         ],
     );
 

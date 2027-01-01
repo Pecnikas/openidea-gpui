@@ -1,5 +1,4 @@
-//! PyCharm's Python intentions that no Python server offers, as the web version's
-//! `semantic/python/{docstring,createFromUsage,typeHints}.ts`: Insert a documentation string stub,
+//! PyCharm's Python intentions that no Python server offers: Insert a documentation string stub,
 //! Create function / class from usage, type hints for a function's defaulted parameters, and converting the quotes
 //! of a string.
 //! Offsets are byte offsets into the text.

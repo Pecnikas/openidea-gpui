@@ -5,7 +5,7 @@ mod common;
 
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::time::{Duration, Instant};
 
 const MAIN: &[u8] = b"macro_rules! pair {\n    ($a:expr) => {\n        vec![$a, $a]\n    };\n}\n\nfn main() {\n    let v = vec![1, 2];\n    let w = pair!(3);\n    println!(\"{v:?} {w:?}\");\n}\n";
@@ -25,7 +25,7 @@ fn expand_at(rig: &mut common::Rig, view: &Entity<DocView>, line: u32, col: u32,
                 s.focus(window, cx);
                 s.set_cursor_position(Position::new(line, col), window, cx);
             });
-            cx.dispatch_action(ide_gpui::lsp::ExpandMacroRecursively);
+            cx.dispatch_action(ide_gpui::code::lsp::ExpandMacroRecursively);
             asked = Instant::now();
         }
         overlay.update(cx, |o, cx| o.clear_log(cx));
@@ -91,7 +91,7 @@ fn expand_macro_recursively_shows_copies_and_opens_the_expansion(cx: &mut TestAp
         s.focus(window, cx);
         s.set_cursor_position(Position::new(6, 4), window, cx);
     });
-    rig.cx.dispatch_action(ide_gpui::lsp::ExpandMacroRecursively);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::ExpandMacroRecursively);
     rig.until("the message", |cx| {
         overlay.read_with(cx, |o, _| o.log().iter().any(|e| e.text == "No macro to expand at the caret"))
     });

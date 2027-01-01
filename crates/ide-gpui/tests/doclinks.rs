@@ -5,7 +5,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::TestAppContext;
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 const NOTES: &str = "\
 See [setup](docs/guide.md#build_flags), [same](#план), [top](docs/guide.md),
@@ -14,7 +14,7 @@ Also https://example.com/Foo_(bar) and docs in [docs](docs/api/).
 
 [old](docs/missing.md)
 
-## План
+## `План`
 ";
 const GUIDE: &str = "# Guide\n\n## Build flags\n\ntext\n\n## build_flags\n";
 const PAGE: &str = "<meta name=\"main\">\n<body>\n<div id=\"main\"></div>\n</body>\n";
@@ -54,7 +54,7 @@ fn a_link_opens_at_the_place_its_fragment_names(cx: &mut TestAppContext) {
         ("site/index.html", PAGE.as_bytes()),
     ];
     let mut rig = rig_with(cx, &files);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     for (before, name, line) in [
         ("[setup](docs/gui", "docs/guide.md", 6),
         ("[line](docs/gui", "docs/guide.md", 2),
@@ -73,7 +73,7 @@ fn a_link_opens_at_the_place_its_fragment_names(cx: &mut TestAppContext) {
 fn a_web_address_opens_in_the_browser_from_the_keyboard_and_with_a_click(cx: &mut TestAppContext) {
     let text = "Also https://example.com/Foo_(bar),\nhttps://example.com/b here\n";
     let mut rig = rig_with(cx, &[("a.txt", text.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open_at(&mut rig, "a.txt", "https://exa");
     rig.cx.simulate_keystrokes("cmd-b");
     rig.until_clocked("the browser", |cx| cx.opened_url().is_some());
@@ -101,7 +101,7 @@ fn a_name_leads_to_what_the_file_imports_under_it(cx: &mut TestAppContext) {
         ("src/b/User.kt", b"package com.example.b\n\n// The other one.\nclass User\n"),
     ];
     let mut rig = rig_with(cx, &files);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (ws, window) = (rig.ws.clone(), rig.ws.read_with(&rig.cx, |w, _| w.backend().window.clone()));
     rig.until_clocked("the index", |cx| {
         let host = ws.read_with(cx, |w, _| w.backend().host.clone());
@@ -133,7 +133,7 @@ fn a_method_leads_to_the_class_its_receiver_is_declared_with(cx: &mut TestAppCon
     let mut files: Vec<(&str, &[u8])> = texts.iter().map(|(n, t)| (n.as_str(), t.as_bytes())).collect();
     files.push(("src/Use.kt", using.as_bytes()));
     let mut rig = rig_with(cx, &files);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (ws, window) = (rig.ws.clone(), rig.ws.read_with(&rig.cx, |w, _| w.backend().window.clone()));
     rig.until_clocked("the index", |cx| {
         let host = ws.read_with(cx, |w, _| w.backend().host.clone());

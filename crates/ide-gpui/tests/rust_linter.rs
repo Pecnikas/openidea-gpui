@@ -41,7 +41,7 @@ fn clippy_chosen_with_extra_arguments_reports_its_lint_on_save_and_alt_enter_app
     }
     let mut rig = common::rig_with(cx, &[("Cargo.toml", MANIFEST), ("build.rs", BUILD), ("src/main.rs", MAIN)]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
 
     // Code › Rust External Linter: Clippy, with the lint denied so its severity shows the arguments arrived.
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.choose_rust_linter(window, cx)));
@@ -137,7 +137,7 @@ fn a_lint_is_allowed_in_the_manifest_with_alt_enter(cx: &mut TestAppContext) {
         std::fs::write(config.join("settings.toml"), "[languages.rust]\ncheckCommand = \"clippy\"\n").unwrap();
     });
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let path = real(&rig.project()).join("src/main.rs");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
     let ws = rig.ws.clone();

@@ -170,8 +170,11 @@ fn request(
             found.lock().push((path.to_path_buf(), text, updated.text()));
         }
     });
+    // The walk is parallel. The warnings follow this order, and the confirmation token hashes them.
+    let mut found = found.into_inner();
+    found.sort_by(|a, b| a.0.cmp(&b.0));
     let mut others = serde_json::Map::new();
-    for (path, text, updated) in found.into_inner() {
+    for (path, text, updated) in found {
         let entry = json!({ "text": updated, "package": python_package(root, &roots, &path), "show": show(&path) });
         others.insert(path.to_string_lossy().into_owned(), entry);
         before.insert(path, text);

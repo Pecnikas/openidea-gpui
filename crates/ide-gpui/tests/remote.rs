@@ -9,9 +9,9 @@ use gpui_kit::{
     AnyWindowHandle, App, Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
 };
 use ide_gpui::backend::{Backend, Dirs};
-use ide_gpui::editor::DocView;
-use ide_gpui::remote::{Port, State};
-use ide_gpui::workspace::{ToolId, Workspace};
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::infra::remote::{Port, State};
+use ide_gpui::shell::workspace::{ToolId, Workspace};
 use ide_host::{Host, HostConfig, rpc};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -174,7 +174,7 @@ fn fill(window: &mut VisualTestContext, field: &'static str, text: &str) {
 
 /// Connects with the dialog, as a user does, and returns the window of the project.
 fn connect(cx: &mut TestAppContext, dir: tempfile::TempDir, host: &str, password: Option<&str>, folder: &Path) -> Rig {
-    let mut dialog = connect_dialog(cx, &dir, ide_gpui::remote::open);
+    let mut dialog = connect_dialog(cx, &dir, ide_gpui::infra::remote::open);
     fill(&mut dialog, "remote-host", host);
     if let Some(password) = password {
         click(&mut dialog, "ssh-password");
@@ -194,8 +194,8 @@ fn connect_dialog(cx: &mut TestAppContext, dir: &tempfile::TempDir, open: impl F
     cx.update(|cx| {
         gpui_kit::init(cx);
         Backend::init(cx, Dirs::under(&dir.path().join("local"))).unwrap();
-        ide_gpui::vim::set_rc_home(dir.path().join("home"), cx);
-        ide_gpui::theme::init(cx);
+        ide_gpui::edit::vim::set_rc_home(dir.path().join("home"), cx);
+        ide_gpui::ui::theme::init(cx);
         open(cx);
     });
     window_with(cx, "remote-connect").expect("the connect dialog")
@@ -265,8 +265,8 @@ fn walk(rig: &mut Rig, project: &Path, here: &Path, mut drop: impl FnMut(), shel
     });
     let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let tint = |rig: &mut Rig, name: &str| {
-        let colors = rig.cx.update(|_, cx| ide_gpui::filecolor::resolver(&backend, cx));
-        colors.color_name(&project.join(name), ide_gpui::filecolor::Place::ProjectView).map(str::to_owned)
+        let colors = rig.cx.update(|_, cx| ide_gpui::ui::filecolor::resolver(&backend, cx));
+        colors.color_name(&project.join(name), ide_gpui::ui::filecolor::Place::ProjectView).map(str::to_owned)
     };
     assert_eq!(tint(rig, "note.txt"), None, "a file of the project is not coloured as one from elsewhere");
     let file = project.join("note.txt");
@@ -333,7 +333,7 @@ fn walk(rig: &mut Rig, project: &Path, here: &Path, mut drop: impl FnMut(), shel
     rig.until("the notice", |cx| session.read_with(cx, |s, _| matches!(s.state(), State::Waiting(_))));
     type_at_start(rig, &view, "two ");
     view.read_with(&rig.cx, |v, cx| assert_eq!(v.text(cx), "two one text\n"));
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::workspace::SaveAll), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::shell::workspace::SaveAll), cx));
     let log =
         ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).log().iter().map(|e| e.text.clone()).collect::<Vec<_>>());
     assert!(log.iter().any(|t| t.starts_with("Not saved: not connected")), "{log:?}");
@@ -481,7 +481,8 @@ exec "$@"
 }
 
 fn open_in_wsl(cx: &mut TestAppContext, dir: tempfile::TempDir, folder: &Path) -> Rig {
-    let mut dialog = connect_dialog(cx, &dir, |cx| ide_gpui::remote::open_with_distros(vec!["Test-1.0".into()], cx));
+    let mut dialog =
+        connect_dialog(cx, &dir, |cx| ide_gpui::infra::remote::open_with_distros(vec!["Test-1.0".into()], cx));
     let through = dialog.debug_bounds("remote-through").unwrap();
     assert!(dialog.debug_bounds("remote-host").is_some(), "SSH comes first");
     dialog.simulate_click(point(through.left() + px(65.), through.center().y), Modifiers::default());
@@ -586,15 +587,21 @@ fn a_project_on_a_real_ssh_host(cx: &mut TestAppContext) {
     .unwrap();
     struct Sshd(std::process::Child);
     impl Sshd {
-        /// Ends the sessions of the connections, not the listening server.
+        /// Ends the sessions of the connections, not the listening server. A connection has a process of its own below
+        /// the one sshd started for it; that one goes on without its parent and keeps the connection.
         fn cut(&self) {
-            let list = std::process::Command::new("ps").args(["-eo", "pid=,ppid="]).output().unwrap().stdout;
-            for line in String::from_utf8(list).unwrap().lines() {
-                let ids: Vec<i32> = line.split_whitespace().filter_map(|n| n.parse().ok()).collect();
-                if ids[1] == self.0.id() as i32 {
-                    // SAFETY: a child of the sshd this test started.
-                    unsafe { libc::kill(ids[0], libc::SIGKILL) };
-                }
+            let list = std::process::Command::new("ps").args(["-eo", "pid=,ppid=,args="]).output().unwrap().stdout;
+            let list = String::from_utf8_lossy(&list);
+            let below = |parents: &[i32]| -> Vec<i32> {
+                let fields = list.lines().map(|line| line.split_whitespace().collect::<Vec<_>>());
+                let sshd = fields.filter(|f| f.get(2).is_some_and(|name| name.contains("sshd")));
+                let ids = sshd.map(|f| (f[0].parse().unwrap(), f[1].parse().unwrap()));
+                ids.filter(|(_, parent)| parents.contains(parent)).map(|(id, _)| id).collect()
+            };
+            let connections = below(&[self.0.id() as i32]);
+            for id in below(&connections).into_iter().chain(connections) {
+                // SAFETY: a descendant of the sshd this test started.
+                unsafe { libc::kill(id, libc::SIGKILL) };
             }
         }
     }
@@ -702,7 +709,7 @@ fn a_project_reopened_in_its_container(cx: &mut TestAppContext) {
         }
     }
     let container = Container(folder.clone());
-    local.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::menus::ReopenInContainer), cx));
+    local.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::shell::menus::ReopenInContainer), cx));
     let mut dialog = wait(cx, "the trust question", |cx| window_with(cx, "accept-remote"));
     click(&mut dialog, "accept-remote");
     let mut rig = opened(cx, home);

@@ -837,6 +837,24 @@ mod tests {
     }
 
     #[test]
+    fn a_copy_stays_within_the_compared_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [left, right, outside] = ["left", "right", "outside"].map(|name| tmp.path().join(name));
+        put(&left, "file", b"new");
+        put(&outside, "secret", b"outside");
+        fs::create_dir(&right).unwrap();
+        let refused = |from: &Path, to: &Path, reason: &str| {
+            let error = copy_merge(from, to, true, None, &[], (&left, &right)).unwrap_err();
+            assert!(error.message.contains(reason), "{error}");
+        };
+        refused(&outside.join("secret"), &right.join("secret"), "must belong to the comparison roots");
+        refused(&left.join("file"), &outside.join("secret"), "must belong to the comparison roots");
+        refused(Path::new("left/file"), &right.join("file"), "requires absolute paths");
+        assert_eq!(fs::read(outside.join("secret")).unwrap(), b"outside");
+        assert_eq!(fs::read_dir(&right).unwrap().count(), 0);
+    }
+
+    #[test]
     fn confirmed_copy_replaces_file_directory_type_conflicts() {
         let tmp = tempfile::tempdir().unwrap();
         let left = tmp.path().join("left");

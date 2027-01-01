@@ -6,8 +6,8 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::debug::Debugger;
-use ide_gpui::prompt::Overlay;
+use ide_gpui::debugger::debug::Debugger;
+use ide_gpui::ui::prompt::Overlay;
 use ide_run::RunConfig;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -126,7 +126,7 @@ fn project(cx: &mut TestAppContext) -> (Rig, Entity<Debugger>, RunConfig, PathBu
         &targets.to_string(),
     )
     .unwrap();
-    let ty = ide_gpui::runtypes::type_for("go").unwrap();
+    let ty = ide_gpui::exec::runtypes::type_for("go").unwrap();
     let mut params = ty.new_params();
     params.extend(
         [("goKind", "run"), ("scope", "package"), ("target", "."), ("module", "svc")]
@@ -182,7 +182,7 @@ fn stop_and_wait(rig: &mut Rig, dbg: &Entity<Debugger>) {
     rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
 }
 
-fn running_run(rig: &Rig) -> Entity<ide_gpui::run::Run> {
+fn running_run(rig: &Rig) -> Entity<ide_gpui::exec::run::Run> {
     rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone())
 }
 
@@ -320,7 +320,7 @@ fn stop_in_debug_while_waiting_ends_the_run_and_nothing_else(cx: &mut TestAppCon
     let run = running_run(&rig);
     assert!(dbg.read_with(&rig.cx, |d, cx| d.can_stop(cx) && !d.is_live()), "Stop is enabled while waiting");
     rig.cx.run_until_parked();
-    rig.cx.dispatch_action(ide_gpui::debug::StopDebug);
+    rig.cx.dispatch_action(ide_gpui::debugger::debug::StopDebug);
     let r = run.clone();
     rig.until("the end of the run", |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some()));
     assert!(dbg.read_with(&rig.cx, |d, _| d.message().is_none()), "a stop is not an error");

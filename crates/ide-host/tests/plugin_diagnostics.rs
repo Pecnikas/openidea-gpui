@@ -490,7 +490,7 @@ fn gpui_actions_marks_a_key_bound_twice_in_one_context() {
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert_eq!((problems[0].range.start, problems[0].range.end), (Pos::new(3, 24), Pos::new(3, 32)));
     assert!(problems[0].message.contains("bound to Open in the same context on line 3"), "{}", problems[0].message);
-    let own = std::fs::read_to_string(repository.join("crates/ide-gpui/src/keymap.rs")).unwrap();
+    let own = std::fs::read_to_string(repository.join("crates/ide-gpui/src/shell/keymap.rs")).unwrap();
     assert!(own.matches("KeyBinding::new").count() > 400);
     let found = host.provide_diagnostics(&doc(tmp.path(), "rust", &own), &CancellationToken::new());
     assert!(found.iter().all(|(_, problems)| problems.is_empty()), "{found:?}");

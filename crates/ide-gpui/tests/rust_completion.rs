@@ -72,7 +72,7 @@ fn the_list_imports_types_and_inserts_postfixes_derives_and_macros(cx: &mut Test
     let manifest: &[u8] = b"[package]\nname = \"list\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
     let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/main.rs", MAIN.as_bytes())]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let state = state(&mut rig);
     let body = Position::new(5, 4);
 

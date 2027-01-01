@@ -7,9 +7,9 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::run::Run;
-use ide_gpui::testtree::{CargoParser, Counts, Results, rerun_failed};
-use ide_gpui::{links, targets};
+use ide_gpui::exec::run::Run;
+use ide_gpui::testing::testtree::{CargoParser, Counts, Results, rerun_failed};
+use ide_gpui::{exec::links, exec::targets};
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -108,7 +108,7 @@ fn run_to_end(rig: &mut Rig, config: &RunConfig) -> (usize, Option<i32>, String)
 /// The folders this process made in the run cache and has not removed.
 fn our_folders() -> Vec<String> {
     let prefix = format!("rustc-run-{}-", std::process::id());
-    let Ok(entries) = std::fs::read_dir(ide_gpui::runtypes::run_dir()) else { return Vec::new() };
+    let Ok(entries) = std::fs::read_dir(ide_gpui::exec::runtypes::run_dir()) else { return Vec::new() };
     let names = entries.flatten().map(|e| e.file_name().to_string_lossy().into_owned());
     names.filter(|n| n.starts_with(&prefix)).collect()
 }
