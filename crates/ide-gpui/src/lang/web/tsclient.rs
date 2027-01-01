@@ -4,8 +4,8 @@
 //! pieces on the clipboard, and Insert appends them to a project `.ts` file (new or existing) as one undoable edit,
 //! never replacing existing text.
 
+use crate::code::refactor::editpreview::{self, Handlers, Row, Spec};
 use crate::edit::editor::DocView;
-use crate::ui::editpreview::{self, Handlers, Row, Spec};
 use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
 use ide_core::Pos;

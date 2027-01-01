@@ -1,6 +1,6 @@
 //! Following the files as others change them.
 
-use super::{Documents};
+use super::Documents;
 use crate::documents::state::{DiskCheck, DocState, Slot, disk_holds, disk_len, turned_binary};
 use ide_core::{DocId, IdeError, IdeResult};
 use ide_text::LineEnding;

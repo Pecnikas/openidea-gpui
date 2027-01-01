@@ -1,7 +1,8 @@
 //! What the fuzz targets in `fuzz/` run, one function for each; the test replays their saved inputs.
 
 use crate::curl::from_curl;
-use crate::{env, parse};
+use crate::env::Environments;
+use crate::parse;
 
 pub fn http_file(data: &[u8]) {
     let text = String::from_utf8_lossy(data);
@@ -16,7 +17,11 @@ pub fn curl(data: &[u8]) {
 }
 
 pub fn http_env(data: &[u8]) {
-    let _ = env::parse_env(&String::from_utf8_lossy(data));
+    if let Ok(environments) = Environments::from_json(&String::from_utf8_lossy(data), "") {
+        for name in environments.names() {
+            environments.variables(Some(&name));
+        }
+    }
 }
 
 /// A content type, a line break, then the body: cut anywhere, it reads the same.

@@ -9,11 +9,9 @@
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
 mod body;
-mod budget;
 mod charset;
 pub mod client;
 pub mod cookies;
-mod crypto;
 pub mod curl;
 pub mod env;
 pub mod exec;
@@ -42,6 +40,7 @@ pub use script::{GlobalsDelta, HttpPreScriptResult, HttpScriptResult, HttpScript
 
 use cookies::RequestCookies;
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath};
+use script::budget;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::Path;
@@ -581,8 +580,8 @@ fn prepare_unchecked(
             budget: Rc::clone(&budget),
         })
         .map_err(|error| match error {
-            script::PreRequestError::Cancelled => IdeError::cancelled(),
-            script::PreRequestError::Failed(message) => IdeError::invalid(message),
+            script::pre_request::PreRequestError::Cancelled => IdeError::cancelled(),
+            script::pre_request::PreRequestError::Failed(message) => IdeError::invalid(message),
         })?;
         let delta = GlobalsDelta::between(globals, &outcome.globals);
         delta.apply(&mut request_globals);

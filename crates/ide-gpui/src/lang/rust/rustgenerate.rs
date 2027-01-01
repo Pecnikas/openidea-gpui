@@ -197,7 +197,7 @@ pub fn run(view: &mut DocView, plan: Plan, title: &str, window: &mut Window, cx:
         requests.retain(|r| chosen.iter().any(|i| r.fields.contains(i)));
         generate(view, plan, requests, Some(chosen), window, cx);
     };
-    crate::ui::fieldchooser::open(view, title, rows, (true, true), done, window, cx);
+    crate::code::refactor::fieldchooser::open(view, title, rows, (true, true), done, window, cx);
 }
 
 fn generate(

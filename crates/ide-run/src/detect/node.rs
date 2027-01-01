@@ -6,8 +6,6 @@ use serde_json::Value as Json;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------- node
-
 pub(crate) fn is_test_script(name: &str) -> bool {
     matches!(name, "test" | "vitest" | "jest") || name.starts_with("test:")
 }
@@ -187,8 +185,6 @@ pub(super) fn detect_node(root: &Path, search: &Search, out: &mut Vec<RunConfig>
         }
     }
 }
-
-// ---------------------------------------------------------------- deno
 
 pub(super) fn detect_deno(root: &Path, out: &mut Vec<RunConfig>) {
     let Some(path) = first_existing(root, &["deno.json", "deno.jsonc"]) else { return };
