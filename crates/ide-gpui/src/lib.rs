@@ -241,6 +241,7 @@ pub mod npmversions;
 pub mod npmversionsview;
 pub mod outline;
 pub mod overloads;
+pub mod paintedhl;
 pub mod pastehistory;
 pub mod phpgenerate;
 pub mod phpintent;
