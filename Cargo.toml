@@ -168,8 +168,8 @@ strip = "debuginfo"
 
 # gpui-base / gpui-component 0.12.0 (native front end) are vendored so the editor can be patched; see vendor/README.md.
 [patch.crates-io]
+# `deprecate_eof` for servers and proxies that advertise it and send the old packets; see its OPENIDEA.md.
+sqlx-mysql = { path = "vendor/sqlx-mysql" }
 gpui-base = { path = "vendor/gpui-base" }
 gpui-component = { path = "vendor/gpui-component" }
 gpui-pre = { path = "vendor/gpui-pre" }
-# `deprecate_eof` for servers and proxies that advertise it and send the old packets; see its OPENIDEA.md.
-sqlx-mysql = { path = "vendor/sqlx-mysql" }

@@ -3,6 +3,12 @@
 Each folder has an `OPENIDEA.md` with origin, version and what was left out. Patches to vendored sources are
 marked with `OpenIDEA:` in the code and listed here, one line per purpose (file, what, why).
 
+## sqlx-mysql 0.9.1
+
+| file | what | why |
+|---|---|---|
+| `src/options/{mod,parse}.rs`, `src/connection/stream.rs` | `MySqlConnectOptions::deprecate_eof` (also `deprecate-eof=` in a URL): `CLIENT_DEPRECATE_EOF` is requested only when it is on, which is the default | proxies and older servers advertise the capability and still send the old packets, which failed every query with `OK_Packet too short` |
+
 ## gpui-component 0.12.0
 
 | file | what | why |
@@ -105,9 +111,3 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/highlighter/input_adapter.rs` | `next_branch_row`: a Svelte block folds up to its next `{:else}`, `{:then}` or `{:catch}` | each branch folds on its own |
 | `src/setting/{group,item}.rs` | the part of an option's title that matches the search is highlighted | the search of Settings shows why an option is listed |
 | `src/menu/popup_menu.rs` | the menu height limit reads `viewport_size` (zoomed) instead of `window_bounds` (OS points) | menu height under IDE zoom |
-
-## sqlx-mysql 0.9.1
-
-| file | what | why |
-|---|---|---|
-| `src/options/{mod,parse}.rs`, `src/connection/stream.rs` | `MySqlConnectOptions::deprecate_eof` (also `deprecate-eof=` in a URL): `CLIENT_DEPRECATE_EOF` is requested only when it is on, which is the default | proxies and older servers advertise the capability and still send the old packets, which failed every query with `OK_Packet too short` |
