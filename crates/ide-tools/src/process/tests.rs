@@ -74,13 +74,17 @@ fn a_curl_43_names_the_proxy_it_died_in() {
     use ide_core::proxy_settings::{ProxyMode, ProxySettings};
     // A proxy of the environment comes before the system's: the test runs again in a process that has none.
     if environment_proxy().is_some() {
+        let module = module_path!().split_once("::").unwrap().1;
+        let name = format!("{module}::a_curl_43_names_the_proxy_it_died_in");
         let mut again = Command::new(std::env::current_exe().unwrap());
-        again.args(["--exact", "process::tests::a_curl_43_names_the_proxy_it_died_in", "--nocapture"]);
+        again.args(["--exact", &name]);
         for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
             again.env_remove(name).env_remove(name.to_ascii_lowercase());
         }
-        let status = again.status().unwrap();
-        assert!(status.success(), "{status}");
+        let out = again.output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        // A name that matches no test also exits with 0.
+        assert!(out.status.success() && said.contains("1 passed"), "{name}: {said}");
         return;
     }
     let url = "https://github.com/microsoft/vscode-js-debug/releases/download/v1.140.1/js-debug-dap-v1.140.1.tar.gz";
