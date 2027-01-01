@@ -187,7 +187,7 @@ not rebuild this jar. A maintainer must:
 2. Review the internal APIs listed below. Check `ReferencesHandler.class` against
    the native-plan fingerprint; update the guarded plan only after reviewing changes.
 3. Bump the bundle version in `MANIFEST.MF` and the installed filename in
-   `crates/ide-sdk/src/java.rs` so OSGi does not reuse the old cached bundle.
+   `crates/ide-sdk/src/languages/jvm/java.rs` so OSGi does not reuse the old cached bundle.
 4. Run `build.py` with that distribution and JDK 25 as shown above. Build twice and
    compare hashes, then run both real-server harnesses and the desktop checks below.
 5. Commit the reviewed source, dependency inventory, version changes and rebuilt jar
