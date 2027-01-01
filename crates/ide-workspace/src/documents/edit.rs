@@ -51,7 +51,13 @@ impl Documents {
         self.edit_past(doc, base_version, changes, false)
     }
 
-    pub(super) fn edit_past(&self, doc: DocId, base_version: u32, changes: ChangeSet, past_library: bool) -> IdeResult<u32> {
+    pub(super) fn edit_past(
+        &self,
+        doc: DocId,
+        base_version: u32,
+        changes: ChangeSet,
+        past_library: bool,
+    ) -> IdeResult<u32> {
         self.with_doc(doc, |st| {
             let lifted = past_library
                 && st.library
@@ -179,7 +185,13 @@ impl Documents {
         self.replace_locked_from(doc, st, text, EditOrigin::Disk)
     }
 
-    pub(super) fn replace_locked_from(&self, doc: DocId, st: &mut DocState, text: &str, origin: EditOrigin) -> IdeResult<bool> {
+    pub(super) fn replace_locked_from(
+        &self,
+        doc: DocId,
+        st: &mut DocState,
+        text: &str,
+        origin: EditOrigin,
+    ) -> IdeResult<bool> {
         let set = st.doc.diff(text);
         if set.changes.is_empty() {
             return Ok(false);

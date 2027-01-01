@@ -490,6 +490,13 @@ mod imp {
         (got == 3).then_some([avg[0] as f32, avg[1] as f32, avg[2] as f32])
     }
 
+    /// The `N` bytes at `at`, which the caller has checked to be inside `buf`.
+    fn bytes_at<const N: usize>(buf: &[u8], at: usize) -> [u8; N] {
+        let mut bytes = [0; N];
+        bytes.copy_from_slice(&buf[at..at + N]);
+        bytes
+    }
+
     fn net_counters() -> Option<TransferCounters> {
         let mib = [CTL_NET, PF_ROUTE, 0, 0, NET_RT_IFLIST2, 0];
         let mut len: usize = 0;
@@ -520,10 +527,10 @@ mod imp {
             }
             let msg_type = buf[off + 3];
             if msg_type == RTM_IFINFO2 && msglen >= 112 {
-                let flags = i32::from_ne_bytes(buf[off + 8..off + 12].try_into().unwrap());
+                let flags = i32::from_ne_bytes(bytes_at(&buf, off + 8));
                 if flags & IFF_LOOPBACK == 0 {
-                    let ibytes = u64::from_ne_bytes(buf[off + 96..off + 104].try_into().unwrap());
-                    let obytes = u64::from_ne_bytes(buf[off + 104..off + 112].try_into().unwrap());
+                    let ibytes = u64::from_ne_bytes(bytes_at(&buf, off + 96));
+                    let obytes = u64::from_ne_bytes(bytes_at(&buf, off + 104));
                     rx = rx.saturating_add(ibytes);
                     tx = tx.saturating_add(obytes);
                     any = true;

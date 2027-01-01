@@ -227,8 +227,6 @@ fn same_run(a: &RunConfig, b: &RunConfig) -> bool {
         && a.extras.env_files == b.extras.env_files
 }
 
-// ------------------------------------------------------------- shared by the sources
-
 /// The Dart package `file` belongs to (the closest directory with a `pubspec.yaml`, inside the
 /// project) and whether it is a Flutter app.
 pub(crate) fn dart_package(root: &Path, file: &Path) -> Option<(PathBuf, bool)> {

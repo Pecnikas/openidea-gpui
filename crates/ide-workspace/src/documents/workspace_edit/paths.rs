@@ -193,7 +193,7 @@ pub(super) type FileIdentity = (u64, u64);
 pub(super) type Written = HashMap<FileIdentity, blake3::Hash>;
 
 /// The device and inode of the regular file at `path`. `None` on platforms without a stable
-/// file id (Windows), where restoring replaces the file as before.
+/// file id (Windows), where restoring replaces the file.
 pub(super) fn file_identity(path: &Path) -> Option<FileIdentity> {
     identity_of(&fs::symlink_metadata(path).ok().filter(fs::Metadata::is_file)?)
 }

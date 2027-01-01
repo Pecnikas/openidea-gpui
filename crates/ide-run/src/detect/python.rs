@@ -6,8 +6,6 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
-// ---------------------------------------------------------------- python
-
 /// How to invoke tools inside the project's Python environment.
 pub(super) enum PyEnv {
     /// `uv run …`, `poetry run …`, `pdm run …`

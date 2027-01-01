@@ -82,6 +82,9 @@ fn the_list_imports_types_and_inserts_postfixes_derives_and_macros(cx: &mut Test
 
     let text = take(&mut rig, &state, body, "value.ma", "match");
     assert!(text.contains("\n    match value {\n") && !text.contains("value.ma"), "{text}");
+    // The server's arms once it knows the type, until then one for everything: the server's or the IDE's own template.
+    let arms = ["        Some(_) => {},\n        None => {},\n    }\n", "        _ => {},\n    }\n"];
+    assert!(arms.iter().any(|arms| text.contains(&format!("match value {{\n{arms}"))), "{text}");
 
     let text = take(&mut rig, &state, Position::new(0, 9), "Deb", "Debug");
     assert!(text.starts_with("#[derive(Debug)]\n"), "{text}");
