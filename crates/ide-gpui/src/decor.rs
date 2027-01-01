@@ -60,6 +60,11 @@ pub enum MarkKind {
     Suspend,
     /// A command in a code block of a Markdown file.
     Command(crate::mdcommands::Command),
+    /// A Koin definition and the places that ask for it, or such a place and its definitions.
+    Koin {
+        defines: bool,
+        places: Vec<ide_host::ops::koin::KoinPlace>,
+    },
     /// A plugin's line marker.
     Plugin(Arc<crate::plugins::markers::PluginMark>),
     /// A colour of the line, with the declaration of the variable that gives it.
@@ -90,6 +95,9 @@ pub struct Marks {
     stubs: RefCell<Vec<Mark>>,
     /// The Spring request mappings, by the row of their annotation.
     endpoints: RefCell<Vec<Mark>>,
+    koin: RefCell<Vec<Mark>>,
+    /// What gRPC calls in a `.proto` file and the Kotlin methods that serve them lead to: a down and an up arrow.
+    rpc: RefCell<Vec<Mark>>,
     recursive: RefCell<Vec<Mark>>,
     suspend: RefCell<Vec<Mark>>,
     colors: RefCell<Vec<Mark>>,
@@ -157,6 +165,8 @@ impl Marks {
         Self::in_rows(&self.paired, &rows, &mut f);
         Self::in_rows(&self.stubs, &rows, &mut f);
         Self::in_rows(&self.endpoints, &rows, &mut f);
+        Self::in_rows(&self.koin, &rows, &mut f);
+        Self::in_rows(&self.rpc, &rows, &mut f);
         Self::in_rows(&self.recursive, &rows, &mut f);
         Self::in_rows(&self.suspend, &rows, &mut f);
         Self::in_rows(&self.colors, &rows, &mut f);
@@ -176,6 +186,8 @@ impl Marks {
                 &self.paired,
                 &self.stubs,
                 &self.endpoints,
+                &self.koin,
+                &self.rpc,
                 &self.recursive,
                 &self.suspend,
                 &self.colors,
@@ -203,6 +215,25 @@ impl Marks {
     /// The rows of the suspend call icons.
     pub fn suspend_rows(&self) -> Vec<u32> {
         self.suspend.borrow().iter().map(|m| m.row).collect()
+    }
+
+    /// The Koin icons: their rows, whether the line defines, and how many places it leads to.
+    pub fn koin(&self) -> Vec<(u32, bool, usize)> {
+        let of = |m: &Mark| match &m.kind {
+            MarkKind::Koin { defines, places } => Some((m.row, *defines, places.len())),
+            _ => None,
+        };
+        self.koin.borrow().iter().filter_map(of).collect()
+    }
+
+    /// The places the gRPC icon of `row` leads to.
+    pub fn rpc_at(&self, row: u32) -> Vec<(PathBuf, Pos)> {
+        let marks = self.rpc.borrow();
+        let places = marks.iter().filter(|m| m.row == row).flat_map(|m| match &m.kind {
+            MarkKind::Implemented(places) | MarkKind::Overrides(places) => places.clone(),
+            _ => Vec::new(),
+        });
+        places.collect()
     }
 
     /// The plugins' line markers.
@@ -251,6 +282,8 @@ impl Marks {
             &self.paired,
             &self.stubs,
             &self.endpoints,
+            &self.koin,
+            &self.rpc,
             &self.recursive,
             &self.suspend,
             &self.colors,
@@ -349,6 +382,8 @@ pub(crate) enum Slot {
     Paired,
     Stubs,
     Endpoints,
+    Koin,
+    Rpc,
     Recursive,
     Colors,
     ServerColors,
@@ -529,6 +564,7 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     paired_later(view, cx);
     stubs_later(view, Duration::ZERO, cx);
     endpoints_later(view, Duration::ZERO, cx);
+    links_later(view, Duration::ZERO, cx);
     colors_later(view, Duration::ZERO, cx);
     doc_tags_later(view, Duration::ZERO, cx);
     run_targets(view, Duration::ZERO, cx);
@@ -557,6 +593,10 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             }
             if created.iter().chain(modified).chain(removed).any(|p| ide_host::ops::routes::is_route_source(&p.0)) {
                 endpoints_later(view, STUBS_AFTER_EDIT, cx);
+            }
+            let linked = |p: &ide_core::IpcPath| p.0.extension().is_none_or(|e| e == "kt" || e == "proto");
+            if created.iter().chain(modified).chain(removed).any(linked) {
+                links_later(view, STUBS_AFTER_EDIT, cx);
             }
         }
         BackendEvent::Saved { doc, result: Ok(()) } if *doc == view.doc => changes(view, CHANGES_AFTER_VCS, cx),
@@ -589,6 +629,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             // The margin follows the project's effective Code Style in `DocView::on_backend`.
             crate::lens::reconfigured(view, cx);
             endpoints_later(view, Duration::ZERO, cx);
+            links_later(view, Duration::ZERO, cx);
             suspend_calls(view, cx);
             colors_later(view, Duration::ZERO, cx);
             commands_later(view, Duration::ZERO, cx);
@@ -600,6 +641,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             // The endpoints of a restricted project are not read.
             if *trusted {
                 endpoints_later(view, STUBS_AFTER_EDIT, cx);
+                links_later(view, STUBS_AFTER_EDIT, cx);
             }
         }
         _ => {}
@@ -632,6 +674,7 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     view.fields = None;
     crate::cppcode::edited(view, cx);
     crate::cargofeatures::refresh(view, cx);
+    links_later(view, STUBS_AFTER_EDIT, cx);
 }
 
 fn rel_of(view: &DocView) -> String {
@@ -1242,6 +1285,8 @@ pub const SPRING_REQUESTS: &str = "springRequests";
 pub const AXUM_ROUTES: &str = "axumRoutes";
 /// The group for the routes of Python's web frameworks.
 pub const PYTHON_ROUTES: &str = "pythonRoutes";
+/// The group for Koin definitions and the places that ask for them.
+pub const KOIN_LINKS: &str = "koinLinks";
 /// The group for Ktor routes.
 pub const KTOR_ROUTES: &str = "ktorRoutes";
 
@@ -1294,7 +1339,10 @@ fn endpoints_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView
             let Some(mut found) = found else { return };
             found.retain(|e| frameworks.contains(&e.framework.as_str()));
             let mut marks: Vec<Mark> = Vec::new();
-            for (row, endpoint) in crate::endpoints::of_file(found, &path) {
+            let found = crate::endpoints::of_file(found, &path);
+            let ktor = found.iter().filter(|(_, e)| e.framework == "Ktor");
+            let urls: Vec<(u32, String)> = ktor.map(|(row, e)| (*row, e.url.clone())).collect();
+            for (row, endpoint) in found {
                 // One mapping of several methods or paths is one icon.
                 if marks.last().is_none_or(|m| m.row != row) {
                     marks.push(Mark { row, kind: MarkKind::Endpoint(Box::new(endpoint)) });
@@ -1302,10 +1350,98 @@ fn endpoints_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView
             }
             v.decor.marks.most.take();
             *v.decor.marks.endpoints.borrow_mut() = marks;
+            crate::routehints::refresh(v, urls, cx);
             v.state.update(cx, |_, cx| cx.notify());
         },
     );
     view.decor.put(Slot::Endpoints, task);
+}
+
+/// The icons that lead to other files of a Kotlin DSL: Koin's (`koin_later`) and those of gRPC (`rpc_later`).
+fn links_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
+    koin_later(view, delay, cx);
+    rpc_later(view, delay, cx);
+}
+
+fn rpc_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
+    let proto = view.path.extension().is_some_and(|e| e == "proto");
+    if !proto && view.language != "kotlin" {
+        return;
+    }
+    let set = |v: &mut DocView, marks: Vec<Mark>, cx: &mut Context<DocView>| {
+        if marks.is_empty() && v.decor.marks.rpc.borrow().is_empty() {
+            return;
+        }
+        v.decor.marks.most.take();
+        *v.decor.marks.rpc.borrow_mut() = marks;
+        v.state.update(cx, |_, cx| cx.notify());
+    };
+    let text = view.state.read(cx).text().to_string();
+    if !view.backend.effective().editor.show_gutter_icons || !proto && !text.contains("ImplBase") {
+        view.decor.tasks[Slot::Rpc as usize] = None;
+        return set(view, Vec::new(), cx);
+    }
+    let path = view.path.clone();
+    let task = fetch(
+        cx,
+        delay,
+        true,
+        |v, cx| v.state.read(cx).text().to_string(),
+        move |host, w, _, text| async move {
+            ide_host::ops::kotlin_grpc::kotlin_grpc_links(&host, &w, path.into(), text).await
+        },
+        move |v, found, cx| {
+            let Some(found) = found else { return };
+            let mark = |l: ide_host::ops::kotlin_grpc::RpcLink| {
+                let places = l.places.iter().map(|p| (p.path.to_path_buf(), p.range.start)).collect();
+                let kind = if proto { MarkKind::Implemented(places) } else { MarkKind::Overrides(places) };
+                Mark { row: l.line, kind }
+            };
+            set(v, found.into_iter().map(mark).collect(), cx);
+        },
+    );
+    view.decor.put(Slot::Rpc, task);
+}
+
+/// The icons of Koin definitions and requests whose other side is in the project, from the text as it is now.
+fn koin_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
+    if view.language != "kotlin" {
+        return;
+    }
+    let editor = view.backend.effective().editor;
+    let on = editor.show_gutter_icons && !editor.gutter_icons_disabled.iter().any(|g| g == KOIN_LINKS);
+    let text = view.state.read(cx).text().to_string();
+    if !on || !text.contains("org.koin") {
+        view.decor.tasks[Slot::Koin as usize] = None;
+        set_koin(view, Vec::new(), cx);
+        return;
+    }
+    let path = view.path.clone();
+    let task = fetch(
+        cx,
+        delay,
+        true,
+        |v, cx| v.state.read(cx).text().to_string(),
+        move |host, w, _, text| async move { ide_host::ops::koin::koin_links(&host, &w, path.into(), text).await },
+        |v, found, cx| {
+            let Some(found) = found else { return };
+            let mark = |l: ide_host::ops::koin::KoinLink| Mark {
+                row: l.line,
+                kind: MarkKind::Koin { defines: l.defines, places: l.places },
+            };
+            set_koin(v, found.into_iter().map(mark).collect(), cx);
+        },
+    );
+    view.decor.put(Slot::Koin, task);
+}
+
+fn set_koin(view: &mut DocView, marks: Vec<Mark>, cx: &mut Context<DocView>) {
+    if marks.is_empty() && view.decor.marks.koin.borrow().is_empty() {
+        return;
+    }
+    view.decor.marks.most.take();
+    *view.decor.marks.koin.borrow_mut() = marks;
+    view.state.update(cx, |_, cx| cx.notify());
 }
 
 impl Decor {
@@ -1870,6 +2006,7 @@ pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<
             cx.notify();
         }
         MarkKind::Endpoint(endpoint) => cx.emit(crate::editor::DocEvent::Endpoint(endpoint)),
+        MarkKind::Koin { places, .. } => crate::koin::go(view, &places, cx),
         MarkKind::Recursive | MarkKind::Suspend => {}
         MarkKind::Plugin(mark) => {
             if let Some(action) = mark.action() {

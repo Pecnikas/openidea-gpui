@@ -390,10 +390,11 @@ fn after_save(view: &DocView, saved: ide_core::DocId, cx: &mut Context<DocView>)
     .detach();
 }
 
-/// The pointer moved over the editor: says what the plugin's or the suspend call icon under it means.
+/// The pointer moved over the editor: says what the icon under it means, where that is not plain from its look.
 pub fn hovered(view: &mut DocView, event: &MouseMoveEvent, cx: &mut Context<DocView>) {
     let marks = &view.decor.marks;
-    if view.marker_tip.is_none() && marks.plugins_empty() && marks.suspend_rows().is_empty() {
+    if view.marker_tip.is_none() && marks.plugins_empty() && marks.suspend_rows().is_empty() && marks.koin().is_empty()
+    {
         return;
     }
     let state = view.state.read(cx);
@@ -403,6 +404,10 @@ pub fn hovered(view: &mut DocView, event: &MouseMoveEvent, cx: &mut Context<DocV
             match view.decor.marks.nth(row as u32, slot)?.kind {
                 MarkKind::Plugin(mark) => Some((row, slot, mark.tooltip())).filter(|t| !t.2.is_empty()),
                 MarkKind::Suspend => Some((row, slot, crate::locale::text("Suspend function call").to_string())),
+                MarkKind::Koin { defines, .. } => {
+                    let text = if defines { "Go to the places that ask for it" } else { "Go to the Koin definition" };
+                    Some((row, slot, crate::locale::text(text).to_string()))
+                }
                 _ => None,
             }
         }

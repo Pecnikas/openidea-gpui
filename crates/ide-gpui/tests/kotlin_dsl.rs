@@ -1,11 +1,50 @@
-//! The colours of Kotlin DSLs in the editor: there without a language server, and the same once one answers.
+//! Kotlin DSLs in the editor without a language server: their colours, which stay the same once one answers, the icons
+//! that lead to the other side of a Koin definition or a gRPC call, and the whole paths of Ktor's routes.
 
 mod common;
 
 use common::{Rig, rig_fake_with, rig_prepared};
 use gpui_kit::{Entity, Hsla, TestAppContext};
+use ide_gpui::decor;
 use ide_gpui::editor::DocView;
 use std::path::Path;
+use std::time::Duration;
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+/// A trusted project with the sources of a fixture.
+fn rig_of(cx: &mut TestAppContext, name: &str) -> Rig {
+    let sources = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(name).join("src");
+    let mut rig = rig_prepared(cx, &[], false, |project| copy_dir(&sources, &project.join("src")));
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    rig
+}
+
+fn until(rig: &mut Rig, what: &str, view: &Entity<DocView>, mut done: impl FnMut(&DocView, &gpui_kit::App) -> bool) {
+    let view = view.clone();
+    rig.until(what, |cx| {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        view.read_with(cx, |v, cx| done(v, cx))
+    });
+}
+
+/// The row of the first line with `part`.
+fn row(rig: &Rig, view: &Entity<DocView>, part: &str) -> u32 {
+    let text = view.read_with(&rig.cx, |v, cx| v.text(cx));
+    text.lines().position(|l| l.contains(part)).unwrap_or_else(|| panic!("{part}")) as u32
+}
 
 fn fixture(path: &str) -> String {
     std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures").join(path)).unwrap()
@@ -95,4 +134,84 @@ fn the_answer_of_a_server_changes_none_of_them(cx: &mut TestAppContext) {
     assert_eq!(colour(&rig, &view, "    load(", "load"), entry);
     let keyword = of(&mut rig, "keyword");
     assert_eq!(colour(&rig, &view, "    let {", "let"), keyword, "what is no word of the DSL is the server's");
+}
+
+#[gpui_kit::test]
+fn koin_icons_lead_to_the_other_side(cx: &mut TestAppContext) {
+    let mut rig = rig_of(cx, "kotlin-koin");
+    let view = open(&mut rig, "src/main/kotlin/com/example/library/Modules.kt");
+    until(&mut rig, "the icons", &view, |v, _| !v.decor.marks.koin().is_empty());
+    // Each definition is asked for by another one or by the library.
+    let want = ["single<Int>", "singleOf(", "single<BookStore>"].map(|part| (row(&rig, &view, part), true, 1));
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.decor.marks.koin()), want);
+
+    let at = row(&rig, &view, "single<BookStore>");
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| assert!(decor::icon_click(v, at as usize, 0, cx))));
+    let ws = rig.ws.clone();
+    rig.until("the request", |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("Library.kt")))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    until(&mut rig, "the icons of the requests", &view, |v, _| v.decor.marks.koin().len() == 2);
+    // The store has a second definition, in the tests.
+    let want = [(row(&rig, &view, "val books"), false, 2), (row(&rig, &view, "val notices"), false, 1)];
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.decor.marks.koin()), want);
+}
+
+#[gpui_kit::test]
+fn a_grpc_call_and_the_method_that_serves_it_lead_to_each_other(cx: &mut TestAppContext) {
+    let mut rig = rig_of(cx, "kotlin-grpc");
+    let service = "src/main/kotlin/com/example/shop/ShopService.kt";
+    let view = open(&mut rig, service);
+    let get = row(&rig, &view, "fun getItem");
+    until(&mut rig, "the icon", &view, |v, _| !v.decor.marks.rpc_at(get).is_empty());
+    let (proto, at) = view.read_with(&rig.cx, |v, _| v.decor.marks.rpc_at(get)).remove(0);
+    assert!(proto.ends_with("shop.proto"), "{}", proto.display());
+    assert!(view.read_with(&rig.cx, |v, _| v.decor.marks.rpc_at(get + 1)).is_empty());
+
+    let view = open(&mut rig, "src/main/proto/shop/v1/shop.proto");
+    assert_eq!(at.line, row(&rig, &view, "rpc GetItem"));
+    until(&mut rig, "the icon of the call", &view, |v, _| !v.decor.marks.rpc_at(at.line).is_empty());
+    let (kotlin, back) = view.read_with(&rig.cx, |v, _| v.decor.marks.rpc_at(at.line)).remove(0);
+    assert!(kotlin.ends_with("ShopService.kt"));
+    assert_eq!(back.line, get);
+    let order = row(&rig, &view, "rpc Order");
+    assert!(view.read_with(&rig.cx, |v, _| v.decor.marks.rpc_at(order)).is_empty(), "nothing serves it");
+    // Related Symbol goes the same way.
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_cursor_position(gpui_kit::component::input::Position::new(at.line, 6), window, cx);
+        s.focus(window, cx);
+    });
+    rig.cx.dispatch_action(ide_gpui::lsp::GotoRelated);
+    let ws = rig.ws.clone();
+    rig.until("the method", |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("ShopService.kt")))
+    });
+}
+
+#[gpui_kit::test]
+fn routes_show_their_whole_path_and_stand_in_the_structure(cx: &mut TestAppContext) {
+    let mut rig = rig_of(cx, "ktor-app");
+    let view = open(&mut rig, "src/main/kotlin/com/example/orders/OrderRoutes.kt");
+    let hints = |v: &DocView, cx: &gpui_kit::App| {
+        let state = v.state.read(cx);
+        let row = |offset: usize| state.text().to_string()[..offset].matches('\n').count() as u32;
+        state.inlay_hints().iter().map(|h| (row(h.offset), h.label.trim().to_owned())).collect::<Vec<_>>()
+    };
+    until(&mut rig, "the paths", &view, |v, cx| !hints(v, cx).is_empty());
+    let want = [
+        (row(&rig, &view, "            get {"), "/api/v1/orders"),
+        (row(&rig, &view, "post {"), "/api/v1/orders"),
+        (row(&rig, &view, "delete("), "/api/v1/orders/{id}"),
+        (row(&rig, &view, "    get(\"/{id}\")"), "/api/v1/orders/{id}, /legacy/orders/{id}"),
+    ];
+    let found = view.read_with(&rig.cx, |v, cx| hints(v, cx));
+    assert_eq!(found.iter().map(|(row, label)| (*row, label.as_str())).collect::<Vec<_>>(), want);
+    until(&mut rig, "the structure", &view, |v, _| v.decor.outline.len() > 1);
+    let names = view.read_with(&rig.cx, |v, _| {
+        (0..v.decor.outline.len()).map(|i| v.decor.outline.node(i).name.clone()).collect::<Vec<_>>()
+    });
+    let want = ["configureOrderRouting", "route Paths.ORDERS", "GET", "POST", "DELETE /{id}", "route /legacy/orders"];
+    assert_eq!(names[..want.len()], want);
 }

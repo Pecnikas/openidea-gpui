@@ -246,3 +246,46 @@ fn the_fixture_is_connected() {
     );
     assert_eq!(at("Library.kt", "val notices by inj"), ["Notices.kt: class MailNotices : Notices {"]);
 }
+
+#[test]
+fn lines_with_a_known_other_side_are_linked() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let modules = file(
+        "com.example.db",
+        "val m = module {\n    single { Other() }\n    single<Api> { Impl(get(), inject()) }\n    single { Box(1) }\n}\n",
+    );
+    let screen = file(
+        "com.example.db",
+        "class Screen : KoinComponent {\n    val a: Api by inject()\n    val b: Open by inject()\n    val c = Pair(get<Api>(), get<Other>())\n}\n",
+    );
+    for (name, text) in [(T, TYPES), (M, modules.as_str()), (S, screen.as_str())] {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let syntax = Syntax::new();
+    let files = scan(&syntax, &[(root.clone(), Vec::new())], &[]);
+    let linked = |name: &str, text: &str| {
+        let line = |n: u32| text.lines().nth(n as usize).unwrap().trim().to_owned();
+        let found = links(&syntax, &files, &root, &root.join(name), text);
+        found.into_iter().map(|l| (line(l.line), l.defines, l.places.len())).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        linked(M, &modules),
+        [
+            // Asked for by the definition below and by the screen.
+            ("single { Other() }".to_owned(), true, 2),
+            // The box is asked for nowhere.
+            ("single<Api> { Impl(get(), inject()) }".to_owned(), true, 3),
+        ]
+    );
+    assert_eq!(
+        linked(S, &screen),
+        [
+            // Nothing defines `Open`.
+            ("val a: Api by inject()".to_owned(), false, 1),
+            ("val c = Pair(get<Api>(), get<Other>())".to_owned(), false, 2),
+        ]
+    );
+}
