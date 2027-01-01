@@ -474,7 +474,7 @@ fn jdtls_unresolved(events: &Mutex<Vec<IdeEvent>>, path: &Path) -> Option<Vec<St
 
 /// Runs the project's `gradle build`; its exit code, `None` when it did not end in time, and its output.
 async fn build_and_wait(
-    host: &Host,
+    host: &Arc<Host>,
     events: &Mutex<Vec<IdeEvent>>,
     deadline: Instant,
 ) -> (Option<Option<i32>>, String) {
