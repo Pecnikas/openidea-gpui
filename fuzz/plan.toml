@@ -9,23 +9,36 @@ max_len = 8192
 timeout = 10
 memory_mb = 2048
 
-# Each input is asked several questions by an editor's worth of code: slower, so fewer.
+# The targets below ask many questions about each input, or write files: slower, so they get fewer.
 [target.config]
 runs = 50_000
-[target.yaml]
-runs = 200_000
+
 [target.dockerfile]
 runs = 200_000
-[target.proto]
-runs = 200_000
-[target.xml]
-runs = 200_000
-[target.toml]
-runs = 200_000
+
 [target.json]
 runs = 200_000
+
+[target.package]
+runs = 200_000
+
 [target.plain_config]
 runs = 200_000
-# Writes files.
-[target.package]
+
+[target.proto]
+runs = 200_000
+
+[target.text_edits]
+runs = 200_000
+
+[target.text_positions]
+runs = 200_000
+
+[target.toml]
+runs = 200_000
+
+[target.xml]
+runs = 200_000
+
+[target.yaml]
 runs = 200_000

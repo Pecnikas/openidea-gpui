@@ -47,6 +47,8 @@ If the input could harm a user who opens a file from someone else, follow the [s
 
 A target must not start programs, use the network or write outside a temporary folder: its input is arbitrary.
 
+Mutation seldom builds very deep nesting, so a second test in those files does it: `nested` feeds the readers of text thousands of brackets, tags and blocks inside each other. Add the target there when its format nests.
+
 ## Why no sanitizer
 
 An address sanitizer needs a nightly toolchain, and the readers are safe Rust, where it finds little. Overflow checks and debug assertions are on, and a target runs with the 2 MB of stack that a worker thread of the app has.
