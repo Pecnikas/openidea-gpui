@@ -393,7 +393,7 @@ mod tests {
         let env: Vec<(&str, &OsStr)> = IDENTITY.iter().map(|(k, v)| (*k, OsStr::new(*v))).collect();
         run_env(&work, &["commit", "-qm", "theirs"], None, &env).unwrap();
         let fixture_transport = |operation| {
-            let _scope = crate::ExecutionScope::enter(true);
+            let _scope = crate::cli::execution::ExecutionScope::enter(true);
             run(&work, &[operation, "-q", &url, "main"], None).unwrap();
         };
         fixture_transport("push");
