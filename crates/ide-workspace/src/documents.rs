@@ -1743,6 +1743,13 @@ impl Documents {
         self.with_doc(id, |st| Ok(st.doc.text())).ok()
     }
 
+    /// The files with unsaved changes whose path `accepts` takes, each with its text.
+    pub fn unsaved_texts(&self, accepts: impl Fn(&Path) -> bool) -> Vec<(PathBuf, String)> {
+        let text =
+            |id| self.with_doc(id, |st| Ok((st.dirty && accepts(&st.path)).then(|| (st.path.clone(), st.doc.text()))));
+        self.open_documents().into_iter().filter_map(|id| text(id).ok()?).collect()
+    }
+
     /// Search overlays include closed properties files when their disk spelling
     /// differs from the text that opening the document would display.
     pub fn search_text_of(&self, path: &Path) -> Option<String> {

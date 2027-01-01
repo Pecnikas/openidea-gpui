@@ -81,7 +81,7 @@ impl Formats {
         let locations = self
             .ask_within(SEARCH_WAIT, doc, move |of, context| {
                 let offset = Document::new(&of.text).pos_to_byte(pos);
-                locations(of, ide_formats::references(of.file(), offset, context))
+                locations(of, ide_formats::references(of.file(), offset, context, declaration))
             })
             .await
             .unwrap_or_default();
@@ -106,7 +106,7 @@ impl Formats {
     pub async fn renamable(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Range> {
         let own = self.ask(doc, move |of, context| {
             let document = Document::new(&of.text);
-            let span = of.format.support()?.renamable(of.file(), document.pos_to_byte(pos), context)?;
+            let span = ide_formats::renamable(of.file(), document.pos_to_byte(pos), context)?;
             Some(range(&document, &span))
         });
         if let Some(Some(own)) = own.await {
@@ -119,8 +119,7 @@ impl Formats {
         let new = name.to_owned();
         let changes = self.ask_within(SEARCH_WAIT, doc, move |of, context| {
             let offset = Document::new(&of.text).pos_to_byte(pos);
-            let changes = of.format.support().map(|s| s.renamed(of.file(), offset, &new, context));
-            edits(of, changes.unwrap_or_default())
+            edits(of, ide_formats::renamed(of.file(), offset, &new, context))
         });
         if let Some(files) = changes.await.filter(|files| !files.is_empty()) {
             return Some(WorkspaceEdit { files, ..WorkspaceEdit::default() });
