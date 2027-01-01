@@ -10141,18 +10141,7 @@ async fn deleting_a_skipped_task_leaves_files_outside_the_store() {
     mgr.shutdown();
 }
 
-fn probe(text: &str) {
-    use std::io::Write as _;
-    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
-    let at = START.elapsed();
-    if let Some(path) = std::env::var_os("AGENT_PROBE") {
-        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(path).unwrap();
-        writeln!(file, "{at:?} {text}").unwrap();
-    }
-}
-
 async fn delete_running_agent(no_load: bool) {
-    probe(&format!("start no_load={no_load}"));
     let tmp = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(tmp.path()).unwrap();
     let git = |args: &[&str]| {
@@ -10184,7 +10173,7 @@ async fn delete_running_agent(no_load: bool) {
         #[cfg(windows)]
         let mut cmd = {
             let mut cmd = tokio::process::Command::new("cmd");
-            cmd.args(["/D", "/C", "echo ready>agent-ready & ping -n 30 127.0.0.1 >ping-out 2>&1 & echo ended>ping-ended"]);
+            cmd.args(["/D", "/C", "echo ready>agent-ready & ping -n 30 127.0.0.1 >nul"]);
             cmd
         };
         ide_core::process::prepare(cmd.as_std_mut());
@@ -10192,7 +10181,6 @@ async fn delete_running_agent(no_load: bool) {
         cmd.current_dir(cwd).kill_on_drop(true);
         let child = cmd.spawn()?;
         started.lock().push(child.id().unwrap());
-        probe(&format!("spawned {:?} in {}", child.id(), cwd.display()));
         let (a, b) = duplex(1 << 20);
         let (ar, aw) = tokio::io::split(a);
         let (br, bw) = tokio::io::split(b);
@@ -10239,22 +10227,6 @@ async fn delete_running_agent(no_load: bool) {
         })
         .await
         .unwrap();
-        let look = |dir: &std::path::Path| {
-            let names: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.file_name()).collect();
-            let text = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap_or_else(|e| format!("<{e}>"));
-            format!("{names:?} ping-out={:?} ended={:?}", text("ping-out"), text("ping-ended"))
-        };
-        let list = || {
-            let out = std::process::Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]).output().unwrap();
-            String::from_utf8_lossy(&out.stdout).trim().to_owned()
-        };
-        probe(&format!("no_load={no_load} pid={pid} all={:?} cwd={} alive={} {}", pids.lock(), task.cwd.0.display(), list(), look(&task.cwd.0)));
-        let moved = task.cwd.0.with_extension("moved");
-        let renamed = std::fs::rename(&task.cwd.0, &moved);
-        probe(&format!("rename={renamed:?} alive={} moved={}", list(), look(&moved)));
-        if renamed.is_ok() {
-            std::fs::rename(&moved, &task.cwd.0).unwrap();
-        }
         assert_eq!(
             std::fs::rename(&task.cwd.0, task.cwd.0.with_extension("moved")).unwrap_err().raw_os_error(),
             Some(32),
