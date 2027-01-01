@@ -1980,7 +1980,7 @@ fn advertised_checksum_must_be_read_and_match_an_entry() {
     for script in ["exit 1", "echo missing"] {
         env.script(&env.sys, "curl", script);
         let http = env.tools().http().unwrap();
-        assert!(expected_sha256(&http, &download, &cancel).is_err());
+        assert!(crate::install::releases::expected_sha256(&http, &download, &cancel).is_err());
         assert!(http.get_text("http://example.test/tool.zip", &cancel).unwrap_err().message.contains("HTTPS"));
     }
 }

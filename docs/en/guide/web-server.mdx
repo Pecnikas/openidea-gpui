@@ -20,15 +20,7 @@ cargo build --release -p ide-host --bin openidea-server
 
 ## Run
 
-The quickest way to launch the web IDE (from a repo checkout or inside a container) is the standalone launcher script:
-
-```bash
-./scripts/start-web.sh
-```
-
-It listens on `127.0.0.1:8080` by default (set `OPENIDEA_HOST=0.0.0.0` inside a container; `OPENIDEA_PORT` changes the port), auto-detects the `openidea-server` binary, the built `dist/` folder, and the workspace directory, and stores persistent settings and caches in `~/.openidea` (outside the workspace so indexes and downloaded tools are not watched as project files).
-
-Or invoke `openidea-server --web` directly on any host and port (default: `127.0.0.1:8080`):
+Run `openidea-server --web` on any host and port (default: `127.0.0.1:8080`):
 
 ```bash
 ./target/release/openidea-server --web \

@@ -14,6 +14,7 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(unix)]
 fn which(name: &str) -> Option<PathBuf> {
     let names = [name.to_owned(), format!("{name}.exe")];
     std::env::split_paths(&std::env::var_os("PATH")?)

@@ -259,7 +259,7 @@ pub(crate) fn read_login_env(shell: &str, timeout: std::time::Duration) -> Optio
             (!k.is_empty() && !SHELL_OWN.iter().any(|s| k == *s)).then(|| (k.to_owned(), v.to_owned()))
         })
         .collect();
-    Some(vars)
+    Some(ide_core::locale::without_missing(vars))
 }
 
 /// Windows has no login shell to read: new children follow the registry environment's

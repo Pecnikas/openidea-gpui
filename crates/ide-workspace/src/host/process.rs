@@ -25,7 +25,7 @@ pub fn before_main() -> Option<Duration> {
 }
 
 /// Time since the operating system started this process (includes everything
-/// before `main`: dynamic loading, Tauri and WebView set-up when called later).
+/// before `main`: dynamic loading).
 pub fn process_age() -> Option<Duration> {
     let start = imp::process_start()?;
     std::time::SystemTime::now().duration_since(start).ok()

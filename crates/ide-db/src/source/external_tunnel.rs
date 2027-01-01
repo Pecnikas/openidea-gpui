@@ -65,11 +65,11 @@ pub(crate) struct ExternalTunnel {
 }
 
 impl ExternalTunnel {
-    pub(super) fn validate(config: &DbExternalTunnel, target: (&str, u16)) -> IdeResult<()> {
+    pub(crate) fn validate(config: &DbExternalTunnel, target: (&str, u16)) -> IdeResult<()> {
         helper_target(config, target).map(|_| ())
     }
 
-    pub(super) async fn open(config: &DbExternalTunnel, target: (&str, u16)) -> IdeResult<Self> {
+    pub(crate) async fn open(config: &DbExternalTunnel, target: (&str, u16)) -> IdeResult<Self> {
         if !cfg!(any(target_os = "linux", target_os = "macos", windows)) {
             return Err(IdeError::unavailable("External TCP tunnel socket ownership cannot be verified on this OS"));
         }
@@ -114,11 +114,11 @@ impl ExternalTunnel {
         Ok(Self { port, _listener: listener, helper: watched_helper, task })
     }
 
-    pub(super) fn port(&self) -> u16 {
+    pub(crate) fn port(&self) -> u16 {
         self.port
     }
 
-    pub(super) fn is_closed(&self) -> bool {
+    pub(crate) fn is_closed(&self) -> bool {
         self.task.is_finished() || self.helper.upgrade().is_none_or(|helper| !helper.is_alive())
     }
 }

@@ -4,10 +4,10 @@
 
 use crate::code::refactor::editpreview::{self, Handlers, Row, Spec};
 use crate::edit::editor::DocView;
-use crate::lang::jvm::kotlin::kmp::{self, Dest, Landing};
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::Level;
 use gpui_kit::*;
+use ide_buildfiles::kmp::{self, Dest, Landing};
 use ide_core::{FileEdit, IdeError, LanguageId, Pos, Range, TextEdit, WorkspaceEdit};
 use ide_host::ops;
 use ide_language::ActualStub;

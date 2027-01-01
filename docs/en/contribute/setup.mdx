@@ -46,6 +46,7 @@ Other everyday commands:
 | `cargo build -p ide-host --bin openidea-server`          | The remote development server.                          |
 | `cargo test -p <crate> --test <file>`                    | The tests you need. The unit tests of `ide-gpui` take over 8 GB of memory to build, the whole workspace 32 GB. GPUI tests open windows: use `xvfb-run` on Linux without a display. |
 | `mise run flaky <crate>:<test file> <test>` | Runs a test ten times alone and ten times under load: to reproduce a flaky test, and to show that it is stable afterwards (`scripts/flaky-hunt.py --help`). |
+| `mise run check:windows` | Type-checks the workspace and its tests for Windows, from Linux or macOS: CI runs on Windows only at night. Needs mingw-w64 and a Rust target, and says how to install what is missing. About 17 minutes the first time. |
 
 ## Worktrees
 

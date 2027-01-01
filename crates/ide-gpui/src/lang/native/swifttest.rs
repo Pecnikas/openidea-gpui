@@ -18,15 +18,17 @@ static XC_CASE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r"Test Case '{XC_NAME}' (?:started(?:\.| at \S+ \S+)|(passed|failed|skipped) \((\d+(?:\.\d+)?) seconds\)\.?)$"
     ))
-    .unwrap()
+    .expect("a valid pattern")
 });
-static XC_ERROR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^(.+\.swift):(\d+): (?:error|warning): {XC_NAME} : (.*)$")).unwrap());
-static XC_SKIP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^(.+\.swift):(\d+): {XC_NAME} : (Test skipped.*)$")).unwrap());
+static XC_ERROR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"^(.+\.swift):(\d+): (?:error|warning): {XC_NAME} : (.*)$")).expect("a valid pattern")
+});
+static XC_SKIP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"^(.+\.swift):(\d+): {XC_NAME} : (Test skipped.*)$")).expect("a valid pattern")
+});
 static XC_TOTAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*Executed (\d+) tests?, with (?:(\d+) tests? skipped and )?(\d+) failures?.*? in ([\d.]+) ")
-        .unwrap()
+        .expect("a valid pattern")
 });
 const RECORD: &str = "{\"kind\":";
 
@@ -135,14 +137,16 @@ impl ConsoleFilter {
 }
 
 const EVENT_START: &str = "{\"kind\":\"event\",\"payload\":{";
-static EVENT_END: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#""testID":("(?:[^"\\]|\\.)*")\},"version":(?:\d+|"[^"]*")\}"#).unwrap());
-static EVENT_KIND: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#""kind":"(testStarted|testSkipped|testCancelled|issueRecorded|testEnded)""#).unwrap()
+static EVENT_END: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#""testID":("(?:[^"\\]|\\.)*")\},"version":(?:\d+|"[^"]*")\}"#).expect("a valid pattern")
 });
-static EVENT_TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""instant":\{"absolute":([\d.]+),"#).unwrap());
+static EVENT_KIND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#""kind":"(testStarted|testSkipped|testCancelled|issueRecorded|testEnded)""#).expect("a valid pattern")
+});
+static EVENT_TIME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""instant":\{"absolute":([\d.]+),"#).expect("a valid pattern"));
 static MESSAGE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#""symbol":"(\w+)","text":("(?:[^"\\\n]|\\.)*")"#).unwrap());
+    LazyLock::new(|| Regex::new(r#""symbol":"(\w+)","text":("(?:[^"\\\n]|\\.)*")"#).expect("a valid pattern"));
 
 /// Reads the events that other output broke in two: SwiftPM forwards the test process's stdout and stderr as they
 /// come, so the runner's own lines can land inside a long record. Where they start is not marked, so the fields are
@@ -276,11 +280,12 @@ const MAX_MESSAGE_LINES: usize = 10_000;
 
 /// The path of an XCTest failure, without text the code under test printed before it on the line.
 fn after_output(path: &str) -> &str {
-    static DRIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[A-Za-z]:$").unwrap());
+    static DRIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b[A-Za-z]:$").expect("a valid pattern"));
     path.find('/').filter(|&at| !DRIVE.is_match(&path[..at])).map_or(path, |at| &path[at..])
 }
 
-static XC_CLASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bclass\s+(\w+)\s*:[^{]*\bXCTestCase\b").unwrap());
+static XC_CLASS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bclass\s+(\w+)\s*:[^{]*\bXCTestCase\b").expect("a valid pattern"));
 
 /// The `XCTestCase` subclasses of a package's test targets (`Tests/<module>/…`), by name; a name that two targets
 /// declare maps to "" (the output names no module, so the class cannot be told apart).

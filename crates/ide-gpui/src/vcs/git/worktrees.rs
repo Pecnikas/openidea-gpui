@@ -1,6 +1,6 @@
-//! Worktrees (the web's `vcs/WorktreesPanel.tsx` and `NewWorktreeDialog.tsx`): the Worktrees tab of the Git
-//! window lists the repository's worktrees and opens, locks, removes (asking first; a locked one only once
-//! unlocked) and prunes them; New Worktree from the branch menu checks a branch out in a folder of its own.
+//! Worktrees: the Worktrees tab of the Git window lists the repository's worktrees and opens, locks, removes (asking
+//! first; a locked one only once unlocked) and prunes them; New Worktree from the branch menu checks a branch out in a
+//! folder of its own.
 
 use super::{Git, RepoState};
 use crate::shell::workspace::Workspace;
