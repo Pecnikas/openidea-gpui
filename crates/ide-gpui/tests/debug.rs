@@ -783,9 +783,10 @@ fn debug_menu_items_are_available_only_when_they_can_run(cx: &mut TestAppContext
     }
     let mut rig = rig(cx);
     rig.trust();
-    let file = write_project(&rig);
+    // Before there is a Cargo.toml: the IDE selects what it detects in one.
     assert!(!available(&mut rig, &StartDebug), "no configuration selected yet");
     assert!(!available(&mut rig, &ToggleBreakpoint), "no editor");
+    let file = write_project(&rig);
     open(&mut rig, &file);
     assert!(available(&mut rig, &ToggleBreakpoint));
     select(&mut rig, config(&["run", "--target-dir", "target"]));
