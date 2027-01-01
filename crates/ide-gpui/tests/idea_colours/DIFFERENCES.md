@@ -79,7 +79,8 @@ better with them. The tables mark such rows with `owner => dark / light`, and th
 - The path parameter `{id}` of a Ktor route, the parts of a dependency's coordinates, `.env` and CODEOWNERS have colours
   IDEA has not.
 - High Contrast and the Solarized schemes are not IDEA's and keep their own colours, literals as numbers among them.
-- The variants of Islands for red-green vision use the changed roles with their own colours.
+- The variants of Islands for red-green vision use the changed roles with their own colours. In the dark one the keyword,
+  and with it style 1 of a Kotlin DSL, is `#6082c6` instead of `#597cc2`: a contrast of 4.6, not 4.2, on the editor.
 
 ## Not verified
 
