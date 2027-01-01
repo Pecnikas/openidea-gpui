@@ -1,8 +1,9 @@
 plugins {
     kotlin("jvm") version "2.1.0"
-    id("com.gradleup.shadow") version "8.3.5"
+    id("com.gradleup.shadow") version "8.3.5" apply false
     alias(libs.plugins.ktlint)
     application
+    `maven-publish`
 }
 
 group = "org.example.library"
@@ -25,11 +26,30 @@ dependencies {
     testImplementation(kotlin("test"))
 }
 
-tasks.register("report") {
-    group = "documentation"
+kotlin {
+    jvmToolchain(21)
+}
+
+application {
+    mainClass = "org.example.library.AppKt"
+}
+
+sourceSets {
+    named("main") { resources.srcDir("assets") }
+}
+
+// Prints a line.
+tasks.register<DefaultTask>("report") {
+    dependsOn("classes")
     doLast { println("Nothing to report") }
 }
 
-tasks.test {
+tasks.withType<Test> {
     useJUnitPlatform()
+}
+
+publishing {
+    publications {
+        create<MavenPublication>("library") { artifactId = "library" }
+    }
 }
