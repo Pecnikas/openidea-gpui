@@ -10,73 +10,41 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_DEV_STRIP: debuginfo
 jobs:
-  warm:
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        include:
-          - { sccache: "", edit: "" }
-          - { sccache: "1", edit: "" }
-          - { sccache: "1", edit: ide-gpui }
-          - { sccache: "1", edit: ide-host }
+  link:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Edit
-        if: matrix.edit != ''
-        run: |
-          echo '// changed' >> crates/${{ matrix.edit }}/src/lib.rs
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: measure${{ matrix.sccache }}
-          save-cache: ${{ github.job == 'seed' }}
+          cache-key: measure1
+          save-cache: "false"
       - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        if: matrix.sccache != ''
         with:
           script: |
             for (const n of ['ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_CACHE_SERVICE_V2', 'ACTIONS_CACHE_URL'])
               core.exportVariable(n, process.env[n] || '');
       - name: sccache
-        if: matrix.sccache != ''
         run: |
           a=x86_64-unknown-linux-musl; [ "$RUNNER_OS" = Linux ] || a=aarch64-apple-darwin
           curl -fsSL https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-$a.tar.gz | tar xz -C "$RUNNER_TEMP"
           echo "RUSTC_WRAPPER=$RUNNER_TEMP/sccache-v0.23.0-$a/sccache" >> "$GITHUB_ENV"
           echo "SCCACHE_GHA_ENABLED=on" >> "$GITHUB_ENV"
           echo "SCCACHE_GHA_VERSION=m1" >> "$GITHUB_ENV"
-      - name: Build
+      - name: Link 24 test binaries with and without symbols
         run: |
-          start=$(date +%s)
-          cargo test --locked --no-run -p ide-gpui --test ${{ matrix.target || 'everything' }} --timings 2>&1 | tee log
-          echo "MEASURE ${{ runner.os }} sccache='${{ matrix.sccache }}' edit='${{ matrix.edit }}' build $(($(date +%s) - start)) s, $(grep -c Compiling log) crates"
-          ! [ -n "$RUSTC_WRAPPER" ] || $RUSTC_WRAPPER --show-stats
-          .github/timings.sh
-  opt:
-    strategy:
-      fail-fast: false
-      max-parallel: 1
-      matrix:
-        opt: [2, 1]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: measure
-          save-cache: "false"
-      - name: Build and run
-        run: |
-          for p in gpui-base gpui-component gpui-pre; do printf '[profile.dev.package.%s]\nopt-level = %s\n' $p ${{ matrix.opt }} >> .cargo/config.toml; done
-          start=$(date +%s)
-          cargo test --locked --no-run -p ide-gpui --test everything --timings 2>&1 | tail -3
-          echo "MEASURE opt=${{ matrix.opt }} build $(($(date +%s) - start)) s"
-          .github/timings.sh
-          start=$(date +%s)
-          xvfb-run --auto-servernum cargo test --locked -p ide-gpui --test everything no_project 2>&1 | tail -5
-          echo "MEASURE opt=${{ matrix.opt }} no_project $(($(date +%s) - start)) s"
-          t=(--test editor --test commit --test settings --test project_tree --test terminal --test database)
-          for f in "${t[@]}"; do [ "$f" = --test ] || [ -f crates/ide-gpui/tests/$f.rs ] || t=("${t[@]/$f/keymap_contexts}"); done
-          xvfb-run --auto-servernum cargo test --locked --no-fail-fast -p ide-gpui "${t[@]}" 2>&1 | grep -E '^test result|Running' || true
+          df -h / | tail -1
+          cargo test --locked --no-run -p ide-gpui --test everything 2>&1 | tail -1
+          mapfile -t t < <(ls crates/ide-gpui/tests/*.rs | xargs -n1 basename | sed 's/\.rs$//' | grep -v everything | head -48)
+          link() { # <name> <strip> <jobs> <targets...>
+            local name=$1 strip=$2 jobs=$3 start out; shift 3
+            local flags=(); for x in "$@"; do flags+=(--test "$x"); done
+            start=$(date +%s)
+            out=$(CARGO_PROFILE_DEV_STRIP=$strip cargo test --locked --no-run --jobs "$jobs" -p ide-gpui "${flags[@]}" --message-format=json-render-diagnostics 2>"$name.log" | jq -r 'select(.executable != null and .profile.test) | .executable')
+            echo "MEASURE $name: $# targets in $(($(date +%s) - start)) s, $(grep -c Compiling "$name.log") compiled, $(du -cm $out | tail -1 | cut -f1) MB"
+            rm -f $out
+          }
+          link symbols-kept debuginfo 4 "${t[@]:0:24}"
+          link stripped symbols 4 "${t[@]:0:24}"
+          link stripped-again symbols 4 "${t[@]:24:24}"
+          link symbols-kept-again debuginfo 4 "${t[@]:24:24}"
