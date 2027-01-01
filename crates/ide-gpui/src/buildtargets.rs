@@ -110,7 +110,7 @@ fn scripts(text: &str) -> Vec<Target> {
 fn tasks(text: &str) -> Vec<Target> {
     static DECLARED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r#"^\s*(?:tasks\.(?:register|create)(?:<[^>]*>)?\s*\(\s*["']([\w.-]+)["']|task\s*\(?\s*["']?(\w[\w-]*)["']?|(?:val|def)\s+(\w+)\s+by\s+tasks\.(?:registering|creating)|tasks\.(?:named(?:<[^>]*>)?\s*\(\s*["']([\w.-]+)["']\s*\)|(test|build|check|jar|run))\s*\{)"#,
+            r#"^\s*(?:tasks\.(?:register|create)(?:<[^>]*>)?\s*\(\s*["']([\w.-]+)["']|task(?:\s*\(\s*|\s+)["']?(\w[\w-]*)["']?|(?:val|def)\s+(\w+)\s+by\s+tasks\.(?:registering|creating)|tasks\.(?:named(?:<[^>]*>)?\s*\(\s*["']([\w.-]+)["']\s*\)|(test|build|check|jar|run))\s*\{)"#,
         )
         .unwrap()
     });
@@ -316,8 +316,8 @@ mod tests {
 
     #[test]
     fn gradle_tasks_run_in_their_build() {
-        let text = "// tasks.register(\"no\")\n/*\ntasks.register(\"no\")\n*/\ntasks.register<Copy>(\"report\") {\n}\nval docs by tasks.registering\ntask hello {\n}\ntasks.named(\"jar\") { }\ntasks.test {\n}\ntasks.withType<Test> { }\n";
-        let names = [(4, "report"), (6, "docs"), (7, "hello"), (9, "jar"), (10, "test")];
+        let text = "// tasks.register(\"no\")\n/*\ntasks.register(\"no\")\n*/\ntasks.register<Copy>(\"report\") {\n}\nval docs by tasks.registering\n tasks.withType<Jar> { }\ntask hello {\n}\ntasks.named(\"jar\") { }\ntasks.test {\n}\ntasks.withType<Test> { }\n";
+        let names = [(4, "report"), (6, "docs"), (8, "hello"), (10, "jar"), (11, "test")];
         assert_eq!(rows("build.gradle.kts", text), names.map(|(row, name)| (row, name.to_owned())));
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("settings.gradle.kts"), "").unwrap();

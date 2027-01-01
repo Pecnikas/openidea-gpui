@@ -10,7 +10,7 @@ use crate::names::Names;
 use crate::suggest::closest;
 use crate::support::Target;
 use crate::value::Span;
-use crate::{Context, File, Format, Item, ItemKind, Problem};
+use crate::{Context, File, Fix, Format, Item, ItemKind, Problem};
 use std::path::Path;
 
 pub(crate) fn applies(file: File<'_>) -> bool {
@@ -132,6 +132,24 @@ pub(crate) fn check(file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
         problems.push(Problem::warning(call.span.clone(), message, "unresolved-script"));
     }
     problems
+}
+
+/// The script that a misspelled name means.
+pub(crate) fn fixes(file: File<'_>, context: &Context<'_>) -> Vec<Fix> {
+    let all = scripts(file.text);
+    let fix = |problem: Problem| {
+        let meant = closest(&file.text[problem.span.clone()], all.iter().map(|script| script.name.as_str()))?;
+        // A name with an escape is rare, and not worth writing one.
+        let plain = !meant.contains(['\\', '"']);
+        plain.then(|| Fix {
+            title: format!("Change to {meant}"),
+            problem: problem.span.clone(),
+            code: problem.code,
+            span: problem.span,
+            text: meant.to_owned(),
+        })
+    };
+    check(file, context).into_iter().filter_map(fix).collect()
 }
 
 /// The scripts with every call of them. `prebuild` names `build` too: it runs before it.

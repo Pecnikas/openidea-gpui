@@ -114,7 +114,7 @@ fn marker(text: &str, base: usize, out: &mut Paints) {
             c if c.is_alphabetic() => {
                 let len = word(rest);
                 let joins = matches!(&rest[..len], "and" | "or" | "in" | "not");
-                (len, if joins { Role::Keyword } else { Role::Variable })
+                (len, if joins { Role::Keyword } else { Role::Marker })
             }
             c => {
                 at += c.len_utf8();

@@ -557,6 +557,7 @@ pub fn fixes(file: File<'_>, context: &Context<'_>) -> Vec<Fix> {
         Format::Dockerfile => docker::fixes(file.text, context),
         Format::Dockerignore => docker::ignore_fixes(file.text, context),
         Format::Ignore | Format::CodeOwners => rules::fixes(file.format, file.text, context),
+        Format::Json if manifests::npm::applies(file) => manifests::npm::fixes(file, context),
         format => format.support().map(|s| s.fixes(file, context)).unwrap_or_default(),
     }
 }

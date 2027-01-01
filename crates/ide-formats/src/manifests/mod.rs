@@ -40,8 +40,10 @@ pub enum Role {
     Keyword,
     Separator,
     Comment,
-    /// A variable of a marker, a template or the environment.
+    /// A variable of a template or the environment.
     Variable,
+    /// What a marker asks of the environment: `python_version`.
+    Marker,
     /// What a command runs, and a function an entry point leads to.
     Program,
     Flag,
