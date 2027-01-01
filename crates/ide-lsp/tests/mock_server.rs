@@ -2630,6 +2630,12 @@ async fn a_progress_task_that_stops_reporting_is_marked_but_stays_open() {
     h.open("a.mk", "x");
     h.wait_status("mock", ServerStatus::Ready).await;
     let peer = h.launcher.state("mock").peer();
+    // The paused clock runs on while the test waits, so a task can stall again between two looks: what counts is
+    // that a status or an event was reported since, not that it is the last one.
+    let busy_since = async |seen: usize| {
+        eventually(|| h.statuses("mock").iter().skip(seen).any(|s| *s == ServerStatus::Busy)).await;
+    };
+    let seen = h.statuses("mock").len();
     peer.notify(
         "$/progress",
         json!({ "token": "mvn", "value": {
@@ -2640,7 +2646,7 @@ async fn a_progress_task_that_stops_reporting_is_marked_but_stays_open() {
         } }),
     )
     .unwrap();
-    h.wait_status("mock", ServerStatus::Busy).await;
+    busy_since(seen).await;
     // The import is blocked on a repository that never answers: nothing reports again.
     tokio::time::advance(Duration::from_secs(200)).await;
     h.wait_status("mock", ServerStatus::Ready).await;
@@ -2663,18 +2669,20 @@ async fn a_progress_task_that_stops_reporting_is_marked_but_stays_open() {
     );
 
     // A late report brings it back to Busy and finishes in the same task.
+    let seen = h.statuses("mock").len();
     peer.notify(
         "$/progress",
         json!({ "token": "mvn", "value": { "kind": "report", "message": "halfway", "percentage": 60 } }),
     )
     .unwrap();
-    h.wait_status("mock", ServerStatus::Busy).await;
+    busy_since(seen).await;
     peer.notify("$/progress", json!({ "token": "mvn", "value": { "kind": "end" } })).unwrap();
+    // The same task ends with the final message.
+    eventually(|| {
+        h.events.lock().iter().any(|e| matches!(e, IdeEvent::Task { title, message: Some(m), done: true, .. } if title == "Initialize Workspace" && m == "halfway"))
+    })
+    .await;
     h.wait_status("mock", ServerStatus::Ready).await;
-    assert!(
-        h.events.lock().iter().any(|e| matches!(e, IdeEvent::Task { title, message: Some(m), done: true, .. } if title == "Initialize Workspace" && m == "halfway")),
-        "the same task ends with the final message"
-    );
 }
 
 /// While a server says it is loading the project (rust-analyzer: `serverStatus`

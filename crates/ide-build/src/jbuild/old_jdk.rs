@@ -1,6 +1,8 @@
 //! Compiling for a JDK older than 8. The resident compiler is Java 8 bytecode, so such a JDK
 //! can't run it: a newer installed one does, compiling against the project JDK's own classes.
-use super::*;
+use crate::jbuild::options::{feature, jdk_major};
+use ide_core::{IdeError, IdeResult};
+use std::path::{Path, PathBuf};
 
 /// The oldest JDK that runs `ai.openidea.javac.Server`.
 const SERVER_JAVA: u32 = 8;
@@ -80,6 +82,8 @@ fn boot_classes(home: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::path::{Path, PathBuf};
 
     fn jdk(dir: &Path, version: &str) -> PathBuf {
         let home = dir.join(version);
