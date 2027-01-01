@@ -24,7 +24,7 @@ pub fn go(view: &mut DocView, places: &[KoinPlace], cx: &mut Context<DocView>) {
         [] => view.say(Level::Info, "No related symbols found".into(), cx),
         [one] => view.intel.update(cx, |i, cx| i.open(one.path.to_path_buf(), Some(one.pos), cx)),
         _ => {
-            let items = places.iter().map(|p| line_item(&p.path.to_path_buf(), &p.text, p.pos)).collect();
+            let items = places.iter().map(|p| line_item(&p.path, &p.text, p.pos)).collect();
             view.intel.update(cx, |i, cx| i.pick_items("Related Symbol", items, cx));
         }
     }
