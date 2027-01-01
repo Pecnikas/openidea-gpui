@@ -1,8 +1,8 @@
 //! Commit This Change of the gutter popup: commits one block of a file against HEAD. The other changes of the file, the
 //! staged files and the draft of the Commit window stay as they are.
 
-use super::{Git, submodules};
 use crate::ui::prompt::{Choice, Prompt};
+use crate::vcs::git::{Git, submodules};
 use gpui_kit::*;
 use ide_core::error::ErrorKind;
 use ide_core::{IdeError, IdeResult, IpcPath, RequestId};
@@ -101,7 +101,7 @@ impl Git {
             panel.map_or((false, true), |p| p.read_with(cx, |p, _| (p.sign_off(), p.runs_hooks())));
         let (text, path) = (message.clone(), shown.path.clone());
         let id = RequestId::next();
-        let hooks = super::HookOutput::default();
+        let hooks = crate::vcs::git::HookOutput::default();
         let printed = hooks.channel();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             commit(&host, &w, &roots, root, shown, message, sign_off, run_hooks, id, printed).await

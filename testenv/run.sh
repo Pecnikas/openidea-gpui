@@ -72,6 +72,20 @@ while [ $# -gt 0 ]; do
   shift
 done
 failed=0 n=0
+# A test that was renamed or moved would drop out of the run without a word.
+unknown=$(docker exec -u tester "$name" cargo-nextest nextest list --binaries-metadata "$meta/binaries.json" \
+  --cargo-metadata "$meta/cargo.json" --message-format json |
+  jq -r '."rust-suites"[] | "\(."package-name") \(if .kind == "lib" then .kind else ."binary-name" end)" as $target
+    | "\($target) *", (.testcases | keys[] | "\($target) \(.)")' |
+  awk 'FILENAME == "-" {
+      do { known[$1, $2, $3]; at = index($3, "::"); $3 = substr($3, at + 2) } while (at)
+      next
+    }
+    !/^#/ && NF && !(($1, $2, $3) in known)' - "$here/suites/$suite.tests")
+if [ -n "$unknown" ]; then
+  printf 'no built test matches these lines of %s.tests:\n%s\n' "$suite" "$unknown" >&2
+  failed=1
+fi
 while IFS= read -r set; do
   user=tester env=()
   for word in $set; do
