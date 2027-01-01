@@ -1,4 +1,4 @@
-//! The Python Packages tool window (`features/python-packages` of the web version, PyCharm's Python
+//! The Python Packages tool window (PyCharm's Python
 //! Packages): the packages of the interpreter the active file runs on, with their newer releases, a
 //! PyPI project looked up by name or found in PyPI's name list, and install / upgrade / uninstall
 //! through pip (or `uv pip --python`, `conda install`), as the host's `sdk_python_pip` does it.

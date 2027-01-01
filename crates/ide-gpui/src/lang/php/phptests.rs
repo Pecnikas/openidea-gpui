@@ -1,4 +1,4 @@
-//! PHPUnit and Pest results (web `run/testing/phpunit.ts`), read from `--teamcity`: a service message per suite and
+//! PHPUnit and Pest results, read from `--teamcity`: a service message per suite and
 //! test event. Tests are named `[...suites, test]`: the configured suite (`Unit`), the class, then the method (with
 //! its data set under it). The console hides the messages.
 

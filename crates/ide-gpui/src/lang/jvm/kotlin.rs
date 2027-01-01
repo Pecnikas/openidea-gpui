@@ -8,4 +8,5 @@ pub mod kotlin_replace;
 pub mod kotlinfill;
 pub mod kotlinnative;
 pub mod ktlint;
+mod newest;
 pub mod routehints;

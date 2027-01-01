@@ -1,6 +1,6 @@
 //! LSP snippets: the text to insert and the tab stops in it, and the session that walks them.
 //!
-//! Nested placeholders are flattened into their parent's text, as the web editor does; choices take
+//! Nested placeholders are flattened into their parent's text; choices take
 //! their first entry; variables keep their default or vanish; transforms are dropped.
 
 use std::collections::{BTreeMap, HashMap};

@@ -1,5 +1,5 @@
 //! Integrated terminal sessions over a native PTY, or over a [`TerminalChannel`]
-//! such as an SSH shell. Rendering is xterm.js.
+//! such as an SSH shell. Rendering is up to the client.
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 

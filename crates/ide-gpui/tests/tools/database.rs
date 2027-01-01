@@ -6,6 +6,7 @@ use common::rig_with;
 use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use ide_gpui::database::db::{Console, DatabasePanel, TableView};
 use ide_gpui::shell::workspace::ToolId;
+use ide_gpui::ui::theme;
 
 fn click(rig: &mut common::Rig, selector: &'static str, count: usize) {
     rig.cx.update(|window, _| window.refresh());
@@ -568,6 +569,25 @@ const NUMBERS: [&str; 2] = [
     "create table n(id integer primary key, v integer, t text)",
     "insert into n values (1, 0, 'a'), (2, 50, 'b'), (3, 100, 'c')",
 ];
+
+#[gpui_kit::test]
+fn the_data_grid_has_the_code_font_of_the_settings(cx: &mut TestAppContext) {
+    let (mut rig, panel, _) = prepared(cx, &["CREATE TABLE t(id INTEGER PRIMARY KEY)", "INSERT INTO t VALUES (1)"]);
+    let id = source_id(&rig, &panel);
+    let table = open_table(&mut rig, &panel, &id, "t");
+    loaded(&mut rig, &table);
+    let family = |cx: &mut gpui_kit::VisualTestContext| {
+        table.read_with(cx, |t, cx| t.grid().read(cx).font_family().map(|f| f.to_string()))
+    };
+    rig.until("the bundled font", |cx| family(cx).as_deref() == Some("JetBrains Mono"));
+    let mut settings = ide_core::settings::Settings::default();
+    settings.editor.font_family = "Fira Code".into();
+    rig.cx.update(|window, cx| {
+        theme::set_setting(theme::Setting::from_settings(&settings), false, cx);
+        window.refresh();
+    });
+    rig.until("the chosen font", |cx| family(cx).as_deref() == Some("Fira Code"));
+}
 
 #[gpui_kit::test]
 fn row_stripes_and_table_color_mapping_are_picked_from_the_grid(cx: &mut TestAppContext) {

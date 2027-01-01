@@ -207,12 +207,15 @@ pub fn shift_by<T>(list: &mut Vec<T>, edit: RowEdit, at: impl Fn(&mut T) -> &mut
 
 type Files = BTreeMap<PathBuf, Vec<Bp>>;
 
+/// How long comparing two texts may take on the UI thread; what is left then counts as replaced.
+const DIFF_LIMIT: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// Where each line of `old` is in `new`, a text another program or the host put in its place; none for lines that are
 /// gone. As many lines as before with other text (a formatter, a changed value) are the same lines rewritten.
 pub fn carried_rows(old: &str, new: &str) -> Vec<Option<u32>> {
     let split = |text| str::lines(text).collect::<Vec<_>>();
     let (a, b) = (split(old), split(new));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+    let deadline = std::time::Instant::now() + DIFF_LIMIT;
     let ops = similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &a, &b, Some(deadline));
     let mut out = vec![None; a.len().max(1)];
     for op in ops {
