@@ -3,16 +3,16 @@ title: "Data directories and logs"
 description: "Where OpenIDEA keeps its settings, user data, caches, downloaded tools and logs, and how to move the rebuildable data to another drive."
 ---
 
-OpenIDEA's application id is `ai.l0ng.openidea`, and every directory below is named after it.
+OpenIDEA's application id is `io.github.pecnikas.openidea-gpui`, and every directory below is named after it.
 
 ## Locations
 
 |                          | macOS                                            | Windows                                | Linux                                  |
 | ------------------------ | ------------------------------------------------ | -------------------------------------- | -------------------------------------- |
-| Configuration            | `~/Library/Application Support/ai.l0ng.openidea` | `%APPDATA%\ai.l0ng.openidea`           | `~/.config/ai.l0ng.openidea`           |
-| User data                | `~/Library/Application Support/ai.l0ng.openidea` | `%APPDATA%\ai.l0ng.openidea`           | `~/.local/share/ai.l0ng.openidea`      |
-| Local data (rebuildable) | `~/Library/Application Support/ai.l0ng.openidea` | `%LOCALAPPDATA%\ai.l0ng.openidea`      | `~/.local/share/ai.l0ng.openidea`      |
-| Logs                     | `~/Library/Logs/ai.l0ng.openidea`                | `%LOCALAPPDATA%\ai.l0ng.openidea\logs` | `~/.local/share/ai.l0ng.openidea/logs` |
+| Configuration            | `~/Library/Application Support/io.github.pecnikas.openidea-gpui` | `%APPDATA%\io.github.pecnikas.openidea-gpui`           | `~/.config/io.github.pecnikas.openidea-gpui`           |
+| User data                | `~/Library/Application Support/io.github.pecnikas.openidea-gpui` | `%APPDATA%\io.github.pecnikas.openidea-gpui`           | `~/.local/share/io.github.pecnikas.openidea-gpui`      |
+| Local data (rebuildable) | `~/Library/Application Support/io.github.pecnikas.openidea-gpui` | `%LOCALAPPDATA%\io.github.pecnikas.openidea-gpui`      | `~/.local/share/io.github.pecnikas.openidea-gpui`      |
+| Logs                     | `~/Library/Logs/io.github.pecnikas.openidea-gpui`                | `%LOCALAPPDATA%\io.github.pecnikas.openidea-gpui\logs` | `~/.local/share/io.github.pecnikas.openidea-gpui/logs` |
 
 On macOS and Linux some of these are the same folder. **About OpenIDEA** shows the configuration directory and has **Open Configuration Folder**.
 
@@ -55,7 +55,7 @@ Each project keeps its own files in `.openidea/` at the project root:
 
 ## Move the local data
 
-The local data can grow large (JDKs, language servers, indexes). To keep it on another drive, set `OPENIDEA_LOCAL_DATA_DIR` to an absolute path before starting OpenIDEA. The IDE then uses `<OPENIDEA_LOCAL_DATA_DIR>/ai.l0ng.openidea` and creates it if missing.
+The local data can grow large (JDKs, language servers, indexes). To keep it on another drive, set `OPENIDEA_LOCAL_DATA_DIR` to an absolute path before starting OpenIDEA. The IDE then uses `<OPENIDEA_LOCAL_DATA_DIR>/io.github.pecnikas.openidea-gpui` and creates it if missing.
 
 On Windows, for example:
 
@@ -71,7 +71,7 @@ On macOS and Linux, set it in the environment OpenIDEA starts from.
 
 ## Move configuration, user data or logs
 
-Each of the other directories has its own variable, set the same way as `OPENIDEA_LOCAL_DATA_DIR`: an absolute path, read when OpenIDEA starts. OpenIDEA then uses `<path>/ai.l0ng.openidea` and creates it if missing.
+Each of the other directories has its own variable, set the same way as `OPENIDEA_LOCAL_DATA_DIR`: an absolute path, read when OpenIDEA starts. OpenIDEA then uses `<path>/io.github.pecnikas.openidea-gpui` and creates it if missing.
 
 | Variable              | Moves         |
 | --------------------- | ------------- |

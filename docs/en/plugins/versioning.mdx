@@ -3,7 +3,7 @@ title: "API versions and compatibility"
 description: "engines.openidea, the plugin API versions from 1.0 to 1.28, and the rules that keep released plugins loading in newer IDEs."
 ---
 
-The plugin API has one version number: the version of the WIT package in [`wit/`](https://github.com/l0ng-ai/openidea/tree/main/wit) (`openidea:plugin@1.28.0` on `main`). The host's engine version and the SDK's `API_VERSION` always agree with it, and the SDK carries an identical copy of the WIT files.
+The plugin API has one version number: the version of the WIT package in [`wit/`](https://github.com/Pecnikas/openidea-gpui/tree/main/wit) (`openidea:plugin@1.28.0` on `main`). The host's engine version and the SDK's `API_VERSION` always agree with it, and the SDK carries an identical copy of the WIT files.
 
 <Note>
   The plugin system is a preview. The compatibility rules below hold for
@@ -45,7 +45,7 @@ The plugin API has one version number: the version of the WIT package in [`wit/`
 | 1.27.0 | Not released yet (after OpenIDEA 0.3.0) | A rename policy provider refuses a symbol rename or checks the new name; `editor.refresh-inlay-hints`; notices above text editors; folders shown as their contents in a Project view pane; calls between plugins (`plugin-apis.call`, `api-provider`); the `editor-context-changed` event: the caret entered code, a comment or a string; `project.read-files` reads up to 512 files in one call. |
 | 1.28.0 | Not released yet (after OpenIDEA 0.3.0) | The `mcp-tool-visibility` export and `mcp.tools-changed` choose which MCP tools of a plugin are listed; `ui.read-key` waits for the next key press in the editor; streaming file edits and Save As (`fs.begin-write`); `[[contributes.settings.actions]]` and `key` on settings actions. Popup dialogs at an editor range (`views.reveal-at`), overlays at window coordinates and the view geometry of a frame need the web version. |
 
-The full list of what each version added is in [`plugins/README.md`](https://github.com/l0ng-ai/openidea/blob/main/plugins/README.md).
+The full list of what each version added is in [`plugins/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/plugins/README.md).
 
 ## Declaring what you need
 
@@ -79,7 +79,7 @@ Besides the manifest, the IDE reads the API version a component was **built for*
 So build against the SDK of the oldest IDE release you want to support. A plugin made by `openidea-plugin new` depends on the SDK at the tool's release tag:
 
 ```toml
-openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.40" }
+openidea-plugin = { git = "https://github.com/Pecnikas/openidea-gpui", tag = "vX.Y.Z" }
 ```
 
 Change the tag to build against a later API. A component built from `main` uses the unreleased API and will not load in released IDEs.
@@ -99,7 +99,7 @@ wasmtime links components by semver: a component importing `openidea:plugin/x@1.
 
 These rules are checked automatically:
 
-- `sdk/rust/openidea-plugin/tests/api_frozen.rs` compares `wit/` with the snapshot of the latest released version in [`sdk/rust/openidea-plugin/tests/api/released/`](https://github.com/l0ng-ai/openidea/tree/main/sdk/rust/openidea-plugin/tests/api/released) (currently 1.4.0). Every released interface, type, function and world must still exist unchanged.
+- `sdk/rust/openidea-plugin/tests/api_frozen.rs` compares `wit/` with the snapshot of the latest released version in [`sdk/rust/openidea-plugin/tests/api/released/`](https://github.com/Pecnikas/openidea-gpui/tree/main/sdk/rust/openidea-plugin/tests/api/released) (currently 1.4.0). Every released interface, type, function and world must still exist unchanged.
 - `crates/ide-plugin/tests/api_compat.rs` checks that the versions agree, that the SDK's WIT copy matches, and that a simulated next-minor host still links every shipped component while another major does not.
 - The release workflow refuses a release whose `wit/` version has no snapshot.
 

@@ -3,7 +3,7 @@ title: "API 版本与兼容"
 description: "engines.openidea、插件 API 从 1.0 到 1.28 的各个版本，以及让已发布插件在新 IDE 中继续加载的规则。"
 ---
 
-插件 API 只有一个版本号：[`wit/`](https://github.com/l0ng-ai/openidea/tree/main/wit) 中 WIT 包的版本（`main` 上是 `openidea:plugin@1.28.0`）。宿主的引擎版本和 SDK 的 `API_VERSION` 始终与它一致，SDK 里也带着一份完全相同的 WIT 文件。
+插件 API 只有一个版本号：[`wit/`](https://github.com/Pecnikas/openidea-gpui/tree/main/wit) 中 WIT 包的版本（`main` 上是 `openidea:plugin@1.28.0`）。宿主的引擎版本和 SDK 的 `API_VERSION` 始终与它一致，SDK 里也带着一份完全相同的 WIT 文件。
 
 <Note>
   插件系统目前是预览版。下面的兼容规则适用于已发布的 1.x 版本；`main`
@@ -44,7 +44,7 @@ description: "engines.openidea、插件 API 从 1.0 到 1.28 的各个版本，�
 | 1.27.0 | 尚未发布（OpenIDEA 0.3.0 之后） | 重命名策略提供者可以拒绝符号重命名或检查新名称；`editor.refresh-inlay-hints`；文本编辑器上方的通知；项目视图窗格中以内容代替文件夹显示；插件之间的调用（`plugin-apis.call`、`api-provider`）；`editor-context-changed` 事件：光标进入代码、注释或字符串；`project.read-files` 一次读取最多 512 个文件。 |
 | 1.28.0 | 尚未发布（OpenIDEA 0.3.0 之后） | `mcp-tool-visibility` 导出与 `mcp.tools-changed` 决定列出插件的哪些 MCP 工具；`ui.read-key` 等待编辑器中的下一次按键；流式文件编辑与另存为（`fs.begin-write`）；`[[contributes.settings.actions]]` 以及设置操作的 `key`。编辑器范围处的弹出对话框（`views.reveal-at`）、按窗口坐标放置的浮层以及框架的视图几何信息需要网页版。 |
 
-每个版本新增内容的完整列表见 [`plugins/README.md`](https://github.com/l0ng-ai/openidea/blob/main/plugins/README.md)。
+每个版本新增内容的完整列表见 [`plugins/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/plugins/README.md)。
 
 ## 声明所需版本
 
@@ -78,7 +78,7 @@ engines.openidea = "^1.4"
 所以，请针对你想支持的最旧 IDE 版本的 SDK 来构建。`openidea-plugin new` 生成的插件依赖工具所在版本 tag 的 SDK：
 
 ```toml
-openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "v0.1.40" }
+openidea-plugin = { git = "https://github.com/Pecnikas/openidea-gpui", tag = "vX.Y.Z" }
 ```
 
 改 tag 就能针对更新的 API 构建。从 `main` 构建的组件使用的是未发布的 API，无法在已发布的 IDE 中加载。
@@ -98,7 +98,7 @@ wasmtime 按 semver 链接组件：导入 `openidea:plugin/x@1.0.0` 的组件可
 
 这些规则有自动检查：
 
-- `sdk/rust/openidea-plugin/tests/api_frozen.rs` 把 `wit/` 与最新已发布版本的快照 [`sdk/rust/openidea-plugin/tests/api/released/`](https://github.com/l0ng-ai/openidea/tree/main/sdk/rust/openidea-plugin/tests/api/released)（当前为 1.4.0）比较，所有已发布的 interface、类型、函数和 world 都必须原样存在。
+- `sdk/rust/openidea-plugin/tests/api_frozen.rs` 把 `wit/` 与最新已发布版本的快照 [`sdk/rust/openidea-plugin/tests/api/released/`](https://github.com/Pecnikas/openidea-gpui/tree/main/sdk/rust/openidea-plugin/tests/api/released)（当前为 1.4.0）比较，所有已发布的 interface、类型、函数和 world 都必须原样存在。
 - `crates/ide-plugin/tests/api_compat.rs` 检查各处版本一致、SDK 的 WIT 副本一致，以及模拟的下一个次版本宿主仍能链接所有已发布组件，而不同主版本的宿主不能。
 - 如果 `wit/` 的版本没有对应快照，发布流程会拒绝发布。
 
