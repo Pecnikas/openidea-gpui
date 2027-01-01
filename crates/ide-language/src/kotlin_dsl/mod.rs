@@ -864,7 +864,9 @@ impl<'t> Reader<'t> {
             let package = modern(package).into_owned();
             self.api.functions(own).iter().filter(move |f| f.package == package).filter(fits)
         });
-        let named: Vec<&Function> = named.collect();
+        let mut named: Vec<&Function> = named.collect();
+        // `launch { }` among scopes is the extension, not the one with a context parameter.
+        named.sort_by_key(|f| !f.extension);
         // `get<Service>()` of Koin next to the `get("/") { }` of routes.
         let blocks = |f: &&&Function| !f.block.is_empty();
         let best = named.iter().find(|f| blocks(f) == used.block.is_some()).or(named.first());
@@ -905,7 +907,7 @@ impl<'t> Reader<'t> {
             // Tags share names with the functions of routes: `head`, `header`, `form`.
             .filter(|f| !html || in_html == (f.package == "kotlinx.html") || !f.package.contains("server.routing"))
             .collect();
-        starred.sort_by_key(|f| in_html && f.package != "kotlinx.html");
+        starred.sort_by_key(|f| (in_html && f.package != "kotlinx.html", !f.extension));
         if let Some(found) = starred.iter().find(|f| blocks(f) == used.block.is_some()).or(starred.first()) {
             return Some(of(found));
         }
