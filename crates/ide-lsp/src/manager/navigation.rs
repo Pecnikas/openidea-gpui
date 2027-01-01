@@ -75,7 +75,9 @@ async fn library_sources(snap: &DocSnap, root: &Path, pos: Pos, locs: Vec<Locati
                 let Some(uri) = loc.uri.as_deref().filter(|u| jar_class(u)) else {
                     return loc;
                 };
-                let Some((source, loaded)) = library_source::class_source(uri, None) else { return loc };
+                let Some((source, loaded)) = library_source::class_source(uri, name.as_deref(), None) else {
+                    return loc;
+                };
                 let range =
                     name.as_deref().map(|n| library_source::declaration_range(&loaded.text, n)).unwrap_or_default();
                 Location { path: source.clone().into(), range, uri: Some(source) }
@@ -401,7 +403,16 @@ impl LspManager {
                             .unwrap_or(loc.range)
                     }
                 }
-                (Some(name), Some(doc)) => library_source::declaration_range(&doc.text, name),
+                (Some(name), Some(doc)) => {
+                    let range = library_source::declaration_range(&doc.text, name);
+                    // Java cannot see every Kotlin declaration (a multi-file facade is empty): the
+                    // Kotlin server's signature says more than a class without it.
+                    if range == Range::default() {
+                        out.push(loc);
+                        continue;
+                    }
+                    range
+                }
                 _ if jdt => loc.range,
                 _ => Range::default(),
             };

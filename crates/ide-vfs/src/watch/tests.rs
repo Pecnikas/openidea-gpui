@@ -11,12 +11,9 @@ fn push_event(pending: &mut PendingEvents, filter: &EventFilter, event: &Event) 
     pending.add(changes, Instant::now());
 }
 
-/// Evidence for the bounded queue (issue #3936): 100,000 notifications over 1,000
-/// distinct paths, measured before (one raw event each) and after (one change per path).
-/// `cargo test -p ide-vfs --release --lib -- --ignored --nocapture storm_coalescing_numbers`
+/// 100,000 notifications over 1,000 paths are queued as one change per path (issue #3936).
 #[test]
-#[ignore = "prints queued entries for a storm; see issue #3936"]
-fn storm_coalescing_numbers() {
+fn a_storm_queues_one_change_per_path() {
     let root = PathBuf::from("/proj");
     let filter = EventFilter::new(root.clone(), &[]);
     let mut pending = PendingEvents::default();
@@ -30,7 +27,6 @@ fn storm_coalescing_numbers() {
     let queued = pending.changes.values().map(Vec::len).sum::<usize>();
     // One entry per path: a repeat of the same change never grows the queue.
     assert_eq!(queued, 1_000);
-    println!("100,000 raw events over 1,000 paths -> {queued} queued changes (lossless final states)");
 }
 
 #[test]
@@ -1421,7 +1417,7 @@ fn a_case_only_rename_lists_no_files() {
     let root = dunce::canonicalize(tmp.path()).unwrap();
     write_all(&root, &["notes/x.rs"]);
     if !root.join("NOTES").exists() {
-        return; // Case counts on this volume.
+        return ide_core::needs::skipped("case-insensitive-disk", "the temporary folder is on a case-sensitive disk");
     }
     for (style, events) in rename_events(&root.join("notes"), &root.join("Notes")).iter().enumerate() {
         let state = state_with_known_files(&root, WatchMode::Recursive);

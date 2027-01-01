@@ -1826,7 +1826,7 @@ fn snapshot_manifest(store: &Store) -> (Vec<(String, u64)>, Vec<String>) {
 /// #8927: snapshot write cost with a large git-ignored tree, on the build disk (not tmpfs).
 /// `cargo test --release -p ide-index snapshot_write_cost -- --ignored --nocapture`
 #[test]
-#[ignore]
+#[ignore = "measurement: writes snapshots of up to 300,000 files"]
 fn snapshot_write_cost_with_a_large_ignored_tree() {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target");
     // Folders: small 25, threshold 1.1k (just past PARALLEL_STAT_DIRS), medium 2.3k, large 121.5k,

@@ -170,6 +170,7 @@ fn undo_restores_a_hard_linked_file_in_a_read_only_folder() {
     // Privileged test runners can bypass directory permissions.
     if std::fs::File::create(dir.join("probe")).is_ok() {
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::needs::skipped("not-root", "root ignores file permissions");
         return;
     }
     let undone = docs.undo_workspace_edit(undo_id(&events));

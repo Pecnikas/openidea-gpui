@@ -282,7 +282,7 @@ mod tests {
         let (src, views) = (slash(t.join("src")), slash(t.join("src/views")));
         let at = Paths::from([("@".into(), vec![src.clone()]), ("@/*".into(), vec![format!("{src}/*")])]);
         assert_eq!(cli_paths(t, None), at, "Vite or no Node: the template alias");
-        let Some(node) = crate::exec::which("node") else { return };
+        let Some(node) = ide_core::needs::program("node") else { return };
         // `vue init webpack`: a function of the environment is called, its aliases taken.
         std::fs::create_dir_all(t.join("build")).unwrap();
         std::fs::write(
@@ -308,7 +308,7 @@ module.exports = (env) => ({ resolve: { alias: { vue$: 'vue/dist/vue.esm.js', '@
 
     #[test]
     fn vue_cli_aliases_come_from_the_resolved_webpack_configuration() {
-        let Some(node) = crate::exec::which("node") else { return };
+        let Some(node) = ide_core::needs::program("node") else { return };
         let tmp = tempfile::tempdir().unwrap();
         let t = tmp.path();
         cli_project(t);
@@ -370,7 +370,7 @@ module.exports = { resolve: { alias: {
 
     #[test]
     fn the_module_resolution_plugin_loads_as_a_tsserver_plugin() {
-        let Some(node) = crate::exec::which("node") else { return };
+        let Some(node) = ide_core::needs::program("node") else { return };
         let tmp = tempfile::tempdir().unwrap();
         module_resolution_plugin(tmp.path()).unwrap();
         let index = tmp.path().join("tsplugins/node_modules").join(MODULE_RESOLUTION_PLUGIN).join("index.js");
@@ -393,9 +393,10 @@ module.exports = { resolve: { alias: {
     fn the_module_resolution_plugin_resolves_a_directorys_index_vue() {
         // The full harness (a temp Vue project, a decorated host) lives next to the plugin;
         // it prints SKIP when TypeScript is missing, and the Rust side skips when Node is.
-        let Some(node) = crate::exec::which("node") else { return };
+        let Some(node) = ide_core::needs::program("node") else { return };
         let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/lib");
         if !crate::languages::javascript::npm::has_ts_api(&lib) {
+            ide_core::needs::skipped("typescript", "node_modules has no typescript");
             return;
         }
         let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/vue_module_resolution.test.cjs");

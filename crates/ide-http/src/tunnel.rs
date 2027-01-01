@@ -290,7 +290,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_ipv6_literal_is_connected_to() {
-        let Ok(listener) = TcpListener::bind("[::1]:0").await else { return }; // no IPv6 loopback here
+        let Ok(listener) = TcpListener::bind("[::1]:0").await else {
+            return ide_core::needs::skipped("ipv6", "no IPv6 loopback here");
+        };
         let url = reqwest::Url::parse(&format!("ws://{}/s", listener.local_addr().unwrap())).unwrap();
         connect_with(&url, ProxyRoute::Direct, |_| None, || Matcher::builder().build(), false).await.unwrap();
         listener.accept().await.unwrap();

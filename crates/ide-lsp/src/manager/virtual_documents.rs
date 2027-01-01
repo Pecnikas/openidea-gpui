@@ -16,7 +16,7 @@ fn read_jar_source(uri: &str, encoding: Option<&str>) -> Option<(String, ide_vfs
         Some(e) if !e.entry.ends_with(".class") => {
             library_source::read_entry(&e.jar, &e.entry, encoding).map(|loaded| (e.entry, loaded))
         }
-        Some(_) => library_source::class_source(uri, encoding)
+        Some(_) => library_source::class_source(uri, None, encoding)
             .and_then(|(source, loaded)| Some((library_source::parse(&source)?.entry, loaded))),
         None => None,
     }
@@ -69,7 +69,7 @@ impl LspManager {
         let original = uri.to_owned();
         let archive = sources.clone();
         let found = tokio::task::spawn_blocking(move || {
-            library_source::source_in_archive(&original, &archive, None).map(|(uri, loaded)| {
+            library_source::source_in_archive(&original, &archive, name.as_deref(), None).map(|(uri, loaded)| {
                 let range =
                     name.as_deref().map(|n| library_source::declaration_range(&loaded.text, n)).unwrap_or_default();
                 Location { path: uri.clone().into(), uri: Some(uri), range }
@@ -444,7 +444,7 @@ impl LspManager {
                 // document change flow.
                 let (owned_uri, owned_path, owned_encoding) = (uri.to_owned(), path.clone(), encoding.to_owned());
                 let found = tokio::task::spawn_blocking(move || {
-                    library_source::source_in_archive(&owned_uri, Path::new(&owned_path), Some(&owned_encoding))
+                    library_source::source_in_archive(&owned_uri, Path::new(&owned_path), None, Some(&owned_encoding))
                 })
                 .await
                 .map_err(|e| IdeError::internal(e.to_string()))?;
