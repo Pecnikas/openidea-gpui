@@ -4,10 +4,6 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
-### Fixed
-
-- Errors of `make -j` with clang no longer open the file of the same name in another folder when the output of several folders is mixed.
-
 ## [0.5.0] - 2027-01-01
 
 Configuration files without language servers, and toolkits for the libraries Kotlin, Go and Rust projects are built on.
@@ -17,7 +13,13 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - JSON, YAML, TOML, XML, Protocol Buffers, Dockerfiles, Makefiles, `.env`, INI and `.properties` files no longer need a language server. The IDE reports their errors, completes keys and values from JSON Schemas, DTDs, XSDs and imports, and formats JSON, TOML and XML. Nothing of this is loaded before the first such file is opened.
 - Dockerfiles: errors by BuildKit's rules, completion of instructions, flags, stages, variables and paths, rename and quick fixes. `COPY` and `ADD` warn about a file that is missing or left out by `.dockerignore`, with a jump to the rule. Advice is an inspection of its own and follows `# check=skip=`.
 - Docker Compose: unknown services, networks and volumes, cycles, taken ports and missing files, links to the stages and arguments of the Dockerfile, variables from `.env`.
+- Renaming a stage of a Dockerfile also changes `target` in the Compose files that build it, and the other way round.
 - `.gitignore`, `.dockerignore` and CODEOWNERS: rules that have no effect, completion of paths, and the files a rule matches.
+- CODEOWNERS: GitLab's `!` exclusions, sections and roles are understood, and owners who are never asked because of them are marked.
+- GitLab CI: stages, jobs, templates and `!reference`s that the pipeline does not have are marked, as are `needs` and `extends` that go in circles. Names that an include from elsewhere can bring are left alone.
+- GitHub Actions: a local action or reusable workflow that is not in the repository and unknown properties of contexts (`github.repositry`, `needs.build.outputs.x`) are marked. Alt+Enter offers the closest name.
+- `.env`, CODEOWNERS, ignore files and `requirements.txt` are highlighted.
+- JSON Lines (`.jsonl`, `.ndjson`): every line is checked as a document of its own, also in files too large to edit, up to the first 100 MB (20 MB with a schema). Keys complete from other records, and hovering over a brace lays the record out.
 - HOCON: `application.conf`, its variants for environments, `reference.conf` and includes are read as one configuration. `${path}` leads to the key in every layer, unknown substitutions are marked, and the hover shows the value of each layer with passwords and tokens hidden.
 - nginx and systemd: misplaced and misspelled directives and keys, descriptions, and links from `proxy_pass` to its `upstream`, through includes and between units.
 - justfiles: highlighting, Structure, errors, completion and navigation with `import` and `mod`. A recipe runs from its icon in the editor.
@@ -77,6 +79,8 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - `go run`, `go generate` and `go mod` no longer open an empty test tree.
 - Single-line imports stay folded when the file is parsed again.
 - Icons in the gutter also appear in files that were open before the project was trusted.
+- Errors of `make -j` with clang no longer open the file of the same name in another folder when the output of several folders is mixed.
+- Windows: the app has its own icon in Explorer, the taskbar, Alt+Tab and Task Manager, its file properties show the version, and its windows share one taskbar button.
 
 ## [0.4.0] - 2026-12-31
 
