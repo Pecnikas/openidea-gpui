@@ -198,7 +198,7 @@ async fn read_source(
             result
         }
         Pool::Clickhouse(pool) => read_clickhouse(pool, request, selection, cancel).await,
-        _ => unreachable!(),
+        _ => unreachable!("prepare_table refuses other drivers"),
     }
 }
 
@@ -372,7 +372,7 @@ fn source_column(driver: DbDriver, name: String, native: String) -> IdeResult<So
         DbDriver::Clickhouse => clickhouse_type(&native),
         DbDriver::Sqlite => sqlite_type(&native),
         DbDriver::Jdbc => duckdb_type(&native),
-        _ => unreachable!(),
+        _ => unreachable!("prepare_table refuses other drivers"),
     }
     .ok_or_else(|| IdeError::invalid(format!("Workspace column {name:?} has unsupported source type {native}")))?;
     Ok(SourceColumn { name, native, data_type })
@@ -606,10 +606,10 @@ fn bounded_select(
     let mut values = projection.iter().enumerate().map(|(i, p)| format!("{p} AS v{i}")).collect::<Vec<_>>().join(", ");
     if driver == DbDriver::Clickhouse {
         let invalid = (0..count).map(|i| format!("NOT isValidUTF8(coalesce(input.v{i}, ''))")).collect::<Vec<_>>();
-        write!(status, " WHEN {} THEN '3'", invalid.join(" OR ")).unwrap();
+        write!(status, " WHEN {} THEN '3'", invalid.join(" OR ")).expect("writing to a string");
     }
     if let Some(mismatch) = mismatch {
-        write!(values, ", ({mismatch}) AS ws_mismatch").unwrap();
+        write!(values, ", ({mismatch}) AS ws_mismatch").expect("writing to a string");
         status.push_str(" WHEN input.ws_mismatch THEN '4'");
     }
     status.push_str(" ELSE '0' END");
@@ -690,7 +690,7 @@ async fn read_sqlite(
             WorkspaceInputType::Int64 => format!("typeof({cell}) != 'integer'"),
             WorkspaceInputType::Float64 => format!("typeof({cell}) != 'real'"),
             WorkspaceInputType::Text => format!("typeof({cell}) != 'text'"),
-            _ => unreachable!(),
+            _ => unreachable!("sqlite_type knows four types"),
         };
         storage.push(format!("({cell} IS NOT NULL AND ({expected}))"));
         projection.push(if column.data_type == WorkspaceInputType::Float64 {
