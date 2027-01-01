@@ -1,0 +1,1 @@
+<?xml version="1.0"?><!DOCTYPE report PUBLIC "-//J" "report.dtd"><report name="r"><package name="a/b"><class name="a/b/C" sourcefilename="C.java"><method name="m" desc="()V" line="3"><counter type="LINE" missed="0" covered="1"/></method></class><sourcefile name="C.java"><line nr="3" mi="0" ci="2" mb="1" cb="1"/></sourcefile></package></report>

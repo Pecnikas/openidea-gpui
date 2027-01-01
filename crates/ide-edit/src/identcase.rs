@@ -1,6 +1,6 @@
 //! Cycle Identifier Case: snake_case → SCREAMING_SNAKE_CASE → kebab-case → camelCase → PascalCase.
 
-use crate::edit::actions::{Out, Sel};
+use crate::command::{Out, Sel};
 use ide_core::editor_settings::CycleCaseSettings;
 use regex::Regex;
 use std::ops::Range;

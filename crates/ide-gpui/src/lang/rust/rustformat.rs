@@ -42,10 +42,11 @@ fn placeholder() -> String {
     )
 }
 
-static IN_RAW_STRING: LazyLock<Regex> = LazyLock::new(|| Regex::new(&placeholder()).unwrap());
+static IN_RAW_STRING: LazyLock<Regex> = LazyLock::new(|| Regex::new(&placeholder()).expect("a valid pattern"));
 /// `\u{e9}` is a character, not a placeholder.
-static IN_STRING: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"(?s)\\(?:u\{{[^}}]*\}}|.)|(?-s:{})", placeholder())).unwrap());
+static IN_STRING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"(?s)\\(?:u\{{[^}}]*\}}|.)|(?-s:{})", placeholder())).expect("a valid pattern")
+});
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {

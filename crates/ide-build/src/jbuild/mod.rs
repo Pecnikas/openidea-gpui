@@ -24,7 +24,7 @@
 pub mod application_update;
 mod build;
 pub mod bytecode;
-mod classfile;
+pub(crate) mod classfile;
 mod incremental;
 pub(crate) mod javac;
 mod model;
