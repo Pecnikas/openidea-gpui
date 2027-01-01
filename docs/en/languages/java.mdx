@@ -171,16 +171,20 @@ The inspection **Exception thrown in an Arrow Raise scope** marks `throw`, `requ
 
 **Secret in a string literal** marks a literal given to a name that ends with `password`, `secret`, `token`, `apiKey` and the like. It is off by default; turn it on in **Settings › Editor › Inspections**. Placeholders, templates and the sources of tests are left out.
 
-### Ktor, Koin and coroutine colors
+### Ktor, gRPC, Koin and coroutine colors
 
-Kotlin files that use [Ktor](https://ktor.io), [Koin](https://insert-koin.io) or coroutines tell the words of these DSLs apart by what they are for. The colors need no language server and stay the same when one answers:
+Kotlin files that use [Ktor](https://ktor.io), [gRPC](https://grpc.io/docs/languages/kotlin/), [kotlinx-rpc](https://github.com/Kotlin/kotlinx-rpc), [Koin](https://insert-koin.io) or coroutines tell the words of these DSLs apart by what they are for. The colors need no language server and stay the same when one answers:
 
 - Builders: `routing`, `route`, `authenticate`, `install`, `HttpClient`, `module`, `startKoin`, `launch`, `withContext`, `flow`.
 - Entries: the HTTP methods, `webSocket`, `sse`, `staticResources`, `exception` of StatusPages, and the definitions of Koin (`single`, `factoryOf`, `viewModel`).
 - Requests and answers: `call.respond…`, `call.receive…`, `setBody`, `bearerAuth`, `get()` and `by inject()` of Koin, `collect`, `emit`.
 - Names of plugins, engines and qualifiers, and the parts of a route's path that are no literal text: `{id}`, `{name?}`, `{path...}` and `*`.
 
+In gRPC code the generated base classes and stubs are builders, and the methods a service overrides and the calls on a stub are entries. So are the functions of an `@Rpc interface`.
+
 A word counts when the file imports it from the library, or when it stands in a block that has it: `get` of a map or of another library looks like any other function. Operators of a flow such as `map` and `filter` stay plain. Change the colors in **Settings › Editor › Color Scheme** with the attribute ids `kotlin.dslStructure`, `kotlin.dslEntry`, `kotlin.dslCall`, `kotlin.dslName` and `kotlin.dslParameter`.
+
+Live templates write the usual beginnings: `ktroute`, `ktget`, `ktpost`, `ktplugin` and `ktclient` for Ktor, `kmodule` and `ksingle` for Koin.
 
 ## Documentation comments
 
@@ -255,12 +259,18 @@ Navigation between MyBatis mapper interfaces and their XML statements is availab
 - When the generated classes are behind the migrations of their module, a banner above the migration and the class names the tables and columns that differ, with **Regenerate jOOQ Sources** and **Ignore**. The contents are compared, not the dates. There is no banner when a migration can't be read completely, or when the build computes which tables are generated.
 - **Regenerate jOOQ Sources** in the Run menu runs the build's code generation task (`jooqCodegen`, `generateJooq`, …) in the Run tool window, with a chooser when there are several. The IDE never runs it on its own.
 
+### gRPC
+
+A Kotlin class that extends a generated base class (`GreeterGrpcKt.GreeterCoroutineImplBase`, or `GreeterGrpc.GreeterImplBase` of the Java stubs) has an up arrow in the gutter that leads to its `service` in the `.proto` file, and each method it overrides one to its `rpc`. The `service` and the `rpc` have a down arrow that leads back. **Navigate › Related Symbol…** on these lines does the same. No generated code is needed. Two services of one name are told apart by `java_package` or `package`.
+
 ### Koin
 
 **Navigate › Related Symbol…** connects both sides of a [Koin](https://insert-koin.io) dependency in Kotlin:
 
 - On a request (`by inject()`, `get<T>()`, `getAll()`, `koinInject()`, `koinViewModel()`, `by viewModel()`, or `get()` as an argument in a definition) it goes to the definitions of that type with the same qualifier.
 - On a definition (`single`, `factory`, `scoped`, `viewModel`, `worker`, `singleOf` and its siblings, or a class or function annotated with `@Single`, `@Factory`, `@Scoped` or `@KoinViewModel`) it goes to the requests for it, also by the types of `bind` and `binds`.
+
+The gutter icons beside definitions and requests lead there too: an arrow out of the circle goes from a definition to the places that ask for it, an arrow into it from a request to its definition. A line has one only when the other side is in the project. Turn them off in **Settings › Editor**, under **Gutter Icons**.
 
 With several targets it shows a chooser, definitions of test modules last. Types are told apart by package and imports. When a type can't be told, nothing is found; a missing definition is not reported. Koin scopes are not compared.
 

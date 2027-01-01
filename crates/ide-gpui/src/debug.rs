@@ -3719,6 +3719,10 @@ impl LineDecorationProvider for Gutter {
                 }
                 crate::decor::MarkKind::Overrides(_) => (crate::icons::GUTTER_OVERRIDING, theme::palette(cx).fg_icon),
                 crate::decor::MarkKind::Endpoint(_) => (crate::icons::GUTTER_ENDPOINT, theme::palette(cx).accent),
+                crate::decor::MarkKind::Koin { defines: true, .. } => {
+                    (crate::icons::GUTTER_KOIN_DEFINITION, theme::palette(cx).accent)
+                }
+                crate::decor::MarkKind::Koin { .. } => (crate::icons::GUTTER_KOIN_REQUEST, theme::palette(cx).accent),
                 crate::decor::MarkKind::Recursive => (crate::icons::GUTTER_RECURSIVE, theme::palette(cx).fg_icon),
                 crate::decor::MarkKind::Suspend => (crate::icons::GUTTER_SUSPEND, theme::palette(cx).fg_icon),
                 crate::decor::MarkKind::Command(_) => (crate::icons::GUTTER_RUN, theme::palette(cx).success),

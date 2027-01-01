@@ -1,0 +1,6 @@
+<!-- OpenIDEA: a Koin definition; the arrow leads to the places that ask for it. -->
+<svg width="14" height="14" viewBox="0 0 14 14" fill="none" xmlns="http://www.w3.org/2000/svg">
+<circle cx="4.5" cy="7" r="3" stroke="#3574F0"/>
+<circle cx="4.5" cy="7" r="1" fill="#3574F0"/>
+<path d="M8.5 7h5M11.5 5l2 2-2 2" stroke="#3574F0" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -282,6 +282,7 @@ pub mod reqcomplete;
 pub mod reqsync;
 pub mod requirements;
 pub mod resbundle;
+pub mod routehints;
 pub mod rubies;
 pub mod run;
 pub mod runany;
