@@ -199,7 +199,7 @@ pub fn split_location(query: &str) -> (&str, Option<Pos>) {
     (&name[strip(name)], Some(at))
 }
 
-/// The usages popup's "Show Preview" option, kept for the next popup (web: `openidea.usages.popupPreview.v1`, off).
+/// The usages popup's "Show Preview" option, kept for the next popup.
 #[derive(Default)]
 struct PreviewOn(bool);
 
@@ -773,7 +773,7 @@ impl Render for QuickOpen {
                             .rounded(metrics::control_radius())
                             .border_1()
                             .border_color(p.border_popup)
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .text_size(metrics::fs_small())
                             .overflow_hidden()
                             .children(lines.iter().enumerate().map(|(i, (n, text))| {

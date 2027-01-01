@@ -759,7 +759,7 @@ impl DocView {
         );
         let error = c.error.clone().map(|e| div().text_color(p.danger).child(e));
         let one_line = |text: String| {
-            div().overflow_hidden().text_ellipsis().whitespace_nowrap().font_family(theme::CODE_FONT).child(text)
+            div().overflow_hidden().text_ellipsis().whitespace_nowrap().font_family(theme::code_family()).child(text)
         };
         if let Some(v) = c.preview.as_ref() {
             let notes = (!v.notes.is_empty()).then(|| {
@@ -947,7 +947,7 @@ impl DocView {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .child(format!("{} {}", original.name, original.type_name)),
                     )
                     .child(row_button(
@@ -997,7 +997,7 @@ impl DocView {
                     div()
                         .debug_selector(|| "sig-preview".to_owned())
                         .text_color(p.fg_secondary)
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_family())
                         .truncate()
                         .child(c.preview(cx)),
                 )
@@ -1324,7 +1324,7 @@ impl DocView {
                         div()
                             .debug_selector(|| "sig-preview".to_owned())
                             .text_color(p.fg_secondary)
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .overflow_hidden()
                             .text_ellipsis()
                             .whitespace_nowrap()
@@ -1463,7 +1463,7 @@ impl DocView {
 pub(crate) fn preview_list(v: &Preview, p: &theme::Palette) -> [AnyElement; 2] {
     let p = *p;
     let one_line = |text: String| {
-        div().overflow_hidden().text_ellipsis().whitespace_nowrap().font_family(theme::CODE_FONT).child(text)
+        div().overflow_hidden().text_ellipsis().whitespace_nowrap().font_family(theme::code_family()).child(text)
     };
     let changes: usize = v.files.iter().map(|f| f.lines.len()).sum();
     let files = v.files.iter().enumerate().map(|(i, f)| {

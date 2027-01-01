@@ -6,6 +6,7 @@ pub use crate::edit::snippets::postfixscan::{Target, c_family, is_compound, post
 pub use crate::edit::snippets::varname::suggest_variable_name;
 use gpui_kit::actions;
 use ide_edit::snippet::{self, Snippet};
+use ide_host::ops::settings_sync::{LIVE_TEMPLATE_OPTIONS, LIVE_TEMPLATES, POSTFIX_TEMPLATES};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -180,10 +181,6 @@ fn data() -> &'static Data {
     DATA.get_or_init(|| serde_json::from_str(include_str!("../../../data/templates.json")).expect("templates.json"))
 }
 
-// ---------------------------------------------------------------------------
-// User changes: the values the web keeps in localStorage (`openidea.liveTemplates.v1`, `.options.v1`,
-// `openidea.postfix.v1`), read from files of the same names' shapes in the config directory.
-
 #[derive(Deserialize, Serialize, Default, Clone)]
 #[serde(default)]
 pub(crate) struct Custom {
@@ -329,7 +326,7 @@ pub struct User {
     pub postfix: Options,
 }
 
-const FILES: [&str; 3] = ["live-templates.json", "live-template-options.json", "postfix-templates.json"];
+const FILES: [&str; 3] = [LIVE_TEMPLATES, LIVE_TEMPLATE_OPTIONS, POSTFIX_TEMPLATES];
 
 impl User {
     /// `live-templates.json` (`{templates, deleted}`), `live-template-options.json` (`{expandWithTab, showInCompletion}`)
@@ -591,9 +588,6 @@ pub fn postfix_for(user: &User, language: &str) -> Vec<Postfix> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Expansion
-
 #[derive(Default)]
 pub struct Fill<'a> {
     /// `$SELECTION$` and the indentation of its first line.
@@ -760,9 +754,6 @@ pub fn reindent(source: &str, base: &str, unit: &str) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Where a template is wanted
-
 const ABBREV: fn(char) -> bool = |c| c.is_alphanumeric() || matches!(c, '_' | '$' | '!' | '#' | '@' | '.' | '-');
 
 /// The web's `wordBefore`: the abbreviation before the caret, stopping at a `.`.
@@ -815,7 +806,7 @@ fn env_of(site: &Site) -> Env {
     }
 }
 
-/// Live templates applicable at the caret as rows replacing the word before it (the web's `liveTemplateOptions`).
+/// Live templates applicable at the caret as rows replacing the word before it.
 pub fn live_rows(site: &Site, user: &User, only_exact: bool) -> Vec<Row> {
     let line = line_of(site.before);
     let word = word_before(line).filter(|w| !line[..line.len() - w.len()].ends_with('.'));
@@ -839,9 +830,6 @@ pub fn live_rows(site: &Site, user: &User, only_exact: bool) -> Vec<Row> {
         })
         .collect()
 }
-
-// ---------------------------------------------------------------------------
-// Postfix (postfix/model.ts)
 
 /// The expressions of `targets` that `t` may use.
 fn usable<'a>(t: &'a Postfix, targets: &'a [Target], language: &'a str) -> impl Iterator<Item = &'a Target> {

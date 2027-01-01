@@ -12,6 +12,7 @@ use cache::LaunchEvents;
 use ide_build::BuildModel;
 use ide_build::compile::{self, BuildEvent};
 use ide_build::jbuild::{Built, JavaBuild, JavaBuildService, LaunchOutputs, SourceSet, Target, java_sources};
+use ide_core::addresses::MAVEN_CENTRAL;
 use ide_core::error::ErrorKind;
 use ide_core::settings::Settings;
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath, RequestId};
@@ -1743,7 +1744,7 @@ fn download_junit_launcher(data_dir: &Path, version: &str, registries_only: bool
         )));
     }
     std::fs::create_dir_all(dest.parent().expect("has a parent"))?;
-    let url = format!("https://repo1.maven.org/maven2/org/junit/platform/junit-platform-launcher/{version}/{name}");
+    let url = format!("{MAVEN_CENTRAL}/org/junit/platform/junit-platform-launcher/{version}/{name}");
     let fetched = ide_tools::Http::new(&ide_core::tool_path::search_path())
         .map(ide_tools::Http::https_only)
         .and_then(|http| ide_tools::fetch_maven_file(&http, &url, &dest, &CancellationToken::new()));

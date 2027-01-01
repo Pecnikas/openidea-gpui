@@ -899,8 +899,8 @@ fn node_attach(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String> {
     let q = &rc.extras.params;
     let get = |key: &str| q.get(key).map_or("", |v| v.trim());
     let port = get("port");
-    let port = if port.is_empty() { Ok(9229) } else { port.parse::<u16>() };
-    let Ok(port) = port else {
+    let port = if port.is_empty() { crate::exec::runtypes::NODE_INSPECTOR_PORT } else { port };
+    let Ok(port) = port.parse::<u16>() else {
         return Err(format!("\"{}\" has no valid port of the Node.js inspector.", rc.name));
     };
     let mut out = base(rc, "js-debug", root);

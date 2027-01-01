@@ -1827,7 +1827,13 @@ pub fn menus() -> Vec<Menu> {
         ),
         menu("Tools", tools_actions()),
         menu("Window", crate::shell::wintabs::menu_items()),
-        menu("Help", vec![MenuItem::action("What's New", crate::shell::whatsnew::WhatsNew)]),
+        menu(
+            "Help",
+            vec![
+                MenuItem::action("What's New", crate::shell::whatsnew::WhatsNew),
+                MenuItem::action(crate::app::log::SHOW_LOG, crate::app::log::ShowLog),
+            ],
+        ),
     ];
     crate::app::locale::menus(&mut menus);
     menus

@@ -478,7 +478,7 @@ async fn build_project_keeps_the_warnings_of_projects_it_leaves_out() {
     host.open_project("main", &root).unwrap();
     // Fixes `b` as soon as Maven runs.
     let fix_meanwhile = Arc::new(AtomicBool::new(false));
-    // The frontend names the files of the previous result.
+    // The window names the files of the previous result.
     let previous = Mutex::new(Vec::new());
     let build = |module: Option<usize>| {
         let (host, shown, previous) = (&host, &shown, &previous);

@@ -1,6 +1,6 @@
 //! Drives the script-language debuggers (debugpy, js-debug for Node / TypeScript / npm
-//! scripts) through a whole session with the launch arguments the UI builds
-//! (`src/features/debugger/launch.ts`): breakpoint verified and hit, stack, scopes,
+//! scripts) through a whole session with the launch arguments the UI builds:
+//! breakpoint verified and hit, stack, scopes,
 //! variables, evaluate, step into / over / out, continue, run to exit, then a restart
 //! that is terminated while paused.
 //!
