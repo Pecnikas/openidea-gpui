@@ -15,7 +15,9 @@ pub(super) fn find(ask: &Ask, out: &mut Vec<Intention>) {
     if let Some(edits) = table.filter(|e| !e.is_empty()) {
         out.push(ask.offer("Reformat table", edits));
     }
-    if let Some(at) = ask.tree.and_then(|tree| super::super::toc::heading_to_omit(ask.text, tree.root_node(), caret)) {
+    if let Some(at) =
+        ask.tree.and_then(|tree| crate::syntax::web::toc::heading_to_omit(ask.text, tree.root_node(), caret))
+    {
         const COMMENT: &str = "<!-- omit from toc -->\n";
         let mut found = ask.offer("Omit heading from table of contents", vec![(at..at, COMMENT.to_owned())]);
         // The caret stays in the heading, also at its start.

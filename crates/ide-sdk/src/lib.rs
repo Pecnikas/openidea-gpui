@@ -5,43 +5,19 @@
 //! - applying the selected toolchains from settings to language-server launch
 //!   configs, run configurations and new terminal sessions ([`apply`]).
 
-mod angular;
+mod languages;
+
 pub mod apply;
-pub mod arduino;
-mod astro;
-pub mod cargo;
-pub mod cargo_crate;
-pub mod cargo_lints;
-pub mod container_python;
-mod css_modules;
 mod discover;
-pub mod dotnet;
 mod exec;
-pub mod flutter;
-pub mod go;
-pub mod godot;
-pub mod java;
-pub mod jdtls;
-pub mod jdtls_workspaces;
 pub mod json_schemas;
-pub mod kotlin_compiler;
 pub mod libraries;
 pub mod locate;
-pub mod lombok;
-pub mod maven_profiles;
-mod mdx;
-mod npm;
-mod path_aliases;
-pub mod php;
 pub mod pinned;
-pub mod python;
-pub mod ruby;
-mod styled;
-mod svelte;
-mod tsconfig_plugins;
-mod vue;
-mod zig;
 
+pub use languages::jvm::{java, jdtls, jdtls_workspaces, kotlin_compiler, lombok, maven_profiles};
+pub use languages::rust::{cargo, cargo_crate, cargo_lints};
+pub use languages::{arduino, container_python, dotnet, flutter, go, godot, php, python, ruby};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::{Path, PathBuf};
