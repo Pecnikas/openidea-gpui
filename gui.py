@@ -12,7 +12,7 @@ for f, r, a in ((u.GetForegroundWindow, W.HWND, []), (u.GetDC, W.HDC, [W.HWND]),
                 (u.SetWindowPos, W.BOOL, [W.HWND, W.HWND, C.c_int, C.c_int, C.c_int, C.c_int, W.UINT]),
                 (u.PostMessageW, W.BOOL, [W.HWND, W.UINT, W.WPARAM, W.LPARAM]), (u.IsWindowVisible, W.BOOL, [W.HWND]),
                 (u.GetKeyboardLayoutList, C.c_int, [C.c_int, C.POINTER(C.c_void_p)]), (u.IsHungAppWindow, W.BOOL, [W.HWND]),
-                (u.GetKeyboardLayout, C.c_void_p, [W.DWORD]), (u.MapVirtualKeyW, W.UINT, [W.UINT, W.UINT]),
+                (u.IsWindow, W.BOOL, [W.HWND]), (u.GetKeyboardLayout, C.c_void_p, [W.DWORD]), (u.MapVirtualKeyW, W.UINT, [W.UINT, W.UINT]),
                 (g.CreateCompatibleDC, W.HDC, [W.HDC]), (g.CreateCompatibleBitmap, W.HBITMAP, [W.HDC, C.c_int, C.c_int]),
                 (g.SelectObject, W.HGDIOBJ, [W.HDC, W.HGDIOBJ]), (g.DeleteObject, W.BOOL, [W.HGDIOBJ]), (g.DeleteDC, W.BOOL, [W.HDC]),
                 (g.SetStretchBltMode, C.c_int, [W.HDC, C.c_int]),
@@ -46,11 +46,13 @@ class NotInFront(RuntimeError):
 class Gui:
     def __init__(self, pid, limit=40):
         self.pid, end = pid, time.time() + limit
-        while not (w := self.window()):
+        self._hwnd = None
+        while not self.window():
             if time.time() > end:
                 raise RuntimeError("no window")
             time.sleep(0.2)
-        self.hwnd = w
+        # The splash goes when the main window comes.
+        time.sleep(1.5)
         self.place()
         self.front()
         self.layout(0x0409)
@@ -71,6 +73,14 @@ class Gui:
 
     def window(self):
         return next(iter(self.windows()), None)
+
+    @property
+    def hwnd(self):
+        if not (self._hwnd and u.IsWindow(self._hwnd) and u.IsWindowVisible(self._hwnd)):
+            self._hwnd = self.window()
+            if not self._hwnd:
+                raise RuntimeError("the window is gone")
+        return self._hwnd
 
     def place(self, x=60, y=40, w=2000, h=1300):
         u.SetWindowPos(self.hwnd, None, x, y, w, h, 0x0014)

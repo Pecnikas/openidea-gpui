@@ -14,9 +14,9 @@ class Scene:
         home = work.parent / "homes" / name
         self.root = work / project
         self.ide = Ide(exe, home, self.root, [self.root / file] if file else [], theme)
-        self.ui = Gui(self.ide.app.pid)
         self.ide.connect()
-        time.sleep(2.5)
+        self.ui = Gui(self.ide.app.pid)
+        time.sleep(2)
 
     def __enter__(self):
         return self
@@ -76,6 +76,6 @@ def misc():
         problems(s, ["requirements/dev.txt"])
 
 
-names = sys.argv[4:] or ["formats", "docker", "servers", "markdown", "misc"]
-for n in names:
-    globals()[n]()
+if __name__ == "__main__":
+    for n in sys.argv[4:] or ["formats", "docker", "servers", "markdown", "misc"]:
+        globals()[n]()
