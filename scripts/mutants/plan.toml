@@ -83,7 +83,7 @@ tier = "a"
 tier = "a"
 [crate.ide-streams]
 tier = "a"
-args = ["--lib", "--test=chains", "--test=resolver_oracle"]
+args = ["--lib", "--test=chains", "--test=real_run", "--test=resolver_oracle"]
 [crate.ide-jvm-attach]
 tier = "a"
 [crate.ide-analysis]
@@ -101,7 +101,7 @@ args = ["--lib", "--test=document"]
 tier = "a"
 [crate.ide-profiler]
 tier = "a"
-args = ["--lib", "--test=jfr_dump"]
+slow_args = ["--test=dotnet_trace", "--test=python_cprofile", "--test=python_yappi"]
 
 # Small crates with files, sockets and programs around them, every mutant.
 [crate.ide-ai]
