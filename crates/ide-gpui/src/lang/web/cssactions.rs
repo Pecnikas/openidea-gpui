@@ -4,6 +4,7 @@
 
 use crate::edit::paint::colors::{self, code_of, sheets};
 use ide_language::Intention;
+use ide_text::line_start;
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -88,7 +89,7 @@ fn convert(css: &str, kind: &str, at: usize) -> Vec<Intention> {
         "hsl" | "hsla" if source.contains('(') => Some(Format::Hsl),
         _ if source.contains('(') => return Vec::new(),
         _ => {
-            let line = css[..color.range.start].rfind('\n').map_or(0, |i| i + 1);
+            let line = line_start(css, color.range.start);
             let property =
                 PROPERTY.captures(&css[line..color.range.start]).and_then(|c| c.get(1)).map_or("", |m| m.as_str());
             // A Sass map's key can be a colour name too: `(red: #f00, blue: #00f)`.

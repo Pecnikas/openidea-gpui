@@ -6,6 +6,7 @@
 
 use crate::backend::Backend;
 use crate::lang::py::packages::venv::chip;
+use crate::project::homepath::expand_home;
 use crate::ui::theme;
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
@@ -191,10 +192,7 @@ impl NewPythonProjectDialog {
 
     fn location_path(&self, cx: &App) -> PathBuf {
         let text = self.location.read(cx).value().trim().to_owned();
-        match text.strip_prefix("~/").and_then(|rest| dirs::home_dir().map(|h| h.join(rest))) {
-            Some(home) => home,
-            None => PathBuf::from(text),
-        }
+        expand_home(&text).unwrap_or_else(|| PathBuf::from(text))
     }
 
     /// The project folder the dialog would create.

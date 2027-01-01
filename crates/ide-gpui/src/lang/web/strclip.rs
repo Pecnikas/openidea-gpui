@@ -6,6 +6,7 @@
 
 use crate::edit::actions::{Out, Sel};
 use ide_db::{DbDriver, assist};
+use ide_text::line_start;
 use std::ops::Range;
 use tree_sitter::Node;
 
@@ -46,7 +47,7 @@ fn literals(language: &str, text: &str, sels: &[Sel], unit: &str) -> Option<Vec<
         return None;
     }
     let quoted = |s: &Sel| {
-        let line = text[..s.range().start].rfind('\n').map_or(0, |i| i + 1);
+        let line = line_start(text, s.range().start);
         text[line..s.range().start].contains(['"', '\'', '\\']) || text[..line].ends_with("\\\n")
     };
     if !sels.iter().all(quoted) {
@@ -114,7 +115,7 @@ fn literal(kind: Escapes, root: Node, text: &str, range: Range<usize>, unit: &st
         return None;
     }
     let split = concatenable(node, parent, text).then(|| {
-        let line = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+        let line = line_start(text, range.start);
         let code = &text[line..];
         format!("{}{unit}", &code[..code.len() - code.trim_start_matches([' ', '\t']).len()])
     });

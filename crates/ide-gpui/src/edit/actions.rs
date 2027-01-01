@@ -16,6 +16,7 @@ use gpui_kit::base::input::{
 };
 use gpui_kit::component::input::{Copy, Cut, EditorState, IndentInline, Paste};
 use gpui_kit::*;
+pub(crate) use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -106,14 +107,6 @@ pub use paste::{
     paste_entry, plan_paste, reindent_paste, selected_text, splice,
 };
 use paste::{clip_line, paste_text};
-
-pub(crate) fn line_start(t: &str, at: usize) -> usize {
-    t[..at].rfind('\n').map_or(0, |i| i + 1)
-}
-
-pub(crate) fn line_end(t: &str, at: usize) -> usize {
-    t[at..].find('\n').map_or(t.len(), |i| at + i)
-}
 
 /// Whole lines (start of the first, end of the last, without the break) a selection touches.
 fn lines_of(t: &str, r: &Range<usize>) -> Range<usize> {

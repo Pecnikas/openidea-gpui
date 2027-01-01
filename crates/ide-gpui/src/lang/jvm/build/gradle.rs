@@ -3,6 +3,7 @@
 //! build script declares and the Gradle run configurations of the build. A task runs in the Run window; the toolbar reloads
 //! the build, links and unlinks builds, and keeps the Offline and Skip Tests toggles of the project.
 
+use super::sync::{Sync, load_options, store_options};
 use crate::backend::Backend;
 use crate::lang::jvm::build::loadchanges::LoadTool;
 use crate::plugins::ui::buildtools::{self, BuildNode};
@@ -31,17 +32,6 @@ pub struct Options {
 }
 
 const OPTIONS_KEY: &str = "gradle-options";
-
-pub fn load_options(data: &Path, root: &Path) -> Options {
-    let all: BTreeMap<String, Options> = crate::app::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
-    all.get(&root.display().to_string()).copied().unwrap_or_default()
-}
-
-pub fn store_options(data: &Path, root: &Path, options: Options) {
-    let mut all: BTreeMap<String, Options> = crate::app::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
-    all.insert(root.display().to_string(), options);
-    crate::app::session::ui_store(data, OPTIONS_KEY, &all);
-}
 
 /// What a row of the tree stands for; `build` and `project` index the models and their projects.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -507,11 +497,6 @@ pub fn declared_dependencies(build_file: &Path) -> Vec<String> {
     out
 }
 
-enum Sync {
-    Idle,
-    Running { request: RequestId, message: String },
-}
-
 pub struct GradlePanel {
     workspace: WeakEntity<Workspace>,
     backend: Backend,
@@ -593,7 +578,7 @@ impl GradlePanel {
 
     /// The project is open: reads its builds and its toggles.
     pub fn project_opened(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        self.options = load_options(&self.backend.dirs.data, &root);
+        self.options = load_options(&self.backend.dirs.data, OPTIONS_KEY, &root);
         self.root = Some(root);
         self.models.clear();
         self.open.clear();
@@ -624,7 +609,7 @@ impl GradlePanel {
     }
 
     pub fn is_syncing(&self) -> bool {
-        matches!(self.sync, Sync::Running { .. })
+        self.sync.is_running()
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -833,9 +818,7 @@ impl GradlePanel {
     }
 
     pub fn cancel_reload(&mut self, cx: &mut Context<Self>) {
-        if let Sync::Running { request, .. } = self.sync {
-            ops::project::cancel_request(&self.backend.host, request);
-        }
+        self.sync.cancel(&self.backend.host);
         cx.notify();
     }
 
@@ -865,7 +848,7 @@ impl GradlePanel {
 
     fn save_options(&mut self, cx: &mut Context<Self>) {
         if let Some(root) = &self.root {
-            store_options(&self.backend.dirs.data, root, self.options);
+            store_options(&self.backend.dirs.data, OPTIONS_KEY, root, self.options);
         }
         cx.notify();
     }
@@ -1634,8 +1617,8 @@ mod tests {
     fn options_are_kept_per_project() {
         let dir = tempfile::tempdir().unwrap();
         let on = Options { offline: true, skip_tests: false };
-        store_options(dir.path(), Path::new("/a"), on);
-        assert_eq!(load_options(dir.path(), Path::new("/a")), on);
-        assert_eq!(load_options(dir.path(), Path::new("/b")), Options::default());
+        store_options(dir.path(), OPTIONS_KEY, Path::new("/a"), on);
+        assert_eq!(load_options::<Options>(dir.path(), OPTIONS_KEY, Path::new("/a")), on);
+        assert_eq!(load_options::<Options>(dir.path(), OPTIONS_KEY, Path::new("/b")), Options::default());
     }
 }

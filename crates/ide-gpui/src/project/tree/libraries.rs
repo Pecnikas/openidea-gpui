@@ -55,7 +55,7 @@ impl Tree {
             }
             for group in self.sdks.iter().flatten() {
                 let path = sdk_node(group);
-                let note = [group.detail.clone(), group.note.as_ref().map(|n| tilde(Path::new(n)))];
+                let note = [group.detail.clone(), group.note.as_ref().map(|n| home_relative(Path::new(n)))];
                 let note = note.into_iter().flatten().collect::<Vec<_>>().join("  ");
                 let open = self.expanded.contains(&path);
                 let row = |path: PathBuf, name: &str, depth, dir, detail| Row {
