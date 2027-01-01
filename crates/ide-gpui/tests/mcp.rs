@@ -494,8 +494,9 @@ fn an_agent_finds_the_run_points_of_a_java_file(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_agent_gets_the_problems_the_window_shows(cx: &mut TestAppContext) {
     let _server = SERVER.lock().unwrap_or_else(|e| e.into_inner());
+    let pipeline = b"stages: [build]\na:\n  stage: biuld\n  script: make\n";
     let text = b"FROM alpine\nRUM echo hello\nEXPOSE 99999\n";
-    let mut rig = rig_with(cx, &[("Dockerfile", text), ("other/Dockerfile", text)]);
+    let mut rig = rig_with(cx, &[("Dockerfile", text), ("other/Dockerfile", text), (".gitlab-ci.yml", pipeline)]);
     rig.trust();
     let (url, token) = serve(&mut rig);
     let path = rig.project().join("Dockerfile");
@@ -526,6 +527,21 @@ fn an_agent_gets_the_problems_the_window_shows(cx: &mut TestAppContext) {
     let listed: std::collections::BTreeSet<_> =
         problems.map(|p| (p["line"].as_u64().unwrap(), p["description"].as_str().unwrap().to_owned())).collect();
     assert_eq!(listed, shown(&rig));
+
+    // What the window finds and what is found for the client is one problem.
+    let pipeline = rig.project().join(".gitlab-ci.yml");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(pipeline.clone(), None, window, cx)));
+    rig.until_clocked("the stage", |cx| intel.read_with(cx, |i, _| i.diagnostics_for(&pipeline).len() == 1));
+    for id in 200..210 {
+        ask(&mut rig, id);
+    }
+    let arguments = serde_json::json!({ "filePath": ".gitlab-ci.yml" });
+    let answer = call(&url, &token, 210, "get_file_problems", arguments);
+    let found = tool_text(&wait(&mut rig, &answer).expect("an answer"));
+    assert_eq!(found.matches("'biuld'").count(), 1, "{found}");
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.editors().clone().update(cx, |e, cx| e.close_active(window, cx)))
+    });
 
     // They go with the tab.
     rig.cx.update(|window, cx| {

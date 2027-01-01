@@ -111,7 +111,7 @@ stdio 配置大致如下（路径以你机器上的为准）：
 - `search_text`、`search_regex` 和 `search_file` 会跳过 `.gitignore` 忽略的和项目排除的内容，`paths` 指定的目录里也一样，`includeExcluded` 传 true 时才包括。
 - `list_directory_tree` 列出全部内容，`.gitignore` 忽略的标为 `[git-ignored]`，项目排除的标为 `[ide-excluded]`。
 - `get_file_problems` 和 `get_project_problems` 返回的是问题工具窗口当前显示的内容（已应用你的检查配置文件），而不是重新分析的结果。IDE 不依赖语言服务器检查的配置文件和 Markdown 是 `get_file_problems` 的例外：调用时即时检查，文件未打开也可以。
-- `check_files` 才是重新分析，适合在任何工具修改文件之后调用：它从磁盘同步每个文件，通知语言服务器文件已保存（这样 `cargo check` 等保存时检查也会运行），并等到服务器答复且分析完成。每个文件都有一个 `status`，说明问题列表是否完整，或者为什么无法检查：没有对应的语言服务器，或者服务器未安装、配置错误、已崩溃。`checkedByIde` 表示文件由 IDE 自行检查（JSON、YAML、TOML、XML、Dockerfile、Markdown 等），不需要语言服务器；`missingSchema` 是未能加载的 JSON Schema 的地址。只在编辑器中运行的检查（如 CI 流水线中的名称、Maven 模型）在文件打开时由 `get_file_problems` 返回。
+- `check_files` 才是重新分析，适合在任何工具修改文件之后调用：它从磁盘同步每个文件，通知语言服务器文件已保存（这样 `cargo check` 等保存时检查也会运行），并等到服务器答复且分析完成。每个文件都有一个 `status`，说明问题列表是否完整，或者为什么无法检查：没有对应的语言服务器，或者服务器未安装、配置错误、已崩溃。`checkedByIde` 表示文件由 IDE 自行检查（JSON、YAML、TOML、XML、Dockerfile、Markdown 等），不需要语言服务器；`tooLarge` 表示文件过大，IDE 未检查；`missingSchema` 是未能加载的 JSON Schema 的地址。只在编辑器中运行的检查（如 Maven 模型、`.editorconfig` 的值）在文件打开时由 `get_file_problems` 返回。
 - `rename_refactoring` 通过语言服务器重命名，文本搜索找不到的引用也会一并更新；也可以只预览不写入。
 - `reformat_file` 应用代码格式化；`optimize_imports` 只删除未使用的 import 并排序其余 import，不重新格式化。两者都返回最多 200 行的 unified diff；`reformat_file` 传 `optimizeImports: true` 可同时完成两项工作。
 - `apply_patch` 接受 Codex 的 `apply_patch` 格式和 unified diff，路径必须在项目内。在 Windows 上，绝对路径可以用反斜杠（`D:\work\repo\a.txt`）；相对路径请用 `/`。
