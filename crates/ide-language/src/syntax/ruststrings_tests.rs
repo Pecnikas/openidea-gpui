@@ -12,6 +12,7 @@ fn tokens(text: &str) -> Vec<String> {
         SyntaxHighlightKind::Escape => "E",
         SyntaxHighlightKind::Variable => "V",
         SyntaxHighlightKind::Number => "N",
+        SyntaxHighlightKind::Attribute => "A",
         _ => "?",
     };
     found.into_iter().map(|(r, kind)| format!("{}{}", letter(kind), &text[r])).collect()
@@ -57,6 +58,36 @@ fn braces_of_other_strings_are_text() {
     ] {
         assert_eq!(tokens(&in_function(code)), [""; 0], "{code}");
     }
+}
+
+#[test]
+fn the_parameters_of_a_route_stand_out() {
+    for (code, expected) in [
+        ("Router::new().route(\"/a/{id}/{*rest}\", get(h))", &["A{id}", "A{*rest}"][..]),
+        ("r.nest(\"/:org\", api).route(\"/b/*rest\", any(h))", &["A:org", "A*rest"]),
+        ("r.route(\"/é/{id}.json\", get(h))", &["A{id}"]),
+        ("r.route(\"/{{a}}/{}\", get(h))", &[]),
+        ("r.find(\"/a/{id}\")", &[]),
+        ("r.route(\"a:b {c}\")", &[]),
+    ] {
+        assert_eq!(tokens(&in_function(code)), expected, "{code}");
+    }
+}
+
+#[test]
+fn an_attribute_is_of_one_colour() {
+    let joined = |text: &str| tokens(text).iter().map(|t| t.strip_prefix('A').unwrap()).collect::<Vec<_>>().join("");
+    for (text, expected) in [
+        ("#[derive(Debug, sqlx::FromRow)]\nstruct A;", "#[derive(,sqlx::)]"),
+        ("#![allow(clippy::all)]", "#![allow(clippy::all)]"),
+        ("#[serde(default, rename_all = \"a\")]\nstruct A;", "#[serde(default,rename_all=)]"),
+        ("#[tokio::main(worker_threads = 2)]\nfn a() {}", "#[tokio::main(worker_threads=)]"),
+        ("#[cfg_attr(test, derive(Clone))]\nstruct A;", "#[cfg_attr(test,derive())]"),
+        ("#[must_use = \"a\"]\nfn a() {}", "#[must_use=]"),
+    ] {
+        assert_eq!(joined(text), expected, "{text}");
+    }
+    assert!(tokens("#[get(\"/a/{id}\")]\nfn a() {}").contains(&"A{id}".to_owned()));
 }
 
 #[test]

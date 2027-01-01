@@ -192,3 +192,60 @@ fn field_names_in_other_alphabets_are_renamed() {
     assert_eq!(cased("размер_страницы", Some("PascalCase")), "РазмерСтраницы");
     assert_eq!(cased("page_size", Some("camelCase")), "pageSize");
 }
+
+#[test]
+fn a_path_with_more_parameters_than_the_handler_takes() {
+    let found = |route: &str, parameters: &str| {
+        let text = format!("{}async fn h({parameters}) {{}}\n", in_router(route));
+        mistakes(MANIFEST, &text).into_iter().map(|(_, mistake, _)| mistake).collect::<Vec<_>>()
+    };
+    let two = ".route(\"/{a}/{b}\", get(h))";
+    assert_eq!(found(two, "Path(a): Path<u32>"), [Mistake::Captures { path: 2, handler: 1 }]);
+    assert_eq!(
+        found(two, "State(s): State<S>, Path((a,)): Path<(Uuid,)>"),
+        [Mistake::Captures { path: 2, handler: 1 }]
+    );
+    assert_eq!(
+        found(".route(\"/{a}/{b}/{*c}\", get(h))", "p: extract::Path<(u8, String)>"),
+        [Mistake::Captures { path: 3, handler: 2 }]
+    );
+    for (route, parameters) in [
+        (two, "Path((a, b)): Path<(u32, String)>"),
+        (two, "Path(p): Path<Params>"),
+        (two, "Path(p): Path<HashMap<String, String>>"),
+        (two, "Path(p): Path<Vec<(String, String)>>"),
+        (two, ""),
+        (two, "a: AxumPath<u32>"),
+        // The prefix of a router that is nested elsewhere may have the other one.
+        (".route(\"/{b}\", get(h))", "Path((a, b)): Path<(u32, u32)>"),
+        (".route(\"/{{a}}/{b}\", get(h))", "Path(b): Path<u32>"),
+    ] {
+        assert_eq!(found(route, parameters), [], "{route} {parameters}");
+    }
+    let nested = format!(
+        "{}fn all() -> Router {{ Router::new().nest(\"/{{org}}\", app()) }}\nasync fn h(Path(b): Path<u32>) {{}}\n",
+        in_router(".route(\"/{b}\", get(h))")
+    );
+    assert_eq!(mistakes(MANIFEST, &nested).len(), 1, "a nested path has the parameters of its prefix");
+}
+
+#[test]
+fn a_route_and_its_handler_lead_to_each_other() {
+    let main = "use axum::{Router, routing::get};\nmod users;\nfn app() -> Router {\n    Router::new().route(\"/я/{id}\", get(users::show)).route(\"/me\", get(users::show))\n}\n";
+    let users = "// é\npub async fn show() {\n}\n";
+    let sources = [("Cargo.toml", MANIFEST), ("src/main.rs", main), ("src/users.rs", users)]
+        .map(|(path, text)| RouteSource { path: PathBuf::from(format!("/p/{path}")).into(), text: text.to_owned() });
+    let related = |file: &str, text: &str, line, col| {
+        let path = PathBuf::from(format!("/p/{file}"));
+        let found = super::super::related_in(&sources, path.into(), text.to_owned(), ide_core::Pos::new(line, col));
+        found
+            .iter()
+            .map(|l| (l.path.0.to_string_lossy().into_owned(), l.range.start.line, l.range.start.col))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(related("src/main.rs", main, 3, 27), [("/p/src/users.rs".to_owned(), 1, 13)]);
+    let routes = [("/p/src/main.rs".to_owned(), 3, 24), ("/p/src/main.rs".to_owned(), 3, 59)];
+    assert_eq!(related("src/users.rs", users, 1, 15), routes);
+    assert!(related("src/users.rs", users, 2, 0).is_empty());
+    assert!(related("src/main.rs", main, 0, 3).is_empty());
+}
