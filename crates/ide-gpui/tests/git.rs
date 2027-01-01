@@ -210,8 +210,8 @@ fn a_merge_commit_warns_when_local_changes_stay_aside(cx: &mut TestAppContext) {
     wait(&mut rig, &git, "the warning", |g| !g.output.is_empty());
     git.read_with(&rig.cx, |g, _| {
         assert!(g.output.starts_with("Committed, but the local changes"), "{}", g.output);
-        assert!(!g.merging(), "the merge is committed");
     });
+    wait(&mut rig, &git, "the end of the merge", |g| !g.merging());
     let said = rig
         .ws
         .read_with(&rig.cx, |w, cx| w.overlay().read(cx).log().iter().map(|e| e.text.clone()).collect::<Vec<_>>());
