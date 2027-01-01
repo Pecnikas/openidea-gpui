@@ -1,5 +1,5 @@
-//! The Database tool window (`features/database`): data sources with their schemas and tables, a query console per
-//! source whose results show in a grid, a table editor whose cells are edited in place, and CSV export of a result.
+//! The Database tool window: data sources with their schemas and tables, a query console per source whose results show
+//! in a grid, a table editor whose cells are edited in place, and CSV export of a result.
 
 use crate::app::locale;
 use crate::backend::Backend;
@@ -161,9 +161,6 @@ fn utf16(text: &str, byte: usize) -> u32 {
     }
     text[..b].encode_utf16().count() as u32
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// The query console
 
 pub struct Console {
     backend: Backend,
@@ -632,9 +629,6 @@ impl Render for Console {
     }
 }
 
-// ---------------------------------------------------------------------------------------------------------------
-// The table editor
-
 pub struct TableView {
     backend: Backend,
     overlay: Entity<Overlay>,
@@ -1020,9 +1014,6 @@ impl Render for TableView {
             .children(self.export_menu(cx))
     }
 }
-
-// ---------------------------------------------------------------------------------------------------------------
-// The tool window
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Node {
