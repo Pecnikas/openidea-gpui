@@ -1056,7 +1056,7 @@ fn project_default_follows_the_project_interpreter_and_a_chosen_one_stays(cx: &m
     settle(&mut rig, &python);
     rig.cx.update(|_, cx| python.update(cx, |p, cx| p.select(other.clone(), cx)));
     let p = python.clone();
-    rig.until("the new project interpreter", move |cx| {
+    rig.until_clocked("the new project interpreter", move |cx| {
         p.read_with(cx, |p, _| p.status().and_then(|s| s.python.clone()))
             .is_some_and(|py| py.ends_with("envs/other/bin/python"))
     });
@@ -1096,8 +1096,12 @@ fn create_and_select(rig: &mut Rig, dialog: &Entity<ide_gpui::venv::VenvDialog>,
     assert!(bar.read_with(&rig.cx, |b, _| b.venv_dialog().is_none()), "the dialog makes way for the task");
     let p = interpreters(rig);
     let want = python.to_path_buf();
-    rig.until("the new project interpreter", move |cx| {
-        p.read_with(cx, |p, _| p.status().and_then(|s| s.python.clone())).is_some_and(|py| py == want)
+    // A file that appears meanwhile asks again after a delay, which needs the clock. A `.venv` is found while it is
+    // still being made: it is chosen once it is done.
+    rig.until_clocked("the new project interpreter", move |cx| {
+        p.read_with(cx, |p, _| {
+            p.status().is_some_and(|s| s.python.as_ref() == Some(&want) && !s.configured.trim().is_empty())
+        })
     });
 }
 
@@ -1296,7 +1300,7 @@ fn new_python_project_creates_a_uv_or_venv_project_that_opens_with_its_environme
     assert_eq!(printed(&root, &["uv", "run", "main.py"]), "Hello from hello-app!\n");
     let python = interpreters(&rig);
     let want = root.join(".venv/bin/python");
-    rig.until("the project's environment as its interpreter", move |cx| {
+    rig.until_clocked("the project's environment as its interpreter", move |cx| {
         python.read_with(cx, |p, _| p.status().and_then(|s| s.python.clone())).is_some_and(|p| p == want)
     });
     let (ws, main) = (rig.ws.clone(), root.join("main.py"));
@@ -1337,7 +1341,7 @@ fn new_python_project_creates_a_uv_or_venv_project_that_opens_with_its_environme
     let activate = std::fs::read_to_string(root.join(".venv/bin/activate")).unwrap();
     assert!(activate.contains(root.join(".venv").to_str().unwrap()), "the environment knows its folder");
     let python = interpreters(&rig);
-    rig.until("the venv as the interpreter", move |cx| {
+    rig.until_clocked("the venv as the interpreter", move |cx| {
         python.read_with(cx, |p, _| p.status().and_then(|s| s.python.clone())).is_some_and(|p| p == venv_python)
     });
 }
@@ -2311,6 +2315,9 @@ fn ctrl_h_in_python_lists_subtypes_and_supertypes_from_the_project_classes(cx: &
 
     // Inside a method of the subclass: the enclosing class's supertypes, the whole chain.
     at(&mut rig, 10, 8);
+    rig.cx.simulate_keystrokes("ctrl-h");
+    let p = panel.clone();
+    rig.until("the subtypes of Square", move |cx| cx.update(|_, cx| p.update(cx, |p, cx| p.rows(cx) == ["Square"])));
     click(&mut rig, "hierarchy-up");
     let p = panel.clone();
     rig.until("the supertypes of Square", move |cx| {

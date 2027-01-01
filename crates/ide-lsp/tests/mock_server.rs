@@ -3434,6 +3434,24 @@ async fn semantic_tokens_fall_back_to_ranges_when_the_whole_file_fails() {
     assert_eq!(s.requested(FULL).len(), 1);
 }
 
+/// rust-analyzer answers for the whole of a long file too, but takes seconds for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn rust_analyzer_is_asked_for_the_lines_on_screen_of_a_long_file() {
+    let mut caps = incremental_caps();
+    caps["semanticTokensProvider"]["range"] = json!(true);
+    let h = harness(&[("rust-analyzer", caps)]);
+    let (long, _) = h.open("long.mk", &"let x = 1\n".repeat(3001));
+    let (short, _) = h.open("short.mk", "let x = 1\n");
+    h.wait_status("rust-analyzer", ServerStatus::Ready).await;
+    let s = h.launcher.state("rust-analyzer");
+    const FULL: &str = "textDocument/semanticTokens/full";
+    s.respond(FULL, json!({ "data": [0, 4, 1, 1, 1] }));
+    assert!(h.mgr.semantic_tokens(long).await.unwrap().unwrap().by_range);
+    assert!(s.requested(FULL).is_empty());
+    assert!(!h.mgr.semantic_tokens(short).await.unwrap().unwrap().by_range);
+    assert_eq!(s.requested(FULL).len(), 1);
+}
+
 /// Without range support a failed whole-file request stays an error: there is nothing to fall back to.
 #[tokio::test(flavor = "multi_thread")]
 async fn semantic_tokens_without_range_support_report_the_failure() {

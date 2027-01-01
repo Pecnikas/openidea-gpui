@@ -1,4 +1,4 @@
-//! Flask and FastAPI: decorated functions, under the prefixes of the blueprints, routers and apps they are registered
+//! Flask, FastAPI and Starlette: decorated functions and `Route(…)` lists, under the prefixes of the blueprints, routers and apps they are registered
 //! with, across modules. A route whose path or prefix is known only at run time is left out rather than listed under
 //! a wrong URL. Django's routes are read in `django.rs`, from the same parsed files.
 
@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 const VERBS: &[&str] = &["get", "post", "put", "delete", "patch", "head", "options", "trace"];
+/// The method an endpoint of a WebSocket is listed with.
+pub(super) const WEBSOCKET: &str = "WS";
 /// How many names and modules a lookup goes through.
 const MAX_HOPS: usize = 6;
 
@@ -28,6 +30,14 @@ enum Kind {
     FastApi,
     Blueprint,
     ApiRouter,
+    /// An app of Starlette, or a router of it.
+    Starlette,
+}
+
+impl Kind {
+    fn is_asgi_app(self) -> bool {
+        matches!(self, Kind::FastApi | Kind::Starlette)
+    }
 }
 
 /// An app, blueprint or router assigned to a name.
@@ -60,6 +70,24 @@ struct Decorator {
     at: usize,
 }
 
+/// `Route("/x", endpoint, methods=[…])` or `WebSocketRoute(…)` in a list of routes of Starlette.
+struct Listed {
+    path: Span,
+    methods: Option<Span>,
+    /// What answers: a function, or a class with a method per HTTP method.
+    handler: String,
+    websocket: bool,
+    at: usize,
+}
+
+/// `Mount("/api", routes=[…])`, `Mount("/api", routes=NAME)` or `Mount("/api", app=NAME)`.
+struct Mount {
+    whole: Span,
+    prefix: Option<Span>,
+    /// The name of the list of routes, or of the app.
+    child: Option<String>,
+}
+
 pub(super) struct File<'a> {
     pub path: &'a Path,
     /// The whole path, dotted: a module is found by the end of it.
@@ -70,6 +98,8 @@ pub(super) struct File<'a> {
     objects: Vec<Object>,
     decorators: Vec<Decorator>,
     registrations: Vec<Registration>,
+    listed: Vec<Listed>,
+    mounts: Vec<Mount>,
     pub constants: BTreeMap<String, Span>,
     /// `name = Class(…)`: the class.
     instances: HashMap<String, String>,
@@ -112,12 +142,15 @@ impl<'a> File<'a> {
             objects: Vec::new(),
             decorators: Vec::new(),
             registrations: Vec::new(),
+            listed: Vec::new(),
+            mounts: Vec::new(),
             constants: BTreeMap::new(),
             instances: HashMap::new(),
             classes: BTreeMap::new(),
         };
         file.read_lines();
         file.read_calls();
+        file.read_route_lists();
         file
     }
 
@@ -230,6 +263,8 @@ impl<'a> File<'a> {
             Some("FastAPI") => Kind::FastApi,
             Some("Blueprint") => Kind::Blueprint,
             Some("APIRouter") => Kind::ApiRouter,
+            Some("Starlette") => Kind::Starlette,
+            Some("Router") if self.is_from_starlette("Router") => Kind::Starlette,
             _ => return,
         };
         let open = self.src.skip_space(value + callee.len());
@@ -242,13 +277,49 @@ impl<'a> File<'a> {
         }
     }
 
+    /// Whether `name` is imported from Starlette or from FastAPI, which hands on its classes.
+    fn is_from_starlette(&self, name: &str) -> bool {
+        let from = |module: &str| matches!(module.split('.').next(), Some("starlette" | "fastapi"));
+        self.imports.get(name).is_some_and(|i| i.name.as_deref() == Some(name) && from(&i.module))
+    }
+
+    fn read_route_lists(&mut self) {
+        let arguments = |name: &str| -> Vec<(usize, usize)> {
+            if !self.is_from_starlette(name) {
+                return Vec::new();
+            }
+            let open = |at: usize| (at, self.src.skip_space(at + name.len()));
+            self.src.words(name).map(open).filter(|(_, open)| self.src.bytes().get(*open) == Some(&b'(')).collect()
+        };
+        let mut listed = Vec::new();
+        for (name, websocket) in [("Route", false), ("APIRoute", false), ("WebSocketRoute", true)] {
+            for (at, open) in arguments(name) {
+                let args = self.call(open);
+                let Some(path) = args.positional(0).or_else(|| args.named("path")) else { continue };
+                let handler = args.positional(1).or_else(|| args.named("endpoint"));
+                let handler = handler.map_or("", |r| self.src.word(r.start, true));
+                let handler = last_name(handler).to_owned();
+                listed.push(Listed { path, methods: args.named("methods"), handler, websocket, at });
+            }
+        }
+        let mut mounts = Vec::new();
+        for (at, open) in arguments("Mount") {
+            let args = self.call(open);
+            let child = args.named("routes").or_else(|| args.named("app")).or_else(|| args.positional(1));
+            let child = child.map(|r| self.src.code[r].to_owned()).filter(|name| is_name(name, true));
+            let prefix = args.positional(0).or_else(|| args.named("path"));
+            mounts.push(Mount { whole: at..self.src.close(open).unwrap_or(open), prefix, child });
+        }
+        (self.listed, self.mounts) = (listed, mounts);
+    }
+
     fn read_decorator(&mut self, at: usize) {
         let start = self.src.skip_space(at + 1);
         let name = self.src.word(start, true);
         let open = self.src.skip_space(start + name.len());
         let Some((receiver, verb)) = name.rsplit_once('.') else { return };
         if self.src.bytes().get(open) != Some(&b'(')
-            || !(VERBS.contains(&verb) || verb == "route" || verb == "api_route")
+            || !(VERBS.contains(&verb) || matches!(verb, "route" | "api_route" | "websocket" | "websocket_route"))
         {
             return;
         }
@@ -324,6 +395,30 @@ impl<'a> File<'a> {
                 at: start,
             });
         }
+        // `router.add_api_route("/x", read, methods=["GET"])`: FastAPI's and Starlette's.
+        for (name, verb) in [
+            ("add_api_route", "route"),
+            ("add_route", "route"),
+            ("add_api_websocket_route", "websocket"),
+            ("add_websocket_route", "websocket"),
+        ] {
+            for (start, open) in self.calls(name) {
+                let args = self.call(open);
+                let Some(path) = args.positional(0).or_else(|| args.named("path")) else { continue };
+                let view = args.positional(1).or_else(|| args.named("endpoint")).or_else(|| args.named("route"));
+                let view = view.map_or("", |r| self.src.word(r.start, true));
+                rules.push(Decorator {
+                    receiver: receiver(start, name),
+                    verb: verb.to_owned(),
+                    path,
+                    methods: args.named("methods"),
+                    handler: last_name(view).to_owned(),
+                    defined: Some(view).filter(|v| !v.contains('.')).and_then(|v| self.definition(v)),
+                    endpoint: None,
+                    at: start,
+                });
+            }
+        }
         let mut registrations = Vec::new();
         for (name, key) in [("register_blueprint", "url_prefix"), ("include_router", "prefix"), ("mount", "path")] {
             let mount = name == "mount";
@@ -350,14 +445,51 @@ impl<'a> File<'a> {
 
     /// The text of a string literal, its escapes undone; `None` for an f-string.
     fn literal(&self, span: Span) -> Option<String> {
+        self.formatted(span, &|_| None)
+    }
+
+    /// The text of a string, with what `value` gives for the names in the braces of an f-string.
+    fn formatted(&self, span: Span, value: &dyn Fn(&str) -> Option<String>) -> Option<String> {
         let mut out = String::new();
         for (prefix, text) in self.src.adjacent(span)? {
-            if prefix.contains(['f', 'F']) {
-                return None;
+            let text = if prefix.contains(['r', 'R']) { text.to_owned() } else { unescape(text) };
+            if !prefix.contains(['f', 'F']) {
+                out.push_str(&text);
+                continue;
             }
-            out.push_str(&if prefix.contains(['r', 'R']) { text.to_owned() } else { unescape(text) });
+            let mut rest = text.as_str();
+            while let Some(at) = rest.find(['{', '}']) {
+                out.push_str(&rest[..at]);
+                let brace = &rest[at..at + 1];
+                if let Some(after) = rest[at + 1..].strip_prefix(brace) {
+                    out.push_str(brace);
+                    rest = after;
+                    continue;
+                }
+                let (name, after) = rest[at..].strip_prefix('{')?.split_once('}')?;
+                out.push_str(&value(name.trim())?);
+                rest = after;
+            }
+            out.push_str(rest);
         }
         Some(out)
+    }
+
+    /// The names a path is made of: `settings.API` alone, in `settings.API + "/x"` and in `f"{settings.API}/x"`.
+    fn names_in(&self, span: Span) -> Vec<String> {
+        let names = std::cell::RefCell::new(Vec::new());
+        for part in self.src.split(span, b'+') {
+            let name = &self.src.code[part.clone()];
+            if is_name(name, true) {
+                names.borrow_mut().push(name.to_owned());
+            } else {
+                self.formatted(part, &|name| {
+                    names.borrow_mut().push(name.to_owned());
+                    Some(String::new())
+                });
+            }
+        }
+        names.into_inner()
     }
 }
 
@@ -456,8 +588,21 @@ impl<'f, 'a> Modules<'f, 'a> {
         if let Some(text) = f.literal(span.clone()) {
             return Some(vec![text]);
         }
+        let single = |mut values: Vec<String>| if values.len() == 1 { values.pop() } else { None };
+        let parts = f.src.split(span.clone(), b'+');
+        if parts.len() > 1 {
+            let parts: Option<Vec<String>> = parts.into_iter().map(|r| single(self.values(file, r, hops)?)).collect();
+            return parts.map(|p| vec![p.concat()]);
+        }
+        let named = |name: &str| {
+            let known = hops < MAX_HOPS && is_name(name, true);
+            known.then(|| self.named(file, name, hops + 1)).flatten().and_then(single)
+        };
+        if let Some(text) = f.formatted(span.clone(), &named) {
+            return Some(vec![text]);
+        }
         let first = f.src.bytes()[span.start];
-        if (first == b'[' || first == b'(') && f.src.close(span.start) == Some(span.end - 1) {
+        if matches!(first, b'[' | b'(' | b'{') && f.src.close(span.start) == Some(span.end - 1) {
             let items = f.src.split(span.start + 1..span.end - 1, b',');
             let items: Option<Vec<_>> = items.into_iter().map(|r| self.values(file, r, hops)).collect();
             return items.map(|v| v.concat());
@@ -512,6 +657,22 @@ impl<'f, 'a> Modules<'f, 'a> {
             }
         };
         self.values(owner, self.files[owner].classes.get(class)?.get(attribute)?.clone(), hops + 1)
+    }
+
+    /// Whether a name is a class of a request's body: one the project has, or whose module was not read, and not what
+    /// stands for a dependency (`SessionDep = Annotated[Session, Depends(…)]`).
+    fn is_model(&self, file: usize, name: &str, hops: usize) -> bool {
+        let f = &self.files[file];
+        if f.classes.contains_key(name) {
+            return true;
+        }
+        let Some(bound) = f.imports.get(name).filter(|_| hops < MAX_HOPS) else { return false };
+        let Some(own) = &bound.name else { return false };
+        match self.file_of(&bound.module, file) {
+            Some(owner) => self.is_model(owner, own, hops + 1),
+            // Classes of libraries are the request itself, its parts or what answers it.
+            None => ["schema", "model", "dto"].iter().any(|part| bound.module.to_lowercase().contains(part)),
+        }
     }
 
     pub fn strings(&self, file: usize, span: Span) -> Option<Vec<String>> {
@@ -597,9 +758,11 @@ fn missing(files: &[File]) -> Vec<(usize, String)> {
         let objects = file.objects.iter().filter_map(|o| o.prefix.clone());
         let registered = file.registrations.iter().filter_map(|r| r.prefix.clone());
         let decorated = file.decorators.iter().flat_map(|d| [Some(d.path.clone()), d.methods.clone()]).flatten();
-        for span in objects.chain(registered).chain(decorated).chain(django::named_paths(file)) {
-            let name = &file.src.code[span];
-            if !is_name(name, true) || name.matches('.').count() > 1 {
+        let listed =
+            file.listed.iter().map(|l| l.path.clone()).chain(file.mounts.iter().filter_map(|m| m.prefix.clone()));
+        let all = objects.chain(registered).chain(decorated).chain(listed).chain(django::named_paths(file));
+        for name in all.flat_map(|span| file.names_in(span)) {
+            if !is_name(&name, true) || name.matches('.').count() > 1 {
                 continue;
             }
             let Some(bound) = file.imports.get(name.split('.').next().unwrap_or_default()) else { continue };
@@ -620,7 +783,7 @@ fn missing(files: &[File]) -> Vec<(usize, String)> {
         let routed = file.decorators.iter().filter(|d| is_route(file, d)).map(|d| &d.receiver);
         let names: HashSet<&String> =
             file.registrations.iter().flat_map(|r| [&r.parent, &r.child]).chain(routed).collect();
-        for name in names {
+        for name in names.into_iter().chain(file.mounts.iter().filter_map(|m| m.child.as_ref())) {
             resolver.resolve(i, name);
         }
     }
@@ -677,7 +840,8 @@ fn follow(files: Vec<File>, roots: &[PathBuf], tried: &mut HashSet<PathBuf>, hop
 }
 
 struct Parent {
-    id: Id,
+    /// None for a `Mount(…)` in a list of routes, whose prefix is the whole one.
+    id: Option<Id>,
     /// `Some(None)` for one known only at run time.
     prefix: Option<Option<String>>,
 }
@@ -689,7 +853,8 @@ fn prefixes(modules: &Modules, parents: &HashMap<Id, Vec<Parent>>, id: Id, seen:
         (Some(span), Kind::Blueprint | Kind::ApiRouter) => modules.string(id.0, span.clone()),
         _ => Some(String::new()),
     };
-    let above: Vec<&Parent> = parents.get(&id).into_iter().flatten().filter(|p| !seen.contains(&p.id)).collect();
+    let above: Vec<&Parent> =
+        parents.get(&id).into_iter().flatten().filter(|p| p.id.is_none_or(|id| !seen.contains(&id))).collect();
     if above.is_empty() {
         return vec![own];
     }
@@ -702,7 +867,8 @@ fn prefixes(modules: &Modules, parents: &HashMap<Id, Vec<Parent>>, id: Id, seen:
             Some(given) if object.kind == Kind::Blueprint => given.clone(),
             Some(given) => given.as_ref().zip(own.as_ref()).map(|(given, own)| join_path(given, own)),
         };
-        for up in prefixes(modules, parents, parent.id, seen) {
+        let up = parent.id.map_or_else(|| vec![Some(String::new())], |id| prefixes(modules, parents, id, seen));
+        for up in up {
             let whole = up.zip(added.as_ref()).map(|(up, added)| join_path(&up, added));
             if !out.contains(&whole) {
                 out.push(whole);
@@ -722,16 +888,66 @@ fn parents(modules: &Modules, resolver: &Resolver) -> HashMap<Id, Vec<Parent>> {
             let (Some(parent), Some(child)) = (resolver.resolve(i, &r.parent), resolver.resolve(i, &r.child)) else {
                 continue;
             };
-            let app = |id: Id| files[id.0].objects[id.1].kind == Kind::FastApi;
-            // Only FastAPI apps mount other ones; blueprints and routers are registered.
+            let app = |id: Id| files[id.0].objects[id.1].kind.is_asgi_app();
+            // Only ASGI apps mount other ones; blueprints and routers are registered.
             if parent == child || r.mount != (app(parent) && app(child)) {
                 continue;
             }
             let prefix = r.prefix.clone().map(|span| modules.string(i, span));
-            parents.entry(child).or_default().push(Parent { id: parent, prefix });
+            parents.entry(child).or_default().push(Parent { id: Some(parent), prefix });
+        }
+        for mount in &file.mounts {
+            let child = mount.child.as_ref().and_then(|name| resolver.resolve(i, name));
+            let Some(child) = child.filter(|id| files[id.0].objects[id.1].kind.is_asgi_app()) else { continue };
+            for prefix in mounted(modules, i, mount.whole.end, 0) {
+                parents.entry(child).or_default().push(Parent { id: None, prefix: Some(prefix) });
+            }
         }
     }
     parents
+}
+
+/// The prefixes that the `Mount(…)`s around an offset give, also those around the list it is in, by its name.
+fn mounted(modules: &Modules, file: usize, at: usize, hops: usize) -> Vec<Option<String>> {
+    let f = &modules.files[file];
+    let around = |(i, f): (usize, &File), at: usize| -> Option<Vec<Option<String>>> {
+        let mount =
+            f.mounts.iter().filter(|m| m.whole.start < at && at <= m.whole.end).max_by_key(|m| m.whole.start)?;
+        let own = mount.prefix.clone().and_then(|span| modules.string(i, span));
+        let above = mounted(modules, i, mount.whole.start, hops + 1);
+        Some(above.into_iter().map(|up| Some(join_path(&up?, own.as_ref()?))).collect())
+    };
+    if hops >= MAX_HOPS {
+        return vec![Some(String::new())];
+    }
+    if let Some(found) = around((file, f), at) {
+        return found;
+    }
+    let list = f.constants.iter().find(|(_, span)| span.contains(&at)).map(|(name, _)| name);
+    let Some(list) = list else { return vec![Some(String::new())] };
+    let mut out = Vec::new();
+    for (i, user) in modules.files.iter().enumerate() {
+        for mount in &user.mounts {
+            let named = mount.child.as_deref().is_some_and(|child| {
+                let (head, rest) = child.split_once('.').map_or((child, None), |(head, rest)| (head, Some(rest)));
+                if i == file && rest.is_none() && !user.imports.contains_key(head) {
+                    return head == list;
+                }
+                let Some(bound) = user.imports.get(head) else { return false };
+                let module = match (&bound.name, rest) {
+                    (Some(name), None) if name == list => bound.module.clone(),
+                    (Some(name), Some(rest)) if rest == list => join_module(&bound.module, name),
+                    (None, Some(rest)) if rest == list => bound.module.clone(),
+                    _ => return false,
+                };
+                modules.file_of(&module, i) == Some(file)
+            });
+            if named {
+                out.extend(around((i, user), mount.whole.end).unwrap_or_default());
+            }
+        }
+    }
+    if out.is_empty() { vec![Some(String::new())] } else { out }
 }
 
 /// The names Flask knows a blueprint's endpoints under, those of the blueprints it is in before its own; one empty for
@@ -749,7 +965,7 @@ fn namespaces(
         _ => return None,
     };
     seen.push(id);
-    let above = parents.get(&id).into_iter().flatten().filter(|p| !seen.contains(&p.id)).map(|p| p.id);
+    let above = parents.get(&id).into_iter().flatten().filter_map(|p| p.id).filter(|id| !seen.contains(id));
     let above: Vec<Id> = above.collect();
     let mut out = if above.is_empty() { vec![own.clone()] } else { Vec::new() };
     for parent in above {
@@ -808,32 +1024,70 @@ pub(super) fn endpoints(sources: &[RouteSource]) -> Vec<Endpoint> {
     for (i, file) in files.iter().enumerate() {
         for d in &file.decorators {
             let target = resolver.resolve(i, &d.receiver);
-            let (fastapi, prefixes) = match target {
+            let (framework, prefixes) = match target {
                 Some(id) => {
-                    let kind = files[id.0].objects[id.1].kind;
-                    let whole = prefixes(&modules, &parents, id, &mut Vec::new());
-                    (matches!(kind, Kind::FastApi | Kind::ApiRouter), whole)
+                    let framework = match files[id.0].objects[id.1].kind {
+                        Kind::FastApi | Kind::ApiRouter => "FastAPI",
+                        Kind::Starlette => "Starlette",
+                        Kind::Flask | Kind::Blueprint => "Flask",
+                    };
+                    (framework, prefixes(&modules, &parents, id, &mut Vec::new()))
                 }
                 // An app made by a factory: its routes are at least known by their own path.
-                None if is_route(file, d) => (file.src.text.contains("fastapi"), vec![Some(String::new())]),
+                None if is_route(file, d) => {
+                    let named = |name: &str| file.src.text.contains(name);
+                    let framework = match () {
+                        _ if named("fastapi") => "FastAPI",
+                        _ if named("starlette") => "Starlette",
+                        _ => "Flask",
+                    };
+                    (framework, vec![Some(String::new())])
+                }
                 None => continue,
             };
-            if !fastapi && ["head", "options", "trace"].contains(&d.verb.as_str()) {
+            let websocket = d.verb.starts_with("websocket");
+            if framework == "Flask" && (websocket || ["head", "options", "trace"].contains(&d.verb.as_str())) {
                 continue;
             }
             let methods = match &d.methods {
+                _ if websocket => Some(vec![WEBSOCKET.to_owned()]),
                 Some(span) => modules.values(i, span.clone(), 0),
                 None if VERBS.contains(&d.verb.as_str()) => Some(vec![d.verb.clone()]),
                 None => Some(vec!["GET".to_owned()]),
             };
             let Some((paths, methods)) = modules.values(i, d.path.clone(), 0).zip(methods) else { continue };
-            let framework = if fastapi { "FastAPI" } else { "Flask" };
+            let signature = d.defined.filter(|_| framework == "FastAPI" && !websocket);
+            let signature = signature.map(|at| file.src.skip_space(at + d.handler.len()));
+            let signature = signature.filter(|at| file.src.bytes().get(*at) == Some(&b'('));
             for prefix in prefixes.iter().flatten() {
                 for (path, method) in paths.iter().flat_map(|p| methods.iter().map(move |m| (p, m))) {
                     let url = normalized(&join_path(prefix, path));
                     let method = method.to_uppercase();
                     let stem = last_name(&file.module);
-                    out.push(found(&file.src, file.path, framework, &method, url, stem, &d.handler, d.at));
+                    let mut one = found(&file.src, file.path, framework, &method, url, stem, &d.handler, d.at);
+                    if let Some(open) = signature {
+                        let model = |name: &str| modules.is_model(i, name, 0);
+                        (one.query, one.body) = super::python_calls::inputs(&file.src, open, &one.url, &model);
+                        one.body &= matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
+                    }
+                    out.push(one);
+                }
+            }
+        }
+        for l in &file.listed {
+            let Some(path) = modules.string(i, l.path.clone()) else { continue };
+            let methods = match &l.methods {
+                _ if l.websocket => Some(vec![WEBSOCKET.to_owned()]),
+                Some(span) => modules.values(i, span.clone(), 0),
+                // A class answers the methods it has.
+                None if l.handler.starts_with(char::is_uppercase) => Some(vec!["ANY".to_owned()]),
+                None => Some(vec!["GET".to_owned()]),
+            };
+            for prefix in mounted(&modules, i, l.at, 0).iter().flatten() {
+                for method in methods.iter().flatten() {
+                    let url = normalized(&join_path(prefix, &path));
+                    let (method, stem) = (method.to_uppercase(), last_name(&file.module));
+                    out.push(found(&file.src, file.path, "Starlette", &method, url, stem, &l.handler, l.at));
                 }
             }
         }
@@ -948,6 +1202,120 @@ mod tests {
                 "Flask POST /shop/{id} shop.item"
             ]
         );
+    }
+
+    fn listed(files: &[(&str, &str)]) -> Vec<String> {
+        let show = |e: &Endpoint| format!("{} {} {} {}", e.framework, e.method, e.url, e.method_name);
+        endpoints(&sources(files)).iter().map(show).collect()
+    }
+
+    #[test]
+    fn websockets_and_routes_added_by_a_call_are_listed() {
+        let app = r#"from fastapi import APIRouter, FastAPI
+app = FastAPI()
+router = APIRouter(prefix="/chat")
+@router.websocket("/ws/{room}")
+async def ws(socket, room: str): ...
+@app.api_route("/multi", methods={"GET", "HEAD"})
+def multi(): ...
+def read(): ...
+router.add_api_route("/late", read, methods=["POST"])
+router.add_api_websocket_route("/late-ws", ws)
+app.include_router(router, prefix="/api")
+"#;
+        assert_eq!(
+            listed(&[("main.py", app)]),
+            [
+                "FastAPI WS /api/chat/ws/{room} ws",
+                "FastAPI GET /multi multi",
+                "FastAPI HEAD /multi multi",
+                "FastAPI POST /api/chat/late read",
+                "FastAPI WS /api/chat/late-ws ws",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fastapi_function_says_what_its_request_has() {
+        let main = r#"from fastapi import FastAPI, Request
+from .schemas import Item
+from .deps import SessionDep
+app = FastAPI()
+@app.post("/items/{id}")
+async def add(id: int, item: Item, db: SessionDep, notify: bool = False): ...
+@app.post("/raw")
+async def raw(request: Request, db: SessionDep): ...
+@app.get("/items")
+def many(q: str, limit: int = 10): ...
+"#;
+        let deps = "from fastapi import Depends\nSessionDep = Annotated[Session, Depends(get_db)]\n";
+        let files = [("app/main.py", main), ("app/deps.py", deps)];
+        let got: Vec<_> = endpoints(&sources(&files)).into_iter().map(|e| (e.url, e.query, e.body)).collect();
+        let owned = |q: &[&str]| q.iter().map(|q| (*q).to_owned()).collect::<Vec<_>>();
+        assert_eq!(
+            got,
+            [
+                ("/items/{id}".to_owned(), owned(&["notify=false"]), true),
+                ("/raw".to_owned(), vec![], false),
+                ("/items".to_owned(), owned(&["q", "limit=10"]), false),
+            ]
+        );
+    }
+
+    #[test]
+    fn prefixes_put_together_of_settings_are_known() {
+        let main = r#"from fastapi import FastAPI
+from . import items
+from .config import settings
+app = FastAPI()
+app.include_router(items.router, prefix=f"{settings.API}/items")
+app.include_router(items.router, prefix=settings.API + "/things")
+app.include_router(items.router, prefix=f"{unknown()}/no")
+"#;
+        let config = "class Settings:\n    API: str = \"/v1\"\nsettings = Settings()\n";
+        let items =
+            "from fastapi import APIRouter\nrouter = APIRouter()\n@router.get(f\"/{{id}}\")\ndef one(id): ...\n";
+        let files = [("app/main.py", main), ("app/config.py", config), ("app/items.py", items)];
+        assert_eq!(urls(&files), ["/v1/items/{id}", "/v1/things/{id}"]);
+        let wanted: Vec<String> = missing(&parse(&sources(&files[..1]))).into_iter().map(|(_, m)| m).collect();
+        assert!(wanted.iter().any(|m| m.ends_with("app.config")), "{wanted:?}");
+    }
+
+    #[test]
+    fn starlette_lists_its_routes_under_their_mounts() {
+        let main = r#"from starlette.applications import Starlette
+from starlette.routing import Mount, Route, WebSocketRoute
+from api import app as api_app
+from . import users
+inner = [Route("/deep", deep)]
+app = Starlette(debug=True, routes=[
+    Route("/", home, name="home"),
+    Route("/edit/{id:int}", endpoint=views.edit, methods=["POST", "PUT"]),
+    Route("/things", Things),
+    WebSocketRoute("/ws", ws),
+    Mount("/v1", routes=[Route("/a", a), Mount("/in", routes=inner)]),
+    Mount("/users", routes=users.routes),
+    Mount("/api", app=api_app),
+])
+"#;
+        let users = "from starlette.routing import Route\nroutes = [Route(\"/{name}\", user)]\n";
+        let api = "from fastapi import FastAPI\napp = FastAPI()\n@app.get(\"/items\")\ndef items(): ...\n";
+        assert_eq!(
+            listed(&[("web/main.py", main), ("web/users.py", users), ("api.py", api)]),
+            [
+                "Starlette GET /v1/in/deep deep",
+                "Starlette GET / home",
+                "Starlette POST /edit/{id} edit",
+                "Starlette PUT /edit/{id} edit",
+                "Starlette ANY /things Things",
+                "Starlette GET /v1/a a",
+                "Starlette WS /ws ws",
+                "Starlette GET /users/{name} user",
+                "FastAPI GET /api/items items",
+            ]
+        );
+        // Another library's `Route` is none.
+        assert!(listed(&[("x.py", "from falcon import Route\nr = Route(\"/x\", y)\n")]).is_empty());
     }
 
     #[test]
