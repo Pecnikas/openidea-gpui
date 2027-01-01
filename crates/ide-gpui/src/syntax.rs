@@ -230,6 +230,7 @@ mod tests {
             style.map(|w| ROLES[w.0 as usize])
         };
         for (context, word, expected) in [
+            ("/// ```", "///", "comment.doc"),
             ("let doc", "let", "keyword"),
             ("impl<'a", "'", "attribute.lifetime"),
             ("T: Clone", "T", "type.parameter"),

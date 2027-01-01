@@ -198,7 +198,7 @@ impl CodeActionProvider for Intentions {
             .filter(|(from, to)| *from <= caret && caret <= *to)
             .map(|(from, _)| from)
             .collect();
-        let (view, backend) = (self.view.clone(), self.backend.clone());
+        let (view, backend, path) = (self.view.clone(), self.backend.clone(), self.path.clone());
         cx.spawn(async move |cx| {
             // Show Quick Fixes asks from inside the view's own update: its indent is read once that is over.
             let unit = cx.update(|cx| view.upgrade().map(|v| v.read(cx).indent.unit()));
@@ -210,10 +210,23 @@ impl CodeActionProvider for Intentions {
                         .settings
                         .read_effective(|s| (s.editor.docstring_format.clone(), s.editor.docstring_type_placeholders));
                     let stamp = stamp(&text);
+                    let typed = ide_host::ops::nav::nav_pytest_fixture_types(
+                        &host,
+                        &w,
+                        path.into(),
+                        text.clone(),
+                        caret as u32,
+                    );
+                    let typed = typed.await.ok().flatten().map(|t| PythonIntention {
+                        title: format!("Add fixture types for function '{}'", t.function),
+                        edits: t.edits.into_iter().map(|(at, text)| (at as usize..at as usize, text)).collect(),
+                        select: t.caret as usize..t.caret as usize,
+                        also: None,
+                    });
                     let language = LanguageId::new("python");
                     let found =
                         host.syntax().python_intentions(&language, &text, caret, &unresolved, (&format, types), &unit);
-                    Ok(found.into_iter().map(|i| action(i, stamp)).collect())
+                    Ok(found.into_iter().chain(typed).map(|i| action(i, stamp)).collect())
                 })
             });
             let mut found: Vec<lsp_types::CodeAction> = task.await.unwrap_or_default();

@@ -315,7 +315,7 @@ enum Pip {
     Comment,
 }
 
-/// pip's requirements and constraints.
+/// pip's requirements and constraints, in the colours PyCharm gives them.
 pub fn requirements(text: &str) -> Vec<Paint> {
     let mut out = Paints::default();
     let mut state = Pip::Start;
@@ -375,7 +375,7 @@ fn requirement(line: &str, start: usize, mut state: Pip, out: &mut Paints) -> Pi
             Pip::Start => {
                 state = Pip::Versions;
                 let name = word.find(|c: char| !(c.is_alphanumeric() || "-_.".contains(c))).unwrap_or(word.len());
-                (name, "property")
+                (name, "keyword")
             }
             Pip::Versions | Pip::Extras if word.starts_with([',', ';']) => {
                 state = if word.starts_with(';') { Pip::Marker } else { state };
@@ -393,7 +393,7 @@ fn requirement(line: &str, start: usize, mut state: Pip, out: &mut Paints) -> Pi
                 state = Pip::Versions;
                 (1, "punctuation.bracket")
             }
-            Pip::Extras => (word.find([',', ']', ';']).unwrap_or(word.len()), "constant"),
+            Pip::Extras => (word.find([',', ']', ';']).unwrap_or(word.len()), "variable"),
             Pip::Marker if quoted => {
                 let quote = rest.chars().next().unwrap_or_default();
                 (rest[1..].find(quote).map_or(rest.len(), |e| e + 2), "string")
@@ -407,7 +407,7 @@ fn requirement(line: &str, start: usize, mut state: Pip, out: &mut Paints) -> Pi
             }
             _ => {
                 let end = |c: char| SIGNS.contains(&c) || ",;()".contains(c);
-                (word.find(end).unwrap_or(word.len()).max(first_len(word)), "number")
+                (word.find(end).unwrap_or(word.len()).max(first_len(word)), "string")
             }
         };
         out.put(start + i, len, name);

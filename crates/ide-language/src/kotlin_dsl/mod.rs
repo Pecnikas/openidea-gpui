@@ -52,8 +52,8 @@ pub enum KotlinRole {
     Annotation,
     /// The braces of a lambda and its arrow.
     LambdaBrace,
-    /// `it`
-    ImplicitParameter,
+    /// `$` and the braces of a template in a string.
+    Template,
     /// `{id}`, `{name?}`, `{path...}` and `*` in the path of a route; IDEA has no colour for it.
     PathParameter,
 }
@@ -141,6 +141,47 @@ const EXTENSIONS: &[&str] = &[
     "trimMargin",
 ];
 
+/// Extensions of collections, sequences and flows, which other classes have as well: known with a block behind them.
+const WITH_BLOCK: &[&str] = &[
+    "all",
+    "any",
+    "associate",
+    "associateBy",
+    "associateWith",
+    "distinctBy",
+    "dropWhile",
+    "filter",
+    "filterIsInstance",
+    "filterNot",
+    "first",
+    "firstOrNull",
+    "flatMap",
+    "fold",
+    "forEach",
+    "forEachIndexed",
+    "groupBy",
+    "indexOfFirst",
+    "last",
+    "lastOrNull",
+    "map",
+    "mapIndexed",
+    "mapNotNull",
+    "mapTo",
+    "maxByOrNull",
+    "minByOrNull",
+    "none",
+    "onEach",
+    "partition",
+    "run",
+    "single",
+    "singleOrNull",
+    "sortedBy",
+    "sortedByDescending",
+    "sumOf",
+    "takeWhile",
+    "use",
+];
+
 const KEYWORDS: &[&str] = &[
     "as",
     "break",
@@ -194,8 +235,6 @@ struct Frame<'t> {
     /// The first argument is a path of a route.
     path: bool,
     lambda: bool,
-    /// `it` is the parameter of the lambda.
-    implicit: bool,
     /// The parameters and variables of a block.
     locals: Names<'t>,
     /// The body of a class, with its properties.
@@ -566,6 +605,12 @@ impl<'t> Reader<'t> {
             let frame = frames.last_mut().expect("the outermost one stays");
             match token.kind {
                 Kind::Open(bracket) => {
+                    if bracket == scan::TEMPLATE {
+                        self.add(at, KotlinRole::Template);
+                        if let Some(close) = token.pair {
+                            self.add(close, KotlinRole::Template);
+                        }
+                    }
                     let mut own = ahead.remove(&at).unwrap_or_default();
                     own.bracket = bracket;
                     if bracket == b'{' {
@@ -602,6 +647,15 @@ impl<'t> Reader<'t> {
                     frame.named = None;
                 }
                 Kind::Symbol if self.is(at, "@") => self.label(at),
+                Kind::Template => {
+                    let start = token.range.start;
+                    let name = &self.text[start + 1..token.range.end];
+                    self.found.push((start..start + 1, KotlinRole::Template));
+                    // `$$name` of a string with more of them has no name here.
+                    if let Some(role) = self.property(name, None, &frames) {
+                        self.found.push((start + 1..token.range.end, role));
+                    }
+                }
                 Kind::Text if frame.path => {
                     let first = match frame.named {
                         Some(name) => matches!(name, "path" | "remotePath"),
@@ -711,12 +765,9 @@ impl<'t> Reader<'t> {
                 _ => break,
             }
         }
-        match arrow {
-            Some(arrow) => {
-                self.add(arrow, KotlinRole::LambdaBrace);
-                names.into_iter().for_each(|name| declare(&mut own.locals, name, false));
-            }
-            None => own.implicit = true,
+        if let Some(arrow) = arrow {
+            self.add(arrow, KotlinRole::LambdaBrace);
+            names.into_iter().for_each(|name| declare(&mut own.locals, name, false));
         }
     }
 
@@ -745,9 +796,18 @@ impl<'t> Reader<'t> {
         if self.is(before, "@") || self.is(before, ":") && self.is(at.wrapping_sub(3), "@") {
             return self.annotation(at, before, name, ahead);
         }
-        // The name of a label, a reference, a type or a parameter that is declared.
+        // `::println`, a reference to a function without a receiver.
+        if self.is(before, "::") && before > 0 {
+            let alone =
+                !matches!(self.tokens[before - 1].kind, Kind::Word | Kind::Close(_)) && !self.is(before - 1, "?");
+            let call = alone.then(|| self.call(name, None, &Use::default(), frames)).flatten();
+            if let Some(role @ (KotlinRole::PackageCall | KotlinRole::ExtensionCall)) = call.and_then(|c| c.role) {
+                self.add(at, role);
+            }
+            return;
+        }
+        // The name of a label, a type or a parameter that is declared.
         if self.is(at + 1, "@") && self.tokens[at].range.end == self.tokens[at + 1].range.start
-            || self.is(before, "::")
             || self.is(before, ":")
             || self.is(at + 1, ":")
         {
@@ -756,7 +816,9 @@ impl<'t> Reader<'t> {
         let frame = frames.last_mut().expect("the outermost one stays");
         if frame.bracket == b'(' && self.is(at + 1, "=") && (self.is(before, ",") || self.opens(before, b'(')) {
             frame.named = Some(name);
-            return self.add(at, KotlinRole::NamedArgument);
+            // With the sign, as IDEA's `KtValueArgumentName` has it.
+            let range = self.tokens[at].range.start..self.tokens[at + 1].range.end;
+            return self.found.push((range, KotlinRole::NamedArgument));
         }
         let after_dot = self.is(before, ".") || self.is(before, "?.");
         let receiver = after_dot.then(|| self.receiver(before));
@@ -915,7 +977,11 @@ impl<'t> Reader<'t> {
         if receiver.is_none() && TOP_LEVEL.contains(&name) {
             return known(KotlinRole::PackageCall);
         }
-        if receiver.is_some() && EXTENSIONS.contains(&name) {
+        let block = used.block.is_some() && used.arguments.is_none() && WITH_BLOCK.contains(&name);
+        // `getString().toInt()`: that of a number is a member.
+        let of_string = matches!(name, "toInt" | "toLong" | "toDouble" | "toBoolean" | "trim" | "lowercase")
+            && receiver.is_some_and(|r| r.ends_with("String") || r.ends_with("Text"));
+        if receiver.is_some() && (EXTENSIONS.contains(&name) || block || of_string) {
             return known(KotlinRole::ExtensionCall);
         }
         None
@@ -968,9 +1034,6 @@ impl<'t> Reader<'t> {
             if receiver.is_none() {
                 if let Some(kind) = frame.locals.get(name) {
                     return (*kind == Declared::Mutable).then_some(KotlinRole::MutableVariable);
-                }
-                if name == "it" && frame.implicit {
-                    return Some(KotlinRole::ImplicitParameter);
                 }
             }
             let own = frame.class.and_then(|class| self.classes.get(&class)?.get(name));

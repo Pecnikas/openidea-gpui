@@ -133,7 +133,7 @@ fn assignment(line: &str) -> Option<(&str, usize)> {
 }
 
 impl<'a> File<'a> {
-    fn new(path: &'a Path, text: &'a str) -> Self {
+    pub(super) fn new(path: &'a Path, text: &'a str) -> Self {
         let mut file = File {
             path,
             module: module_of(path),
@@ -444,7 +444,7 @@ impl<'a> File<'a> {
     }
 
     /// The text of a string literal, its escapes undone; `None` for an f-string.
-    fn literal(&self, span: Span) -> Option<String> {
+    pub(super) fn literal(&self, span: Span) -> Option<String> {
         self.formatted(span, &|_| None)
     }
 
@@ -473,6 +473,49 @@ impl<'a> File<'a> {
             out.push_str(rest);
         }
         Some(out)
+    }
+
+    /// Where the parameters of the function open whose route is declared on `line`.
+    pub(super) fn function_at(&self, line: u32, name: &str) -> Option<usize> {
+        let d = self.decorators.iter().find(|d| d.handler == name && self.src.position(d.at).0 == line)?;
+        let open = self.src.skip_space(d.defined? + name.len());
+        (self.src.bytes().get(open) == Some(&b'(')).then_some(open)
+    }
+
+    /// The bases of a top-level class, and the fields it declares with a type: each name, and its type with the default.
+    pub(super) fn class_body(&self, class: &str) -> Option<(Vec<String>, Vec<(String, Span)>)> {
+        let code = &self.src.code;
+        let starts =
+            |at: usize| at >= 6 && code[..at].ends_with("class ") && (at == 6 || code.as_bytes()[at - 7] == b'\n');
+        let at = self.src.words(class).find(|at| starts(*at))?;
+        let open = self.src.skip_space(at + class.len());
+        let bases = if self.src.bytes().get(open) == Some(&b'(') { self.src.arguments(open) } else { Vec::new() };
+        let bases = bases.into_iter().filter(|(name, _)| name.is_none());
+        let bases = bases.map(|(_, r)| last_name(self.src.word(r.start, true)).to_owned()).collect();
+        let mut out = Vec::new();
+        let (mut next, mut body) = (self.src.statement_end(at) + 1, None);
+        while next < code.len() {
+            let start = next;
+            let end = self.src.statement_end(start);
+            next = end + 1;
+            let line = code[start..end].trim_end();
+            let text = line.trim_start();
+            if text.is_empty() {
+                continue;
+            }
+            let indent = line.len() - text.len();
+            if indent == 0 {
+                break;
+            }
+            let word = self.src.word(start + indent, false);
+            if indent == *body.get_or_insert(indent)
+                && !word.is_empty()
+                && let Some(rest) = text[word.len()..].trim_start().strip_prefix(':')
+            {
+                out.push((word.to_owned(), self.src.trim(start + line.len() - rest.len()..start + line.len())));
+            }
+        }
+        Some((bases, out))
     }
 
     /// The names a path is made of: `settings.API` alone, in `settings.API + "/x"` and in `f"{settings.API}/x"`.
@@ -804,29 +847,31 @@ pub(super) fn named_modules(sources: &[RouteSource], roots: &[PathBuf]) -> Vec<R
     follow(parse(sources), roots, &mut tried, MAX_HOPS)
 }
 
+/// The files that `module` may be for the file at `path`, which are in the folders above it up to its one of `roots`.
+pub(super) fn module_paths(path: &Path, module: &str, roots: &[PathBuf]) -> Vec<PathBuf> {
+    let Some(root) = roots.iter().filter(|r| path.starts_with(r)).max_by_key(|r| r.as_os_str().len()) else {
+        return Vec::new();
+    };
+    // A relative import names the whole path.
+    let whole = format!("{}.", module_of(root));
+    let whole = module.strip_prefix(&whole).map(|m| (root.as_path(), m));
+    let above = path.ancestors().skip(1).take_while(|dir| dir.starts_with(root)).map(|dir| (dir, module));
+    let named = whole.into_iter().chain(above).map(|(dir, module)| dir.join(module.replace('.', "/")));
+    named.flat_map(|at| [PathBuf::from(format!("{}.py", at.display())), at.join("__init__.py")]).collect()
+}
+
 fn follow(files: Vec<File>, roots: &[PathBuf], tried: &mut HashSet<PathBuf>, hops: usize) -> Vec<RouteSource> {
     let mut added = Vec::new();
     for (file, module) in missing(&files) {
-        let path = files[file].path;
-        let Some(root) = roots.iter().filter(|r| path.starts_with(r)).max_by_key(|r| r.as_os_str().len()) else {
-            continue;
-        };
-        // A relative import names the whole path.
-        let whole = format!("{}.", module_of(root));
-        let whole = module.strip_prefix(&whole).map(|m| (root.as_path(), m));
-        let above = path.ancestors().skip(1).take_while(|dir| dir.starts_with(root)).map(|dir| (dir, module.as_str()));
-        for (dir, module) in whole.into_iter().chain(above) {
-            let at = dir.join(module.replace('.', "/"));
-            for path in [at.with_extension("py"), at.join("__init__.py")] {
-                if super::PACKAGES.iter().any(|p| path.components().any(|c| c.as_os_str() == *p))
-                    || !tried.insert(path.clone())
-                    || std::fs::metadata(&path).map_or(true, |m| m.len() > super::MAX_FILE_BYTES)
-                {
-                    continue;
-                }
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    added.push(RouteSource { path: path.into(), text });
-                }
+        for path in module_paths(files[file].path, &module, roots) {
+            if super::PACKAGES.iter().any(|p| path.components().any(|c| c.as_os_str() == *p))
+                || !tried.insert(path.clone())
+                || std::fs::metadata(&path).map_or(true, |m| m.len() > super::MAX_FILE_BYTES)
+            {
+                continue;
+            }
+            if let Ok(text) = std::fs::read_to_string(&path) {
+                added.push(RouteSource { path: path.into(), text });
             }
         }
     }
@@ -1067,8 +1112,9 @@ pub(super) fn endpoints(sources: &[RouteSource]) -> Vec<Endpoint> {
                     let mut one = found(&file.src, file.path, framework, &method, url, stem, &d.handler, d.at);
                     if let Some(open) = signature {
                         let model = |name: &str| modules.is_model(i, name, 0);
-                        (one.query, one.body) = super::python_calls::inputs(&file.src, open, &one.url, &model);
-                        one.body &= matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
+                        let inputs = super::python_calls::inputs(&file.src, open, &one.url, &model);
+                        let bodied = matches!(method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE");
+                        (one.query, one.body) = (inputs.query, bodied && !inputs.body.is_empty());
                     }
                     out.push(one);
                 }

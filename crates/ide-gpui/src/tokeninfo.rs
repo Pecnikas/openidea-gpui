@@ -252,6 +252,7 @@ impl DocView {
         // Names the editor paints itself keep the editor's colour whatever the server says.
         if let Outcome::Token(found) = &mut outcome
             && let Some(name) = crate::paintedhl::painter(&self.language, &self.path)
+                .or_else(|| crate::manifesthl::painter(&self.language, &self.path))
                 .and_then(|painter| crate::paintedhl::at(&painter, state.text(), state.cursor()))
         {
             found.applied = Applied::Highlight { name, colour: style(name).and_then(|s| s.color) };

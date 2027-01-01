@@ -92,10 +92,12 @@ def closing(text, at):
 
 
 def simple(ty):
-    """`Config` of `a.b.Config<T>?`."""
+    """`Config` of `a.b.Config<T>?`, `Outer.Config` of `a.Outer.Config`."""
     ty = re.sub(r"@[\w.]+(\([^)]*\))?\s*", "", ty).strip().strip("()").strip()
-    name = ty.split("<")[0].rstrip("?").strip().split(".")[-1].strip("`")
-    return name if re.fullmatch(r"\w+", name) else ""
+    parts = [part.strip("` ") for part in ty.split("<")[0].rstrip("?").strip().split(".")]
+    # A class in another one is known with it: `BasicAuthenticationProvider.Config`.
+    names = [part for part in parts if part[:1].isupper()] or parts[-1:]
+    return ".".join(names) if all(re.fullmatch(r"\w+", name) for name in names) else ""
 
 
 def split_top(text):
@@ -172,7 +174,7 @@ class Library:
                 name = named[1].strip("`") if named else ""
                 if word == "object" and not named and "companion" not in before:
                     continue
-                name = name or "Companion"
+                name = ".".join([outer for outer, _ in around] + [name or "Companion"])
                 at = self.class_(text, named.end() if named else at, name, before, annotations, package, around)
                 continue
             # A function or a property: a body is not read, only classes have members.
@@ -241,7 +243,7 @@ class Library:
         known |= supers
         if i < len(text) and text[i] == "{":
             # Members of a hidden class are of no use; its supertypes may be.
-            around.append((name, closing(text, i)))
+            around.append((name.split(".")[-1], closing(text, i)))
             return i + 1
         return i
 
@@ -279,7 +281,7 @@ class Library:
             at, name = end, own.strip("`")
         else:
             at, name = name.end(), name[0].strip("`")
-        owner = inside[-1] if inside else ""
+        owner = ".".join(inside)
         if word != "fun":
             ty = re.compile(r"\s*:\s*").match(text, at)
             kind = ""
@@ -306,9 +308,10 @@ class Library:
                 types.append(self.receiver_of(ty[1]) or "")
         if name and not hidden:
             suspends = "suspend" in before
-            # A type parameter stands for what it extends.
-            receiver = bounds.get(receiver, receiver)
-            self.functions.append((package, owner, name, annotations, receiver, types, suspends))
+            # A type parameter has no marker, whatever it extends: `install` of Ktor is an extension to IDEA.
+            extends = bool(receiver)
+            receiver = "" if receiver in bounds else receiver
+            self.functions.append((package, owner, name, annotations, receiver, extends, types, suspends))
         return self.body_end(text, close + 1)
 
     def body_end(self, text, at):
@@ -357,19 +360,19 @@ class Library:
 
     def rows(self):
         found = {}
-        for package, owner, name, annotations, receiver, types, suspends in self.functions:
+        for package, owner, name, annotations, receiver, extends, types, suspends in self.functions:
             marks = [self.marker(t) for t in types if t]
             marks += [self.marker(receiver), self.marker(owner) if owner else None]
             marks += [self.markers.get(a) for a in sorted(annotations)]
             marker = next((m for m in marks if m), None)
             block = next((t for t in reversed(types) if t), "")
             # A builder `request { }` is another function than `client.request(…)`.
-            key = (package, owner, name, bool(receiver))
+            key = (package, owner, name, extends)
             old = found.get(key)
-            new = [marker, suspends, bool(receiver), block, receiver]
+            new = [marker, suspends, extends, block, receiver]
             if old:
                 # Of overloads the one that is a DSL says what the name looks like.
-                new = [old[0] or marker, old[1] and suspends, old[2] or bool(receiver), old[3] or block, old[4] or receiver]
+                new = [old[0] or marker, old[1] and suspends, extends, old[3] or block, old[4] or receiver]
             found[key] = new
         return found
 

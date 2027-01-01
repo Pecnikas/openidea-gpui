@@ -1,6 +1,5 @@
 C	AConnectedSocket	0	AWritable
 C	ASocket	0	Closeable DisposableHandle
-C	AcceptorOptions	0	SocketOptions
 C	AndroidEngineConfig	2	HttpClientEngineConfig
 C	Apache5EngineConfig	2	HttpClientEngineConfig
 C	ApacheEngineConfig	2	HttpClientEngineConfig
@@ -11,9 +10,12 @@ C	ApplicationTestBuilder	2	ClientProvider TestApplicationBuilder
 C	Auth	2	
 C	AuthenticationConfig	2	
 C	BaseApplicationCall	0	ApplicationCall
+C	BaseApplicationEngine.Configuration	0	ApplicationEngine.Configuration
 C	BaseApplicationRequest	0	ApplicationRequest
 C	BasicAuthConfig	2	
+C	BasicAuthenticationProvider.Config	0	AuthenticationProvider.Config
 C	BearerAuthConfig	2	
+C	BearerAuthenticationProvider.Config	0	AuthenticationProvider.Config
 C	BytePacketBuilder	0	Output
 C	CORSConfig	2	
 C	CachingHeadersConfig	2	
@@ -26,45 +28,54 @@ C	ClientWebSocketSession	0	WebSocketSession
 C	CompressionConfig	2	ConditionsHolderBuilder
 C	CompressionEncoderBuilder	0	ConditionsHolderBuilder
 C	ConditionalHeadersConfig	2	
-C	Config	2	Config Configuration
-C	Configuration	2	Configuration
+C	ContentEncoding.Config	2	
 C	ContentNegotiationConfig	2	Configuration
 C	CookieIdSessionBuilder	0	CookieSessionBuilder
 C	CookiesStorage	0	Closeable
 C	CurlClientEngineConfig	2	HttpClientEngineConfig
 C	DarwinClientEngineConfig	2	HttpClientEngineConfig
 C	DarwinLegacyClientEngineConfig	2	HttpClientEngineConfig
+C	DataConversion.Configuration	2	
 C	DefaultClientWebSocketSession	0	ClientWebSocketSession DefaultWebSocketSession
 C	DefaultHeadersConfig	2	
-C	DefaultRequestBuilder	2	HttpMessageBuilder
+C	DefaultRequest.DefaultRequestBuilder	2	HttpMessageBuilder
 C	DefaultWebSocketServerSession	0	DefaultWebSocketSession WebSocketServerSession
 C	DefaultWebSocketSession	0	WebSocketSession
 C	DelegatingTestHttpClientConfig	2	HttpClientEngineConfig
 C	DigestAuthConfig	2	
+C	DigestAuthenticationProvider.Config	0	AuthenticationProvider.Config
 C	DoubleReceiveConfig	2	
 C	DropwizardMetricsConfig	2	
-C	DynamicProviderConfig	2	Config
+C	DynamicProviderConfig	0	AuthenticationProvider.Config
 C	EngineConnectorBuilder	0	EngineConnectorConfig
 C	EngineSSLConnectorBuilder	0	EngineConnectorBuilder EngineSSLConnectorConfig
 C	EngineSSLConnectorConfig	0	EngineConnectorConfig
 C	ExternalServicesBuilder	2	
+C	FormAuthenticationProvider.Config	0	AuthenticationProvider.Config
 C	ForwardedHeadersConfig	2	
 C	HSTSConfig	2	HSTSHostConfig
 C	HSTSHostConfig	2	
 C	HeadersBuilder	0	StringValuesBuilderImpl
 C	HttpClientConfig	2	
 C	HttpClientEngineConfig	2	
+C	HttpPlainText.Config	2	
 C	HttpRequestBuilder	0	HttpMessageBuilder
+C	HttpRequestRetry.Configuration	2	
 C	HttpResponse	0	CoroutineScope HttpMessage
-C	HttpTimeoutCapabilityConfiguration	2	
+C	HttpTimeout.HttpTimeoutCapabilityConfiguration	2	
 C	HttpsRedirectConfig	2	
+C	JWTAuthenticationProvider.Config	0	AuthenticationProvider.Config
 C	JavaHttpConfig	2	HttpClientEngineConfig
+C	JettyApplicationEngineBase.Configuration	0	BaseApplicationEngine.Configuration
 C	JettyEngineConfig	2	HttpClientEngineConfig
+C	JsonPlugin.Config	2	
 C	JteConfig	2	
+C	Logging.Config	2	
 C	LookAheadSuspendSession	0	LookAheadSession
 C	MicrometerMetricsConfig	2	
 C	MockEngineConfig	2	HttpClientEngineConfig
 C	MustacheConfig	2	
+C	NettyApplicationEngine.Configuration	0	BaseApplicationEngine.Configuration
 C	OkHttpConfig	2	HttpClientEngineConfig
 C	OnCallContext	2	CallContext
 C	OnCallReceiveContext	2	CallContext
@@ -74,8 +85,7 @@ C	OnResponseContext	2
 C	Output	0	Appendable Closeable
 C	ParametersBuilder	0	StringValuesBuilder
 C	PartialContentConfig	2	
-C	PebbleConfiguration	2	Builder
-C	PeerSocketOptions	0	SocketOptions
+C	PebbleConfiguration	2	PebbleEngine.Builder
 C	PipelineContext	2	CoroutineScope
 C	PluginBuilder	2	
 C	RateLimitConfig	2	
@@ -86,22 +96,26 @@ C	Route	2	ApplicationCallPipeline
 C	RouteAuthenticationConfig	2	
 C	RouteScopedPluginBuilder	2	PluginBuilder
 C	Routing	2	Route
+C	SessionAuthenticationProvider.Config	0	AuthenticationProvider.Config
 C	SessionsConfig	2	
 C	Socket	0	ABoundSocket AConnectedSocket CoroutineScope ReadWriteSocket
+C	SocketOptions.AcceptorOptions	0	SocketOptions
+C	SocketOptions.TCPClientSocketOptions	0	PeerSocketOptions
+C	SocketOptions.UDPSocketOptions	0	PeerSocketOptions
 C	StatusPagesConfig	2	
 C	StringValuesBuilderImpl	0	StringValuesBuilder
 C	SuspendableReadSession	0	ReadSession
-C	TCPClientSocketOptions	0	PeerSocketOptions
 C	TestApplicationBuilder	2	
 C	TestApplicationCall	0	BaseApplicationCall CoroutineScope
 C	TestApplicationRequest	0	BaseApplicationRequest CoroutineScope
+C	TestHttpClientConfig	2	HttpClientEngineConfig
+C	TomcatApplicationEngine.Configuration	0	BaseApplicationEngine.Configuration
 C	TransformBodyContext	2	
 C	TransformRequestBodyContext	2	
 C	TransformResponseBodyContext	2	
-C	UDPSocketOptions	0	PeerSocketOptions
-C	WebSocketOptions	2	
 C	WebSocketServerSession	0	WebSocketSession
 C	WebSocketSession	0	CoroutineScope
+C	WebSockets.Config	2	
 C	WebjarsConfig	2	
 C	WinHttpClientEngineConfig	2	HttpClientEngineConfig
 C	WriterScope	0	CoroutineScope
@@ -124,7 +138,7 @@ F	io.ktor.client.engine		mergeHeaders	0
 F	io.ktor.client.engine		resolveAddress	0	e		ProxyConfig
 F	io.ktor.client.engine.apache	ApacheEngineConfig	customizeClient	2		HttpAsyncClientBuilder	
 F	io.ktor.client.engine.apache5	Apache5EngineConfig	customizeClient	2		HttpAsyncClientBuilder	
-F	io.ktor.client.engine.apache5	Apache5EngineConfig	customizeRequest	2		Builder	
+F	io.ktor.client.engine.apache5	Apache5EngineConfig	customizeRequest	2		RequestConfig.Builder	
 F	io.ktor.client.engine.darwin		KtorLegacyNSURLSessionDelegate	0			
 F	io.ktor.client.engine.darwin		KtorNSURLSessionDelegate	0			
 F	io.ktor.client.engine.darwin	DarwinClientEngineConfig	configureRequest	2		NSMutableURLRequest	
@@ -135,10 +149,7 @@ F	io.ktor.client.engine.darwin	DarwinLegacyClientEngineConfig	configureRequest	2
 F	io.ktor.client.engine.darwin	DarwinLegacyClientEngineConfig	configureSession	2		NSURLSessionConfiguration	
 F	io.ktor.client.engine.darwin	DarwinLegacyClientEngineConfig	handleChallenge	2			
 F	io.ktor.client.engine.darwin	DarwinLegacyClientEngineConfig	usePreconfiguredSession	2			
-F	io.ktor.client.engine.darwin.certificates	Builder	add	0			
-F	io.ktor.client.engine.darwin.certificates	Builder	build	0			
-F	io.ktor.client.engine.darwin.certificates	Builder	validateTrust	0			
-F	io.ktor.client.engine.java	JavaHttpConfig	config	2		Builder	
+F	io.ktor.client.engine.java	JavaHttpConfig	config	2		HttpClient.Builder	
 F	io.ktor.client.engine.jetty	JettyEngineConfig	configureClient	2			
 F	io.ktor.client.engine.jetty.jakarta	JettyEngineConfig	configureClient	2			
 F	io.ktor.client.engine.js		JsClient	0			
@@ -152,7 +163,7 @@ F	io.ktor.client.engine.mock		toByteReadPacket	0	se		OutgoingContent
 F	io.ktor.client.engine.mock	MockEngineConfig	addHandler	2		MockRequestHandleScope	
 F	io.ktor.client.engine.okhttp	OkHttpConfig	addInterceptor	2			
 F	io.ktor.client.engine.okhttp	OkHttpConfig	addNetworkInterceptor	2			
-F	io.ktor.client.engine.okhttp	OkHttpConfig	config	2		Builder	
+F	io.ktor.client.engine.okhttp	OkHttpConfig	config	2		OkHttpClient.Builder	
 F	io.ktor.client.fetch		fetch	0			
 F	io.ktor.client.fetch		get	0	e		Uint8Array
 F	io.ktor.client.fetch		invoke	0	e		EventListener
@@ -160,7 +171,7 @@ F	io.ktor.client.fetch		set	0	e		Uint8Array
 F	io.ktor.client.network.sockets		mapEngineExceptions	0	e		CoroutineScope
 F	io.ktor.client.plugin.tracing		Stetho	0	e		Context
 F	io.ktor.client.plugins		BrowserUserAgent	2	e		HttpClientConfig
-F	io.ktor.client.plugins		Charsets	2	e	Config	HttpClientConfig
+F	io.ktor.client.plugins		Charsets	2	e	HttpPlainText.Config	HttpClientConfig
 F	io.ktor.client.plugins		ConnectTimeoutException	0			
 F	io.ktor.client.plugins		CurlUserAgent	2	e		HttpClientConfig
 F	io.ktor.client.plugins		HttpResponseValidator	2	e	Config	HttpClientConfig
@@ -168,33 +179,30 @@ F	io.ktor.client.plugins		SocketTimeoutException	0
 F	io.ktor.client.plugins		addDefaultResponseValidation	2	e		HttpClientConfig
 F	io.ktor.client.plugins		convertLongTimeoutToIntWithInfiniteAsZero	0			
 F	io.ktor.client.plugins		convertLongTimeoutToLongWithInfiniteAsZero	0			
-F	io.ktor.client.plugins		defaultRequest	2	e	DefaultRequestBuilder	HttpClientConfig
+F	io.ktor.client.plugins		defaultRequest	2	e	DefaultRequest.DefaultRequestBuilder	HttpClientConfig
 F	io.ktor.client.plugins		defaultTransformers	0	e		HttpClient
 F	io.ktor.client.plugins		onDownload	0	e		HttpRequestBuilder
 F	io.ktor.client.plugins		onUpload	0	e		HttpRequestBuilder
 F	io.ktor.client.plugins		plugin	0	e		HttpClient
 F	io.ktor.client.plugins		pluginOrNull	0	e		HttpClient
-F	io.ktor.client.plugins		retry	2	e	Configuration	HttpRequestBuilder
-F	io.ktor.client.plugins		timeout	2	e	HttpTimeoutCapabilityConfiguration	HttpRequestBuilder
-F	io.ktor.client.plugins	Config	handleResponseException	2			
-F	io.ktor.client.plugins	Config	handleResponseExceptionWithRequest	2			
-F	io.ktor.client.plugins	Config	register	2			
-F	io.ktor.client.plugins	Config	validateResponse	2			
-F	io.ktor.client.plugins	Configuration	constantDelay	2			
-F	io.ktor.client.plugins	Configuration	delay	2			
-F	io.ktor.client.plugins	Configuration	delayMillis	2		DelayContext	
-F	io.ktor.client.plugins	Configuration	exponentialDelay	2			
-F	io.ktor.client.plugins	Configuration	modifyRequest	2		ModifyRequestContext	
-F	io.ktor.client.plugins	Configuration	noRetry	2			
-F	io.ktor.client.plugins	Configuration	retryIf	2		ShouldRetryContext	
-F	io.ktor.client.plugins	Configuration	retryOnException	2			
-F	io.ktor.client.plugins	Configuration	retryOnExceptionIf	2		ShouldRetryContext	
-F	io.ktor.client.plugins	Configuration	retryOnExceptionOrServerErrors	2			
-F	io.ktor.client.plugins	Configuration	retryOnServerErrors	2			
-F	io.ktor.client.plugins	DefaultRequestBuilder	setAttributes	2		Attributes	
-F	io.ktor.client.plugins	DefaultRequestBuilder	url	2		URLBuilder	
-F	io.ktor.client.plugins	HttpTimeoutCapabilityConfiguration	equals	2			
-F	io.ktor.client.plugins	HttpTimeoutCapabilityConfiguration	hashCode	2			
+F	io.ktor.client.plugins		retry	2	e	HttpRequestRetry.Configuration	HttpRequestBuilder
+F	io.ktor.client.plugins		timeout	2	e	HttpTimeout.HttpTimeoutCapabilityConfiguration	HttpRequestBuilder
+F	io.ktor.client.plugins	DefaultRequest.DefaultRequestBuilder	setAttributes	2		Attributes	
+F	io.ktor.client.plugins	DefaultRequest.DefaultRequestBuilder	url	2		URLBuilder	
+F	io.ktor.client.plugins	HttpPlainText.Config	register	2			
+F	io.ktor.client.plugins	HttpRequestRetry.Configuration	constantDelay	2			
+F	io.ktor.client.plugins	HttpRequestRetry.Configuration	delay	2			
+F	io.ktor.client.plugins	HttpRequestRetry.Configuration	delayMillis	2		DelayContext	
+F	io.ktor.client.plugins	HttpRequestRetry.Configuration	exponentialDelay	2			
+F	io.ktor.client.plugins	HttpRequestRetry.Configuration	modifyRequest	2		ModifyRequestContext	
+F	io.ktor.client.plugins	HttpRequestRetry.Configuration	noRetry	2			
+F	io.ktor.client.plugins	HttpRequestRetry.Configuration	retryIf	2		ShouldRetryContext	
+F	io.ktor.client.plugins	HttpRequestRetry.Configuration	retryOnException	2			
+F	io.ktor.client.plugins	HttpRequestRetry.Configuration	retryOnExceptionIf	2		ShouldRetryContext	
+F	io.ktor.client.plugins	HttpRequestRetry.Configuration	retryOnExceptionOrServerErrors	2			
+F	io.ktor.client.plugins	HttpRequestRetry.Configuration	retryOnServerErrors	2			
+F	io.ktor.client.plugins	HttpTimeout.HttpTimeoutCapabilityConfiguration	equals	2			
+F	io.ktor.client.plugins	HttpTimeout.HttpTimeoutCapabilityConfiguration	hashCode	2			
 F	io.ktor.client.plugins	Sender	execute	0	s		
 F	io.ktor.client.plugins.api		createClientPlugin	2		ClientPluginBuilder	
 F	io.ktor.client.plugins.api	ClientPluginBuilder	on	2			
@@ -203,7 +211,6 @@ F	io.ktor.client.plugins.api	ClientPluginBuilder	onRequest	2		OnRequestContext
 F	io.ktor.client.plugins.api	ClientPluginBuilder	onResponse	2		OnResponseContext	
 F	io.ktor.client.plugins.api	ClientPluginBuilder	transformRequestBody	2		TransformRequestBodyContext	
 F	io.ktor.client.plugins.api	ClientPluginBuilder	transformResponseBody	2		TransformResponseBodyContext	
-F	io.ktor.client.plugins.api	Sender	proceed	0	s		
 F	io.ktor.client.plugins.auth		Auth	2	e	Auth	HttpClientConfig
 F	io.ktor.client.plugins.auth.providers		basic	2	e	BasicAuthConfig	Auth
 F	io.ktor.client.plugins.auth.providers		bearer	2	e	BearerAuthConfig	Auth
@@ -215,40 +222,31 @@ F	io.ktor.client.plugins.auth.providers	BearerAuthConfig	refreshTokens	2		Refres
 F	io.ktor.client.plugins.auth.providers	BearerAuthConfig	sendWithoutRequest	2			
 F	io.ktor.client.plugins.auth.providers	DigestAuthConfig	credentials	2			
 F	io.ktor.client.plugins.auth.providers	RefreshTokensParams	markAsRefreshTokenRequest	0	e		HttpRequestBuilder
-F	io.ktor.client.plugins.cache	Config	privateStorage	2			
-F	io.ktor.client.plugins.cache	Config	publicStorage	2			
 F	io.ktor.client.plugins.cache.storage		FileStorage	0			
 F	io.ktor.client.plugins.cache.storage		store	0	se		CacheStorage
-F	io.ktor.client.plugins.compression		ContentEncoding	2	e	Config	HttpClientConfig
-F	io.ktor.client.plugins.compression	Config	customEncoder	2			
-F	io.ktor.client.plugins.compression	Config	deflate	2			
-F	io.ktor.client.plugins.compression	Config	gzip	2			
-F	io.ktor.client.plugins.compression	Config	identity	2			
-F	io.ktor.client.plugins.contentnegotiation	Config	clearIgnoredTypes	2			
-F	io.ktor.client.plugins.contentnegotiation	Config	ignoreType	2			
-F	io.ktor.client.plugins.contentnegotiation	Config	register	2		T	
-F	io.ktor.client.plugins.contentnegotiation	Config	removeIgnoredType	2			
+F	io.ktor.client.plugins.compression		ContentEncoding	2	e	ContentEncoding.Config	HttpClientConfig
+F	io.ktor.client.plugins.compression	ContentEncoding.Config	customEncoder	2			
+F	io.ktor.client.plugins.compression	ContentEncoding.Config	deflate	2			
+F	io.ktor.client.plugins.compression	ContentEncoding.Config	gzip	2			
+F	io.ktor.client.plugins.compression	ContentEncoding.Config	identity	2			
 F	io.ktor.client.plugins.cookies		addCookie	0	se		CookiesStorage
 F	io.ktor.client.plugins.cookies		cookies	0	se		HttpClient
 F	io.ktor.client.plugins.cookies		get	0	e		List
-F	io.ktor.client.plugins.cookies	Config	default	2		CookiesStorage	
 F	io.ktor.client.plugins.cookies	CookiesStorage	addCookie	0	s		
 F	io.ktor.client.plugins.cookies	CookiesStorage	get	0	s		
-F	io.ktor.client.plugins.json		Json	2	e	Config	HttpClientConfig
+F	io.ktor.client.plugins.json		Json	2	e	JsonPlugin.Config	HttpClientConfig
 F	io.ktor.client.plugins.json		defaultSerializer	0			
-F	io.ktor.client.plugins.json	Config	accept	2			
-F	io.ktor.client.plugins.json	Config	clearIgnoredTypes	2			
-F	io.ktor.client.plugins.json	Config	ignoreType	2			
-F	io.ktor.client.plugins.json	Config	receive	2			
-F	io.ktor.client.plugins.json	Config	removeIgnoredType	2			
-F	io.ktor.client.plugins.logging		Logging	2	e	Config	HttpClientConfig
+F	io.ktor.client.plugins.json	JsonPlugin.Config	accept	2			
+F	io.ktor.client.plugins.json	JsonPlugin.Config	clearIgnoredTypes	2			
+F	io.ktor.client.plugins.json	JsonPlugin.Config	ignoreType	2			
+F	io.ktor.client.plugins.json	JsonPlugin.Config	receive	2			
+F	io.ktor.client.plugins.json	JsonPlugin.Config	removeIgnoredType	2			
+F	io.ktor.client.plugins.logging		Logging	2	e	Logging.Config	HttpClientConfig
 F	io.ktor.client.plugins.logging		log	0			
-F	io.ktor.client.plugins.logging	Config	filter	2			
-F	io.ktor.client.plugins.logging	Config	sanitizeHeader	2			
+F	io.ktor.client.plugins.logging	Logging.Config	filter	2			
+F	io.ktor.client.plugins.logging	Logging.Config	sanitizeHeader	2			
 F	io.ktor.client.plugins.observer		ResponseObserver	2	e		HttpClientConfig
 F	io.ktor.client.plugins.observer		wrapWithContent	0	e		HttpClientCall
-F	io.ktor.client.plugins.observer	Config	filter	2			
-F	io.ktor.client.plugins.observer	Config	onResponse	2			
 F	io.ktor.client.plugins.resources		delete	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.plugins.resources		get	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.plugins.resources		head	0	se	HttpRequestBuilder	HttpClient
@@ -266,14 +264,14 @@ F	io.ktor.client.plugins.resources		preparePut	0	se	HttpRequestBuilder	HttpClien
 F	io.ktor.client.plugins.resources		prepareRequest	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.plugins.resources		put	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.plugins.resources		request	0	se	HttpRequestBuilder	HttpClient
-F	io.ktor.client.plugins.websocket		WebSockets	2	e	Config	HttpClientConfig
+F	io.ktor.client.plugins.websocket		WebSockets	2	e	WebSockets.Config	HttpClientConfig
 F	io.ktor.client.plugins.websocket		receiveDeserialized	0	se		DefaultClientWebSocketSession
 F	io.ktor.client.plugins.websocket		sendSerialized	0	se		DefaultClientWebSocketSession
 F	io.ktor.client.plugins.websocket		webSocket	0	se	DefaultClientWebSocketSession	HttpClient
 F	io.ktor.client.plugins.websocket		webSocketSession	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.plugins.websocket		ws	0	se	DefaultClientWebSocketSession	HttpClient
 F	io.ktor.client.plugins.websocket		wss	0	se	DefaultClientWebSocketSession	HttpClient
-F	io.ktor.client.plugins.websocket	Config	extensions	2		WebSocketExtensionsConfig	
+F	io.ktor.client.plugins.websocket	WebSockets.Config	extensions	2		WebSocketExtensionsConfig	
 F	io.ktor.client.request		accept	0	e		HttpMessageBuilder
 F	io.ktor.client.request		basicAuth	0	e		HttpMessageBuilder
 F	io.ktor.client.request		bearerAuth	0	e		HttpMessageBuilder
@@ -283,7 +281,7 @@ F	io.ktor.client.request		get	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.request		head	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.request		header	0	e		HttpMessageBuilder
 F	io.ktor.client.request		headers	0	e	HeadersBuilder	HttpMessageBuilder
-F	io.ktor.client.request		invoke	2	e	URLBuilder	Companion
+F	io.ktor.client.request		invoke	0	e	URLBuilder	HttpRequestBuilder.Companion
 F	io.ktor.client.request		isUpgradeRequest	0	e		HttpRequestData
 F	io.ktor.client.request		options	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.request		parameter	0	e		HttpRequestBuilder
@@ -349,9 +347,9 @@ F	io.ktor.http		date	0	e		HttpMessage
 F	io.ktor.http		decodeCookieValue	0			
 F	io.ktor.http		decodeURLPart	0	e		String
 F	io.ktor.http		decodeURLQueryComponent	0	e		String
-F	io.ktor.http		defaultForFile	2	e		Companion
-F	io.ktor.http		defaultForFileExtension	2	e		Companion
-F	io.ktor.http		defaultForFilePath	2	e		Companion
+F	io.ktor.http		defaultForFile	0	e		ContentType.Companion
+F	io.ktor.http		defaultForFileExtension	0	e		ContentType.Companion
+F	io.ktor.http		defaultForFilePath	0	e		ContentType.Companion
 F	io.ktor.http		encodeCookieValue	0			
 F	io.ktor.http		encodeOAuth	0	e		String
 F	io.ktor.http		encodeURLParameter	0	e		String
@@ -365,15 +363,15 @@ F	io.ktor.http		fileExtensions	0	e		ContentType
 F	io.ktor.http		formUrlEncode	0	e		List
 F	io.ktor.http		formUrlEncodeTo	0	e		List
 F	io.ktor.http		fromCookieToGmtDate	0	e		String
-F	io.ktor.http		fromFileExtension	2	e		Companion
-F	io.ktor.http		fromFilePath	2	e		Companion
+F	io.ktor.http		fromFileExtension	0	e		ContentType.Companion
+F	io.ktor.http		fromFilePath	0	e		ContentType.Companion
 F	io.ktor.http		fromHttpToGmtDate	0	e		String
 F	io.ktor.http		headers	0		HeadersBuilder	
 F	io.ktor.http		headersOf	0			
 F	io.ktor.http		hostIsIp	0			
 F	io.ktor.http		ifModifiedSince	0	e		HttpMessageBuilder
 F	io.ktor.http		ifNoneMatch	0	e		HttpMessageBuilder
-F	io.ktor.http		invoke	2	e		Companion
+F	io.ktor.http		invoke	0	e		Url.Companion
 F	io.ktor.http		isSuccess	0	e		HttpStatusCode
 F	io.ktor.http		isWebsocket	0	e		URLProtocol
 F	io.ktor.http		lastModified	0	e		HttpMessageBuilder
@@ -427,23 +425,21 @@ F	io.ktor.network.selector		SelectorManager	0
 F	io.ktor.network.selector		buildOrClose	0	e	C	SelectorManager
 F	io.ktor.network.sockets		aSocket	0			
 F	io.ktor.network.sockets		awaitClosed	0	se		ASocket
-F	io.ktor.network.sockets		connect	0	se	TCPClientSocketOptions	TcpSocketBuilder
+F	io.ktor.network.sockets		connect	0	se	SocketOptions.TCPClientSocketOptions	TcpSocketBuilder
 F	io.ktor.network.sockets		connection	0	e		Socket
 F	io.ktor.network.sockets		openReadChannel	0	e		AReadable
 F	io.ktor.network.sockets		openWriteChannel	0	e		AWritable
-F	io.ktor.network.sockets		tcpNoDelay	0	e		Configurable
+F	io.ktor.network.sockets		tcpNoDelay	0	e		
 F	io.ktor.network.sockets		toJavaAddress	0	e		SocketAddress
 F	io.ktor.network.sockets	AReadable	attachForReading	0			
 F	io.ktor.network.sockets	ASocket	dispose	0			
 F	io.ktor.network.sockets	AWritable	attachForWriting	0			
-F	io.ktor.network.sockets	AcceptorOptions	copy	0			
-F	io.ktor.network.sockets	PeerSocketOptions	copy	0			
-F	io.ktor.network.sockets	PeerSocketOptions	copyCommon	0			
 F	io.ktor.network.sockets	SocketOptions	copyCommon	0			
-F	io.ktor.network.sockets	TCPClientSocketOptions	copy	0			
-F	io.ktor.network.sockets	TCPClientSocketOptions	copyCommon	0			
-F	io.ktor.network.sockets	UDPSocketOptions	copy	0			
-F	io.ktor.network.sockets	UDPSocketOptions	copyCommon	0			
+F	io.ktor.network.sockets	SocketOptions.AcceptorOptions	copy	0			
+F	io.ktor.network.sockets	SocketOptions.TCPClientSocketOptions	copy	0			
+F	io.ktor.network.sockets	SocketOptions.TCPClientSocketOptions	copyCommon	0			
+F	io.ktor.network.sockets	SocketOptions.UDPSocketOptions	copy	0			
+F	io.ktor.network.sockets	SocketOptions.UDPSocketOptions	copyCommon	0			
 F	io.ktor.network.tls		addCertificateChain	0	e		TLSConfigBuilder
 F	io.ktor.network.tls		addKeyStore	0	e		TLSConfigBuilder
 F	io.ktor.network.tls		keysGenerationAlgorithm	0			
@@ -457,31 +453,31 @@ F	io.ktor.network.tls.certificates		saveToFile	0	e		KeyStore
 F	io.ktor.network.tls.certificates		trustStore	0	e		KeyStore
 F	io.ktor.network.tls.certificates	CertificateBuilder	signWith	0			
 F	io.ktor.network.tls.certificates	KeyStoreBuilder	certificate	0		CertificateBuilder	
-F	io.ktor.network.tls.extensions		byCode	2	e		Companion
+F	io.ktor.network.tls.extensions		byCode	0	e		HashAndSign.Companion
 F	io.ktor.resources		href	0			
 F	io.ktor.serialization		deserialize	0	se		List
 F	io.ktor.serialization		serialize	0	se		WebsocketContentConverter
 F	io.ktor.serialization		suitableCharset	0	e		Headers
 F	io.ktor.serialization		suitableCharsetOrNull	0	e		Headers
-F	io.ktor.serialization	Configuration	register	2		T	
-F	io.ktor.serialization.gson		gson	2	e	GsonBuilder	Configuration
-F	io.ktor.serialization.jackson		jackson	2	e	ObjectMapper	Configuration
+F	io.ktor.serialization	Configuration	register	0		T	
+F	io.ktor.serialization.gson		gson	0	e	GsonBuilder	Configuration
+F	io.ktor.serialization.jackson		jackson	0	e	ObjectMapper	Configuration
 F	io.ktor.serialization.kotlinx		addExtensionProvider	0			
-F	io.ktor.serialization.kotlinx		serialization	2	e		Configuration
+F	io.ktor.serialization.kotlinx		serialization	0	e		Configuration
 F	io.ktor.serialization.kotlinx		serializerForTypeInfo	0	e		SerializersModule
-F	io.ktor.serialization.kotlinx.cbor		cbor	2	e		Configuration
-F	io.ktor.serialization.kotlinx.json		json	2	e		Configuration
-F	io.ktor.serialization.kotlinx.protobuf		protobuf	2	e		Configuration
-F	io.ktor.serialization.kotlinx.xml		xml	2	e		Configuration
+F	io.ktor.serialization.kotlinx.cbor		cbor	0	e		Configuration
+F	io.ktor.serialization.kotlinx.json		json	0	e		Configuration
+F	io.ktor.serialization.kotlinx.protobuf		protobuf	0	e		Configuration
+F	io.ktor.serialization.kotlinx.xml		xml	0	e		Configuration
 F	io.ktor.server.application		createApplicationPlugin	2		PluginBuilder	
 F	io.ktor.server.application		createRouteScopedPlugin	2		RouteScopedPluginBuilder	
 F	io.ktor.server.application		findPluginInRoute	2	e		Route
-F	io.ktor.server.application		install	2	e	B	Pipeline
-F	io.ktor.server.application		plugin	0	e		Pipeline
-F	io.ktor.server.application		pluginOrNull	0	e		Pipeline
-F	io.ktor.server.application		uninstall	0	e		Pipeline
-F	io.ktor.server.application		uninstallAllPlugins	0	e		Pipeline
-F	io.ktor.server.application		uninstallPlugin	0	e		Pipeline
+F	io.ktor.server.application		install	0	e	B	
+F	io.ktor.server.application		plugin	0	e		
+F	io.ktor.server.application		pluginOrNull	0	e		
+F	io.ktor.server.application		uninstall	0	e		
+F	io.ktor.server.application		uninstallAllPlugins	0	e		
+F	io.ktor.server.application		uninstallPlugin	0	e		
 F	io.ktor.server.application	Application	dispose	2			
 F	io.ktor.server.application	OnCallReceiveContext	transformBody	2	s	TransformBodyContext	
 F	io.ktor.server.application	OnCallRespondContext	transformBody	2	s	TransformBodyContext	
@@ -489,49 +485,52 @@ F	io.ktor.server.application	PluginBuilder	on	2
 F	io.ktor.server.application	PluginBuilder	onCall	2		OnCallContext	
 F	io.ktor.server.application	PluginBuilder	onCallReceive	2		OnCallReceiveContext	
 F	io.ktor.server.application	PluginBuilder	onCallRespond	2		OnCallRespondContext	
-F	io.ktor.server.application.hooks	Context	transformBodyTo	0			
 F	io.ktor.server.auth		authenticate	2	e	Route	Route
 F	io.ktor.server.auth		authentication	2	e	AuthenticationConfig	Application
-F	io.ktor.server.auth		basic	2	e	Config	AuthenticationConfig
+F	io.ktor.server.auth		basic	2	e	BasicAuthenticationProvider.Config	AuthenticationConfig
 F	io.ktor.server.auth		basicAuthenticationCredentials	0	e		ApplicationRequest
-F	io.ktor.server.auth		bearer	2	e	Config	AuthenticationConfig
+F	io.ktor.server.auth		bearer	2	e	BearerAuthenticationProvider.Config	AuthenticationConfig
 F	io.ktor.server.auth		createObtainRequestTokenHeader	0			
-F	io.ktor.server.auth		digest	2	e	Config	AuthenticationConfig
+F	io.ktor.server.auth		digest	2	e	DigestAuthenticationProvider.Config	AuthenticationConfig
 F	io.ktor.server.auth		digestAuthenticationCredentials	0	e		ApplicationCall
 F	io.ktor.server.auth		expectedDigest	0	e		DigestCredential
-F	io.ktor.server.auth		form	2	e	Config	AuthenticationConfig
+F	io.ktor.server.auth		form	2	e	FormAuthenticationProvider.Config	AuthenticationConfig
 F	io.ktor.server.auth		oauth	2	e	ApplicationCall	PipelineContext
 F	io.ktor.server.auth		oauthHandleCallback	2	se	HttpRequestBuilder	PipelineContext
 F	io.ktor.server.auth		oauthRespondRedirect	2	se		PipelineContext
 F	io.ktor.server.auth		parseAuthorizationHeader	0	e		ApplicationRequest
 F	io.ktor.server.auth		principal	0	e		ApplicationCall
-F	io.ktor.server.auth		session	2	e	Config	AuthenticationConfig
-F	io.ktor.server.auth		sign	0	e		Parameterized
+F	io.ktor.server.auth		session	2	e	SessionAuthenticationProvider.Config	AuthenticationConfig
+F	io.ktor.server.auth		sign	0	e		HttpAuthHeader.Parameterized
 F	io.ktor.server.auth		signatureBaseString	0			
 F	io.ktor.server.auth		verifier	0	se		DigestCredential
 F	io.ktor.server.auth		verifyWithOAuth2	0	s		
 F	io.ktor.server.auth	AuthenticationConfig	provider	2		DynamicProviderConfig	
 F	io.ktor.server.auth	AuthenticationConfig	register	2			
-F	io.ktor.server.auth	Config	authHeader	2			
-F	io.ktor.server.auth	Config	authSchemes	2			
-F	io.ktor.server.auth	Config	authenticate	2		ApplicationCall	
-F	io.ktor.server.auth	Config	challenge	2		SessionChallengeContext	
-F	io.ktor.server.auth	Config	digestProvider	2			
-F	io.ktor.server.auth	Config	skipWhen	2			
-F	io.ktor.server.auth	Config	validate	2		ApplicationCall	
-F	io.ktor.server.auth	DynamicProviderConfig	authenticate	2			
-F	io.ktor.server.auth.jwt		jwt	2	e	Config	AuthenticationConfig
-F	io.ktor.server.auth.jwt	Config	authSchemes	2			
-F	io.ktor.server.auth.jwt	Config	challenge	2		JWTChallengeContext	
-F	io.ktor.server.auth.jwt	Config	validate	2		ApplicationCall	
-F	io.ktor.server.auth.jwt	Config	verifier	2		Verification	
+F	io.ktor.server.auth	AuthenticationProvider.Config	skipWhen	0			
+F	io.ktor.server.auth	BasicAuthenticationProvider.Config	validate	0		ApplicationCall	
+F	io.ktor.server.auth	BearerAuthenticationProvider.Config	authHeader	0			
+F	io.ktor.server.auth	BearerAuthenticationProvider.Config	authSchemes	0			
+F	io.ktor.server.auth	BearerAuthenticationProvider.Config	authenticate	0		ApplicationCall	
+F	io.ktor.server.auth	DigestAuthenticationProvider.Config	digestProvider	0			
+F	io.ktor.server.auth	DigestAuthenticationProvider.Config	validate	0		ApplicationCall	
+F	io.ktor.server.auth	DynamicProviderConfig	authenticate	0			
+F	io.ktor.server.auth	FormAuthenticationProvider.Config	challenge	0			
+F	io.ktor.server.auth	FormAuthenticationProvider.Config	validate	0		ApplicationCall	
+F	io.ktor.server.auth	SessionAuthenticationProvider.Config	challenge	0		SessionChallengeContext	
+F	io.ktor.server.auth	SessionAuthenticationProvider.Config	validate	0		ApplicationCall	
+F	io.ktor.server.auth.jwt		jwt	2	e	JWTAuthenticationProvider.Config	AuthenticationConfig
+F	io.ktor.server.auth.jwt	JWTAuthenticationProvider.Config	authSchemes	0			
+F	io.ktor.server.auth.jwt	JWTAuthenticationProvider.Config	challenge	0		JWTChallengeContext	
+F	io.ktor.server.auth.jwt	JWTAuthenticationProvider.Config	validate	0		ApplicationCall	
+F	io.ktor.server.auth.jwt	JWTAuthenticationProvider.Config	verifier	0		Verification	
 F	io.ktor.server.auth.ldap		ldapAuthenticate	0		InitialDirContext	
 F	io.ktor.server.config		ApplicationConfig	0			
 F	io.ktor.server.config		addConfigLoader	0			
 F	io.ktor.server.config		merge	0	e		List
 F	io.ktor.server.config		mergeWith	0	e		ApplicationConfig
-F	io.ktor.server.config		tryGetString	2	e		Config
-F	io.ktor.server.config		tryGetStringList	2	e		Config
+F	io.ktor.server.config		tryGetString	0	e		Config
+F	io.ktor.server.config		tryGetStringList	0	e		Config
 F	io.ktor.server.config		withFallback	0	e		ApplicationConfig
 F	io.ktor.server.config.yaml		YamlConfig	0			
 F	io.ktor.server.config.yaml		checkEnvironmentVariables	0			
@@ -552,7 +551,7 @@ F	io.ktor.server.engine		embeddedServer	2	e	Application	CoroutineScope
 F	io.ktor.server.engine		handleFailure	0	s		
 F	io.ktor.server.engine		installDefaultTransformations	0	e		ApplicationSendPipeline
 F	io.ktor.server.engine		launchOnCancellation	0	e		Job
-F	io.ktor.server.engine		loadCommonConfiguration	2	e		Configuration
+F	io.ktor.server.engine		loadCommonConfiguration	0	e		BaseApplicationEngine.Configuration
 F	io.ktor.server.engine		logError	0	s		
 F	io.ktor.server.engine		sslConnector	2	e	EngineSSLConnectorBuilder	ApplicationEngineEnvironmentBuilder
 F	io.ktor.server.engine		stop	0	e		ApplicationEngine
@@ -617,7 +616,7 @@ F	io.ktor.server.locations		post	2	e	PipelineContext	Route
 F	io.ktor.server.locations		put	2	e	PipelineContext	Route
 F	io.ktor.server.locations		url	0	e	URLBuilder	ApplicationCall
 F	io.ktor.server.logging		toLogString	0	e		ApplicationRequest
-F	io.ktor.server.metrics.micrometer	MicrometerMetricsConfig	timers	2		Builder	
+F	io.ktor.server.metrics.micrometer	MicrometerMetricsConfig	timers	2		Timer.Builder	
 F	io.ktor.server.mustache		respondTemplate	0	se		ApplicationCall
 F	io.ktor.server.netty		suspendAwait	0	se		Future
 F	io.ktor.server.netty		suspendWriteAwait	0	se		Future
@@ -649,7 +648,6 @@ F	io.ktor.server.plugins.compression	CompressionConfig	build	2
 F	io.ktor.server.plugins.compression	CompressionConfig	default	2			
 F	io.ktor.server.plugins.compression	CompressionConfig	encoder	2		CompressionEncoderBuilder	
 F	io.ktor.server.plugins.compression	CompressionEncoderBuilder	build	0			
-F	io.ktor.server.plugins.compression	Context	transformBody	0			
 F	io.ktor.server.plugins.conditionalheaders		parseVersions	0	e		Headers
 F	io.ktor.server.plugins.conditionalheaders		versionsFor	0	se		ApplicationCall
 F	io.ktor.server.plugins.conditionalheaders		withETag	0	se		ApplicationCall
@@ -689,7 +687,6 @@ F	io.ktor.server.plugins.httpsredirect	HttpsRedirectConfig	exclude	2
 F	io.ktor.server.plugins.httpsredirect	HttpsRedirectConfig	excludePrefix	2			
 F	io.ktor.server.plugins.httpsredirect	HttpsRedirectConfig	excludeSuffix	2			
 F	io.ktor.server.plugins.openapi		openAPI	2	e	OpenAPIConfig	Route
-F	io.ktor.server.plugins.partialcontent	Context	transformBodyTo	0			
 F	io.ktor.server.plugins.ratelimit		rateLimit	2	e	Route	Route
 F	io.ktor.server.plugins.ratelimit	RateLimitConfig	global	2		RateLimitProviderConfig	
 F	io.ktor.server.plugins.ratelimit	RateLimitConfig	register	2		RateLimitProviderConfig	
@@ -699,8 +696,6 @@ F	io.ktor.server.plugins.ratelimit	RateLimitProviderConfig	requestKey	2
 F	io.ktor.server.plugins.ratelimit	RateLimitProviderConfig	requestWeight	2			
 F	io.ktor.server.plugins.requestvalidation	RequestValidationConfig	validate	0		ValidatorBuilder	
 F	io.ktor.server.plugins.requestvalidation	RequestValidationConfig	validateContentLength	0			
-F	io.ktor.server.plugins.requestvalidation	ValidatorBuilder	filter	0			
-F	io.ktor.server.plugins.requestvalidation	ValidatorBuilder	validation	0			
 F	io.ktor.server.plugins.statuspages		exception	2	e	PipelineContext	StatusPagesConfig
 F	io.ktor.server.plugins.statuspages		statusFile	2	e		StatusPagesConfig
 F	io.ktor.server.plugins.statuspages	StatusPagesConfig	exception	2			
@@ -836,7 +831,7 @@ F	io.ktor.server.testing		it	0	e	It	On
 F	io.ktor.server.testing		on	0		On	
 F	io.ktor.server.testing		setBody	0	e		TestApplicationRequest
 F	io.ktor.server.testing		testApplication	2		ApplicationTestBuilder	
-F	io.ktor.server.testing		withApplication	2		TestApplicationEngine	
+F	io.ktor.server.testing		withApplication	0		TestApplicationEngine	
 F	io.ktor.server.testing		withTestApplication	2		TestApplicationEngine	
 F	io.ktor.server.testing	ApplicationTestBuilder	createClient	2		HttpClientConfig	
 F	io.ktor.server.testing	ApplicationTestBuilder	startApplication	2			
@@ -851,7 +846,7 @@ F	io.ktor.server.testing	TestApplicationCall	toString	0
 F	io.ktor.server.testing	TestApplicationRequest	addHeader	0			
 F	io.ktor.server.testing	TestApplicationRequest	receiveChannel	0			
 F	io.ktor.server.thymeleaf		respondTemplate	0	se		ApplicationCall
-F	io.ktor.server.util		createFromCall	2	e		Companion
+F	io.ktor.server.util		createFromCall	0	e		URLBuilder.Companion
 F	io.ktor.server.util		getOrFail	0	e		Parameters
 F	io.ktor.server.util		getValue	0	e		Parameters
 F	io.ktor.server.util		normalizePathComponents	0	e		List
@@ -866,7 +861,6 @@ F	io.ktor.server.websocket		receiveDeserialized	0	se		WebSocketServerSession
 F	io.ktor.server.websocket		sendSerialized	0	se		WebSocketServerSession
 F	io.ktor.server.websocket		webSocket	2	e	DefaultWebSocketServerSession	Route
 F	io.ktor.server.websocket		webSocketRaw	2	e	WebSocketServerSession	Route
-F	io.ktor.server.websocket	WebSocketOptions	extensions	2		WebSocketExtensionsConfig	
 F	io.ktor.test.dispatcher		testSuspend	0		CoroutineScope	
 F	io.ktor.util		Attributes	0			
 F	io.ktor.util		Digest	0			
@@ -953,9 +947,9 @@ F	io.ktor.util	StringValuesBuilderImpl	removeKeysWithNoEntries	0
 F	io.ktor.util	StringValuesBuilderImpl	set	0			
 F	io.ktor.util	StringValuesBuilderImpl	validateName	0			
 F	io.ktor.util	StringValuesBuilderImpl	validateValue	0			
-F	io.ktor.util.converters	Configuration	convert	2		Configuration	
-F	io.ktor.util.converters	Configuration	decode	2			
-F	io.ktor.util.converters	Configuration	encode	2			
+F	io.ktor.util.converters	DataConversion.Configuration	convert	2		DelegatingConversionService.Configuration	
+F	io.ktor.util.converters	DelegatingConversionService.Configuration	decode	0			
+F	io.ktor.util.converters	DelegatingConversionService.Configuration	encode	0			
 F	io.ktor.util.logging		KtorSimpleLogger	0			
 F	io.ktor.util.logging		error	0	e		Logger
 F	io.ktor.util.network		NetworkAddress	0			
@@ -1128,7 +1122,7 @@ F	io.ktor.utils.io.core		reset	0	e		BytePacketBuilder
 F	io.ktor.utils.io.core		takeWhile	0	e		Input
 F	io.ktor.utils.io.core		toByteArray	0	e		String
 F	io.ktor.utils.io.core		tryPeek	0	e		Buffer
-F	io.ktor.utils.io.core		use	0	e		Closeable
+F	io.ktor.utils.io.core		use	0	e		
 F	io.ktor.utils.io.core		withBuffer	0		Buffer	
 F	io.ktor.utils.io.core		write	0	e		Buffer
 F	io.ktor.utils.io.core		writeByteBufferDirect	0	e		BytePacketBuilder
@@ -1217,13 +1211,10 @@ F	io.ktor.websocket		extensionOrNull	0	e		WebSocketSession
 F	io.ktor.websocket		parseWebSocketExtensions	0			
 F	io.ktor.websocket		readBytes	0	e		Frame
 F	io.ktor.websocket		readFrame	0	se		ByteReadChannel
-F	io.ktor.websocket		readReason	0	e		Close
-F	io.ktor.websocket		readText	0	e		Text
+F	io.ktor.websocket		readReason	0	e		Frame.Close
+F	io.ktor.websocket		readText	0	e		Frame.Text
 F	io.ktor.websocket		send	0	se		WebSocketSession
 F	io.ktor.websocket		writeFrame	0	se		ByteWriteChannel
-F	io.ktor.websocket	Config	compressIf	2			
-F	io.ktor.websocket	Config	compressIfBiggerThan	2			
-F	io.ktor.websocket	Config	configureProtocols	2			
 F	io.ktor.websocket	DefaultWebSocketSession	start	0			
 F	io.ktor.websocket	WebSocketExtensionsConfig	build	0			
 F	io.ktor.websocket	WebSocketExtensionsConfig	install	0		ConfigType	
@@ -1282,30 +1273,17 @@ P	io.ktor.client.engine.winhttp	WinHttpClientEngineConfig	protocolVersion	v
 P	io.ktor.client.engine.winhttp	WinHttpClientEngineConfig	securityProtocols	v	
 P	io.ktor.client.engine.winhttp	WinHttpClientEngineConfig	sslVerify	v	
 P	io.ktor.client.plugins		expectSuccess	ev	
-P	io.ktor.client.plugins	Config	agent		
-P	io.ktor.client.plugins	Config	allowHttpsDowngrade	v	
-P	io.ktor.client.plugins	Config	checkHttpMethod	v	
-P	io.ktor.client.plugins	Config	expectSuccess	v	
-P	io.ktor.client.plugins	Config	maxSendCount	v	
-P	io.ktor.client.plugins	Config	responseCharsetFallback	v	
-P	io.ktor.client.plugins	Config	sendCharset	v	
-P	io.ktor.client.plugins	Configuration	maxRetries	v	
-P	io.ktor.client.plugins	DefaultRequestBuilder	attributes		
-P	io.ktor.client.plugins	DefaultRequestBuilder	headers		
-P	io.ktor.client.plugins	DefaultRequestBuilder	host	v	
-P	io.ktor.client.plugins	DefaultRequestBuilder	port	v	
-P	io.ktor.client.plugins	DefaultRequestBuilder	url		
-P	io.ktor.client.plugins	DelayContext	cause		
-P	io.ktor.client.plugins	DelayContext	request		
-P	io.ktor.client.plugins	DelayContext	response		
-P	io.ktor.client.plugins	HttpTimeoutCapabilityConfiguration	connectTimeoutMillis	v	
-P	io.ktor.client.plugins	HttpTimeoutCapabilityConfiguration	requestTimeoutMillis	v	
-P	io.ktor.client.plugins	HttpTimeoutCapabilityConfiguration	socketTimeoutMillis	v	
-P	io.ktor.client.plugins	ModifyRequestContext	cause		
-P	io.ktor.client.plugins	ModifyRequestContext	request		
-P	io.ktor.client.plugins	ModifyRequestContext	response		
-P	io.ktor.client.plugins	ModifyRequestContext	retryCount		
-P	io.ktor.client.plugins	ShouldRetryContext	retryCount		
+P	io.ktor.client.plugins	DefaultRequest.DefaultRequestBuilder	attributes		
+P	io.ktor.client.plugins	DefaultRequest.DefaultRequestBuilder	headers		
+P	io.ktor.client.plugins	DefaultRequest.DefaultRequestBuilder	host	v	
+P	io.ktor.client.plugins	DefaultRequest.DefaultRequestBuilder	port	v	
+P	io.ktor.client.plugins	DefaultRequest.DefaultRequestBuilder	url		
+P	io.ktor.client.plugins	HttpPlainText.Config	responseCharsetFallback	v	
+P	io.ktor.client.plugins	HttpPlainText.Config	sendCharset	v	
+P	io.ktor.client.plugins	HttpRequestRetry.Configuration	maxRetries	v	
+P	io.ktor.client.plugins	HttpTimeout.HttpTimeoutCapabilityConfiguration	connectTimeoutMillis	v	
+P	io.ktor.client.plugins	HttpTimeout.HttpTimeoutCapabilityConfiguration	requestTimeoutMillis	v	
+P	io.ktor.client.plugins	HttpTimeout.HttpTimeoutCapabilityConfiguration	socketTimeoutMillis	v	
 P	io.ktor.client.plugins.api	ClientPluginBuilder	client		
 P	io.ktor.client.plugins.api	ClientPluginBuilder	pluginConfig		
 P	io.ktor.client.plugins.auth	Auth	providers		
@@ -1320,27 +1298,23 @@ P	io.ktor.client.plugins.auth.providers	DigestAuthConfig	username	v
 P	io.ktor.client.plugins.auth.providers	RefreshTokensParams	client		
 P	io.ktor.client.plugins.auth.providers	RefreshTokensParams	oldTokens		
 P	io.ktor.client.plugins.auth.providers	RefreshTokensParams	response		
-P	io.ktor.client.plugins.cache	Config	isShared	v	
-P	io.ktor.client.plugins.cache	Config	privateStorage	v	
-P	io.ktor.client.plugins.cache	Config	publicStorage	v	
-P	io.ktor.client.plugins.cookies	Config	storage	v	
 P	io.ktor.client.plugins.json		serializers		
 P	io.ktor.client.plugins.json		serializersStore		
-P	io.ktor.client.plugins.json	Config	acceptContentTypes	v	
-P	io.ktor.client.plugins.json	Config	receiveContentTypeMatchers	v	
-P	io.ktor.client.plugins.json	Config	serializer	v	
+P	io.ktor.client.plugins.json	JsonPlugin.Config	acceptContentTypes	v	
+P	io.ktor.client.plugins.json	JsonPlugin.Config	receiveContentTypeMatchers	v	
+P	io.ktor.client.plugins.json	JsonPlugin.Config	serializer	v	
 P	io.ktor.client.plugins.logging		ANDROID	e	
 P	io.ktor.client.plugins.logging		DEFAULT	e	
 P	io.ktor.client.plugins.logging		EMPTY	e	
 P	io.ktor.client.plugins.logging		SIMPLE	e	
-P	io.ktor.client.plugins.logging	Config	level	v	
-P	io.ktor.client.plugins.logging	Config	logger	v	
+P	io.ktor.client.plugins.logging	Logging.Config	level	v	
+P	io.ktor.client.plugins.logging	Logging.Config	logger	v	
 P	io.ktor.client.plugins.websocket		converter	e	
 P	io.ktor.client.plugins.websocket	ClientWebSocketSession	call		
-P	io.ktor.client.plugins.websocket	Config	contentConverter	v	
-P	io.ktor.client.plugins.websocket	Config	maxFrameSize	v	
-P	io.ktor.client.plugins.websocket	Config	pingInterval	v	
 P	io.ktor.client.plugins.websocket	DefaultClientWebSocketSession	call		
+P	io.ktor.client.plugins.websocket	WebSockets.Config	contentConverter	v	
+P	io.ktor.client.plugins.websocket	WebSockets.Config	maxFrameSize	v	
+P	io.ktor.client.plugins.websocket	WebSockets.Config	pingInterval	v	
 P	io.ktor.client.request		host	ev	
 P	io.ktor.client.request		port	ev	
 P	io.ktor.client.request	HttpRequestBuilder	body	v	
@@ -1370,27 +1344,6 @@ P	io.ktor.http		hostWithPort	e
 P	io.ktor.http		isAbsolutePath	e	
 P	io.ktor.http		origin	e	
 P	io.ktor.http		protocolWithAuthority	e	
-P	io.ktor.http	Application	Any		
-P	io.ktor.http	Application	Atom		
-P	io.ktor.http	Application	Cbor		
-P	io.ktor.http	Application	Docx		
-P	io.ktor.http	Application	FormUrlEncoded		
-P	io.ktor.http	Application	GZip		
-P	io.ktor.http	Application	HalJson		
-P	io.ktor.http	Application	JavaScript		
-P	io.ktor.http	Application	Json		
-P	io.ktor.http	Application	OctetStream		
-P	io.ktor.http	Application	Pdf		
-P	io.ktor.http	Application	Pptx		
-P	io.ktor.http	Application	ProblemJson		
-P	io.ktor.http	Application	ProblemXml		
-P	io.ktor.http	Application	ProtoBuf		
-P	io.ktor.http	Application	Rss		
-P	io.ktor.http	Application	Wasm		
-P	io.ktor.http	Application	Xlsx		
-P	io.ktor.http	Application	Xml		
-P	io.ktor.http	Application	Xml_Dtd		
-P	io.ktor.http	Application	Zip		
 P	io.ktor.http	HttpMessage	headers		
 P	io.ktor.http	HttpMessageBuilder	headers		
 P	io.ktor.http	StringLexer	hasRemaining		
@@ -1423,18 +1376,16 @@ P	io.ktor.network.sockets		isClosed	e
 P	io.ktor.network.sockets	ABoundSocket	localAddress		
 P	io.ktor.network.sockets	AConnectedSocket	remoteAddress		
 P	io.ktor.network.sockets	ASocket	socketContext		
-P	io.ktor.network.sockets	AcceptorOptions	backlogSize	v	
-P	io.ktor.network.sockets	PeerSocketOptions	receiveBufferSize	v	
-P	io.ktor.network.sockets	PeerSocketOptions	sendBufferSize	v	
 P	io.ktor.network.sockets	SocketOptions	customOptions		
 P	io.ktor.network.sockets	SocketOptions	reuseAddress	v	
 P	io.ktor.network.sockets	SocketOptions	reusePort	v	
 P	io.ktor.network.sockets	SocketOptions	typeOfService	v	
-P	io.ktor.network.sockets	TCPClientSocketOptions	keepAlive	v	
-P	io.ktor.network.sockets	TCPClientSocketOptions	lingerSeconds	v	
-P	io.ktor.network.sockets	TCPClientSocketOptions	noDelay	v	
-P	io.ktor.network.sockets	TCPClientSocketOptions	socketTimeout	v	
-P	io.ktor.network.sockets	UDPSocketOptions	broadcast	v	
+P	io.ktor.network.sockets	SocketOptions.AcceptorOptions	backlogSize	v	
+P	io.ktor.network.sockets	SocketOptions.TCPClientSocketOptions	keepAlive	v	
+P	io.ktor.network.sockets	SocketOptions.TCPClientSocketOptions	lingerSeconds	v	
+P	io.ktor.network.sockets	SocketOptions.TCPClientSocketOptions	noDelay	v	
+P	io.ktor.network.sockets	SocketOptions.TCPClientSocketOptions	socketTimeout	v	
+P	io.ktor.network.sockets	SocketOptions.UDPSocketOptions	broadcast	v	
 P	io.ktor.network.tls	TLSConfigBuilder	certificates		
 P	io.ktor.network.tls	TLSConfigBuilder	cipherSuites	v	
 P	io.ktor.network.tls	TLSConfigBuilder	random	v	
@@ -1457,7 +1408,6 @@ P	io.ktor.network.util		DefaultByteBufferPool
 P	io.ktor.network.util		DefaultDatagramByteBufferPool		
 P	io.ktor.network.util		DefaultDatagramChunkBufferPool		
 P	io.ktor.network.util		explicitAddress		
-P	io.ktor.resources	Configuration	serializersModule	v	
 P	io.ktor.serialization.kotlinx.cbor		DefaultCbor		
 P	io.ktor.serialization.kotlinx.json		DefaultJson		
 P	io.ktor.serialization.kotlinx.protobuf		DefaultProtoBuf		
@@ -1500,13 +1450,21 @@ P	io.ktor.server.application	TransformBodyContext	requestedType
 P	io.ktor.server.auth		AuthenticationInterceptors		RouteAuthenticationConfig
 P	io.ktor.server.auth		OAuthKey		
 P	io.ktor.server.auth		authentication	e	
-P	io.ktor.server.auth	Config	name		
-P	io.ktor.server.auth	Config	realm	v	
-P	io.ktor.server.auth	Config	userParamName	v	
+P	io.ktor.server.auth	AuthenticationProvider.Config	name		
+P	io.ktor.server.auth	BasicAuthenticationProvider.Config	realm	v	
+P	io.ktor.server.auth	BearerAuthenticationProvider.Config	realm	v	
+P	io.ktor.server.auth	DigestAuthenticationProvider.Config	realm	v	
+P	io.ktor.server.auth	FormAuthenticationProvider.Config	userParamName	v	
 P	io.ktor.server.auth	SessionChallengeContext	call		
-P	io.ktor.server.auth.jwt	Config	realm	v	
+P	io.ktor.server.auth.jwt	JWTAuthenticationProvider.Config	realm	v	
 P	io.ktor.server.auth.jwt	JWTChallengeContext	call		
 P	io.ktor.server.config		configLoaders		
+P	io.ktor.server.engine	ApplicationEngine.Configuration	callGroupSize	v	
+P	io.ktor.server.engine	ApplicationEngine.Configuration	connectionGroupSize	v	
+P	io.ktor.server.engine	ApplicationEngine.Configuration	parallelism		
+P	io.ktor.server.engine	ApplicationEngine.Configuration	shutdownGracePeriod	v	
+P	io.ktor.server.engine	ApplicationEngine.Configuration	shutdownTimeout	v	
+P	io.ktor.server.engine	ApplicationEngine.Configuration	workerGroupSize	v	
 P	io.ktor.server.engine	ApplicationEngineEnvironmentBuilder	classLoader	v	
 P	io.ktor.server.engine	ApplicationEngineEnvironmentBuilder	config	v	
 P	io.ktor.server.engine	ApplicationEngineEnvironmentBuilder	connectors		
@@ -1523,13 +1481,6 @@ P	io.ktor.server.engine	BaseApplicationCall	request
 P	io.ktor.server.engine	BaseApplicationCall	response		
 P	io.ktor.server.engine	BaseApplicationRequest	call		
 P	io.ktor.server.engine	BaseApplicationRequest	pipeline		
-P	io.ktor.server.engine	Config	shutDownUrl	v	
-P	io.ktor.server.engine	Configuration	callGroupSize	v	
-P	io.ktor.server.engine	Configuration	connectionGroupSize	v	
-P	io.ktor.server.engine	Configuration	parallelism		
-P	io.ktor.server.engine	Configuration	shutdownGracePeriod	v	
-P	io.ktor.server.engine	Configuration	shutdownTimeout	v	
-P	io.ktor.server.engine	Configuration	workerGroupSize	v	
 P	io.ktor.server.engine	EngineConnectorBuilder	host	v	
 P	io.ktor.server.engine	EngineConnectorBuilder	type		
 P	io.ktor.server.engine	EngineConnectorConfig	host		
@@ -1561,12 +1512,11 @@ P	io.ktor.server.http.content	SPAConfig	applicationRoute
 P	io.ktor.server.http.content	SPAConfig	defaultPage		
 P	io.ktor.server.http.content	SPAConfig	filesPath		
 P	io.ktor.server.http.content	SPAConfig	useResources		
-P	io.ktor.server.jetty	Configuration	configureServer	v	
-P	io.ktor.server.jetty.jakarta	Configuration	configureServer	v	
+P	io.ktor.server.jetty	JettyApplicationEngineBase.Configuration	configureServer	v	
+P	io.ktor.server.jetty.jakarta	JettyApplicationEngineBase.Configuration	configureServer	v	
 P	io.ktor.server.jte		Jte		JteConfig
 P	io.ktor.server.jte	JteConfig	templateEngine	v	
 P	io.ktor.server.locations		locations	e	
-P	io.ktor.server.locations	Configuration	routeService	v	
 P	io.ktor.server.logging		mdcProvider	e	
 P	io.ktor.server.metrics.dropwizard		DropwizardMetrics		DropwizardMetricsConfig
 P	io.ktor.server.metrics.dropwizard		metricUri		
@@ -1580,18 +1530,18 @@ P	io.ktor.server.metrics.micrometer	MicrometerMetricsConfig	meterBinders	v
 P	io.ktor.server.metrics.micrometer	MicrometerMetricsConfig	metricName	v	
 P	io.ktor.server.mustache		Mustache		MustacheConfig
 P	io.ktor.server.mustache	MustacheConfig	mustacheFactory	v	
-P	io.ktor.server.netty	Configuration	channelPipelineConfig	v	
-P	io.ktor.server.netty	Configuration	configureBootstrap	v	
-P	io.ktor.server.netty	Configuration	httpServerCodec	v	
-P	io.ktor.server.netty	Configuration	maxChunkSize	v	
-P	io.ktor.server.netty	Configuration	maxHeaderSize	v	
-P	io.ktor.server.netty	Configuration	maxInitialLineLength	v	
-P	io.ktor.server.netty	Configuration	requestQueueLimit	v	
-P	io.ktor.server.netty	Configuration	requestReadTimeoutSeconds	v	
-P	io.ktor.server.netty	Configuration	responseWriteTimeoutSeconds	v	
-P	io.ktor.server.netty	Configuration	runningLimit	v	
-P	io.ktor.server.netty	Configuration	shareWorkGroup	v	
-P	io.ktor.server.netty	Configuration	tcpKeepAlive	v	
+P	io.ktor.server.netty	NettyApplicationEngine.Configuration	channelPipelineConfig	v	
+P	io.ktor.server.netty	NettyApplicationEngine.Configuration	configureBootstrap	v	
+P	io.ktor.server.netty	NettyApplicationEngine.Configuration	httpServerCodec	v	
+P	io.ktor.server.netty	NettyApplicationEngine.Configuration	maxChunkSize	v	
+P	io.ktor.server.netty	NettyApplicationEngine.Configuration	maxHeaderSize	v	
+P	io.ktor.server.netty	NettyApplicationEngine.Configuration	maxInitialLineLength	v	
+P	io.ktor.server.netty	NettyApplicationEngine.Configuration	requestQueueLimit	v	
+P	io.ktor.server.netty	NettyApplicationEngine.Configuration	requestReadTimeoutSeconds	v	
+P	io.ktor.server.netty	NettyApplicationEngine.Configuration	responseWriteTimeoutSeconds	v	
+P	io.ktor.server.netty	NettyApplicationEngine.Configuration	runningLimit	v	
+P	io.ktor.server.netty	NettyApplicationEngine.Configuration	shareWorkGroup	v	
+P	io.ktor.server.netty	NettyApplicationEngine.Configuration	tcpKeepAlive	v	
 P	io.ktor.server.pebble		Pebble		PebbleConfiguration
 P	io.ktor.server.pebble	PebbleConfiguration	availableLanguages	v	
 P	io.ktor.server.plugins		MutableOriginConnectionPointKey		
@@ -1661,13 +1611,10 @@ P	io.ktor.server.plugins.openapi	OpenAPIConfig	options	v
 P	io.ktor.server.plugins.openapi	OpenAPIConfig	opts	v	
 P	io.ktor.server.plugins.openapi	OpenAPIConfig	parser	v	
 P	io.ktor.server.plugins.partialcontent		PartialContent		PartialContentConfig
-P	io.ktor.server.plugins.partialcontent	Context	call		
 P	io.ktor.server.plugins.partialcontent	PartialContentConfig	maxRangeCount	v	
 P	io.ktor.server.plugins.ratelimit		RateLimit		RateLimitConfig
 P	io.ktor.server.plugins.requestvalidation		RequestValidation		RequestValidationConfig
 P	io.ktor.server.plugins.statuspages		StatusPages		StatusPagesConfig
-P	io.ktor.server.plugins.statuspages	StatusContext	call		
-P	io.ktor.server.plugins.statuspages	StatusContext	content		
 P	io.ktor.server.plugins.statuspages	StatusPagesConfig	exceptions		
 P	io.ktor.server.plugins.statuspages	StatusPagesConfig	statuses		
 P	io.ktor.server.plugins.swagger	SwaggerConfig	packageLocation	v	
@@ -1739,10 +1686,11 @@ P	io.ktor.server.testing	TestApplicationRequest	version	v
 P	io.ktor.server.testing.client	DelegatingTestHttpClientConfig	appEngineProvider	v	
 P	io.ktor.server.testing.client	DelegatingTestHttpClientConfig	externalApplicationsProvider	v	
 P	io.ktor.server.testing.client	DelegatingTestHttpClientConfig	parentJob	v	
+P	io.ktor.server.testing.client	TestHttpClientConfig	app	v	
 P	io.ktor.server.testing.suites		count	v	
 P	io.ktor.server.thymeleaf		Thymeleaf		
-P	io.ktor.server.tomcat	Configuration	configureTomcat	v	
-P	io.ktor.server.tomcat.jakarta	Configuration	configureTomcat	v	
+P	io.ktor.server.tomcat	TomcatApplicationEngine.Configuration	configureTomcat	v	
+P	io.ktor.server.tomcat.jakarta	TomcatApplicationEngine.Configuration	configureTomcat	v	
 P	io.ktor.server.util		GreenwichMeanTime		
 P	io.ktor.server.velocity		Velocity		
 P	io.ktor.server.velocity		VelocityTools		EasyFactoryConfiguration
@@ -1753,11 +1701,6 @@ P	io.ktor.server.websocket		converter	e
 P	io.ktor.server.websocket		pingInterval	ev	
 P	io.ktor.server.websocket		pingPeriod	ev	
 P	io.ktor.server.websocket		timeout	ev	
-P	io.ktor.server.websocket	WebSocketOptions	contentConverter	v	
-P	io.ktor.server.websocket	WebSocketOptions	masking	v	
-P	io.ktor.server.websocket	WebSocketOptions	maxFrameSize	v	
-P	io.ktor.server.websocket	WebSocketOptions	pingPeriodMillis	v	
-P	io.ktor.server.websocket	WebSocketOptions	timeoutMillis	v	
 P	io.ktor.server.websocket	WebSocketServerSession	call		
 P	io.ktor.util		Deflate		
 P	io.ktor.util		GZip		
@@ -1804,9 +1747,6 @@ P	io.ktor.utils.io.core	BytePacketBuilder	isNotEmpty
 P	io.ktor.utils.io.core	BytePacketBuilder	size		
 P	io.ktor.utils.io.core	Output	_size		
 P	io.ktor.utils.io.core	Output	pool		
-P	io.ktor.websocket	Config	clientNoContextTakeOver	v	
-P	io.ktor.websocket	Config	compressionLevel	v	
-P	io.ktor.websocket	Config	serverNoContextTakeOver	v	
 P	io.ktor.websocket	DefaultWebSocketSession	closeReason		
 P	io.ktor.websocket	DefaultWebSocketSession	pingIntervalMillis	v	
 P	io.ktor.websocket	DefaultWebSocketSession	timeoutMillis	v	
