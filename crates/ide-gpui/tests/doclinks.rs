@@ -14,7 +14,7 @@ Also https://example.com/Foo_(bar) and docs in [docs](docs/api/).
 
 [old](docs/missing.md)
 
-## План
+## `План`
 ";
 const GUIDE: &str = "# Guide\n\n## Build flags\n\ntext\n\n## build_flags\n";
 const PAGE: &str = "<meta name=\"main\">\n<body>\n<div id=\"main\"></div>\n</body>\n";

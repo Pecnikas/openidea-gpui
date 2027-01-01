@@ -1765,6 +1765,7 @@ impl LspManager {
                     tracing::info!(server = ?server.id, generation, "{} initialized: {info}", server.name);
                 }
                 let mut caps_val = result.get("capabilities").cloned().unwrap_or_else(|| json!({}));
+                self.check_mdx_typescript(&server.name, &caps_val);
                 if server.name == arduino::SERVER {
                     arduino::sanitize_server_capabilities(&mut caps_val);
                 }
