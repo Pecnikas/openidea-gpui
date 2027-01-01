@@ -54,6 +54,7 @@ def reads(file, text, crate_folder):
 def problems(workspace, rules, tracked, read):
     """A line for every read that no rule covers. `tracked` is every file of the repository, `read` gives its text."""
     tracked = sorted(tracked)
+    known = set(tracked)
     folders = {posixpath.dirname(path) for path in tracked}
     folders |= {"/".join(f.split("/")[:n]) for f in folders for n in range(1, f.count("/") + 1)} | {"."}
 
@@ -76,7 +77,11 @@ def problems(workspace, rules, tracked, read):
             continue
         folder = workspace.folders[crate]
         computed = [i for i, rule in enumerate(rules.get("computed", [])) if planner.matches(file, [rule["file"]])]
-        for path in sorted(reads(file, read(file), folder)):
+        named = reads(file, read(file), folder)
+        # A module that stands outside the crates is part of each crate that names it.
+        for path in [p for p in named if p.endswith(".rs") and p in known and not workspace.owner(p)]:
+            named |= reads(path, read(path), folder)
+        for path in sorted(named):
             if path == folder or path.startswith(folder + "/"):
                 continue
             if path in (".", "crates"):
@@ -85,7 +90,7 @@ def problems(workspace, rules, tracked, read):
                     wrong.append(f"{file} computes a path from {path}: add it to [[computed]] in inputs.toml")
                 continue
             # A place that is not in the repository: target/, node_modules, a path in a text that is only data.
-            below = [f for f in tracked if f.startswith(path + "/")] if path in folders else [path] * (path in tracked)
+            below = [f for f in tracked if f.startswith(path + "/")] if path in folders else [path] * (path in known)
             if why := missing(crate, below):
                 wrong.append(f"{file} reads {path}, {why}")
     for i, rule in enumerate(rules.get("computed", [])):

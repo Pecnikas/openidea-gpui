@@ -1,7 +1,6 @@
-//! Get from Version Control (the web's `vcs/clone.tsx` and `github/clone/GitHubCloneSource.tsx`): clone a
-//! repository into a new folder and open it as the project. A Repository URL source and one source per forge
-//! (the account's repositories, with search); the folder follows the URL until it is edited by hand. A failed or
-//! cancelled clone leaves no folder behind (`ide_vcs::clone_with`).
+//! Get from Version Control: clone a repository into a new folder and open it as the project. A Repository URL source
+//! and one source per forge (the account's repositories, with search); the folder follows the URL until it is edited by
+//! hand. A failed or cancelled clone leaves no folder behind (`ide_vcs::clone_with`).
 
 use crate::backend::Backend;
 use crate::ui::theme::{self, metrics};

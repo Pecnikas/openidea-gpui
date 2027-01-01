@@ -1,5 +1,5 @@
-//! What the composer reads from its text (`composerModel.ts`): the `/command` or `@file` being typed, a `!shell`
-//! command, and the order of completions.
+//! What the composer reads from its text: the `/command` or `@file` being typed, a `!shell` command, and the order of
+//! completions.
 
 use ide_agent::AgentCommand;
 

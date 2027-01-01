@@ -8,3 +8,5 @@ MACOSX_DEPLOYMENT_TARGET = "11.0"
 # The system GSS framework: with Homebrew's krb5 installed, the build would link that instead,
 # and the app would not start on a Mac without it.
 LIBGSSAPI_IMPL = "apple"
+# Property tests try the same cases on every run, so a failure repeats. Another value tries others.
+PROPTEST_RNG_SEED = "1"

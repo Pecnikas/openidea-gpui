@@ -6,7 +6,9 @@ use ide_host::{Host, ops};
 use ide_run::BuildPolicy;
 use ide_workspace::{SettingsStore, settings::SettingsScope};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 

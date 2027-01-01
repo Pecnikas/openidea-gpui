@@ -7,11 +7,12 @@
 use crate::edit::editor::DocView;
 use gpui_kit::*;
 use ide_core::{CancellationToken, Diagnostic, IdeError, IdeResult, Pos, Range, Severity, TextEdit};
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 
 /// The producer of the problems in the Problems view.
 pub const SOURCE: &str = "ktlint";
@@ -62,7 +63,7 @@ fn begin_check(file: &Path) -> (u64, CancellationToken) {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let token = CancellationToken::new();
-    if let Some((_, older)) = CHECKS.lock().unwrap().insert(file.to_path_buf(), (number, token.clone())) {
+    if let Some((_, older)) = CHECKS.lock().insert(file.to_path_buf(), (number, token.clone())) {
         older.cancel();
     }
     (number, token)
@@ -70,7 +71,7 @@ fn begin_check(file: &Path) -> (u64, CancellationToken) {
 
 /// Whether check `number` of `file` is still the newest; it is over either way.
 fn end_check(file: &Path, number: u64) -> bool {
-    let mut checks = CHECKS.lock().unwrap();
+    let mut checks = CHECKS.lock();
     let newest = checks.get(file).is_some_and(|(n, _)| *n == number);
     if newest {
         checks.remove(file);

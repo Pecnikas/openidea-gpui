@@ -1,4 +1,4 @@
-//! Editor › Code Style (General, Formatter and the per-language Tabs and Indents; web: `pages/editor/codeStyle.tsx`).
+//! Editor › Code Style (General, Formatter and the per-language Tabs and Indents).
 
 use crate::config::settings::{Opt, PageSpec, Section, groups};
 

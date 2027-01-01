@@ -97,10 +97,11 @@ pub(crate) fn inlines(text: &str, span: &Span) -> Vec<Inline> {
                     at += ticks;
                 }
             }
-            b'!' if bytes.get(at + 1) == Some(&b'[') && link(text, at + 1, span.end).is_some() => {
-                let all = at..link(text, at + 1, span.end).unwrap().1;
-                at = all.end;
-                out.push(Inline { style: None, all: all.clone(), content: all });
+            b'!' if bytes.get(at + 1) == Some(&b'[')
+                && let Some((_, end)) = link(text, at + 1, span.end) =>
+            {
+                out.push(Inline { style: None, all: at..end, content: at..end });
+                at = end;
             }
             b'[' => {
                 if let Some((close, end)) = link(text, at, span.end) {
@@ -357,13 +358,17 @@ fn wrap(text: &str, span: Span, style: Style, removed: &[Span], edits: &mut Vec<
         if forward { text[at..].chars().next() } else { text[..at].chars().next_back() }
     };
     let markup = |c: char| matches!(c, '[' | ']' | '(' | ')' | '`' | '!' | '<' | '>' | '*' | '_' | '~');
-    let loose = |c: Option<char>| c.is_some_and(|c| !c.is_alphanumeric() && !markup(c));
-    while !span.is_empty() && word(kept(span.start, false)) && loose(text[span.clone()].chars().next()) {
-        span.start += text[span.clone()].chars().next().unwrap().len_utf8();
+    let loose = |c: &char| !c.is_alphanumeric() && !markup(*c);
+    while word(kept(span.start, false))
+        && let Some(first) = text[span.clone()].chars().next().filter(loose)
+    {
+        span.start += first.len_utf8();
         span = trimmed(text, span);
     }
-    while !span.is_empty() && word(kept(span.end, true)) && loose(text[span.clone()].chars().next_back()) {
-        span.end -= text[span.clone()].chars().next_back().unwrap().len_utf8();
+    while word(kept(span.end, true))
+        && let Some(last) = text[span.clone()].chars().next_back().filter(loose)
+    {
+        span.end -= last.len_utf8();
         span = trimmed(text, span);
     }
     if span.is_empty() {
