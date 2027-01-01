@@ -1711,6 +1711,18 @@ fn log_subjects(rig: &Rig, git: &Entity<Git>) -> Vec<String> {
     git.read_with(&rig.cx, |g, _| g.log.iter().map(|c| c.summary.clone()).collect())
 }
 
+/// A branch whose commit is gone cannot be compared: the view turns itself off and says why, it marks nothing.
+#[gpui_kit::test]
+fn a_failed_search_for_commits_not_cherry_picked_says_so(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir, panel) = linear(&mut rig);
+    std::fs::write(dir.join(".git/refs/heads/lost"), format!("{}\n", "1".repeat(40))).unwrap();
+    rig.cx.update(|_, cx| git.update(cx, |g, _| g.filter.branch = Some("lost".into())));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_cherry(true, cx)));
+    wait(&mut rig, &git, "the reason", |g| !g.output.is_empty());
+    assert!(panel.read_with(&rig.cx, |p, _| p.cherry_unpicked().is_none()));
+}
+
 #[gpui_kit::test]
 fn the_sort_menu_options_change_the_log_and_refresh_reads_it_again(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
