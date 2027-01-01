@@ -199,7 +199,7 @@ Django 有 `manage.py runserver` 和 `manage.py test` 运行配置、**Django �
 
 FastAPI 路由的路径参数若不在函数的参数里（`@app.get("/items/{id}")` 下的 `def read()`），会显示警告，并提供添加该参数的修复。对应的检查为 **Path parameter missing from a FastAPI function**。带有依赖项、请求对象或文件中未定义的类型的函数不会检查，因为它们可能自己读取路径。
 
-路由列表、由路由生成请求以及从测试客户端调用跳转到路由，见 [HTTP 客户端](/zh/guide/http-client#flask、fastapi-和-starlette)。
+路由列表、由路由生成请求以及从测试客户端调用跳转到路由，见 [HTTP 客户端](/zh/guide/http-client)。
 
 在 `url_for("…")`、`flask.url_for` 和 `current_app.url_for` 中，项目的 Flask 应用和蓝图的端点名称可以补全，**转到声明** 会打开对应的视图。
 

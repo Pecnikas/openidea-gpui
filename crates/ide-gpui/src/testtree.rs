@@ -675,8 +675,11 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         "ruby" | "rake" | "rspec" => return Some(Framework::Ruby),
         // Builds, installs and starts an app: Gradle runs no tests there.
         "android" => return None,
-        "python" if !cmd.contains("-m unittest") && !cmd.contains("-m doctest") && !cmd.contains("manage.py test") => {
-            return Some(Framework::Pytest);
+        // A script or a module is a program; what follows a script are its own arguments.
+        "python" if !cmd.contains("manage.py test") => {
+            let mut own = config.args.iter().take_while(|a| !a.ends_with(".py"));
+            let pytest = config.is_test || is_pytest(&config.command) || own.any(|a| is_pytest(a));
+            return pytest.then_some(Framework::Pytest);
         }
         _ => {}
     }
@@ -5055,6 +5058,12 @@ test_a.py::test_skip PASSED                                              [100%]
         assert_eq!(f("go", "go", &["run", "./cmd/app"]), None);
         assert_eq!(f("go", "go", &["mod", "tidy"]), None);
         assert_eq!(f("", "python", &["-m", "pytest"]), Some(Framework::Pytest));
+        assert_eq!(f("python", "uv", &["run", "pytest", "-x"]), Some(Framework::Pytest));
+        assert_eq!(f("python", ".venv/bin/python", &["-X", "dev", "-m", "pytest"]), Some(Framework::Pytest));
+        // A program has no tests to show, whatever it is given.
+        assert_eq!(f("python", "python3", &["/home/me/loop.py", "pytest"]), None);
+        assert_eq!(f("python", "python3", &["-m", "app"]), None);
+        assert_eq!(f("python", "python3", &["-c", "import sys; sys.exit(0)"]), None);
         assert_eq!(f("", "./gradlew", &["test"]), Some(Framework::Jvm));
         assert_eq!(f("", "npx", &["vitest"]), Some(Framework::Js));
         assert_eq!(f("", "make", &["test"]), None);
