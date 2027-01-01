@@ -1466,6 +1466,30 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_fixtures_a_plugin_imports_are_its_own() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(temp.path()).unwrap();
+        let (host, project) = test_host(&base);
+        let syntax = host.syntax();
+        let site = base.join("venv/lib/site-packages");
+        // As pytest-mock has them: a call makes the fixture, and the entry point's package imports it.
+        let (plugin, made) = (site.join("pytest_mock/__init__.py"), site.join("pytest_mock/plugin.py"));
+        write_file(&plugin, "from pytest_mock.plugin import mocker\nfrom pytest_mock.plugin import MockType\n");
+        write_file(&made, "class MockType: ...\nmocker = pytest.fixture()(_mocker)\nhidden = pytest.fixture()(_h)\n");
+        let path = project.root.join("test_mod.py");
+        let own = Arc::new(syntax.pytest_module(&python(), "def test_it(mocker):\n    pass\n"));
+        let scope = Scope { search: vec![project.root.clone(), site.clone()], tail: Arc::new(vec![plugin]) };
+        let now = Instant::now();
+        for _ in 0..2 {
+            let layers = scope.layers_at(&project, &syntax, &path, own.clone(), now);
+            let found = definition_of(&layers, &own.uses[0]).expect("the fixture");
+            assert_eq!((found.path, found.selection.start.line), (made.clone(), 1));
+            assert!(layers.iter().all(|(_, m)| !fixture_names(m).contains(&"hidden")));
+        }
+        crate::ops::project::close_project(&host, "main");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_changed_tail_generation_drops_cached_layers() {
         let temp = tempfile::tempdir().unwrap();
         let base = dunce::canonicalize(temp.path()).unwrap();
