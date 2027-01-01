@@ -1146,7 +1146,7 @@ pub fn maybe_pydantic_slot(before: &str) -> bool {
 
 /// A fixture's file as completion shows it: below `site-packages/` for installed ones, else project-relative.
 pub fn fixture_where(path: &Path, root: Option<&Path>) -> String {
-    let shown = path.to_string_lossy();
+    let shown = path.to_string_lossy().replace('\\', "/");
     if let Some(at) = shown.rfind("/site-packages/") {
         return shown[at + "/site-packages/".len()..].to_owned();
     }

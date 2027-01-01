@@ -133,9 +133,20 @@ fn named(host: &Host, window: &str, all: IdeResult<Vec<Named>>) -> Vec<(String, 
     out
 }
 
-/// The constants of the project's settings after `settings.`, the options of a model's `Meta` or the Flask endpoints in
+/// Whether the name being typed at the end of `before` is a pytest marker's: `@pytest.mark.sl`.
+fn after_mark(before: &str) -> bool {
+    let before = before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+    before.ends_with("pytest.mark.")
+}
+
+/// The pytest markers the project registers after `pytest.mark.`, the constants of the project's settings after
+/// `settings.`, the options of a model's `Meta` or the Flask endpoints in
 /// `url_for("…")`: each name and where it is from, or its type.
 pub async fn python_names(host: &Host, window: &str, path: PathBuf, text: String, at: usize) -> Vec<(String, String)> {
+    if after_mark(&text[..at]) {
+        let markers = ide_host::ops::nav::nav_pytest_markers(host, window).await.unwrap_or_default();
+        return markers.into_iter().map(|m| (m.name, m.description)).collect();
+    }
     if endpoint_at(&text, at).is_some() {
         return named(host, window, ops::flask_endpoints(host, window).await);
     }
