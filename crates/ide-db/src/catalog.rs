@@ -3,7 +3,7 @@
 //! server again. Names only — no data, no credentials. One file per project and data source in
 //! the app data directory.
 
-use crate::TableInfo;
+use crate::model::TableInfo;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -122,7 +122,7 @@ impl CatalogStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::DbTableKind;
+    use crate::model::DbTableKind;
 
     fn schema(name: &str, tables: &[&str]) -> CatalogSchema {
         CatalogSchema {
