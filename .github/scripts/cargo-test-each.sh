@@ -160,7 +160,8 @@ build() { # <package> <cargo flags...>
   local pkg=$1
   shift
   cargo test --locked -p "$pkg" "$@" --no-run --message-format=json-render-diagnostics |
-    jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profile.test) | .executable'
+    # A compiler or its cache may print a line of its own between the JSON; jq would stop there, and cargo with it.
+    jq -rR 'fromjson? | select(.reason == "compiler-artifact" and .executable != null and .profile.test) | .executable'
 }
 
 delete() { # <executables, one per line>
