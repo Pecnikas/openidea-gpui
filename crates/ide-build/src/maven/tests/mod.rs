@@ -44,8 +44,6 @@ const PARENT: &str = r#"<project>
       </profiles>
     </project>"#;
 
-// ---------------------------------------------------- goto declaration
-
 /// The position of the first character of `needle` (a click on it).
 fn at(text: &str, needle: &str) -> Pos {
     pos_at(text, text.find(needle).unwrap())

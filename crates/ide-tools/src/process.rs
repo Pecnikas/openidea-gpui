@@ -699,6 +699,13 @@ impl Http {
         if self.retry { None } else { next_retry(retried, status, stderr) }
     }
 
+    /// Talks to a plain server of a test.
+    #[cfg(test)]
+    pub(crate) fn any_protocol(mut self) -> Self {
+        self.https_only = false;
+        self
+    }
+
     /// Refuses every protocol but HTTPS, redirects included (this is the default).
     pub fn https_only(mut self) -> Self {
         self.https_only = true;

@@ -10,8 +10,6 @@ use parse::{ColUnit, Format, OutputParser, RawMessage};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------- running
-
 /// Project paths as the UI knows them: compilers may print the canonical path
 /// (`/private/tmp/…` for `/tmp/…`).
 pub(super) struct PathMap {

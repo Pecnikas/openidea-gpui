@@ -95,10 +95,18 @@ macro_rules! require {
 
 #[track_caller]
 fn found(name: &str, at: Option<PathBuf>) -> Option<PathBuf> {
+    let at = at.filter(|at| !is_empty_proxy(at));
     if at.is_none() {
         skipped(name, &format!("{name} is not installed"));
     }
     at
+}
+
+/// Whether `program` is a proxy of rustup for a component the toolchain lacks: rustup puts `rust-analyzer` into
+/// `~/.cargo/bin` in any case, and it fails when it is started.
+fn is_empty_proxy(program: &Path) -> bool {
+    let rustup = program.with_file_name(format!("rustup{}", std::env::consts::EXE_SUFFIX));
+    rustup.is_file() && !std::process::Command::new(program).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 fn promised(need: &str, has: &str, no_skip: bool) -> bool {
@@ -148,6 +156,19 @@ mod tests {
         assert!(!promised("svn", "", false));
         assert!(promised("svn", "*", false));
         assert!(promised("svn", "", true));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_proxy_of_rustup_without_its_component_is_not_the_program() {
+        let dir = tempfile::tempdir().unwrap();
+        let (proxy, tool) = (dir.path().join("rust-analyzer"), dir.path().join("cargo"));
+        crate::script::write_executable_script(&proxy, "#!/bin/sh\nexit 1\n");
+        crate::script::write_executable_script(&tool, "#!/bin/sh\nexit 0\n");
+        assert!(!is_empty_proxy(&proxy), "a program of its own, whatever it makes of --version");
+        crate::script::write_executable_script(&dir.path().join("rustup"), "#!/bin/sh\n");
+        assert!(is_empty_proxy(&proxy));
+        assert!(!is_empty_proxy(&tool));
     }
 
     #[test]
