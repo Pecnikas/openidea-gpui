@@ -34,6 +34,9 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - jOOQ: SQL in jOOQ and JDBC calls is highlighted, completed and checked against the database schema. Regenerate jOOQ Sources runs the Gradle task. Related Symbol on a table or column opens the Flyway migrations that made or changed it, and shows it in the Database tool window when a connected data source has it.
 - jOOQ: a banner tells when the generated classes are behind the Flyway migrations, names the tables and columns that differ and offers to regenerate them.
 - Koin: Related Symbol goes from a request (`by inject()`, `get()`, `koinViewModel()`) to its definitions, and from a definition to the places that ask for it.
+- Koin and gRPC: icons lead from a definition to the places that ask for it and back, and from an `rpc` in a `.proto` file to the Kotlin method that serves it and back.
+- Ktor: the whole path of a route stands beside its line and in Structure. A parameter that the path does not have is marked, and Alt+Enter mends it.
+- Kotlin has the colours of IntelliJ IDEA at once, without a language server: the calls of the DSLs of Ktor, Koin and Gradle, extensions, properties, named arguments, labels and annotations. The parameters in a route's path stand out.
 - Coroutines: lines that call `suspend` functions have an icon. Exceptions thrown inside an Arrow `either` or `Raise` scope are marked.
 - New inspections: blocking calls in coroutines, with a fix that turns `Thread.sleep` into `delay`; `Either` results dropped in an Arrow Raise scope, with a fix that adds `.bind()`; secrets in string literals, off by default.
 - Gradle version catalogs: `libs.…` completes in build scripts, and newer versions of the plugins are offered. They are looked up in the repositories of `pluginManagement`, else on the Gradle Plugin Portal, in trusted projects only.
@@ -53,6 +56,7 @@ Configuration files without language servers, and toolkits for the libraries Kot
 ### Rust
 
 - Axum: routes in Endpoints and Search Everywhere with their whole paths, across modules and crates, and an icon that makes a request. Routes that would stop the program at its start are errors while you type.
+- Axum: go from a route to its handler and back. A `Path` with another number of parameters than the route has is marked.
 - Tokio: calls that block a thread of the runtime are marked in async code, with quick fixes.
 - Diesel: `table!` macros are compared with the connected database and struct fields with the macro. Run configurations for the CLI, New Diesel Migration.
 - GPUI: a run configuration with hot reload, and the GPUI Actions plugin that links actions, key bindings, handlers and menu items.
@@ -60,6 +64,29 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - sqlx: a struct with `FromRow` is marked when the query does not return a column it needs. No database is needed for this.
 - Packages with `console-subscriber` have run configurations for tokio-console.
 - Tools › Check Cargo Dependencies runs those of cargo-audit, cargo-deny and cargo-machete that are installed.
+
+- Keywords, attributes, lifetimes, macros, format strings and documentation comments have their colours before rust-analyzer answers.
+- Alt+Enter on a lint of clippy or rustc suppresses it or opens its documentation. Inlay hints, the linter's arguments and the test runner have settings.
+- A test builds and debugs only the target of its file.
+
+### Python
+
+- Debugger: NumPy arrays, PyTorch tensors, pandas and polars tables show their shape, type and device beside the value. View as Table opens them in a tab with slices and pages, which follows the program as it runs.
+- FastAPI, Flask, Starlette and Django routes have an icon that makes a request and finds the calls that reach the route, tests included. A request for FastAPI has the fields of the Pydantic model. WebSocket routes, `add_api_route`, `Route` and `Mount` are listed.
+- Go to Declaration on the path in `client.get("/items/1")` opens the route that answers it. A path parameter that a FastAPI function does not take is a warning with a fix.
+- pytest: registered markers complete, and Add fixture types writes the types of fixtures into a test's parameters with the imports they need.
+- Apps are also found in `api.py`, `app/app.py`, `app/api.py` and the `entrypoint` of `[tool.fastapi]`.
+
+### Build files and dependencies
+
+- Gradle scripts, TOML and `requirements.txt` have the colours of IntelliJ IDEA without a language server. The group, name and version of a dependency are told apart inside one string, as are the scope of an npm package and the owner of a Go module.
+- `package.json`, `requirements.txt`, `pyproject.toml` and `go.mod`: newer versions and the descriptions of packages.
+- Icons run the targets of `Cargo.toml` and the scripts of `pyproject.toml`, `package.json`, Gradle and Vite.
+- Go to Declaration on `project(":core")` opens the module's build script, and on an alias of a version catalog shows where it is used.
+
+### Agents
+
+- `get_file_problems` and `check_files` also report what the IDE finds without a language server, undefined names in GitLab CI and GitHub Actions among them, and check JSON Lines of any size. `check_files` says `tooLarge` for other files that are too long to be checked.
 
 ### Changed
 
@@ -81,6 +108,12 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - Icons in the gutter also appear in files that were open before the project was trusted.
 - Errors of `make -j` with clang no longer open the file of the same name in another folder when the output of several folders is mixed.
 - Windows: the app has its own icon in Explorer, the taskbar, Alt+Tab and Task Manager, its file properties show the version, and its windows share one taskbar button.
+- Running a Python file through MCP no longer starts the project's entry point instead. Run Context Configuration works in scripts without a `__main__` block, and a script no longer opens an empty test tree.
+- pytest: fixtures of plugins and of nested classes complete and lead to their definition. Rerun Failed Tests no longer runs a whole folder again.
+- The environment Poetry keeps in its cache is used without choosing it by hand.
+- Rust: Inline on a function adds the brackets that keep the value the same. Blocking calls are no longer marked in tests, examples and builders.
+- Rerunning a debug session no longer asks whether to stop the program that is just ending.
+- MCP tools wait for a window that is still opening its project, instead of finding nothing in it.
 
 ## [0.4.0] - 2026-12-31
 

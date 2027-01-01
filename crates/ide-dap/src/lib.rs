@@ -434,6 +434,8 @@ pub struct DebugManager {
     stopping: Mutex<HashMap<DebugSessionId, Arc<Session>>>,
     jvm_finder: Mutex<jvm_memory::JvmFinder>,
     consoles: console::Consoles,
+    /// The programs of the sessions that ended last, and when.
+    left: Mutex<Vec<(u32, std::time::Instant)>>,
 }
 
 /// rdbg (Ruby's debug gem) starts the debuggee itself and ignores `launch`'s program,
@@ -1104,6 +1106,16 @@ async fn resolve_lazy(session: &Session, variable: Variable) -> Variable {
     resolve_in(session, variable.clone()).await.unwrap_or(variable)
 }
 
+/// How long the program of an ended session counts as that session's.
+const ENDED_DEBUGGEE_KEPT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The program `s` started, once its adapter named it. An attached one outlives its session.
+fn launched_pid(s: &Arc<Session>) -> Option<u32> {
+    (s.request == "launch" && !s.core_dump)
+        .then(|| u32::try_from(s.debuggee_pid.load(Ordering::Acquire)).ok().filter(|p| *p > 0))
+        .flatten()
+}
+
 impl DebugManager {
     pub fn new(languages: Arc<LanguageRegistry>) -> Arc<Self> {
         Self::with_launcher(languages, Arc::new(ProcessLauncher))
@@ -1124,6 +1136,7 @@ impl DebugManager {
             stopping: Mutex::default(),
             jvm_finder: Mutex::new(Arc::new(jvm_memory::find_local_jvm)),
             consoles: console::Consoles::default(),
+            left: Mutex::default(),
         })
     }
 
@@ -1168,6 +1181,19 @@ impl DebugManager {
             .iter()
             .filter_map(|s| u32::try_from(s.debuggee_pid.load(Ordering::Acquire)).ok().filter(|p| *p > 0))
             .collect()
+    }
+
+    /// The programs of `launch` sessions that are over or stopping: what still runs of them is on its
+    /// way out, which the system may show a little after the session's end.
+    pub fn ending_debuggees(&self) -> Vec<u32> {
+        // The live ones first: a session that ends meanwhile is then found among those that left.
+        let stopping: Vec<DebugSessionId> = self.stopping.lock().keys().copied().collect();
+        let over = |s: &Arc<Session>| s.terminated.load(Ordering::Acquire) || stopping.contains(&s.id);
+        let mut pids: Vec<u32> = self.live_sessions().iter().filter(|s| over(s)).filter_map(launched_pid).collect();
+        let mut left = self.left.lock();
+        left.retain(|(_, at)| at.elapsed() < ENDED_DEBUGGEE_KEPT);
+        pids.extend(left.iter().map(|(pid, _)| *pid));
+        pids
     }
 
     /// Live sessions of `owner` (all owners when `None`).
@@ -1985,6 +2011,12 @@ impl DebugManager {
     /// The connection dropped (adapter exited or `shutdown` finished).
     pub(crate) fn session_closed(&self, s: &Arc<Session>) {
         s.kill_processes();
+        // Before the session leaves the list, so its program is always in one of the two.
+        if let Some(pid) = launched_pid(s) {
+            let mut left = self.left.lock();
+            left.retain(|(other, _)| *other != pid);
+            left.push((pid, std::time::Instant::now()));
+        }
         let removed = self.sessions.lock().remove(&s.id).is_some();
         self.order.lock().retain(|id| *id != s.id);
         if removed && !s.terminated.swap(true, Ordering::AcqRel) {

@@ -39,7 +39,7 @@ async fn list_plugin_views(call: Call) -> IdeResult<Output> {
 }
 
 async fn reveal_plugin_view(call: Call) -> IdeResult<Output> {
-    call.needs_window()?;
+    call.needs_window().await?;
     let plugin_id = call.str("pluginId")?;
     let view_id = call.str("viewId")?;
     let plugins = call.host.plugin_host().ok_or_else(|| IdeError::unavailable("plugin host is unavailable"))?;
