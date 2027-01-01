@@ -61,7 +61,10 @@ const SEMANTIC_DELAY: Duration = Duration::from_millis(500);
 pub const INLAY_DELAY: Duration = Duration::from_millis(400);
 const INLAY_RETRY: Duration = Duration::from_secs(2);
 pub const INLAY_RETRIES: u32 = 5;
-const INLAY_LINES: u32 = 3000;
+/// Lines asked for above and below the visible ones.
+const INLAY_LINES: u32 = 1000;
+/// A scroll to lines without hints asks for them once it rests.
+const INLAY_SCROLL_DELAY: Duration = Duration::from_millis(150);
 /// The longest hint shown in full; longer ones end in an ellipsis (web: 50).
 const INLAY_MAX: usize = 50;
 /// Quick documentation delay (web: `hoverTime`, default 500 ms).
@@ -1034,6 +1037,8 @@ pub struct Hints {
     sig_task: Option<Task<()>>,
     inlay_slot: Slot,
     inlay_task: Option<Task<()>>,
+    /// The lines whose hints were asked for last.
+    inlaid: Option<ide_core::Range>,
     answer: crate::tokeninfo::Answer,
     /// The lines last asked for because they came into view.
     wanted: Option<(u32, u32)>,
@@ -1062,14 +1067,14 @@ pub fn shown(editor: &ide_core::settings::EditorSettings, kind: ide_lsp::types::
         }
 }
 
-/// The lines around `row`; the end never passes the document, rust-analyzer rejects such a range.
-fn inlay_range(text: &Rope, row: u32) -> ide_core::Range {
-    let end = if row.saturating_add(INLAY_LINES) >= text.lines_len().saturating_sub(1) as u32 {
+/// The lines around the visible `rows`; the end never passes the document, rust-analyzer rejects such a range.
+fn inlay_range(text: &Rope, rows: Range<u32>) -> ide_core::Range {
+    let end = if rows.end.saturating_add(INLAY_LINES) >= text.lines_len().saturating_sub(1) as u32 {
         crate::lsp::pos_at(text, text.len())
     } else {
-        Pos::new(row + INLAY_LINES, 0)
+        Pos::new(rows.end + INLAY_LINES, 0)
     };
-    ide_core::Range::new(Pos::new(row.saturating_sub(INLAY_LINES), 0), end)
+    ide_core::Range::new(Pos::new(rows.start.saturating_sub(INLAY_LINES), 0), end)
 }
 
 fn shorten(label: &str) -> String {
@@ -1112,6 +1117,7 @@ impl Hints {
             cron: false,
             inlay_slot: Slot::default(),
             inlay_task: None,
+            inlaid: None,
             answer: Rc::default(),
             wanted: None,
             lsp: Vec::new(),
@@ -1123,8 +1129,26 @@ impl Hints {
     }
 
     /// The server's last semantic tokens, as the inspector reads them.
-    /// Called from the render of the tab: asks a server that answers by range for the lines that came into view.
-    pub fn scrolled(&mut self, state: &Entity<EditorState>, window: &mut Window, cx: &mut App) {
+    /// Called from the render of the tab: asks a server that answers by range for the lines that came into view, and
+    /// for their inlay hints.
+    pub fn scrolled(
+        &mut self,
+        provider: &Rc<Provider>,
+        state: &Entity<EditorState>,
+        window: &mut Window,
+        cx: &mut Context<DocView>,
+    ) {
+        let unhinted = {
+            let shown = state.read(cx);
+            let last = shown.text().lines_len().saturating_sub(1);
+            shown.visible_row_range().zip(self.inlaid).is_some_and(|(rows, asked)| {
+                let (from, to) = (rows.start.min(last) as u32, rows.end.saturating_sub(1).min(last) as u32);
+                from < asked.start.line || to > asked.end.line
+            })
+        };
+        if unhinted {
+            self.lookup_inlay(provider, state, INLAY_SCROLL_DELAY, INLAY_RETRIES, cx);
+        }
         let missing = {
             let answer = self.answer.borrow();
             let shown = state.read(cx);
@@ -1253,7 +1277,7 @@ impl Hints {
         }
     }
 
-    /// Asks for the hints of the lines around the caret after `delay`; a failed answer (the server is
+    /// Asks for the hints of the lines around the visible ones after `delay`; a failed answer (the server is
     /// still starting) is asked again a few times.
     pub fn lookup_inlay(
         &mut self,
@@ -1264,14 +1288,20 @@ impl Hints {
         cx: &mut Context<DocView>,
     ) {
         let (provider, slot, state) = (provider.clone(), self.inlay_slot.clone(), state.clone());
-        let (text, cursor) = {
+        let (text, range) = {
             let s = state.read(cx);
-            (s.text().clone(), s.cursor())
+            let text = s.text().clone();
+            let rows = s.visible_row_range().unwrap_or_else(|| {
+                let row = text.offset_to_point(s.cursor()).row;
+                row..row + 1
+            });
+            let range = inlay_range(&text, rows.start as u32..rows.end as u32);
+            (text, range)
         };
+        self.inlaid = Some(range);
+        let now = delay.is_zero();
         self.inlay_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
-            let row = text.offset_to_point(cursor).row as u32;
-            let range = inlay_range(&text, row);
             let ask = cx.update(|cx| {
                 provider.ask(&slot, text.len(), cx, move |host, w, _, doc| async move {
                     let hints = ide_host::ops::lsp::lsp_inlay_hints(&host, &w, doc, range).await?;
@@ -1300,7 +1330,11 @@ impl Hints {
             this.update(cx, |this, cx| {
                 if *state.read(cx).text() == text {
                     let h = this.hints_mut();
-                    h.lsp = hints;
+                    let (from, to) = (offset_of(&text, range.start), offset_of(&text, range.end));
+                    let asked = |h: &InlayHint| h.offset >= from && (h.offset < to || to == text.len());
+                    // Those of lines further away stay until the lines come into view; other options may hide them.
+                    h.lsp.retain(|old| !now && !asked(old));
+                    h.lsp.extend(hints.into_iter().filter(asked));
                     h.push(&state, cx);
                 }
             })
@@ -1910,8 +1944,8 @@ mod tests {
     #[test]
     fn inlay_range_ends_inside_the_document() {
         let text = Rope::from("fn a() {}\nfn b() {}\n");
-        assert_eq!(inlay_range(&text, 0).end, Pos::new(2, 0));
-        assert_eq!(inlay_range(&Rope::from("x"), 0).end, Pos::new(0, 1));
+        assert_eq!(inlay_range(&text, 0..1).end, Pos::new(2, 0));
+        assert_eq!(inlay_range(&Rope::from("x"), 0..1).end, Pos::new(0, 1));
     }
 
     #[test]
