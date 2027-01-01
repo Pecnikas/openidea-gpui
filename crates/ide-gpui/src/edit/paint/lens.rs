@@ -746,11 +746,10 @@ pub fn run_server_lens(view: &mut DocView, lens: ServerLens, window: &mut Window
             let command =
                 ide_lsp::types::Command { title: lens.title, command: lens.command, arguments: lens.arguments };
             let doc = view.doc;
-            view.backend
-                .call(cx, move |host, w| async move {
-                    ide_host::ops::lsp::lsp_execute_command(&host, &w, doc, command).await
-                })
-                .detach();
+            let task = view.backend.call(cx, move |host, w| async move {
+                ide_host::ops::lsp::lsp_execute_command(&host, &w, doc, command).await
+            });
+            view.backend.report("Cannot run the command: {error}", task, cx);
         }
     }
 }
