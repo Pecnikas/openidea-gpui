@@ -43,6 +43,10 @@ DROP DATABASE IF EXISTS console_fixture WITH (FORCE);
 DROP ROLE IF EXISTS console_fixture;
 CREATE ROLE console_fixture LOGIN;
 CREATE DATABASE console_fixture OWNER console_fixture;
+DROP DATABASE IF EXISTS console_sessions WITH (FORCE);
+DROP ROLE IF EXISTS console_sessions;
+CREATE ROLE console_sessions LOGIN;
+CREATE DATABASE console_sessions OWNER console_sessions;
 DROP TABLE IF EXISTS "exact data", "empty data", "unsupported data" CASCADE;
 CREATE TABLE "exact data" ("exact key" numeric(32,6), id bigint, ts timestamp(6) with time zone, label text);
 INSERT INTO "exact data" VALUES

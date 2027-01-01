@@ -168,6 +168,8 @@ configs:
       listen_addr = *
       listen_port = 6432
       auth_type = any
+      ; Every driver sends it; PgBouncer refuses what it does not know.
+      ignore_startup_parameters = extra_float_digits
       pool_mode = transaction
       default_pool_size = 8
   clickhouse-server:
