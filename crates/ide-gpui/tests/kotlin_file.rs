@@ -33,24 +33,24 @@ fn tool(dir: &std::path::Path, name: &str, body: &str) {
     ide_core::script::make_executable(&path);
 }
 
-fn run_of(rig: &Rig) -> gpui_kit::Entity<ide_gpui::run::Run> {
+fn run_of(rig: &Rig) -> gpui_kit::Entity<ide_gpui::exec::run::Run> {
     rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone())
 }
 
 fn config(rig: &Rig, rel: &str) -> ide_run::RunConfig {
     let file = rig.project().canonicalize().unwrap().join(rel);
-    let found = ide_gpui::targets::find(rel, &std::fs::read_to_string(&file).unwrap());
-    ide_gpui::targets::config(&found[0], &file, rel).unwrap()
+    let found = ide_gpui::exec::targets::find(rel, &std::fs::read_to_string(&file).unwrap());
+    ide_gpui::exec::targets::config(&found[0], &file, rel).unwrap()
 }
 
 /// Starts `config` and waits until `runs` new runs (the compile step is one, in a tab of its own) have ended: the
 /// console texts of them all.
 fn run_to_end(rig: &mut Rig, config: ide_run::RunConfig, runs: usize) -> String {
     let run = run_of(rig);
-    let ids = |r: &ide_gpui::run::Run| (0..r.tab_count()).filter_map(|t| r.run_id(t)).collect::<Vec<_>>();
+    let ids = |r: &ide_gpui::exec::run::Run| (0..r.tab_count()).filter_map(|t| r.run_id(t)).collect::<Vec<_>>();
     let before = run.read_with(&rig.cx, |r, _| ids(r));
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config.clone(), cx)));
-    let ended = |r: &ide_gpui::run::Run| {
+    let ended = |r: &ide_gpui::exec::run::Run| {
         (0..r.tab_count())
             .filter(|&t| r.run_id(t).is_some_and(|id| !before.contains(&id)) && r.exit_code(t).is_some())
             .collect::<Vec<_>>()
@@ -94,7 +94,7 @@ fn standalone_kotlin_files_run_with_kotlinc_and_an_untrusted_project_starts_noth
 
     let kt = config(&rig, "my dir/Hello World.kt");
     let kts = config(&rig, "my dir/tool.kts");
-    let ty = ide_gpui::runtypes::type_for("kotlin-file").unwrap();
+    let ty = ide_gpui::exec::runtypes::type_for("kotlin-file").unwrap();
     let mut params = kts.extras.params.clone();
     params.insert("programArgs".into(), "'one two' three".into());
     let kts = ty.apply(kts, params);

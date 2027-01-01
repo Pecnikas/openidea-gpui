@@ -7,8 +7,8 @@ mod common;
 use common::{Rig, rig_fake_with, rig_with};
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
-use ide_gpui::kmpactuals::GenerateMissingActuals;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::lang::jvm::kotlin::kmpactuals::GenerateMissingActuals;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -126,7 +126,7 @@ fn one_undo_in_the_expect_editor_takes_back_a_new_and_an_extended_file(cx: &mut 
             ("iosX64Main/kotlin/a/Other.kt", OTHER),
         ],
     );
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     // Text typed before stays undoable after Generate.
     let typed = format!("// t\n{EXPECT}");
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());

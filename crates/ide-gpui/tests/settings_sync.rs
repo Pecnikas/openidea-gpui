@@ -5,7 +5,7 @@ mod common;
 use common::rig_prepared;
 use gpui_kit::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
 use ide_gpui::backend::Backend;
-use ide_gpui::settings::{Draft, PageScope};
+use ide_gpui::config::settings::{Draft, PageScope};
 use std::path::Path;
 use std::time::Duration;
 
@@ -96,8 +96,8 @@ fn a_question_after_a_sync_from_settings_is_told_again(cx: &mut TestAppContext) 
     // The user answers in Settings › Settings Sync.
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let page = backend.clone();
-    rig.cx.update(|window, cx| ide_gpui::settings::open(page, Some("tools.settingsSync"), window, cx));
-    let view = rig.cx.update(|_, cx| ide_gpui::settings::dialog_view(cx)).expect("Settings");
+    rig.cx.update(|window, cx| ide_gpui::config::settings::open(page, Some("tools.settingsSync"), window, cx));
+    let view = rig.cx.update(|_, cx| ide_gpui::config::settings::dialog_view(cx)).expect("Settings");
     view.update_in(&mut rig.cx, |v, window, cx| v.search("sync now", window, cx));
     rig.until("Sync Now", |cx| shown(cx, "settings-sync-now"));
     click(&mut rig.cx, "settings-sync-now");
@@ -152,8 +152,8 @@ fn an_overwrite_is_confirmed_and_takes_one_side_as_it_is(cx: &mut TestAppContext
     let font_size = |cx: &mut VisualTestContext| cx.update(|_, cx| Backend::settings(cx).unwrap().editor.font_size);
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let page = backend.clone();
-    rig.cx.update(|window, cx| ide_gpui::settings::open(page, Some("tools.settingsSync"), window, cx));
-    let view = rig.cx.update(|_, cx| ide_gpui::settings::dialog_view(cx)).expect("Settings");
+    rig.cx.update(|window, cx| ide_gpui::config::settings::open(page, Some("tools.settingsSync"), window, cx));
+    let view = rig.cx.update(|_, cx| ide_gpui::config::settings::dialog_view(cx)).expect("Settings");
     view.update_in(&mut rig.cx, |v, window, cx| v.search("sync now", window, cx));
     rig.until("the page", |cx| shown(cx, "settings-sync-overwrite-remote"));
 

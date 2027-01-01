@@ -5,7 +5,7 @@ mod common;
 use common::{Rig, rig};
 use gpui_kit::Entity;
 use ide_gitlab::mock::MockServer;
-use ide_gpui::gitlab::accounts::{AccountsDialog, Check, Mode};
+use ide_gpui::vcs::gitlab::accounts::{AccountsDialog, Check, Mode};
 
 struct Mock {
     server: MockServer,
@@ -70,7 +70,7 @@ fn an_account_added_with_a_token_is_checked_and_can_be_removed(cx: &mut gpui_kit
 
 #[gpui_kit::test]
 fn the_windows_and_dialogs_are_made_at_their_first_use(cx: &mut gpui_kit::TestAppContext) {
-    use ide_gpui::workspace::ToolId::{MergeRequests, Pipelines};
+    use ide_gpui::shell::workspace::ToolId::{MergeRequests, Pipelines};
     let _m = mock(|_| {});
     let mut rig = rig(cx);
     let made = |rig: &mut Rig| {
@@ -145,7 +145,7 @@ fn merge_requests_are_read_when_their_window_is_first_shown(cx: &mut gpui_kit::T
     };
     assert!(!requested(), "no requests before the window opens");
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::MergeRequests, window, cx))
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::shell::workspace::ToolId::MergeRequests, window, cx))
     });
     let panel = rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.merge_requests(window, cx)));
     rig.until("the list", |cx| panel.read_with(cx, |p, _| p.merge_requests().len() == 3));
@@ -386,7 +386,7 @@ fn merge_requests_are_listed_filtered_and_shown_with_their_details(cx: &mut gpui
     let mut rig = linked_rig(cx, &m);
     let panel = rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.merge_requests(window, cx)));
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::MergeRequests, window, cx))
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::shell::workspace::ToolId::MergeRequests, window, cx))
     });
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.reload(cx)));
     rig.until("the list", |cx| panel.read_with(cx, |p, _| !p.is_loading() && p.merge_requests().len() == 3));
@@ -435,7 +435,7 @@ fn review_threads_are_resolved_answered_and_new_comments_land_on_their_line(cx: 
     rig.cx.update(|_, cx| {
         panel.update(cx, |p, cx| {
             p.select(FIXTURE_MR, cx);
-            p.set_tab(ide_gpui::gitlab::mr::Tab::Changes, cx);
+            p.set_tab(ide_gpui::vcs::gitlab::mr::Tab::Changes, cx);
         })
     });
     rig.until("the review", |cx| panel.read_with(cx, |p, _| p.review().is_some()));
@@ -459,7 +459,8 @@ fn review_threads_are_resolved_answered_and_new_comments_land_on_their_line(cx: 
     rig.until("the review idle", |cx| review.read_with(cx, |r, _| !r.is_busy()));
     rig.cx.update(|window, cx| {
         review.update(cx, |r, cx| {
-            let draft = ide_gpui::gitlab::review::Draft { path: "network/gitlab.go".into(), new_side: true, line: 790 };
+            let draft =
+                ide_gpui::vcs::gitlab::review::Draft { path: "network/gitlab.go".into(), new_side: true, line: 790 };
             r.comment_on(draft, window, cx);
             let input = r.draft().unwrap().1.clone();
             input.update(cx, |i, cx| i.set_value("Nit: name this", window, cx));
@@ -485,7 +486,7 @@ fn a_merge_request_that_fails_to_load_shows_the_error_and_a_retry(cx: &mut gpui_
     let mut rig = linked_rig(cx, &m);
     let panel = rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.merge_requests(window, cx)));
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::MergeRequests, window, cx))
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::shell::workspace::ToolId::MergeRequests, window, cx))
     });
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(FIXTURE_MR, cx)));
     rig.until("the failed load", |cx| panel.read_with(cx, |p, _| p.status().is_some_and(|s| !s.0)));
@@ -498,7 +499,7 @@ fn a_merge_request_that_fails_to_load_shows_the_error_and_a_retry(cx: &mut gpui_
     rig.until("the retry", |_| m.server.requests_to("GET", &format!("{mr}/discussions")).len() > asked);
 }
 
-fn selected_mr(rig: &mut Rig) -> Entity<ide_gpui::gitlab::mr::MrPanel> {
+fn selected_mr(rig: &mut Rig) -> Entity<ide_gpui::vcs::gitlab::mr::MrPanel> {
     let panel = rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.merge_requests(window, cx)));
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(ide_gitlab::mock::FIXTURE_MR, cx)));
     rig.until("the details", |cx| panel.read_with(cx, |p, _| p.details().is_some() && !p.is_loading()));
@@ -538,7 +539,7 @@ fn a_merge_request_is_approved_merged_with_options_and_marked_as_draft(cx: &mut 
         panel.update(cx, |p, cx| {
             p.toggle_merge_form(cx);
             assert!(p.merge_form().open);
-            let form = ide_gpui::gitlab::mr_actions::MergeForm {
+            let form = ide_gpui::vcs::gitlab::mr_actions::MergeForm {
                 open: true,
                 squash: true,
                 remove_source_branch: true,
@@ -618,8 +619,8 @@ fn a_merge_request_is_created_from_the_current_branch_and_offered_after_a_push(c
     rig.until("the branch", |cx| git_entity.read_with(cx, |g, _| g.branch_name() == Some("feature/add-login")));
 
     // A push of a branch without a merge request offers one.
-    let pushed = ide_gpui::git::PushTarget { remote: "origin".into(), branch: "feature/add-login".into() };
-    rig.cx.update(|_, cx| git_entity.update(cx, |_, cx| cx.emit(ide_gpui::git::GitEvent::Pushed(pushed))));
+    let pushed = ide_gpui::vcs::git::PushTarget { remote: "origin".into(), branch: "feature/add-login".into() };
+    rig.cx.update(|_, cx| git_entity.update(cx, |_, cx| cx.emit(ide_gpui::vcs::git::GitEvent::Pushed(pushed))));
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.until("the offer", |cx| {
         overlay.read_with(cx, |o, _| o.notice().is_some_and(|(_, t)| t.contains("Create a merge request")))
@@ -666,8 +667,10 @@ fn a_merge_request_is_created_from_the_current_branch_and_offered_after_a_push(c
     rig.until("the new one shown", |cx| panel.read_with(cx, |p, _| p.details().is_some()));
 }
 
-fn show_log(rig: &mut Rig) -> Entity<ide_gpui::git::LogPanel> {
-    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::Git, window, cx)));
+fn show_log(rig: &mut Rig) -> Entity<ide_gpui::vcs::git::LogPanel> {
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::shell::workspace::ToolId::Git, window, cx))
+    });
     let git = rig.ws.read_with(&rig.cx, |w, cx| w.git(cx));
     rig.until("the log", |cx| git.read_with(cx, |g, _| !g.log.is_empty()));
     rig.ws.read_with(&rig.cx, |w, _| w.log_panel())
@@ -718,13 +721,15 @@ fn a_remote_without_an_account_shows_no_pipeline_column_and_asks_nothing(cx: &mu
     assert!(m.server.requests_to("GET", "/api/v4/projects/").is_empty());
     assert!(rig.cx.debug_bounds("git-resize-pipelines").is_none());
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
-    assert!(overlay.read_with(&rig.cx, |o, _| o.notice().is_none_or(|(l, _)| *l != ide_gpui::prompt::Level::Error)));
+    assert!(
+        overlay.read_with(&rig.cx, |o, _| o.notice().is_none_or(|(l, _)| *l != ide_gpui::ui::prompt::Level::Error))
+    );
 }
 
 #[gpui_kit::test]
 fn pipelines_show_their_jobs_and_coloured_logs_and_ask_before_a_retry_or_cancel(cx: &mut gpui_kit::TestAppContext) {
     use ide_gitlab::mock::{FIXTURE_PIPELINE, FIXTURE_PROJECT_ID};
-    use ide_gpui::gitlab::pipelines::{Target, Verb};
+    use ide_gpui::vcs::gitlab::pipelines::{Target, Verb};
     let p = format!("/api/v4/projects/{FIXTURE_PROJECT_ID}");
     let job = 18712775489u64;
     let m = mock(|s| {
@@ -743,7 +748,7 @@ fn pipelines_show_their_jobs_and_coloured_logs_and_ask_before_a_retry_or_cancel(
     let mut rig = linked_rig(cx, &m);
     let panel = rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.pipelines(window, cx)));
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::Pipelines, window, cx))
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::shell::workspace::ToolId::Pipelines, window, cx))
     });
     rig.until("the pipelines", |cx| panel.read_with(cx, |p, _| !p.pipelines().is_empty()));
     let asked = m.server.requests_to("GET", &format!("{p}/pipelines?"));
@@ -784,7 +789,7 @@ fn pipelines_show_their_jobs_and_coloured_logs_and_ask_before_a_retry_or_cancel(
     rig.until("the cancel", |_| !m.server.requests_to("POST", &cancel).is_empty());
 }
 
-type Panel = Entity<ide_gpui::gitlab::pipelines::PipelinesPanel>;
+type Panel = Entity<ide_gpui::vcs::gitlab::pipelines::PipelinesPanel>;
 
 fn pipelines_path(suffix: &str) -> String {
     format!("/api/v4/projects/{}/pipelines{suffix}", ide_gitlab::mock::FIXTURE_PROJECT_ID)
@@ -801,7 +806,7 @@ fn pipeline_reads(m: &Mock, id: u64) -> usize {
 fn open_unlisted_pipeline(rig: &mut Rig, m: &Mock, panel: &Panel, branch: &str) {
     use ide_gitlab::mock::FIXTURE_PIPELINE;
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::Pipelines, window, cx))
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::shell::workspace::ToolId::Pipelines, window, cx))
     });
     let asked = format!("ref={branch}");
     rig.until("the list of the branch", |cx| {
@@ -871,7 +876,7 @@ fn a_selection_made_while_the_list_loads_is_kept_though_the_new_list_lacks_it(cx
     let mut rig = linked_rig(cx, &m);
     let panel = rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.pipelines(window, cx)));
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::Pipelines, window, cx))
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::shell::workspace::ToolId::Pipelines, window, cx))
     });
     rig.until("the list", |cx| panel.read_with(cx, |p, _| !p.is_loading() && p.pipelines().len() > 1));
     let ids: Vec<u64> = panel.read_with(&rig.cx, |p, _| p.pipelines().iter().map(|l| l.id).collect());
@@ -900,7 +905,7 @@ fn a_selection_made_while_the_list_loads_is_kept_though_the_new_list_lacks_it(cx
 #[gpui_kit::test]
 fn a_reload_for_another_branch_or_scope_selects_the_first_pipeline(cx: &mut gpui_kit::TestAppContext) {
     use ide_gitlab::mock::FIXTURE_PIPELINE;
-    use ide_gpui::gitlab::pipelines::Scope;
+    use ide_gpui::vcs::gitlab::pipelines::Scope;
     let m = mock(|_| {});
     let mut rig = linked_rig(cx, &m);
     let panel = rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.pipelines(window, cx)));
@@ -957,7 +962,7 @@ fn references_in_messages_link_to_gitlab_and_show_their_title_on_hover(cx: &mut 
     // The commit message being written.
     let commit = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::Commit, window, cx));
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::shell::workspace::ToolId::Commit, window, cx));
         let message = commit.read(cx).message().clone();
         message.update(cx, |i, cx| i.set_value("Closes #12", window, cx));
     });
