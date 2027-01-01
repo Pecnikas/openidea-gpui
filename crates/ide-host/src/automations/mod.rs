@@ -3380,25 +3380,17 @@ fn recompute_unread_counts(state: &mut StoredState) {
     }
 }
 
+/// The saved state, `None` when there is none. A damaged file is an error once: it is kept beside the state the next
+/// change writes, which starts from what this process holds.
 fn read_state_file(path: &Path) -> IdeResult<Option<StoredState>> {
-    let bytes = match std::fs::read(path) {
-        Ok(b) => b,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(IdeError::internal(format!("cannot read {}: {e}", path.display()))),
-    };
-    let parsed: StoredState = match serde_json::from_slice(&bytes) {
-        Ok(s) => s,
-        Err(e) => {
-            let ts = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
-            let backup = path.with_file_name(format!("state.corrupt-{ts}.json"));
-            let _ = std::fs::copy(path, &backup);
-            return Err(IdeError::internal(format!(
-                "corrupt automations state {} (backed up to {}): {e}",
-                path.display(),
-                backup.display()
-            )));
-        }
-    };
+    if let Some(kept) = ide_core::user_file::keep_damaged::<StoredState>(path)? {
+        return Err(IdeError::internal(format!(
+            "the automations in {} are damaged; the file is kept as {}",
+            path.display(),
+            kept.display()
+        )));
+    }
+    let Some(parsed) = ide_core::user_file::read_json::<StoredState>(path)? else { return Ok(None) };
     if parsed.version > CURRENT_STATE_VERSION {
         return Err(IdeError::internal(format!(
             "automations state {} uses unsupported schema version {} (supported <= {CURRENT_STATE_VERSION})",
@@ -3407,4 +3399,24 @@ fn read_state_file(path: &Path) -> IdeResult<Option<StoredState>> {
         )));
     }
     Ok(Some(parsed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_damaged_state_is_kept_once_and_no_longer_in_the_way() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(STATE_FILE);
+        std::fs::write(&file, "{\"automations\": [").unwrap();
+        assert!(read_state_file(&file).err().unwrap().message.contains("are damaged"));
+        for _ in 0..3 {
+            assert!(read_state_file(&file).unwrap().is_none());
+        }
+        let names: Vec<_> =
+            std::fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        assert_eq!(names, [format!("{STATE_FILE}.damaged")]);
+        assert_eq!(std::fs::read_to_string(tmp.path().join(&names[0])).unwrap(), "{\"automations\": [");
+    }
 }
