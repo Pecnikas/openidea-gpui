@@ -920,8 +920,6 @@ impl Debugger {
         self.intel.update(cx, |i, cx| i.show(ToolId::Debug, cx));
     }
 
-    // --- events -------------------------------------------------------------------------------
-
     #[doc(hidden)]
     pub fn deliver(&mut self, id: DebugSessionId, event: &ide_core::event::DebugEvent, cx: &mut Context<Self>) {
         self.on_event(id, event, cx)
@@ -1061,8 +1059,6 @@ impl Debugger {
         })
         .detach();
     }
-
-    // --- stop: frames, scopes, variables ----------------------------------------------------
 
     fn fetch_stack(&mut self, id: DebugSessionId, thread: i64, cx: &mut Context<Self>) {
         let epoch = self.session_mut(id).epoch;
@@ -1381,14 +1377,12 @@ impl Debugger {
         cx.notify();
     }
 
-    // --- evaluate and watches ---------------------------------------------------------------
-
     fn frame_id(&self) -> Option<i64> {
         self.current().and_then(|s| s.frame()).map(|f| f.id)
     }
 
-    /// The context of an evaluation that is not typed into the console: GDB reads `repl` input as a CLI command, so
-    /// its watches, Evaluate Expression and hovers ask in `watch` (web: `DebugToolWindow`, `Overlays`).
+    /// The context of an evaluation that is not typed into the console: GDB reads `repl` input as a CLI command, so its
+    /// watches, Evaluate Expression and hovers ask in `watch`.
     fn eval_context(&self, id: DebugSessionId) -> Option<String> {
         self.sessions.iter().find(|s| s.id == id).filter(|s| s.adapter == "gdb").map(|_| "watch".to_owned())
     }
@@ -1704,8 +1698,6 @@ impl Debugger {
         }
         self.active.and_then(|id| ops::debug::debug_capabilities(&self.backend.host, id).ok()).unwrap_or_default()
     }
-
-    // --- Memory and Disassembly ------------------------------------------------------------
 
     /// The Debug window shows `tab`: Memory and Disassembly are read for the stop when they show.
     pub fn tab_shown(&mut self, tab: DebugTab, cx: &mut Context<Self>) {

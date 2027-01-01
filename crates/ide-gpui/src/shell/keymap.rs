@@ -1,7 +1,5 @@
-//! Every key binding of the app in one table, in the order of the web keymap
-//! (`src/platform/keymaps/intellij-macos.ts`); the web action id stands in the comment of each group.
-//! A command that the web keymap leaves unbound has no key here either. Terminal and tree bindings
-//! (`term.rs`, "Tree") stay with their views.
+//! Every key binding of the app in one table; the id of the action stands in the comment of each group. Terminal and
+//! tree bindings (`term.rs`, "Tree") stay with their views.
 
 use crate::code::lsp::{
     ApplyQuickFix, ConvertJavaToKotlin, FindReferences, FormatDocument, GenerateCode, GotoImplementation, GotoRelated,
@@ -728,8 +726,8 @@ pub fn bind(cx: &mut App) {
     crate::config::settings::keymap::sync(cx);
 }
 
-/// One action of Settings › Keymap: the web id its override is stored under (`keymapOverrides`),
-/// its name and group, and a value of it.
+/// One action of Settings › Keymap: the id its override is stored under (`keymapOverrides`), its name and group, and a
+/// value of it.
 pub struct KeymapAction {
     pub id: &'static str,
     pub label: &'static str,
@@ -741,8 +739,7 @@ fn a<A: Action + Default>(group: &'static str, id: &'static str, label: &'static
     KeymapAction { id, label, group, action: Box::new(A::default()) }
 }
 
-/// The actions the Keymap page lists, in the order of the web keymap; list and tree navigation keys
-/// stay with their views.
+/// The actions the Keymap page lists; list and tree navigation keys stay with their views.
 pub fn keymap_actions() -> Vec<KeymapAction> {
     use crate::navigate::bookmarks as bm;
     vec![

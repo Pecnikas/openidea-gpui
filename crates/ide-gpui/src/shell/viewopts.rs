@@ -53,7 +53,7 @@ pub fn stepped(current: i32, step: i32) -> i32 {
     if step == 0 { 0 } else { (current + step).clamp(MIN_ZOOM, MAX_ZOOM) }
 }
 
-/// The IDE zoom steps of the web (`ZOOM_STEPS` in `appearanceRuntime.ts`), in percent.
+/// The IDE zoom steps, in percent.
 const IDE_ZOOM_STEPS: [u32; 13] = [50, 67, 75, 80, 90, 100, 110, 125, 150, 175, 200, 250, 300];
 
 /// The IDE zoom after one step up (`direction` > 0) or down; 0 resets.
@@ -175,7 +175,7 @@ pub fn checks() -> [bool; 4] {
     CHECKS.get()
 }
 
-/// `*` and `?` match, case does not matter, as the web's file patterns do.
+/// `*` and `?` match, case does not matter.
 fn glob(pattern: &[char], name: &[char]) -> bool {
     match pattern.split_first() {
         None => name.is_empty(),
@@ -196,7 +196,7 @@ pub fn matches_patterns(patterns: &str, name: &str) -> bool {
         .any(|p| glob(&p.chars().collect::<Vec<_>>(), &name))
 }
 
-/// Soft wrap of a new editor: `editor.softWrap` and the file patterns, as the web does.
+/// Soft wrap of a new editor: `editor.softWrap` and the file patterns.
 pub fn soft_wrap(settings: &Settings, path: &Path) -> bool {
     let files = &settings.editor.general.soft_wrap_files;
     let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
@@ -240,7 +240,7 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// View › Appearance › Zoom IDE: stores `appearance.zoom` as the web does.
+    /// View › Appearance › Zoom IDE: stores `appearance.zoom`.
     pub fn zoom_ide(&mut self, direction: i32, window: &mut Window, cx: &mut Context<Self>) {
         let mut setting = cx.global::<crate::ui::theme::Setting>().clone();
         setting.zoom = next_ide_zoom(setting.zoom, direction);
@@ -298,12 +298,7 @@ impl Workspace {
         let (host, window) = (&self.backend().host, &self.backend().window);
         let on = !crate::backend::effective_settings(host, window).editor.inlay.code_vision;
         let scope = self.scope_of("editor.inlay.codeVision");
-        self.backend()
-            .call(cx, move |host, w| async move {
-                ide_host::ops::project::settings_set(&host, &w, scope, "editor.inlay.codeVision".into(), on.to_string())
-                    .map(drop)
-            })
-            .detach();
+        self.backend().save_setting(scope, "editor.inlay.codeVision", on, cx);
     }
 
     /// Toggle Inlay Hints Globally: flips the effective `editor.inlayHints`, as `toggle_code_vision` does its setting.
@@ -311,12 +306,7 @@ impl Workspace {
         let (host, window) = (&self.backend().host, &self.backend().window);
         let on = !ide_host::ops::project::settings_get(host, window).editor.inlay_hints;
         let scope = self.scope_of("editor.inlayHints");
-        self.backend()
-            .call(cx, move |host, w| async move {
-                ide_host::ops::project::settings_set(&host, &w, scope, "editor.inlayHints".into(), on.to_string())
-                    .map(drop)
-            })
-            .detach();
+        self.backend().save_setting(scope, "editor.inlayHints", on, cx);
     }
 
     /// Flips the effective `vcs.git.inlineBlame` in the layer that sets it (the project's, else the user's); editors follow the settings event.
@@ -324,12 +314,7 @@ impl Workspace {
         let (host, window) = (&self.backend().host, &self.backend().window);
         let on = !crate::backend::effective_settings(host, window).vcs.git.inline_blame;
         let scope = self.scope_of("vcs.git.inlineBlame");
-        self.backend()
-            .call(cx, move |host, w| async move {
-                ide_host::ops::project::settings_set(&host, &w, scope, "vcs.git.inlineBlame".into(), on.to_string())
-                    .map(drop)
-            })
-            .detach();
+        self.backend().save_setting(scope, "vcs.git.inlineBlame", on, cx);
     }
 }
 
