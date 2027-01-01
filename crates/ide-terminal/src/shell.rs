@@ -104,7 +104,7 @@ pub fn resolve_shell(shell: Option<&str>, args: &[String]) -> (String, Vec<Strin
 }
 
 /// The account's login shell comes first: `$SHELL` is inherited from whatever
-/// launched the app (a terminal running another shell, `tauri dev`), so it may
+/// launched the app (a terminal running another shell, `cargo run`), so it may
 /// not be the shell the user picked.
 #[cfg(unix)]
 fn default_shell() -> String {

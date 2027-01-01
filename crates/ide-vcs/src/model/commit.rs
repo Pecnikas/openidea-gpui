@@ -2,6 +2,7 @@
 
 use crate::model::rebase::HistoryTip;
 use crate::model::status::HunkRange;
+use ide_core::IpcPath;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
@@ -162,4 +163,24 @@ pub struct PushOptions {
     pub tags: Option<PushTags>,
     /// Skip the pre-push hook (`--no-verify`).
     pub no_verify: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "kebab-case")]
+pub enum CommitApplyKind {
+    #[default]
+    CherryPick,
+    Revert,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitApplySource {
+    #[serde(default)]
+    pub kind: CommitApplyKind,
+    pub repo: IpcPath,
+    pub commit: String,
+    pub base: String,
+    pub author: Option<String>,
+    pub author_date: Option<String>,
 }

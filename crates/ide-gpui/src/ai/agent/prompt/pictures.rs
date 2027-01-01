@@ -1,4 +1,4 @@
-//! Pictures attached to a message (`imageNormalize.ts`): large ones, and formats agents can't read, are converted.
+//! Pictures attached to a message: large ones, and formats agents can't read, are converted.
 
 use crate::ai::agent::AgentPanel;
 use base64::Engine as _;

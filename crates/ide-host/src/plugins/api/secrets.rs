@@ -45,6 +45,7 @@ impl SecretStore for FileSecretStore {
             None => map.remove(name),
         };
         let file = self.file(plugin);
+        ide_core::user_file::keep_damaged::<BTreeMap<String, String>>(&file).map_err(|e| e.message)?;
         std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
         ide_vfs::create_private_dir(file.parent().expect("has parent")).map_err(|e| e.to_string())?;
         let bytes = serde_json::to_vec(&map).map_err(|e| e.to_string())?;
@@ -116,5 +117,22 @@ impl SecretStore for CredentialSecretStore {
                 self.forget_fallback(plugin, name)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn damaged_secrets_are_kept_beside_the_new_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = FileSecretStore { dir: tmp.path().into() };
+        store.set("acme.x", "old", Some("value-1")).unwrap();
+        std::fs::write(store.file("acme.x"), "{\"old\": \"value-1").unwrap();
+        store.set("acme.x", "token", Some("value-2")).unwrap();
+        assert_eq!(store.get("acme.x", "token").as_deref(), Some("value-2"));
+        let kept = store.file("acme.x").with_file_name("secrets.json.damaged");
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), "{\"old\": \"value-1");
     }
 }

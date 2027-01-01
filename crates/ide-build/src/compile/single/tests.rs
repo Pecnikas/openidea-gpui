@@ -1,6 +1,8 @@
 use super::*;
 use crate::BuildModel;
+#[cfg(unix)]
 use crate::compile::fingerprint::launch_fingerprint;
+#[cfg(unix)]
 use crate::compile::launch::{
     LAUNCH_TEST_JARS, launch_required_class_dirs, maven_classpath_output_dirs, maven_launch_output_dirs,
 };
@@ -8,7 +10,9 @@ use crate::compile::launch::{
 use ide_core::CancellationToken;
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 
 #[cfg(unix)]
 fn probe_script(body: &str) -> String {

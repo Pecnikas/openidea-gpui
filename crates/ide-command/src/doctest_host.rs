@@ -59,25 +59,6 @@ pub mod catalogue {
         OutsideRestricted,
         Trusted,
     }
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Placement {
-        Desktop,
-        ProjectHost,
-    }
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Mode {
-        Sync,
-        Async,
-        Spawn,
-    }
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Command {
-        pub name: &'static str,
-        pub trust: TrustClass,
-        pub placement: Placement,
-        pub bindings: bool,
-        pub mode: Mode,
-    }
 }
 
 pub mod ops {
