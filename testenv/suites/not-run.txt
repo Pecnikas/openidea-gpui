@@ -43,6 +43,7 @@ ide-host jvm java_analyzer_encoding::hover_shows_the_comment_of_a_closed_gbk_sou
 ide-lsp real_servers java_analyzer_resolves_project_structure_libraries # the image jvm has no java-analyzer
 
 # Not tried in an image yet
+ide-gpui jvm gradle_assists_e2e::outdated_versions_catalog_aliases_and_coordinates_in_a_build_script # asks Maven Central itself, which answers 429 to an address that downloads a lot; passes where it answers
 ide-db jdbc duck_lake_creates_only_explicitly_and_reopens_read_only # downloads the DuckLake extension
 ide-host project outer_ignore_random::every_way_to_find_a_file_agrees_with_git_in_many_projects # several minutes of random projects
 ide-host lang yaml_e2e::openapi_schema_by_content # downloads from spec.openapis.org, closed where it was tried; the image web has the rest
