@@ -1,7 +1,7 @@
 //! Astro (Volar) requires a TypeScript language-service library at initialize.
 
+use super::npm::{has_ts_api, own_typescript, package_dir, project_bin};
 use crate::apply::{merge_init_options, setting_path, tsdk_in};
-use crate::npm::{has_ts_api, own_typescript, package_dir, project_bin};
 use ide_core::settings::Settings;
 use ide_core::tool_path::{find_command, search_path};
 use ide_language::LanguageServerConfig;
@@ -48,7 +48,7 @@ pub(crate) fn configure(
 
     let bundled_ts = || {
         let package = package_dir(&bin, "@astrojs/language-server")
-            .or_else(|| crate::npm::shim_package(&bin, "@astrojs/language-server", &search, server_root, &cfg.env))?;
+            .or_else(|| super::npm::shim_package(&bin, "@astrojs/language-server", &search, server_root, &cfg.env))?;
         let real = dunce::canonicalize(&package).unwrap_or_else(|_| package.clone());
         own_typescript(&real).or_else(|| own_typescript(&package))
     };

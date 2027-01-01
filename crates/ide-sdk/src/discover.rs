@@ -1589,7 +1589,7 @@ fn typescript(root: Option<&Path>) -> Vec<Sdk> {
     // TypeScript 7 has no `tsserver.js`; its package directory stands for it (`native_tsdk`).
     let native = || {
         let package = root?.join("node_modules/typescript");
-        crate::npm::native_typescript(&package).map(|_| package.join("lib"))
+        crate::languages::javascript::npm::native_typescript(&package).map(|_| package.join("lib"))
     };
     if let Some(lib) = root.and_then(workspace_tsdk).or_else(native) {
         let version = typescript_version(&lib);
@@ -1598,7 +1598,7 @@ fn typescript(root: Option<&Path>) -> Vec<Sdk> {
             name: format!(
                 "TypeScript {}{}",
                 version.clone().unwrap_or_default(),
-                if crate::npm::has_ts_api(&lib) { "" } else { " (native)" }
+                if crate::languages::javascript::npm::has_ts_api(&lib) { "" } else { " (native)" }
             )
             .replace("  ", " ")
             .trim()

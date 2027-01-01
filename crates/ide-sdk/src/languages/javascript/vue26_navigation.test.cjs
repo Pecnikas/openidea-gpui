@@ -1,7 +1,7 @@
 "use strict";
 // Real tsserver regression for Vue 2.6 Options API navigation (#10116).
 // npm i --prefix "$OPENIDEA_TEST_NPM_TOOLS" vue@2.6.10 @vue/language-server@3.0.11 typescript@5.9.3
-// node crates/ide-sdk/src/vue26_navigation.test.cjs
+// node crates/ide-sdk/src/languages/javascript/vue26_navigation.test.cjs
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const fs = require("node:fs");

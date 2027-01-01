@@ -1,7 +1,7 @@
 //! The MDX language server (Volar) refuses to start without `typescript.tsdk`.
 
+use super::npm::{own_typescript, package_dir};
 use crate::apply::{merge_init_options, setting_path, tsdk_in, workspace_tsdk_in};
-use crate::npm::{own_typescript, package_dir};
 use ide_core::settings::Settings;
 use ide_core::tool_path::{find_command, search_path};
 use ide_language::LanguageServerConfig;

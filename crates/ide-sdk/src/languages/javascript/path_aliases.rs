@@ -45,7 +45,7 @@ pub(crate) fn paths(root: &Path) -> Paths {
             }
         }
     }
-    crate::vue::alias_paths(&aliases)
+    super::vue::alias_paths(&aliases)
 }
 
 /// The aliases of every package (workspace member) under `root`: the bundler configurations

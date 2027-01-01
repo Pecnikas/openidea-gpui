@@ -2,8 +2,8 @@
 //! TypeScript and JavaScript files see `.svelte` components (go to definition, find usages,
 //! rename, prop types). Installed with the Svelte language server tool.
 
+use super::npm::{find_command, package_dir};
 use crate::libraries::package_dependencies;
-use crate::npm::{find_command, package_dir};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -44,7 +44,7 @@ fn svelte_project(dir: &Path) -> bool {
 /// `svelte.config.*` at or above them, a monorepo package below `server_root`, or a `.svelte`
 /// file under it.
 pub(crate) fn used(server_root: &Path, project_root: &Path) -> bool {
-    crate::npm::project_uses(server_root, project_root, svelte_project, manifest_uses_svelte, EXTENSION)
+    super::npm::project_uses(server_root, project_root, svelte_project, manifest_uses_svelte, EXTENSION)
 }
 
 /// vtsls `globalPlugins` entry of the plugin installed under `location`. The plugin checks

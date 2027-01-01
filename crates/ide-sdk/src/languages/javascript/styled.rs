@@ -17,7 +17,7 @@ fn depends(manifest: &Path) -> bool {
 /// A package.json at `server_root`, above it, or in a package below it depends on one of them.
 pub(crate) fn used(server_root: &Path) -> bool {
     server_root.ancestors().any(|dir| depends(&dir.join("package.json")))
-        || crate::css_modules::files_below(server_root, "package.json").any(|p| depends(&p))
+        || super::css_modules::files_below(server_root, "package.json").any(|p| depends(&p))
 }
 
 /// vtsls `globalPlugins` entry of the plugin installed under `location` (the folder holding its
