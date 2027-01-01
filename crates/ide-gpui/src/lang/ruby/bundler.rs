@@ -5,12 +5,13 @@
 use crate::backend::{Backend, BackendEvent};
 use gpui_kit::*;
 use ide_core::{IdeEvent, TaskId};
+use parking_lot::Mutex;
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 
 /// A Gemfile (`Gemfile`, `gems.rb`).
 pub fn is_gemfile(path: &Path) -> bool {
@@ -247,7 +248,7 @@ impl Bundle {
                     let errors = errors.clone();
                     std::thread::spawn(move || {
                         for line in BufReader::new(err).lines().map_while(Result::ok) {
-                            errors.lock().unwrap().push(line);
+                            errors.lock().push(line);
                         }
                     })
                 });
@@ -270,7 +271,7 @@ impl Bundle {
                 Ok(match status {
                     Ok(s) if s.success() => None,
                     _ => {
-                        let lines = errors.lock().unwrap();
+                        let lines = errors.lock();
                         let tail: Vec<&str> = lines.iter().rev().take(6).rev().map(String::as_str).collect();
                         Some(format!("bundle install failed:\n{}", tail.join("\n")))
                     }
