@@ -150,10 +150,10 @@ jobs:
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt --targets "$TARGETS"
-      # A test somebody ignored or renamed has to be in one of the lists in testenv/suites.
-      - name: Every ignored test is in a list
+      # An ignored test has to be in one of the lists in testenv/suites, and a new file in a test binary.
+      - name: No test is forgotten
         if: '!cancelled()'
-        run: cargo test --locked -p ide-core --test ignored_tests
+        run: cargo test --locked -p ide-core --test ignored_tests --test test_modules
       - name: What the compiler cache did
         if: always() && runner.environment == 'github-hosted'
         run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
