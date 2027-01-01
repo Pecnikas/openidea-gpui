@@ -97,12 +97,8 @@ unicode-width = "0.2"
 # The Excel export of a query result.
 zip.workspace = true
 
-[features]
-test-support = []
-
 [dev-dependencies]
 ide-core = { workspace = true, features = ["testing"] }
-ide-gpui = { path = ".", features = ["test-support"] }
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages", "test-support"] }
 ide-scaffold.workspace = true
 ide-gitlab = { workspace = true, features = ["mock"] }

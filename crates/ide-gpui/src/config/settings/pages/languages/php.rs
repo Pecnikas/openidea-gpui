@@ -231,7 +231,7 @@ fn version(draft: &Entity<Draft>, scope: PageScope, _: &mut Window, cx: &mut App
 }
 
 /// The version text the page shows, for tests.
-#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub fn version_for_test(cx: &App) -> Option<Result<(String, Option<String>), String>> {
     cx.try_global::<Version>()?.answer.clone().map(|a| a.map_err(|e| e.show()))
 }

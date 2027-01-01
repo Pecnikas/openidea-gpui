@@ -11,6 +11,12 @@ use ide_host::ops;
 use ide_run::RunConfig;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set by integration tests: a configuration's `testJavaDebugServer` parameter then names a local DAP server that
+/// stands in for jdtls. The app never sets it, so the parameter means nothing there.
+#[doc(hidden)]
+pub static TEST_DEBUG_SERVER: AtomicBool = AtomicBool::new(false);
 
 pub const JAVA_ADAPTER: &str = "java-debug";
 
@@ -433,10 +439,10 @@ pub async fn attach_launch(
         Debugger::Java => {}
     }
     // Integration tests can substitute a local DAP server for jdtls without changing the attach request.
-    #[cfg(feature = "test-support")]
-    let recorded = config.extras.params.get("testJavaDebugServer").and_then(|s| s.parse::<u16>().ok());
-    #[cfg(not(feature = "test-support"))]
-    let recorded: Option<u16> = None;
+    let recorded = TEST_DEBUG_SERVER
+        .load(Ordering::Relaxed)
+        .then(|| config.extras.params.get("testJavaDebugServer")?.parse::<u16>().ok())
+        .flatten();
     let server = match recorded {
         Some(server) => server,
         None => {

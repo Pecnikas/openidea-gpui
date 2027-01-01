@@ -305,6 +305,7 @@ fn debug_attaches_the_java_debugger_to_the_forwarded_port(cx: &mut TestAppContex
     let mut config = detected(&mut rig);
     config.extras.params.insert("device".into(), "emulator-5554".into());
     let (server, attached) = common::dap::java_adapter(false);
+    ide_gpui::lang::jvm::java::javadebug::TEST_DEBUG_SERVER.store(true, std::sync::atomic::Ordering::Relaxed);
     config.extras.params.insert("testJavaDebugServer".into(), server.to_string());
     let debugger = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
     rig.cx.update(|_, cx| debugger.update(cx, |d, cx| d.start_with(Some(config), cx)));
@@ -422,6 +423,7 @@ fn android_attach_lists_jdwp_only_and_detaches_without_stopping_the_existing_app
         Some("com.example.app")
     );
     let (server, attached) = common::dap::java_adapter(false);
+    ide_gpui::lang::jvm::java::javadebug::TEST_DEBUG_SERVER.store(true, std::sync::atomic::Ordering::Relaxed);
     config.extras.params.insert("testJavaDebugServer".into(), server.to_string());
     let debugger = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
     rig.cx
