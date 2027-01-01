@@ -9,6 +9,7 @@ use ide_core::IdeResult;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use std::cell::LazyCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -67,6 +68,8 @@ pub(crate) struct RouteFiles {
     rules: &'static [RouteRule],
     /// Folders whose files declare no route of the project.
     skipped: &'static [&'static str],
+    /// Whether a build puts copies of these files into its output, which is then left out, too.
+    copied_by_builds: bool,
     /// Generated-source folders of a build, relative to the folder of its build file (`pom.xml`,
     /// `build.gradle(.kts)`): ignored by the project's VCS rules, but sources all the same.
     generated: &'static [&'static str],
@@ -104,6 +107,7 @@ pub(crate) const SPRING: RouteFiles = RouteFiles {
         RouteRule { words: &["io.micronaut.http.annotation"], owners: &[] },
     ],
     skipped: PACKAGES,
+    copied_by_builds: false,
     generated: &["target/generated-sources", "build/generated"],
     constants: &[],
 };
@@ -128,6 +132,7 @@ pub(crate) const PYTHON: RouteFiles = RouteFiles {
         owners: &[],
     }],
     skipped: PACKAGES,
+    copied_by_builds: false,
     generated: &[],
     constants: &[],
 };
@@ -138,6 +143,7 @@ pub(crate) const PHP: RouteFiles = RouteFiles {
     extensions: &["php", "yaml", "yml"],
     rules: &[RouteRule { words: &["Route::", "#[Route", "@Route", "controller:"], owners: &[] }],
     skipped: &["vendor", "node_modules", "var", "storage"],
+    copied_by_builds: false,
     generated: &[],
     constants: &[],
 };
@@ -172,7 +178,8 @@ pub(crate) const ASPNET: RouteFiles = RouteFiles {
         ],
         owners: &[],
     }],
-    skipped: &["bin", "obj", "node_modules"],
+    skipped: &["node_modules"],
+    copied_by_builds: true,
     generated: &[],
     constants: &[],
 };
@@ -209,7 +216,8 @@ pub(crate) const NODE: RouteFiles = RouteFiles {
         ],
         owners: &[],
     }],
-    skipped: &["node_modules", "dist", "build"],
+    skipped: &["node_modules"],
+    copied_by_builds: true,
     generated: &[],
     constants: &[],
 };
@@ -251,6 +259,7 @@ const GO: RouteFiles = RouteFiles {
         owners: &[],
     }],
     skipped: &["vendor", "node_modules", "testdata"],
+    copied_by_builds: false,
     generated: &[],
     constants: &[],
 };
@@ -261,6 +270,7 @@ const KTOR: RouteFiles = RouteFiles {
     extensions: &["kt"],
     rules: &[RouteRule { words: &["io.ktor."], owners: &[] }],
     skipped: PACKAGES,
+    copied_by_builds: false,
     generated: &[],
     constants: &["const val ", "= \"/", "= \"$"],
 };
@@ -274,6 +284,7 @@ const JVM_STRINGS: RouteFiles = RouteFiles {
     extensions: &["java", "kt"],
     rules: &[RouteRule { words: &["FeignClient", "RestTemplate", "WebClient", "RestClient", "wiremock"], owners: &[] }],
     skipped: PACKAGES,
+    copied_by_builds: false,
     generated: &[],
     constants: &["static final String ", "const val "],
 };
@@ -281,7 +292,8 @@ const JVM_STRINGS: RouteFiles = RouteFiles {
 const CONFIGS: RouteFiles = RouteFiles {
     extensions: &["conf"],
     rules: &[RouteRule { words: &[""], owners: &[] }],
-    skipped: &["build", "target", "node_modules"],
+    skipped: &["node_modules"],
+    copied_by_builds: true,
     generated: &[],
     constants: &[],
 };
@@ -295,7 +307,8 @@ const RUST: RouteFiles = RouteFiles {
         words: &["axum", "Router", "::router", "::routes", "utoipa", "&str = \"/", "[package]", "[workspace"],
         owners: &[],
     }],
-    skipped: &["target", "tests", "benches", "node_modules"],
+    skipped: &["tests", "benches", "node_modules"],
+    copied_by_builds: true,
     generated: &[],
     constants: &[],
 };
@@ -384,10 +397,13 @@ fn read_source(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
-/// Offers a file, `relative` to the scanned folder, to each kind; it is read once.
-fn consider(found: &[Found], relative: &Path, path: &Path) {
+/// Offers a file of the scanned folder `root` to each kind; it is read once.
+fn consider(found: &[Found], root: &Path, path: &Path) {
+    let relative = path.strip_prefix(root).unwrap_or(path);
+    let built = LazyCell::new(|| ide_core::folders::in_output_dir(root, path));
     let mut text = None;
-    for found in found.iter().filter(|f| f.kind.declares_routes(relative) && !f.is_full()) {
+    let takes = |kind: &RouteFiles| kind.declares_routes(relative) && !(kind.copied_by_builds && *built);
+    for found in found.iter().filter(|f| takes(&f.kind) && !f.is_full()) {
         let Some(text) = text.get_or_insert_with(|| read_source(path)) else { return };
         found.consider(path, text);
     }
@@ -410,14 +426,14 @@ fn sources_of(root: &Path, excludes: &[String], kinds: &[RouteFiles]) -> Vec<Vec
         {
             builds.push(dir.to_path_buf());
         }
-        consider(&found, path.strip_prefix(root).unwrap_or(path), path);
+        consider(&found, root, path);
     });
     let mut builds = builds.into_inner().unwrap_or_default();
     builds.sort();
     builds.dedup();
     let gathered = found.into_iter().map(|found| {
         for (dir, generated) in builds.iter().flat_map(|dir| found.kind.generated.iter().map(move |g| (dir, g))) {
-            walk_generated(&dir.join(generated), &found, 0);
+            walk_generated(root, &dir.join(generated), &found, 0);
         }
         found.read_constants();
         let mut files = found.files.into_inner().unwrap_or_default();
@@ -436,15 +452,15 @@ fn sources_of(root: &Path, excludes: &[String], kinds: &[RouteFiles]) -> Vec<Vec
 
 /// The sources under a generated-source folder. Generators write a shallow tree (`openapi/src/
 /// main/java/<package>`), so the depth is bounded instead of following VCS rules.
-fn walk_generated(dir: &Path, found: &Found, depth: usize) {
+fn walk_generated(root: &Path, dir: &Path, found: &Found, depth: usize) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let Ok(file_type) = entry.file_type() else { continue };
         let path = entry.path();
         if file_type.is_dir() && depth < 16 {
-            walk_generated(&path, found, depth + 1);
+            walk_generated(root, &path, found, depth + 1);
         } else if file_type.is_file() {
-            consider(std::slice::from_ref(found), &path, &path);
+            consider(std::slice::from_ref(found), root, &path);
         }
     }
 }
@@ -465,6 +481,7 @@ const CLIENTS: RouteFiles = RouteFiles {
     extensions: &["java", "kt"],
     rules: &[RouteRule { words: &["FeignClient", "RestTemplate", "WebClient", "RestClient"], owners: &[] }],
     skipped: PACKAGES,
+    copied_by_builds: false,
     generated: &[],
     constants: &[],
 };
@@ -801,6 +818,7 @@ const PYTHON_CLIENTS: RouteFiles = RouteFiles {
         owners: &[],
     }],
     skipped: PACKAGES,
+    copied_by_builds: false,
     generated: &[],
     constants: &[],
 };
@@ -1196,6 +1214,29 @@ mod tests {
             .map(|f| Path::new(&*f.path).strip_prefix(tmp.path()).unwrap().to_string_lossy().replace('\\', "/"))
             .collect();
         assert_eq!(found, ["go.mod", "main.go", "server/mux.go", "server/paths.go", "server/routes.go"]);
+    }
+
+    #[test]
+    fn routes_in_source_folders_named_like_output_are_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let write = |path: &str, text: &str| {
+            let path = tmp.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write("package.json", "{}");
+        write("src/build/routes.js", "import express from 'express';");
+        write("dist/routes.js", "import express from 'express';");
+        write("Cargo.toml", "[package]");
+        write("src/target/mod.rs", "use axum::Router;");
+        write("target/debug/build/gen.rs", "use axum::Router;");
+        let found = |kind| {
+            let files = sources_in(tmp.path(), &[], kind);
+            let relative = |f: &RouteSource| f.path.strip_prefix(tmp.path()).unwrap().to_path_buf();
+            files.iter().map(relative).collect::<Vec<_>>()
+        };
+        assert_eq!(found(NODE), [Path::new("src/build/routes.js")]);
+        assert_eq!(found(RUST), [Path::new("Cargo.toml"), Path::new("src/target/mod.rs")]);
     }
 
     #[test]
