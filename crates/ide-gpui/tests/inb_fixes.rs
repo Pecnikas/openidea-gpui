@@ -51,15 +51,15 @@ fn a_request_opened_from_the_history_cannot_be_run_again_as_another_one(cx: &mut
     let ws = rig.ws.clone();
     let path = rig.project().join("r.http");
     for method in ["GET", "POST"] {
-        let source = ide_gpui::httpclient::Source {
+        let source = ide_gpui::http::httpclient::Source {
             path: path.clone(),
             text: format!("{method} http://127.0.0.1:{port}/{method}\n\nx\n"),
             index: 0,
         };
         rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.http_send(source, window, cx)));
         let view =
-            rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(ide_gpui::httpclient::TAB_KEY)).unwrap();
-        let view = view.downcast::<ide_gpui::httpclient::ResponseView>().unwrap();
+            rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(ide_gpui::http::httpclient::TAB_KEY)).unwrap();
+        let view = view.downcast::<ide_gpui::http::httpclient::ResponseView>().unwrap();
         rig.until("the response", |cx| view.read_with(cx, |v, _| !v.running && v.exchange.is_some()));
     }
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.http_history(window, cx)));
@@ -71,8 +71,9 @@ fn a_request_opened_from_the_history_cannot_be_run_again_as_another_one(cx: &mut
             c.pick(window, cx)
         })
     });
-    let view = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(ide_gpui::httpclient::TAB_KEY)).unwrap();
-    let view = view.downcast::<ide_gpui::httpclient::ResponseView>().unwrap();
+    let view =
+        rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(ide_gpui::http::httpclient::TAB_KEY)).unwrap();
+    let view = view.downcast::<ide_gpui::http::httpclient::ResponseView>().unwrap();
     rig.until("the old exchange", |cx| {
         view.read_with(cx, |v, _| v.exchange.as_ref().is_some_and(|e| e.request.method == "GET"))
     });

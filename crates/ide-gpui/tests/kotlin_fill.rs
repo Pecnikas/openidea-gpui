@@ -22,7 +22,7 @@ fn fill(label: &str, snippet: &str) -> KotlinFill {
 fn open(
     rig: &mut Rig,
     name: &str,
-) -> (gpui_kit::Entity<ide_gpui::editor::DocView>, gpui_kit::Entity<gpui_kit::component::input::EditorState>) {
+) -> (gpui_kit::Entity<ide_gpui::edit::editor::DocView>, gpui_kit::Entity<gpui_kit::component::input::EditorState>) {
     let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -97,7 +97,7 @@ fn notes(rig: &Rig) -> usize {
     rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).log().len())
 }
 
-fn right_click_in_the_text(rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::editor::DocView>) {
+fn right_click_in_the_text(rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::edit::editor::DocView>) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let (row, code) = state.read_with(&rig.cx, |s, _| {
         let (x, width) = s.gutter_column_span(gpui_kit::component::input::GutterColumn::FoldIcons).unwrap();
@@ -132,7 +132,7 @@ fn dispatch(
 #[gpui_kit::test]
 fn the_action_runs_in_a_kotlin_file_and_leaves_the_text_alone_without_a_server(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.kt", SRC.as_bytes())]);
-    let (state, before) = dispatch(&mut rig, "a.kt", ide_gpui::kotlinfill::FillMissingArguments);
+    let (state, before) = dispatch(&mut rig, "a.kt", ide_gpui::lang::jvm::kotlin::kotlinfill::FillMissingArguments);
     let ws = rig.ws.clone();
     rig.until("the answer", |cx| ws.read_with(cx, |w, cx| w.overlay().read(cx).log().len() > before));
     assert_eq!(text(&rig, &state).0, SRC);
@@ -141,7 +141,7 @@ fn the_action_runs_in_a_kotlin_file_and_leaves_the_text_alone_without_a_server(c
 #[gpui_kit::test]
 fn the_action_does_nothing_in_other_languages(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.rs", SRC.as_bytes())]);
-    let (state, before) = dispatch(&mut rig, "a.rs", ide_gpui::kotlinfill::FillAllArguments);
+    let (state, before) = dispatch(&mut rig, "a.rs", ide_gpui::lang::jvm::kotlin::kotlinfill::FillAllArguments);
     rig.cx.run_until_parked();
     rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
     assert_eq!((notes(&rig), text(&rig, &state).0.as_str()), (before, SRC));

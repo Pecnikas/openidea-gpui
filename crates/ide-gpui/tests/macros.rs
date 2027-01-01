@@ -4,10 +4,10 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::TestAppContext;
-use ide_gpui::recorder::{PlayLastMacro, StartRecordingMacro, StopRecordingMacro};
+use ide_gpui::edit::recorder::{PlayLastMacro, StartRecordingMacro, StopRecordingMacro};
 
 fn open(rig: &mut Rig, name: &str) {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();

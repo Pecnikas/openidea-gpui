@@ -18,7 +18,7 @@ pub(crate) struct Spec {
     pub language: LanguageFn,
     /// `queries/<name>/outline.scm`; see `queries/README.md` for the capture vocabulary.
     pub outline: &'static str,
-    /// The grammar's `highlights.scm`, for languages without a CodeMirror mode.
+    /// The grammar's `highlights.scm`, for languages highlighted from the syntax tree.
     pub highlights: Option<Highlights>,
     /// Node kinds folded when they span several lines (in addition to every
     /// bracket-delimited node, which is folded generically).

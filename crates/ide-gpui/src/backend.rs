@@ -4,7 +4,7 @@
 //! them (document edits) travel through one channel to a single foreground task, which emits them
 //! from [`Events`]; the UI thread never waits for the host.
 
-use crate::recovery::Store;
+use crate::app::recovery::Store;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui_kit::{App, AppContext as _, Entity, EventEmitter, Global, Task, WeakEntity};
@@ -117,7 +117,7 @@ pub enum BackendEvent {
     /// What Settings › Files cleans in the text about to be written.
     SaveClean {
         doc: DocId,
-        found: crate::saveclean::Cleaning,
+        found: crate::edit::saveclean::Cleaning,
     },
     /// The host undid (or redid) the refactoring `id` over all its files.
     Refactored {
@@ -187,8 +187,8 @@ impl Core {
             if tokio::time::timeout(limit, stop).await.is_err() {
                 tracing::warn!("the host did not stop within {limit:?}");
             }
-            crate::android::attach::close_all();
-            crate::daemons::stop_owned();
+            crate::lang::mobile::android::attach::close_all();
+            crate::lang::jvm::build::daemons::stop_owned();
             core.host.web.remove_html();
             done.send(()).ok();
         });
@@ -339,7 +339,7 @@ impl Backend {
     }
 
     pub fn init(cx: &mut App, dirs: Dirs) -> IdeResult<()> {
-        crate::typedlayout::init(cx);
+        crate::ui::typedlayout::init(cx);
         let runtime = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(4)
@@ -442,7 +442,7 @@ impl Backend {
             }
         })
         .detach();
-        crate::recorder::init(dirs.data.join("macros.json"), cx);
+        crate::edit::recorder::init(dirs.data.join("macros.json"), cx);
         cx.set_global(Shared {
             recent: Arc::new(RecentProjects::load(&dirs.config)),
             store: Store::new(dirs.data.join("recovery")),
@@ -482,7 +482,7 @@ impl Backend {
         let (notices, events) = unbounded();
         let authorize = {
             let (trust, location) = (local.trust.clone(), location.to_owned());
-            Box::new(move || crate::remote::check_trust(&trust, &location))
+            Box::new(move || crate::infra::remote::check_trust(&trust, &location))
         };
         let link = RemoteLink::new(runtime.clone(), authorize, sink_for(&label), move |event| {
             notices.unbounded_send(event).ok();
@@ -673,7 +673,7 @@ impl Backend {
             host.wait_closes().await;
             let others = core.labels.lock().map(|l| l.clone()).unwrap_or_default();
             if !others.iter().any(|l| host.project(l).is_ok_and(|p| is_gradle(&p.root))) {
-                crate::daemons::stop_owned();
+                crate::lang::jvm::build::daemons::stop_owned();
             }
         });
     }

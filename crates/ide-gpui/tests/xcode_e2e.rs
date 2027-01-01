@@ -7,9 +7,9 @@ mod common;
 
 use common::Rig;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::debug::Debugger;
-use ide_gpui::run::Run;
-use ide_gpui::testtree::TestPanel;
+use ide_gpui::debugger::debug::Debugger;
+use ide_gpui::exec::run::Run;
+use ide_gpui::testing::testtree::TestPanel;
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -170,7 +170,7 @@ fn panel(rig: &Rig, tab: usize) -> Entity<TestPanel> {
 
 fn wait_counts(rig: &mut Rig, tab: usize, passed: u32, failed: u32) {
     let p = panel(rig, tab);
-    let ok = |c: ide_gpui::testtree::Counts| c.passed == passed && c.failed == failed;
+    let ok = |c: ide_gpui::testing::testtree::Counts| c.passed == passed && c.failed == failed;
     let end = Instant::now() + Duration::from_secs(120);
     while !p.read_with(&rig.cx, |p, _| ok(p.counts())) {
         let counts = p.read_with(&rig.cx, |p, _| p.counts());
@@ -233,7 +233,7 @@ fn xctest_and_swift_testing_results_fill_the_tree_and_rerun_failed_runs_only_the
     assert_eq!(names.len(), 2, "{failed:?}");
     assert!(names.iter().all(|n| n.contains("eliberatelyFails")), "{failed:?}");
 
-    let rerun = ide_gpui::testtree::rerun_failed(&config, &failed).expect("a rerun");
+    let rerun = ide_gpui::testing::testtree::rerun_failed(&config, &failed).expect("a rerun");
     assert_eq!(rerun.args.iter().filter(|a| a.starts_with("-only-testing:")).count(), 2, "{:?}", rerun.args);
     rig.cx.update(|_, cx| runs.update(cx, |r, cx| r.start(rerun, cx)));
     let tab = last_tab(&rig);

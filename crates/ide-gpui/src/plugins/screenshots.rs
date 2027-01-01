@@ -1,8 +1,8 @@
 //! The screenshots of a plugin, installed or listed in the marketplace, one at a time in a dialog.
 
+use crate::app::locale::{messages, text};
 use crate::backend::Backend;
-use crate::locale::{messages, text};
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, IconName, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -70,7 +70,7 @@ fn shot(s: PluginScreenshot) -> Option<Shot> {
     use base64::Engine as _;
     let format = ImageFormat::from_mime_type(&s.mime)?;
     let bytes = base64::engine::general_purpose::STANDARD.decode(&s.data).ok()?;
-    let alt = localized(&s.alt, &s.alt_locales, crate::locale::tag()).to_owned();
+    let alt = localized(&s.alt, &s.alt_locales, crate::app::locale::tag()).to_owned();
     Some(Shot { image: Arc::new(Image::from_bytes(format, bytes)), alt })
 }
 

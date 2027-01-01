@@ -34,7 +34,7 @@ fn setup(
         std::fs::create_dir_all(root.join(".openidea")).unwrap();
         std::fs::write(root.join(".openidea/settings.toml"), settings).unwrap();
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = dunce::canonicalize(rig.project()).unwrap().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -250,7 +250,7 @@ fn undo_and_redo_that_bring_back_the_semicolon_ask_nothing(cx: &mut TestAppConte
 }
 
 /// A second view of the file, focused, its caret at the end; returns it.
-fn split(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::editor::DocView> {
+fn split(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::edit::editor::DocView> {
     rig.cx.simulate_keystrokes("cmd-\\");
     let ws = rig.ws.clone();
     rig.until("two live views", move |cx| {

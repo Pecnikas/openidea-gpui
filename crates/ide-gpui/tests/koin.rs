@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;
-use ide_gpui::lsp::{GotoRelated, IntelEvent};
+use ide_gpui::code::lsp::{GotoRelated, IntelEvent};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -57,7 +57,7 @@ fn ask(rig: &mut Rig, file: &str, before: &str) {
 fn related_symbol_connects_requests_and_definitions(cx: &mut TestAppContext) {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kotlin-koin");
     let mut rig = rig_prepared(cx, &[], false, |project| copy_dir(&fixture, project));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let picked: Rc<RefCell<Option<Vec<String>>>> = Rc::default();
     let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
@@ -89,7 +89,7 @@ fn related_symbol_connects_requests_and_definitions(cx: &mut TestAppContext) {
             w.active_editor(cx).is_some_and(|v| {
                 let v = v.read(cx);
                 let s = v.state.read(cx);
-                v.path == want && ide_gpui::lsp::pos_at(s.text(), s.cursor()).line == 8
+                v.path == want && ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line == 8
             })
         })
     });
