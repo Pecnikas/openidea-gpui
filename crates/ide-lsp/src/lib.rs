@@ -10,12 +10,12 @@
 
 mod manager;
 pub(crate) use manager::completion::COMPLETION_TIMEOUT;
-pub(crate) use manager::configuration::config_mentions;
-pub(crate) use manager::lifecycle::typescript_status_version;
-pub(crate) use manager::lookup::{is_local_jdtls, shared_builds};
 pub(crate) use manager::navigation::{goto_is_empty, goto_method};
 pub(crate) use manager::rename::{RENAME_ATTEMPTS, RENAME_RETRY_DELAY};
 pub(crate) use manager::requests::{Decoding, STALE_RETRY_DELAY, is_timeout, rpc_err, unsupported};
+pub(crate) use manager::servers::configuration::config_mentions;
+pub(crate) use manager::servers::lifecycle::typescript_status_version;
+pub(crate) use manager::servers::lookup::{is_local_jdtls, shared_builds};
 mod features;
 mod languages;
 mod protocol;

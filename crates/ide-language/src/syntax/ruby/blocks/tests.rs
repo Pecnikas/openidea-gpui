@@ -1,4 +1,3 @@
-
 use crate::syntax::ruby::conditions::tests::{becomes, nothing, rewrite_at};
 
 const TO_DO: &str = "{ } -> do end";

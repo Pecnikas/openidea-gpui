@@ -1,6 +1,6 @@
 //! Installs in progress: a second request joins the first.
 
-use super::*;
+use crate::*;
 
 /// An in-flight install another request can join: extra callers subscribe to
 /// its event stream, share its cancellation (any caller cancels it) and wait
