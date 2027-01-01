@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*"]
 # Plugins and the guest SDK build for wasm32-wasip2 in their own workspaces.
-exclude = ["sdk", "plugins", "vendor"]
+exclude = ["fuzz", "sdk", "plugins", "vendor"]
 
 [workspace.package]
 version = "0.1.56"
@@ -16,6 +16,7 @@ authors = ["OpenIDEA contributors"]
 ide-core = { path = "crates/ide-core" }
 ide-vfs = { path = "crates/ide-vfs" }
 ide-text = { path = "crates/ide-text" }
+ide-edit = { path = "crates/ide-edit" }
 ide-language = { path = "crates/ide-language" }
 ide-index = { path = "crates/ide-index" }
 ide-syntax = { path = "crates/ide-syntax" }

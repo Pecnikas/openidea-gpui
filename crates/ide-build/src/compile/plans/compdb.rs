@@ -7,6 +7,7 @@ use crate::compile::output::normalize;
 use crate::compile::output::parse::{DirectoryChange, directory_change};
 use crate::compile::plans::native::MAKEFILES;
 use crate::process::{self, Stream};
+use ide_core::atomic_file::write_atomic_unsynced;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -77,7 +78,8 @@ pub fn generate(
                 return Err(IdeError::invalid(format!("make -n failed: {}", crate::sync::error_summary(&out))));
             }
             let json = serde_json::to_string_pretty(&entries).map_err(|e| IdeError::internal(e.to_string()))?;
-            std::fs::write(&path, json + "\n")?;
+            // clangd watches the file and must not read a part of it.
+            write_atomic_unsynced(&path, (json + "\n").as_bytes())?;
             entries.len()
         }
         // Both write the file even when a target fails (`-k` builds the rest).
@@ -260,6 +262,8 @@ fn commands(line: &str) -> Vec<Vec<String>> {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+    #[cfg(unix)]
+    use ide_core::needs;
 
     fn lines(text: &str) -> Vec<String> {
         text.lines().map(str::to_owned).collect()
@@ -330,5 +334,33 @@ mod tests {
         let ends = if cfg!(windows) { Path::new(file).ends_with("src/a.c") } else { file.ends_with("src/a.c") };
         assert!(ends, "{file}");
         assert!(json[0]["arguments"].as_array().unwrap().iter().any(|a| a == "-Iinclude"));
+    }
+
+    /// clangd has the file open or opens it at any moment.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_database_replaces_the_old_one_at_once() {
+        use std::io::Read;
+
+        let Some(make) = needs::program("make") else { return };
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(FILE);
+        std::fs::write(tmp.path().join("Makefile"), "a.o: a.c\n\tcc -c a.c -o a.o\n").unwrap();
+        std::fs::write(tmp.path().join("a.c"), "").unwrap();
+        std::fs::write(&path, "the old database").unwrap();
+        let mut reader = std::fs::File::open(&path).unwrap();
+        // No `bear` or `compiledb` here: these write the file themselves.
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        std::os::unix::fs::symlink(make, bin.join("make")).unwrap();
+        let env = BTreeMap::from([("PATH".to_owned(), bin.to_str().unwrap().to_owned())]);
+
+        let database = generate(tmp.path(), &env, &CancellationToken::new(), |_, _| {}).unwrap();
+
+        assert_eq!(database.entries, 1);
+        let mut seen = String::new();
+        reader.read_to_string(&mut seen).unwrap();
+        assert_eq!(seen, "the old database");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("a.c"));
     }
 }

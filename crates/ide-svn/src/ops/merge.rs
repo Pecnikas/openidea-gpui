@@ -111,7 +111,7 @@ pub(super) fn parse_svn_action_line(line: &str) -> Option<(u8, u8, u8)> {
     }
 }
 
-pub(super) fn parse_merge_output(lines: Vec<String>) -> MergeResult {
+pub(crate) fn parse_merge_output(lines: Vec<String>) -> MergeResult {
     let mut res = MergeResult { output: lines, ..MergeResult::default() };
     for line in &res.output {
         if let Some((col0, col1, col3)) = parse_svn_action_line(line) {

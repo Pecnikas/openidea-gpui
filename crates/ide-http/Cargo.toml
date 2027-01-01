@@ -46,6 +46,10 @@ psl = "2.1"
 rquickjs = { version = "0.15", default-features = true, features = ["classes", "properties"] }
 
 # rquickjs ships no prebuilt QuickJS bindings for Android: generate them (needs libclang).
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
+
 [target.'cfg(target_os = "android")'.dependencies]
 rquickjs = { version = "0.15", features = ["bindgen"] }
 
