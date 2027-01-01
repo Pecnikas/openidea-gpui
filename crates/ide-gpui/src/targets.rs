@@ -1324,9 +1324,10 @@ pub fn script(rel: &str) -> Option<Target> {
         .then(|| Target { row: 0, kind: Kind::Main, name: name.to_owned(), path: Vec::new() })
 }
 
-/// [`script`] for a file whose text is `text`: a `.tsx` file runs as a script only when it has no JSX.
+/// [`script`] for a file whose text is `text`: a `.tsx` file runs as a script only when it has no JSX. A Python file
+/// runs too, or its tests do (see [`crate::python::whole_file`]).
 pub fn script_in(rel: &str, text: &str) -> Option<Target> {
-    script(rel).filter(|_| !rel.ends_with(".tsx") || !has_jsx(text))
+    script(rel).or_else(|| crate::python::whole_file(rel, text)).filter(|_| !rel.ends_with(".tsx") || !has_jsx(text))
 }
 
 /// Whether `text` has a JSX element: a closing tag (`</div`, `</>`), a self-closing one (`/>`) or a fragment (`<>`).
