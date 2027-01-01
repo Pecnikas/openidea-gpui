@@ -1679,6 +1679,24 @@ fn push_can_skip_a_failing_pre_push_hook() {
     assert_eq!(fx.head(), fx.git(&["rev-parse", "origin/main"]));
 }
 
+/// A hook in Java refuses file names that the character set of its locale lacks; Git's own messages stay English.
+#[cfg(target_os = "linux")]
+#[test]
+fn hooks_run_with_a_utf8_character_set() {
+    let Some(locale) = ide_core::needs::on_path("locale") else { return };
+    let fx = Fixture::new();
+    let hook = fx.path(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, format!("#!/bin/sh\n{} >seen\n{0} charmap >>seen\n", locale.display())).unwrap();
+    ide_core::script::make_executable(&hook);
+    fx.write("отчёт.txt", "a\n");
+    fx.git(&["add", "отчёт.txt"]);
+    fx.repo().commit("Отчёт", false, false).unwrap();
+    let seen = std::fs::read_to_string(fx.path("seen")).unwrap();
+    assert!(seen.ends_with("UTF-8\n"), "{seen}");
+    assert!(seen.contains("LANG=C\n") && seen.contains("LC_MESSAGES=\"C\"\n"), "{seen}");
+}
+
 #[test]
 fn force_push_without_lease_overwrites_a_remote_that_moved() {
     let (fx, bare) = Fixture::with_origin();
