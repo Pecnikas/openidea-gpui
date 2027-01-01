@@ -1,4 +1,5 @@
 use ide_core::editor_settings::LanguageCodeStyle;
+use ide_core::json::object_at;
 use ide_core::settings::LanguageServerSettings;
 use ide_core::{IdeResult, Pos, Range, TextEdit};
 use ide_language::LanguageServerConfig;
@@ -171,15 +172,16 @@ pub fn configure_formatter(
         "profile": inherited.pointer("/java/format/settings/profile").cloned().unwrap_or(json!("")),
     });
     let mut settings = cfg.settings.take().unwrap_or_else(|| json!({}));
-    settings["java"]["format"]["settings"] = formatter_overrides(defaults, overrides);
-    settings["java"]["sources"]["organizeImports"] = organize_imports_settings(style, &inherited);
+    object_at(&mut settings, &["java", "format"]).insert("settings".into(), formatter_overrides(defaults, overrides));
+    object_at(&mut settings, &["java", "sources"])
+        .insert("organizeImports".into(), organize_imports_settings(style, &inherited));
     cfg.settings = Some(settings);
     let Some(style) = style else { return Ok(()) };
     let overridden = style_settings(style);
     let (path, profile) = match style.formatter.as_deref() {
         Some("intellij") => {
             let path = data_dir.join("lsp/jdtls").join(profile_file("intellij", overridden.as_deref()));
-            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::create_dir_all(path.parent().unwrap_or(data_dir))?;
             let xml = match overridden {
                 Some(overridden) => patch_profile_xml(XML.to_owned(), &overridden),
                 None => XML.to_owned(),
@@ -212,7 +214,7 @@ pub fn configure_formatter(
             // width. Without an override the built-in style stays.
             let Some(overridden) = overridden else { return Ok(()) };
             let path = data_dir.join("lsp/jdtls").join(profile_file("style", Some(&overridden)));
-            std::fs::create_dir_all(path.parent().unwrap())?;
+            std::fs::create_dir_all(path.parent().unwrap_or(data_dir))?;
             let xml = style_profile_xml(&overridden);
             if std::fs::read_to_string(&path).ok().as_deref() != Some(xml.as_str()) {
                 ide_vfs::write_atomic(&path, xml.as_bytes())?;
@@ -221,13 +223,8 @@ pub fn configure_formatter(
         }
     };
     let mut settings = cfg.settings.take().unwrap_or_else(|| json!({}));
-    settings["java"]["format"]["settings"] = formatter_overrides(
-        json!({
-            "url": crate::protocol::uri::path_to_uri_string(&path),
-            "profile": profile,
-        }),
-        overrides,
-    );
+    let format = json!({ "url": crate::protocol::uri::path_to_uri_string(&path), "profile": profile });
+    object_at(&mut settings, &["java", "format"]).insert("settings".into(), formatter_overrides(format, overrides));
     cfg.settings = Some(settings);
     Ok(())
 }

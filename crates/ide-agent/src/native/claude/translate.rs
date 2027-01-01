@@ -5,7 +5,7 @@
 //! Agent tool use that launched them: their messages carry it as `parent_tool_use_id`.
 
 use super::tools;
-use crate::{BACKGROUND_TASKS_UPDATE, LIMITS_UPDATE, OUTPUT_PATH, RETRY_UPDATE};
+use crate::acp::openidea::{BACKGROUND_TASKS_UPDATE, LIMITS_UPDATE, OUTPUT_PATH, RETRY_UPDATE};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};

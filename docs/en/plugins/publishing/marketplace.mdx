@@ -1,30 +1,25 @@
 ---
 title: "Publish to the marketplace"
-description: "How the default marketplace is built, official versus community plugins, and how to list your plugin through the community registry."
+description: "How the default marketplace is built, official versus community plugins, and how to sign and publish your own plugin."
 ---
 
-The IDE's default marketplace is the `plugins-index.json` attached to the latest OpenIDEA release. Users browse it in **Settings › Plugins › Marketplace**, filter by category, and install with one click. It lists two kinds of plugins.
+The IDE's default marketplace is the `plugins-index.json` attached to the latest OpenIDEA release. Users browse it in **Settings › Plugins › Marketplace**, filter by category, and install with one click. It lists the official plugins.
 
-|                     | Official                                                                                                         | Community                                                                             |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Ids                 | `openidea.*`                                                                                                     | The author's publisher prefix, for example `alice.*`                                  |
-| Source              | [`plugins/official/`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official) in the OpenIDEA repository | The author's own repository                                                           |
-| Built and signed by | The OpenIDEA release workflow, with the official key                                                             | The author, with their own key                                                        |
-| Listed through      | Each release                                                                                                     | The registry, [l0ng-ai/openidea-plugins](https://github.com/l0ng-ai/openidea-plugins) |
-| Purpose             | Examples of the plugin API, kept working as it changes                                                           | Plugins for real use                                                                  |
+|                     | Official | Community |
+| --- | --- | --- |
+| Ids | `openidea.*` | The author's publisher prefix, for example `alice.*` |
+| Source | [`plugins/official/`](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official) in the OpenIDEA repository | The author's own repository |
+| Built and signed by | The OpenIDEA release workflow, with the official key | The author, with their own key |
+| Installed from | The default marketplace | The package file, or a marketplace of the author's own |
+| Purpose | Examples of the plugin API, kept working as it changes | Plugins for real use |
 
-New official plugins are proposed in an issue first; they cover general needs or show how to use part of the API. A plugin that needs a new extension point brings the extension point to the OpenIDEA repository as its own pull request, and the plugin itself to the registry.
+This project has no registry for community plugins yet, so the default marketplace lists none.
 
-## How the community index reaches users
+New official plugins are proposed in an issue first; they cover general needs or show how to use part of the API. A plugin that needs a new extension point brings the extension point to the OpenIDEA repository as its own pull request, and the plugin stays with its author.
 
-1. You open a pull request in the registry that adds or updates your plugin.
-2. The registry's CI downloads the package, checks its SHA-256, runs `openidea-plugin check` against the latest OpenIDEA release, verifies the signature against your publisher keys, and publishes its own `index.json`.
-3. OpenIDEA's `plugins-index.yml` workflow merges that index into the release's `plugins-index.json` within the hour.
-4. IDEs read the index daily (or right away with **Rescan Plugins** in the gear menu of **Settings › Plugins**), and offer the newest version of each plugin they can load.
+IDEs read the index daily (or right away with **Rescan Plugins** in the gear menu of **Settings › Plugins**), and offer the newest version of each plugin they can load. The index lists the `[[depends]]` of each package, so a plugin installs together with the plugins it requires: the install page shows each one with its own permissions, and nothing is installed when one of them is missing or fails.
 
-The index lists the `[[depends]]` of each package, so a plugin installs together with the plugins it requires: the install page shows each one with its own permissions, and nothing is installed when one of them is missing or fails.
-
-## List a plugin
+## Publish a plugin
 
 <Steps>
   <Step title="Get the tool and a key">
@@ -54,40 +49,18 @@ The index lists the `[[depends]]` of each package, so a plugin installs together
     ```
 
   </Step>
-  <Step title="Open a pull request in the registry">
-    The first time, add your publisher in `publishers/alice.toml`:
-
-    ```toml
-    name = "Alice"
-    owners = ["alice"]                 # GitHub accounts that may change these entries
-    keys = ["<public key>"]            # add new keys here; older ones stay valid
-    revoked-keys = []                  # keys whose packages must no longer install
-    ```
-
-    and the plugin in `plugins/alice.arthas.toml`:
-
-    ```toml
-    repository = "https://github.com/alice/openidea-arthas"
-
-    [[versions]]
-    version = "0.1.0"
-    package = "https://github.com/alice/openidea-arthas/releases/download/v0.1.0/alice.arthas-0.1.0.oiplugin"
-    sha256 = "<sha-256 of the package file>"
-    ```
-
+  <Step title="Tell people how to install it">
+    They download the package and choose **Install Plugin from Disk…**. To offer updates too, list your packages in a
+    [marketplace of your own](/en/plugins/publishing/self-hosted).
   </Step>
 </Steps>
 
-A new version is a pull request that adds another `[[versions]]` table. Keep the earlier ones while older IDEs need them: each version records the plugin API it needs, and an IDE installs the newest version it can load. The index keeps only the newest version per API requirement. Removing the plugin file delists the plugin; installed copies keep working.
-
-The registry's [README](https://github.com/l0ng-ai/openidea-plugins#readme) is the source of truth for these files and its rules. Those rules are summarized in [Policy and security](/en/plugins/publishing/policy#community-registry).
-
 ## Suggested for a project
 
-A registry entry may name up to eight things that make its plugin appear under **Suggested for This Project**, in a `suggest` list above its `[[versions]]` tables:
+A plugin's entry in an index may name up to eight things that make it appear under **Suggested for This Project**, in a `suggest` list:
 
-```toml
-suggest = ["pom.xml", "config/routes.rb", "*.pio"]
+```json
+"suggest": ["pom.xml", "config/routes.rb", "*.pio"]
 ```
 
 - A path, relative to the project, matches that exact file or folder.
@@ -119,7 +92,7 @@ Give the plugin an `icon` (and optionally `icon-dark`) in `plugin.toml`: an SVG 
 
 ## Screenshots
 
-Up to five `[[screenshots]]` in `plugin.toml` show people what the plugin does before they install it. They ship in the package; the registry publishes copies of them when it builds the index. See [the manifest reference](/en/plugins/manifest#screenshots).
+Up to five `[[screenshots]]` in `plugin.toml` show people what the plugin does before they install it. They ship in the package; `openidea-plugin index` publishes copies of them beside the index. See [the manifest reference](/en/plugins/manifest#screenshots).
 
 ## Updates for users
 
