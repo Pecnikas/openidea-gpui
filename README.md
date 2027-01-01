@@ -1,6 +1,6 @@
 # Screenshots: dependency and build files
 
-Taken on `fixtures/dependency-files` at 1280 x 1180. Before: `release/0.5.0` at 8b448a39. After: d34a03ec.
+Taken on `fixtures/dependency-files` at 1280 x 1180. Before: `release/0.5.0` at 8b448a39. After: 7cfcae99. The pictures under Actions are of d34a03ec: the colours have changed since, the actions have not.
 
 ## go-go.mod
 
