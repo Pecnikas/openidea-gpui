@@ -4928,5 +4928,14 @@
   "Elided lifetimes": "Опущенные времена жизни",
   "Implicit borrows and dereferences": "Неявные заимствования и разыменования",
   "Binding modes of patterns": "Режимы связывания в образцах",
-  "Values of enum variants": "Значения вариантов перечислений"
+  "Values of enum variants": "Значения вариантов перечислений",
+  "Nextest profile": "Профиль nextest",
+  "Retries": "Повторы",
+  "Retries must be a number": "Повторы нужно указать числом",
+  "Test filter (-E)": "Фильтр тестов (-E)",
+  "Expand Macros in File": "Раскрыть макросы в файле",
+  "Expand Macros in Module": "Раскрыть макросы в модуле",
+  "Expanding {name}": "Раскрытие {name}",
+  "The file is in no Cargo package": "Файл не входит ни в один пакет Cargo",
+  "The file is in no target of its Cargo package": "Файл не входит ни в одну цель своего пакета Cargo"
 }

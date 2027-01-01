@@ -146,7 +146,8 @@ fn a_name_that_only_looks_like_a_parameter_is_left_alone() {
 
 #[test]
 fn the_modules_around_a_place_of_a_rust_file() {
-    let text = "fn a() {}\nmod b;\nmod c {\n    /// Doc.\n    #[cfg( test )]\n    mod d { fn e() {} }\n    fn f() {}\n}\n";
+    let text =
+        "fn a() {}\nmod b;\nmod c {\n    /// Doc.\n    #[cfg( test )]\n    mod d { fn e() {} }\n    fn f() {}\n}\n";
     let at = |what: &str| {
         let (names, tests) = SYNTAX.rust_modules_at(text, text.find(what).unwrap());
         (names.join("::"), tests)
