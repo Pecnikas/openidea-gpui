@@ -38,12 +38,12 @@ fn wanted(cell: &str, plain: &str) -> String {
 }
 
 fn styles(language: &str, text: &str, theme: &HighlightThemeStyle) -> Vec<(std::ops::Range<usize>, HighlightStyle)> {
-    if language == "properties" {
-        let of = |(range, name): (_, &str)| (range, theme.syntax.style_in(language, name).unwrap_or_default());
-        return crate::linehl::properties(text).2.into_iter().map(of).collect();
-    }
     let mut own = (*HighlightTheme::default_dark()).clone();
     own.style = theme.clone();
+    if language == "properties" {
+        let tokens = crate::linehl::properties(text).2;
+        return crate::helm::token_styles(language, &tokens, &(0..text.len()), &own);
+    }
     let mut highlighter = SyntaxHighlighter::new(language);
     highlighter.update(None, &Rope::from_str(text), None);
     highlighter.styles(&(0..text.len()), &own)
