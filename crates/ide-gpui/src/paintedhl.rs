@@ -103,8 +103,8 @@ impl Lexemes {
     fn has_word(&self, range: &Range<usize>) -> bool {
         // The styles of a tree that is behind the text may end inside a character.
         let end = range.end.min(self.text.len());
-        let start = self.text.clip_offset(range.start.min(end), Bias::Left);
-        self.text.slice(start..self.text.clip_offset(end, Bias::Right)).chars().any(char::is_alphanumeric)
+        let start = self.text.floor_char_boundary(range.start.min(end));
+        self.text.slice(start..self.text.ceil_char_boundary(end)).chars().any(char::is_alphanumeric)
     }
 
     fn paints(&self) -> &Paints {
