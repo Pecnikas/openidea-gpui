@@ -52,8 +52,8 @@ pub use model::branch::{
 };
 pub use model::changelist::{BackendChangelist, Changelist, ChangelistState};
 pub use model::commit::{
-    AmendTarget, CommitOptions, LargeCommitFile, PartialCommitFile, PartialCommitHunk, PreparedPartialCommit,
-    PushBranchOptions, PushOptions, PushTags, Stash, StashApplyOutcome, StashApplyResult,
+    AmendTarget, CommitNote, CommitOptions, LargeCommitFile, PartialCommitFile, PartialCommitHunk,
+    PreparedPartialCommit, PushBranchOptions, PushOptions, PushTags, Stash, StashApplyOutcome, StashApplyResult,
 };
 pub use model::conflict::{ConflictDetail, ConflictKind, ConflictSide, MergeSides, MergeVersions};
 pub use model::history::{
