@@ -1,0 +1,12 @@
+# The runner's settings inside the containers; a store the container's user may write.
+[store]
+dir = "target/testenv/store"
+
+[profile.testenv]
+slow-timeout = { period = "60s", terminate-after = 8 }
+leak-timeout = "2s"
+failure-output = "final"
+fail-fast = false
+
+[profile.testenv.junit]
+path = "junit.xml"

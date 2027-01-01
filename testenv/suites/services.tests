@@ -1,0 +1,45 @@
+# <crate> <target> <test> [NAME=value ...] [no-groups]
+ide-db clickhouse clickhouse_cloud_manager_catalogs_and_session_table
+ide-db clickhouse clickhouse_named_console_sessions_run_concurrently_and_preserve_state
+ide-db jdbc a_lost_session_reconnects_on_the_next_statement
+ide-db jdbc anonymous_jdbc_databases_stay_shared_across_consoles
+ide-db jdbc clickhouse_vendor_driver_reads_catalog_and_results
+ide-db jdbc duckdb_consoles_share_catalog_but_isolate_transactions_and_temporary_tables
+ide-db jdbc duckdb_custom_driver_through_database_manager
+ide-db jdbc duckdb_named_catalog_page_uses_the_source_session_and_exact_names
+ide-db jdbc duckdb_named_file_enforces_read_only_at_open
+ide-db jdbc duckdb_named_memory_lives_until_disconnect
+ide-db jdbc unresponsive_console_cancellation_keeps_other_jdbc_connections
+ide-db jdbc unresponsive_driver_closes_before_reconnect
+ide-db lib clickhouse::tests::clickhouse_cloud_transport
+ide-db lib clickhouse::tests::clickhouse_live_http_session_settings
+ide-db lib jdbc::tests::duckdb_live_catalog_metadata_is_scoped_to_the_requested_namespace
+ide-db lib workspace::tests::workspace_engine_joins_exact_keys_nulls_and_empty_inputs
+ide-db lib workspace_input::tests::clickhouse_workspace_refuses_truncated_reads
+ide-db lib workspace_input::tests::native_workspace_sources_are_exact_and_fail_on_limits
+ide-db lib workspace_input::tests::workspace_join_chains_four_live_engines
+ide-db mongodb mongodb_browses_databases_collections_indexes_and_fields
+ide-db mongodb mongodb_ssl_modes_check_what_they_say
+ide-db mongodb mongodb_user_who_can_only_read_sees_the_whole_database
+ide-db pg_console_sessions console_sessions_keep_transactions_settings_and_temporary_tables
+ide-db pg_console_transactions console_transactions_have_independent_commit_stop_and_release
+ide-db ssh_tunnel mongodb_connects_through_the_tunnel
+ide-docker podman services_uses_podman_only_for_the_default_connection PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin no-groups
+ide-formats compose compose_agrees_on_what_it_refuses
+ide-gpui remote a_project_on_a_real_ssh_host
+ide-gpui remote a_project_reopened_in_its_container
+ide-gpui remote a_real_server_in_a_wsl_distribution
+ide-gpui services usage_follows_only_visible_selection
+ide-host container_php_real reads_the_php_of_docker_and_compose_targets
+ide-host container_python_real compose_target_is_the_python_interpreter OPENIDEA_DOCKER_TEST_DIR=/tmp/testenv/python
+ide-host docker_run_targets_real debugs_go_in_docker_and_compose_containers
+ide-host docker_run_targets_real debugs_go_over_ssh
+ide-host docker_run_targets_real debugs_python_in_a_container
+ide-host docker_run_targets_real runs_in_docker_and_compose_containers
+ide-host lib formatter::tests::php_cs_fixer_fixes_the_copy_in_a_container_run_target
+ide-host lib formatter::tests::pint_fixes_the_copy_in_a_container_run_target
+ide-host lib ops::db::tests::postgres_console_commands_keep_commit_result_reads_and_release_scoped
+ide-host lib ops::db::tests::workspace_join_stops_when_its_project_closes
+ide-host lib phpstan::tests::a_container_run_target_checks_the_files_and_names_them_here
+ide-host remote_daemon compose_service_survives_disconnect_and_is_removed_on_stop
+ide-ssh os_credential_store saves_moves_and_forgets_in_the_os_store
