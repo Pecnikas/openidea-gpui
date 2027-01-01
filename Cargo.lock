@@ -3,12 +3,6 @@
 version = 4
 
 [[package]]
-name = "Inflector"
-version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe438c63458706e03479442743baae6c88256498e6431708f6dfc520a26515d3"
-
-[[package]]
 name = "accesskit"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6288,7 +6282,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1 0.10.7",
- "specta",
  "sqlx",
  "tempfile",
  "tokio",
@@ -6308,7 +6301,6 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "specta",
  "tokio",
  "uuid",
 ]
@@ -6323,7 +6315,6 @@ dependencies = [
  "ide-language",
  "rayon",
  "serde",
- "specta",
  "tree-sitter",
 ]
 
@@ -6334,7 +6325,6 @@ dependencies = [
  "ide-core",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "which",
 ]
@@ -6354,7 +6344,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "specta",
  "tempfile",
  "tracing",
  "windows-sys 0.61.2",
@@ -6378,7 +6367,6 @@ dependencies = [
  "serde",
  "serde_json",
  "simd_cesu8",
- "specta",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
@@ -6428,8 +6416,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "specta",
- "specta-typescript",
  "tempfile",
  "thiserror 2.0.21",
  "tokio-util",
@@ -6448,7 +6434,6 @@ dependencies = [
  "quick-xml 0.42.0",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "zip",
 ]
@@ -6477,7 +6462,6 @@ dependencies = [
  "portable-pty",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -6513,7 +6497,6 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "specta",
  "sqlx",
  "tempfile",
  "tiberius",
@@ -6537,7 +6520,6 @@ dependencies = [
  "ignore",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tracing",
  "which",
@@ -6568,8 +6550,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "specta",
- "specta-typescript",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
@@ -6625,7 +6605,6 @@ dependencies = [
  "ide-vcs",
  "serde",
  "serde_json",
- "specta",
  "tracing",
 ]
 
@@ -6752,7 +6731,6 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
@@ -6838,8 +6816,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "specta",
- "specta-typescript",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -6889,7 +6865,6 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.1",
- "specta",
  "tempfile",
  "tokio",
  "tonic",
@@ -6920,7 +6895,6 @@ dependencies = [
  "rayon",
  "redb",
  "serde",
- "specta",
  "tempfile",
  "tracing",
  "unicode-segmentation",
@@ -6973,7 +6947,6 @@ dependencies = [
  "futures",
  "serde",
  "serde_json",
- "specta",
  "thiserror 2.0.21",
 ]
 
@@ -6994,7 +6967,6 @@ dependencies = [
  "regex-lite",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
@@ -7079,7 +7051,6 @@ dependencies = [
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
@@ -7123,8 +7094,6 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "specta",
- "specta-typescript",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -7148,7 +7117,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tokio",
  "tracing",
@@ -7172,7 +7140,6 @@ dependencies = [
  "object 0.40.0",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tracing",
 ]
@@ -7193,7 +7160,6 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tokio",
  "tracing",
@@ -7218,7 +7184,6 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
@@ -7241,7 +7206,6 @@ dependencies = [
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
@@ -7268,7 +7232,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "specta",
  "tar",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
@@ -7297,7 +7260,6 @@ dependencies = [
  "memchr",
  "parking_lot 0.12.5",
  "serde",
- "specta",
  "tempfile",
  "tracing",
 ]
@@ -7310,7 +7272,6 @@ dependencies = [
  "parking_lot 0.12.5",
  "serde",
  "serde_json",
- "specta",
  "spellbook",
  "tracing",
 ]
@@ -7334,7 +7295,6 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
- "specta",
  "suppaftp",
  "tempfile",
  "tokio",
@@ -7353,7 +7313,6 @@ dependencies = [
  "ide-syntax",
  "serde",
  "serde_json",
- "specta",
  "tree-sitter",
 ]
 
@@ -7383,7 +7342,6 @@ dependencies = [
  "memchr",
  "rayon",
  "serde",
- "specta",
  "tracing",
  "tree-sitter",
 ]
@@ -7397,7 +7355,6 @@ dependencies = [
  "parking_lot 0.12.5",
  "portable-pty",
  "serde",
- "specta",
  "tempfile",
  "tokio",
  "tracing",
@@ -7413,7 +7370,6 @@ dependencies = [
  "ropey 1.6.1",
  "serde",
  "similar",
- "specta",
 ]
 
 [[package]]
@@ -7436,7 +7392,6 @@ dependencies = [
  "serde_json",
  "sha1 0.10.7",
  "sha2 0.10.9",
- "specta",
  "tar",
  "tempfile",
  "tracing",
@@ -7461,7 +7416,6 @@ dependencies = [
  "regex-lite",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tokio",
  "tracing",
@@ -7488,7 +7442,6 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "specta",
  "tar",
  "tempfile",
  "tracing",
@@ -7506,7 +7459,6 @@ dependencies = [
  "open",
  "percent-encoding",
  "serde",
- "specta",
  "tempfile",
  "tokio",
  "tracing",
@@ -7532,7 +7484,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "toml_edit 0.25.17+spec-1.1.0",
@@ -12705,37 +12656,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "specta"
-version = "2.0.0-rc.25"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38f9a30cbcbb7011f1da7d73483983bf838af123883e45f2b36ed76328df9c50"
-dependencies = [
- "rustc_version",
- "specta-macros",
-]
-
-[[package]]
-name = "specta-macros"
-version = "2.0.0-rc.25"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ce14957ecc2897f1f848b8255b6531d13ddf49cbcf506b7c2c9fb1d005593bb"
-dependencies = [
- "Inflector",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "specta-typescript"
-version = "0.0.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "639404ee95557f2f8b7e4cb773ffefd45304c7ab8ba21ac83b69051595e083c0"
-dependencies = [
- "specta",
 ]
 
 [[package]]

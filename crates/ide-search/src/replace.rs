@@ -8,37 +8,33 @@ use crate::{LineMatch, LiteralRange, Literals, SearchContext, SearchQuery, engin
 use grep_matcher::{Captures, Matcher};
 use ide_core::{CancellationToken, IdeError, IdeResult, Pos, Range, TextEdit};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashSet;
 use std::path::Path;
 use std::time::Instant;
 
 /// One file to replace in.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceTarget {
     pub path: ide_core::IpcPath,
     /// Start positions (0-based line, UTF-16 column) of the matches to replace,
     /// as reported by the search; `None` replaces every match in the file.
     /// Positions where no match starts any more are skipped.
-    #[specta(optional)]
     pub only: Option<Vec<Pos>>,
     /// Start positions of matches to leave as they are (excluded or already
     /// replaced usages) when every other match in the file is replaced.
     #[serde(default)]
-    #[specta(optional)]
     pub skip: Option<Vec<Pos>>,
     /// The search results that `only` comes from. A match whose result the search would no longer
     /// report there (the file changed since) is left alone and counted in
     /// [`ReplaceSummary::skipped`]. Lines without a result here go by the positions alone.
     #[serde(default)]
-    #[specta(optional)]
     pub found: Option<Vec<LineMatch>>,
 }
 
 /// File events carry the edits in their original coordinates and document order, including
 /// edits still in an open buffer after a save failure.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ReplaceEvent {
     /// A file was changed (`replacements` > 0) or had nothing left to replace.
@@ -61,7 +57,7 @@ pub enum ReplaceEvent {
     },
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceSummary {
     /// Files actually changed.
@@ -73,14 +69,13 @@ pub struct ReplaceSummary {
     pub unsaved: u32,
     /// Matches left alone because the file changed after the search found them.
     #[serde(default)]
-    #[specta(optional)]
     pub skipped: u32,
     pub cancelled: bool,
     pub elapsed_ms: u32,
 }
 
 /// Before / after text of one file for the Replace preview.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplacePreview {
     pub before: String,
