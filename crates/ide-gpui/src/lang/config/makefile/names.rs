@@ -1,7 +1,7 @@
 //! Go to Declaration and completion in makefiles, which have no language server: a prerequisite leads to its rule, a
 //! variable to its assignments and an `include` to the file. Included files count too.
 
-use crate::edit::actions::line_start;
+use ide_text::line_start;
 use regex::Regex;
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};

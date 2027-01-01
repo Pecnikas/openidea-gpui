@@ -4,9 +4,9 @@
 //! Swift the same is done for plain strings, on one line; verbatim, raw, multi-line and interpolated ones stay as they
 //! are. Ruby's `"…"` and `'…'` keep to the escapes that each of them has. In SQL the quotes of a `'…'` are doubled.
 
-use crate::edit::actions::line_start;
 use crate::edit::actions::{Out, Sel};
 use ide_db::{DbDriver, assist};
+use ide_text::line_start;
 use std::ops::Range;
 use tree_sitter::Node;
 

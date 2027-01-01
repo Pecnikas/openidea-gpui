@@ -2,7 +2,7 @@
 //! build script, Go to Declaration on `libs.ktor.client` opens that alias in the TOML file.
 //! Read from the files themselves, no Gradle run.
 
-use crate::edit::actions::{line_end, line_start};
+use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::ops::Range;
 use std::path::{Path, PathBuf};

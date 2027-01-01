@@ -3,7 +3,7 @@
 //! key (the last value wins, the field is flagged), integers beyond `u64` as their text, and the line and column of
 //! a syntax error. Nothing here knows a target language; [`Lang`] is what one provides to the dialog.
 
-use crate::edit::actions::{line_end, line_start};
+use ide_text::{line_end, line_start};
 use std::collections::HashMap;
 
 /// A syntax error of the sample, or a sample that is not an object or an array of objects; `line` and `column`
