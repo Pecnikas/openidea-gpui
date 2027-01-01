@@ -574,7 +574,6 @@ impl LspManager {
     }
 
     // ---- file operations (`workspace/willRenameFiles`, `workspace/didRenameFiles`) ----
-
 }
 
 impl Drop for LspManager {

@@ -748,7 +748,6 @@ impl Document {
         ChangeSet { changes }
     }
 
-    // ---- coordinate conversion (UTF-16 offset ⇄ Pos ⇄ byte offset) ----
     //
     // All conversions clamp out-of-range input to the document and round
     // positions inside a surrogate pair / multi-byte char down to its start.
