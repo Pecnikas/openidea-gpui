@@ -3,7 +3,7 @@
 //! does the same after each; where that can't be told, the intention isn't offered.
 
 use super::{Ask, Intention};
-use crate::syntax::sfc::script_regions;
+use crate::syntax::web::sfc::script_regions;
 use ide_core::LanguageId;
 use std::collections::HashSet;
 use std::ops::Range;
