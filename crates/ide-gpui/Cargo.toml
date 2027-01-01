@@ -75,6 +75,7 @@ image = { version = "0.25", default-features = false, features = ["bmp", "gif", 
 imagesize = "0.15"
 lsp-types.workspace = true
 markdown = "1.0.0"
+parking_lot.workspace = true
 semver = "1"
 serde.workspace = true
 serde_json.workspace = true
