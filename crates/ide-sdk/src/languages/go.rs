@@ -172,8 +172,8 @@ pub fn prepare_debug_compiler(
     #[cfg(windows)]
     for key in ["PATH", "GOROOT"] {
         if let Some(previous) = env.keys().find(|name| name.eq_ignore_ascii_case(key) && name.as_str() != key).cloned()
+            && let Some(value) = env.remove(&previous)
         {
-            let value = env.remove(&previous).unwrap();
             env.entry(key.into()).or_insert(value);
         }
     }
@@ -201,7 +201,7 @@ pub fn prepare_debug_compiler(
             .ok_or_else(|| ide_core::IdeError::unavailable("Cannot query the selected Go SDK"))?;
         env.insert("GOROOT".into(), goroot);
     }
-    let mut paths = vec![executable.parent().unwrap().to_path_buf()];
+    let mut paths: Vec<_> = executable.parent().map(Path::to_path_buf).into_iter().collect();
     paths.extend(std::env::split_paths(&path));
     let path = std::env::join_paths(paths).map_err(|error| ide_core::IdeError::invalid(error.to_string()))?;
     env.insert("PATH".into(), path.to_string_lossy().into_owned());

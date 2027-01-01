@@ -441,9 +441,9 @@ pub fn compile_errors(
 
 fn launch_path(path: &Path) -> PathBuf {
     // Resolve existing ancestors too: diagnostics may name a file that was just deleted.
-    let resolved = path.ancestors().find_map(|ancestor| {
-        dunce::canonicalize(ancestor).ok().map(|root| root.join(path.strip_prefix(ancestor).unwrap()))
-    });
+    let resolved = path
+        .ancestors()
+        .find_map(|ancestor| Some(dunce::canonicalize(ancestor).ok()?.join(path.strip_prefix(ancestor).ok()?)));
     let mut path = resolved.as_deref().unwrap_or(path).to_string_lossy().replace('\\', "/");
     if path.as_bytes().get(1) == Some(&b':') {
         path[..1].make_ascii_lowercase();
@@ -533,7 +533,7 @@ impl LaunchScope {
         else {
             return false;
         };
-        let relative = path.strip_prefix(root).unwrap();
+        let Ok(relative) = path.strip_prefix(root) else { return false };
         let parts: Vec<_> = relative.components().collect();
         let test_source = parts.windows(2).any(|pair| pair[0].as_os_str() == "src" && pair[1].as_os_str() == "test");
         !test_source || (self.test && *root == self.module)
@@ -709,9 +709,7 @@ impl LspManager {
     /// workspace defaults. Apply those defaults only to cache-owned metadata.
     async fn java_configure_compiler(&self, server: &Server, run: &Running) -> IdeResult<bool> {
         let options = compiler_defaults(&server.effective_config());
-        if options.as_object().is_none_or(|o| o.is_empty()) {
-            return Ok(false);
-        }
+        let Some(defaults) = options.as_object().filter(|o| !o.is_empty()) else { return Ok(false) };
         let command = |name: &str, arguments: Value| {
             let params = json!({"command": name, "arguments": arguments});
             let peer = run.peer.clone();
@@ -737,9 +735,9 @@ impl LspManager {
             if !cache_owned_maven_settings(&root) {
                 continue;
             }
-            let keys: Vec<_> = options.as_object().unwrap().keys().collect();
+            let keys: Vec<_> = defaults.keys().collect();
             let current = command("java.project.getSettings", json!([uri, keys])).await?;
-            if options.as_object().unwrap().iter().all(|(k, v)| current.get(k) == Some(v)) {
+            if defaults.iter().all(|(k, v)| current.get(k) == Some(v)) {
                 continue;
             }
             command("java.project.updateSettings", json!([uri, options])).await?;

@@ -4,12 +4,13 @@
 use crate::exec::{query_in, query_in_cancellable, query_in_cancellable_input, stream, which};
 use crate::{Sdk, bin_dir, exe, venv_of};
 use ide_core::{CancellationToken, IdeError, IdeResult};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -584,7 +585,7 @@ fn cached_has_pip_in(cache: &Mutex<PipCache>, python: &Path, run: impl FnOnce() 
     };
     let site = site_packages_stamp(python);
     {
-        let cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = cache.lock();
         if let Some(cached) = cache.get(python)
             && cached.fingerprint == fingerprint
             && cached.site == site
@@ -595,7 +596,7 @@ fn cached_has_pip_in(cache: &Mutex<PipCache>, python: &Path, run: impl FnOnce() 
     if !run() {
         return false;
     }
-    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = cache.lock();
     if cache.len() >= PIP_CACHE_LIMIT && !cache.contains_key(python) {
         cache.clear();
     }
@@ -853,7 +854,7 @@ fn cached_list_packages_in(
     let env = (std::env::var_os("PYTHONPATH"), std::env::var_os("PYTHONHOME"));
     let site = site_packages_stamp(python);
     {
-        let cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = cache.lock();
         if let Some(cached) = cache.get(python)
             && cached.fingerprint == fingerprint
             && cached.env == env
@@ -868,7 +869,7 @@ fn cached_list_packages_in(
     if site.iter().any(|(_, modified)| modified.is_some_and(|at| at >= started)) {
         return Ok(packages);
     }
-    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = cache.lock();
     if cache.len() >= PACKAGES_CACHE_LIMIT && !cache.contains_key(python) {
         cache.clear();
     }
@@ -955,7 +956,7 @@ pub(crate) struct Busy(PathBuf);
 impl Busy {
     pub(crate) fn take(python: &Path) -> IdeResult<Self> {
         let key = environment_key(python);
-        let mut busy = BUSY.lock().unwrap_or_else(|e| e.into_inner());
+        let mut busy = BUSY.lock();
         if busy.contains(&key) {
             return Err(IdeError::unavailable("another package operation is running for this interpreter"));
         }
@@ -966,7 +967,7 @@ impl Busy {
 
 impl Drop for Busy {
     fn drop(&mut self) {
-        BUSY.lock().unwrap_or_else(|e| e.into_inner()).retain(|k| *k != self.0);
+        BUSY.lock().retain(|k| *k != self.0);
     }
 }
 
@@ -1171,7 +1172,7 @@ fn cached_conda_owned_in(
 ) -> HashMap<String, String> {
     let Some(stamp) = stamp() else { return parse() };
     {
-        let cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = cache.lock();
         if let Some(cached) = cache.get(prefix)
             && cached.stamp.modified == stamp.modified
             && cached.stamp.records == stamp.records
@@ -1180,7 +1181,7 @@ fn cached_conda_owned_in(
         }
     }
     let owned = parse();
-    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = cache.lock();
     if cache.len() >= CONDA_OWNED_CACHE_LIMIT && !cache.contains_key(prefix) {
         cache.clear();
     }
@@ -1690,7 +1691,7 @@ fn cached_configured_index_in(
         return run();
     };
     {
-        let cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+        let cache = cache.lock();
         if let Some(cached) = cache.get(python)
             && cached.fingerprint == fingerprint
             && cached.stamp == stamp
@@ -1699,7 +1700,7 @@ fn cached_configured_index_in(
         }
     }
     let index = run()?;
-    let mut cache = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = cache.lock();
     if cache.len() >= INDEX_CACHE_LIMIT && !cache.contains_key(python) {
         cache.clear();
     }

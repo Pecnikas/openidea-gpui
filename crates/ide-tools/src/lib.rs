@@ -698,6 +698,15 @@ impl Tools {
         ide_core::tool_path::find_command(cmd, &self.system_path, &self.root)
     }
 
+    /// A command [`Self::method_missing`] found when the install began; it may be gone by now.
+    fn required(&self, cmd: &str) -> IdeResult<PathBuf> {
+        self.which(cmd).ok_or_else(|| IdeError::unavailable(format!("{cmd} not found")))
+    }
+
+    fn required_python(&self) -> IdeResult<PathBuf> {
+        self.python().ok_or_else(|| IdeError::unavailable("python3 not found"))
+    }
+
     fn which_any(&self, cmds: &[&str]) -> Option<PathBuf> {
         cmds.iter().find_map(|c| self.which(c))
     }
@@ -1250,7 +1259,7 @@ impl Tools {
                 }
                 Method::Rustup { component } => {
                     // In the project: the component goes to the toolchain it selects.
-                    let mut c = self.command_in_project(self.which("rustup").expect("checked"));
+                    let mut c = self.command_in_project(self.required("rustup")?);
                     c.args(["component", "add", component]);
                     run_streamed(c, cancel, emit)?;
                 }
@@ -1393,7 +1402,7 @@ impl Tools {
         let dir = self.root.join(spec.name);
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin)?;
-        let mut c = self.command(self.which("go").expect("checked"));
+        let mut c = self.command(self.required("go")?);
         c.args(["install", "-v", module]).env("GOBIN", &bin).current_dir(&dir);
         run_streamed(c, cancel, emit)?;
         // Checked before the manifest, which marks the install as complete.
@@ -1431,7 +1440,7 @@ impl Tools {
 
     /// `gem install` into the active Ruby, then makes version-manager shims see the new executable.
     fn install_gem_active(&self, gem: &str, cancel: &CancellationToken, emit: Emit) -> IdeResult<()> {
-        let mut c = self.command_in_project(self.which("gem").expect("checked"));
+        let mut c = self.command_in_project(self.required("gem")?);
         c.args(["install", "--no-document", gem]);
         run_streamed(c, cancel, emit)?;
         // mise / asdf / rbenv list executables in shims written at install time; a gem installed
@@ -1452,7 +1461,7 @@ impl Tools {
         let dir = self.root.join(spec.name);
         let home = dir.join("gems");
         std::fs::create_dir_all(&home)?;
-        let mut c = self.command(self.which("gem").expect("checked"));
+        let mut c = self.command(self.required("gem")?);
         c.args(["install", "--no-document", "--install-dir"]).arg(&home).arg("--bindir").arg(home.join("bin")).arg(gem);
         run_streamed(c, cancel, emit)?;
         // RubyGems' stubs only find their gems through GEM_HOME / GEM_PATH.
@@ -1487,7 +1496,7 @@ impl Tools {
         let dir = self.root.join(spec.name);
         let tool = dir.join("tool");
         std::fs::create_dir_all(&tool)?;
-        let dotnet = self.which("dotnet").expect("checked");
+        let dotnet = self.required("dotnet")?;
         let version = self.dotnet_tool_version(spec, options, langs, &dotnet, cancel, emit)?;
         let mut c = self.command(&dotnet);
         c.args(["tool", "install", package, "--tool-path"]).arg(&tool);
@@ -1640,7 +1649,7 @@ impl Tools {
             c.args(["pip", "install", "--python"]).arg(&python).arg(package);
             run_streamed(c, cancel, emit)?;
         } else {
-            let mut c = self.python_command(self.python().expect("checked"));
+            let mut c = self.python_command(self.required_python()?);
             c.args(["-m", "venv"]).arg(&venv);
             run_streamed(c, cancel, emit)?;
             let mut c = self.python_command(&python);
@@ -1655,7 +1664,7 @@ impl Tools {
     }
 
     fn install_pip_user(&self, package: &str, cancel: &CancellationToken, emit: Emit) -> IdeResult<()> {
-        let python = self.python().expect("checked");
+        let python = self.required_python()?;
         let pip = |extra: &[&str]| {
             let mut c = self.python_command(&python);
             c.args(["-m", "pip", "install", "--user", "--upgrade", "--disable-pip-version-check"])
@@ -1729,7 +1738,7 @@ impl Tools {
     ) -> IdeResult<()> {
         let lib = python_lib_dir(&self.root, spec.name);
         std::fs::create_dir_all(&lib)?;
-        let mut c = self.pip_command(self.python().expect("checked"), emit);
+        let mut c = self.pip_command(self.required_python()?, emit);
         c.args(["install", "--disable-pip-version-check", "--no-deps", "--upgrade", "--target"])
             .arg(&lib)
             .args(["--only-binary=:all:", "--platform", "any", "--implementation", "py"])
@@ -1939,7 +1948,7 @@ impl Tools {
             .collect();
         let found = archive::locate(&pkg, &names)
             .ok_or_else(|| IdeError::new(ErrorKind::Io, format!("`{main}` was not found in {}", dl.name)))?;
-        let rel = found.strip_prefix(&pkg).expect("inside pkg").to_path_buf();
+        let rel = found.strip_prefix(&pkg).expect("located below pkg").to_path_buf();
         let final_dir = self.root.join(spec.name);
         // Downloads made by the IDE itself are not quarantined, but archives may carry the flag.
         clear_quarantine(&pkg);
@@ -2114,13 +2123,13 @@ impl Tools {
             // App-owned resources remain available for every project/window.
             Method::Bundled { .. } => {}
             Method::Rustup { component } => {
-                let rustup = self.which("rustup").ok_or_else(|| IdeError::unavailable("rustup not found"))?;
+                let rustup = self.required("rustup")?;
                 let mut c = self.command_in_project(rustup);
                 c.args(["component", "remove", component]);
                 run_streamed(c, &cancel, &quiet)?;
             }
             Method::PipUser { package, .. } => {
-                let python = self.python().ok_or_else(|| IdeError::unavailable("python3 not found"))?;
+                let python = self.required_python()?;
                 let pip = |extra: &[&str]| {
                     let mut c = self.python_command(&python);
                     c.args(["-m", "pip", "uninstall", "-y", "--disable-pip-version-check"]).args(extra).arg(package);
