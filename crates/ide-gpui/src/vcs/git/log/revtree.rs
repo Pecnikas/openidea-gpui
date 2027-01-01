@@ -1,9 +1,9 @@
 //! "Show Repository at Revision": the read only tree of a commit (`git ls-tree`), a file filter over
 //! all its files, and the text of the selected file in a read only editor.
 
-use super::Git;
 use crate::backend::Backend;
 use crate::ui::theme;
+use crate::vcs::git::Git;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;

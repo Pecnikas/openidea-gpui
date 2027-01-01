@@ -1,0 +1,148 @@
+# What the tests read and Cargo does not see, for plan.py. check.py finds such reads in the code and fails on one that
+# is not here.
+#
+# In `paths`, `**` crosses folders and `*` does not.
+#   crates  the file is built into these crates: they and all that depend on them run
+#   tests   only tests read it: all tests of a crate, or one target as <crate>:<test file>
+# A path outside the crates that stands nowhere here selects everything.
+
+# Documentation and what only people, other workflows or the tools of the agents read.
+[nothing]
+paths = [
+  "*.md", "LICENSE", "NOTICE", ".gitignore", ".git-blame-ignore-revs", ".mcp.json",
+  "docs/**", "packaging/README.md", "packaging/linux/**", "packaging/macos/**", "packaging/plugins.sh",
+  ".agents/**", ".claude/**", ".codex/**", ".impeccable/**", ".githooks/**",
+  ".github/ISSUE_TEMPLATE/**", ".github/assets/**", ".github/pull_request_template.md", ".github/dependabot.yml",
+  ".github/workflows/cancel-on-close.yml", ".github/workflows/e2e.yml", ".github/workflows/platform-tests.yml",
+  ".github/workflows/pr-check.yml", ".github/workflows/windows.yml",
+  # Started by hand, by the nightly run or by the hooks, never by ci.yml.
+  "deny.toml", "vendor/README.md", "testenv/**", "scripts/mutants/**", "scripts/flaky-hunt.py",
+  "scripts/check-contribution.pl", "scripts/selfhost-runner/**",
+]
+
+[[input]]
+paths = ["languages/**"]
+crates = ["ide-language"]
+tests = ["ide-dap", "ide-lsp"]
+
+[[input]]
+paths = ["generators/**"]
+crates = ["ide-scaffold"]
+
+[[input]]
+paths = ["wit/**"]
+crates = ["ide-plugin"]
+
+[[input]]
+paths = ["sdk/**", "plugins/**"]
+crates = ["ide-host"]
+tests = ["ide-plugin", "ide-gpui"]
+
+[[input]]
+paths = ["toolkits/**"]
+crates = ["ide-sdk", "ide-build", "ide-tools"]
+
+[[input]]
+paths = ["fixtures/**"]
+tests = [
+  "ide-build", "ide-coverage", "ide-docker", "ide-formats", "ide-gpui", "ide-host", "ide-jdwp", "ide-language",
+  "ide-lsp", "ide-profiler", "ide-run", "ide-sdk",
+]
+
+[[input]]
+paths = ["packaging/windows/**"]
+crates = ["ide-gpui"]
+
+[[input]]
+paths = [".github/workflows/release.yml", "packaging/server.sh"]
+tests = ["ide-tools"]
+
+[[input]]
+paths = [".github/screenshot.png"]
+tests = ["ide-host"]
+
+[[input]]
+paths = ["vendor/gpui-*/**"]
+crates = ["ide-gpui"]
+
+[[input]]
+paths = ["vendor/sqlx-mysql/**"]
+crates = ["ide-db", "ide-agent"]
+
+[[input]]
+paths = ["vendor/tree-sitter-kotlin-ng/**"]
+crates = ["ide-language", "ide-gpui"]
+
+# Against the direction of the dependencies: ide-host reads these of the crate above it.
+[[input]]
+paths = ["crates/ide-gpui/Cargo.toml"]
+crates = ["ide-host"]
+
+[[input]]
+paths = ["crates/ide-gpui/src/**/keymap.rs"]
+tests = ["ide-host"]
+
+# Looks for #[ignore] in the source of every crate.
+[[input]]
+paths = ["crates/**/*.rs", "testenv/suites/**"]
+tests = ["ide-core:ignored_tests"]
+
+# Source files that go to the root of the repository and choose from there what to read.
+[[computed]]
+file = "crates/ide-core/tests/ignored_tests.rs"
+target = "ignored_tests"
+reads = ["crates/**/*.rs", "testenv/suites/**"]
+
+[[computed]]
+file = "crates/ide-host/tests/**/distribution.rs"
+reads = ["crates/ide-plugin/tests/fixtures/**", ".github/screenshot.png"]
+
+[[computed]]
+file = "crates/ide-host/tests/**/plugin_diagnostics.rs"
+reads = ["plugins/official/**", "crates/ide-gpui/src/**/keymap.rs"]
+
+[[computed]]
+file = "crates/ide-host/tests/**/plugins.rs"
+reads = ["plugins/official/**", "crates/ide-plugin/tests/fixtures/**"]
+
+[[computed]]
+file = "crates/ide-host/benches/plugins.rs"
+reads = ["plugins/official/**", "crates/ide-plugin/tests/fixtures/**"]
+
+[[computed]]
+file = "crates/ide-host/src/bin/openidea-plugin/main.rs"
+reads = ["sdk/rust/openidea-plugin/**"]
+
+[[computed]]
+file = "crates/ide-plugin/tests/api_compat.rs"
+reads = ["wit/**", "sdk/rust/openidea-plugin/**", "plugins/official/**"]
+
+[[computed]]
+file = "crates/ide-language/build.rs"
+reads = ["languages/**"]
+
+[[computed]]
+file = "crates/ide-scaffold/src/catalog.rs"
+reads = ["generators/**"]
+
+[[computed]]
+file = "crates/ide-tools/src/server.rs"
+reads = [".github/workflows/release.yml", "packaging/server.sh"]
+
+# The jobs of ci.yml and what they run.
+[jobs.linux]
+packages = ["ide-host", "ide-lsp"]
+
+[jobs.linux-rest]
+except = ["ide-host", "ide-lsp", "ide-gpui"]
+# Selected by nearly every change, and seconds long: not worth a job of half an hour.
+ignore = ["ide-core:ignored_tests"]
+
+[jobs.linux-gpui]
+packages = ["ide-gpui"]
+
+[jobs.macos]
+list = ".github/linux-test-skips.txt"
+
+[jobs.app]
+builds = ["ide-gpui", "ide-host"]

@@ -242,7 +242,7 @@ fn lines(text: &str, dialect: Dialect) -> Vec<Line> {
             Dialect::Properties => {
                 let mut before = ' ';
                 let found = body.char_indices().find(|(_, c)| {
-                    let hit = before != '\\' && (matches!(c, '=' | ':') || c.is_whitespace());
+                    let hit = before != '\\' && matches!(c, '=' | ':' | ' ' | '\t' | '\u{c}');
                     before = *c;
                     hit
                 });

@@ -71,7 +71,7 @@ fn powershell_reply(data: &str) -> Option<PowerShellReply> {
     let (start, length) = (number()?, number()?);
     // Places are in UTF-16; only what ends at the cursor can be replaced by typing.
     let units: Vec<u16> = line.encode_utf16().collect();
-    if start + length != units.len() {
+    if start.checked_add(length) != Some(units.len()) {
         return Some(PowerShellReply { line, typed: String::new(), items: Vec::new() });
     }
     let word = String::from_utf16_lossy(&units[start..]);
@@ -710,6 +710,17 @@ mod tests {
             "path"
         };
         Some((w.raw, w.value, kind))
+    }
+
+    /// Any program can print a reply.
+    #[test]
+    fn a_reply_with_impossible_places_completes_nothing() {
+        use base64::Engine as _;
+        let reply = |text: &str| powershell_reply(&base64::engine::general_purpose::STANDARD.encode(text));
+        for places in [format!("{}\n5", usize::MAX), "9\n0".to_owned(), "0\n9".to_owned()] {
+            let reply = reply(&format!("ls a\n{places}\nCommand\tls\tls\t")).expect("a reply");
+            assert!(reply.items.is_empty(), "{places}");
+        }
     }
 
     #[test]

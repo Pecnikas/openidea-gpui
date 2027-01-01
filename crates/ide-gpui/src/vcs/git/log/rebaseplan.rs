@@ -3,10 +3,10 @@
 //! and a reworded commit get their message here; Autosquash puts `fixup!`, `squash!` and `amend!` commits after
 //! their targets. A rebase that stops (Edit, a conflict) is continued, skipped or aborted from the Commit window.
 
-use super::Git;
 use super::rewrite::{Prepared, autosquash_target, combined_message};
 use crate::ui::prompt::{Choice, Prompt};
 use crate::ui::theme::{self, metrics};
+use crate::vcs::git::Git;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Selectable as _;
 use gpui_kit::component::Sizable as _;
