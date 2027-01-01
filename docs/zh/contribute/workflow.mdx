@@ -70,14 +70,14 @@ description: "issue 如何分流、PR 需要包含什么、验证说明如何检
 
 ### CI 跑什么
 
-`.github/workflows/ci.yml` 在每次推送和面向 `main` 的 PR 上运行：
+`.github/workflows/ci.yml` 在每次推送和面向 `main` 的 PR 上运行。`release/*` 分支的 PR 处于草稿状态时，推送不会触发任何任务：请在该分支上手动运行 **CI**，或将 PR 标记为 ready for review。
 
 - **Linux**：`cargo build -p ide-gpui`，再逐个测试二进制地运行 `ide-host` 和 `ide-lsp` 的测试。
 - **Linux（workspace 的其余部分）**：除 `ide-gpui` 外所有其他 crate 的测试。
-- **Linux（ide-gpui 测试）**：在 `xvfb-run` 下运行 `ide-gpui` 的测试；在 Linux 上失败的测试列在 `.github/linux-test-skips.txt`。这些测试由两个任务分担，耗时最长的 `everything.rs` 单独占用第三个任务。
+- **Linux（ide-gpui 测试）**：在 `xvfb-run` 下运行 `ide-gpui` 的测试；在 Linux 上失败的测试列在 `.github/linux-test-skips.txt`。这些测试由两个任务分担，耗时最长的 `everything.rs` 中的测试由另外两个任务分担。
 - **macOS arm64**：`cargo build -p ide-gpui`。
 
-项目自己的 runner 启用时，会改为在一个任务里运行全部 Linux 测试（**Linux (all tests, project's runner)**）；来自 fork 的 PR 始终在 GitHub 的 runner 上运行。见 [`scripts/selfhost-runner/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/scripts/selfhost-runner/README.md)。
+第一个 Linux 任务可以在项目自己的 runner 上运行；来自 fork 的 PR 始终在 GitHub 的 runner 上运行。见 [`scripts/selfhost-runner/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/scripts/selfhost-runner/README.md)。
 
 `.github/workflows/platform-tests.yml`（Windows and macOS tests）每晚以及手动在 Windows 和 macOS 上运行完整的测试集。
 
