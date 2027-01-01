@@ -1352,6 +1352,17 @@ mod tests {
     }
 
     #[test]
+    fn a_wide_space_in_an_http_request_line() {
+        for space in ['\u{a0}', '\u{3000}'] {
+            let text = format!("GET http://x.y/a{space}HTTP/1.1\n\nGET http://x.y/b{space}c\n");
+            let tokens = named(http, &text);
+            has(&tokens, "http://x.y/a", "link_uri");
+            has(&tokens, "HTTP/1.1", "keyword");
+            has(&tokens, &format!("http://x.y/b{space}c"), "link_uri");
+        }
+    }
+
+    #[test]
     fn http_requests_and_their_scripts() {
         let text = "@host = x.y\n### Next {{n}}\n# @name a\n< {%\nconst p = `/x`; // done\n%}\n\
             POST https://{{host}}/a HTTP/1.1\n    ?q=1&\n    r=2\nContent-Type: application/json\n// off\n\n\
