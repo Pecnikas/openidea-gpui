@@ -268,7 +268,12 @@ impl WorkingCopy {
 
     /// `svn diff` in git form, with svn's own diff (a configured `diff-cmd`
     /// would print anything) and without property changes.
-    pub(super) fn diff(&self, paths: &[PathBuf], against: &Rev, cancel: Option<&CancellationToken>) -> IdeResult<Vec<u8>> {
+    pub(super) fn diff(
+        &self,
+        paths: &[PathBuf],
+        against: &Rev,
+        cancel: Option<&CancellationToken>,
+    ) -> IdeResult<Vec<u8>> {
         let mut argv = args(["diff", "--internal-diff", "--ignore-properties"]);
         let pegged = match against {
             Rev::Base => false,
@@ -335,7 +340,12 @@ impl WorkingCopy {
     }
 
     /// The unified diff of one file's working change; an unversioned file is all new.
-    pub(super) fn working_patch(&self, entry: Option<&StatusEntry>, path: &Path, encoding: TextEncoding) -> IdeResult<String> {
+    pub(super) fn working_patch(
+        &self,
+        entry: Option<&StatusEntry>,
+        path: &Path,
+        encoding: TextEncoding,
+    ) -> IdeResult<String> {
         if entry.is_some_and(|e| e.item == "unversioned") {
             let new = std::fs::read(path).map(|b| decode(&b, encoding)).unwrap_or_default();
             return Ok(build_partial_patch(&self.rel(path), "", &new, &[0]));

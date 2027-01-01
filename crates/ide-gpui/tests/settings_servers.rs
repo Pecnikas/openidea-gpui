@@ -5,7 +5,7 @@
 mod common;
 
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
-use ide_gpui::config::settings::pages::servers::{Field, ServersView};
+use ide_gpui::config::settings::pages::languages::servers::{Field, ServersView};
 use ide_gpui::config::settings::{Draft, PageScope};
 use serde_json::{Value as Json, json};
 
@@ -277,7 +277,7 @@ fn click(rig: &mut common::Rig, selector: &'static str) {
 
 #[gpui_kit::test]
 fn the_list_takes_the_checkbox_and_the_keyboard_without_mixing_them_up(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::cmake::current;
+    use ide_gpui::config::settings::pages::build::cmake::current;
     let mut rig = common::rig(cx);
     seed(
         &mut rig,
@@ -460,7 +460,7 @@ fn an_untrusted_project_starts_nothing_and_a_trusted_one_follows_the_checkbox(cx
 
 #[gpui_kit::test]
 fn the_registered_page_takes_typing_and_stages_each_edit(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::cmake::current;
+    use ide_gpui::config::settings::pages::build::cmake::current;
     let mut rig = common::rig(cx);
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     rig.cx

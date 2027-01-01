@@ -20,6 +20,7 @@ use crate::debugger::debug::{DebugPanel, Debugger};
 use crate::edit::editor::{AreaEvent, DocView, EditorArea};
 use crate::exec::run::{Run, RunBar};
 use crate::navigate::find_popup::{FindPopup, PopupEvent, ReplaceInFiles};
+use crate::navigate::quick::{GoToLine, Mode, NavigationBar, OpenFile, OpenSymbol, QuickOpen, RecentFiles};
 use crate::navigate::search::{FindInFiles, SearchPanel};
 use crate::project::tree::{FileCommand, Tree, TreeEvent};
 use crate::shell::groups::Dir;
@@ -28,7 +29,6 @@ use crate::shell::welcome::{Welcome, WelcomeEvent};
 use crate::terminal::term::TermPanel;
 use crate::ui::icons;
 use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
-use crate::ui::quick::{GoToLine, Mode, NavigationBar, OpenFile, OpenSymbol, QuickOpen, RecentFiles};
 use crate::ui::theme::{self, metrics};
 use crate::vcs::difftab::ChainFile;
 use crate::vcs::git::{CommitPanel, ConflictsDialog, Git, GitBar, LogPanel, SyncDialog};
@@ -94,7 +94,7 @@ pub struct Services {
     pub recovery: Recovery,
     pub requirements: Entity<crate::lang::py::packages::requirements::Requirements>,
     pub load_changes: Entity<crate::lang::jvm::build::loadchanges::LoadChanges>,
-    pub reviews: Entity<crate::ai::agent::review::Queue>,
+    pub reviews: Entity<crate::ai::agent::changes::review::Queue>,
 }
 
 type QuitHook = Rc<dyn Fn(&mut App)>;
@@ -467,7 +467,7 @@ pub struct Workspace {
     maven: Entity<crate::lang::jvm::build::maven::MavenPanel>,
     sbt: Entity<crate::lang::jvm::build::sbt::SbtPanel>,
     load_changes: Entity<crate::lang::jvm::build::loadchanges::LoadChanges>,
-    reviews: Entity<crate::ai::agent::review::Queue>,
+    reviews: Entity<crate::ai::agent::changes::review::Queue>,
     term: Entity<TermPanel>,
     detached_terminal: Option<AnyWindowHandle>,
     pub(crate) overlay: Entity<Overlay>,
@@ -498,7 +498,7 @@ pub struct Workspace {
     pub(crate) go_jet: crate::lang::go::gojet::Check,
     /// The pick list of New Scratch File, Run Anything and New from Template.
     pub(crate) chooser: Entity<crate::ui::chooser::Chooser>,
-    pub(crate) plugin_prompts: crate::plugins::prompts::Prompts,
+    pub(crate) plugin_prompts: crate::plugins::requests::prompts::Prompts,
     /// The replaced executables of plugins' language servers a review was offered for, by plugin and program.
     pub(crate) reviewed_programs: HashMap<(String, String), String>,
     plugin_navigation: Entity<crate::plugins::navigation::Navigation>,
@@ -672,7 +672,7 @@ impl Workspace {
         crate::config::settingsync::startup(&backend, cx);
         crate::shell::viewopts::restore_editor_zoom(&backend);
         let load_changes = cx.new(|_| crate::lang::jvm::build::loadchanges::LoadChanges::default());
-        let reviews = cx.new(|cx| crate::ai::agent::review::Queue::new(backend.clone(), cx));
+        let reviews = cx.new(|cx| crate::ai::agent::changes::review::Queue::new(backend.clone(), cx));
         let services = Services {
             backend: backend.clone(),
             intel: intel.clone(),
@@ -1757,7 +1757,7 @@ impl Workspace {
         &self.maven
     }
 
-    pub fn reviews(&self) -> &Entity<crate::ai::agent::review::Queue> {
+    pub fn reviews(&self) -> &Entity<crate::ai::agent::changes::review::Queue> {
         &self.reviews
     }
 
@@ -2321,7 +2321,7 @@ impl Workspace {
     ) {
         let in_panel = self.agent_panel().read(cx).focus_handle(cx).contains_focused(window, cx);
         let area = self.editors.read(cx);
-        let in_tab = area.front_extra().is_some_and(|key| crate::ai::agent::tab::tab_task(&key).is_some());
+        let in_tab = area.front_extra().is_some_and(|key| crate::ai::agent::tasks::tab::tab_task(&key).is_some());
         let focus = focus.unwrap_or(!in_panel && !in_tab);
         let asked = end.is_some() || preview.is_some();
         if crate::lang::py::notebook::is_notebook(&path) || (focus && !asked) {
@@ -2383,7 +2383,7 @@ impl Workspace {
     /// The text tab used last, while an agent's tab is in front of it and it is still open.
     fn text_behind_agent(&self, cx: &App) -> Option<Entity<DocView>> {
         let area = self.editors.read(cx);
-        crate::ai::agent::tab::tab_task(&area.front_extra()?)?;
+        crate::ai::agent::tasks::tab::tab_task(&area.front_extra()?)?;
         let (view, tab) = self.mcp_last_text.as_ref()?;
         let tab = tab.upgrade().filter(|t| area.tabs().contains(t))?;
         Some(view.upgrade().unwrap_or(tab))
@@ -4110,7 +4110,7 @@ impl Workspace {
         path: PathBuf,
         sides: (String, String),
         names: (String, String),
-        of: crate::ai::agent::diffcomments::DiffOf,
+        of: crate::ai::agent::changes::diffcomments::DiffOf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -4120,7 +4120,7 @@ impl Workspace {
                 let (git, weak) = (w.git(cx), cx.weak_entity());
                 let (at, texts) = (path.clone(), sides.clone());
                 let tab = cx.new(|cx| crate::vcs::difftab::DiffTab::texts(git, weak, at, texts, names, cx));
-                crate::ai::agent::diffcomments::attach(&tab, &w.agent_panel(), of, path, sides, cx);
+                crate::ai::agent::changes::diffcomments::attach(&tab, &w.agent_panel(), of, path, sides, cx);
                 w.editors.update(cx, |a, cx| a.open_diff(tab, cx));
             })
             .ok();
@@ -4519,7 +4519,7 @@ impl Workspace {
             E::Settled { task, read } => self.agent_settled(task, *read, cx),
             E::Removed { task } => {
                 self.agent_settled(task, true, cx);
-                let key = crate::ai::agent::tab::tab_key(task);
+                let key = crate::ai::agent::tasks::tab::tab_key(task);
                 self.agent_tabs.remove(&key);
                 self.editors.update(cx, |a, cx| a.close_extra(&key, cx));
             }
@@ -4534,7 +4534,7 @@ impl Workspace {
     /// Shows `task` in an editor tab: a panel of its own, kept in step with the Agent window through the backend. The
     /// tab's title and dot follow the task.
     pub fn open_agent_tab(&mut self, task: String, window: &mut Window, cx: &mut Context<Self>) {
-        let key = crate::ai::agent::tab::tab_key(&task);
+        let key = crate::ai::agent::tasks::tab::tab_key(&task);
         let title =
             self.agent_panel().read(cx).task(&task).map_or_else(|| "Agent Task".to_owned(), |t| t.title.clone());
         if self.editors.read(cx).extra(&key).is_none() {
@@ -4581,7 +4581,7 @@ impl Workspace {
         if shown && self.tool_shown(ToolId::Agent) {
             return;
         }
-        if self.editors.read(cx).front_extra() == Some(crate::ai::agent::tab::tab_key(&task)) {
+        if self.editors.read(cx).front_extra() == Some(crate::ai::agent::tasks::tab::tab_key(&task)) {
             return;
         }
         let level = match reason {
@@ -4589,7 +4589,7 @@ impl Workspace {
             ide_agent::AgentAttentionReason::Input => Level::Warning,
             ide_agent::AgentAttentionReason::Finished => Level::Info,
         };
-        let text = crate::ai::agent::organize::attention_text(title, reason);
+        let text = crate::ai::agent::tasks::organize::attention_text(title, reason);
         let (ws, about) = (cx.entity().downgrade(), task.clone());
         let open = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
             ws.update(cx, |w, cx| w.open_agent_task(task.clone(), window, cx)).ok();
@@ -4610,7 +4610,7 @@ impl Workspace {
     /// Reports the agent tasks a reopened project found interrupted (Resume / Resume All, Review), and those its
     /// recovery policy resumed (View, Stop / Stop All).
     fn agent_recovered(&mut self, interrupted: Vec<String>, resumed: Vec<String>, cx: &mut Context<Self>) {
-        let (stopped, resuming) = crate::ai::agent::recovery::report_text(interrupted.len(), resumed.len());
+        let (stopped, resuming) = crate::ai::agent::tasks::recovery::report_text(interrupted.len(), resumed.len());
         let ws = cx.entity().downgrade();
         let agent = self.agent_panel();
         type Action = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
@@ -7734,7 +7734,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::navigate::everywhere::SearchActions, window, cx| {
                 this.search_everywhere(crate::navigate::everywhere::Tab::Actions, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &crate::ui::quick::OpenClass, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::navigate::quick::OpenClass, window, cx| {
                 this.quick_open(Mode::Classes, window, cx)
             }))
             .on_modifiers_changed(cx.listener(|this, ev: &ModifiersChangedEvent, window, cx| {
