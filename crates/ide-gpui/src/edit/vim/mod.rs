@@ -221,7 +221,7 @@ fn flush<M: InputModeKind>(state: &Entity<InputBaseState<M>>, window: &mut Windo
 }
 
 fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
-    if !enabled(cx) || crate::plugins::prompts::reads_key(window, cx) {
+    if !enabled(cx) || crate::plugins::requests::prompts::reads_key(window, cx) {
         return;
     }
     let Some(ws) = Workspace::of_window(window, cx) else { return };

@@ -55,7 +55,7 @@ pub fn on_applied(cx: &mut App, hook: impl Fn(&[String], &mut Window, &mut App) 
 pub fn pages(cx: &mut App) -> Vec<PageSpec> {
     pages::ensure_builtins(cx);
     let mut pages = cx.default_global::<Registry>().pages.clone();
-    pages.extend(crate::plugins::settings::pages(cx));
+    pages.extend(crate::plugins::page::settings::pages(cx));
     // Its choices follow the plugins, unlike the built-in pages, which are made once.
     if let Some(section) = pages.iter_mut().find(|p| p.id == "vcs.confirmation").and_then(|p| p.sections.first_mut()) {
         section.options.push(crate::plugins::merge::setting(cx));

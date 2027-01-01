@@ -4,7 +4,7 @@
 
 use crate::app::backend::{Backend, BackendEvent};
 use crate::lang::jvm::build::loadchanges::LoadTool;
-use crate::plugins::buildtools::{self, BuildNode};
+use crate::plugins::ui::buildtools::{self, BuildNode};
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::icons;
 use crate::ui::prompt::Level;

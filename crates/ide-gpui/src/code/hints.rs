@@ -1177,7 +1177,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::app::backend::BackendEve
     use ide_host::plugins::PluginEvent;
     let crate::app::backend::BackendEvent::Plugin(event) = event else { return };
     let PluginEvent::InlayHintsChanged { root, path, languages, .. } = &**event else { return };
-    if !crate::plugins::markers::covers(view, root, path.as_deref(), languages) {
+    if !crate::plugins::editor::markers::covers(view, root, path.as_deref(), languages) {
         return;
     }
     let Some(provider) = view.provider.clone() else { return };

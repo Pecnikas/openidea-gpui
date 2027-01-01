@@ -1,6 +1,13 @@
 //! Editor › General, Code Completion, Font, Color Scheme, Inlay Hints and Natural Languages › Spelling
 //! (web: `pages/editor/general.tsx`, `font.tsx`, `colorScheme.tsx`, `InlayHintsPanel.tsx`, `spelling.tsx`).
 
+pub(super) mod code_style;
+pub mod emmet;
+pub mod files;
+pub(super) mod inspections;
+pub mod postfix;
+pub mod templates;
+
 use crate::config::settings::rows::{Codec, Column, rows_with};
 use crate::config::settings::{Opt, PageSpec, Section, groups};
 use crate::shell::viewopts::MAX_SCROLL_OFFSET;

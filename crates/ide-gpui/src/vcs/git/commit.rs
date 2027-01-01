@@ -3,7 +3,14 @@
 //! index changes only from Stage and Unstage. With the staging area enabled, the two groups show
 //! the index and working tree separately and Commit takes the index as-is.
 
-use super::{CommitRequest, Git, GitEvent, RepoState, Staging, list_of, message};
+pub mod generate;
+pub(super) mod hunk;
+pub(super) mod message;
+pub(super) mod shelf;
+pub(super) mod stash;
+pub(super) mod track;
+
+use super::{CommitRequest, Git, GitEvent, RepoState, Staging, list_of};
 use crate::shell::workspace::Workspace;
 use crate::ui::ctxpop::{self, Row as MenuRow};
 use crate::ui::theme::{self, metrics};
@@ -790,7 +797,7 @@ impl CommitPanel {
             return;
         }
         let git = self.git.read(cx);
-        let request = super::commitmsg::Request {
+        let request = generate::Request {
             roots: git.root_paths(),
             include: (!self.settings.git.staging_area && !git.merging()).then(|| self.checked()),
             draft_agent: self.workspace.upgrade().and_then(|w| w.read(cx).agent_panel().read(cx).provider.clone()),
@@ -801,7 +808,7 @@ impl CommitPanel {
         self.generations += 1;
         let id = self.generations;
         self.generating = Some(Generating { id, cancel: cancel.clone() });
-        let task = backend.call_trusted(cx, move |host, w| super::commitmsg::generate(host, w, request, cancel));
+        let task = backend.call_trusted(cx, move |host, w| generate::generate(host, w, request, cancel));
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| {

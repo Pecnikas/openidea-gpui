@@ -229,9 +229,9 @@ pub struct DocView {
     /// A Maven or Gradle build file: whether it changed since the last reload.
     load_changes: Option<Entity<crate::lang::jvm::build::loadchanges::LoadChanges>>,
     /// The window's queue of agent edits waiting for Keep or Undo, and the ones of this file.
-    pub(crate) reviews: Entity<crate::ai::agent::review::Queue>,
-    pub review: crate::ai::agent::review::Review,
-    pub send: crate::ai::agent::sendto::Button,
+    pub(crate) reviews: Entity<crate::ai::agent::changes::review::Queue>,
+    pub review: crate::ai::agent::changes::review::Review,
+    pub send: crate::ai::agent::prompt::sendto::Button,
     /// A Gemfile: its bundle's check and the locked versions (`bundler.rs`).
     pub bundle: Option<Entity<crate::lang::ruby::bundler::Bundle>>,
     /// A migration or a class of jOOQ's generator: how they differ (`jooq/stale.rs`).
@@ -367,8 +367,8 @@ pub struct DocView {
     /// Method bodies fold once too, when the outline is there as well.
     fold_bodies: bool,
     pub decor: Decor,
-    pub(crate) plugin_marks: crate::plugins::decorations::Marks,
-    pub(crate) tab_title: crate::plugins::tabtitles::TabTitle,
+    pub(crate) plugin_marks: crate::plugins::editor::decorations::Marks,
+    pub(crate) tab_title: crate::plugins::editor::tabtitles::TabTitle,
     /// What the plugin's gutter icon under the pointer means: where the pointer came over it, its row and slot.
     pub(crate) marker_tip: Option<(Point<Pixels>, usize, usize, String)>,
     pub lens: Lens,
@@ -841,9 +841,9 @@ impl DocView {
         Self::fold_chip(&state, &decor.fold_tints, cx);
         decor.look = crate::edit::paint::rainbow::Look::of(&settings);
         let agent_button = settings.editor.appearance.agent_selection_button;
-        let plugin_marks = state.update(cx, crate::plugins::decorations::Marks::new);
+        let plugin_marks = state.update(cx, crate::plugins::editor::decorations::Marks::new);
         let lens = Lens::default();
-        let review = crate::ai::agent::review::Review::default();
+        let review = crate::ai::agent::changes::review::Review::default();
         state.update(cx, |state, cx| lens.install(state, review.shown.clone(), cx));
         state.update(cx, |state, cx| {
             debug::install_gutter(
@@ -925,10 +925,10 @@ impl DocView {
                 Self::fold_chip(&this.state, &this.decor.fold_tints, cx);
                 this.plugin_marks.paint(cx);
                 this.show_plugin_messages(cx);
-                crate::ai::agent::review::hunks::recolour(this, cx);
+                crate::ai::agent::changes::review::hunks::recolour(this, cx);
             }),
-            crate::plugins::decorations::observe(cx, |this, cx| this.load_plugin_marks(cx)),
-            crate::plugins::decorations::observe_notices(cx),
+            crate::plugins::editor::decorations::observe(cx, |this, cx| this.load_plugin_marks(cx)),
+            crate::plugins::editor::decorations::observe_notices(cx),
         ];
         let load_changes = crate::lang::jvm::build::loadchanges::applies(&info.path).then_some(load_changes);
         if let Some(l) = &load_changes {
@@ -941,7 +941,8 @@ impl DocView {
             let (view, changes) = (cx.entity_id(), l.clone());
             subscriptions.push(cx.on_release(move |_, cx| changes.update(cx, |c, cx| c.set_unsaved(view, None, cx))));
         }
-        subscriptions.push(cx.observe(&reviews, |this, _, cx| crate::ai::agent::review::hunks::refresh(this, cx)));
+        subscriptions
+            .push(cx.observe(&reviews, |this, _, cx| crate::ai::agent::changes::review::hunks::refresh(this, cx)));
         if let Some(r) = &requirements {
             subscriptions.push(cx.subscribe(
                 r,
@@ -997,7 +998,7 @@ impl DocView {
             load_changes,
             reviews,
             review,
-            send: crate::ai::agent::sendto::Button::new(agent_button),
+            send: crate::ai::agent::prompt::sendto::Button::new(agent_button),
             bundle,
             jooq_stale,
             unlinked,
@@ -1148,7 +1149,7 @@ impl DocView {
         this.refresh_diags(cx);
         this.load_plugin_marks(cx);
         decor::open(&mut this, cx);
-        crate::ai::agent::review::hunks::refresh(&mut this, cx);
+        crate::ai::agent::changes::review::hunks::refresh(&mut this, cx);
         crate::project::depupdates::schedule(&mut this, true, cx);
         crate::lang::py::pydantic::schedule(&mut this, true, cx);
         crate::lang::dotnet::csharpunused::schedule(&mut this, cx);
@@ -1294,7 +1295,7 @@ impl DocView {
     }
 
     /// The labels plugins put over the text, as they were painted last.
-    pub fn drawn_plugin_labels(&self) -> Vec<crate::plugins::decorations::DrawnLabel> {
+    pub fn drawn_plugin_labels(&self) -> Vec<crate::plugins::editor::decorations::DrawnLabel> {
         self.plugin_marks.drawn_labels()
     }
 
@@ -2646,7 +2647,9 @@ impl DocView {
             cx.stop_propagation();
             return;
         }
-        if event.button == MouseButton::Left && crate::ai::agent::review::click(self, event.position, window, cx) {
+        if event.button == MouseButton::Left
+            && crate::ai::agent::changes::review::click(self, event.position, window, cx)
+        {
             cx.stop_propagation();
             return;
         }
@@ -5356,12 +5359,12 @@ impl Render for DocView {
         crate::code::refactor::rename::tick(self, window, cx);
         decor::tick(self, cx);
         crate::edit::paint::rainbow::tick(self, cx);
-        crate::plugins::decorations::tick(self, cx);
+        crate::plugins::editor::decorations::tick(self, cx);
         crate::edit::vim::tick(self, window, cx);
         lens::tick(self, cx);
-        crate::ai::agent::review::hunks::tick(self, window, cx);
-        crate::ai::agent::sendto::tick(self, window, cx);
-        let send = crate::ai::agent::sendto::room(self, cx);
+        crate::ai::agent::changes::review::hunks::tick(self, window, cx);
+        crate::ai::agent::prompt::sendto::tick(self, window, cx);
+        let send = crate::ai::agent::prompt::sendto::room(self, cx);
         self.blame.update(cx, |b, _| b.room = send);
         crate::edit::find::tick(self, cx);
         let find_bar = crate::edit::find::bar(self, cx);
@@ -5710,7 +5713,7 @@ impl Render for DocView {
                     }
                 }
             }))
-            .children(crate::ai::agent::review::banner(self, cx))
+            .children(crate::ai::agent::changes::review::banner(self, cx))
             .children(note)
             .children(
                 (self.path.file_name().is_some_and(|p| p == "pubspec.yaml")
@@ -5732,7 +5735,7 @@ impl Render for DocView {
                     .filter(|_| !preview)
                     .and_then(|c| crate::lang::jvm::build::loadchanges::banner(&c, &self.path, cx)),
             )
-            .children(crate::plugins::decorations::notices(&self.path.clone(), cx))
+            .children(crate::plugins::editor::decorations::notices(&self.path.clone(), cx))
             .children(gone)
             .children(self.bundle.clone().filter(|_| !preview).and_then(|b| crate::lang::ruby::bundler::banner(&b, cx)))
             .children(crate::vcs::blame::banner(&self.blame.clone(), cx))
@@ -5785,9 +5788,9 @@ impl Render for DocView {
                                     }
                                 }))
                                 .id("doc-text")
-                                .on_mouse_move(
-                                    cx.listener(|this, event, _, cx| crate::plugins::markers::hovered(this, event, cx)),
-                                )
+                                .on_mouse_move(cx.listener(|this, event, _, cx| {
+                                    crate::plugins::editor::markers::hovered(this, event, cx)
+                                }))
                                 .on_hover(cx.listener(|this, over: &bool, _, cx| {
                                     if !over && this.marker_tip.take().is_some() {
                                         cx.notify();
@@ -5803,8 +5806,8 @@ impl Render for DocView {
                                         .gutter_style(theme::gutter_style(theme::palette(cx))),
                                 )
                                 .child(lens::paint(self, cx))
-                                .child(crate::ai::agent::review::draw(self, cx))
-                                .children(crate::ai::agent::sendto::draw(self, cx))
+                                .child(crate::ai::agent::changes::review::draw(self, cx))
+                                .children(crate::ai::agent::prompt::sendto::draw(self, cx))
                                 .children(self.plugin_labels(cx))
                                 .child(self.hints.paint_bulb(&self.state, cx))
                                 .children(signature)
@@ -5813,7 +5816,7 @@ impl Render for DocView {
                                 .children(macro_popup)
                                 .children(token_panel)
                                 .children(deco_ui::overlays(self, cx))
-                                .children(crate::plugins::markers::tip(self, cx))
+                                .children(crate::plugins::editor::markers::tip(self, cx))
                                 .children(self.plugin_marks.more_menu(cx))
                                 .children(crate::shell::ctxmenu::menu_view(self, window, cx))
                                 .children(
@@ -9054,7 +9057,7 @@ impl EditorArea {
                 Box::new(move |_, window, cx| {
                     area.update(cx, |a, cx| {
                         a.menu = None;
-                        match crate::ai::agent::tab::tab_task(&key) {
+                        match crate::ai::agent::tasks::tab::tab_task(&key) {
                             Some(task) if id != cmd::CLOSE => cx.emit(AreaEvent::AgentTaskCommand(task.to_owned(), id)),
                             _ => a.close_extra_asking(&key, window, cx),
                         }

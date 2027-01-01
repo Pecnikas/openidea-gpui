@@ -1023,7 +1023,7 @@ impl Tree {
             sticky: sticky_setting(cx),
             renamed: None,
             _subscription: subscription,
-            _plugin_marks: crate::plugins::decorations::observe(cx, |_, cx| cx.notify()),
+            _plugin_marks: crate::plugins::editor::decorations::observe(cx, |_, cx| cx.notify()),
             _area: area,
         }
     }
@@ -4676,12 +4676,12 @@ impl Render for Tree {
                             .or_else(|| this.dirs.get(&row.path))
                             .map(|k| status_colour(*k, &p));
                         let marks = match &this.root {
-                            Some(root) => crate::plugins::decorations::of_file(root, &row.path, cx),
+                            Some(root) => crate::plugins::editor::decorations::of_file(root, &row.path, cx),
                             None => Vec::new(),
                         };
                         let colour = marks
                             .iter()
-                            .find_map(|(_, m)| crate::plugins::decorations::style_color(&m.style, &p))
+                            .find_map(|(_, m)| crate::plugins::editor::decorations::style_color(&m.style, &p))
                             .or(colour);
                         let details = (this.file_details && !row.dir)
                             .then(|| {
@@ -4761,7 +4761,8 @@ impl Render for Tree {
                             )
                             .child(if let Some(icon) = this.virtual_icon(&row.path) {
                                 icons::icon(icon, metrics::ICON, cx)
-                            } else if let Some(icon) = crate::plugins::decorations::file_icon(&marks, &this.backend, cx)
+                            } else if let Some(icon) =
+                                crate::plugins::editor::decorations::file_icon(&marks, &this.backend, cx)
                             {
                                 icon
                             } else if row.dir && !ide_vfs::is_archive_file(&row.path) {

@@ -1479,10 +1479,10 @@ fn open_settings<V: 'static>(rig: &mut Rig, page: &str) -> Entity<V> {
     until(rig, "the settings page", |cx| {
         cx.update(|window, cx| {
             window.refresh();
-            ide_gpui::config::settings::pages::cmake::current::<V>(cx).is_some()
+            ide_gpui::config::settings::pages::build::cmake::current::<V>(cx).is_some()
         })
     });
-    rig.cx.update(|_, cx| ide_gpui::config::settings::pages::cmake::current::<V>(cx)).unwrap()
+    rig.cx.update(|_, cx| ide_gpui::config::settings::pages::build::cmake::current::<V>(cx)).unwrap()
 }
 
 /// Settings › Apply, waiting until every edit is written.
@@ -1509,7 +1509,7 @@ fn redraw(rig: &mut Rig) {
 fn a_release_profile_added_in_settings_is_offered_by_the_switcher_and_configures_its_directory(
     cx: &mut TestAppContext,
 ) {
-    use ide_gpui::config::settings::pages::cmake::{Edit, ProfilesView};
+    use ide_gpui::config::settings::pages::build::cmake::{Edit, ProfilesView};
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
     let root = rig.project();
     wait_config(&mut rig, "cmake-application", "app");
@@ -1570,7 +1570,7 @@ fn a_release_profile_added_in_settings_is_offered_by_the_switcher_and_configures
 
 #[gpui_kit::test]
 fn a_profile_written_by_the_web_app_is_shown_and_kept_when_another_field_is_edited(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::cmake::ProfilesView;
+    use ide_gpui::config::settings::pages::build::cmake::ProfilesView;
     let web = b"[cmake]\nactiveProfile = \"Opt\"\n\n[[cmake.profiles]]\nname = \"Opt\"\nbuildType = \"RelWithDebInfo\"\n\
 generator = \"Ninja\"\ncmakeArgs = [\"-DFOO=1\", \"-DNAME=a b\"]\nbuildDir = \"out/opt\"\nbuildArgs = []\nenabled = true\n\
 toolchain = \"clang\"\n\n[cmake.profiles.env]\nCC = \"clang\"\n";
@@ -1607,7 +1607,7 @@ toolchain = \"clang\"\n\n[cmake.profiles.env]\nCC = \"clang\"\n";
 #[gpui_kit::test]
 #[ignore = "needs cmake and a C++ compiler"]
 fn the_toolchains_page_shows_each_tools_executable_and_saves_a_new_toolchain_for_the_ide(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::cmake::{Edit, ToolchainsView};
+    use ide_gpui::config::settings::pages::build::cmake::{Edit, ToolchainsView};
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
     let page = open_settings::<ToolchainsView>(&mut rig, "build.toolchains");
     let p = page.clone();
@@ -1633,7 +1633,7 @@ fn the_toolchains_page_shows_each_tools_executable_and_saves_a_new_toolchain_for
 /// A Docker toolchain has an image and `docker run` options, and no debugger.
 #[gpui_kit::test]
 fn a_docker_toolchain_is_set_up_with_its_image(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::cmake::ToolchainsView;
+    use ide_gpui::config::settings::pages::build::cmake::ToolchainsView;
     let mut rig = cmake_project(cx, &[("CMakeLists.txt", CMAKE), ("main.cpp", MAIN)]);
     let page = open_settings::<ToolchainsView>(&mut rig, "build.toolchains");
     assert!(rig.cx.debug_bounds("toolchain-debugger").is_some() && rig.cx.debug_bounds("toolchain-image").is_none());
