@@ -46,7 +46,7 @@ fn gradle_artifact_id(build: &crate::GradleModel, path: &str) -> String {
     if build.dir.is_empty() {
         format!("gradle:{path}")
     } else {
-        format!("gradle:{}", serde_json::to_string(&(&build.dir, path)).unwrap())
+        format!("gradle:{}", serde_json::to_string(&(&build.dir, path)).expect("strings serialize"))
     }
 }
 
@@ -406,7 +406,7 @@ mod tests {
             &[("src/main/webapp/index.html", "war")],
         );
         for (root, isolated) in builds {
-            // Before Gradle 8.8 the script keeps reading the project from the root, as before.
+            // Before Gradle 8.8 the script keeps reading the project from the root.
             if isolated && version < (8, 8) {
                 continue;
             }

@@ -107,6 +107,12 @@ apt_install php8.3-cli php8.3-xdebug php8.3-mbstring php8.3-xml php8.3-curl php8
 echo 'xdebug.mode = off' > /etc/php/8.3/cli/conf.d/99-testenv.ini
 fetch "https://github.com/composer/composer/releases/download/$COMPOSER/composer.phar" /usr/local/bin/composer
 chmod +x /usr/local/bin/composer
+# The packages and recipes of new projects: GitHub limits how many recipes one address may ask for.
+export COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_CACHE_DIR=/opt/composer-cache
+for package in symfony/skeleton laravel/laravel cakephp/app codeigniter4/appstarter; do
+  composer create-project "$package" "$tmp/${package%/*}" --prefer-dist --no-interaction --quiet
+done
+(cd "$tmp/symfony" && composer require webapp --no-interaction --quiet)
 fetch "https://github.com/xdebug/vscode-php-debug/releases/download/v$PHP_DEBUG/php-debug-$PHP_DEBUG.vsix" "$tmp/php-debug.zip"
 rm -rf /opt/php-debug
 unzip -q "$tmp/php-debug.zip" 'extension/*' -d /opt/php-debug
@@ -168,4 +174,4 @@ mkdir "$tmp/zig"
 (cd "$tmp/zig" && export ZIG_GLOBAL_CACHE_DIR=/opt/zig-cache && /opt/zig/zig init && /opt/zig/zig build)
 
 # The tests write to these as any user.
-chmod -R a+rwX /opt/nuget /opt/rails /opt/zig-cache
+chmod -R a+rwX /opt/nuget /opt/rails /opt/zig-cache /opt/composer-cache
