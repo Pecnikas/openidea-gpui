@@ -82,11 +82,13 @@ jobs:
     outputs:
       run: ${{ steps.changes.outputs.run }}
       targets: ${{ steps.changes.outputs.targets }}
+      # The jobs that run when `run` is `all`.
+      jobs: ${{ steps.selection.outputs.jobs || '["linux", "linux-rest", "linux-gpui", "app", "macos"]' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github
+          fetch-depth: 2 # the first parent of the merge commit is the base
       - name: Check the script that decides
         run: .github/scripts/what-to-test.test.sh
       - id: changes
@@ -102,6 +104,40 @@ jobs:
           else
             printf 'run=all\ntargets=\n'
           fi | tee -a "$GITHUB_OUTPUT"
+      # Only written down, unless the repository variable TEST_SELECTION is `on`. Without an answer everything runs.
+      - name: What the test selection would run
+        id: selection
+        if: github.event_name == 'pull_request' && steps.changes.outputs.run == 'all'
+        continue-on-error: true
+        env:
+          TEST_SELECTION: ${{ vars.TEST_SELECTION }}
+        run: |
+          printf '## Test selection (TEST_SELECTION is %s)\n\n' "${TEST_SELECTION:-off}" >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/test-selection/plan.py --base HEAD^1 >> "$GITHUB_STEP_SUMMARY"
+          if [ "$TEST_SELECTION" = on ]; then
+            python3 scripts/test-selection/plan.py --base HEAD^1 --json > "$RUNNER_TEMP/plan.json"
+            jq -r '"jobs=\(.jobs)"' "$RUNNER_TEMP/plan.json" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  lists:
+    name: Linux (lists of tests)
+    needs: [where, changes]
+    if: needs.changes.outputs.run != 'nothing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The test selection knows what the tests read
+        run: |
+          python3 scripts/test-selection/test_plan.py
+          python3 scripts/test-selection/test_observe.py
+          python3 scripts/test-selection/check.py
+      # Otherwise `linux-rest` or `linux-targets` runs it.
+      - name: Every ignored test is in a list
+        if: needs.changes.outputs.run == 'all' && !contains(fromJSON(needs.changes.outputs.jobs), 'linux-rest')
+        run: cargo test --locked -p ide-core --test ignored_tests
 
   # Instead of the jobs below, when a pull request changes only test files.
   linux-targets:
@@ -157,7 +193,7 @@ jobs:
   linux:
     name: Linux (ide-host and ide-lsp tests)
     needs: [where, changes]
-    if: needs.changes.outputs.run == 'all'
+    if: needs.changes.outputs.run == 'all' && contains(fromJSON(needs.changes.outputs.jobs), 'linux')
     runs-on: ${{ fromJSON(needs.where.outputs.runner) }}
     timeout-minutes: 150
     # What the tests may count on: one that misses any of these fails instead of skipping itself
@@ -206,7 +242,7 @@ jobs:
   linux-rest:
     name: Linux (tests of the rest of the workspace)
     needs: [where, changes]
-    if: needs.changes.outputs.run == 'all'
+    if: needs.changes.outputs.run == 'all' && contains(fromJSON(needs.changes.outputs.jobs), 'linux-rest')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
@@ -260,7 +296,7 @@ jobs:
   linux-gpui:
     name: Linux (ide-gpui tests ${{ matrix.shard }})
     needs: [where, changes]
-    if: needs.changes.outputs.run == 'all'
+    if: needs.changes.outputs.run == 'all' && contains(fromJSON(needs.changes.outputs.jobs), 'linux-gpui')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
@@ -304,7 +340,7 @@ jobs:
   app:
     name: Linux (the app without test features)
     needs: [where, changes]
-    if: needs.changes.outputs.run == 'all'
+    if: needs.changes.outputs.run == 'all' && contains(fromJSON(needs.changes.outputs.jobs), 'app')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -323,7 +359,7 @@ jobs:
   macos:
     name: macOS arm64 (Linux exclusions)
     needs: [where, changes]
-    if: needs.changes.outputs.run == 'all'
+    if: needs.changes.outputs.run == 'all' && contains(fromJSON(needs.changes.outputs.jobs), 'macos')
     runs-on: macos-15
     timeout-minutes: 150
     steps:
@@ -381,13 +417,45 @@ jobs:
           echo "::error::The project's runner has not taken the tests of ide-host and ide-lsp. To run them on GitHub: gh workflow run ci.yml --ref $BRANCH -f runner=github"
           gh api -X POST "$RUN/cancel"
 
+  # What the selection would have missed, for `mise run test:selection-report`. It changes no result: nobody waits for
+  # this job, and it fails for nobody.
+  selection-record:
+    name: Compare the test selection with what failed
+    needs: [where, changes, linux, linux-rest, linux-gpui, app, macos]
+    if: "!cancelled() && needs.changes.outputs.run == 'all'"
+    continue-on-error: true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          # A push may have several commits.
+          [ -z "$BEFORE" ] || git fetch --no-tags --depth=1 origin "$BEFORE"
+          python3 scripts/test-selection/observe.py record --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" \
+            --base "${BEFORE:-HEAD^1}" --out "$RUNNER_TEMP/record.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-selection-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/record.json
+          retention-days: 60
+
   # The one check to require: the jobs above may be skipped, which alone would leave a required check waiting or
   # count as passed.
   passed:
     # A run that does nothing (the condition of the job `where`) must not report under this name: GitHub takes a
     # skipped check for a passed one, over a run of the same commit that failed or is not through.
     name: ${{ needs.where.result == 'skipped' && 'CI did not run' || 'CI passed' }}
-    needs: [where, changes, linux, linux-rest, linux-gpui, app, macos, linux-targets]
+    needs: [where, changes, lists, linux, linux-rest, linux-gpui, app, macos, linux-targets]
     if: always() && needs.where.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -395,13 +463,16 @@ jobs:
     steps:
       - env:
           RUN: ${{ needs.changes.outputs.run }}
+          SELECTED: ${{ needs.changes.outputs.jobs }}
           JOBS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           case $RUN in
-            all) skipped='["linux-targets"]' ;;
+            all)
+              skipped=$(jq -c '["linux", "linux-rest", "linux-gpui", "app", "macos"] - . + ["linux-targets"]' <<< "$SELECTED")
+              ;;
             targets) skipped='["linux", "linux-rest", "linux-gpui", "app", "macos"]' ;;
-            nothing) skipped='["linux", "linux-rest", "linux-gpui", "app", "macos", "linux-targets"]' ;;
+            nothing) skipped='["lists", "linux", "linux-rest", "linux-gpui", "app", "macos", "linux-targets"]' ;;
             *) skipped='[]' ;;
           esac
           jq -e --argjson skipped "$skipped" 'all(to_entries[]; .value.result ==

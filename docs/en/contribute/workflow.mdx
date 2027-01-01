@@ -87,7 +87,7 @@ A test that is too slow or needs too much for a normal run is `#[ignore = "reaso
 
 `.github/workflows/ci.yml` runs on every push and pull request to `main`. While the pull request of a `release/*` branch is a draft, its pushes start nothing: run **CI** by hand on the branch, or mark the pull request as ready for review.
 
-A pull request that changes only documentation runs none of the tests. One that changes only integration test files (`crates/<crate>/tests/<name>.rs`) runs just those, in the job **Linux (the changed tests)**. Anything else runs everything (`.github/scripts/what-to-test.sh`). **CI passed** sums up the run.
+A pull request that changes only documentation runs none of the tests. One that changes only integration test files (`crates/<crate>/tests/<name>.rs`) runs just those, in the job **Linux (the changed tests)**. Anything else runs everything (`.github/scripts/what-to-test.sh`). **CI passed** sums up the run. Which tests a change can reach is worked out and recorded, but leaves nothing out yet: see [Test selection](/en/contribute/testing/selection).
 
 - **Linux (ide-host and ide-lsp tests)**
 - **Linux (rest of the workspace)**: the tests of all the other crates except `ide-gpui`.
