@@ -260,6 +260,7 @@ fn a_commit_whose_hook_never_returns_can_be_cancelled(cx: &mut TestAppContext) {
 }
 
 /// Opens the folder `name` next to the project in the same window.
+#[cfg(unix)]
 fn switch_to(rig: &mut Rig, git: &Entity<Git>, root: PathBuf) {
     let name = root.file_name().unwrap().to_owned();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_project(root, None, window, cx)));

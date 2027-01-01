@@ -922,12 +922,11 @@ impl Workspace {
             self.http.subscribed = Some(view.entity_id());
             cx.subscribe(&view, |this, view, event: &ResponseEvent, cx| match event {
                 ResponseEvent::ClearGlobals => {
-                    this.backend()
-                        .call_trusted(cx, |host, w| async move {
-                            host.project(&w)?.http_globals.lock().clear();
-                            Ok(())
-                        })
-                        .detach();
+                    let task = this.backend().call_trusted(cx, |host, w| async move {
+                        host.project(&w)?.http_globals.lock().clear();
+                        Ok(())
+                    });
+                    this.backend().report("Cannot clear the global variables: {error}", task, cx);
                 }
                 ResponseEvent::Rerun => {
                     if let Some(source) = view.read(cx).source.clone() {
