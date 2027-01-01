@@ -6,6 +6,7 @@ pub(crate) mod meta;
 pub(crate) mod options;
 
 use crate::DataSource;
+pub(crate) use crate::source::no_statements as unsupported;
 use ide_core::{IdeError, IdeResult, error::ErrorKind};
 use mongodb::{
     Client,
@@ -64,11 +65,6 @@ impl MongoPool {
     pub(crate) fn is_closed(&self) -> bool {
         self.closed.load(Ordering::Relaxed)
     }
-}
-
-/// What every path that runs SQL answers for a MongoDB data source.
-pub(crate) fn unsupported() -> IdeError {
-    IdeError::invalid("MongoDB data sources can only be browsed: running statements is not supported yet")
 }
 
 pub(crate) fn mongo_err(e: Error) -> IdeError {

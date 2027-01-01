@@ -99,11 +99,18 @@ fn inspect_code_with_jdtls_opens_fixes_and_cleans_up(cx: &mut TestAppContext) {
         !v.read_with(&r.cx, |v, _| v.diagnostics_at(import)).is_empty()
     });
     let file = Node::File(Severity::Warning, UNUSED_IMPORT.to_owned(), prices.path.clone());
-    panel.update(&mut rig.cx, |p, cx| {
-        p.select(file, cx);
-        p.fix_selected(cx)
-    });
-    wait_for(&mut rig, "the fixes", Duration::from_secs(120), |r| panel.read_with(&r.cx, |p, _| !p.fixing()));
+    // On a busy machine jdtls answers too late, which the panel says; as long as nothing changed, ask again.
+    for attempt in 1.. {
+        panel.update(&mut rig.cx, |p, cx| {
+            p.select(file.clone(), cx);
+            p.fix_selected(cx)
+        });
+        wait_for(&mut rig, "the fixes", Duration::from_secs(120), |r| panel.read_with(&r.cx, |p, _| !p.fixing()));
+        let late = panel.read_with(&rig.cx, |p, _| p.note().is_some_and(|n| n.ends_with("timed out")));
+        if !late || attempt == 3 || view.read_with(&rig.cx, |v, cx| v.text(cx)) != PRICES {
+            break;
+        }
+    }
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.note().map(str::to_owned)).as_deref(), Some("Fixed 2 problems"));
     let fixed = PRICES.replace("import java.util.UUID;\nimport java.io.File;\n", "");
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), fixed);

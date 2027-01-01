@@ -297,7 +297,7 @@ pub(crate) fn apply_resolving_empty(
     let run = |args: &[&str]| {
         is_empty.set(false);
         cli::run_streaming(r.root(), args, cancel, &|line| {
-            // Git runs with LC_ALL=C. An empty pick leaves a prepared commit message.
+            // Git runs in the C locale. An empty pick leaves a prepared commit message.
             is_empty.set(
                 is_empty.get()
                     || line.contains("nothing to commit")
@@ -800,7 +800,7 @@ pub(crate) fn diff_revisions(r: &Repo, from: &str, to: &str) -> IdeResult<Vec<Ch
 
 /// Parses `git diff --raw -z` output: each file, and whether it is a symbolic link after the
 /// change (before it, for a deletion).
-fn parse_raw_diff(text: &str) -> Vec<(ChangedFile, bool)> {
+pub(crate) fn parse_raw_diff(text: &str) -> Vec<(ChangedFile, bool)> {
     const LINK_MODE: &str = "120000";
     let mut parts = text.split('\0').filter(|s| !s.is_empty());
     let mut out = Vec::new();

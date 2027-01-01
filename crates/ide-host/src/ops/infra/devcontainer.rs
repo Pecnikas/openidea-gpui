@@ -365,6 +365,7 @@ pub fn save_override(
         }
     }
     let path = overrides_path(local_data_dir);
+    ide_core::user_file::keep_damaged::<OverrideStore>(&path)?;
     if store.projects.is_empty() {
         if path.exists() {
             let _ = std::fs::remove_file(&path);
@@ -836,6 +837,15 @@ mod tests {
     use super::*;
 
     const GB: u64 = 1024 * 1024 * 1024;
+
+    #[test]
+    fn damaged_limits_are_kept_also_when_the_last_one_is_removed() {
+        let (data, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        std::fs::write(overrides_path(data.path()), "{\"projects\": {").unwrap();
+        save_override(data.path(), project.path(), "", None).unwrap();
+        let kept = data.path().join(format!("{OVERRIDES_FILE}.damaged"));
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), "{\"projects\": {");
+    }
 
     #[test]
     fn evaluates_host_and_docker_vm_requirements_accurately() {
