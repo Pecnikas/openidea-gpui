@@ -4,10 +4,6 @@ use super::{ConfigExt, Search, config, detect_projects_matching, relative};
 use crate::RunConfig;
 use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------- godot
-
-// ---------------------------------------------------------------- unreal
-
 /// Unreal Engine projects (`.uproject`) run through the engine's editor executable, which reads
 /// its start-up mode from the command line: no flag is the editor, `-game` the game and `-server`
 /// a dedicated server. All three exist for every project, blueprint-only ones included, because
