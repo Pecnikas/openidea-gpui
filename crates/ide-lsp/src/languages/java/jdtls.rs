@@ -9,6 +9,7 @@ use crate::LspManager;
 use crate::server::{Running, Server};
 use ide_core::error::{ErrorData, ErrorKind};
 use ide_core::event::LspRefreshKind;
+use ide_core::json::object_at;
 use ide_core::{CancellationToken, IdeError, IdeResult, LanguageId, Location, Pos};
 use lsp_types as lsp;
 use serde::{Deserialize, Serialize};
@@ -57,7 +58,7 @@ pub(crate) mod stream_trace;
 pub use formatter::configure_formatter;
 pub(crate) use formatter::keep_first_column_comments;
 /// First start imports the Maven / Gradle model, which can take minutes.
-const READY_TIMEOUT: Duration = Duration::from_secs(240);
+pub(super) const READY_TIMEOUT: Duration = Duration::from_secs(240);
 /// A workspace build of a large multi-module project can take far longer than
 /// an editor request; the user can always cancel the launch waiting on it.
 const BUILD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
@@ -91,7 +92,7 @@ pub fn configure_source_paths(cfg: &mut ide_language::LanguageServerConfig, path
     }
     if let Some(paths) = paths {
         let mut settings = cfg.settings.take().unwrap_or_else(|| json!({}));
-        settings["java"]["project"]["sourcePaths"] = json!(paths);
+        object_at(&mut settings, &["java", "project"]).insert("sourcePaths".into(), json!(paths));
         cfg.settings = Some(settings);
     }
 }
@@ -191,11 +192,12 @@ pub fn configure_project_structure(
         return;
     }
     let mut settings = cfg.settings.take().unwrap_or_else(|| json!({}));
+    let project = object_at(&mut settings, &["java", "project"]);
     if let Some(output) = output_path {
-        settings["java"]["project"]["outputPath"] = json!(output);
+        project.insert("outputPath".into(), json!(output));
     }
     if !include.is_empty() {
-        let existing = &settings["java"]["project"]["referencedLibraries"];
+        let existing = project.get("referencedLibraries").unwrap_or(&Value::Null);
         let mut libraries = if existing.is_object() {
             existing.clone()
         } else if existing.is_array() {
@@ -216,7 +218,7 @@ pub fn configure_project_structure(
             attachments.extend(sources);
             libraries["sources"] = json!(attachments);
         }
-        settings["java"]["project"]["referencedLibraries"] = libraries;
+        project.insert("referencedLibraries".into(), libraries);
     }
     cfg.settings = Some(settings);
 }
@@ -439,9 +441,9 @@ pub fn compile_errors(
 
 fn launch_path(path: &Path) -> PathBuf {
     // Resolve existing ancestors too: diagnostics may name a file that was just deleted.
-    let resolved = path.ancestors().find_map(|ancestor| {
-        dunce::canonicalize(ancestor).ok().map(|root| root.join(path.strip_prefix(ancestor).unwrap()))
-    });
+    let resolved = path
+        .ancestors()
+        .find_map(|ancestor| Some(dunce::canonicalize(ancestor).ok()?.join(path.strip_prefix(ancestor).ok()?)));
     let mut path = resolved.as_deref().unwrap_or(path).to_string_lossy().replace('\\', "/");
     if path.as_bytes().get(1) == Some(&b':') {
         path[..1].make_ascii_lowercase();
@@ -531,7 +533,7 @@ impl LaunchScope {
         else {
             return false;
         };
-        let relative = path.strip_prefix(root).unwrap();
+        let Ok(relative) = path.strip_prefix(root) else { return false };
         let parts: Vec<_> = relative.components().collect();
         let test_source = parts.windows(2).any(|pair| pair[0].as_os_str() == "src" && pair[1].as_os_str() == "test");
         !test_source || (self.test && *root == self.module)
@@ -707,9 +709,7 @@ impl LspManager {
     /// workspace defaults. Apply those defaults only to cache-owned metadata.
     async fn java_configure_compiler(&self, server: &Server, run: &Running) -> IdeResult<bool> {
         let options = compiler_defaults(&server.effective_config());
-        if options.as_object().is_none_or(|o| o.is_empty()) {
-            return Ok(false);
-        }
+        let Some(defaults) = options.as_object().filter(|o| !o.is_empty()) else { return Ok(false) };
         let command = |name: &str, arguments: Value| {
             let params = json!({"command": name, "arguments": arguments});
             let peer = run.peer.clone();
@@ -735,9 +735,9 @@ impl LspManager {
             if !cache_owned_maven_settings(&root) {
                 continue;
             }
-            let keys: Vec<_> = options.as_object().unwrap().keys().collect();
+            let keys: Vec<_> = defaults.keys().collect();
             let current = command("java.project.getSettings", json!([uri, keys])).await?;
-            if options.as_object().unwrap().iter().all(|(k, v)| current.get(k) == Some(v)) {
+            if defaults.iter().all(|(k, v)| current.get(k) == Some(v)) {
                 continue;
             }
             command("java.project.updateSettings", json!([uri, options])).await?;

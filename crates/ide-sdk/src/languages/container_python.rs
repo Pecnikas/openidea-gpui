@@ -512,7 +512,7 @@ mod tests {
     // A real `python3 -m venv`: runs where a Python is installed (the dev container, CI).
     #[test]
     fn neutral_python_is_an_empty_virtualenv() {
-        let Some(base) = which("python3") else { return };
+        let Some(base) = ide_core::needs::program("python3") else { return };
         let tmp = tempfile::tempdir().unwrap();
         let which = |name: &str| (name == "python3").then(|| base.clone());
         let python = neutral_python_with(tmp.path(), "0.0.1", which).unwrap();

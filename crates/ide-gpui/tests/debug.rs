@@ -783,9 +783,10 @@ fn debug_menu_items_are_available_only_when_they_can_run(cx: &mut TestAppContext
     }
     let mut rig = rig(cx);
     rig.trust();
-    let file = write_project(&rig);
+    // Before there is a Cargo.toml: the IDE selects what it detects in one.
     assert!(!available(&mut rig, &StartDebug), "no configuration selected yet");
     assert!(!available(&mut rig, &ToggleBreakpoint), "no editor");
+    let file = write_project(&rig);
     open(&mut rig, &file);
     assert!(available(&mut rig, &ToggleBreakpoint));
     select(&mut rig, config(&["run", "--target-dir", "target"]));
@@ -2729,28 +2730,6 @@ fn opening_a_broken_heap_snapshot_offline_reports_the_error_and_allows_dismissal
     rig.until("the snapshot tab to close", |cx| cx.debug_bounds("dbg-tab-snapshot").is_none());
     assert!(rig.cx.debug_bounds("dbg-tab-threads").is_some());
     assert_eq!(std::fs::read(dump).unwrap(), b"partial dump");
-}
-
-/// The body of a test that skips itself, for the next test.
-#[test]
-#[ignore = "run by a_test_that_skips_itself_fails_where_skips_are_refused"]
-fn skips_itself() {
-    common::skipped("the tool is not installed on this machine");
-}
-
-/// The macOS job that runs the tests excluded on Linux sets `NO_SKIP`: a test whose tool is missing fails there.
-#[test]
-fn a_test_that_skips_itself_fails_where_skips_are_refused() {
-    let passes = |refused: bool| {
-        let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-        command.args(["--ignored", "--exact", "skips_itself"]).env_remove(common::NO_SKIP);
-        if refused {
-            command.env(common::NO_SKIP, "1");
-        }
-        command.output().unwrap().status.success()
-    };
-    assert!(passes(false), "a skip passes");
-    assert!(!passes(true), "a refused skip fails");
 }
 
 /// A frame whose Locals hold the object `order` with an expression of its own and the number `x`.

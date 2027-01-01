@@ -15,6 +15,8 @@
 //! to curl over stdin, never stored in tool manifests or command arguments, and
 //! are not sent to other download origins. CLI lookup is cancellable and bounded.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod archive;
 mod bundled;
 mod dotnet;
@@ -149,6 +151,12 @@ fn npm_name(spec: &str) -> &str {
     }
 }
 
+/// The version an npm spec names exactly (`pkg@1.2.3`); `None` for `pkg` and for a range such as `pkg@6`.
+fn npm_exact_version(spec: &str) -> Option<&str> {
+    let version = spec[npm_name(spec).len()..].strip_prefix('@')?;
+    (version.split('.').count() == 3 && version.starts_with(|c: char| c.is_ascii_digit())).then_some(version)
+}
+
 pub fn tools_dir(app_data: &Path) -> PathBuf {
     app_data.join("tools")
 }
@@ -177,6 +185,12 @@ fn bin_dirs_in(root: &Path, platform: Platform) -> Vec<PathBuf> {
 }
 
 /// The lock shared by every tool in the npm prefix, `<tools>/node_modules`.
+/// How long a tool may take to say its version, and whether it is there at all.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The same for Go and Ruby, which read what is installed.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+/// The same for a runtime that is slow to start: the .NET CLI, pip.
+const SLOW_QUERY_TIMEOUT: Duration = Duration::from_secs(20);
 const NPM_LOCK: &str = "npm";
 
 /// How many `npm view` runs an update check has going at once: each is a Node process.
@@ -698,6 +712,15 @@ impl Tools {
         ide_core::tool_path::find_command(cmd, &self.system_path, &self.root)
     }
 
+    /// A command [`Self::method_missing`] found when the install began; it may be gone by now.
+    fn required(&self, cmd: &str) -> IdeResult<PathBuf> {
+        self.which(cmd).ok_or_else(|| IdeError::unavailable(format!("{cmd} not found")))
+    }
+
+    fn required_python(&self) -> IdeResult<PathBuf> {
+        self.python().ok_or_else(|| IdeError::unavailable("python3 not found"))
+    }
+
     fn which_any(&self, cmds: &[&str]) -> Option<PathBuf> {
         cmds.iter().find_map(|c| self.which(c))
     }
@@ -771,7 +794,7 @@ impl Tools {
                 !is_app_execution_alias(p) || {
                     let mut c = self.python_command(p);
                     c.arg("--version");
-                    run_quiet(c, Duration::from_secs(5)).is_some_and(|(ok, _)| ok)
+                    run_quiet(c, PROBE_TIMEOUT).is_some_and(|(ok, _)| ok)
                 }
             })
     }
@@ -1060,6 +1083,12 @@ impl Tools {
                 _ => self.manifest(spec.name).and_then(|m| m.version),
             }
             .or_else(|| self.query_version(spec, &path));
+            // Another version than the pinned one is offered again, as a plugin's is.
+            if let Method::Npm { packages } = spec.method
+                && npm_exact_version(packages[0]).is_some_and(|pin| version.as_deref() != Some(pin))
+            {
+                return (ToolStatus::Missing, None, None);
+            }
             return (ToolStatus::Installed, Some(path), version);
         }
         if self.vue_version.is_some() {
@@ -1072,7 +1101,7 @@ impl Tools {
                 // for the toolchain the project selects (`rust-toolchain.toml`).
                 let mut c = self.command_in_project(&path);
                 c.arg("--version");
-                match run_quiet(c, Duration::from_secs(5)) {
+                match run_quiet(c, PROBE_TIMEOUT) {
                     Some((true, out)) => (ToolStatus::Installed, Some(path), parse_version(&out)),
                     _ => (ToolStatus::Missing, None, None),
                 }
@@ -1087,7 +1116,7 @@ impl Tools {
                 let Some(python) = self.python() else { return (ToolStatus::Missing, None, None) };
                 let mut c = self.python_command(&python);
                 c.args(["-c", &format!("import {module}; print({module}.__version__)")]);
-                match run_quiet(c, Duration::from_secs(5)) {
+                match run_quiet(c, PROBE_TIMEOUT) {
                     Some((true, out)) => (ToolStatus::OnPath, Some(python), parse_version(&out)),
                     _ => (ToolStatus::Missing, None, None),
                 }
@@ -1096,7 +1125,7 @@ impl Tools {
                 let Some(python) = self.python() else { return (ToolStatus::Missing, None, None) };
                 let mut c = self.python_command(&python);
                 c.args(["-c", &format!("import {module}; print({module}.__version__)")]);
-                match run_quiet(c, Duration::from_secs(5)) {
+                match run_quiet(c, PROBE_TIMEOUT) {
                     Some((true, out)) => (ToolStatus::Installed, Some(python), parse_version(&out)),
                     _ => (ToolStatus::Missing, None, None),
                 }
@@ -1106,7 +1135,7 @@ impl Tools {
                 let Some(gem_cmd) = self.which("gem") else { return (ToolStatus::Missing, None, None) };
                 let mut c = self.command_in_project(&gem_cmd);
                 c.args(["list", "--exact", gem]);
-                match run_quiet(c, Duration::from_secs(10)) {
+                match run_quiet(c, QUERY_TIMEOUT) {
                     Some((true, out)) if out.contains(&format!("{gem} (")) => {
                         // Homebrew's Ruby keeps its gem bindir off PATH: ask the Ruby where it is.
                         match self.gem_executable(main) {
@@ -1250,7 +1279,7 @@ impl Tools {
                 }
                 Method::Rustup { component } => {
                     // In the project: the component goes to the toolchain it selects.
-                    let mut c = self.command_in_project(self.which("rustup").expect("checked"));
+                    let mut c = self.command_in_project(self.required("rustup")?);
                     c.args(["component", "add", component]);
                     run_streamed(c, cancel, emit)?;
                 }
@@ -1393,7 +1422,7 @@ impl Tools {
         let dir = self.root.join(spec.name);
         let bin = dir.join("bin");
         std::fs::create_dir_all(&bin)?;
-        let mut c = self.command(self.which("go").expect("checked"));
+        let mut c = self.command(self.required("go")?);
         c.args(["install", "-v", module]).env("GOBIN", &bin).current_dir(&dir);
         run_streamed(c, cancel, emit)?;
         // Checked before the manifest, which marks the install as complete.
@@ -1401,7 +1430,7 @@ impl Tools {
         let version = self.which("go").and_then(|go| {
             let mut c = self.command(go);
             c.args(["version", "-m"]).arg(exe);
-            let (_, out) = run_quiet(c, Duration::from_secs(10))?;
+            let (_, out) = run_quiet(c, QUERY_TIMEOUT)?;
             out.lines().find_map(|l| {
                 let mut parts = l.split_whitespace();
                 (parts.next() == Some("mod"))
@@ -1418,7 +1447,7 @@ impl Tools {
         let Some(ruby) = self.which("ruby") else { return Vec::new() };
         let mut c = self.command_in_project(ruby);
         c.args(["-e", ide_core::tool_path::RUBY_GEM_BIN_SCRIPT]);
-        match run_quiet(c, Duration::from_secs(10)) {
+        match run_quiet(c, QUERY_TIMEOUT) {
             Some((true, out)) => ide_core::tool_path::gem_bin_dirs(&out),
             _ => Vec::new(),
         }
@@ -1431,7 +1460,7 @@ impl Tools {
 
     /// `gem install` into the active Ruby, then makes version-manager shims see the new executable.
     fn install_gem_active(&self, gem: &str, cancel: &CancellationToken, emit: Emit) -> IdeResult<()> {
-        let mut c = self.command_in_project(self.which("gem").expect("checked"));
+        let mut c = self.command_in_project(self.required("gem")?);
         c.args(["install", "--no-document", gem]);
         run_streamed(c, cancel, emit)?;
         // mise / asdf / rbenv list executables in shims written at install time; a gem installed
@@ -1452,7 +1481,7 @@ impl Tools {
         let dir = self.root.join(spec.name);
         let home = dir.join("gems");
         std::fs::create_dir_all(&home)?;
-        let mut c = self.command(self.which("gem").expect("checked"));
+        let mut c = self.command(self.required("gem")?);
         c.args(["install", "--no-document", "--install-dir"]).arg(&home).arg("--bindir").arg(home.join("bin")).arg(gem);
         run_streamed(c, cancel, emit)?;
         // RubyGems' stubs only find their gems through GEM_HOME / GEM_PATH.
@@ -1487,7 +1516,7 @@ impl Tools {
         let dir = self.root.join(spec.name);
         let tool = dir.join("tool");
         std::fs::create_dir_all(&tool)?;
-        let dotnet = self.which("dotnet").expect("checked");
+        let dotnet = self.required("dotnet")?;
         let version = self.dotnet_tool_version(spec, options, langs, &dotnet, cancel, emit)?;
         let mut c = self.command(&dotnet);
         c.args(["tool", "install", package, "--tool-path"]).arg(&tool);
@@ -1511,7 +1540,7 @@ impl Tools {
         // `Package Id      Version      Commands` table.
         let mut c = self.command(&dotnet);
         c.args(["tool", "list", "--tool-path"]).arg(&tool);
-        let version = run_quiet(c, Duration::from_secs(20)).and_then(|(_, out)| {
+        let version = run_quiet(c, SLOW_QUERY_TIMEOUT).and_then(|(_, out)| {
             out.lines().find_map(|l| {
                 let mut cols = l.split_whitespace();
                 cols.next().filter(|id| id.eq_ignore_ascii_case(package))?;
@@ -1550,7 +1579,7 @@ impl Tools {
         let mut c = self.command(dotnet);
         c.arg("--list-sdks");
         let DotnetToolOptions { package, prerelease, min_sdk } = options;
-        let Some((true, out)) = run_quiet(c, Duration::from_secs(20)) else { return Ok(None) };
+        let Some((true, out)) = run_quiet(c, SLOW_QUERY_TIMEOUT) else { return Ok(None) };
         let Some(sdk) = dotnet::newest_sdk(&out) else {
             return Err(IdeError::unavailable(format!(
                 "{} needs the .NET SDK, but `dotnet --list-sdks` lists none. Install it from {}",
@@ -1618,7 +1647,7 @@ impl Tools {
     fn dotnet_root(&self, dotnet: &Path) -> Option<PathBuf> {
         let mut c = self.command(dotnet);
         c.arg("--list-runtimes");
-        let (_, out) = run_quiet(c, Duration::from_secs(20))?;
+        let (_, out) = run_quiet(c, SLOW_QUERY_TIMEOUT)?;
         let line = out.lines().find(|l| l.starts_with("Microsoft.NETCore.App "))?;
         let shared = line.rsplit_once('[')?.1.trim_end().strip_suffix(']')?;
         Path::new(shared).parent()?.parent().map(Path::to_path_buf)
@@ -1640,7 +1669,7 @@ impl Tools {
             c.args(["pip", "install", "--python"]).arg(&python).arg(package);
             run_streamed(c, cancel, emit)?;
         } else {
-            let mut c = self.python_command(self.python().expect("checked"));
+            let mut c = self.python_command(self.required_python()?);
             c.args(["-m", "venv"]).arg(&venv);
             run_streamed(c, cancel, emit)?;
             let mut c = self.python_command(&python);
@@ -1655,7 +1684,7 @@ impl Tools {
     }
 
     fn install_pip_user(&self, package: &str, cancel: &CancellationToken, emit: Emit) -> IdeResult<()> {
-        let python = self.python().expect("checked");
+        let python = self.required_python()?;
         let pip = |extra: &[&str]| {
             let mut c = self.python_command(&python);
             c.args(["-m", "pip", "install", "--user", "--upgrade", "--disable-pip-version-check"])
@@ -1688,7 +1717,7 @@ impl Tools {
         let has_pip = |python: &Path| {
             let mut c = self.python_command(python);
             c.args(["-m", "pip", "--version"]);
-            run_quiet(c, Duration::from_secs(20)).is_some_and(|(ok, _)| ok)
+            run_quiet(c, SLOW_QUERY_TIMEOUT).is_some_and(|(ok, _)| ok)
         };
         let module = |python: &Path| {
             let mut c = self.python_command(python);
@@ -1729,7 +1758,7 @@ impl Tools {
     ) -> IdeResult<()> {
         let lib = python_lib_dir(&self.root, spec.name);
         std::fs::create_dir_all(&lib)?;
-        let mut c = self.pip_command(self.python().expect("checked"), emit);
+        let mut c = self.pip_command(self.required_python()?, emit);
         c.args(["install", "--disable-pip-version-check", "--no-deps", "--upgrade", "--target"])
             .arg(&lib)
             .args(["--only-binary=:all:", "--platform", "any", "--implementation", "py"])
@@ -1939,7 +1968,7 @@ impl Tools {
             .collect();
         let found = archive::locate(&pkg, &names)
             .ok_or_else(|| IdeError::new(ErrorKind::Io, format!("`{main}` was not found in {}", dl.name)))?;
-        let rel = found.strip_prefix(&pkg).expect("inside pkg").to_path_buf();
+        let rel = found.strip_prefix(&pkg).expect("located below pkg").to_path_buf();
         let final_dir = self.root.join(spec.name);
         // Downloads made by the IDE itself are not quarantined, but archives may carry the flag.
         clear_quarantine(&pkg);
@@ -2114,13 +2143,13 @@ impl Tools {
             // App-owned resources remain available for every project/window.
             Method::Bundled { .. } => {}
             Method::Rustup { component } => {
-                let rustup = self.which("rustup").ok_or_else(|| IdeError::unavailable("rustup not found"))?;
+                let rustup = self.required("rustup")?;
                 let mut c = self.command_in_project(rustup);
                 c.args(["component", "remove", component]);
                 run_streamed(c, &cancel, &quiet)?;
             }
             Method::PipUser { package, .. } => {
-                let python = self.python().ok_or_else(|| IdeError::unavailable("python3 not found"))?;
+                let python = self.required_python()?;
                 let pip = |extra: &[&str]| {
                     let mut c = self.python_command(&python);
                     c.args(["-m", "pip", "uninstall", "-y", "--disable-pip-version-check"]).args(extra).arg(package);

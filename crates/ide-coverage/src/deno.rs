@@ -129,10 +129,12 @@ mod tests {
 
     /// Prepares, runs and collects with the real Deno; none when this machine has no Deno 2.4.
     fn cover(root: &Path, args: &[&str]) -> Option<ide_core::IdeResult<CoverageSuite>> {
+        ide_core::needs::on_path("deno")?;
         let version = Command::new("deno").arg("--version").output().ok()?;
         let version = String::from_utf8_lossy(&version.stdout).into_owned();
         let mut numbers = version.strip_prefix("deno ")?.split('.').map(|n| n.parse::<u32>().unwrap_or(0));
         if (numbers.next()?, numbers.next()?) < (2, 4) {
+            ide_core::needs::skipped("deno", "deno is older than 2.4");
             return None;
         }
         let out = root.join("out dir").join(args.join("-"));

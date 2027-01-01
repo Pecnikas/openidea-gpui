@@ -335,7 +335,7 @@ async fn the_loopback_server_hands_back_the_code() {
 #[tokio::test]
 #[ignore = "needs GITLAB_TEST_TOKEN"]
 async fn a_real_instance_answers() {
-    let Ok(token) = std::env::var("GITLAB_TEST_TOKEN") else { return };
+    let Some(token) = ide_core::needs::variable("GITLAB_TEST_TOKEN", "gitlab-account") else { return };
     let server = std::env::var("GITLAB_TEST_SERVER").unwrap_or_else(|_| GITLAB_COM.into());
     let c = Client::new(&Connection::new(&server, Some(Credential::Token { token }))).unwrap();
     let user = c.current_user().await.unwrap();
