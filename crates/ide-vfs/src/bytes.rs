@@ -168,7 +168,7 @@ pub fn content_path_allowed<P: AsRef<Path>>(path: &Path, opened: &[P]) -> bool {
     on_local_drive(path) || opened.iter().any(|o| same_share(o.as_ref(), path))
 }
 
-/// The whole image as a `data:` URL (allowed by the webview's CSP, unlike file URLs). The path
+/// The whole image as a `data:` URL. The path
 /// often comes from text someone else wrote (Markdown): see [`content_path_allowed`].
 pub fn read_data_url(path: &Path, opened: &[std::path::PathBuf]) -> IdeResult<String> {
     if !content_path_allowed(path, opened) {
@@ -224,7 +224,7 @@ mod tests {
         // The same file reached over SMB through the loopback admin share.
         let s = local.to_str().unwrap();
         let back = format!(r"\\127.0.0.1\{}${}", &s[..1], &s[2..]);
-        // The webview hands the host the forward-slash form (`file://host/share` -> `//host/share`).
+        // A page hands the host the forward-slash form (`file://host/share` -> `//host/share`).
         let forward = back.replace('\\', "/");
         // The NT spelling: no `\\` in front, and Windows opens it all the same.
         let nt = format!(r"\??\UNC{}", &back[1..]);
