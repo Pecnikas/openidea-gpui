@@ -1,47 +1,78 @@
 //! The problems of a file nobody has to show: what agents ask for.
 
-use super::{Formats, MAX_BYTES, Snapshot, diagnostic, markdown};
+use super::{Formats, MAX_BYTES, Snapshot, ci, diagnostic, markdown, needs};
 use crate::inspections::{Profile, apply};
 use ide_core::settings::InspectionLevel;
-use ide_core::{CancellationToken, Diagnostic};
+use ide_core::{CancellationToken, Diagnostic, LanguageId};
 use ide_formats::Format;
+use ide_formats::ci::{Problem, github, gitlab};
 use ide_formats::value::Node;
+use ide_language::Syntax;
 use ide_text::Document;
 use parking_lot::Mutex;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// The checks here that are inspections of their own: what reports them, their id and their level. Those of the other
 /// checks go by `lsp:<what reports them>`, like a server's.
-pub const INSPECTIONS: [(&str, &str, InspectionLevel); 4] = [
+pub const INSPECTIONS: [(&str, &str, InspectionLevel); 12] = [
     (markdown::MISSING_FILE, "builtin:markdown-missing-file", InspectionLevel::Warning),
     (markdown::MISSING_HEADING, "builtin:markdown-missing-heading", InspectionLevel::Warning),
     (markdown::UNDEFINED_LABEL, "builtin:markdown-undefined-label", InspectionLevel::Warning),
     (markdown::MISSING_NOTE, "builtin:markdown-missing-note", InspectionLevel::Warning),
+    (github::MISSING_USES, "builtin:github-workflow-missing-uses", InspectionLevel::Error),
+    (github::UNDEFINED_PROPERTY, "builtin:github-workflow-undefined-property", InspectionLevel::Warning),
+    (needs::UNDEFINED, "builtin:github-workflow-undefined-needs", InspectionLevel::Error),
+    (needs::CYCLIC, "builtin:github-workflow-cyclic-needs", InspectionLevel::Error),
+    (gitlab::UNDEFINED_STAGE, "builtin:gitlab-ci-undefined-stage", InspectionLevel::Error),
+    (gitlab::UNDEFINED_JOB, "builtin:gitlab-ci-undefined-job", InspectionLevel::Error),
+    (gitlab::UNDEFINED_REFERENCE, "builtin:gitlab-ci-undefined-reference", InspectionLevel::Error),
+    (gitlab::CYCLIC, "builtin:gitlab-ci-cyclic-jobs", InspectionLevel::Error),
 ];
 
-/// What the IDE's own check says of a file.
+/// What the IDE's own checks say of a file.
 pub struct Check {
     /// As the inspection profile shows them, in the order of the text; none when it did not finish.
     pub problems: Vec<Diagnostic>,
     pub finished: bool,
+    /// The file is longer than what is checked.
+    pub too_large: bool,
+    /// The lines before the place where the check stopped, in a JSON Lines file with too much to report or to read.
+    pub checked_lines: Option<u32>,
+    /// Whether the format of the file is checked, and not only the names in a CI pipeline next to a server.
+    pub whole: bool,
     /// The schema that describes the file and could not be loaded: nothing was checked against it.
     pub missing_schema: Option<String>,
     /// The text the problems are in.
     pub text: String,
-    format: Format,
+    format: Option<Format>,
 }
 
 impl Check {
-    /// Whether `problem`, reported earlier, came from the same check.
+    /// Whether `problem`, reported earlier, came from the same checks.
     pub fn replaces(&self, problem: &Diagnostic) -> bool {
-        problem.server.as_deref().is_some_and(|server| {
-            let own = self.format.support().map_or(&[][..], |s| s.inspections());
-            server == super::source(self.format) || own.contains(&server)
-        })
+        let of_format = |server: &str| {
+            self.format.is_some_and(|format| {
+                let own = format.support().map_or(&[][..], |s| s.inspections());
+                server == super::source(format) || own.contains(&server)
+            })
+        };
+        let of_ci = |server: &str| {
+            ide_formats::ci::INSPECTIONS.contains(&server) || [needs::UNDEFINED, needs::CYCLIC].contains(&server)
+        };
+        problem.server.as_deref().is_some_and(|server| of_format(server) || of_ci(server))
     }
+}
+
+/// A file to check.
+struct Target {
+    path: PathBuf,
+    /// `None`: too long.
+    text: Option<String>,
+    /// `None` when the format is not checked here, but the names in a CI pipeline are.
+    format: Option<Format>,
 }
 
 /// `items` as the Problems view shows them.
@@ -61,20 +92,36 @@ fn inspected(profile: &Profile, items: Vec<Diagnostic>) -> Vec<Diagnostic> {
 
 impl Formats {
     /// The file as an editor has it, else as opening it would show it.
-    fn snapshot_of(&self, path: &Path) -> Option<Snapshot> {
-        if let Some(doc) = self.documents.by_path(path) {
-            return self.snapshot(doc);
-        }
-        if !std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES as u64) {
+    fn target(&self, path: &Path) -> Option<Target> {
+        if path.to_str().is_some_and(ide_core::is_virtual_uri) {
             return None;
         }
-        let loaded = self.documents.load_file(path).ok()?;
-        if loaded.binary || loaded.too_large || loaded.large {
-            return None;
-        }
-        let text = ide_text::normalize_line_endings(&loaded.text).into_owned();
-        let format = self.serves(path, &self.documents.language_of(path, Some(&text)).language)?;
-        Some(Snapshot { path: path.to_path_buf(), format, text, version: 0 })
+        // Of JSON Lines as much is read as the check takes.
+        let any_size = |language: &LanguageId| Format::of(language.as_str(), path) == Some(Format::JsonLines);
+        let (text, language) = match self.documents.by_path(path) {
+            Some(doc) => {
+                let of = self.documents.text_snapshot(doc).ok()?;
+                let fits = !of.large && of.text.len() <= MAX_BYTES || any_size(&of.language);
+                (fits.then_some(of.text), of.language)
+            }
+            None => {
+                let size = std::fs::metadata(path).ok().filter(|m| m.is_file())?.len();
+                let named = self.documents.language_of(path, None).language;
+                let fits = size <= MAX_BYTES as u64 || any_size(&named);
+                match fits.then(|| self.documents.load_file(path)) {
+                    Some(Ok(loaded)) if loaded.binary => return None,
+                    Some(Ok(loaded)) => {
+                        let text = ide_text::normalize_line_endings(&loaded.text).into_owned();
+                        let language = self.documents.language_of(path, Some(&text)).language;
+                        ((!loaded.large || any_size(&language)).then_some(text), language)
+                    }
+                    _ => (None, named),
+                }
+            }
+        };
+        let format = self.serves(path, &language);
+        let pipeline = language.as_str() == "yaml" && ci::applies(path) && text.is_some();
+        (format.is_some() || pipeline).then(|| Target { path: path.to_path_buf(), text, format })
     }
 
     /// Checks the file as it is now, for at most `limit`, and reports nothing to the windows. `None` when the IDE has no
@@ -82,16 +129,42 @@ impl Formats {
     pub async fn check_file(
         self: &Arc<Self>,
         path: &Path,
+        syntax: Arc<Syntax>,
         limit: Duration,
         cancel: &CancellationToken,
     ) -> Option<Check> {
         let (this, path) = (self.clone(), path.to_path_buf());
-        let snapshot = tokio::task::spawn_blocking(move || this.snapshot_of(&path)).await.ok()??;
-        let (format, text) = (snapshot.format, snapshot.text.clone());
+        let Target { path, text, format } = tokio::task::spawn_blocking(move || this.target(&path)).await.ok()??;
+        let whole = format.is_some();
+        let Some(text) = text else {
+            let (problems, missing_schema, text) = Default::default();
+            return Some(Check {
+                problems,
+                finished: false,
+                too_large: true,
+                checked_lines: None,
+                whole,
+                missing_schema,
+                text,
+                format,
+            });
+        };
+        let of = text.clone();
         let stop = cancel.child_token();
         let _stop = stop.clone().drop_guard();
         let this = self.clone();
-        let work = tokio::task::spawn_blocking(move || this.run_check(&snapshot, limit, &stop));
+        let work = tokio::task::spawn_blocking(move || {
+            let mut found = this.check_pipeline(&path, &of, &syntax);
+            let mut missing = None;
+            if let Some(format) = format {
+                let snapshot = Snapshot { path, format, text: of, version: 0 };
+                let (own, schema) = this.run_check(&snapshot, limit, &stop)?;
+                found.extend(own);
+                missing = schema;
+            }
+            found.sort_by_key(|d| (d.range.start, d.range.end));
+            Some((found, missing))
+        });
         let done = match tokio::time::timeout(limit, work).await {
             Ok(Ok(done)) => done,
             Ok(Err(e)) => {
@@ -102,8 +175,29 @@ impl Formats {
         };
         let finished = done.is_some();
         let (problems, missing_schema) = done.unwrap_or_default();
+        let stopped = problems.iter().find(|d| d.code.as_deref() == Some("not-checked"));
+        let checked_lines = stopped.map(|d| d.range.start.line);
         let profile = self.settings.read_effective(|s| s.inspections.active().clone());
-        Some(Check { problems: inspected(&profile, problems), finished, missing_schema, text, format })
+        let problems = inspected(&profile, problems);
+        Some(Check { problems, finished, too_large: false, checked_lines, whole, missing_schema, text, format })
+    }
+
+    /// The names of a CI pipeline that stand for nothing; the window looks for them with the same functions.
+    fn check_pipeline(&self, path: &Path, text: &str, syntax: &Syntax) -> Vec<Diagnostic> {
+        if !ci::applies(path) {
+            return Vec::new();
+        }
+        let project = path.starts_with(&self.root).then_some(self.root.as_path());
+        let found = ci::problems(path, project, Some(self.documents.clone()), text);
+        let word = |message: &str, name: &str, value: &str| message.replace(&format!("{{{name}}}"), value);
+        let message =
+            |p: &Problem| p.values.iter().fold(p.message.to_owned(), |m, (name, value)| word(&m, name, value));
+        let mut out: Vec<_> = found.iter().map(|p| ci::diagnostic(text, p, message(p))).collect();
+        if github::kind(path) == Some(github::Kind::Workflow) {
+            let found = needs::problems(syntax, text, &word);
+            out.extend(found.undefined.into_iter().chain(found.cyclic));
+        }
+        out
     }
 
     /// `None` when it was stopped or the index was not ready in time.
