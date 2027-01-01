@@ -1,8 +1,7 @@
-//! Build, Execution, Deployment › CMake and › Toolchains (web: `pages/cmake.tsx`, `pages/toolchains.tsx`,
-//! `platform/cmakeSettings.ts`), laid out as CLion's: a list of profiles (toolchains) with Add, Remove, Copy
-//! and Move, and the fields of the selected one. Values are edited as the JSON the web app writes, so the
-//! fields a page does not show are kept. After Apply the run list reloads and the CMake projects configure
-//! again (`Run::cmake_settings_changed`).
+//! Build, Execution, Deployment › CMake and › Toolchains, laid out as CLion's: a list of profiles (toolchains) with
+//! Add, Remove, Copy and Move, and the fields of the selected one. Values are edited as the JSON of the settings, so
+//! the fields a page does not show are kept. After Apply the run list reloads and the CMake projects configure again
+//! (`Run::cmake_settings_changed`).
 
 use crate::app::locale::{message, text as tr};
 use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
@@ -24,7 +23,7 @@ pub const PROFILES: &str = "cmake.profiles";
 const IGNORE_PRESETS: &str = "cmake.ignorePresets";
 const ENABLED_PRESETS: &str = "cmake.enabledPresets";
 pub const TOOLCHAINS: &str = "toolchains";
-/// CMake profiles belong to the project, as in CLion (the web page's default scope).
+/// CMake profiles belong to the project, as in CLion.
 const SCOPE: PageScope = PageScope::Project;
 
 pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {

@@ -1,7 +1,7 @@
-//! Git › Share Project on GitHub (the web's `github/share/shareProject.tsx`), through any [`Forge`]: creates the
-//! repository on the chosen account or organization, `git init` and an initial commit of the project's files when
-//! there is no repository or commit yet, adds the remote and pushes the branch with its upstream set. A name that
-//! already exists on the account is refused before anything changes.
+//! Git › Share Project on GitHub through any [`Forge`]: creates the repository on the chosen account or organization,
+//! `git init` and an initial commit of the project's files when there is no repository or commit yet, adds the remote
+//! and pushes the branch with its upstream set. A name that already exists on the account is refused before anything
+//! changes.
 
 use super::Git;
 use crate::ui::prompt::Level;

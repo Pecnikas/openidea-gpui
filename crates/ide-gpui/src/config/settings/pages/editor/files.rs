@@ -1,5 +1,4 @@
-//! Editor › File Types and TODO, Scopes and File Colors, and System Settings' file handling (web:
-//! `pages/FileTypes.tsx`, `pages/ScopesBody.tsx`, `pages/FileColors.tsx`, `features/todo/TodoSettingsPage.tsx`). Open documents detect
+//! Editor › File Types and TODO, Scopes and File Colors, and System Settings' file handling. Open documents detect
 //! their language again when the file type patterns change (`ide_host::ops::project::set_settings`).
 
 use crate::config::customtype;

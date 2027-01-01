@@ -175,6 +175,13 @@ class CheckTest(unittest.TestCase):
         ):
             self.assertEqual(len(self.problems("crates/low/src/new.rs", text)), 1, text)
 
+    def test_a_module_outside_the_crates_is_followed(self):
+        files = {**self.FILES, "crates/top/src/lib.rs": '#[path = "../../../samples/a/replay.rs"] mod replay;',
+                 "samples/a/replay.rs": 'Path::new(env!("CARGO_MANIFEST_DIR")).join("../../other")'}
+        wrong = check.problems(workspace(), RULES, files, files.get)
+        self.assertEqual(len(wrong), 1, wrong)
+        self.assertIn("other", wrong[0])
+
     def test_a_read_against_the_dependencies_fails(self):
         wrong = self.problems("crates/low/src/new.rs", 'include_str!("../../top/tests/smoke.rs")')
         self.assertEqual(len(wrong), 1, wrong)

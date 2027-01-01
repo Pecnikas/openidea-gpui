@@ -23,10 +23,10 @@ const POLL: Duration = Duration::from_millis(20);
 pub(crate) struct TempIndex(PathBuf);
 
 impl TempIndex {
-    pub(crate) fn new(repo: &crate::api::Repo) -> Self {
+    pub(crate) fn new(git_dir: &Path) -> Self {
         static SEQ: AtomicU32 = AtomicU32::new(0);
         let n = SEQ.fetch_add(1, Ordering::Relaxed);
-        Self(repo.git_dir.join(format!("openidea-index-{}-{n}", std::process::id())))
+        Self(git_dir.join(format!("openidea-index-{}-{n}", std::process::id())))
     }
 
     pub(crate) fn env(&self) -> [(&'static str, &std::ffi::OsStr); 1] {
