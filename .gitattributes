@@ -1,0 +1,3 @@
+# Made from grammar.js: GitHub folds them in pull requests and leaves them out of the language statistics.
+vendor/tree-sitter-kotlin-ng/src/parser.c linguist-generated
+vendor/tree-sitter-kotlin-ng/src/node-types.json linguist-generated
