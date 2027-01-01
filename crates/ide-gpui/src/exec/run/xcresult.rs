@@ -54,6 +54,9 @@ fn parse(text: &str) -> serde_json::Result<Vec<Event>> {
     Ok(events)
 }
 
+/// The longest test identifier that is read, in bytes.
+const MAX_IDENTIFIER: usize = 4096;
+
 fn visit(node: &Value, parent: &[String], out: &mut Vec<Event>) {
     // Limit path depth before the results tree materialises its ancestors.
     if parent.len() >= 32 {
@@ -77,13 +80,13 @@ fn visit(node: &Value, parent: &[String], out: &mut Vec<Event>) {
             let url = field("nodeIdentifierURL");
             if let Some(tail) = url.strip_prefix("test://").and_then(|s| s.splitn(3, '/').nth(2))
                 && !tail.is_empty()
-                && tail.len() <= 4096
+                && tail.len() <= MAX_IDENTIFIER
             {
                 path = tail.split('/').take(32).map(ide_language::decode_uri_component).collect();
                 if path.len() >= 32 || path.iter().any(String::is_empty) {
                     return;
                 }
-            } else if id.contains('/') && id.len() <= 4096 {
+            } else if id.contains('/') && id.len() <= MAX_IDENTIFIER {
                 let parts: Vec<_> = id.split('/').filter(|s| !s.is_empty()).collect();
                 if parts.len() > 30 {
                     return;
