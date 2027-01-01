@@ -240,6 +240,59 @@ mod tests {
         assert!(verify_signature(PUBKEY, PAYLOAD, "not base64!").is_err());
     }
 
+    /// A release folder with `archive` as the server of Linux on x86_64, its signature file and a checksum that is right.
+    #[cfg(unix)]
+    fn release(root: &Path, name: &str, archive: &[u8], signature: &str) -> String {
+        let folder = root.join(name).join("v1.2.3");
+        std::fs::create_dir_all(&folder).unwrap();
+        let asset = asset_name("linux", "x86_64");
+        std::fs::write(folder.join(&asset), archive).unwrap();
+        std::fs::write(folder.join(format!("{asset}.sig")), signature).unwrap();
+        let checksum = sources::sha256_hex(archive);
+        std::fs::write(folder.join(format!("{asset}.sha256")), format!("{checksum}  {asset}\n")).unwrap();
+        format!("file://{}", root.join(name).display())
+    }
+
+    #[cfg(unix)]
+    fn file_http() -> IdeResult<Http> {
+        Ok(Http::new(&ide_core::tool_path::search_path())?.allow_insecure())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_with_a_wrong_signature_is_not_installed_on_its_checksum() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = release(tmp.path(), "releases", b"tampered payload\n", SIGNATURE);
+        let source = ReleaseSource { base, updater_pubkey: Some(PUBKEY.into()) };
+        let data = tmp.path().join("data");
+        let error =
+            fetch_with(&file_http, &data, "1.2.3", "linux", "x86_64", &source, &CancellationToken::new(), &|_| {})
+                .unwrap_err();
+        assert!(error.message.contains("the signature does not match"), "{error}");
+        let folder = cached_path(&data, "1.2.3", "linux", "x86_64").parent().unwrap().to_owned();
+        assert_eq!(std::fs::read_dir(folder).unwrap().count(), 0, "neither a server nor the download stays");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signed_archive_comes_from_the_first_source_whose_signature_matches() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tampered = release(tmp.path(), "tampered", b"tampered payload\n", SIGNATURE);
+        let unreadable = release(tmp.path(), "unreadable", PAYLOAD, "not base64!");
+        let good = release(tmp.path(), "good", PAYLOAD, SIGNATURE);
+        let http = file_http().unwrap();
+        let staging = tmp.path().join("staging");
+        std::fs::create_dir(&staging).unwrap();
+        let fetch = |bases: &[&str]| {
+            let name = asset_name("linux", "x86_64");
+            fetch_signed(&http, bases, "1.2.3", &name, PUBKEY, &staging, &CancellationToken::new(), &|_| {})
+        };
+        let archive = fetch(&[&tampered, &unreadable, &good]).unwrap().unwrap();
+        assert_eq!(std::fs::read(archive).unwrap(), PAYLOAD);
+        let error = fetch(&[&tampered, &unreadable]).unwrap_err();
+        assert!(error.message.contains(&tampered) && error.message.contains(&unreadable), "{error}");
+    }
+
     #[test]
     fn servers_come_from_this_repositorys_releases_only() {
         assert_eq!(ReleaseSource::default().base, "https://github.com/Pecnikas/openidea-gpui/releases/download");

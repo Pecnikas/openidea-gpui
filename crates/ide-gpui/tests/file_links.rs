@@ -45,13 +45,13 @@ fn a_link_opens_its_file_and_a_web_page_asks_first(cx: &mut TestAppContext) {
     rig.trust();
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let bound = || backend.host.runtime.block_on(backend.host.web.port());
-    rig.cx.update(|_, cx| ide_gpui::filelinks::startup(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::entry::filelinks::startup(cx));
     rig.settle(std::time::Duration::from_millis(200));
     assert_eq!(bound(), None, "nothing listens until it is switched on");
 
     set(&mut rig, "debugger.builtInServerPort", "48342");
     set(&mut rig, "debugger.builtInServer", "true");
-    rig.cx.update(|_, cx| ide_gpui::filelinks::apply(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::entry::filelinks::apply(cx));
     rig.until("the server", |_| bound().is_some());
     let port = bound().unwrap();
 
@@ -62,7 +62,7 @@ fn a_link_opens_its_file_and_a_web_page_asks_first(cx: &mut TestAppContext) {
                 let v = v.read(cx);
                 let s = v.state.read(cx);
                 let name = v.path.file_name().unwrap().to_string_lossy().into_owned();
-                (name, ide_gpui::lsp::pos_at(s.text(), s.cursor()).line)
+                (name, ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line)
             })
         })
     };
@@ -95,6 +95,6 @@ fn a_link_opens_its_file_and_a_web_page_asks_first(cx: &mut TestAppContext) {
     });
 
     set(&mut rig, "debugger.builtInServer", "false");
-    rig.cx.update(|_, cx| ide_gpui::filelinks::apply(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::entry::filelinks::apply(cx));
     rig.until("the server to stop", |_| bound().is_none());
 }

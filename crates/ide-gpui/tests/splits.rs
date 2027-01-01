@@ -2,7 +2,7 @@
 
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, WindowOptions};
 use ide_gpui::backend::{Backend, Dirs};
-use ide_gpui::workspace::{Quit, SplitAndMoveRight, Workspace};
+use ide_gpui::shell::workspace::{Quit, SplitAndMoveRight, Workspace};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -87,10 +87,10 @@ fn rig(cx: &mut TestAppContext, base: &Path, files: &[(&str, &str)]) -> Rig {
     }
     let project = dunce::canonicalize(&project).unwrap();
     let (start, dirs) = (project.clone(), Dirs::under(base));
-    ide_gpui::trust::record_restricted(&Dirs::under(base).data, &project);
+    ide_gpui::shell::entry::trust::record_restricted(&Dirs::under(base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
-        ide_gpui::keymap::bind(cx);
+        ide_gpui::shell::keymap::bind(cx);
         Backend::init(cx, dirs).unwrap();
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| Workspace::new(Some(start), window, cx))
@@ -154,7 +154,7 @@ fn the_session_brings_back_groups_tabs_caret_and_tool_windows(first: &mut TestAp
     let view = a.ws.read_with(&a.cx, |w, cx| w.active_editor(cx).unwrap());
     let state = view.read_with(&a.cx, |v, _| v.state.clone());
     a.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(5..5, cx)));
-    a.cx.update(|_, cx| a.ws.update(cx, |w, cx| w.toggle_tool(ide_gpui::workspace::ToolId::Terminal, cx)));
+    a.cx.update(|_, cx| a.ws.update(cx, |w, cx| w.toggle_tool(ide_gpui::shell::workspace::ToolId::Terminal, cx)));
     a.cx.update(|_, cx| Workspace::flush_recovery(cx));
     assert_eq!(
         a.groups(),
@@ -168,7 +168,7 @@ fn the_session_brings_back_groups_tabs_caret_and_tool_windows(first: &mut TestAp
     assert_eq!(b.groups(), a.groups());
     let caret = b.ws.read_with(&b.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).view_state(cx));
     assert_eq!((caret.anchor, caret.head), (5, 5));
-    assert_eq!(b.ws.read_with(&b.cx, |w, _| w.open_tools().1), Some(ide_gpui::workspace::ToolId::Terminal));
+    assert_eq!(b.ws.read_with(&b.cx, |w, _| w.open_tools().1), Some(ide_gpui::shell::workspace::ToolId::Terminal));
     assert_eq!(b.ws.read_with(&b.cx, |w, cx| w.editors().read(cx).focused_group()), 0);
 }
 
@@ -189,7 +189,7 @@ fn a_broken_session_file_is_ignored(first: &mut TestAppContext, second: &mut Tes
     assert_eq!(b.tabs(), 0);
 }
 
-fn views(rig: &Rig) -> Vec<Entity<ide_gpui::editor::DocView>> {
+fn views(rig: &Rig) -> Vec<Entity<ide_gpui::edit::editor::DocView>> {
     rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).shown())
 }
 
@@ -345,7 +345,7 @@ fn tool_window_sizes_come_back_with_the_session(first: &mut TestAppContext, seco
     let files = [("a.txt", "one\n")];
     let mut a = rig(first, dir.path(), &files);
     a.open("a.txt");
-    a.cx.update(|_, cx| a.ws.update(cx, |w, cx| w.toggle_tool(ide_gpui::workspace::ToolId::Terminal, cx)));
+    a.cx.update(|_, cx| a.ws.update(cx, |w, cx| w.toggle_tool(ide_gpui::shell::workspace::ToolId::Terminal, cx)));
     a.cx.run_until_parked();
     let (_, bottom) = a.ws.read_with(&a.cx, |w, _| (w.splits().0.clone(), w.splits().1.clone()));
     a.cx.update(|window, cx| bottom.update(cx, |s, cx| s.resize_panel(1, gpui_kit::px(333.), window, cx)));

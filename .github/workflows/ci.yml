@@ -86,7 +86,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            crates/ide-host/tests
+            crates/ide-gpui/tests
+      - name: Check the script that decides
+        run: .github/scripts/what-to-test.test.sh
       - id: changes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -109,7 +114,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
-      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
+      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,rust-analyzer,not-root
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
@@ -120,12 +125,14 @@ jobs:
         with:
           cache-key: ci-linux-gpui
           save-cache: "false"
+          nextest: "true"
+          compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       - name: Restore the Maven repository
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests/**', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       - name: rust-analyzer
@@ -143,10 +150,13 @@ jobs:
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt --targets "$TARGETS"
-      # A test somebody ignored or renamed has to be in one of the lists in testenv/suites.
-      - name: Every ignored test is in a list
+      # An ignored test has to be in one of the lists in testenv/suites, and a new file in a test binary.
+      - name: No test is forgotten
         if: '!cancelled()'
-        run: cargo test --locked -p ide-core --test ignored_tests
+        run: cargo test --locked -p ide-core --test ignored_tests --test test_modules
+      - name: What the compiler cache did
+        if: always() && runner.environment == 'github-hosted'
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   linux:
     name: Linux (ide-host and ide-lsp tests)
@@ -175,6 +185,8 @@ jobs:
         with:
           cache-key: ci-linux
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          nextest: "true"
+          compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       # Saved by the job below.
       - name: Restore the Maven repository
@@ -182,7 +194,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests/**', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       # One test binary at a time: all of them at once do not fit on the runner's disk.
@@ -192,6 +204,9 @@ jobs:
         if: always() && runner.environment == 'self-hosted'
         shell: bash
         run: .github/scripts/selfhosted/cleanup.sh
+      - name: What the compiler cache did
+        if: always() && runner.environment == 'github-hosted'
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   linux-rest:
     name: Linux (tests of the rest of the workspace)
@@ -211,6 +226,7 @@ jobs:
         with:
           cache-key: ci-linux-rest
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       # Main keeps the repository for the next runs.
       - name: Restore the Maven repository
@@ -218,7 +234,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests/**', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       - name: Test the rest of the workspace
@@ -228,6 +244,10 @@ jobs:
           cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp || status=$?
           scripts/skip-report.sh "$OPENIDEA_SKIP_LOG"
           exit "$status"
+      # Out of the folder that the cache keeps: they build in a minute.
+      - name: Test the plugin SDK and the plugins
+        if: '!cancelled()'
+        run: CARGO_TARGET_DIR="$RUNNER_TEMP/target" .github/scripts/plugin-tests.sh
       # Only from a run whose tests passed: a key is saved once, and later runs hit it and save nothing, so a
       # repository saved part-filled by a failed run would stay so. Without the markers of failed downloads, which
       # would keep the next runs from trying them again.
@@ -242,6 +262,9 @@ jobs:
         with:
           path: ~/.m2/repository
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
+      - name: What the compiler cache did
+        if: always() && runner.environment == 'github-hosted'
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   linux-gpui:
     name: Linux (ide-gpui tests ${{ matrix.shard }})
@@ -250,7 +273,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
-      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
+      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,rust-analyzer,not-root
     strategy:
       fail-fast: false
       matrix:
@@ -265,6 +288,7 @@ jobs:
         with:
           cache-key: ci-linux-gpui
           save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == '1/2' }}
+          compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       - name: rust-analyzer
         run: rustup component add rust-analyzer rust-src
@@ -280,6 +304,9 @@ jobs:
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard ${{ matrix.shard }} --skips .github/linux-test-skips.txt ide-gpui
+      - name: What the compiler cache did
+        if: always() && runner.environment == 'github-hosted'
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   # The tests turn on features of 15 packages (`testing` of ide-core among them), so they do not show whether the
   # program that ships compiles. Checked, not built: nothing runs it here.
@@ -295,8 +322,12 @@ jobs:
         with:
           cache-key: ci-linux-app
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          compiler-cache: "true"
       - name: Check
         run: cargo check --locked -p ide-gpui -p ide-host --bins
+      - name: What the compiler cache did
+        if: always() && runner.environment == 'github-hosted'
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   macos:
     name: macOS arm64 (Linux exclusions)
@@ -310,6 +341,7 @@ jobs:
         with:
           cache-key: ci-macos
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          compiler-cache: "true"
       # In this checkout's config and not in the environment, which the programs the debug tests build would
       # inherit: lldb needs their debug info.
       - name: Keep the dev profile to this checkout
@@ -332,6 +364,9 @@ jobs:
             [ ! -d "$d" ] || sudo mv "$d" "$d.hidden"
           done
           "$(brew --prefix bash)/bin/bash" .github/scripts/cargo-test-each.sh --only .github/linux-test-skips.txt ide-gpui
+      - name: What the compiler cache did
+        if: always() && runner.environment == 'github-hosted'
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   # `runs-on` cannot fall back: a job for a runner that is offline would wait for a day. Once everything else is done
   # it has waited for an hour, and is given up; the run ends as cancelled, never as passed.
@@ -358,7 +393,9 @@ jobs:
   # The one check to require: the jobs above may be skipped, which alone would leave a required check waiting or
   # count as passed.
   passed:
-    name: CI passed
+    # A run that does nothing (the condition of the job `where`) must not report under this name: GitHub takes a
+    # skipped check for a passed one, over a run of the same commit that failed or is not through.
+    name: ${{ needs.where.result == 'skipped' && 'CI did not run' || 'CI passed' }}
     needs: [where, changes, linux, linux-rest, linux-gpui, app, macos, linux-targets]
     if: always() && needs.where.result != 'skipped'
     runs-on: ubuntu-24.04

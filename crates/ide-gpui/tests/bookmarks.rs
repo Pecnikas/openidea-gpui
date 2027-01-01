@@ -13,7 +13,7 @@ fn f3_and_mnemonics_fill_the_window_and_a_click_goes_to_the_line(cx: &mut TestAp
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let at = |rig: &mut common::Rig, row: u32| {
@@ -35,7 +35,7 @@ fn f3_and_mnemonics_fill_the_window_and_a_click_goes_to_the_line(cx: &mut TestAp
     rig.cx.simulate_keystrokes("ctrl-shift-1");
     assert_eq!(items(&rig), [(1, None), (2, Some('1'))]);
 
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Bookmarks, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Bookmarks, cx)));
     rig.cx.run_until_parked();
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
@@ -61,18 +61,18 @@ fn f3_and_mnemonics_fill_the_window_and_a_click_goes_to_the_line(cx: &mut TestAp
     assert_eq!(items(&rig), [(2, Some('1'))]);
 }
 
-fn open_a(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::editor::DocView> {
+fn open_a(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::edit::editor::DocView> {
     let file = rig.project().join("a.txt");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap()
 }
 
 fn gutter_at(
     rig: &mut Rig,
-    view: &gpui_kit::Entity<ide_gpui::editor::DocView>,
+    view: &gpui_kit::Entity<ide_gpui::edit::editor::DocView>,
     row: usize,
 ) -> gpui_kit::Point<gpui_kit::Pixels> {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -148,7 +148,7 @@ fn alt_f3_asks_for_a_mnemonic_and_f2_in_the_window_renames(cx: &mut TestAppConte
     let store = rig.ws.read_with(&rig.cx, |w, _| w.bookmarks());
     assert_eq!(store.read_with(&rig.cx, |b, _| b.items()[0].mnemonic), Some('K'));
 
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Bookmarks, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Bookmarks, cx)));
     rig.cx.run_until_parked();
     rig.cx.update(|window, _| window.refresh());
     let row = rig.cx.debug_bounds("bookmark-row-0").expect("the bookmark").center();
@@ -180,7 +180,7 @@ fn the_project_tree_bookmarks_a_file_and_the_window_lists_it(cx: &mut TestAppCon
         b.paths().iter().map(|p| p.path.file_name().unwrap().to_owned()).collect::<Vec<_>>()
     });
     assert_eq!(paths, ["a.txt"]);
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Bookmarks, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Bookmarks, cx)));
     rig.cx.run_until_parked();
     rig.cx.update(|window, _| window.refresh());
     assert!(rig.cx.debug_bounds("bookmark-row-0").is_some());
@@ -189,7 +189,7 @@ fn the_project_tree_bookmarks_a_file_and_the_window_lists_it(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn a_bookmark_edit_is_written_later_and_off_the_ui_thread(cx: &mut TestAppContext) {
     let data = tempfile::tempdir().unwrap();
-    let store = cx.new(|_| ide_gpui::bookmarks::Bookmarks::new(data.path().to_owned()));
+    let store = cx.new(|_| ide_gpui::navigate::bookmarks::Bookmarks::new(data.path().to_owned()));
     let root = std::path::PathBuf::from("/proj");
     store.update(cx, |b, cx| {
         b.set_root(Some(root), cx);
@@ -214,7 +214,7 @@ fn remove_all_asks_first(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"one\n")]);
     let store = rig.ws.read_with(&rig.cx, |w, _| w.bookmarks());
     rig.cx.update(|_, cx| store.update(cx, |b, cx| b.toggle(std::path::Path::new("/p/a.txt"), 0, "x", None, cx)));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Bookmarks, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Bookmarks, cx)));
     rig.cx.run_until_parked();
     rig.cx.update(|window, _| window.refresh());
     let trash = rig.cx.debug_bounds("bookmarks-remove-all").expect("the trash button").center();
@@ -245,7 +245,7 @@ fn named_lists_are_made_renamed_given_a_default_and_deleted_from_the_window(cx: 
     let mut rig = rig_with(cx, &[("a.txt", b"one\n")]);
     let store = rig.ws.read_with(&rig.cx, |w, _| w.bookmarks());
     rig.cx.update(|_, cx| store.update(cx, |b, cx| b.toggle(std::path::Path::new("/p/a.txt"), 0, "x", None, cx)));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Bookmarks, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Bookmarks, cx)));
     rig.cx.run_until_parked();
     let names =
         |rig: &Rig| store.read_with(&rig.cx, |b, _| b.lists().iter().map(|l| l.name.clone()).collect::<Vec<_>>());
@@ -271,8 +271,10 @@ fn named_lists_are_made_renamed_given_a_default_and_deleted_from_the_window(cx: 
     assert_eq!(names(&rig)[1], "Later");
 
     let id = store.read_with(&rig.cx, |b, _| b.lists()[1].id.clone());
-    rig.cx.update(|_, cx| store.update(cx, |b, cx| b.move_to_list(ide_gpui::bookmarks::Mark::Line(0), &id, cx)));
-    assert_eq!(store.read_with(&rig.cx, |b, _| b.list_of(ide_gpui::bookmarks::Mark::Line(0)).to_owned()), id);
+    rig.cx.update(|_, cx| {
+        store.update(cx, |b, cx| b.move_to_list(ide_gpui::navigate::bookmarks::Mark::Line(0), &id, cx))
+    });
+    assert_eq!(store.read_with(&rig.cx, |b, _| b.list_of(ide_gpui::navigate::bookmarks::Mark::Line(0)).to_owned()), id);
 
     right_click(&mut rig, "bookmark-list-1");
     click(&mut rig, "bookmark-list-menu-3");
@@ -284,7 +286,7 @@ fn named_lists_are_made_renamed_given_a_default_and_deleted_from_the_window(cx: 
 
 #[gpui_kit::test]
 fn lists_and_the_list_of_each_bookmark_are_kept_with_the_project(cx: &mut TestAppContext) {
-    use ide_gpui::bookmarks::{Bookmarks, Mark};
+    use ide_gpui::navigate::bookmarks::{Bookmarks, Mark};
     let data = tempfile::tempdir().unwrap();
     let root = std::path::PathBuf::from("/proj");
     let store = cx.new(|_| Bookmarks::new(data.path().to_owned()));
@@ -320,20 +322,21 @@ fn the_move_to_another_list_menu_moves_a_bookmark(cx: &mut TestAppContext) {
             b.new_list("Work", cx).unwrap();
         })
     });
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Bookmarks, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Bookmarks, cx)));
     rig.cx.run_until_parked();
     right_click(&mut rig, "bookmark-row-0");
     let sub = rig.cx.debug_bounds("bookmark-menu-sub-2").expect("Move to Another List").center();
     rig.cx.simulate_mouse_move(sub, None, Modifiers::none());
     rig.cx.run_until_parked();
     click(&mut rig, "bookmark-menu-2-101");
-    let moved = store.read_with(&rig.cx, |b, _| b.list_of(ide_gpui::bookmarks::Mark::Line(0)) == b.lists()[1].id);
+    let moved =
+        store.read_with(&rig.cx, |b, _| b.list_of(ide_gpui::navigate::bookmarks::Mark::Line(0)) == b.lists()[1].id);
     assert!(moved, "the bookmark is in the Work list");
 }
 
 #[gpui_kit::test]
 fn a_file_bookmark_stays_in_the_list_it_was_made_in(cx: &mut TestAppContext) {
-    use ide_gpui::bookmarks::{Bookmarks, Mark, PathBookmark};
+    use ide_gpui::navigate::bookmarks::{Bookmarks, Mark, PathBookmark};
     let data = tempfile::tempdir().unwrap();
     let store = cx.new(|_| Bookmarks::new(data.path().to_owned()));
     store.update(cx, |b, cx| {
@@ -350,9 +353,9 @@ fn a_file_bookmark_stays_in_the_list_it_was_made_in(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_list_header_selects_without_folding_and_delete_asks_with_the_list_name(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"one\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let store = rig.ws.read_with(&rig.cx, |w, _| w.bookmarks());
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Bookmarks, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Bookmarks, cx)));
     rig.cx.run_until_parked();
     rig.cx.update(|window, _| window.refresh());
     assert!(rig.cx.debug_bounds("bookmark-list-0").is_some(), "the header of a lone empty list is there");
@@ -384,10 +387,10 @@ fn bookmark_open_tabs_puts_the_files_of_the_tabs_into_a_new_list(cx: &mut TestAp
     rig.until("both tabs", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 2));
     let bookmarks = rig.ws.read_with(&rig.cx, |w, _| w.bookmarks());
     // One of the files is bookmarked in the default list already: it moves.
-    let marked = ide_gpui::bookmarks::PathBookmark { path: b, dir: false };
+    let marked = ide_gpui::navigate::bookmarks::PathBookmark { path: b, dir: false };
     rig.cx.update(|_, cx| bookmarks.update(cx, |s, cx| s.toggle_paths(&[marked], cx)));
     rig.cx.run_until_parked();
-    rig.cx.dispatch_action(ide_gpui::bookmarks::BookmarkOpenTabs);
+    rig.cx.dispatch_action(ide_gpui::navigate::bookmarks::BookmarkOpenTabs);
     rig.cx.run_until_parked();
     rig.cx.simulate_input("Review");
     rig.cx.simulate_keystrokes("enter");
@@ -396,7 +399,7 @@ fn bookmark_open_tabs_puts_the_files_of_the_tabs_into_a_new_list(cx: &mut TestAp
         let list = s.lists().iter().find(|l| l.name == "Review").expect("the new list").id.clone();
         let names: Vec<_> = s.paths().iter().map(|p| p.path.file_name().unwrap().to_owned()).collect();
         assert_eq!(names.len(), 2, "{names:?}");
-        assert!((0..2).all(|i| s.list_of(ide_gpui::bookmarks::Mark::Path(i)) == list));
+        assert!((0..2).all(|i| s.list_of(ide_gpui::navigate::bookmarks::Mark::Path(i)) == list));
     });
 }
 
@@ -412,7 +415,7 @@ fn autoscroll_to_source_shows_the_selected_bookmark_and_leaves_the_keyboard_in_t
             s.toggle(&a, 2, "three", None, cx);
             s.toggle(&b, 1, "y", None, cx);
         });
-        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Bookmarks, cx));
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Bookmarks, cx));
     });
     let click = |rig: &mut Rig, name: &'static str| {
         rig.cx.run_until_parked();
@@ -449,7 +452,7 @@ fn autoscroll_to_source_shows_the_selected_bookmark_and_leaves_the_keyboard_in_t
 /// Switching to a branch without the file must not lose or open its bookmarks.
 #[gpui_kit::test]
 fn bookmarks_of_files_that_are_not_on_disk_stay_and_work_again_when_they_return(cx: &mut TestAppContext) {
-    use ide_gpui::bookmarks::{Mark, PathBookmark};
+    use ide_gpui::navigate::bookmarks::{Mark, PathBookmark};
     let mut rig = rig_with(cx, &[("a.txt", b"one\ntwo\n"), ("b.txt", b"x\n"), ("dir/c.txt", b"x\n")]);
     let store = rig.ws.read_with(&rig.cx, |w, _| w.bookmarks());
     let (a, dir) = (rig.project().join("a.txt"), rig.project().join("dir"));
@@ -538,13 +541,13 @@ fn the_window_lists_the_line_breakpoints_and_its_menu_turns_them_off_and_deletes
     let file = rig.project().join("a.txt");
     let breakpoints = rig.ws.read_with(&rig.cx, |w, _| w.breakpoints().clone());
     rig.cx.update(|_, cx| {
-        ide_gpui::keymap::bind(cx);
+        ide_gpui::shell::keymap::bind(cx);
         breakpoints.update(cx, |b, cx| {
             b.toggle(&file, 0, cx);
             b.toggle(&file, 2, cx);
             b.update(&file, 2, |b| b.condition = Some("x > 1".into()), cx);
         });
-        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Bookmarks, cx));
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Bookmarks, cx));
     });
     let draw = |rig: &mut Rig| {
         rig.cx.run_until_parked();

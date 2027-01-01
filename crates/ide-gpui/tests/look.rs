@@ -5,9 +5,9 @@ mod common;
 use common::rig;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{AssetSource as _, Modifiers, TestAppContext};
-use ide_gpui::icons::Assets;
-use ide_gpui::theme::{self, Palette, Setting};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
+use ide_gpui::ui::icons::Assets;
+use ide_gpui::ui::theme::{self, Palette, Setting};
 
 #[gpui_kit::test]
 fn the_kit_reads_the_islands_palettes_and_switches_at_run_time(cx: &mut TestAppContext) {
@@ -257,12 +257,12 @@ fn the_splash_screen_closes_when_the_window_paints(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     // Looked at before the project window can paint again, which it does whenever the host reports something.
     rig.cx.update(|_, cx| {
-        ide_gpui::look::show_splash(cx);
-        assert!(ide_gpui::look::splash_open(cx));
+        ide_gpui::shell::look::show_splash(cx);
+        assert!(ide_gpui::shell::look::splash_open(cx));
         assert_eq!(cx.windows().len(), 2);
     });
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
-    assert!(!rig.cx.read(ide_gpui::look::splash_open));
+    assert!(!rig.cx.read(ide_gpui::shell::look::splash_open));
     assert_eq!(rig.cx.read(|cx| cx.windows().len()), 1, "only the project window is left");
 }

@@ -3,3 +3,4 @@
 pub(crate) mod debug_server;
 mod refactor;
 pub(crate) mod replace;
+pub(crate) mod usages;

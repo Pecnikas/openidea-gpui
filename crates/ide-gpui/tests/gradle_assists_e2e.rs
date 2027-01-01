@@ -9,7 +9,7 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::time::Duration;
 
 const CATALOG: &[u8] = b"[versions]\nktor = \"2.3.4\"\n\n[libraries]\nktor-client = { module = \"io.ktor:ktor-client-core\", version.ref = \"ktor\" }\n";
@@ -36,6 +36,11 @@ fn caret(rig: &mut Rig, view: &Entity<DocView>, at: usize) {
 #[gpui_kit::test]
 #[ignore = "asks Maven Central"]
 fn outdated_versions_catalog_aliases_and_coordinates_in_a_build_script(cx: &mut TestAppContext) {
+    // It answers 429 (Too Many Requests) to an address that downloads a lot.
+    let versions = "https://repo1.maven.org/maven2/org/slf4j/slf4j-api/maven-metadata.xml";
+    if !ide_core::needs::works("maven-central", "curl", &["-fsS", "-o", "/dev/null", versions]) {
+        return;
+    }
     let files: &[(&str, &[u8])] = &[
         ("settings.gradle.kts", b"rootProject.name = \"shop\"\n"),
         ("gradle/libs.versions.toml", CATALOG),
@@ -55,7 +60,7 @@ fn outdated_versions_catalog_aliases_and_coordinates_in_a_build_script(cx: &mut 
         std::fs::write(config.join("settings.toml"), settings).unwrap();
     });
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(&mut rig, "build.gradle.kts");
 
     // The hint on 1.7.36.

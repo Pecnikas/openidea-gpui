@@ -11,7 +11,7 @@ const UNDO: &str = if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" };
 
 /// Opens `name` with `marked`, whose `|` is the caret.
 fn open(rig: &mut Rig, name: &str, caret: usize) -> Entity<EditorState> {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let file = dunce::canonicalize(rig.project()).unwrap().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
@@ -283,7 +283,7 @@ fn the_go_playground_asks_before_it_uploads(cx: &mut TestAppContext) {
     let (mut rig, state) = editor(cx, "a.go", "|package main\n\nfunc main() {}\n");
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let body = |rig: &Rig| overlay.read_with(&rig.cx, |o, _| o.body().map(str::to_owned));
-    rig.cx.dispatch_action(ide_gpui::goplayground::OpenInGoPlayground);
+    rig.cx.dispatch_action(ide_gpui::lang::go::goplayground::OpenInGoPlayground);
     rig.cx.run_until_parked();
     let file = "'a.go' will be uploaded to go.dev/play. Anyone with the link can read it.";
     assert_eq!(body(&rig).as_deref(), Some(file));
@@ -295,7 +295,7 @@ fn the_go_playground_asks_before_it_uploads(cx: &mut TestAppContext) {
         s.set_selected_range(0..7, cx);
         s.focus(window, cx);
     });
-    rig.cx.dispatch_action(ide_gpui::goplayground::OpenInGoPlayground);
+    rig.cx.dispatch_action(ide_gpui::lang::go::goplayground::OpenInGoPlayground);
     rig.cx.run_until_parked();
     let selection = "The selected code will be uploaded to go.dev/play. Anyone with the link can read it.";
     assert_eq!(body(&rig).as_deref(), Some(selection));
@@ -317,14 +317,14 @@ fn a_cargo_dependency_expands_to_a_table_and_back(cx: &mut TestAppContext) {
 fn a_cargo_feature_is_turned_on_beside_its_line(cx: &mut TestAppContext) {
     let (mut rig, state) = editor(cx, "Cargo.toml", &MANIFEST.replace("tls", "t|ls"));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
-    let feature = |v: &ide_gpui::editor::DocView| v.decor.marks.feature_at(4);
+    let feature = |v: &ide_gpui::edit::editor::DocView| v.decor.marks.feature_at(4);
     assert_eq!(view.read_with(&rig.cx, |v, _| feature(v)), Some(("app/tls".into(), false)));
     choose(&mut rig, &state, "Enable feature 'tls'");
     let v = view.clone();
     rig.until("the feature to be on", |cx| v.read_with(cx, |v, _| feature(v).is_some_and(|(_, on)| on)));
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     assert_eq!(backend.effective().languages.rust.features, ["app/tls"]);
-    view.update(&mut rig.cx, |v, cx| assert!(ide_gpui::decor::icon_click(v, 4, 0, cx)));
+    view.update(&mut rig.cx, |v, cx| assert!(ide_gpui::edit::paint::decor::icon_click(v, 4, 0, cx)));
     rig.until("the feature to be off", |cx| v.read_with(cx, |v, _| feature(v).is_some_and(|(_, on)| !on)));
 }
 
@@ -469,7 +469,7 @@ fn a_markdown_file_is_exported_as_a_page(cx: &mut TestAppContext) {
     rig.cx.simulate_input("unsaved\n\n");
     rig.cx.simulate_keystrokes("escape");
     assert!(text(&rig, &state).starts_with("unsaved"));
-    rig.cx.dispatch_action(ide_gpui::mdexport::ExportMarkdown);
+    rig.cx.dispatch_action(ide_gpui::lang::markup::mdexport::ExportMarkdown);
     rig.cx.run_until_parked();
     assert!(rig.cx.did_prompt_for_new_path());
     let target = rig.project().join("guide.html");

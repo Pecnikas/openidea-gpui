@@ -3,11 +3,11 @@
 
 mod common;
 
-use common::{Rig, rig_fake};
+use common::{Rig, rig_fake, rig_fake_with};
 use gpui_kit::TestAppContext;
 use ide_core::Severity;
-use ide_gpui::inspect::{Node, Scope};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::code::analysis::inspect::{Node, Scope};
+use ide_gpui::shell::workspace::ToolId;
 use std::time::Duration;
 
 const A: &str = "let x = UnresolvedA;\nlet y = UnresolvedB;\n";
@@ -24,7 +24,9 @@ fn wait_for(rig: &mut Rig, what: &str, done: impl Fn(&mut Rig) -> bool) {
 }
 
 fn inspect(rig: &mut Rig, scope: Scope) {
-    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::inspect::start(w, scope, None, window, cx)));
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| ide_gpui::code::analysis::inspect::start(w, scope, None, window, cx))
+    });
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.inspection());
     wait_for(rig, "the inspection", |r| panel.read_with(&r.cx, |p, _| !p.running() && p.summary().is_some()));
 }
@@ -32,7 +34,7 @@ fn inspect(rig: &mut Rig, scope: Scope) {
 #[gpui_kit::test]
 fn inspect_code_groups_opens_and_fixes_all_problems_of_an_inspection(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("src/a.fk", A.as_bytes()), ("src/b.fk", B.as_bytes()), ("notes.txt", b"x\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let root = rig.project().canonicalize().unwrap();
     inspect(&mut rig, Scope::Project);
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.inspection());
@@ -96,10 +98,49 @@ fn inspect_code_groups_opens_and_fixes_all_problems_of_an_inspection(cx: &mut Te
     assert_eq!(saved, format!("use lib::UnresolvedC;\n{B}"));
 }
 
+/// Inspects `a.fk`, opens it in the editor and applies the fixes at once, with a server that reports a file opened
+/// again after `delay` seconds (never below zero): the note, and the text of the editor.
+fn fix_a_file_just_opened(cx: &mut TestAppContext, delay: &str) -> (String, String) {
+    let (mut rig, _) = rig_fake_with(cx, &[("a.fk", A.as_bytes())], |project| {
+        let config = project.parent().unwrap().join("config/languages/fake.toml");
+        let text = std::fs::read_to_string(&config).unwrap();
+        let env = format!("FAKE_LS_REOPEN_DELAY = \"{delay}\", FAKE_LS_LOG");
+        std::fs::write(&config, text.replacen("FAKE_LS_LOG", &env, 1)).unwrap();
+    });
+    inspect(&mut rig, Scope::Project);
+    let file = rig.project().join("a.fk");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    wait_for(&mut rig, "the tab", |r| ws.read_with(&r.cx, |w, cx| w.active_editor(cx).is_some()));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.inspection());
+    panel.update(&mut rig.cx, |p, cx| {
+        p.select(Node::Kind(Severity::Error, "fake(E0425)".to_owned()), cx);
+        p.fix_selected(cx)
+    });
+    wait_for(&mut rig, "the fixes", |r| panel.read_with(&r.cx, |p, _| !p.fixing()));
+    let note = panel.read_with(&rig.cx, |p, _| p.note().map(str::to_owned)).unwrap();
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    (note, view.read_with(&rig.cx, |v, cx| v.text(cx)))
+}
+
+#[gpui_kit::test]
+fn apply_fix_waits_for_the_server_to_report_a_file_just_opened(cx: &mut TestAppContext) {
+    let (note, text) = fix_a_file_just_opened(cx, "1");
+    assert_eq!(note, "Fixed 2 problems");
+    assert_eq!(text, format!("use lib::UnresolvedA;\nuse lib::UnresolvedB;\n{A}"));
+}
+
+#[gpui_kit::test]
+fn apply_fix_says_when_the_server_does_not_report_the_problems_again(cx: &mut TestAppContext) {
+    let (note, text) = fix_a_file_just_opened(cx, "-1");
+    assert_eq!(note, "Nothing fixed: the language server did not report the problems again");
+    assert_eq!(text, A);
+}
+
 #[gpui_kit::test]
 fn code_cleanup_applies_the_safe_fixes_as_one_undo_step(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -109,7 +150,7 @@ fn code_cleanup_applies_the_safe_fixes_as_one_undo_step(cx: &mut TestAppContext)
     let s = state.clone();
     wait_for(&mut rig, "the text", |r| s.read_with(&r.cx, |s, _| s.text().len() > 0));
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-    rig.cx.dispatch_action(ide_gpui::inspect::CodeCleanup);
+    rig.cx.dispatch_action(ide_gpui::code::analysis::inspect::CodeCleanup);
     let v = view.clone();
     wait_for(&mut rig, "the cleanup", |r| v.read_with(&r.cx, |v, cx| v.text(cx)).starts_with("// organized\n"));
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), "// organized\nlet value = 1;\n");
@@ -123,9 +164,11 @@ fn code_cleanup_applies_the_safe_fixes_as_one_undo_step(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn an_inspection_by_name_takes_a_file_mask(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("src/a.fk", A.as_bytes()), ("src/b.fk", B.as_bytes()), ("notes.txt", b"x\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     inspect(&mut rig, Scope::Project);
-    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::inspect::choose_by_name(w, window, cx)));
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| ide_gpui::code::analysis::inspect::choose_by_name(w, window, cx))
+    });
     let quick = rig.ws.read_with(&rig.cx, |w, _| w.quick().clone());
     let labels = |rig: &Rig| {
         quick.read_with(&rig.cx, |q, _| {
