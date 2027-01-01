@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig_fake};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 fn view(rig: &Rig) -> Entity<DocView> {
     rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).expect("an open tab")
@@ -15,7 +15,7 @@ fn text(rig: &Rig) -> String {
 }
 
 fn open(rig: &mut Rig, body_len: usize) {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().canonicalize().unwrap().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -180,9 +180,11 @@ fn a_rename_to_review_changes_what_is_checked(cx: &mut TestAppContext) {
         let edits = vec![change(0, 4), change(1, 4)];
         let files = vec![FileEdit::Edit { path: path.clone().into(), edits, version: None }];
         let edit = WorkspaceEdit { files, ..Default::default() };
-        let review = ide_gpui::renamepreview::Review::new(edit, true, &root, |p| std::fs::read_to_string(p).ok());
+        let review = ide_gpui::code::refactor::renamepreview::Review::new(edit, true, &root, |p| {
+            std::fs::read_to_string(p).ok()
+        });
         let v = v.clone();
-        rig.cx.update(|window, cx| ide_gpui::renamepreview::open(v, "bar", review, window, cx));
+        rig.cx.update(|window, cx| ide_gpui::code::refactor::renamepreview::open(v, "bar", review, window, cx));
         rig.until("the preview", |cx| cx.debug_bounds("edit-preview").is_some());
     };
     show(&mut rig);

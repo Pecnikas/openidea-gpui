@@ -28,7 +28,7 @@ case "$*" in
 esac
 "#;
 
-fn open(rig: &mut common::Rig, file: &std::path::Path) -> gpui_kit::Entity<ide_gpui::editor::DocView> {
+fn open(rig: &mut common::Rig, file: &std::path::Path) -> gpui_kit::Entity<ide_gpui::edit::editor::DocView> {
     let f = file.to_path_buf();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(f.clone(), None, window, cx)));
     let ws = rig.ws.clone();
@@ -63,7 +63,7 @@ fn ktlint_reports_problems_and_reformats_by_the_editorconfig(cx: &mut TestAppCon
     rig.trust();
 
     let file = src.join("Report.kt");
-    assert!(ide_gpui::ktlint::applies(&file));
+    assert!(ide_gpui::lang::jvm::kotlin::ktlint::applies(&file));
     let view = open(&mut rig, &file);
     let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
 
@@ -78,7 +78,7 @@ fn ktlint_reports_problems_and_reformats_by_the_editorconfig(cx: &mut TestAppCon
 
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-    rig.cx.dispatch_action(ide_gpui::lsp::FormatDocument);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::FormatDocument);
     let v = view.clone();
     rig.until("the reformat", |cx| v.read_with(cx, |v, cx| v.text(cx)).contains("\n  return a + b\n"));
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), PRICES.replace("    return", "  return"));

@@ -3,7 +3,7 @@
 
 use super::ui::{self, RunCommand};
 use super::when;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
 use futures::FutureExt as _;
 use gpui_kit::component::LinkOpener;
 use gpui_kit::*;

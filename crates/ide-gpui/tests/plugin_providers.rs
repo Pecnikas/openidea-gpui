@@ -31,7 +31,7 @@ fn refresh(rig: &mut Rig) {
     rig.cx.run_until_parked();
 }
 
-fn opened(rig: &mut Rig, file: &str) -> gpui_kit::Entity<ide_gpui::editor::DocView> {
+fn opened(rig: &mut Rig, file: &str) -> gpui_kit::Entity<ide_gpui::edit::editor::DocView> {
     let (ws, path) = (rig.ws.clone(), rig.project().join(file));
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
     rig.until("the editor", |cx| {
@@ -111,8 +111,9 @@ fn a_plugins_gutter_button_runs_its_command(cx: &mut TestAppContext) {
     let rows = |cx: &gpui_kit::VisualTestContext| {
         view.read_with(cx, |v, _| v.decor.marks.plugins().iter().map(|m| m.row).collect::<Vec<_>>())
     };
-    let click =
-        |rig: &mut Rig| rig.cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 0, 0, cx)));
+    let click = |rig: &mut Rig| {
+        rig.cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::edit::paint::decor::icon_click(v, 0, 0, cx)))
+    };
     rig.until("the button", |cx| {
         cx.executor().advance_clock(std::time::Duration::from_millis(100));
         rows(cx) == [0]
@@ -125,7 +126,7 @@ fn a_plugins_gutter_button_runs_its_command(cx: &mut TestAppContext) {
     assert_eq!(ran(), None, "the text has changed since the plugin placed it");
     rig.until("the command", |cx| {
         cx.executor().advance_clock(std::time::Duration::from_millis(100));
-        cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 0, 0, cx)));
+        cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::edit::paint::decor::icon_click(v, 0, 0, cx)));
         ran().is_some()
     });
 }
@@ -288,7 +289,7 @@ fn a_plugin_names_the_tabs_of_its_files(cx: &mut TestAppContext) {
 fn a_plugins_rename_policy_checks_the_name_and_refuses_protected_elements(cx: &mut TestAppContext) {
     let _turn = turn();
     let mut rig = rig_with(cx, &[("definition.idx", b"def route\nref route\n"), ("guarded.idx", b"def protected\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
     for (fixture, id) in [("indexer", "test.indexer"), ("rename-policy", "test.rename-policy")] {
@@ -296,7 +297,7 @@ fn a_plugins_rename_policy_checks_the_name_and_refuses_protected_elements(cx: &m
         rig.until("the plugin", |_| host.list(None).plugins.iter().any(|p| p.id == id && p.enabled));
     }
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
-    let rename = |rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::editor::DocView>| {
+    let rename = |rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::edit::editor::DocView>| {
         view.update(&mut rig.cx, |v, cx| v.request_focus(cx));
         rig.cx.run_until_parked();
         rig.cx.update(|_, cx| view.read(cx).state.clone().update(cx, |s, cx| s.set_selected_range(5..5, cx)));

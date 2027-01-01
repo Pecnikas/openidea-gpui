@@ -2,10 +2,10 @@
 //! or the host's own question about a network host. The call waits for an answer, so a question that leaves the screen
 //! unanswered counts as dismissed ([`Reply`]), and a call that gave up takes its question away.
 
-use crate::chooser::{Item, Page, Picked};
 use crate::plugins::{PackageSet, ui};
-use crate::prompt::{Choice, Level, Prompt as Question};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::chooser::{Item, Page, Picked};
+use crate::ui::prompt::{Choice, Level, Prompt as Question};
 use futures::FutureExt as _;
 use gpui_kit::*;
 use ide_extension::CapabilityInfo;
@@ -305,9 +305,9 @@ impl Workspace {
                         "Allow {name} to run {selected}? This is equivalent to running arbitrary code on this machine."
                     }
                 };
-                let body = crate::locale::messages(text, &[("name", &plugin), ("selected", &path)]);
+                let body = crate::app::locale::messages(text, &[("name", &plugin), ("selected", &path)]);
                 let allow = self.answering("Allow", reply, |_| "allow".to_owned(), cx).danger();
-                let title = crate::locale::text("Approve plugin executable").to_string();
+                let title = crate::app::locale::text("Approve plugin executable").to_string();
                 let question = Question { title, body, input: None, choices: vec![Choice::cancel(), allow.grant()] };
                 self.overlay.update(cx, |o, cx| o.ask_with_level(question, Level::Warning, window, cx));
             }
@@ -368,7 +368,8 @@ impl Workspace {
         });
         cx.default_global::<ReadingKeys>().0.insert(here);
         self.plugin_prompts.reading = Some(Reading { reply, _keys: [keys, left, inactive] });
-        let text = crate::locale::message("{name} is waiting for a key press", "name", &ui::plugin_name(plugin, cx));
+        let text =
+            crate::app::locale::message("{name} is waiting for a key press", "name", &ui::plugin_name(plugin, cx));
         self.status_bar().clone().update(cx, |s, cx| s.set_hint(Some(text), cx));
     }
 
@@ -496,7 +497,7 @@ impl Workspace {
             this.update_in(cx, |this, window, cx| {
                 if let Some(path) = refused {
                     let text = format!("{} is not a file the plugin can use", path.display());
-                    this.notify(crate::prompt::Level::Warning, text, cx);
+                    this.notify(crate::ui::prompt::Level::Warning, text, cx);
                 }
                 this.next_plugin_prompt(window, cx);
             })

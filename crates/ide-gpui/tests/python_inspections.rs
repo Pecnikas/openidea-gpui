@@ -5,14 +5,14 @@ mod common;
 use common::Rig;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
-use ide_gpui::editor::DocView;
-use ide_gpui::settings::{Draft, PageScope};
+use ide_gpui::config::settings::{Draft, PageScope};
+use ide_gpui::edit::editor::DocView;
 use serde_json::json;
 
 fn open(cx: &mut TestAppContext, marked: &str) -> (Rig, Entity<DocView>, Entity<EditorState>) {
     let caret = marked.find('|').expect("a caret");
     let mut rig = common::rig_with(cx, &[("a.py", marked.replacen('|', "", 1).as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let file = dunce::canonicalize(rig.project()).unwrap().join("a.py");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));

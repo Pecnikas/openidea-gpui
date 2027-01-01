@@ -32,8 +32,6 @@ const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/clau
 
 const WAIT: Duration = Duration::from_secs(20);
 
-// ---------- the client side ----------
-
 #[derive(Default)]
 struct Seen {
     /// `(sessionId, update)`.
@@ -167,8 +165,6 @@ impl Harness {
         self.updates(session, kind).iter().filter_map(|u| u["content"]["text"].as_str()).collect()
     }
 }
-
-// ---------- scenarios: recorded against the real CLI, replayed in tests ----------
 
 type Outcome = Vec<(String, Result<Value, String>)>;
 
@@ -332,8 +328,6 @@ fn on_reload(h: &Harness, session: &str) {
         std::fs::copy(fixture, dir.join(format!("{session}.jsonl"))).unwrap();
     }
 }
-
-// ---------- replaying ----------
 
 #[derive(Clone)]
 enum Frame {
@@ -516,8 +510,6 @@ async fn replay_frames(name: &str, processes: Vec<Vec<Frame>>) -> Replayed {
     assert!(cli.errors.lock().is_empty(), "{name}: {:?}", cli.errors.lock());
     Replayed { h, outcome, session, cli, _dirs: (config, cwd) }
 }
-
-// ---------- recording ----------
 
 /// Passes the real CLI's stdio through, keeping what went over it.
 struct Recorder {
