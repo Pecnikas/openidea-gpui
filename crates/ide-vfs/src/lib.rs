@@ -16,6 +16,9 @@ mod rules;
 mod walk_rules;
 mod watch;
 
+pub use ide_core::atomic_file::{
+    mtime_ms, sync, sync_file, write_atomic, write_atomic_private, write_atomic_strict, write_atomic_unsynced,
+};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -42,8 +45,7 @@ pub use decode_stream::{DecodedReader, decode_stream};
 use encoding::SNIFF_LEN;
 pub use encoding::{
     Fallback, LARGE_FILE_THRESHOLD, MAX_OPEN_SIZE, READ_ONLY_THRESHOLD, decode_properties_escapes, encode,
-    encode_properties_ascii, save_file, save_file_strict, save_properties_text, sync, sync_file, write_atomic,
-    write_atomic_private, write_atomic_strict, write_atomic_unsynced,
+    encode_properties_ascii, save_file, save_file_strict, save_properties_text,
 };
 pub use packages::{archive_top_folders, find_package_dir};
 pub use private::create_private_dir;
@@ -79,15 +81,6 @@ pub struct FileEntry {
     /// for other entries.
     #[specta(optional)]
     pub target_kind: Option<EntryKind>,
-}
-
-/// Milliseconds since the Unix epoch of a file's modification time (0 when unknown).
-pub fn mtime_ms(meta: &fs::Metadata) -> f64 {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos() as f64 / 1_000_000.0)
-        .unwrap_or(0.0)
 }
 
 /// Case-insensitive natural ordering: `file2 < file10`, `a < B`.
