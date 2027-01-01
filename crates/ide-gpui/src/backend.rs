@@ -28,9 +28,6 @@ pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(10);
 pub const IDENTITY: &str = ide_host::data_dirs::APP_ID;
 const IDENTITY_0_1_0: &str = "ai.l0ng.openidea.gpui";
 
-pub const ENV_CONFIG_DIR: &str = "OPENIDEA_GPUI_CONFIG_DIR";
-pub const ENV_DATA_DIR: &str = "OPENIDEA_GPUI_DATA_DIR";
-
 /// Never the directories of the desktop app (`ai.l0ng.openidea`).
 #[derive(Clone, Debug)]
 pub struct Dirs {
@@ -42,14 +39,14 @@ pub struct Dirs {
 
 impl Dirs {
     pub fn from_env() -> Self {
-        let var = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
-        let under = |base: Option<PathBuf>| {
-            let base = base.unwrap_or_else(std::env::temp_dir);
-            adopt_old_dir(&base.join(IDENTITY_0_1_0), base.join(IDENTITY))
+        // Only the default folders have the app's name, and a 0.1.0 folder beside them.
+        let adopted = |dir: PathBuf| match dir.ends_with(IDENTITY) {
+            true => adopt_old_dir(&dir.with_file_name(IDENTITY_0_1_0), dir),
+            false => dir,
         };
         Self {
-            config: var(ENV_CONFIG_DIR).unwrap_or_else(|| under(dirs::config_dir())),
-            data: var(ENV_DATA_DIR).unwrap_or_else(|| under(dirs::data_dir())),
+            config: adopted(ide_host::data_dirs::config_dir()),
+            data: adopted(ide_host::data_dirs::data_dir()),
             home: None,
         }
     }
