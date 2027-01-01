@@ -2,8 +2,8 @@
 //! occurrences of the old file name, qualified name or path that no language
 //! server updates (comments, string literals, plain-text and config files).
 
-use crate::file_moves::FileMove;
-use crate::roots::{ProjectRoots, RootKind};
+use crate::files::file_moves::FileMove;
+use crate::project::roots::{ProjectRoots, RootKind};
 use ide_core::{FileEdit, Pos, Range, TextEdit, WorkspaceEdit};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
@@ -212,7 +212,7 @@ pub fn find_text_occurrences(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::roots::SourceFolder;
+    use crate::project::roots::SourceFolder;
     use std::fs;
 
     #[test]

@@ -1,7 +1,8 @@
 //! The integration boundary for project-specific resource rules. These rules
 //! never replace the plain VFS path unless an operation touches project assets.
 
-use crate::{FileMove, unity::assets};
+use crate::FileMove;
+use crate::unity::assets;
 use ide_core::{FileEdit, IdeResult, WorkspaceEdit};
 use std::path::{Path, PathBuf};
 

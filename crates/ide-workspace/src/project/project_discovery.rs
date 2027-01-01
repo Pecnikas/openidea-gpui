@@ -29,7 +29,7 @@ fn check_cancel(cancel: &CancellationToken) -> IdeResult<()> {
 }
 
 fn is_project(dir: &Path, cancel: &CancellationToken) -> IdeResult<bool> {
-    for marker in crate::roots::BUILD_FILES.iter().chain([".git", ".idea", "CMakeLists.txt"].iter()) {
+    for marker in crate::project::roots::BUILD_FILES.iter().chain([".git", ".idea", "CMakeLists.txt"].iter()) {
         check_cancel(cancel)?;
         if std::fs::symlink_metadata(dir.join(marker))
             .is_ok_and(|m| m.is_file() || matches!(*marker, ".git" | ".idea") && m.is_dir())
@@ -109,7 +109,7 @@ fn discover_with_limit(
                     continue;
                 }
                 if entry.file_type().is_ok_and(|kind| kind.is_dir())
-                    && crate::roots::virtual_env_marker(&entry.path()).is_none()
+                    && crate::project::roots::virtual_env_marker(&entry.path()).is_none()
                 {
                     children.push(entry.path());
                 }
@@ -143,7 +143,7 @@ mod tests {
 
     #[test]
     fn detects_shared_build_files_and_workspace_markers_without_descending() {
-        for marker in crate::roots::BUILD_FILES.iter().chain([".git", ".idea", "CMakeLists.txt"].iter()) {
+        for marker in crate::project::roots::BUILD_FILES.iter().chain([".git", ".idea", "CMakeLists.txt"].iter()) {
             let tmp = tempfile::tempdir().unwrap();
             let parent = project(tmp.path(), "app", marker);
             project(&parent, "module", "package.json");
