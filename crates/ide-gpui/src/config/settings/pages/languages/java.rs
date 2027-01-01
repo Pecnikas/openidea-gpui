@@ -2,7 +2,7 @@
 //! `GradlePage.tsx`). The JDK pickers list the SDKs page's registry (detected and added JDKs); the
 //! next Gradle sync and jdtls start use the choice.
 
-use super::sdk_picker;
+use crate::config::settings::pages::sdk_picker;
 use crate::config::settings::{Opt, PageSpec, Section, groups};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Sizable as _;
@@ -10,7 +10,7 @@ use gpui_kit::component::button::Button;
 use gpui_kit::*;
 use ide_sdk::SdkKind;
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("languages.java", groups::LANGUAGES, "Java")
             .order(45)
@@ -178,7 +178,7 @@ const KOTLIN_VERSIONS: &[(&str, &str)] = &[
 ];
 
 /// Runtime discovery also serves language servers and can return a JRE without a compiler.
-pub(super) fn has_compiler(home: &std::path::Path) -> bool {
+pub(in crate::config::settings::pages) fn has_compiler(home: &std::path::Path) -> bool {
     home.join("bin").join(format!("javac{}", std::env::consts::EXE_SUFFIX)).is_file()
 }
 
@@ -190,7 +190,7 @@ fn missing_jdk_banner() -> Opt {
         let chosen = chosen.as_str().is_some_and(|s| !s.trim().is_empty());
         let backend = draft.read(cx).backend().clone();
         let root = backend.host.project(&backend.window).ok().map(|p| p.root.clone());
-        let found = super::detected(SdkKind::Jdk, root, cx);
+        let found = crate::config::settings::pages::detected(SdkKind::Jdk, root, cx);
         // Detection already checks JAVA_HOME first. A stale environment variable is not a JDK.
         if !missing_jdk(found.as_deref(), chosen) {
             return div().into_any_element();

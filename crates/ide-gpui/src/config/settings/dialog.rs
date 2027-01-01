@@ -401,7 +401,7 @@ fn default_of(key: &str) -> Json {
         static DEFAULTS: Json = serde_json::to_value(ide_core::settings::Settings::default()).unwrap_or_default();
     }
     let default = DEFAULTS.with(|d| d.pointer(&super::pointer(key)).cloned().unwrap_or(Json::Null));
-    if default.is_null() { super::pages::code_style::unset(key) } else { default }
+    if default.is_null() { super::pages::editor::code_style::unset(key) } else { default }
 }
 
 impl Render for SettingsView {

@@ -21,7 +21,7 @@ pub const TARGETS: &str = "runTargets";
 const DEFAULT: &str = "run.defaultTarget";
 const SCOPE: PageScope = PageScope::Chosen;
 
-pub(super) fn page() -> PageSpec {
+pub(in crate::config::settings::pages) fn page() -> PageSpec {
     PageSpec::new("build.runTargets", groups::BUILD, "Run Targets")
         .order(90)
         .project_scope()

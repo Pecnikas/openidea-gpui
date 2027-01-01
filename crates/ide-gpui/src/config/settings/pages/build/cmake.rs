@@ -27,7 +27,7 @@ pub const TOOLCHAINS: &str = "toolchains";
 /// CMake profiles belong to the project, as in CLion (the web page's default scope).
 const SCOPE: PageScope = PageScope::Project;
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("build.toolchains", groups::BUILD, "Toolchains")
             .order(10)
@@ -68,7 +68,9 @@ pub(super) fn pages() -> Vec<PageSpec> {
 }
 
 /// A page's state, shared by the parts its sections show.
-pub(super) trait PageView: Render + Sized + 'static {
+pub(in crate::config::settings::pages) trait PageView:
+    Render + Sized + 'static
+{
     const KEY: &'static str;
     fn new(draft: Entity<Draft>, window: &mut Window, cx: &mut Context<Self>) -> Self;
 }
@@ -89,7 +91,7 @@ impl<V: PageView> Render for Part<V> {
     }
 }
 
-pub(super) fn part<V: PageView>(label: &'static str, render: PartRender<V>) -> Opt {
+pub(in crate::config::settings::pages) fn part<V: PageView>(label: &'static str, render: PartRender<V>) -> Opt {
     Opt::custom(label, &[], move |draft, _, window, cx| {
         let draft = draft.clone();
         let view = window.use_keyed_state(SharedString::from(V::KEY), cx, |window, cx| V::new(draft, window, cx));
@@ -110,7 +112,7 @@ struct Current(Vec<AnyWeakEntity>);
 
 impl Global for Current {}
 
-pub(super) fn remember<V: 'static>(cx: &mut Context<V>) {
+pub(in crate::config::settings::pages) fn remember<V: 'static>(cx: &mut Context<V>) {
     let me = cx.weak_entity().into();
     let list = &mut cx.default_global::<Current>().0;
     list.retain(|v| v.upgrade().is_some());
