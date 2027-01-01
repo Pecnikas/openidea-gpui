@@ -18,6 +18,9 @@ const MAX_HOPS: usize = 6;
 
 pub(super) type Span = Range<usize>;
 
+/// A field of a class: its name, and where its type with the default is.
+pub(super) type Field = (String, Span);
+
 /// What a local name was imported as: a module, or a name in it.
 pub(super) struct Import {
     pub module: String,
@@ -483,7 +486,7 @@ impl<'a> File<'a> {
     }
 
     /// The bases of a top-level class, and the fields it declares with a type: each name, and its type with the default.
-    pub(super) fn class_body(&self, class: &str) -> Option<(Vec<String>, Vec<(String, Span)>)> {
+    pub(super) fn class_body(&self, class: &str) -> Option<(Vec<String>, Vec<Field>)> {
         let code = &self.src.code;
         let starts =
             |at: usize| at >= 6 && code[..at].ends_with("class ") && (at == 6 || code.as_bytes()[at - 7] == b'\n');
