@@ -145,7 +145,7 @@ impl Workspace {
             let bounds = opening_bounds(crate::session::ui_load(&data, BOUNDS_KEY), &screens);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                app_id: cfg!(target_os = "linux").then(|| crate::backend::IDENTITY.to_string()),
+                app_id: crate::titlebar::app_id(),
                 ..Default::default()
             };
             let opened = gpui_kit::open_window(options, cx, |window, cx| {
