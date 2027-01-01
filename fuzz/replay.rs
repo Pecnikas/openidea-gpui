@@ -8,11 +8,12 @@ type Target = fn(&[u8]);
 /// Runs each target over `fuzz/seeds/<name>` and `fuzz/regressions/<name>`. An input that overflows the stack ends the
 /// test process: `--nocapture` shows its name.
 pub fn replay(targets: &[(&str, Target)]) {
-    let fuzz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let saved = [root.join("../../fuzz/seeds"), root.join("../../fuzz/regressions")];
     for (name, target) in targets {
         let mut inputs = Vec::new();
-        for kind in ["seeds", "regressions"] {
-            let Ok(entries) = std::fs::read_dir(fuzz.join(kind).join(name)) else { continue };
+        for folder in &saved {
+            let Ok(entries) = std::fs::read_dir(folder.join(name)) else { continue };
             inputs.extend(entries.map(|entry| entry.unwrap().path()));
         }
         inputs.sort();
