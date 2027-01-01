@@ -108,6 +108,9 @@ struct Chain {
 
 /// Whether the value at `at` has an anchor: an alias uses it again, in another job with other names.
 fn is_anchored(text: &str, at: usize) -> bool {
+    if text[at..].starts_with('&') {
+        return true;
+    }
     let mut before = text[..at].trim_end();
     loop {
         let line = before.rfind('\n').map_or(0, |i| i + 1);
