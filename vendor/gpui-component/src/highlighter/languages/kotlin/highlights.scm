@@ -15,6 +15,8 @@
 (string_literal) @string
 (multiline_string_literal) @string
 (escape_sequence) @string.escape
+; The code in `${…}` is no text.
+(interpolation) @embedded
 
 [
 	(class_modifier)
