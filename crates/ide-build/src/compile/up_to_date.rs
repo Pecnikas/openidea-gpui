@@ -8,9 +8,14 @@
 //! are re-stamped first so Maven actually recompiles them on the next run.
 
 use super::*;
+use crate::BuildModel;
+use crate::compile::fingerprint::LaunchFingerprint;
+use crate::compile::plans::plan;
+use ide_core::{CancellationToken, IdeError, IdeResult};
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Component;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// Record of the last successful menu build of one scope.
@@ -655,6 +660,14 @@ fn record_dotnet_menu_build(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::compile::fingerprint::builds_outside;
+    use crate::compile::output::parse::Format;
+    use crate::compile::plans::modules::record_module_build;
+    use crate::compile::plans::subdir;
+    use crate::{BuildModel, maven};
+    use ide_core::CancellationToken;
+
+    use std::path::Path;
 
     fn write(root: &Path, rel: &str, value: &str) {
         let path = root.join(rel);
@@ -753,9 +766,9 @@ mod tests {
         let step = |p: &maven::MavenProject, _: &[String]| {
             Ok(BuildStep::new(&p.command, &["-B"], &subdir(root, &p.dir), Format::Maven))
         };
-        let mut narrowing = super::super::Narrowing { cache, unchanged: Default::default() };
+        let mut narrowing = crate::compile::plans::Narrowing { cache, unchanged: Default::default() };
         let maven = model.maven.as_ref().unwrap();
-        let steps = super::super::modules::narrowed_maven_steps(&mut narrowing, root, maven, &step, &cancel);
+        let steps = crate::compile::plans::modules::narrowed_maven_steps(&mut narrowing, root, maven, &step, &cancel);
         let folders: Vec<_> = steps.unwrap().unwrap().into_iter().map(|step| step.cwd).collect();
         assert_eq!(folders, [base.join("lib")]);
         assert!(narrowing.unchanged.contains(&base.join("lib/src/main/java/L.java")));

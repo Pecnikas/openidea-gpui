@@ -10,8 +10,12 @@
 //!
 //! A changed library compiles a set from scratch, unless every package javac asked the class
 //! path for still holds the same classes ([`SetState::lookups`]).
+use super::classfile;
 use super::*;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 
 /// A file as a compilation left it: its stamp, and a fingerprint of its content.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq)]

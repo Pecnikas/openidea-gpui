@@ -1,8 +1,22 @@
 use super::*;
+use super::{classfile, incremental, javac, model};
 use crate::BuildModel;
-use ide_core::needs;
+use crate::compile::{BuildEvent, BuildKind, BuildPlan, BuildSystem, maven_build_step};
+use crate::jbuild::build::{class_paths, compile_dependencies, launch_projects, state_path, state_path_of};
+use crate::jbuild::incremental::SetState;
+use crate::jbuild::model::{CompilerConfig, ProjectModel, ReactorModel, ResourceRoot, SourceSet};
+use crate::jbuild::options::{compile_source, explicit_encoding_arg, javac_options, resolve_generated};
+use crate::jbuild::outputs::{MAVEN_RESOURCES, ResourceOutputs, resource_outputs};
+use crate::jbuild::reactors::Nesting;
+use crate::jbuild::sources::{ant_match, java_sources, subdir};
+use crate::maven;
+use ide_core::error::ErrorKind;
+use ide_core::{CancellationToken, IdeResult, Pos, Severity};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex as StdMutex;
+use std::sync::{Arc, Mutex};
 
 const JAR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../toolkits/java/java-build/openidea-java-build.jar");
 
@@ -315,7 +329,9 @@ mod maven_output;
 
 /// A JDK (`JAVA_HOME`) and Maven on the search path, else `None` (the test is skipped).
 fn tools() -> Option<(PathBuf, PathBuf)> {
-    Some((needs::java_home()?, needs::program("mvn")?))
+    let home = std::env::var_os("JAVA_HOME").map(PathBuf::from).filter(|h| h.join("bin").is_dir())?;
+    let mvn = ide_core::process::find_executable("mvn", &ide_core::tool_path::search_path())?;
+    Some((home, mvn))
 }
 
 const ROOT_POM: &str = include_str!("../../tests/fixtures/jbuild-maven/pom.xml");
@@ -336,7 +352,10 @@ struct Fixture {
 
 impl Fixture {
     fn new(files: &[(&str, &str)]) -> Option<Self> {
-        let (home, mvn) = tools()?;
+        let Some((home, mvn)) = tools() else {
+            eprintln!("skipped: needs JAVA_HOME and mvn");
+            return None;
+        };
         let tmp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(tmp.path()).unwrap();
         for (rel, text) in
@@ -364,9 +383,14 @@ impl Fixture {
     /// The same `lib` ← `app` build with Gradle (`OPENIDEA_TEST_GRADLE`, else `gradle` on the
     /// search path).
     fn gradle(files: &[(&str, &str)]) -> Option<Self> {
-        let home = needs::java_home()?;
-        let gradle =
-            std::env::var_os("OPENIDEA_TEST_GRADLE").map(PathBuf::from).or_else(|| needs::program("gradle"))?;
+        let home = std::env::var_os("JAVA_HOME").map(PathBuf::from).filter(|h| h.join("bin").is_dir());
+        let gradle = std::env::var_os("OPENIDEA_TEST_GRADLE")
+            .map(PathBuf::from)
+            .or_else(|| ide_core::process::find_executable("gradle", &ide_core::tool_path::search_path()));
+        let (Some(home), Some(gradle)) = (home, gradle) else {
+            eprintln!("skipped: needs JAVA_HOME and gradle (OPENIDEA_TEST_GRADLE)");
+            return None;
+        };
         let tmp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(tmp.path()).unwrap();
         let build = [
@@ -777,7 +801,7 @@ fn leaves_a_launch_to_maven_when_a_goal_reaches_an_uninstalled_module_indirectly
             let alone =
                 pom.replace("<version>1</version>\n  </parent>", "<version>1</version><relativePath/></parent>");
             if !install_maven_artifact(&f, name, &alone, &[]) {
-                needs::skipped("maven-central", "mvn install failed (offline?)");
+                eprintln!("skipped: mvn install failed (offline?)");
                 return;
             }
         }
@@ -888,7 +912,7 @@ fn a_prepare_run_keeps_the_installed_jar_of_a_reactor_module() {
             &[],
         )
     {
-        needs::skipped("maven-central", "mvn install failed (offline?)");
+        eprintln!("skipped: mvn install failed (offline?)");
         return;
     }
     let pom = fs::read_to_string(f.root.join("pom.xml")).unwrap();
@@ -3450,7 +3474,7 @@ fn workspace(projects: &[(&str, String)], installed: &[String], files: &[(&str, 
             .status()
             .unwrap();
         if !status.success() {
-            needs::skipped("maven-central", "mvn install failed (offline?)");
+            eprintln!("skipped: mvn install failed (offline?)");
             return None;
         }
     }
@@ -4058,7 +4082,10 @@ fn compile_dependencies_unlocks_independent_modules_in_parallel() {
 
 #[test]
 fn parallel_compilation_matches_sequential_outputs_byte_for_byte() {
-    let Some(java_home) = needs::java_home() else { return };
+    let Some(java_home) = std::env::var_os("JAVA_HOME").map(PathBuf::from).filter(|h| h.join("bin").is_dir()) else {
+        eprintln!("skipped: needs JAVA_HOME");
+        return;
+    };
 
     let tmp = tempfile::tempdir().unwrap();
     // The written classes come back with their real paths.
