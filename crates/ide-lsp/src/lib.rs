@@ -3320,8 +3320,10 @@ impl LspManager {
         if cancel.is_cancelled() {
             return Err(IdeError::cancelled());
         }
-        if !results.is_empty() && results.iter().all(Result::is_err) {
-            return Err(results.into_iter().find_map(Result::err).expect("all failed"));
+        if results.iter().all(Result::is_err)
+            && let Some(Err(error)) = results.first()
+        {
+            return Err(error.clone());
         }
         Ok(results.into_iter().map(Result::unwrap_or_default).collect())
     }
@@ -3705,14 +3707,14 @@ impl LspManager {
                         return Err(IdeError::cancelled());
                     }
                     let params = snap.pos_params(t, pos);
-                    let mut arguments = json!([
-                        params["textDocument"]["uri"],
-                        params["position"]["line"],
-                        params["position"]["character"],
-                        include_declaration
-                    ]);
+                    let mut arguments = vec![
+                        params["textDocument"]["uri"].clone(),
+                        params["position"]["line"].clone(),
+                        params["position"]["character"].clone(),
+                        json!(include_declaration),
+                    ];
                     if sources {
-                        arguments.as_array_mut().expect("arguments").push(json!("sources"));
+                        arguments.push(json!("sources"));
                     }
                     #[derive(serde::Deserialize)]
                     struct JavaReference {

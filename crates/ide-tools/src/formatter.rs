@@ -142,7 +142,7 @@ impl Tools {
         } else if let Some(custom) = custom {
             (custom.to_path_buf(), matches!(custom.extension().and_then(|s| s.to_str()), Some("js" | "cjs" | "mjs")))
         } else if let Some(manifest) = find_up(file, &manifest) {
-            (package_bin(manifest.parent().unwrap(), tool)?, true)
+            (package_bin(manifest.parent().unwrap_or(&manifest), tool)?, true)
         } else if self.root.join(&manifest).is_file() {
             (package_bin(&self.root.join(&package), tool)?, true)
         } else if let Some(path) = self.managed_executable(tool) {

@@ -222,11 +222,13 @@ fn run_streams(mut cmd: Command, cancel: &CancellationToken, emit: Emit) -> IdeR
         {
             exited = Some((status, Instant::now()));
         }
-        if exited.as_ref().is_some_and(|(_, at)| at.elapsed() >= OUTPUT_AFTER_EXIT) {
+        if let Some((status, at)) = exited
+            && at.elapsed() >= OUTPUT_AFTER_EXIT
+        {
             while let Ok(line) = rx.try_recv() {
                 out.take(line, emit);
             }
-            break exited.expect("drain deadline only after exit").0;
+            break status;
         }
         let wait = match &exited {
             Some((_, at)) => Duration::from_millis(100).min(OUTPUT_AFTER_EXIT.saturating_sub(at.elapsed())),
@@ -1151,7 +1153,7 @@ pub(crate) fn collect_input(
         return Err(IdeError::cancelled());
     }
     let mut child = own_group(cmd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let mut stdin = child.stdin.take().unwrap();
+    let mut stdin = child.stdin.take().expect("piped");
     let input = input.to_owned();
     // All pipes drain concurrently, including stdin: large documents cannot deadlock or bypass the timeout.
     enum Pipe {
@@ -1164,8 +1166,8 @@ pub(crate) fn collect_input(
         let _ = writer.send(Pipe::Written(stdin.write_all(input.as_bytes())));
     });
     for (is_stderr, mut pipe) in [
-        (false, Box::new(child.stdout.take().unwrap()) as Box<dyn Read + Send>),
-        (true, Box::new(child.stderr.take().unwrap()) as Box<dyn Read + Send>),
+        (false, Box::new(child.stdout.take().expect("piped")) as Box<dyn Read + Send>),
+        (true, Box::new(child.stderr.take().expect("piped")) as Box<dyn Read + Send>),
     ] {
         let tx = tx.clone();
         std::thread::spawn(move || {
@@ -1189,9 +1191,10 @@ pub(crate) fn collect_input(
                 Err(e) => break Err(e.into()),
             }
         }
-        if status.is_some() && output.is_some() && errors.is_some() && written.is_some() {
-            break Ok(());
-        }
+        (status, output, errors, written) = match (status, output, errors, written) {
+            (Some(status), Some(stdout), Some(stderr), Some(written)) => break Ok((status, stdout, stderr, written)),
+            unfinished => unfinished,
+        };
         match rx.recv_timeout(Duration::from_millis(10)) {
             Ok(Pipe::Written(result)) => written = Some(result),
             Ok(Pipe::Read(true, result)) => errors = Some(result),
@@ -1206,10 +1209,8 @@ pub(crate) fn collect_input(
     if result.is_err() {
         kill_tree(&mut child);
     }
-    result?;
-    let stdout = output.unwrap()?;
-    let stderr = errors.unwrap()?;
-    Ok(InputRun { status: status.unwrap(), stdout, stderr, written: written.unwrap() })
+    let (status, stdout, stderr, written) = result?;
+    Ok(InputRun { status, stdout: stdout?, stderr: stderr?, written })
 }
 
 #[cfg(test)]

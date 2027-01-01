@@ -680,6 +680,11 @@ impl StoreData {
         self.invocation.client.as_deref()
     }
 
+    /// The window of a call that [`Self::require_window`] or its like let through.
+    fn window(&self) -> wasmtime::Result<&str> {
+        self.client().ok_or_else(|| wasmtime::Error::msg("this call has no window"))
+    }
+
     fn push<T: Send + 'static>(&mut self, value: T) -> wasmtime::Result<Resource<T>> {
         Ok(self.table.push(value)?)
     }
@@ -1011,10 +1016,7 @@ impl ui::Host for StoreData {
             command: item.command.map(|c| clip(c, 128)),
             menu: Vec::new(),
         };
-        Ok(self
-            .host
-            .window_status_item(self.invocation.client.as_deref().expect("checked"), &clip(id, 64), Some(item))
-            .map_err(to_wit))
+        Ok(self.host.window_status_item(self.window()?, &clip(id, 64), Some(item)).map_err(to_wit))
     }
     fn set_status_item_menu(
         &mut self,
@@ -1042,19 +1044,13 @@ impl ui::Host for StoreData {
             Ok(item) => item,
             Err(e) => return Ok(Err(e)),
         };
-        Ok(self
-            .host
-            .window_status_item(self.invocation.client.as_deref().expect("checked"), &clip(id, 64), Some(item))
-            .map_err(to_wit))
+        Ok(self.host.window_status_item(self.window()?, &clip(id, 64), Some(item)).map_err(to_wit))
     }
     fn remove_window_status_item(&mut self, id: String) -> Fallible<()> {
         if let Err(e) = self.require_window() {
             return Ok(Err(e));
         }
-        Ok(self
-            .host
-            .window_status_item(self.invocation.client.as_deref().expect("checked"), &clip(id, 64), None)
-            .map_err(to_wit))
+        Ok(self.host.window_status_item(self.window()?, &clip(id, 64), None).map_err(to_wit))
     }
     fn set_console_rules(&mut self, rules: Vec<ui::ConsoleRule>) -> Fallible<()> {
         let rules = rules
@@ -1803,7 +1799,7 @@ impl editor::Host for StoreData {
         }
         Ok(self
             .host
-            .open_editors(self.client().unwrap())
+            .open_editors(self.window()?)
             .map(|items| {
                 items
                     .into_iter()
@@ -1838,7 +1834,7 @@ impl StoreData {
             Ok(p) => p,
             Err(e) => return Ok(Err(e)),
         };
-        Ok(self.host.editor_open(self.client().unwrap(), &real, selection.map(core_range), as_text).map_err(to_wit))
+        Ok(self.host.editor_open(self.window()?, &real, selection.map(core_range), as_text).map_err(to_wit))
     }
     /// A `project` resource's path: inside the resource's root, or — for a
     /// project window group — inside any of its member roots (as the editor and
@@ -1905,7 +1901,7 @@ impl editor::HostTextEditor for StoreData {
         let path = &self.table.get(&this)?.ctx.path;
         Ok(self
             .host
-            .editor_ranges(self.client().unwrap(), path, selections.into_iter().map(core_range).collect(), false)
+            .editor_ranges(self.window()?, path, selections.into_iter().map(core_range).collect(), false)
             .map_err(to_wit))
     }
     fn reveal(&mut self, this: Resource<EditorRes>, range: wit::Range) -> Fallible<()> {
@@ -1913,7 +1909,7 @@ impl editor::HostTextEditor for StoreData {
             return Ok(Err(e));
         }
         let path = &self.table.get(&this)?.ctx.path;
-        Ok(self.host.editor_ranges(self.client().unwrap(), path, vec![core_range(range)], true).map_err(to_wit))
+        Ok(self.host.editor_ranges(self.window()?, path, vec![core_range(range)], true).map_err(to_wit))
     }
 
     fn path(&mut self, this: Resource<EditorRes>) -> wasmtime::Result<String> {
@@ -2407,10 +2403,7 @@ impl build::Host for StoreData {
         if let Err(e) = self.require_window() {
             return Ok(Err(e));
         }
-        Ok(self
-            .host
-            .build_reload_maven(self.invocation.client.as_deref().unwrap(), &self.cancel.token(), self.remaining())
-            .map_err(to_wit))
+        Ok(self.host.build_reload_maven(self.window()?, &self.cancel.token(), self.remaining()).map_err(to_wit))
     }
 
     fn run_maven(&mut self, request: build::MavenRunRequest) -> Fallible<()> {
@@ -2444,10 +2437,7 @@ impl build::Host for StoreData {
             name: request.name,
             save_configuration: request.save_configuration,
         };
-        Ok(self
-            .host
-            .build_run_maven(self.invocation.client.as_deref().unwrap(), req, &self.cancel.token(), self.remaining())
-            .map_err(to_wit))
+        Ok(self.host.build_run_maven(self.window()?, req, &self.cancel.token(), self.remaining()).map_err(to_wit))
     }
 }
 
@@ -2858,7 +2848,7 @@ impl diagnostics::Host for StoreData {
         };
         Ok(self
             .host
-            .problems(self.client().unwrap(), real.as_deref())
+            .problems(self.window()?, real.as_deref())
             .map(|v| {
                 v.into_iter()
                     .map(|f| diagnostics::FileProblems {
@@ -3505,7 +3495,7 @@ impl StoreData {
         Ok(self
             .with_process_review(|s, review| {
                 s.host.open_terminal_session(
-                    s.invocation.client.as_deref().unwrap(),
+                    s.window()?,
                     key,
                     title,
                     cmd,
@@ -3569,16 +3559,7 @@ impl views::Host for StoreData {
         if text.len() > MAX_STDIN_BYTES {
             return Ok(Err(wit::Error::Invalid("terminal write too large".into())));
         }
-        Ok(self
-            .host
-            .write_terminal(
-                self.invocation.client.as_deref().unwrap(),
-                &key,
-                text,
-                &self.cancel.token(),
-                self.remaining(),
-            )
-            .map_err(to_wit))
+        Ok(self.host.write_terminal(self.window()?, &key, text, &self.cancel.token(), self.remaining()).map_err(to_wit))
     }
     fn open_content_tab(&mut self, tab: views::ContentTab) -> Fallible<()> {
         if let Err(e) = self.require_presentation_window() {
@@ -3586,12 +3567,7 @@ impl views::Host for StoreData {
         }
         Ok(self
             .host
-            .open_content_tab(
-                self.invocation.client.as_deref().unwrap(),
-                tab.into(),
-                &self.cancel.token(),
-                self.remaining(),
-            )
+            .open_content_tab(self.window()?, tab.into(), &self.cancel.token(), self.remaining())
             .map_err(to_wit))
     }
     fn open_review_diff(
@@ -3642,13 +3618,7 @@ impl views::Host for StoreData {
         Ok(self
             .host
             .require_api("views.reply-diff-review", 24)
-            .and_then(|()| {
-                self.host.reply_diff_review(
-                    self.invocation.client.as_deref().unwrap(),
-                    &request_id,
-                    reply.map(Into::into),
-                )
-            })
+            .and_then(|()| self.host.reply_diff_review(self.window()?, &request_id, reply.map(Into::into)))
             .map_err(to_wit))
     }
 
@@ -3657,16 +3627,13 @@ impl views::Host for StoreData {
             return Ok(Err(e));
         }
         let diff = crate::FileDiff::from(crate::ContentDiff::from(diff));
-        Ok(self.host.open_diff(self.invocation.client.as_deref().unwrap(), diff, file_name, None).map_err(to_wit))
+        Ok(self.host.open_diff(self.window()?, diff, file_name, None).map_err(to_wit))
     }
     fn open_file_diff(&mut self, diff: views::FileDiff, file_name: Option<String>) -> Fallible<()> {
         if let Err(e) = self.require_presentation_window() {
             return Ok(Err(e));
         }
-        Ok(self
-            .host
-            .open_diff(self.invocation.client.as_deref().unwrap(), diff.into(), file_name, None)
-            .map_err(to_wit))
+        Ok(self.host.open_diff(self.window()?, diff.into(), file_name, None).map_err(to_wit))
     }
     fn open_file_diff_at(
         &mut self,
@@ -3686,9 +3653,7 @@ impl views::Host for StoreData {
         Ok(self
             .host
             .require_api("views.open-file-diff-at", 24)
-            .and_then(|()| {
-                self.host.open_diff(self.invocation.client.as_deref().unwrap(), diff.into(), file_name, Some(at))
-            })
+            .and_then(|()| self.host.open_diff(self.window()?, diff.into(), file_name, Some(at)))
             .map_err(to_wit))
     }
     fn open_revision_comparison(&mut self, comparison: views::RevisionComparison) -> Fallible<()> {
@@ -3698,10 +3663,7 @@ impl views::Host for StoreData {
         if let Err(e) = self.require_window() {
             return Ok(Err(e));
         }
-        Ok(self
-            .host
-            .reply_content_tab(self.invocation.client.as_deref().unwrap(), &request_id, reply.into())
-            .map_err(to_wit))
+        Ok(self.host.reply_content_tab(self.window()?, &request_id, reply.into()).map_err(to_wit))
     }
 
     fn refresh(&mut self, view: String) -> wasmtime::Result<()> {
@@ -4258,10 +4220,7 @@ impl bindings::openidea::plugin::project_view::Host for StoreData {
         if let Err(error) = self.require(Capability::ProjectRead).and_then(|_| self.require_window()) {
             return Ok(Err(error));
         }
-        Ok(self
-            .host
-            .select_in_project_view(self.client().expect("checked"), &view_id, path, focus.unwrap_or(true))
-            .map_err(to_wit))
+        Ok(self.host.select_in_project_view(self.window()?, &view_id, path, focus.unwrap_or(true)).map_err(to_wit))
     }
 }
 
@@ -4476,14 +4435,7 @@ impl bindings::openidea::plugin::run::Host for StoreData {
         };
         Ok(self
             .host
-            .start_run(
-                self.invocation.client.as_deref().unwrap(),
-                &config,
-                args,
-                options,
-                &self.cancel.token(),
-                self.remaining(),
-            )
+            .start_run(self.window()?, &config, args, options, &self.cancel.token(), self.remaining())
             .map_err(to_wit))
     }
 
@@ -4494,10 +4446,7 @@ impl bindings::openidea::plugin::run::Host for StoreData {
         if id.trim().is_empty() || id.len() > MAX_TITLE || id.contains('\0') {
             return Ok(Err(wit::Error::Invalid("invalid run id".into())));
         }
-        Ok(self
-            .host
-            .stop_run(self.invocation.client.as_deref().unwrap(), &id, &self.cancel.token(), self.remaining())
-            .map_err(to_wit))
+        Ok(self.host.stop_run(self.window()?, &id, &self.cancel.token(), self.remaining()).map_err(to_wit))
     }
 
     fn upsert_configuration(&mut self, draft: bindings::openidea::plugin::run::RunConfigDraft) -> Fallible<String> {
@@ -4536,12 +4485,7 @@ impl bindings::openidea::plugin::run::Host for StoreData {
         };
         Ok(self
             .host
-            .upsert_run_configuration(
-                self.invocation.client.as_deref().unwrap(),
-                draft,
-                &self.cancel.token(),
-                self.remaining(),
-            )
+            .upsert_run_configuration(self.window()?, draft, &self.cancel.token(), self.remaining())
             .map_err(to_wit))
     }
 
@@ -4556,12 +4500,7 @@ impl bindings::openidea::plugin::run::Host for StoreData {
         }
         Ok(self
             .host
-            .open_edit_configurations(
-                self.invocation.client.as_deref().unwrap(),
-                config_id,
-                &self.cancel.token(),
-                self.remaining(),
-            )
+            .open_edit_configurations(self.window()?, config_id, &self.cancel.token(), self.remaining())
             .map_err(to_wit))
     }
 
@@ -4785,7 +4724,7 @@ impl bindings::openidea::plugin::auth::Host for StoreData {
         if let Err(e) = self.require_window() {
             return Ok(Err(e));
         }
-        match self.host.begin_loopback(self.invocation.client.as_deref().expect("checked"), &path) {
+        match self.host.begin_loopback(self.window()?, &path) {
             Ok((id, uri)) => self.push(LoopbackRes { id, uri, host: self.host.clone() }).map(Ok),
             Err(e) => Ok(Err(to_wit(e))),
         }
@@ -4800,7 +4739,7 @@ impl bindings::openidea::plugin::auth::Host for StoreData {
         if let Err(msg) = validate_loopback_port(port) {
             return Ok(Err(wit::Error::Invalid(msg)));
         }
-        match self.host.begin_loopback_port(self.invocation.client.as_deref().expect("checked"), &path, port) {
+        match self.host.begin_loopback_port(self.window()?, &path, port) {
             Ok((id, uri)) => self.push(LoopbackRes { id, uri, host: self.host.clone() }).map(Ok),
             Err(e) => Ok(Err(to_wit(e))),
         }
@@ -4815,7 +4754,7 @@ impl bindings::openidea::plugin::auth::HostLoopback for StoreData {
             return Ok(Err(e));
         }
         let id = self.table.get(&this)?.id;
-        let client = self.invocation.client.as_deref().expect("checked");
+        let client = self.window()?;
         let started = Instant::now();
         let result =
             self.host.wait_loopback(client, id, Duration::from_millis(u64::from(timeout_ms)), &self.cancel.token());
@@ -4841,7 +4780,7 @@ impl bindings::openidea::plugin::output::Host for StoreData {
         if let Err(e) = self.require_presentation_window() {
             return Ok(Err(e));
         }
-        Ok(self.host.output_reveal(self.invocation.client.as_deref().expect("checked"), &channel).map_err(to_wit))
+        Ok(self.host.output_reveal(self.window()?, &channel).map_err(to_wit))
     }
 }
 
@@ -5480,13 +5419,8 @@ impl bindings::openidea::plugin::database::Host for StoreData {
         }
         let root = self.table.get(&project)?.root.clone();
         let started = Instant::now();
-        let result = self.host.database_connect(
-            &root,
-            self.client().unwrap(),
-            &id,
-            &self.cancel.token(),
-            Duration::from_secs(180),
-        );
+        let result =
+            self.host.database_connect(&root, self.window()?, &id, &self.cancel.token(), Duration::from_secs(180));
         let waited = started.elapsed();
         self.deadline += waited;
         self.call_started += waited;

@@ -8,11 +8,12 @@ use crate::protocol::{METHOD_NOT_FOUND, NOT_OPEN, SERVES_FOLDER, error_response}
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, StatusCode, header};
+use parking_lot::Mutex;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt};
 
 #[derive(Default)]
@@ -77,7 +78,7 @@ where
                 match serde_json::from_str::<Value>(&line) {
                     Ok(message) => {
                         if is_initialize(&message) {
-                            state.lock().unwrap().init_message = Some(message.clone());
+                            state.lock().init_message = Some(message.clone());
                         }
                         let (discovery, project, scope, sent, state) =
                             (discovery.to_owned(), project.to_owned(), scope.clone(), sent.clone(), state.clone());
@@ -105,7 +106,7 @@ where
                 dynamic_tools = enabled;
             }
             if dynamic_tools && !eof {
-                let preferred = state.lock().unwrap().preferred.clone();
+                let preferred = state.lock().preferred.clone();
                 if let Some(info) = preferred
                     && (listening.as_ref() != Some(&info) || subscription.is_empty())
                 {
@@ -204,7 +205,7 @@ async fn post(
     if message.get("method").and_then(Value::as_str) == Some("notifications/cancelled") {
         return cancel_everywhere(candidates, project, message, scope, sent).await.ok_or_else(not_running);
     }
-    let preferred = state.lock().unwrap().preferred.clone();
+    let preferred = state.lock().preferred.clone();
     if let Some(pos) = preferred.and_then(|preferred| candidates.iter().position(|c| *c == preferred)) {
         let chosen = candidates.remove(pos);
         candidates.insert(0, chosen);
@@ -225,7 +226,7 @@ async fn post(
         let at = address(&info);
         if !initializing {
             let init = {
-                let guard = state.lock().unwrap();
+                let guard = state.lock();
                 (!guard.initialized_on.contains(&at)).then(|| guard.init_message.clone()).flatten()
             };
             if let Some(mut init_msg) = init {
@@ -233,14 +234,14 @@ async fn post(
                     obj.insert("id".into(), Value::String(own_id("init")));
                 }
                 if post_one(&info, project, &init_msg, scope, sent).await.is_ok() {
-                    state.lock().unwrap().initialized_on.insert(at);
+                    state.lock().initialized_on.insert(at);
                 }
             }
         }
         match post_one(&info, project, message, scope, sent).await {
             Ok(answer) => {
                 if initializing {
-                    state.lock().unwrap().initialized_on.insert(at);
+                    state.lock().initialized_on.insert(at);
                     if total > 1 && !serves_project(&info, project, scope).await {
                         fallback.get_or_insert((info, answer));
                         continue;
@@ -259,7 +260,7 @@ async fn post(
         return Err(last_error.unwrap_or_else(not_running));
     };
     if initializing {
-        let mut state = state.lock().unwrap();
+        let mut state = state.lock();
         state.preferred = Some(info);
         state.picked_among = listed;
     }
@@ -312,7 +313,7 @@ async fn cancel_everywhere(
 /// before leads) that serves the folder, else the first. Puts it first.
 async fn pick_again(candidates: &mut Vec<Discovery>, project: &Path, scope: &str, state: &Mutex<BridgeState>) {
     {
-        let state = state.lock().unwrap();
+        let state = state.lock();
         let kept = state.preferred.as_ref().is_some_and(|preferred| candidates.contains(preferred));
         if kept && candidates.iter().all(|c| state.picked_among.contains(c)) {
             return;
@@ -329,7 +330,7 @@ async fn pick_again(candidates: &mut Vec<Discovery>, project: &Path, scope: &str
     }
     let picked = candidates.remove(chosen);
     candidates.insert(0, picked);
-    let mut state = state.lock().unwrap();
+    let mut state = state.lock();
     state.preferred = Some(candidates[0].clone());
     state.picked_among = candidates.clone();
 }
