@@ -104,3 +104,56 @@ fn documentation_examples_are_rust_code() {
     assert_eq!(examples("/// ```\n/// a\nfn b() {}\n/// c\nfn d() {}\n"), ["a\n"]);
     assert_eq!(examples("const A: &str = \"\n/// ```\n/// a\n\";\n"), [""; 0]);
 }
+
+/// The uses of parameters, each marked in `text`: `T` a type's, `C` a constant's.
+fn generics(text: &str) -> Vec<String> {
+    let read = |p: crate::ParsedTree<'_>| rust_generics(p.tree.root_node(), text);
+    let found = SYNTAX.with_parsed(&LanguageId::new("rust"), text, &|| false, read).unwrap();
+    let letter = |kind| if kind == Generic::Type { "T" } else { "C" };
+    let line = |at: usize| text[..at].matches('\n').count() + 1;
+    found.into_iter().map(|(r, kind)| format!("{}{} {}", letter(kind), &text[r.clone()], line(r.start))).collect()
+}
+
+#[test]
+fn parameters_of_an_item_are_known_where_it_uses_them() {
+    let text = "struct A<T: Into<U>, U, const N: usize> { a: [T; N], b: B<U, N> }\n\
+                impl<T, const N: usize> A<T, u8, N>\n\
+                where T: Iterator<Item = u8> {\n\
+                fn f<V>(t: T, v: V) -> T::Item { T::make::<V>(N); vec![T::new(); N] }\n\
+                type T2 = T;\n}\n\
+                fn g(t: T, v: V) -> [u8; N] { N }\n";
+    let expected = "TU 1|TT 1|CN 1|TU 1|CN 1|TT 2|CN 2|TT 3|TT 4|TV 4|TT 4|TT 4|TV 4|CN 4|TT 4|CN 4|TT 5";
+    assert_eq!(generics(text).join("|"), expected);
+}
+
+#[test]
+fn a_name_that_only_looks_like_a_parameter_is_left_alone() {
+    for text in [
+        // An item of a function does not see its parameters.
+        "fn f<T>() { struct S { a: T } fn g(t: T) {} }",
+        "fn f<T>() { mod m { type A = super::T; } }",
+        // Names of other things: a path's last name, an associated type, a value, a field.
+        "fn f<T>(a: other::T, b: impl Make<T = u8>) { let x = T; a.T; m!(a::T, b.T) }",
+        "trait M<A> { type T; } struct T; fn f(t: T) {}",
+        "macro_rules! m { ($T:ty) => { fn f<T>(t: T) {} } }",
+        "#[derive(T)] struct S<T>(u8);",
+    ] {
+        assert_eq!(generics(text), [""; 0], "{text}");
+    }
+    // Its own parameter is not the one around it.
+    assert_eq!(generics("impl<T> S<T> { fn f<const T: u8>() { T } }"), ["TT 1", "CT 1"]);
+}
+
+#[test]
+fn the_modules_around_a_place_of_a_rust_file() {
+    let text =
+        "fn a() {}\nmod b;\nmod c {\n    /// Doc.\n    #[cfg( test )]\n    mod d { fn e() {} }\n    fn f() {}\n}\n";
+    let at = |what: &str| {
+        let (names, tests) = SYNTAX.rust_modules_at(text, text.find(what).unwrap());
+        (names.join("::"), tests)
+    };
+    assert_eq!(at("a()"), (String::new(), false));
+    assert_eq!(at("b;"), (String::new(), false));
+    assert_eq!(at("f()"), ("c".to_owned(), false));
+    assert_eq!(at("e()"), ("c::d".to_owned(), true));
+}

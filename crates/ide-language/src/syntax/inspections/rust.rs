@@ -44,7 +44,7 @@ fn calls<'t>(ask: &Ask<'t>) -> Vec<(Node<'t>, &'t str)> {
     while let Some((node, on_runtime, function)) = stack.pop() {
         let mut inside = (on_runtime, function);
         match node.kind() {
-            "mod_item" | "function_item" if is_test(node, ask.text) => continue,
+            "mod_item" | "function_item" | "impl_item" if is_test(node, ask.text) => continue,
             "function_item" => {
                 let mut cursor = node.walk();
                 let modifiers = node.named_children(&mut cursor).find(|c| c.kind() == "function_modifiers");
@@ -177,6 +177,7 @@ mod tests {
             "use gpui::*; async fn a() { std::fs::read(p); std::thread::sleep(D); } // tokio",
             "#[tokio::test]\nasync fn a() { std::fs::read(p); std::thread::sleep(D); }",
             "#[cfg(test)]\nmod tests { async fn a() { std::fs::read(p); std::thread::sleep(D); } } // tokio",
+            "#[cfg(all(test, unix))]\nimpl Queue { async fn a() { std::fs::read(p); std::thread::sleep(D); } } // tokio",
             "#[tokio::main]\nasync fn main() { std::fs::read(p); }",
             "async fn a() { std::fs::Permissions::from_mode(1); std::fs::OpenOptions::new(); } // tokio",
             "async fn help() { std::fs::read(p); std::thread::sleep(D); }\n#[tokio::test]\nasync fn a() { help().await; }",
