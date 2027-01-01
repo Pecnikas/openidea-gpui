@@ -24,7 +24,13 @@ fn format_argument(name: &str) -> Option<Option<usize>> {
     })
 }
 
-/// The placeholders and escapes of the strings in macro calls.
+/// The methods of a router, and the attributes of a handler, whose string is the path of a route.
+const ROUTES: [&str; 7] =
+    ["route", "route_service", "nest", "nest_service", "nest_api_service", "api_route", "typed_path"];
+const ROUTE_ATTRIBUTES: [&str; 10] =
+    ["get", "post", "put", "patch", "delete", "head", "options", "route", "path", "typed_path"];
+
+/// The placeholders and escapes of the strings in macro calls, the parameters of routes, and attributes.
 pub(super) fn find(root: Node, text: &str) -> Tokens {
     let mut found = Vec::new();
     let mut open = vec![(root, false)];
@@ -32,6 +38,11 @@ pub(super) fn find(root: Node, text: &str) -> Tokens {
         let (mut name, mut bang) = ("", false);
         for child in children(node) {
             match child.kind() {
+                "attribute_item" | "inner_attribute_item" => {
+                    attribute(child, text, &mut found);
+                    continue;
+                }
+                "arguments" => found.extend(route_of(node, child, text)),
                 "identifier" => (name, bang) = (&text[child.byte_range()], false),
                 "scoped_identifier" => {
                     let path = &text[child.byte_range()];
@@ -64,6 +75,73 @@ pub(super) fn find(root: Node, text: &str) -> Tokens {
         }
     }
     found
+}
+
+/// The parameters in the path of `.route("/users/{id}", …)`.
+fn route_of(call: Node, arguments: Node, text: &str) -> Tokens {
+    let method = call.child_by_field_name("function").and_then(|f| f.child_by_field_name("field"));
+    let path = children(arguments).nth(1).filter(|p| p.kind() == "string_literal");
+    match method.filter(|m| ROUTES.contains(&&text[m.byte_range()])).and(path) {
+        Some(path) => parameters(path, text),
+        None => Vec::new(),
+    }
+}
+
+/// `{id}`, `{*rest}` and the older `:id` and `*rest` of a path that starts with `/`.
+fn parameters(path: Node, text: &str) -> Tokens {
+    let from = path.start_byte() + 1;
+    let own = text[path.byte_range()].trim_matches('"');
+    let mut found = Vec::new();
+    if !own.starts_with('/') || own.contains(['\\', ' ']) {
+        return found;
+    }
+    let mut at = 0;
+    for segment in own.split('/') {
+        let start = from + at;
+        at += segment.len() + 1;
+        if segment.len() > 1 && segment.starts_with([':', '*']) {
+            found.push((start..start + segment.len(), K::Attribute));
+            continue;
+        }
+        let mut rest = 0;
+        while let Some(open) = segment[rest..].find('{').map(|i| rest + i) {
+            let Some(close) = segment[open..].find('}').map(|i| open + i + 1) else { break };
+            // `{{` is a brace.
+            if close - open > 2 && !segment[open + 1..].starts_with('{') {
+                found.push((start + open..start + close, K::Attribute));
+            }
+            rest = close;
+        }
+    }
+    found
+}
+
+/// An attribute is of one colour, its brackets, commas and paths too, but for its strings and numbers and the traits it
+/// derives.
+fn attribute(item: Node, text: &str, found: &mut Tokens) {
+    let mut open = vec![(item, false)];
+    let named = item.named_child(0).and_then(|a| a.named_child(0)).map_or("", |n| &text[n.byte_range()]);
+    let serves = ROUTE_ATTRIBUTES.contains(&named.rsplit("::").next().unwrap_or(named));
+    while let Some((node, derives)) = open.pop() {
+        let mut name = "";
+        for child in children(node) {
+            let kind = child.kind();
+            match kind {
+                "string_literal" | "raw_string_literal" => {
+                    if kind == "string_literal" && serves {
+                        found.extend(parameters(child, text));
+                    }
+                }
+                "char_literal" | "integer_literal" | "float_literal" | "line_comment" | "block_comment" => {}
+                "token_tree" => open.push((child, name == "derive")),
+                // The last name of `sqlx::FromRow` is what is derived.
+                "identifier" if derives && !text[child.end_byte()..].starts_with("::") => {}
+                _ if child.child_count() > 0 && kind != "scoped_identifier" => open.push((child, false)),
+                _ => found.push((child.byte_range(), K::Attribute)),
+            }
+            name = &text[child.byte_range()];
+        }
+    }
 }
 
 /// The string that is the argument `at` of a macro call, or the first one that is an argument.

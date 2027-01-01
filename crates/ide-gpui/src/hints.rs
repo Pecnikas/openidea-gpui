@@ -213,8 +213,8 @@ fn refined(t: &Token<'_>, file: &FileKind) -> Option<&'static str> {
 
 /// The highlight of a token, an index into [`TOKEN_TYPES`]; `None` leaves the text to the syntax highlighting.
 pub(crate) fn token_name(t: &Token<'_>, file: &FileKind) -> Option<usize> {
-    // gopls names every line of a string, which would cover the colours of the language in it.
-    if file.grammar == "go" && t.kind == "string" {
+    // gopls and rust-analyzer name whole strings, which would cover the colours of the language in them.
+    if matches!(file.grammar.as_str(), "go" | "rust") && t.kind == "string" {
         return None;
     }
     // The grammar tells the value `self` from the module, and `macro_rules!` from the `!` of a call.
@@ -1961,7 +1961,7 @@ mod tests {
             ("go", "T", "typeParameter", &[], "type"),
             // The syntax colours them, and the SQL in them.
             ("go", "`SELECT 1`", "string", &[], "none"),
-            ("rust", "\"a\"", "string", &[], "string"),
+            ("rust", "\"a\"", "string", &[], "none"),
             ("java", "MAX", "property", &["static", "readonly"], "property.static.final"),
             ("java", "RED", "enumMember", &["static", "readonly"], "property.static.final"),
             ("java", "size", "property", &["readonly"], "property.final"),
