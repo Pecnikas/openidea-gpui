@@ -90,6 +90,7 @@ ide-scaffold scaffold_smoke empty
 ide-scaffold scaffold_smoke expo
 ide-scaffold scaffold_smoke express
 ide-scaffold scaffold_smoke fastify
+# create-hono downloads its template from api.github.com: fails where the network does not allow that.
 ide-scaffold scaffold_smoke hono
 ide-scaffold scaffold_smoke html
 ide-scaffold scaffold_smoke nestjs
