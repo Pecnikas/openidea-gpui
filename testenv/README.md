@@ -13,8 +13,8 @@ tools, and its tests share one container.
 | `services` | sshd, Podman, a keyring, the Docker CLI; databases from `compose.yml` |
 
 ```bash
-testenv/build-tests.sh      # build the test binaries on this machine
-testenv/run.sh python       # build the image if needed and run the suite
+testenv/build-tests.sh python   # build the test binaries of the suite on this machine (no name: of every suite)
+testenv/run.sh python           # build the image if needed and run the suite
 testenv/run.sh jvm -E 'test(gradle)'
 ```
 
