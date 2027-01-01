@@ -264,7 +264,7 @@ fn a_command_in_another_repository_does_not_stop_the_write_back() {
     let flag = ran.clone();
     BETWEEN_CHECK_AND_WRITE
         .with(|h| h.borrow_mut().replace(Box::new(move || flag.store(true, std::sync::atomic::Ordering::SeqCst))));
-    let _command = crate::worktree::index_writes::IndexCommand::begin(&other.path().join(".git/index"));
+    let _command = crate::cli::index_writes::IndexCommand::begin(&other.path().join(".git/index"));
     gix_status(&repo, &IgnoredNames::default()).unwrap();
     assert!(ran.load(std::sync::atomic::Ordering::SeqCst));
 }
@@ -287,7 +287,7 @@ fn no_write_back_while_a_command_of_ours_runs() {
     let flag = ran.clone();
     BETWEEN_CHECK_AND_WRITE
         .with(|h| h.borrow_mut().replace(Box::new(move || flag.store(true, std::sync::atomic::Ordering::SeqCst))));
-    let _command = crate::worktree::index_writes::IndexCommand::begin(&dir.join(".git/index"));
+    let _command = crate::cli::index_writes::IndexCommand::begin(&dir.join(".git/index"));
     gix_status(&repo, &IgnoredNames::default()).unwrap();
     assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
 }

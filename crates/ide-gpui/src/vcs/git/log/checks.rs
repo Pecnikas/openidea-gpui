@@ -1,5 +1,5 @@
-//! The "GitHub Commit Checks" column: the state of the check rollup of a commit, read through `gh api graphql`
-//! (gh's own login, as the web version does) for the commits of a github.com remote.
+//! The "GitHub Commit Checks" column: the state of the check rollup of a commit, read through `gh api graphql` (gh's
+//! own login) for the commits of a github.com remote.
 
 use ide_core::IdeResult;
 use ide_host::github_auth::parse_github_owner_repo;

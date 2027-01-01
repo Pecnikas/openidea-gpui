@@ -39,9 +39,9 @@ fn call_of(src: &Source, literal: Range<usize>) -> Option<Call> {
         before = named.trim_end().strip_suffix("url")?.trim_end();
     }
     let callee = before.strip_suffix('(')?.trim_end();
-    let name = callee.rfind(|c: char| !is_word_char(c)).map_or(callee, |n| &callee[n + 1..]);
+    let name = &callee[callee.trim_end_matches(is_word_char).len()..];
     let receiver = callee[..callee.len() - name.len()].strip_suffix('.')?;
-    let object = receiver.rfind(|c: char| !(is_word_char(c) || c == '.')).map_or("", |n| &receiver[..=n]);
+    let object = receiver.trim_end_matches(|c: char| is_word_char(c) || c == '.');
     // `@router.get("/x")` declares a route.
     if object.ends_with('@') {
         return None;
@@ -275,6 +275,12 @@ mod tests {
         let at = "# обмен\n".len() + line.find('|').unwrap();
         let Some(call) = call_at(&text, at) else { return vec!["no call".into()] };
         answering(&call, &all).iter().map(|e| format!("{} {}", e.method, e.url)).collect()
+    }
+
+    #[test]
+    fn a_client_starts_after_any_character() {
+        assert_eq!(asked("“client.get(\"/it|ems\")"), ["GET /items"]);
+        assert_eq!(asked("“get(\"/it|ems\")"), ["no call"]);
     }
 
     #[test]

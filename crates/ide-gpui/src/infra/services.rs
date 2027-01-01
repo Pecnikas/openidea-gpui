@@ -1,7 +1,6 @@
-//! The Services tool window (`features/services`), Docker node: the containers of the default daemon, grouped by
-//! Compose project and service; the selected container's log streams beside the tree, with Start, Stop and Restart.
-//! `docker events` keep the list current. Images are pulled, pushed and started, commands run in a container, and
-//! Compose services scaled.
+//! The Services tool window, Docker node: the containers of the default daemon, grouped by Compose project and service;
+//! the selected container's log streams beside the tree, with Start, Stop and Restart. `docker events` keep the list
+//! current. Images are pulled, pushed and started, commands run in a container, and Compose services scaled.
 
 use crate::backend::Backend;
 use crate::ui::ctxpop::Row as MenuRow;

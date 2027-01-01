@@ -1,6 +1,6 @@
-//! Languages & Frameworks › PHP (web: `LanguagePages.tsx` `PhpPage`): the language level, formatter and folders the
-//! language server indexes, the project's PHPStan and Pint configurations, and the `php` that runs scripts, tests and
-//! tools, on this machine or in a run target. Writing a `languages.php.*` key reconfigures the language servers.
+//! Languages & Frameworks › PHP: the language level, formatter and folders the language server indexes, the project's
+//! PHPStan and Pint configurations, and the `php` that runs scripts, tests and tools, on this machine or in a run
+//! target. Writing a `languages.php.*` key reconfigures the language servers.
 
 use crate::app::locale::Note;
 use crate::config::settings::pages::sdk_picker;

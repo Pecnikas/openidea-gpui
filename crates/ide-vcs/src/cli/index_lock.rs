@@ -41,9 +41,9 @@ pub(super) fn writes_index_streaming(args: &[&str]) -> bool {
     writes_index_unretried(args) || matches!(subcommand(args), "reset" | "switch" | "add" | "rm")
 }
 
-pub(super) fn gate(root: &Path, writes: bool) -> Option<crate::worktree::index_writes::IndexCommand> {
+pub(super) fn gate(root: &Path, writes: bool) -> Option<crate::cli::index_writes::IndexCommand> {
     let index = index_file(root).filter(|_| writes)?;
-    Some(crate::worktree::index_writes::IndexCommand::begin(&index))
+    Some(crate::cli::index_writes::IndexCommand::begin(&index))
 }
 
 pub(super) fn retryable_index_conflict(args: &[&str], out: &Output) -> bool {
@@ -144,7 +144,7 @@ fn untrusted(root: &Path, env: &[(&str, &std::ffi::OsStr)]) -> Option<Vec<u8>> {
 /// write-back, that is a side effect of reading: recorded as ours, watchers don't report it as
 /// a repository change. Otherwise a view that re-reads on repository changes re-triggers itself,
 /// endlessly where git and gix disagree on stat data (Windows, #4792).
-pub(super) struct IndexRefresh(Option<(PathBuf, crate::worktree::index_writes::Stamp)>);
+pub(super) struct IndexRefresh(Option<(PathBuf, crate::cli::index_writes::Stamp)>);
 
 impl IndexRefresh {
     pub(super) fn before(root: &Path, args: &[&str], env: &[(&str, &std::ffi::OsStr)]) -> Self {
@@ -152,7 +152,7 @@ impl IndexRefresh {
             && !args.iter().any(|a| matches!(*a, "--cached" | "--staged" | "--no-index"))
             && !env.iter().any(|(k, _)| *k == "GIT_INDEX_FILE");
         Self(reads_worktree.then(|| index_file(root)).flatten().map(|index| {
-            let stamp = crate::worktree::index_writes::stamp(&index);
+            let stamp = crate::cli::index_writes::stamp(&index);
             (index, stamp)
         }))
     }
@@ -161,7 +161,7 @@ impl IndexRefresh {
         if let Some((index, stamp)) = self.0
             && !stamp.still_holds(&index)
         {
-            crate::worktree::index_writes::lock().record(&index);
+            crate::cli::index_writes::lock().record(&index);
         }
     }
 }

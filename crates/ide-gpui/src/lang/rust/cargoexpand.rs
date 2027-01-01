@@ -54,11 +54,11 @@ pub fn request(path: &Path, inline: &[String], tests: bool, chosen: &[String]) -
         return Err("The file is in no Cargo package".into());
     };
     let rel = path.strip_prefix(dir).unwrap_or(path).to_string_lossy().replace('\\', "/");
-    let target = match crate::lang::rust::packages::cargotargets::of_file(dir, &rel) {
+    let target = match ide_buildfiles::cargotargets::of_file(dir, &rel) {
         Some(target) => target,
         // A module of the library and of a program.
         None if rel.starts_with("src/") => {
-            crate::lang::rust::packages::cargotargets::Selected { args: vec!["--lib".into()], ..Default::default() }
+            ide_buildfiles::cargotargets::Selected { args: vec!["--lib".into()], ..Default::default() }
         }
         None => return Err("The file is in no target of its Cargo package".into()),
     };
