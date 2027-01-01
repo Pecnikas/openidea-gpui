@@ -49,7 +49,7 @@ fn methods(text: &str) -> Vec<Method> {
         out
     };
     let python = ide_core::LanguageId::new("python");
-    crate::edit::literals::SYNTAX
+    ide_edit::literals::SYNTAX
         .with_parsed(&python, text, &|| false, |p| collect(p.tree.root_node()))
         .unwrap_or_default()
 }

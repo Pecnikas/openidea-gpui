@@ -1,0 +1,35 @@
+#[path = "../common/mod.rs"]
+mod common;
+
+mod binary_args;
+mod cpp_build_e2e;
+mod csharpier;
+mod formats;
+mod go_modules;
+mod go_signature;
+mod go_vet;
+mod ilspy;
+mod inline_e2e;
+mod linked_formats;
+mod mixed_usages_e2e;
+mod nav_inheritance;
+mod nav_string_keys;
+mod properties;
+mod pydantic_fields;
+mod pytest_fixtures;
+mod python_move;
+mod python_signature;
+mod python_signature_ops;
+mod roslyn_doc_comment;
+mod roslyn_editorconfig;
+mod roslyn_hints;
+mod roslyn_metadata_as_source;
+mod roslyn_project_references;
+mod swift_e2e;
+mod syntax_functions;
+mod unity;
+mod web_content_refs;
+mod workspace_framework_modes;
+mod xcode_setup;
+mod yaml_e2e;
+mod yaml_local;

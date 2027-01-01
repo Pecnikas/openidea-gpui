@@ -5,7 +5,7 @@ mod common;
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};
 use ide_gpui::shell::workspace::ToolId;
-use ide_gpui::vcs::git::{CommitPanel, Git, RepoState};
+use ide_gpui::vcs::git::{self, CommitPanel, Git, RepoState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -175,6 +175,29 @@ fn a_change_list_takes_files_and_the_commit_window_lists_it(cx: &mut TestAppCont
     assert!(keys[work + 1].ends_with("a.txt"), "{keys:?}");
     let file = rig.project().join(".openidea/changelists.json");
     rig.until("the list is saved", |_| std::fs::read_to_string(&file).is_ok_and(|s| s.contains("Work")));
+}
+
+#[gpui_kit::test]
+fn a_damaged_changelists_file_keeps_the_lists_and_is_kept_itself(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir, _) = changed(&mut rig);
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.edit_lists(|lists| drop(git::add_list(lists, "Work")), cx)));
+    let file = dir.join(".openidea/changelists.json");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("Work"));
+
+    std::fs::write(&file, "{\"lists\": [").unwrap();
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    wait(&mut rig, &git, "the error", |g| g.output.contains("damaged"));
+    let names = |rig: &Rig| -> Vec<String> {
+        git.read_with(&rig.cx, |g, _| g.lists.lists.iter().map(|l| l.name.clone()).collect())
+    };
+    assert_eq!(names(&rig), ["Changes", "Work"], "the lists shown stay");
+
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.edit_lists(|lists| drop(git::add_list(lists, "More")), cx)));
+    assert_eq!(std::fs::read_to_string(dir.join(".openidea/changelists.json.damaged")).unwrap(), "{\"lists\": [");
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    wait(&mut rig, &git, "the error to go", |g| g.output.is_empty());
+    assert_eq!(names(&rig), ["Changes", "Work", "More"]);
 }
 
 #[gpui_kit::test]

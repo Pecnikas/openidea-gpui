@@ -6,8 +6,6 @@ use crate::xml::Element;
 use ide_core::maven_config::interpolate;
 use std::collections::HashMap;
 
-// ---------------------------------------------------------------- raw POM
-
 #[derive(Clone, Debug, Default)]
 pub(in crate::maven) struct ParentRef {
     pub(in crate::maven) group_id: String,

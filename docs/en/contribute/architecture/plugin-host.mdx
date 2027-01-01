@@ -107,4 +107,4 @@ plugins/build.sh --check                 # what CI runs: nothing stale, everythi
 cargo test -p ide-host --test plugins
 ```
 
-The host's integration tests (`crates/ide-host/tests/plugins.rs` and the other `plugin_*.rs` files) load the checked-in components of the official plugins and the fixtures in `crates/ide-plugin/tests/fixtures/`. Rebuild them after changing a plugin, the SDK or `wit/`.
+The host's integration tests (`crates/ide-host/tests/plugins/plugins.rs` and the other `plugin_*.rs` files) load the checked-in components of the official plugins and the fixtures in `crates/ide-plugin/tests/fixtures/`. Rebuild them after changing a plugin, the SDK or `wit/`.
