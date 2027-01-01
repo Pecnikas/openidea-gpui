@@ -375,13 +375,21 @@ impl Blame {
     /// Flips `vcs.git.annotate.ignoreWhitespace` for the user; every gutter reads the blame again on the settings event.
     pub fn toggle_ignore_whitespace(&mut self, cx: &mut Context<Self>) {
         let on = !self.ignore_whitespace();
-        self.backend
-            .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Global;
-                let key = "vcs.git.annotate.ignoreWhitespace".into();
-                ide_host::ops::project::settings_set(&host, &w, Global, key, on.to_string()).map(drop)
-            })
-            .detach();
+        let saved = self.backend.call(cx, move |host, w| async move {
+            use ide_workspace::SettingsScope::Global;
+            let key = "vcs.git.annotate.ignoreWhitespace".into();
+            ide_host::ops::project::settings_set(&host, &w, Global, key, on.to_string()).map(drop)
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = saved.await {
+                this.update(cx, |this, cx| {
+                    this.notice = Some(e.message);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     /// Add to .git-blame-ignore-revs: annotate skips the commit from now on (the host says the repository changed).
