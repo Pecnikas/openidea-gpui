@@ -17,8 +17,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-// ---------- version probe ----------
-
 /// A shim connection used only for `initialize` (no session processes).
 struct VersionOnlyCli;
 

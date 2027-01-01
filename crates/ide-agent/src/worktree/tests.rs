@@ -922,6 +922,25 @@ fn a_turn_changed_the_files_whose_state_moved() {
 }
 
 #[test]
+fn a_worktree_without_the_project_folder_is_removed_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let repo = tmp.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("root.txt"), "root\n").unwrap();
+    git(&repo, &["add", "."]);
+    git(&repo, &["commit", "-q", "-m", "init"]);
+    // Not committed yet, so no worktree of the repository has it.
+    let sub = repo.join("subapp");
+    std::fs::create_dir(&sub).unwrap();
+
+    let wt_dir = tmp.path().join("wt");
+    let Err(error) = create_for_task(&sub, &wt_dir, "task-1", "Sub", None) else { panic!("no folder to work in") };
+    assert!(error.message.contains("project folder subapp does not exist in base revision"), "{error}");
+    assert_eq!(std::fs::read_dir(&wt_dir).unwrap().count(), 0);
+}
+
+#[test]
 fn owned_worktree_cleanup_preserves_subproject_cwd_catches_staged_changes_and_verifies_ownership() {
     let tmp = tempfile::tempdir().unwrap();
     let repo = tmp.path().join("repo");

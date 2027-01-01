@@ -220,6 +220,42 @@ async fn deleting_a_worktree_task_refuses_when_its_files_changed_after_the_previ
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn accepting_takes_only_the_chosen_files_of_an_idle_worktree_task() {
+    let repo = Checkout::new(Eol::Lf);
+    repo.write("chosen.txt", "original\n");
+    repo.write("other.txt", "original\n");
+    repo.commit("initial");
+    let mgr = manager(&repo.dir, Arc::default());
+    let create = |isolation| {
+        mgr.create(NewAgentTask {
+            prompt: text("Edit"),
+            provider: "claude".into(),
+            isolation,
+            idle: true,
+            ..Default::default()
+        })
+    };
+    let read = |name: &str| std::fs::read_to_string(repo.dir.join(name)).unwrap();
+    let task = create(Isolation::Worktree).await.unwrap();
+    for name in ["chosen.txt", "other.txt"] {
+        std::fs::write(task.cwd.0.join(name), "by the agent\n").unwrap();
+    }
+
+    mgr.task(&task.id).unwrap().state.lock().busy = true;
+    assert!(mgr.accept_changes(&task.id, None).await.is_err(), "the agent may still be writing");
+    assert_eq!(read("chosen.txt"), "original\n");
+    mgr.task(&task.id).unwrap().state.lock().busy = false;
+
+    let outcome = mgr.accept_changes(&task.id, Some(vec!["chosen.txt".into()])).await.unwrap();
+    assert_eq!(outcome.accepted, ["chosen.txt"]);
+    assert_eq!((read("chosen.txt").as_str(), read("other.txt").as_str()), ("by the agent\n", "original\n"));
+
+    let local = create(Isolation::Local).await.unwrap();
+    assert!(mgr.accept_changes(&local.id, None).await.is_err(), "its files are in the checkout already");
+    mgr.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn an_idle_comparison_attempt_discards_exactly_the_listed_edits() {
     let repo = Checkout::new(Eol::Lf);
     repo.write("file.txt", "original\n");

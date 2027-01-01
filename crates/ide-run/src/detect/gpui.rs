@@ -86,7 +86,8 @@ pub fn has_library(root: &Path, package: &str) -> bool {
     let members = read_toml(&root.join("Cargo.toml"))
         .and_then(|m| Some(super::string_list(m.get("workspace")?.get("members"))))
         .unwrap_or_default();
-    !package.is_empty() && super::expand_members(root, &members, "Cargo.toml").iter().any(|dir| is_it(dir))
+    !package.is_empty()
+        && ide_core::project_roots::expand_members(root, &members, "Cargo.toml").iter().any(|dir| is_it(dir))
 }
 
 #[cfg(test)]

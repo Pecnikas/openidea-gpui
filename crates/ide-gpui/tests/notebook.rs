@@ -32,6 +32,9 @@ const NOTEBOOK: &str = r##"{
 fn python() -> Option<String> {
     let python = std::env::var("OPENIDEA_TEST_PYTHON").unwrap_or_else(|_| "python3".into());
     let ok = Command::new(&python).args(["-c", "import ipykernel"]).output().is_ok_and(|o| o.status.success());
+    if !ok {
+        common::skipped("ipykernel", &format!("{python} cannot import ipykernel"));
+    }
     ok.then_some(python)
 }
 
@@ -58,10 +61,7 @@ fn click(rig: &mut common::Rig, selector: &'static str) {
 
 #[gpui_kit::test]
 fn cells_run_on_a_real_kernel_and_show_output_errors_and_variables(cx: &mut TestAppContext) {
-    let Some(python) = python() else {
-        eprintln!("skipped: no Python with ipykernel");
-        return;
-    };
+    let Some(python) = python() else { return };
     let mut rig = rig_with(cx, &[("sums.ipynb", NOTEBOOK.as_bytes())]);
     rig.trust();
     let ws = rig.ws.clone();
@@ -144,10 +144,7 @@ fn cells_run_on_a_real_kernel_and_show_output_errors_and_variables(cx: &mut Test
 
 #[gpui_kit::test]
 fn shift_enter_runs_the_cell_shows_its_time_and_adds_a_cell_after_the_last(cx: &mut TestAppContext) {
-    let Some(python) = python() else {
-        eprintln!("skipped: no Python with ipykernel");
-        return;
-    };
+    let Some(python) = python() else { return };
     let mut rig = rig_with(cx, &[("sums.ipynb", NOTEBOOK.as_bytes())]);
     rig.trust();
     rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
@@ -947,10 +944,7 @@ fn a_notebook_another_program_changed_is_reloaded_unless_it_has_unsaved_edits(cx
 
 #[gpui_kit::test]
 fn output_past_the_limit_is_cut_with_a_notice_and_the_kernel_keeps_its_variables(cx: &mut TestAppContext) {
-    let Some(python) = python() else {
-        eprintln!("skipped: no Python with ipykernel");
-        return;
-    };
+    let Some(python) = python() else { return };
     let noisy = "import sys\\nkept = 5\\nfor i in range(12000):\\n    print(i, flush=True); sys.stderr.write('e'); sys.stderr.flush()";
     let text = NOTEBOOK.replace("x = 41\\n\", \"print(x + 1)", noisy).replace("1 / 0", "print(kept)");
     let mut rig = rig_with(cx, &[("noisy.ipynb", text.as_bytes())]);
