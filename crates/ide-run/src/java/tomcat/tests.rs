@@ -1281,8 +1281,17 @@ fn inspects_and_controls_individual_deployments() {
 
     assert_eq!(deployment_action(root, &cache, &c, 1, "deploy").unwrap(), infos[1]);
     assert!(contexts.join("admin.xml").is_file());
+
+    // The running Tomcat may be reading the descriptor: it keeps the whole old one.
+    let root_xml = contexts.join("ROOT.xml");
+    let written = fs::read_to_string(&root_xml).unwrap();
+    fs::write(&root_xml, "the old descriptor").unwrap();
+    let mut reader = fs::File::open(&root_xml).unwrap();
     assert_eq!(deployment_action(root, &cache, &c, 0, "redeploy").unwrap(), infos[0]);
-    assert!(contexts.join("ROOT.xml").is_file());
+    let mut seen = String::new();
+    std::io::Read::read_to_string(&mut reader, &mut seen).unwrap();
+    assert_eq!(seen, "the old descriptor");
+    assert_eq!(fs::read_to_string(&root_xml).unwrap(), written);
 }
 
 #[test]
