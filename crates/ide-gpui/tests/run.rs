@@ -906,7 +906,7 @@ fn up_and_down_the_stack_trace_open_the_printed_places_and_debug_is_in_the_toolb
 
 #[gpui_kit::test]
 fn a_cargo_build_groups_its_error_by_file_and_a_click_jumps_to_it(cx: &mut TestAppContext) {
-    if std::process::Command::new("cargo").arg("--version").output().is_err() {
+    if !ide_core::needs::works("cargo", "cargo", &["--version"]) {
         return;
     }
     let manifest = b"[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
@@ -2223,8 +2223,8 @@ fn clear_all_in_console_clears_the_run_console_that_has_the_focus(cx: &mut TestA
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_makefile_rule_runs_from_its_gutter_icon(cx: &mut TestAppContext) {
-    if !std::process::Command::new("make").arg("--version").output().is_ok_and(|o| o.status.success()) {
-        return eprintln!("skipped: no make on PATH");
+    if !ide_core::needs::works("make", "make", &["--version"]) {
+        return;
     }
     let mut rig = common::rig_with(cx, &[("tools/tasks.mk", b".PHONY: all\n\nclean lint:\n\t@echo made $@\n")]);
     rig.trust();

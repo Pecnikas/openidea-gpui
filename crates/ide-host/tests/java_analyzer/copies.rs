@@ -531,9 +531,9 @@ async fn jdtls_has_the_text_of_a_file_it_would_read_differently() {
     open_file(&host, &user).await;
     let doc = host.project(WINDOW).unwrap().documents.by_path(&user).unwrap();
     let deadline = Instant::now() + Duration::from_secs(240);
-    while ops::lsp::lsp_goto(&host, WINDOW, doc, Pos::new(5, 4), GotoKind::Definition)
+    while !ops::lsp::lsp_goto(&host, WINDOW, doc, Pos::new(5, 4), GotoKind::Definition)
         .await
-        .is_ok_and(|found| found.is_empty())
+        .is_ok_and(|found| !found.is_empty())
     {
         assert!(Instant::now() < deadline, "jdtls did not import the project");
         tokio::time::sleep(Duration::from_millis(500)).await;

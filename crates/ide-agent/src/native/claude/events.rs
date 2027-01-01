@@ -204,10 +204,7 @@ impl Session {
                     }
                     read_title = !st.titled && !st.titling;
                     st.titling |= read_title;
-                    if let Some(turn) = st.turn.as_ref()
-                        && belongs(turn, &msg)
-                    {
-                        let turn = st.turn.take().unwrap_or_else(|| unreachable!());
+                    if let Some(turn) = st.turn.take_if(|turn| belongs(turn, &msg)) {
                         let end = turn_end(&turn, &msg, st.limit_resets_ms);
                         finished = Some((turn, end));
                     }

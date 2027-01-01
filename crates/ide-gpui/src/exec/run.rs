@@ -66,9 +66,12 @@ static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::ne
 /// The `SettingsChanged` key of an edited `run.local.toml`, which Git ignores: `FsChanged` leaves it out.
 const LOCAL_CONFIGS: &str = "run.local";
 const RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
-/// How long after a configure its own file changes (`.cmake` scripts, `CMakeLists.txt`) are ignored.
+/// How long after a configure a changed project file (`.cmake` scripts, `CMakeLists.txt`) may be its own work.
 const CONFIGURE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 const CMAKE_RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(800);
+/// How many configures in a row may follow changes made while one ran: a project that writes another text into its own
+/// files each time would configure for ever.
+const CMAKE_FOLLOW_UPS: u8 = 3;
 /// How long a Flutter app gets to stop on its device before Stop signals `flutter run`.
 const FLUTTER_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -393,6 +396,11 @@ pub struct Run {
     cmake_serial: u64,
     /// When a CMake configure last ended: the files it wrote do not configure again.
     configure_ended: Option<std::time::Instant>,
+    /// The content of the CMake project files at their last change (`None`: removed), which tells an edit made while a
+    /// configure runs from a file that each configure writes again.
+    cmake_files: std::collections::HashMap<PathBuf, Option<u64>>,
+    /// The configures since the last change that no configure can have made.
+    cmake_follow_ups: u8,
     /// The configures that ran by themselves (`cmake::NEEDS_CONFIGURE`), so a failed one is not repeated.
     configured: std::collections::HashSet<String>,
     /// The compilation database clangd reads (the active CMake profile's build directory).
@@ -497,8 +505,12 @@ impl Run {
                     }
                 }
                 let dirs = this.cmake_build_dirs();
-                if !dirs.is_empty() && !this.configuring() && changed().any(|p| cmake::is_project_file(p, &dirs)) {
-                    this.schedule_cmake_reload(cx);
+                let changed: Vec<PathBuf> = match dirs.is_empty() {
+                    true => Vec::new(),
+                    false => changed().filter(|p| cmake::is_project_file(p, &dirs)).map(|p| p.0.clone()).collect(),
+                };
+                if !changed.is_empty() {
+                    this.cmake_files_changed(changed, cx);
                 }
             }
             _ => {}
@@ -552,6 +564,8 @@ impl Run {
             reload_request: 0,
             cmake_serial: 0,
             configure_ended: None,
+            cmake_files: Default::default(),
+            cmake_follow_ups: 0,
             configured: Default::default(),
             clangd_db: cmake::Database::default(),
             clangd_restarts: 0,
@@ -1282,13 +1296,55 @@ impl Run {
         cmake::configure_configs(&self.configs).into_iter().map(|c| cmake::build_directory(c, &root)).collect()
     }
 
+    /// Configures again for changed project files. While a configure runs, or right after it, they may be its own work:
+    /// then only for a file with other content than at its last change.
+    fn cmake_files_changed(&mut self, changed: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let own = self.configuring();
+        let read = cx.background_executor().spawn(async move {
+            let content = |p: &PathBuf| {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut hasher = DefaultHasher::new();
+                std::fs::read(p).ok()?.hash(&mut hasher);
+                Some(hasher.finish())
+            };
+            changed.into_iter().map(|p| (content(&p), p)).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let files = read.await;
+            this.update(cx, |this, cx| {
+                let mut edited = false;
+                for (content, path) in files {
+                    edited |= this.cmake_files.insert(path, content) != Some(content);
+                }
+                if !own {
+                    this.cmake_follow_ups = 0;
+                } else if edited && this.cmake_follow_ups < CMAKE_FOLLOW_UPS {
+                    this.cmake_follow_ups += 1;
+                } else {
+                    return;
+                }
+                this.schedule_cmake_reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// An edit of a `CMakeLists.txt` configures the project again in the background, once for a burst of saves,
-    /// as CLion reloads a CMake project on its changes.
+    /// as CLion reloads a CMake project on its changes. It waits for a configure that runs: that one may have read the
+    /// file before the edit.
     fn schedule_cmake_reload(&mut self, cx: &mut Context<Self>) {
         self.cmake_serial += 1;
         let serial = self.cmake_serial;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(CMAKE_RELOAD_AFTER).await;
+            loop {
+                cx.background_executor().timer(CMAKE_RELOAD_AFTER).await;
+                match this.read_with(cx, |this, _| this.cmake_serial == serial && this.configuring()) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(_) => return,
+                }
+            }
             this.update(cx, |this, cx| {
                 if this.cmake_serial != serial || !this.trusted(cx) {
                     return;
