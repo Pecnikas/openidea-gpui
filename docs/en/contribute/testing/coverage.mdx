@@ -37,4 +37,4 @@ A line that ran is not a line that is tested: nothing may have looked at the res
 
 The task installs [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and the `llvm-tools` component of the toolchain. It needs Python 3.9 or later, and for `ide-gpui` on Linux `xvfb-run` when there is no display.
 
-The instrumented build has a folder of its own, `target/coverage`, so the first run compiles every dependency of the crate. Test files are built and run one at a time, each binary is deleted after its run, and the number of parallel compilers follows your CPUs and memory. `--keep` keeps the binaries, which makes the next run faster and needs the disk: about 1 GB for each test file of `ide-gpui`.
+The instrumented build has a folder of its own, `target/coverage`, so the first run compiles every dependency of the crate. Test targets are built and run one at a time, every test in a process of its own as with cargo-nextest. Each binary is deleted after its run, and the number of parallel compilers follows your CPUs and memory. `--keep` keeps the binaries, which makes the next run faster and needs the disk: about 1 GB for each test target of `ide-gpui`.
