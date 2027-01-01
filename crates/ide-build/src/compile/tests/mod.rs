@@ -393,8 +393,7 @@ fn dotnet_format_runs_on_the_given_solution_or_project() {
 #[test]
 #[ignore = "needs the .NET SDK"]
 fn dotnet_format_reports_and_rewrites_with_the_real_sdk() {
-    let found = std::process::Command::new("dotnet").arg("--version").output().is_ok_and(|o| o.status.success());
-    if !found {
+    if !ide_core::needs::works("dotnet", "dotnet", &["--version"]) {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -448,8 +447,7 @@ fn dotnet_publish_runs_on_one_project_file() {
 #[test]
 #[ignore = "needs the .NET SDK"]
 fn dotnet_publish_publishes_fails_and_cancels_with_the_real_sdk() {
-    let found = std::process::Command::new("dotnet").arg("--version").output().is_ok_and(|o| o.status.success());
-    if !found {
+    if !ide_core::needs::works("dotnet", "dotnet", &["--version"]) {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -482,8 +480,7 @@ fn dotnet_publish_publishes_fails_and_cancels_with_the_real_sdk() {
     assert!(failed.messages.iter().any(|m| m.path.as_ref().is_some_and(|p| p.ends_with("Program.cs"))));
 }
 
-/// `t4` (dotnet-t4): the `T4` variable, else `PATH`, else `~/.dotnet/tools`. With `CI` set a missing
-/// tool fails the test; elsewhere the test skips.
+/// `t4` (dotnet-t4): the `T4` variable, else `PATH`, else `~/.dotnet/tools`.
 fn t4_program() -> Option<PathBuf> {
     let exe = if cfg!(windows) { "t4.exe" } else { "t4" };
     let found = std::env::var_os("T4")
@@ -503,7 +500,9 @@ fn t4_program() -> Option<PathBuf> {
                 .filter(|o| o.status.success())
                 .map(|_| "t4".into())
         });
-    assert!(found.is_some() || std::env::var_os("CI").is_none(), "CI needs dotnet-t4 installed");
+    if found.is_none() {
+        ide_core::needs::skipped("t4", "dotnet-t4 is not installed");
+    }
     found
 }
 
