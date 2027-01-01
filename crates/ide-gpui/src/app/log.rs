@@ -1,4 +1,4 @@
-//! The app's log file, `<data folder>/logs/openidea.log`, which a bug report asks for (Help › Show Log).
+//! The app's log file, `<data folder>/logs/openidea.log`, which a bug report asks for (the action Show Log).
 //!
 //! Records go into a buffer that a thread of its own writes, so the thread that logs never waits for the disk. Each
 //! write opens the file by its name and appends in one call: several processes share the file, and none goes on writing
@@ -130,7 +130,7 @@ impl Drop for FlushAtEnd {
     }
 }
 
-/// Help › Show Log: selects the file in the system's file manager.
+/// Show Log: selects the file in the system's file manager.
 pub fn show(cx: &mut App) {
     flush();
     let Some(dir) = LOG.dir.get() else { return };
