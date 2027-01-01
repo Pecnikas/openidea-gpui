@@ -800,7 +800,7 @@ pub(crate) fn diff_revisions(r: &Repo, from: &str, to: &str) -> IdeResult<Vec<Ch
 
 /// Parses `git diff --raw -z` output: each file, and whether it is a symbolic link after the
 /// change (before it, for a deletion).
-fn parse_raw_diff(text: &str) -> Vec<(ChangedFile, bool)> {
+pub(crate) fn parse_raw_diff(text: &str) -> Vec<(ChangedFile, bool)> {
     const LINK_MODE: &str = "120000";
     let mut parts = text.split('\0').filter(|s| !s.is_empty());
     let mut out = Vec::new();

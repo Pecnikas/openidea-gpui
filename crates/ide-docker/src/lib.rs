@@ -10,6 +10,8 @@ mod connection;
 pub mod dockerfile;
 pub mod dockerignore;
 mod engine;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod model;
 mod podman;
 
