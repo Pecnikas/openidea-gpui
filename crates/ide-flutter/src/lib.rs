@@ -9,6 +9,8 @@
 //! a watcher in its process group ends the group once the IDE is gone, even after a crash. A
 //! daemon that fails stays failed until the user restarts it.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod devtools;
 mod server;
 mod widget_preview;
