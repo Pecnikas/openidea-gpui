@@ -26,3 +26,5 @@ The scripts need bash 4.4 or later (macOS has 3.2: `brew install bash`), Docker,
 - Results: `target/testenv/results/<suite>/*.xml` (JUnit), and `skips.jsonl` with the tests that passed without testing
   because something is missing in the image; `run.sh` prints them at the end.
 - The tests at once follow the machine's CPUs and memory; `TESTENV_THREADS` sets another number.
+- An image is built once. `jvm` takes about half an hour the first time, most of it waiting for Maven Central, which
+  answers 429 (Too Many Requests) to an address that downloads a lot.
