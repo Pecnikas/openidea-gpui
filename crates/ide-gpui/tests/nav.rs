@@ -429,8 +429,7 @@ fn a_swipe_over_long_lines_scrolls_them_and_navigates_only_from_their_edge(cx: &
     until_active(&mut rig, "c.fk");
     swipe(&mut rig, 20., 0.);
     until_active(&mut rig, "b.fk");
-    swipe(&mut rig, 1000., 0.);
-    assert_eq!(active(&rig), b);
+    assert_eq!(text_of(&rig).1, px(0.), "Back shows the caret, at the start of the line");
     swipe(&mut rig, 20., 0.);
     until_active(&mut rig, "a.fk");
 

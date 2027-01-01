@@ -4,8 +4,8 @@
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{
     Action as _, App, Bounds, DispatchPhase, Entity, EntityId, Global, HitboxBehavior, IntoElement,
-    NavigationDirection, Pixels, Point, ScrollDelta, ScrollEvent, ScrollSource, Styled as _, TouchPhase, Window,
-    canvas, point, px,
+    NavigationDirection, Pixels, Point, ScrollDelta, ScrollEvent, ScrollSource, Styled as _, TouchPhase, canvas, point,
+    px,
 };
 use std::time::{Duration, Instant};
 
