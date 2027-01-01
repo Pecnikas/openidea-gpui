@@ -851,14 +851,20 @@ pub(crate) fn stdio_mcp_servers(
 ) -> Vec<Value> {
     let Some(executable) = executable.filter(|_| supported) else { return Vec::new() };
     let command = ide_mcp::stdio_command(executable, root);
-    let mut env: Vec<Value> = ["OPENIDEA_SERVER_HOME", "OPENIDEA_DATA_DIR"]
-        .into_iter()
-        .filter_map(|name| std::env::var(name).ok().map(|value| json!({ "name": name, "value": value })))
-        .collect();
+    let mut env = bridge_env(|name| std::env::var(name).ok());
     if let Some(nonce) = session_nonce.filter(|s| !s.is_empty()) {
         env.push(json!({ "name": ide_mcp::SESSION_NONCE_ENV, "value": nonce }));
     }
     vec![json!({ "name": BUILTIN_SERVER, "command": command[0], "args": command[1..], "env": env })]
+}
+
+/// What the bridge finds the app or `openidea-server` that runs the agent by: an agent may start it with a clean
+/// environment.
+pub(crate) fn bridge_env(var: impl Fn(&str) -> Option<String>) -> Vec<Value> {
+    ["OPENIDEA_SERVER_HOME", ide_core::platform::APP_DATA_DIR_ENV]
+        .into_iter()
+        .filter_map(|name| var(name).map(|value| json!({ "name": name, "value": value })))
+        .collect()
 }
 
 struct SessionOpenError {
