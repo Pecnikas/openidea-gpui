@@ -945,6 +945,18 @@ mod tests {
     }
 
     #[test]
+    fn a_line_changed_and_moved_down_by_a_new_one_keeps_its_line_break() {
+        let mut lines = mostly_crlf(&[3, 10, 16]);
+        let text = file_of(&lines);
+        lines[10].0 = "my line 10".into();
+        lines.insert(10, ("added".into(), "\r\n"));
+        lines.splice(4..5, [("new".into(), "\r\n"), ("newer".into(), "\r\n"), ("line 4".into(), "\r\n")]);
+        lines[18].0 = "changed".into();
+        let edits = [("line 4", "new\nnewer\nline 4"), ("line 10", "added\nmy line 10"), ("line 15", "changed")];
+        assert_eq!(saved_after(&text, &edits), file_of(&lines));
+    }
+
+    #[test]
     fn a_line_edited_away_and_typed_back_after_a_save_gets_its_line_break_back() {
         let lines = mostly_crlf(&[3, 8, 12, 17]);
         let (text, mut without) = (file_of(&lines), lines.clone());
@@ -1005,6 +1017,8 @@ mod tests {
         assert!(!doc.has_mixed_line_endings());
 
         let before = Document::new("x\ny\r\n");
+        assert!(before.same_text(&Document::new("x\r\ny\r\n")));
+        assert!(!before.same_text(&doc));
         doc.take_line_breaks(&before);
         assert_eq!((doc.line_ending(), doc.has_mixed_line_endings()), (LineEnding::Lf, true));
         doc.set_line_ending(LineEnding::CrLf);
