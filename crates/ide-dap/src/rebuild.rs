@@ -235,6 +235,20 @@ pub async fn stop_debuggees(pids: Vec<u32>, grace: Duration) -> IdeResult<()> {
     .map_err(|e| IdeError::internal(e.to_string()))?
 }
 
+/// Waits until `running`, the programs of debug sessions that ended, are gone; what is left after
+/// `grace` is stopped.
+pub async fn settle(running: Vec<RunningDebuggee>, grace: Duration) -> IdeResult<()> {
+    let until = Instant::now() + grace;
+    while running.iter().any(|d| self::running(d.pid)) {
+        if Instant::now() >= until {
+            let left = recheck(running).await?;
+            return stop_debuggees(left, Duration::from_secs(3)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Ok(())
+}
+
 /// Alive and not a zombie.
 fn running(pid: u32) -> bool {
     ide_core::process::process_alive(pid) && !zombie(pid)
