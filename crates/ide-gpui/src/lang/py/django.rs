@@ -4,7 +4,6 @@
 
 use crate::backend::BackendEvent;
 use crate::code::analysis::inspections;
-use crate::edit::actions::line_start;
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState, Rope, RopeExt as _};
@@ -16,6 +15,7 @@ use ide_language::django::{
     Completion, Named, OptionKind, Place, empty_block, endpoint_at, load_edit, meta_options, setting_at,
     structure_problems, wrap_for_translation,
 };
+use ide_text::line_start;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};

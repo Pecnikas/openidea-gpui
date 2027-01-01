@@ -1,7 +1,7 @@
 //! A line of a JavaScript or TypeScript method chain is indented as its leading dot is typed
 //! (`jsChains.ts` of the web editor): under the chain's previous dot, else one level past the line it starts on.
 
-use crate::edit::actions::line_start;
+use ide_text::line_start;
 use std::ops::Range;
 use tree_sitter::Node;
 

@@ -4,7 +4,6 @@
 
 use crate::app::locale::text as tr;
 use crate::backend::Backend;
-use crate::edit::actions::pos_of;
 use crate::edit::editor::DocView;
 use crate::lang::markup::mdreference::{label_end, span};
 use crate::lang::py::pyintent::{Carried, stamp};
@@ -12,6 +11,7 @@ use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::{Diagnostic, Severity};
 use ide_host::formats::markdown as links;
+use ide_text::pos_of;
 use markdown::mdast::Node;
 use regex::Regex;
 use std::collections::HashSet;

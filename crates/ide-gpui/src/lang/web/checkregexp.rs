@@ -2,11 +2,11 @@
 //! the expression on a sample while either is typed, in a JavaScript engine that stops a match after a time limit. An
 //! edited expression goes back to the file when the dialog closes, as one undo step.
 
-use crate::edit::actions::{line_end, line_start};
 use crate::ui::theme;
 use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_text::{line_end, line_start};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

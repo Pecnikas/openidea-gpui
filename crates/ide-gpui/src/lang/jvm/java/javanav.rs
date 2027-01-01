@@ -4,11 +4,11 @@
 //! `pom.xml`, a property, artifact, parent or `<module>` leads to its declaration. `crate::lang::jvm::java::javamodule` reads the names of
 //! a `module-info.java`.
 
-use crate::edit::actions::line_start;
 use ide_core::{IdeResult, Location, Pos, Range, RequestId};
 use ide_host::Host;
 use ide_host::ops::{self, Channel};
 use ide_search::{FileMatches, SearchQuery, SearchScope};
+use ide_text::line_start;
 use ide_workspace::roots::RootKind;
 use parking_lot::Mutex;
 use regex::Regex;
