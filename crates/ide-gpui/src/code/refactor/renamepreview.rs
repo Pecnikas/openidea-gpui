@@ -2,8 +2,8 @@
 //! and nothing is written before it is confirmed.
 
 use crate::app::locale::{message, text};
+use crate::code::refactor::editpreview::{self, Handlers, Row, Spec};
 use crate::edit::editor::DocView;
-use crate::ui::editpreview::{self, Handlers, Row, Spec};
 use crate::ui::prompt::Level;
 use gpui_kit::component::input::Rope;
 use gpui_kit::*;

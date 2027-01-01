@@ -7,9 +7,9 @@
 use crate::backend::Backend;
 use crate::code::lsp::Intel;
 use crate::edit::editor::EditorArea;
+use crate::navigate::quick::{Item, ItemRun};
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::prompt::{Choice, Level, Prompt};
-use crate::ui::quick::{Item, ItemRun};
 use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use gpui_kit::prelude::FluentBuilder as _;

@@ -4,9 +4,9 @@
 
 use crate::backend::Backend;
 use crate::code::lsp::Intel;
+use crate::navigate::quick::QuickClose;
 use crate::navigate::search::{PanelEvent, SearchPanel};
 use crate::ui::prompt::Overlay;
-use crate::ui::quick::QuickClose;
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::button::ButtonVariants as _;
