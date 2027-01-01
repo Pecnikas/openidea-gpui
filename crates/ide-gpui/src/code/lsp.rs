@@ -2871,7 +2871,7 @@ pub enum IntelEvent {
     /// A short list to choose from: label, file, position.
     Pick(String, Vec<(String, PathBuf, Pos)>),
     /// A choice whose rows are made already.
-    PickItems(String, Vec<crate::ui::quick::Item>),
+    PickItems(String, Vec<crate::navigate::quick::Item>),
     /// The producer that just published, or None when only the inspection profile changed.
     Diagnostics(PathBuf, Option<String>),
     /// Where a symbol is used: shown in the Search window.
@@ -3224,7 +3224,7 @@ impl Intel {
         cx.emit(IntelEvent::MoreReferences(request, found));
     }
 
-    pub fn pick_items(&mut self, title: &str, items: Vec<crate::ui::quick::Item>, cx: &mut Context<Self>) {
+    pub fn pick_items(&mut self, title: &str, items: Vec<crate::navigate::quick::Item>, cx: &mut Context<Self>) {
         cx.emit(IntelEvent::PickItems(title.to_owned(), items));
     }
 
@@ -3234,13 +3234,13 @@ impl Intel {
 }
 
 /// A row of a fixed list: the text of the target line, then file and line; the label is kept when the file is unreadable.
-pub fn pick_item(label: &str, path: &Path, pos: Pos) -> crate::ui::quick::Item {
+pub fn pick_item(label: &str, path: &Path, pos: Pos) -> crate::navigate::quick::Item {
     let line = std::fs::read_to_string(path)
         .ok()
         .and_then(|t| t.lines().nth(pos.line as usize).map(|l| l.trim().to_owned()))
         .filter(|l| !l.is_empty());
     let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-    crate::ui::quick::Item {
+    crate::navigate::quick::Item {
         label: line.clone().unwrap_or_else(|| label.to_owned()),
         detail: if line.is_some() { format!("{name}:{}", pos.line + 1) } else { String::new() },
         path: path.to_path_buf(),

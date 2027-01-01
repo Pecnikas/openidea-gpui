@@ -5,9 +5,9 @@ use gpui_kit::{AppContext as _, Entity, Focusable as _, TestAppContext, VisualTe
 use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};
 use ide_gpui::backend::{Backend, BackendEvent, Dirs};
 use ide_gpui::code::lsp::IntelEvent;
+use ide_gpui::navigate::quick::{Mode, QuickOpen};
 use ide_gpui::navigate::search::SearchPanel;
 use ide_gpui::shell::workspace::{PrevTab, Workspace};
-use ide_gpui::ui::quick::{Mode, QuickOpen};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
