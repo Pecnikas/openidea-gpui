@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::RunConfig;
 #[cfg(windows)]
@@ -10,9 +9,7 @@ use crate::process::invocation::invocation_in;
 #[cfg(unix)]
 use crate::process::invocation::{Invocation, sh_for_unexecutable};
 use crate::process::invocation::{quote_for, resolve_program, resolve_program_in, shell_invocation};
-use crate::process::output::{
-    Msg, OUTPUT_QUEUE_CHUNKS, READ_BUF, RunOutputState, Stream, output_queue, spawn_reader,
-};
+use crate::process::output::{Msg, OUTPUT_QUEUE_CHUNKS, READ_BUF, RunOutputState, Stream, output_queue, spawn_reader};
 use crate::process::pump::spawn_pump;
 #[cfg(unix)]
 use crate::process::stop::kill_tree;

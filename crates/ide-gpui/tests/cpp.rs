@@ -84,6 +84,27 @@ fn a_cmake_project_configures_itself_and_follows_its_cmakelists(cx: &mut TestApp
     wait_config(&mut rig, "cmake-application", "second");
 }
 
+/// Takes its time, counts its runs in `build/runs` and writes a script of the project again each time.
+const SLOW_CMAKE: &[u8] = b"cmake_minimum_required(VERSION 3.16)\nproject(demo CXX)\nfile(APPEND ${CMAKE_BINARY_DIR}/runs x)\nfile(WRITE ${CMAKE_SOURCE_DIR}/generated.cmake \"set(A 1)\")\nexecute_process(COMMAND ${CMAKE_COMMAND} -E sleep 3)\nadd_executable(app main.cpp)\n";
+
+#[gpui_kit::test]
+#[ignore = "needs cmake and a C++ compiler"]
+fn an_edit_while_cmake_configures_configures_once_more(cx: &mut TestAppContext) {
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", SLOW_CMAKE), ("main.cpp", MAIN)]);
+    let root = rig.project();
+    let runs = root.join("build/runs");
+    until(&mut rig, "the first configure", |_| runs.is_file());
+    let edited = [SLOW_CMAKE, b"add_executable(second main.cpp)\n".as_slice()].concat();
+    std::fs::write(root.join("CMakeLists.txt"), edited).unwrap();
+    wait_config(&mut rig, "cmake-application", "second");
+
+    // What a configure writes itself does not configure for ever.
+    let quiet = Instant::now() + Duration::from_secs(12);
+    until(&mut rig, "the quiet time", |_| Instant::now() > quiet);
+    let count = std::fs::read_to_string(&runs).unwrap().len();
+    assert!((2..=3).contains(&count), "{count} configures");
+}
+
 const TWO_TARGETS: &[u8] = b"cmake_minimum_required(VERSION 3.16)\nproject(demo CXX)\nadd_executable(app main.cpp)\nadd_executable(other other.cpp)\n";
 
 fn build(rig: &Rig) -> Entity<BuildPanel> {
