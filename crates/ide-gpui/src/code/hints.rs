@@ -611,7 +611,7 @@ impl Hints {
     }
 
     /// The signature Parameter Info has as the active one.
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn active_signature(&self) -> Option<String> {
         let help = &self.shown.as_ref()?.help;
         help.signatures.get(crate::code::overloads::shown(help).1).map(|s| s.label.clone())
