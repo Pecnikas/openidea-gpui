@@ -579,6 +579,46 @@ fun top() = 1
     );
 }
 
+/// Constructs that the published grammar does not know, each of which hid the rest of its file.
+#[test]
+fn kotlin_understands_new_syntax() {
+    for src in [
+        "annotation class A(val a: Array<String> = [])",
+        "val a = $$\"$a ${b} $$c $${d}\"",
+        "val a = $$\"\"\"$a \"b\" $${c}\"\"\"",
+        "val a = \"\"\"\"b\"\"\"\"",
+        "context(a: A, _: B)\nfun f() = 1",
+        "class A {\n  context(a: A)\n  private val b: Int get() = 1\n}",
+        "fun f(block: context(A, B) C.() -> Unit, other: suspend ((A) -> B?)) { }",
+        "fun f(a: Any) = when (a) {\n  is String if a.length > 2 -> 1\n  B if a == c || d -> 2\n  else if e -> 3\n  else -> 4\n}",
+        "fun f() {\n  val a = 1\n  get(\"/\") { }\n}",
+        "fun f() {\n  val a = 1\n  get { }\n  set = 2\n  b { by = 1 }\n  ::f.call()\n}",
+        "class A\n@Inject internal constructor(val a: Int)\nactual class B\nactual constructor() { }",
+        "class A {\n  var a: Int\n    get() = b()\n\n    @X set(value) { }\n}",
+        "class A<\n  T : B<\n    C,\n  >,\n>(vararg data: Int)",
+        "val a = zip(b, String?::plus)",
+        "fun f() {\n  a.let { (b)(c, it) }\n  open(c)\n  protected = d\n  in1.skip()\n}",
+        "class A {\n  val a: Flow<Int>\n    field = MutableFlow(1)\n}",
+        "fun f() {\n  if (a)\n    for (b in c) { }\n  @Suppress(\"x\") // y\n  for (b in c) { }\n}",
+    ] {
+        let mut parser = tree_sitter::Parser::new();
+        parser.set_language(&tree_sitter_kotlin_ng::LANGUAGE.into()).unwrap();
+        let tree = parser.parse(src, None).unwrap();
+        assert!(!tree.root_node().has_error(), "{src}\n{}", tree.root_node().to_sexp());
+    }
+}
+
+#[test]
+fn a_broken_kotlin_file_keeps_its_structure() {
+    let src = "package a\n\nclass Foo(val x: Int) : Bar {\n  val y = 1\n  ) ?: class <<<< fun ][ = = when (\n  \
+               fun List<Int>.go(a: Int) = a\n}\n\nobject Single {\n  private suspend fun f() { val local = 1 }\n}\n";
+    let items = render(&syntax().outline(&lang("kotlin"), src));
+    for name in ["Class Foo", "Property y", " go", "Class Single", " f"] {
+        assert!(items.contains(name), "{name}: {items}");
+    }
+    assert!(!items.contains("local"), "{items}");
+}
+
 #[test]
 fn outline_scala() {
     check_outline(

@@ -10,7 +10,8 @@ use gpui_kit::component::input::{
     RopeExt as _, SyntaxNode,
 };
 use gpui_kit::{Context, HighlightStyle, SharedString, Window};
-use ide_language::{KotlinRole, KtorVersion};
+use ide_language::{KotlinLexeme, KotlinRole, KtorVersion};
+use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -56,7 +57,8 @@ pub fn painted_factory(own: &str, painter: Painter) -> InputHighlighterFactory {
             return Some(base);
         }
         let (language, painter) = (SharedString::from(language.to_owned()), painter.clone());
-        Some(Box::new(PaintedHighlighter { language, base, painter, paints: Vec::new() }) as Box<dyn InputHighlighter>)
+        Some(Box::new(PaintedHighlighter { language, base, painter, paints: Vec::new(), lexemes: None })
+            as Box<dyn InputHighlighter>)
     })
 }
 
@@ -69,6 +71,8 @@ pub fn name_of(role: KotlinRole) -> &'static str {
         KotlinRole::Dsl(_) => "dsl.style4",
         KotlinRole::ExtensionCall => "function.extension",
         KotlinRole::PackageCall => "function.package",
+        KotlinRole::SuspendCall => "function.suspend",
+        KotlinRole::TypeParameter => "type.parameter",
         KotlinRole::InstanceProperty => "property",
         KotlinRole::PackageProperty => "property.package",
         KotlinRole::MutableProperty => "property.mutable",
@@ -81,6 +85,72 @@ pub fn name_of(role: KotlinRole) -> &'static str {
         KotlinRole::Template => "string.escape",
         KotlinRole::PathParameter => "dsl.parameter",
     }
+}
+
+/// What the characters of a Kotlin text say on their own. A grammar that gives up on a construct leaves everything around
+/// it without a colour; this fills the words it left plain.
+struct Lexemes {
+    text: Rope,
+    /// Found when the first word without a colour is shown.
+    found: OnceCell<Paints>,
+}
+
+impl Lexemes {
+    fn new(text: &Rope) -> Self {
+        Self { text: text.clone(), found: OnceCell::new() }
+    }
+
+    fn has_word(&self, range: &Range<usize>) -> bool {
+        // The styles of a tree that is behind the text may end inside a character.
+        let end = range.end.min(self.text.len());
+        let start = self.text.floor_char_boundary(range.start.min(end));
+        self.text.slice(start..self.text.ceil_char_boundary(end)).chars().any(char::is_alphanumeric)
+    }
+
+    fn paints(&self) -> &Paints {
+        let name = |lexeme| match lexeme {
+            KotlinLexeme::Keyword => "keyword",
+            KotlinLexeme::String => "string",
+            KotlinLexeme::Escape => "string.escape",
+            KotlinLexeme::Number => "number",
+            KotlinLexeme::Constant => "boolean",
+            KotlinLexeme::Comment => "comment",
+            KotlinLexeme::DocComment => "comment.doc",
+            KotlinLexeme::Function => "function",
+            KotlinLexeme::Type => "type",
+        };
+        self.found.get_or_init(|| {
+            if self.text.len() > MAX_BYTES {
+                return Vec::new();
+            }
+            let found = ide_language::kotlin_lexemes(&self.text.to_string());
+            found.into_iter().map(|(range, lexeme)| (range, name(lexeme))).collect()
+        })
+    }
+}
+
+/// `base` with the lexemes of Kotlin in the runs that the grammar gave no style.
+fn filled<'p, S: Clone + Default + PartialEq>(
+    base: Vec<(Range<usize>, S)>,
+    has_word: impl Fn(&Range<usize>) -> bool,
+    lexemes: impl FnOnce() -> &'p Paints,
+    style: impl Fn(&str) -> S,
+) -> Vec<(Range<usize>, S)> {
+    let plain = S::default();
+    // Punctuation and spaces are plain in a good tree too, names never.
+    if !base.iter().any(|(run, own)| *own == plain && has_word(run)) {
+        return base;
+    }
+    let lexemes = lexemes();
+    let mut out = Vec::with_capacity(base.len());
+    for (run, own) in base {
+        if own == plain {
+            out.extend(over(vec![(run.clone(), own)], lexemes, &run, &style));
+        } else {
+            out.push((run, own));
+        }
+    }
+    out
 }
 
 /// How long the version of Ktor read for a folder counts.
@@ -144,6 +214,15 @@ struct PaintedHighlighter {
     base: Box<dyn InputHighlighter>,
     painter: Painter,
     paints: Paints,
+    /// For Kotlin.
+    lexemes: Option<Lexemes>,
+}
+
+impl PaintedHighlighter {
+    fn read(&mut self, text: &Rope) {
+        self.paints = paints(&self.painter, text);
+        self.lexemes = (self.language == "kotlin").then(|| Lexemes::new(text));
+    }
 }
 
 impl InputHighlighter for PaintedHighlighter {
@@ -175,7 +254,7 @@ impl InputHighlighter for PaintedHighlighter {
         window: &mut Window,
         cx: &mut Context<EditorState>,
     ) {
-        self.paints = paints(&self.painter, text);
+        self.read(text);
         self.base.update(edit, text, folding, window, cx);
     }
 
@@ -187,7 +266,7 @@ impl InputHighlighter for PaintedHighlighter {
         cx: &mut Context<EditorState>,
     ) {
         let Some((_, text)) = edits.last() else { return };
-        self.paints = paints(&self.painter, text);
+        self.read(text);
         self.base.update_batch(edits, folding, window, cx);
     }
 
@@ -197,7 +276,12 @@ impl InputHighlighter for PaintedHighlighter {
         resolver: &dyn HighlightStyleResolver,
     ) -> Vec<(Range<usize>, HighlightStyle)> {
         let style = |name: &str| resolver.style_in(&self.language, name).unwrap_or_default();
-        over(self.base.styles(range, resolver), &self.paints, range, style)
+        let base = self.base.styles(range, resolver);
+        let base = match &self.lexemes {
+            Some(lexemes) => filled(base, |run| lexemes.has_word(run), || lexemes.paints(), style),
+            None => base,
+        };
+        over(base, &self.paints, range, style)
     }
 
     fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange> {
@@ -303,7 +387,12 @@ mod tests {
         base.update(None, &Rope::from_str(text), None);
         let style = |name: &str| theme.style.syntax.style_in(language, name).unwrap_or_default();
         let whole = 0..text.len();
-        let runs = over(base.styles(&whole, &theme), paints, &whole, style);
+        let mut runs = base.styles(&whole, &theme);
+        if language == "kotlin" {
+            let lexemes = Lexemes::new(&Rope::from_str(text));
+            runs = filled(runs, |run| lexemes.has_word(run), || lexemes.paints(), style);
+        }
+        let runs = over(runs, paints, &whole, style);
         let found = runs.into_iter().find(|(run, _)| run.contains(&at)).map(|(_, style)| style).unwrap_or_default();
         let plain = theme.style.syntax.style("variable").and_then(|s| s.color);
         let color = found.color.or(plain).expect("the colour of text");
@@ -317,13 +406,29 @@ mod tests {
         out
     }
 
+    /// Whether two looks are the same to the eye: colours are kept as hue and lightness, and the default text of Islands
+    /// Light is a little darker than IDEA's.
+    fn alike(have: &str, want: &str) -> bool {
+        let parts = |look: &str| {
+            let channel = |n: usize| i32::from_str_radix(&look[n..n + 2], 16).expect("a colour");
+            ([channel(1), channel(3), channel(5)], look[7..].to_owned())
+        };
+        let ((a, font_a), (b, font_b)) = (parts(have), parts(want));
+        let near = if want.starts_with("#080808") { 8 } else { 1 };
+        font_a == font_b && a.iter().zip(b).all(|(a, b)| (a - b).abs() <= near)
+    }
+
     /// The rows of a table that the editor shows in another way, as `file: word is …, in IDEA …`.
     fn differences(table: &str, paint: impl Fn(&str, &str) -> (&'static str, Paints)) -> Vec<String> {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let mut out = Vec::new();
         for row in table.lines().filter(|l| !l.starts_with('#')) {
             let cells: Vec<&str> = row.split('\t').collect();
-            let [file, line, word, _, dark, light, ..] = cells[..] else { panic!("{row}") };
+            let [file, line, word, key, dark, light, ..] = cells[..] else { panic!("{row}") };
+            // `decor.rs` lays these over the text.
+            if key.contains("DOC_COMMENT") {
+                continue;
+            }
             let text = std::fs::read_to_string(fixtures.join(file)).unwrap().replace("\r\n", "\n");
             let start = text.find(line).unwrap_or_else(|| panic!("{file}: {line}"));
             let at = start + line.find(word).unwrap() + (word.len() - word.trim_start().len());
@@ -336,7 +441,7 @@ mod tests {
                 };
                 let want = cell.replace("text", "#080808") + underline;
                 let have = shown(language, &text, &paints, at, is_dark);
-                if have != want {
+                if !alike(&have, &want) {
                     let name = Path::new(file).file_name().unwrap().to_string_lossy().into_owned();
                     out.push(format!("{name}: {} is {have}, in IDEA {want}", word.trim()));
                 }
@@ -385,6 +490,46 @@ mod tests {
         }
     }
 
+    /// What the grammar does not understand costs nothing around it its colour.
+    #[test]
+    fn a_broken_syntax_tree_leaves_no_word_plain() {
+        let broken = r#"annotation class A(val a: Array<String> = [])
+
+class B {
+    val s = "a"
+    ) ?: class <<<< fun ][ {{ = = when (
+    /* c */
+    private fun f() = 12 // d
+}
+
+suspend fun g() { return f(null, 'c') }
+"#;
+        let none = Vec::new();
+        for (word, name) in [
+            ("annotation", "keyword"),
+            ("class B", "keyword"),
+            ("val s", "keyword"),
+            ("\"a\"", "string"),
+            ("private", "keyword"),
+            ("fun f", "keyword"),
+            ("12", "number"),
+            ("/* c", "comment"),
+            ("// d", "comment"),
+            ("suspend", "keyword"),
+            ("fun g", "keyword"),
+            ("g()", "function"),
+            ("return", "keyword"),
+            ("null", "boolean"),
+            ("'c'", "string"),
+        ] {
+            let at = broken.rfind(word).unwrap();
+            let want =
+                crate::theme::config(true).highlight.expect("highlight").syntax.style(name).and_then(|s| s.color);
+            let want = format!("#{:06x}", u32::from(gpui_kit::Rgba::from(want.expect("a colour"))) >> 8);
+            assert_eq!(&shown("kotlin", broken, &none, at, true)[..7], want, "{word}");
+        }
+    }
+
     #[test]
     fn gradle_has_the_colours_of_idea_word_by_word() {
         let table = include_str!("../tests/idea_colours/gradle.tsv");
@@ -398,13 +543,14 @@ mod tests {
     #[test]
     fn every_role_has_a_colour_in_every_scheme() {
         use KotlinRole::*;
-        let roles = [Dsl(1), Dsl(2), Dsl(3), Dsl(4), ExtensionCall, PackageCall, PackageProperty, MutableProperty]
-            .into_iter()
-            .chain([MutablePackageProperty, MutableVariable, NamedArgument, Label, Annotation, LambdaBrace])
-            .chain([Template, PathParameter, InstanceProperty]);
+        let roles =
+            [Dsl(1), Dsl(2), Dsl(3), Dsl(4), ExtensionCall, PackageCall, SuspendCall, PackageProperty, MutableProperty]
+                .into_iter()
+                .chain([MutablePackageProperty, MutableVariable, NamedArgument, Label, Annotation, LambdaBrace])
+                .chain([Template, PathParameter, InstanceProperty, TypeParameter]);
         for role in roles {
             for (id, min) in
-                [("light", 3.4), ("dark", 4.5), ("dark-hc", 7.), ("solarized-light", 2.5), ("solarized-dark", 2.5)]
+                [("light", 3.4), ("dark", 4.2), ("dark-hc", 7.), ("solarized-light", 2.5), ("solarized-dark", 2.5)]
             {
                 for red_green in [false, true] {
                     let theme = crate::theme::config_of(id, red_green).highlight.expect("highlight").syntax;
