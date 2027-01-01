@@ -96,13 +96,7 @@ With the OpenIDEA package for Unity, the IDE can refresh, play, pause and step t
 
    Version 1.1.0 or later is needed; version 1.0.0 cannot be controlled. The same action updates an older version added by its git URL. A package in the project's `Packages` folder, from a `file:` path, a fork or an untagged revision is left as it is. In Restricted Mode, the action is off.
 
-   To add it in Unity instead, open **Window › Package Manager**, click **+**, choose **Install package from git URL…** and enter:
-
-   ```text
-   https://github.com/l0ng-ai/openidea-unity.git#stable
-   ```
-
-   `stable` is the latest release. Unity keeps the commit it installed in `Packages/packages-lock.json`: to get a newer release, install the same address again.
+   The line follows the latest release of the package. Unity keeps the commit it installed in `Packages/packages-lock.json`.
 
 2. Choose OpenIDEA under **External Script Editor** in Unity's **External Tools** preferences. The package accepts commands only while OpenIDEA is selected.
 
