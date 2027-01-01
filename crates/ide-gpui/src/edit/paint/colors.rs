@@ -33,7 +33,7 @@ fn android_colors(text: &str) -> Vec<Color> {
     static CALL: LazyLock<regex::Regex> = LazyLock::new(|| {
         let hex = "#(?:[0-9A-Fa-f]{2})?[0-9A-Fa-f]{6}";
         let call = format!(r#"\b\w*Color\s*\.\s*parseColor\s*\(\s*"({hex})"|"({hex})"\s*\.\s*toColorInt\s*\("#);
-        regex::Regex::new(&call).unwrap()
+        regex::Regex::new(&call).expect("a valid pattern")
     });
     let found = CALL.captures_iter(text).filter_map(|m| m.get(1).or_else(|| m.get(2))).take(MAX_COLORS);
     let color = |m: regex::Match| {
