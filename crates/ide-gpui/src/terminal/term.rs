@@ -564,12 +564,12 @@ impl TermView {
         }
     }
 
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn picture_images(&self) -> Vec<Arc<RenderImage>> {
         self.pictures.iter().filter_map(|p| p.image.borrow().clone()).collect()
     }
 
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn picture_positions(&self) -> Vec<(i32, usize)> {
         self.pictures.iter().filter(|p| p.image.borrow().is_some()).map(|p| (p.row, p.col)).collect()
     }
