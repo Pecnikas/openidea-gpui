@@ -287,9 +287,8 @@ pub fn describe(e: &(dyn std::error::Error + 'static)) -> String {
 mod tests {
     use super::*;
 
-    /// The updater wraps reqwest in its own error type (`tauri-plugin-updater`'s
-    /// `#[error(transparent)]` variant), so `describe` must follow `source` through
-    /// any error, not just `reqwest::Error`.
+    /// A caller may wrap reqwest's error in its own type, so `describe` must follow `source` through any error,
+    /// not just `reqwest::Error`.
     #[derive(Debug)]
     struct ConnectRefused;
     impl std::fmt::Display for ConnectRefused {
@@ -305,10 +304,7 @@ mod tests {
     }
     impl std::fmt::Display for WrappedRequest {
         fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            write!(
-                f,
-                "error sending request for url (https://cnb.cool/l0ng-ai/openidea/-/releases/latest/download/latest.json)"
-            )
+            write!(f, "error sending request for url (https://releases.example.com/latest.json)")
         }
     }
     impl std::error::Error for WrappedRequest {
@@ -322,7 +318,7 @@ mod tests {
         let error = WrappedRequest { source: ConnectRefused };
         assert_eq!(
             describe(&error),
-            "error sending request for url (https://cnb.cool/l0ng-ai/openidea/-/releases/latest/download/latest.json): \
+            "error sending request for url (https://releases.example.com/latest.json): \
              tcp connect error: connection refused 127.0.0.1:55134"
         );
     }

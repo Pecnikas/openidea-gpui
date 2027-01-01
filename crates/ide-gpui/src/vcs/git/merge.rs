@@ -1,6 +1,5 @@
-//! The merge conflict resolver: the conflicted files, accepting a whole side, and the three pane view
-//! (your version, the editable result, their version) as `MergeEditor.tsx`. Applying writes the result and
-//! marks the file resolved.
+//! The merge conflict resolver: the conflicted files, accepting a whole side, and the three pane view (your version,
+//! the editable result, their version). Applying writes the result and marks the file resolved.
 
 pub(super) mod imports;
 pub(super) mod scroll;
@@ -55,7 +54,7 @@ fn marker(line: &str, m: &str) -> bool {
     line.starts_with(m) && matches!(line.as_bytes().get(7), None | Some(b' ' | b'\r' | b'\n'))
 }
 
-/// The well-formed conflict blocks of `text` (`conflicts.ts` `parseConflicts`).
+/// The well-formed conflict blocks of `text`.
 pub fn parse(text: &str) -> Vec<Block> {
     let mut lines: Vec<(usize, &str)> = Vec::new();
     let mut at = 0;
@@ -358,7 +357,7 @@ impl ConflictsDialog {
         self.loaded.as_ref().map(|l| &l.result)
     }
 
-    /// The ranges of the result that hold a conflict, tinted the way the web marks a conflict block.
+    /// The ranges of the result that hold a conflict, tinted.
     pub fn tinted(&self) -> &[Range<usize>] {
         self.loaded.as_ref().map_or(&[], |l| &l.tinted)
     }

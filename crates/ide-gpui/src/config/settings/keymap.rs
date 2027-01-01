@@ -1,7 +1,6 @@
-//! Settings › Keymap (web: `features/settings/keymap/KeymapPage.tsx`): the actions with their
-//! shortcuts, a filter by name or shortcut, a shortcut recorder with a conflict prompt, and Reset to
-//! Default. Changes are stored as `keymapOverrides` (action id → shortcuts in the web's spelling,
-//! `Meta+Shift+O`), the same table the web version reads, and applied to the live key bindings.
+//! Settings › Keymap: the actions with their shortcuts, a filter by name or shortcut, a shortcut recorder with a
+//! conflict prompt, and Reset to Default. Changes are stored as `keymapOverrides` (action id → shortcuts in the
+//! spelling of browsers, `Meta+Shift+O`) and applied to the live key bindings.
 
 use super::{Draft, Opt, PageScope, PageSpec, Section};
 use crate::plugins::ui::{self, RunCommand};
@@ -438,7 +437,7 @@ fn strokes(binding: &KeyBinding, os: OperatingSystem) -> String {
     binding.keystrokes().iter().map(|k| k.inner().unparse(os)).collect::<Vec<_>>().join(" ")
 }
 
-/// The default shortcuts of an action, in the web's spelling.
+/// The default shortcuts of an action, in the spelling `keymapOverrides` has.
 fn default_keys(entry: &KeymapAction, cx: &App) -> Vec<String> {
     if entry.id.starts_with(ui::ACTION_PREFIX) {
         return cx.try_global::<State>().and_then(|s| s.plugins.get(&entry.id).cloned()).unwrap_or_default();
@@ -542,7 +541,7 @@ fn stroke_to_gpui(stroke: &str) -> Option<String> {
     Some(text)
 }
 
-/// Two shortcuts in the web's spelling are the same keys, whatever the modifier order.
+/// Two shortcuts in the spelling of `keymapOverrides` are the same keys, whatever the modifier order.
 pub fn same_keys(a: &str, b: &str) -> bool {
     let norm = |s: &str| -> Option<Vec<Keystroke>> {
         web_to_gpui(s)?.split_whitespace().map(|k| Keystroke::parse_with_os(k, OperatingSystem::Mac).ok()).collect()

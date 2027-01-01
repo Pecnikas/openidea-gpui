@@ -83,7 +83,8 @@ pub fn tab_key(path: &Path) -> String {
 
 /// `res/layout/main.xml`, `res/layout-land/main.xml`.
 fn is_layout(path: &Path) -> bool {
-    static LAYOUT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(^|/)res/layout(-[^/]+)?/[^/]+\.xml$").unwrap());
+    static LAYOUT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)(^|/)res/layout(-[^/]+)?/[^/]+\.xml$").expect("a valid pattern"));
     LAYOUT.is_match(&path.to_string_lossy().replace('\\', "/"))
 }
 
@@ -94,7 +95,7 @@ fn is_kotlin(path: &Path) -> bool {
 /// Whether a change of `path` changes the pictures of layouts and composables.
 fn is_resource(path: &Path) -> bool {
     static RESOURCE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)(^|/)(res/[^/]+/[^/]+|AndroidManifest\.xml)$").unwrap());
+        LazyLock::new(|| Regex::new(r"(?i)(^|/)(res/[^/]+/[^/]+|AndroidManifest\.xml)$").expect("a valid pattern"));
     RESOURCE.is_match(&path.to_string_lossy().replace('\\', "/"))
 }
 
