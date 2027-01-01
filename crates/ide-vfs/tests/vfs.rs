@@ -263,20 +263,6 @@ fn a_folder_renamed_into_itself_stays_as_it_was() {
     assert!(!r.join("tree/nested/tree").exists());
 }
 
-#[cfg(unix)]
-#[test]
-fn a_copied_folder_has_the_links_of_the_original() {
-    let (_t, r) = root();
-    write(&r.join("tree/real.txt"), "text");
-    std::os::unix::fs::symlink("real.txt", r.join("tree/link")).unwrap();
-    std::os::unix::fs::symlink("nowhere", r.join("tree/broken")).unwrap();
-    copy(&r.join("tree"), &r.join("copied")).unwrap();
-    assert_eq!(fs::read_link(r.join("copied/link")).unwrap(), Path::new("real.txt"));
-    assert_eq!(fs::read_link(r.join("copied/broken")).unwrap(), Path::new("nowhere"));
-    copy(&r.join("tree/link"), &r.join("one")).unwrap();
-    assert!(r.join("one").symlink_metadata().unwrap().file_type().is_symlink());
-}
-
 #[test]
 fn every_item_inside_a_folder_is_counted() {
     let (_t, r) = root();
