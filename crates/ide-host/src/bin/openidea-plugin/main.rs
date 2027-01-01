@@ -247,7 +247,7 @@ fn sdk_dependency(explicit: Option<&str>, plugin_dir: &Path) -> Result<String, S
         Some(p) => PathBuf::from(p),
         None => match dunce::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")) {
             Ok(tree) if plugin_dir.starts_with(&tree) => tree.join("sdk/rust/openidea-plugin"),
-            _ => return Ok(format!("{{ git = \"{REPOSITORY}\", tag = \"v{}\" }}", env!("CARGO_PKG_VERSION"))),
+            _ => return Ok(format!("{{ git = \"{REPOSITORY}\", tag = \"v{}\" }}", release())),
         },
     };
     let sdk = dunce::canonicalize(&sdk).map_err(|_| {
@@ -260,7 +260,15 @@ fn sdk_dependency(explicit: Option<&str>, plugin_dir: &Path) -> Result<String, S
     Ok(format!("{{ path = \"{}\" }}", path.to_string_lossy().replace('\\', "/")))
 }
 
-const REPOSITORY: &str = "https://github.com/l0ng-ai/openidea";
+const REPOSITORY: &str = "https://github.com/Pecnikas/openidea-gpui";
+
+/// The version the repository's release tags name: the app's, not this crate's.
+fn release() -> &'static str {
+    include_str!("../../../../ide-gpui/Cargo.toml")
+        .lines()
+        .find_map(|line| line.strip_prefix("version = \"")?.strip_suffix('"'))
+        .expect("crates/ide-gpui/Cargo.toml has a version")
+}
 
 /// `to` relative to `from` when they share a root (keeps packages in a repo movable).
 fn relative(from: &Path, to: &Path) -> Option<PathBuf> {
@@ -448,10 +456,19 @@ fn human_size(bytes: u64) -> String {
 // ---------------------------------------------------------------- link
 
 fn plugins_dir() -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("OPENIDEA_PLUGINS_DIR") {
-        return Ok(PathBuf::from(dir));
+    plugins_dir_in(|name| std::env::var_os(name).map(PathBuf::from))
+}
+
+/// The app's plugins directory, with `var` reading the environment.
+fn plugins_dir_in(var: impl Fn(&str) -> Option<PathBuf>) -> Result<PathBuf, String> {
+    if let Some(dir) = var("OPENIDEA_PLUGINS_DIR") {
+        return Ok(dir);
     }
-    ide_host::data_dirs::data_dir("ai.l0ng.openidea")
+    // As the app reads it: an absolute path only.
+    if let Some(data) = var("OPENIDEA_GPUI_DATA_DIR").filter(|dir| dir.is_absolute()) {
+        return Ok(data.join("plugins"));
+    }
+    ide_host::data_dirs::data_dir(ide_host::data_dirs::APP_ID)
         .map(|d| d.join("plugins"))
         .map_err(|error| format!("{error}; set OPENIDEA_PLUGINS_DIR"))
 }
@@ -889,6 +906,17 @@ mod tests {
     }
 
     #[test]
+    fn plugins_are_linked_in_the_folder_the_app_reads() {
+        let default = plugins_dir_in(|_| None).unwrap();
+        assert!(default.ends_with("io.github.pecnikas.openidea-gpui/plugins"), "{}", default.display());
+        let data = std::env::temp_dir().join("openidea-data");
+        let moved = plugins_dir_in(|name| (name == "OPENIDEA_GPUI_DATA_DIR").then(|| data.clone()));
+        assert_eq!(moved.unwrap(), data.join("plugins"));
+        let named = plugins_dir_in(|name| (name == "OPENIDEA_PLUGINS_DIR").then(|| data.clone()));
+        assert_eq!(named.unwrap(), data);
+    }
+
+    #[test]
     fn new_plugins_depend_on_the_sdk_by_path_only_in_its_source_tree() {
         let tree = dunce::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).unwrap();
         assert_eq!(
@@ -898,8 +926,9 @@ mod tests {
         let outside = dunce::canonicalize(std::env::temp_dir()).unwrap().join("my-plugin");
         assert_eq!(
             sdk_dependency(None, &outside).unwrap(),
-            format!("{{ git = \"https://github.com/l0ng-ai/openidea\", tag = \"v{}\" }}", env!("CARGO_PKG_VERSION"))
+            format!("{{ git = \"https://github.com/Pecnikas/openidea-gpui\", tag = \"v{}\" }}", release())
         );
+        assert!(semver::Version::parse(release()).is_ok(), "{}", release());
         let sdk = tree.join("sdk/rust/openidea-plugin");
         assert!(sdk_dependency(Some(sdk.to_str().unwrap()), &outside).unwrap().starts_with("{ path = "));
         assert!(
