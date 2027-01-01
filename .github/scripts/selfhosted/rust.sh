@@ -19,3 +19,4 @@ rustup default "$version"
 rustup toolchain list | cut -d' ' -f1 | { grep -v "^$version-" || true; } | xargs -r -n1 rustup toolchain uninstall
 printf '[build]\njobs = %s\n' "$3" > "$HOME/.cargo/config.toml"
 rustc --version
+.github/scripts/install-nextest.sh
