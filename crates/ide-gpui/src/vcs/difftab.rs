@@ -60,7 +60,7 @@ pub fn patch(rel: &str, old_rel: Option<&str>, old: &str, new: &str, ignore: Ign
         out.push('\n');
     };
     for group in group_diff_ops(ops, usize::MAX / 2) {
-        let (first, last) = (group.first().unwrap(), group.last().unwrap());
+        let (Some(first), Some(last)) = (group.first(), group.last()) else { continue };
         let (old_range, new_range) =
             (first.old_range().start..last.old_range().end, first.new_range().start..last.new_range().end);
         let start = |range: &std::ops::Range<usize>| if range.is_empty() { range.start } else { range.start + 1 };
