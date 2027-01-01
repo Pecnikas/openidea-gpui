@@ -806,7 +806,7 @@ async fn gopls_large_file_semantic_tokens_by_range() {
     let tokens = mgr.semantic_tokens_range(doc, range, Default::default()).await.unwrap().unwrap();
     let types: Vec<&str> = tokens.data.chunks(5).map(|t| tokens.token_types[t[3] as usize].as_str()).collect();
     assert!(tokens.data.chunks(5).all(|t| (first..=first + 2).contains(&t[0])), "{:?}", tokens.data);
-    for kind in ["function", "parameter", "type", "variable"] {
+    for kind in ["function", "parameter", "type", "property"] {
         assert!(types.contains(&kind), "{kind} missing from {types:?}");
     }
     tokio::time::timeout(Duration::from_secs(10), mgr.shutdown_all()).await.unwrap();
