@@ -172,7 +172,7 @@ pub struct Project {
     /// Git metadata of repositories whose git directory lies outside the project folder.
     pub(crate) git_metadata: Option<Arc<ide_vcs::MetadataWatch>>,
     /// The Plots tool window's folder watch, started by the first Python run ([`crate::ops::plots`]).
-    pub(crate) plots_watch: Mutex<Option<notify::RecommendedWatcher>>,
+    pub(crate) plots_watch: Mutex<Option<crate::ops::plots::DirWatch>>,
     /// Coalesces overlapping `run_configs` detections for this project.
     pub(crate) run_configs_flight: Arc<RunConfigsFlight>,
     /// Coalesces overlapping full `vcs_status` walks for this project.
