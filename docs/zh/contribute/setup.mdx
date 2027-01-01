@@ -44,7 +44,7 @@ cargo run -p ide-gpui
 | `cargo build --release -p ide-gpui -p ide-host --bin openidea-gpui --bin openidea-server` | 构建打包所需的应用和远程开发服务端。 |
 | `packaging/macos/bundle.sh [--dmg]`                        | 把 release 构建打包成 `dist/OpenIDEA GPUI.app`。  |
 | `cargo build -p ide-host --bin openidea-server`            | 远程开发服务端。                                  |
-| `cargo nextest run --workspace` / `cargo test --workspace` | 测试。GPUI 测试会打开窗口：没有显示器的 Linux 上用 `xvfb-run`。 |
+| `cargo test -p <crate> --test <file>` | 运行需要的测试。构建 `ide-gpui` 的单元测试需要 8 GB 以上内存，整个 workspace 需要 32 GB。GPUI 测试会打开窗口：没有显示器的 Linux 上用 `xvfb-run`。 |
 
 ## Worktree
 

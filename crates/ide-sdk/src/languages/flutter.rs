@@ -47,7 +47,7 @@ pub fn version(sdk: &Path) -> Option<FlutterVersion> {
 
 /// The JSON object of `flutter --version --machine`, after anything it printed first.
 fn parse_version(out: &str) -> Option<FlutterVersion> {
-    let json = &out[out.find('{')?..=out.rfind('}')?];
+    let json = out.get(out.find('{')?..=out.rfind('}')?)?;
     serde_json::from_str(json).ok()
 }
 
@@ -106,6 +106,7 @@ mod tests {
             ("3.38.1", Some("stable"), Some("3.10.0"))
         );
         assert_eq!(parse_version("flutter: command not found"), None);
+        assert_eq!(parse_version("sh: } expected before {"), None);
     }
 
     #[test]
