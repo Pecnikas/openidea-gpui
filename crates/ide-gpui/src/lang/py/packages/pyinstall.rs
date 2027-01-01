@@ -10,8 +10,9 @@ use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::{IdeEvent, RequestId, TaskId};
 use ide_host::ops::Channel;
+use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// basedpyright / Pyright, ty, Pyrefly (without the package, without its source, and a former name).
 const MISSING_IMPORT_CODES: [&str; 6] = [
@@ -321,7 +322,7 @@ impl CodeActionProvider for Fixes {
 fn install(view: &mut DocView, package: String, cx: &mut Context<DocView>) {
     static INSTALLING: Mutex<Vec<String>> = Mutex::new(Vec::new());
     {
-        let mut installing = INSTALLING.lock().unwrap();
+        let mut installing = INSTALLING.lock();
         if installing.contains(&package) {
             return;
         }
@@ -358,7 +359,7 @@ fn install(view: &mut DocView, package: String, cx: &mut Context<DocView>) {
     });
     cx.spawn(async move |_, cx| {
         let done = task.await;
-        INSTALLING.lock().unwrap().retain(|p| *p != package);
+        INSTALLING.lock().retain(|p| *p != package);
         let (level, text) = match done {
             Ok(()) => (Level::Info, crate::app::locale::message("Package {name} installed", "name", &package)),
             Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => return,

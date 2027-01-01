@@ -30,7 +30,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// The oldest client supported: one `.svn` folder at the working-copy root, moves in `status --xml`.
@@ -639,47 +639,10 @@ fn exec(
 
 /// English messages for matching, a UTF-8 character set for paths.
 fn locale(cmd: &mut Command) {
-    cmd.env_remove("LC_ALL").env_remove("LANGUAGE").env("LC_MESSAGES", "C").env("LC_CTYPE", utf8_locale());
-}
-
-/// A UTF-8 locale this machine has: the user's own when it is one, else one of `locale -a`.
-fn utf8_locale() -> &'static str {
-    static LOCALE: OnceLock<String> = OnceLock::new();
-    LOCALE.get_or_init(|| {
-        let own = ["LC_ALL", "LC_CTYPE", "LANG"].iter().filter_map(|k| std::env::var(k).ok());
-        let own = own.filter(|v| is_utf8_locale(v));
-        if cfg!(target_os = "macos") {
-            return own.into_iter().next().unwrap_or_else(|| "en_US.UTF-8".into());
-        }
-        // `C.UTF-8` is missing from older glibc: take what is installed.
-        let mut command = Command::new("locale");
-        command.arg("-a");
-        let installed =
-            ide_core::process::prepare(&mut command).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-        let own: Vec<String> = own.collect();
-        pick_utf8_locale(&own, &installed.unwrap_or_default())
-    })
-}
-
-fn is_utf8_locale(name: &str) -> bool {
-    normalized_locale(name).contains("utf8")
-}
-
-/// `ru_RU.UTF-8` in a variable is `ru_RU.utf8` in the list of `locale -a`.
-fn normalized_locale(name: &str) -> String {
-    name.to_ascii_lowercase().replace('-', "")
-}
-
-/// The first of the user's `own` UTF-8 locales that is among the lines of `locale -a`, else the
-/// preferred one of these. A session over SSH names the locales of the other computer, and with one
-/// that is missing svn falls back to ASCII and refuses every other name.
-fn pick_utf8_locale(own: &[String], installed: &str) -> String {
-    let names: Vec<&str> = installed.lines().map(str::trim).filter(|l| is_utf8_locale(l)).collect();
-    let find = |wanted: &str| names.iter().find(|n| normalized_locale(n) == normalized_locale(wanted));
-    if let Some(own) = own.iter().find(|name| names.is_empty() || find(name).is_some()) {
-        return own.clone();
-    }
-    find("C.UTF-8").or_else(|| find("en_US.UTF-8")).or(names.first()).map_or("C.UTF-8", |n| n).to_owned()
+    cmd.env_remove("LC_ALL")
+        .env_remove("LANGUAGE")
+        .env("LC_MESSAGES", "C")
+        .env("LC_CTYPE", ide_core::locale::utf8_locale());
 }
 
 /// svn's stderr as it arrives, and the prompt its unfinished last line is.
@@ -1034,21 +997,6 @@ mod tests {
         assert_eq!(pegged(Path::new("/w/a.txt"), "BASE"), "/w/a.txt@BASE");
         assert_eq!(parse_version("1.15.0\n"), Some((1, 15)));
         assert_eq!(url_target("svn+ssh://ann@host/repo/a@b"), "svn+ssh://ann@host/repo/a@b@");
-    }
-
-    #[test]
-    fn picks_an_installed_utf8_locale() {
-        let pick = |own: &[&str], installed: &str| {
-            pick_utf8_locale(&own.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(), installed)
-        };
-        assert_eq!(pick(&[], "C\nC.utf8\nPOSIX\nen_US.utf8\n"), "C.utf8");
-        assert_eq!(pick(&[], "C\nPOSIX\nen_US.utf8\nde_DE.UTF-8\n"), "en_US.utf8");
-        assert_eq!(pick(&[], "C\nPOSIX\nja_JP.UTF-8\n"), "ja_JP.UTF-8");
-        assert_eq!(pick(&[], "C\nPOSIX\n"), "C.UTF-8");
-        assert_eq!(pick(&["ru_RU.UTF-8"], "C\nC.utf8\nru_RU.utf8\n"), "ru_RU.UTF-8");
-        // Forwarded by SSH, from a Mac and from a machine with other locales.
-        assert_eq!(pick(&["UTF-8", "ru_RU.UTF-8"], "C\nC.utf8\nPOSIX\n"), "C.utf8");
-        assert_eq!(pick(&["ru_RU.UTF-8"], ""), "ru_RU.UTF-8", "no `locale` to ask, as on Alpine");
     }
 
     #[test]

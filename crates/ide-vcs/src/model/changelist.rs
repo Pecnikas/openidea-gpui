@@ -1,6 +1,6 @@
 //! Change lists.
 
-use crate::commit::commit_message::CommitApplySource;
+use crate::model::commit::CommitApplySource;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 

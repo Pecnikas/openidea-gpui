@@ -335,6 +335,10 @@ fn parameters(path: &str) -> String {
     out
 }
 
+fn is_name(c: char) -> bool {
+    c.is_alphanumeric() || c == '_'
+}
+
 /// The `Map…` calls of all files; `prefixes` holds what each extension method's first parameter stands for.
 fn minimal(files: &[File], out: &mut Vec<Endpoint>) {
     let mut prefixes: HashMap<(usize, String), Vec<String>> = HashMap::new();
@@ -343,7 +347,7 @@ fn minimal(files: &[File], out: &mut Vec<Endpoint>) {
         for at in file.src.words("this") {
             let before = file.src.code[..at].trim_end();
             let Some(before) = before.strip_suffix('(') else { continue };
-            let start = before.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
+            let start = before.trim_end_matches(is_name).len();
             let ty = file.src.skip_space(at + 4);
             let param = file.src.skip_space(ty + file.src.word(ty, true).len());
             let body = file.src.code[param..].find('{').and_then(|n| file.src.inside(param + n));
@@ -420,8 +424,7 @@ fn receiver(
     if depth > 16 {
         return none();
     }
-    let word_start =
-        |end: usize| src.code[..end].rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
+    let word_start = |end: usize| src.code[..end].trim_end_matches(is_name).len();
     if before.ends_with(')') {
         // The `(` that this `)` closes: the last one whose match is here.
         let close = before.len() - 1;
@@ -497,6 +500,14 @@ mod tests {
             files.iter().map(|(p, t)| RouteSource { path: PathBuf::from(p).into(), text: (*t).to_owned() }).collect();
         let found = endpoints(&sources);
         found.iter().map(|e| format!("{} {} {}.{}", e.method, e.url, e.controller, e.method_name)).collect()
+    }
+
+    #[test]
+    fn a_name_starts_after_any_character() {
+        let program = "var app = b.Build();\n“app.MapGet(\"/a\", () => 1);\napp.MapGet(\"/b\", () => 1);";
+        let extension = "static class E { static void “More(this App g) { g.MapGet(\"/c\", () => 1); } }";
+        let found = listed(&[("/p/Program.cs", program), ("/p/E.cs", extension)]);
+        assert!(found.iter().any(|e| e.starts_with("GET /b ")), "{found:?}");
     }
 
     #[test]

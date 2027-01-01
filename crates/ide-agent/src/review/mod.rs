@@ -15,6 +15,7 @@ mod tests;
 mod tracking;
 
 use crate::manager::shared::Shared;
+pub use crate::model::AgentReviewFile;
 use crate::model::{AgentTask, Isolation};
 use crate::task::{Task, config};
 use crate::worktree;
@@ -77,20 +78,6 @@ fn advance(base: Option<&str>, before: &str, after: &str, author: Author) -> Opt
 
 fn hunk_count(base: Option<&str>, current: &str) -> usize {
     diff_hunks(base.unwrap_or_default(), current).len()
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentReviewFile {
-    pub path: IpcPath,
-    pub revision: u32,
-    pub hunks: u32,
-    pub new_file: bool,
-    /// A change still waits to learn who made it: the file cannot be decided on meanwhile.
-    pub pending: bool,
-    /// A new file no edit of the agent names: a command of the agent's likely made it, but
-    /// someone else may have. Deleting it is confirmed apart.
-    pub unconfirmed: bool,
 }
 
 /// A file as the client saw it when asking to change its queue entry.

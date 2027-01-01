@@ -223,7 +223,7 @@ impl Git {
         self.exec(label, task, cx, move |this, range, cx| then(this, range, cx));
     }
 
-    /// The log of the commits an update brought in (the web's Update Info tab).
+    /// The log of the commits an update brought in (the Update Info tab).
     pub fn show_update_info(&mut self, cx: &mut Context<Self>) {
         let Some((range, _)) = self.update_info.clone() else { return };
         self.compare = None;

@@ -1,7 +1,6 @@
-//! Log actions that rewrite history (Drop Commit, Squash Commits) and the ones that only add to it (Create Patch,
-//! New Tag). Ports of `rebasePlan.ts` and `rebase.tsx`: a rewrite refuses while a merge, rebase, cherry-pick or revert
-//! is running, refuses commits already on a protected remote branch, asks first when the range is published to the
-//! upstream, and asks before it drops.
+//! Log actions that rewrite history (Drop Commit, Squash Commits) and the ones that only add to it (Create Patch, New
+//! Tag). A rewrite refuses while a merge, rebase, cherry-pick or revert is running, refuses commits already on a
+//! protected remote branch, asks first when the range is published to the upstream, and asks before it drops.
 
 use crate::ui::prompt::{Choice, Level, Prompt};
 use crate::vcs::git::Git;
@@ -92,7 +91,7 @@ pub fn is_protected(patterns: &str, branch: &str) -> bool {
     })
 }
 
-/// Why a tag name cannot be used, as the web's `validateTagName`.
+/// Why a tag name cannot be used.
 pub fn tag_problem(name: &str, existing: &[String]) -> Option<String> {
     let n = name.trim();
     if n.is_empty() {
@@ -453,7 +452,7 @@ impl Git {
         self.exec(label, task, cx, move |this, rewritten, cx| this.done_with_undo(notice, rewritten, cx));
     }
 
-    /// The web's balloon of a rewrite: Undo goes back to the old HEAD while the branch is still at the new one.
+    /// The balloon after a rewrite: Undo goes back to the old HEAD while the branch is still at the new one.
     fn done_with_undo(&self, text: String, rewritten: Option<Rewritten>, cx: &mut Context<Self>) {
         let (Some(rewritten), Ok(overlay)) = (rewritten, self.workspace.read_with(cx, |w, _| w.overlay().clone()))
         else {
@@ -480,7 +479,7 @@ impl Git {
         self.exec("Undoing\u{2026}", task, cx, |this, (), cx| this.done("Undone".into(), cx));
     }
 
-    /// Create Patch: the web's dialog reduced to the destination (a file or the clipboard).
+    /// Create Patch: asks only for the destination (a file or the clipboard).
     pub fn ask_patch(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.selection(&ids);
         let (Some(first), Some(root)) = (selected.first(), self.key.clone()) else { return };
