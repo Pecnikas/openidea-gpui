@@ -591,8 +591,6 @@ pub fn postfix_for(user: &User, language: &str) -> Vec<Postfix> {
         .collect()
 }
 
-impl P<'_> {}
-
 // ---------------------------------------------------------------------------
 // Expansion
 
