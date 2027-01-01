@@ -604,6 +604,7 @@ fn rename_entry(dir: &Path, name: &str) -> IdeResult<()> {
         files: vec![],
     });
     info.name = name.to_string();
+    ide_core::user_file::keep_damaged::<Info>(&dir.join(INFO))?;
     std::fs::write(dir.join(INFO), serde_json::to_vec_pretty(&info).map_err(|e| IdeError::internal(e.to_string()))?)?;
     Ok(())
 }
