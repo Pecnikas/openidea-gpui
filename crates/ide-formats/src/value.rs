@@ -9,6 +9,8 @@ pub type Span = Range<usize>;
 pub struct Node {
     pub span: Span,
     pub data: Data,
+    /// A YAML list with a tag of its own, like GitLab's `!reference [job, script]`: it stands for something else.
+    pub tagged: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -52,7 +54,7 @@ pub enum PlaceKind<'n> {
 
 impl Node {
     pub fn new(span: Span, data: Data) -> Self {
-        Self { span, data }
+        Self { span, data, tagged: false }
     }
 
     pub fn entries(&self) -> &[Entry] {
