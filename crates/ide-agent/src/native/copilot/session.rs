@@ -57,7 +57,7 @@ impl CopilotShim {
         let cwd = str_param(params, "cwd")?;
         let catalog = self.models().await?;
         let defaults = fetch_user_defaults(self.copilot(), &self.args).await;
-        let settings = Settings::new(&catalog, &defaults);
+        let mut settings = Settings::new(&catalog, &defaults);
 
         let mut req = json!({
             "workingDirectory": cwd,
@@ -94,10 +94,18 @@ impl CopilotShim {
             .and_then(Value::as_str)
             .ok_or_else(|| error(codes::INTERNAL_ERROR, "Copilot returned no sessionId"))?
             .to_owned();
-        if let Err(refused) = self.apply_new_session_settings(&session_id, &settings).await {
-            // The window would show settings that Copilot does not follow.
-            let _ = self.call("session.detach", json!({ "sessionId": session_id })).await;
-            return Err(refused);
+        if settings.mode != Mode::Agent
+            && let Err(refused) = self.set_mode(&session_id, settings.mode).await
+        {
+            // The window shows the mode that Copilot is in, without what the refused one brought along.
+            let mode = settings.mode.name();
+            settings.mode = Mode::Agent;
+            settings.allow_all = defaults.allow_all.unwrap_or(false);
+            let text = format!("Copilot did not start in {mode} mode, it works as an agent: {}", refused.message);
+            let _ = self.to_client().notify(crate::acp::openidea::WARNING_NOTIFICATION, json!({ "message": text }));
+        }
+        if settings.allow_all {
+            self.approve_all(&session_id).await;
         }
 
         let ephemeral = params.pointer("/_meta/openidea/ephemeral").and_then(Value::as_bool).unwrap_or(false);
@@ -110,16 +118,6 @@ impl CopilotShim {
         }))
     }
 
-    async fn apply_new_session_settings(&self, session_id: &str, settings: &Settings) -> Result<(), ResponseError> {
-        if settings.mode != Mode::Agent {
-            self.set_mode(session_id, settings.mode).await?;
-        }
-        if settings.allow_all {
-            self.set_approve_all(session_id, true).await?;
-        }
-        Ok(())
-    }
-
     async fn set_mode(&self, session_id: &str, mode: Mode) -> Result<(), ResponseError> {
         self.call("session.mode.set", json!({ "sessionId": session_id, "mode": mode.wire() })).await.map(drop)
     }
@@ -128,6 +126,13 @@ impl CopilotShim {
     async fn set_approve_all(&self, session_id: &str, enabled: bool) -> Result<(), ResponseError> {
         let params = json!({ "sessionId": session_id, "enabled": enabled });
         self.call("session.permissions.setApproveAll", params).await.map(drop)
+    }
+
+    /// Without it Copilot asks, and the questions are answered here (`events.rs`).
+    async fn approve_all(&self, session_id: &str) {
+        if let Err(refused) = self.set_approve_all(session_id, true).await {
+            tracing::warn!("copilot session {session_id} does not approve by itself: {}", refused.message);
+        }
     }
 
     async fn fork_session(self: &Arc<Self>, params: &Value) -> Result<Value, ResponseError> {
@@ -304,9 +309,9 @@ impl CopilotShim {
             let entry = st.sessions.get(session_id).ok_or_else(|| invalid(format!("unknown session {session_id}")))?;
             let mut next = entry.settings.clone();
             next.set(cat, option, value).map_err(invalid)?;
-            Ok::<_, ResponseError>((next, entry.settings.mode, entry.translator.last_used_tokens))
+            Ok::<_, ResponseError>((next, entry.translator.last_used_tokens))
         };
-        let (next_settings, previous_mode, last_used) = match attempt(&catalog) {
+        let (next_settings, last_used) = match attempt(&catalog) {
             Ok(v) => v,
             Err(err) => {
                 // Background refresh may have installed a fresh catalog right before `attempt`.
@@ -344,15 +349,12 @@ impl CopilotShim {
             }
             MODE => {
                 self.set_mode(session_id, next_settings.mode).await?;
-                if next_settings.mode == Mode::Autopilot
-                    && let Err(refused) = self.set_approve_all(session_id, true).await
-                {
-                    // The window keeps showing the mode before.
-                    let _ = self.set_mode(session_id, previous_mode).await;
-                    return Err(refused);
+                if next_settings.mode == Mode::Autopilot {
+                    self.approve_all(session_id).await;
                 }
             }
-            ALLOW_ALL => self.set_approve_all(session_id, next_settings.allow_all).await?,
+            ALLOW_ALL if next_settings.allow_all => self.approve_all(session_id).await,
+            ALLOW_ALL => self.set_approve_all(session_id, false).await?,
             _ => {}
         }
 
