@@ -212,9 +212,9 @@ mod tests {
     fn the_level_of_a_lint_is_set_in_the_manifest_or_clippys_configuration() {
         let manifest = "[package]\nname = \"app\" # mine\n\n[lints.clippy]\ntodo = \"deny\"\n";
         let config = std::cell::RefCell::new(None::<String>);
-        let read = |path: &Path| match path.to_str()? {
-            "/p/Cargo.toml" => Some(manifest.to_owned()),
-            "/p/clippy.toml" => config.borrow().clone(),
+        let read = |path: &Path| match path.strip_prefix("/p").ok()?.to_str()? {
+            "Cargo.toml" => Some(manifest.to_owned()),
+            "clippy.toml" => config.borrow().clone(),
             _ => None,
         };
         let text = "fn f() {\n    let a = 1;\n}\n#[test]\nfn g() {\n    h();\n}\n";

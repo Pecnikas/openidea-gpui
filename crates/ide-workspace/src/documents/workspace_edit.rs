@@ -2249,6 +2249,16 @@ mod tests {
             let link = tmp.path().join("b.txt");
             fs::write(&file, "old\n").unwrap();
             fs::hard_link(&file, &link).unwrap();
+            if locked {
+                use std::os::unix::fs::PermissionsExt;
+                let probe = tmp.path().join("probe");
+                fs::write(&probe, "").unwrap();
+                fs::set_permissions(&probe, fs::Permissions::from_mode(0o444)).unwrap();
+                if fs::OpenOptions::new().write(true).open(&probe).is_ok() {
+                    eprintln!("this user opens a read-only file for writing (root); the locked file is not checked");
+                    continue;
+                }
+            }
             let docs = Documents::new(Arc::new(NullSink), Box::new(|_, _| ide_core::LanguageId::plain_text()));
             docs.apply_workspace_edit(&replace_old(&[&file])).unwrap();
             let id = docs.workspace_edits.lock().next;

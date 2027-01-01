@@ -2,6 +2,11 @@ use crate::{Context, File, Format, check, definition, names, references};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// A path of the project as the tests write it: joined on Windows, it has backslashes.
+fn slashes(path: &Path) -> String {
+    path.to_str().unwrap().replace('\\', "/")
+}
+
 /// The files of a project at `/p`.
 struct Project(BTreeMap<&'static str, String>);
 
@@ -11,7 +16,7 @@ impl Project {
     }
 
     fn read(&self, path: &Path) -> Option<String> {
-        self.0.get(path.to_str()?.strip_prefix("/p/")?).cloned()
+        self.0.get(slashes(path.strip_prefix("/p").ok()?).as_str()).cloned()
     }
 
     fn with<T>(&self, name: &str, ask: impl FnOnce(File<'_>, &Context<'_>) -> T) -> T {
@@ -37,7 +42,7 @@ impl Project {
             found
                 .map(|target| match target.file {
                     Some((path, text)) => {
-                        format!("{}: {}", path.strip_prefix("/p").unwrap().display(), &text[target.span])
+                        format!("{}: {}", slashes(path.strip_prefix("/p").unwrap()), &text[target.span])
                     }
                     None => format!("{}", target.span.start),
                 })
