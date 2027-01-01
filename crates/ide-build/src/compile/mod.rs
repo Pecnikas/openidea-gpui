@@ -3361,41 +3361,59 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn sh_plan(root: &Path, script: &str) -> BuildPlan {
+        BuildPlan {
+            system: BuildSystem::Go,
+            title: "p".into(),
+            steps: vec![BuildStep::new("sh", &["-c", script], root, Format::Go)],
+        }
+    }
+
+    /// Starts a build that runs until `root` has a file `go`, and waits until it has its turn. `log` gets its end.
+    #[cfg(unix)]
+    fn running_build(root: &Path, log: &Arc<Mutex<Vec<&'static str>>>) -> std::thread::JoinHandle<()> {
+        // Gives up after a minute, for a test that fails before it writes `go`.
+        let plan =
+            sh_plan(root, "i=0; while [ ! -e go ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done; touch built");
+        let (root, log) = (root.to_path_buf(), log.clone());
+        let (started, has_turn) = std::sync::mpsc::channel();
+        let build = std::thread::spawn(move || {
+            let result = run(&root, &plan, &CancellationToken::new(), &|e| match e {
+                BuildEvent::Started { .. } => started.send(()).unwrap(),
+                BuildEvent::Output { text, .. } if text.contains("Process finished") => {
+                    log.lock().unwrap().push("first ended")
+                }
+                _ => {}
+            });
+            assert!(result.unwrap().success);
+        });
+        has_turn.recv_timeout(Duration::from_secs(60)).expect("the first build starts");
+        build
+    }
+
+    #[cfg(unix)]
     #[test]
     fn concurrent_builds_of_one_root_wait_for_each_other() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("p");
         std::fs::create_dir_all(&root).unwrap();
-        let long = BuildPlan {
-            system: BuildSystem::Go,
-            title: "p".into(),
-            steps: vec![BuildStep::new("sh", &["-c", "sleep 0.6"], &root, Format::Go)],
-        };
-        let holder_root = root.clone();
-        let holder = std::thread::spawn(move || {
-            run(&holder_root, &long, &CancellationToken::new(), &|_| {}).unwrap();
-        });
-        std::thread::sleep(Duration::from_millis(100));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let first = running_build(&root, &log);
         // The duplicate start of the same project must not compile over the
         // running build's outputs; it waits for the turn.
-        let quick = BuildPlan {
-            system: BuildSystem::Go,
-            title: "p".into(),
-            steps: vec![BuildStep::new("sh", &["-c", "true"], &root, Format::Go)],
-        };
-        let started = Instant::now();
-        let waiting = std::sync::atomic::AtomicBool::new(false);
-        let res = run(&root, &quick, &CancellationToken::new(), &|e| {
-            if matches!(e, BuildEvent::Progress { ref message, .. } if message.starts_with("Waiting for the running build")) {
-                waiting.store(true, std::sync::atomic::Ordering::Relaxed);
+        let second = run(&root, &sh_plan(&root, "test -e built"), &CancellationToken::new(), &|e| match e {
+            // The first build ends only once the second one has said why it has not started.
+            BuildEvent::Progress { message, .. } if message.starts_with("Waiting for the running build") => {
+                log.lock().unwrap().push("second waits");
+                std::fs::write(root.join("go"), "").unwrap();
             }
-        })
-        .unwrap();
-        assert!(res.success);
-        assert!(waiting.load(std::sync::atomic::Ordering::Relaxed), "the waiting build says why it has not started");
-        let waited = started.elapsed();
-        assert!(waited >= Duration::from_millis(450), "the second build waited for the first, took {waited:?}");
-        holder.join().unwrap();
+            BuildEvent::Started { .. } => log.lock().unwrap().push("second starts"),
+            _ => {}
+        });
+        std::fs::write(root.join("go"), "").unwrap();
+        first.join().unwrap();
+        assert_eq!(*log.lock().unwrap(), ["second waits", "first ended", "second starts"]);
+        assert!(second.unwrap().success, "the second build finds what the first one built");
     }
 
     #[cfg(unix)]
@@ -3404,28 +3422,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("p");
         std::fs::create_dir_all(&root).unwrap();
-        let long = BuildPlan {
-            system: BuildSystem::Go,
-            title: "p".into(),
-            steps: vec![BuildStep::new("sh", &["-c", "sleep 0.6"], &root, Format::Go)],
-        };
-        let holder_root = root.clone();
-        let holder = std::thread::spawn(move || {
-            run(&holder_root, &long, &CancellationToken::new(), &|_| {}).unwrap();
-        });
-        std::thread::sleep(Duration::from_millis(100));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let first = running_build(&root, &log);
         let cancel = CancellationToken::new();
         cancel.cancel();
-        let plan = BuildPlan {
-            system: BuildSystem::Go,
-            title: "p".into(),
-            steps: vec![BuildStep::new("sh", &["-c", "true"], &root, Format::Go)],
-        };
-        let started = Instant::now();
-        let error = run(&root, &plan, &cancel, &|_| {}).unwrap_err();
+        let error = run(&root, &sh_plan(&root, "true"), &cancel, &|_| {}).unwrap_err();
         assert_eq!(error.kind, ide_core::error::ErrorKind::Cancelled);
-        assert!(started.elapsed() < Duration::from_millis(450), "cancelled without waiting: {:?}", started.elapsed());
-        holder.join().unwrap();
+        assert!(log.lock().unwrap().is_empty(), "cancelled while the first build still runs");
+        std::fs::write(root.join("go"), "").unwrap();
+        first.join().unwrap();
+        assert_eq!(*log.lock().unwrap(), ["first ended"]);
     }
 
     mod parking_lot_free {
