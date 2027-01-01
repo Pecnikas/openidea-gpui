@@ -8,4 +8,5 @@ pub mod private_temp;
 pub mod real_path;
 pub mod replace;
 pub mod subtrees;
+pub mod user_file;
 pub mod wsl;

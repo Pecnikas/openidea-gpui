@@ -11,7 +11,6 @@ fn link(plugin: &Path, env: &[(&str, &Path)]) {
 }
 
 /// The app reads `OPENIDEA_GPUI_DATA_DIR` and no other variable.
-#[cfg(target_os = "linux")]
 #[test]
 fn plugins_are_linked_where_the_app_looks_for_them() {
     let tmp = tempfile::tempdir().unwrap();

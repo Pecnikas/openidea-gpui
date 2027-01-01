@@ -336,7 +336,7 @@ fn branch_ref(branches: &[Branch], name: String) -> String {
 
 /// `2024-05-17` for a Unix time in milliseconds (UTC).
 pub fn date(ms: f64) -> String {
-    let days = (ms / 86_400_000.0).floor() as i64;
+    let days = (ms / DAY_MS).floor() as i64;
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);

@@ -240,9 +240,25 @@ fn nothing_written_breaks_the_colours() {
     }
 }
 
+/// Whether the time to paint `text` grows with its length, not with the square of it.
+fn takes_one_pass(paint: fn(&str) -> Vec<Paint>, text: &str) -> bool {
+    const PARTS: usize = 16;
+    let timed = |text: &str, times| {
+        let started = std::time::Instant::now();
+        (0..times).for_each(|_| drop(paint(text)));
+        started.elapsed()
+    };
+    // One pass takes some 40 ms in a debug build, a search of the rest at each byte over a second.
+    if timed(text, 1) < std::time::Duration::from_millis(400) {
+        return true;
+    }
+    // A busy machine is as slow with as much text in short pieces.
+    let short = &text[..text.floor_char_boundary(text.len() / PARTS)];
+    (0..5).any(|_| timed(text, 1) < timed(short, PARTS) * 3)
+}
+
 #[test]
 fn very_long_lines_take_one_pass() {
-    let started = std::time::Instant::now();
     for part in [
         "a", "ж", "[", "[a", "a==1", "${", "${A:-", "\"", "\\", "#", " #", "@a ", "*", ",", "=", "'", " \"A", "[a],",
         "A=\"\n",
@@ -252,9 +268,8 @@ fn very_long_lines_take_one_pass() {
             for text in
                 [long.clone(), format!("A={long}"), format!("A=\"{long}"), format!("a;{long}"), format!("a[{long}")]
             {
-                paint(&text);
+                assert!(takes_one_pass(paint, &text), "{:?}…", text.chars().take(20).collect::<String>());
             }
         }
     }
-    assert!(started.elapsed().as_secs() < 30, "{:?}", started.elapsed());
 }

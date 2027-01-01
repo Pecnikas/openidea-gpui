@@ -151,7 +151,7 @@ pub fn vcs_requirement(url: &str) -> String {
 pub fn is_vcs_url(url: &str) -> bool {
     static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)^([A-Za-z0-9][\w.-]*(\[[^\]]*\])?\s*@\s*)?((git|hg|svn|bzr)\+[a-z]+://|bzr\+lp:)\S+$")
-            .unwrap()
+            .expect("a valid pattern")
     });
     RE.is_match(url)
 }

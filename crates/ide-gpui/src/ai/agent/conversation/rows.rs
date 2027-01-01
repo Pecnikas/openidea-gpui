@@ -1,5 +1,5 @@
-//! Rows of the conversation with a shape of their own (`toolEntries.tsx`): an agent's plan, folded to its headline, a
-//! compaction of the conversation, and the context menu of a file a row names.
+//! Rows of the conversation with a shape of their own: an agent's plan, folded to its headline, a compaction of the
+//! conversation, and the context menu of a file a row names.
 
 use super::timeline;
 use crate::ai::agent::{AgentPanel, AgentPanelEvent};

@@ -710,6 +710,20 @@ fn long_java_classpath_is_shortened() {
 /// encoding in `JAVA_TOOL_OPTIONS`, and the notice its JVMs print about it is hidden.
 #[test]
 fn build_tools_get_the_console_encoding_for_every_jvm() {
+    // The encoding is added to the options that are set already: the test runs again in a process that has none.
+    if std::env::var_os("JAVA_TOOL_OPTIONS").is_some() {
+        let module = module_path!().split_once("::").map_or(String::new(), |(_, module)| format!("{module}::"));
+        let name = format!("{module}build_tools_get_the_console_encoding_for_every_jvm");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .env_remove("JAVA_TOOL_OPTIONS")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        // A name that matches no test also exits with 0.
+        assert!(out.status.success() && said.contains("1 passed"), "{name}: {said}");
+        return;
+    }
     let h = harness();
     let mvn = h.root.path().join("mvn");
     let script = "#!/bin/sh\nnotice() { echo \"Picked up JAVA_TOOL_OPTIONS: $JAVA_TOOL_OPTIONS\" >&2; }\n\

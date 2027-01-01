@@ -1,5 +1,5 @@
-//! What new tasks were last started with (`storePersistence.ts`), remembered per project: the agent, its settings and
-//! where the task works. A project without its own choice takes only the agent and model used last.
+//! What new tasks were last started with, remembered per project: the agent, its settings and where the task works. A
+//! project without its own choice takes only the agent and model used last.
 
 use crate::ai::agent::{AgentPanel, Backend};
 use gpui_kit::*;

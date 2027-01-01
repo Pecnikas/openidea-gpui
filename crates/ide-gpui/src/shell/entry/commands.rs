@@ -92,21 +92,24 @@ fn number(name: &str, value: &Path) -> Result<Option<u32>, String> {
     Ok(u32::try_from(number).ok().filter(|n| *n > 0))
 }
 
-/// `path:line[:column]` as compilers and `grep` print it, when there is no file of that whole name.
+/// `path:line[:column]` as compilers and `grep` print it, when there is no file of that whole name. Some tools
+/// (Pylint) count columns from 0.
 fn with_position(arg: &Path) -> Option<(PathBuf, PathBuf)> {
     if arg.exists() {
         return None;
     }
     let split = |text: &str| {
         let (path, number) = text.rsplit_once(':')?;
-        Some((path.to_owned(), number.parse::<u32>().ok().filter(|n| *n > 0)?))
+        Some((path.to_owned(), number.parse::<u32>().ok()?))
     };
     let (path, last) = split(arg.to_str()?)?;
-    if Path::new(&path).is_file() {
-        return Some((path.into(), position(last, 1)));
-    }
-    let (path, line) = split(&path)?;
-    Path::new(&path).is_file().then(|| (path.into(), position(line, last)))
+    let (path, line, column) = if Path::new(&path).is_file() {
+        (path, last, 1)
+    } else {
+        let (path, line) = split(&path)?;
+        (path, line, last.max(1))
+    };
+    (line > 0 && Path::new(&path).is_file()).then(|| (path.into(), position(line, column)))
 }
 
 /// The entry after a file that names a place in it, both counted from 1.
@@ -340,6 +343,10 @@ mod tests {
         // What compilers print.
         assert_eq!(parsed(&[project, &format!("{path}:12")]), at(":12:1"));
         assert_eq!(parsed(&[project, &format!("{path}:12:5")]), at(":12:5"));
+        assert_eq!(parsed(&[project, &format!("{path}:12:0")]), at(":12:1"), "a column counted from 0");
+        for no_line in [format!("{path}:0"), format!("{path}:0:5")] {
+            assert_eq!(parsed(&[&no_line]), Ok(vec![PathBuf::from(&no_line)]));
+        }
         let missing = format!("{project}/none.cs:12");
         assert_eq!(parsed(&[&missing]), Ok(vec![PathBuf::from(&missing)]));
         if !cfg!(windows) {
