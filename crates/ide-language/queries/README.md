@@ -1,4 +1,4 @@
-Outline queries (`<grammar>/outline.scm`), consumed by `src/syntax/outline.rs`.
+Outline queries (`<grammar>/outline.scm`), consumed by `src/syntax/structure/outline.rs`.
 
 Captures: `@def.<kind>` (outline + symbol index), `@outline.<kind>` (outline only),
 `@name` (identifier; several are joined with `.`), `@detail`, `@trait` (Rust impls),
