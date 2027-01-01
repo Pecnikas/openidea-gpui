@@ -196,6 +196,9 @@ fn recursion_counts_total_and_primitive_calls_as_cprofile_does() {
     let p = collect(&spec).unwrap();
     let rec = method(&p, "rec").unwrap();
     assert_eq!((rec.calls, rec.primitive_calls), (Some(51.0), Some(1.0)));
+    // Of itself: every call but the first. Callers have the total first, in every version of yappi.
+    let own = p.calls.iter().find(|c| (c.caller, c.callee) == (rec.frame, rec.frame)).unwrap();
+    assert_eq!(own.calls, 50.0);
 }
 
 #[test]
