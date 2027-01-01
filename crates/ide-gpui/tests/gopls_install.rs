@@ -11,17 +11,26 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+const MONEY: &str = "package money
+
+type Amount int64
+
+// Sum adds up amounts.
+func Sum(amounts ...Amount) Amount {
+	var total Amount
+	for _, a := range amounts {
+		total += a
+	}
+	return total
+}
+";
+
 #[gpui_kit::test]
 #[ignore = "installs gopls over the network"]
 fn installing_gopls_from_the_balloon_starts_it_for_the_open_file(cx: &mut TestAppContext) {
-    let mut rig = rig_prepared(cx, &[], false, |project| {
-        let copy = std::process::Command::new("cp")
-            .arg("-R")
-            .arg("/private/tmp/gpui-check/projects.orig/goshop/.")
-            .arg(project)
-            .status()
-            .unwrap();
-        assert!(copy.success());
+    let files: &[(&str, &[u8])] =
+        &[("go.mod", b"module example.com/shop\n\ngo 1.21\n"), ("money.go", MONEY.as_bytes())];
+    let mut rig = rig_prepared(cx, files, false, |project| {
         // What `main` does at start: the app's tools folder is on PATH before anything is installed there.
         let data = project.parent().unwrap().join("data");
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -29,7 +38,7 @@ fn installing_gopls_from_the_balloon_starts_it_for_the_open_file(cx: &mut TestAp
         unsafe { std::env::set_var("PATH", ide_tools::path_with_tools(&data, &path)) };
     });
     rig.trust();
-    let file = rig.project().join("shop/pkg/money/money.go");
+    let file = rig.project().join("money.go");
     let opened = file.clone();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(opened, None, window, cx)));
     let ws = rig.ws.clone();
@@ -54,7 +63,7 @@ fn installing_gopls_from_the_balloon_starts_it_for_the_open_file(cx: &mut TestAp
         let sink = answer.clone();
         rig.cx.update(|_, cx| {
             let task = backend.call_trusted(cx, move |host, w| async move {
-                ide_host::ops::lsp::lsp_hover(&host, &w, RequestId::next(), doc, Pos::new(12, 6)).await
+                ide_host::ops::lsp::lsp_hover(&host, &w, RequestId::next(), doc, Pos::new(5, 6)).await
             });
             cx.spawn(async move |_| *sink.borrow_mut() = Some(task.await)).detach();
         });

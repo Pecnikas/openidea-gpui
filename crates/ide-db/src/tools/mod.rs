@@ -2,7 +2,7 @@
 //! installed copies, the arguments and environment that connect them like the data source, and
 //! running them.
 
-mod jobs;
+pub(crate) mod jobs;
 pub use jobs::*;
 
 use crate::source::{DataSource, DbDriver, DbSslMode};
