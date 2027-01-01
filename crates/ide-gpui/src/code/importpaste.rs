@@ -42,7 +42,7 @@ const FIX: &str = r"^(?:(?:add|insert|update) (?:an? )?import\b|import\b|from\s+
 const USING: &str = r"^using (?:static )?[\w.]+;$";
 
 fn re(src: &'static str, cell: &'static std::sync::OnceLock<regex::Regex>, case: bool) -> &'static regex::Regex {
-    cell.get_or_init(|| regex::RegexBuilder::new(src).case_insensitive(case).build().unwrap())
+    cell.get_or_init(|| regex::RegexBuilder::new(src).case_insensitive(case).build().expect("a valid pattern"))
 }
 
 /// The unresolved-name problems that lie inside the pasted ranges.
@@ -463,15 +463,17 @@ fn finish(view: &mut DocView, id: u64, found: Vec<Fix>, cx: &mut Context<DocView
         view.pasted = None;
         return;
     }
+    let count = found.len();
+    if let Some(pasted) = &mut view.pasted {
+        pasted.found = found;
+    }
     if smart(view, |s| s.editor.auto_import.imports_on_paste.clone()) == ImportsOnPaste::Always {
-        let all: Vec<usize> = (0..found.len()).collect();
-        view.pasted.as_mut().unwrap().found = found;
+        let all: Vec<usize> = (0..count).collect();
         return apply(view, &all, cx);
     }
     let s = view.state.read(cx);
     let at = s.cursor();
     let b = s.range_to_bounds(&(at..at)).unwrap_or_default();
-    view.pasted.as_mut().unwrap().found = found;
     view.menu = Some(crate::shell::ctxmenu::Menu::Imports(point(b.origin.x, b.origin.y + b.size.height)));
     cx.notify();
 }

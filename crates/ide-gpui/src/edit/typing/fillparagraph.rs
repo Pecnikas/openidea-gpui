@@ -14,7 +14,7 @@ use unicode_segmentation::UnicodeSegmentation;
 
 macro_rules! re {
     ($pattern:expr) => {{
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).unwrap());
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).expect("a valid pattern"));
         &*RE
     }};
 }
@@ -56,7 +56,7 @@ fn line_marker<'a>(token: &str, text: &'a str) -> Option<&'a str> {
     // A word, an emoji, or one opening quote or bracket (`[` opens a tag) and a word.
     static TEXT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"^(?:$|\s|[["`\p{Ps}\p{Pi}]--\[]?[\p{L}\p{N}_]|\p{Emoji_Presentation}|\p{Emoji}\x{FE0F})"#)
-            .unwrap()
+            .expect("a valid pattern")
     });
     let last = token.chars().next_back().filter(|c| !c.is_alphanumeric());
     let rest = text.strip_prefix(token)?;
@@ -195,7 +195,8 @@ struct Comment {
 }
 
 /// A Markdown list item in a comment, up to its text.
-static LIST_ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[-*+•]|[0-9]{1,9}[.)])\s+").unwrap());
+static LIST_ITEM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:[-*+•]|[0-9]{1,9}[.)])\s+").expect("a valid pattern"));
 
 fn is_table_row(text: &str) -> bool {
     text.len() > 1 && text.starts_with('|') && text.ends_with('|')
