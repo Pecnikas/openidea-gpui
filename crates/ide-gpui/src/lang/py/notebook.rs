@@ -22,6 +22,7 @@ use ide_host::Host;
 use ide_host::notebook::NotebookVariable;
 use ide_host::ops;
 use ide_notebook::{NotebookEdit, NotebookSnapshot};
+use parking_lot::Mutex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -731,9 +732,9 @@ impl NotebookView {
         let python = self.python.clone();
         let (tx, mut rx) = unbounded();
         // Kept apart from the bursts: the run can end before its last burst is read.
-        let cut = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let cut = Arc::new(Mutex::new(Vec::<String>::new()));
         let taken = cut.clone();
-        let take_cut = move || std::mem::take(&mut *taken.lock().unwrap());
+        let take_cut = move || std::mem::take(&mut *taken.lock());
         let take_last_cut = take_cut.clone();
         let flushed = self.enqueue(After::Flush, cx);
         // Outputs stream in: the notebook is read again after each burst of them.
@@ -778,7 +779,7 @@ impl NotebookView {
                         this.backend.call_trusted(cx, move |host, w| async move {
                             let channel = ops::Channel::new(move |event: ops::notebook::NotebookOutputEvent| {
                                 if event.kind == "output_truncated" {
-                                    cut.lock().unwrap().push(event.cell.clone());
+                                    cut.lock().push(event.cell.clone());
                                 }
                                 tx.unbounded_send(event).ok();
                             });
