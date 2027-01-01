@@ -33,23 +33,38 @@ pub fn factory(language: &str, path: &Path) -> Option<InputHighlighterFactory> {
     }))
 }
 
-/// The syntax colour of a role. A name has the colour of a key, since it is the key of a table in most of these files;
-/// a command looks as it does in a shell script.
+/// The syntax colour of a role: those of IntelliJ IDEA where it has one. A command looks as it does in a shell script.
 fn name_of(role: Role) -> &'static str {
     match role {
-        Role::Package | Role::Variable => "property",
-        Role::Marker => "variable",
-        Role::Text | Role::Source => "string",
+        // The colour of a property, also in TOML, whose keys have their own.
+        Role::Package | Role::Flag => "constant",
+        Role::Variable | Role::Field => "property",
+        Role::Marker | Role::Extra => "variable",
+        Role::Text | Role::Source | Role::Release => "string",
         Role::Version => "number",
         Role::Range => "operator",
         Role::Muted => "hint",
-        Role::Keyword | Role::ScopeApi => "keyword",
+        Role::Keyword | Role::Distribution => "keyword",
         Role::Separator => "punctuation.delimiter",
         Role::Comment => "comment",
-        Role::Program | Role::Scope => "function",
-        Role::Flag | Role::Extra => "constant",
-        Role::ScopeTest => "attribute",
+        Role::Annotation => "attribute",
+        Role::Program => "function",
+        Role::Marked => "dsl.style4",
+        Role::Extension => "function.extension",
+        Role::Property => "property.extension",
+        Role::Argument => "variable.argument",
     }
+}
+
+/// What paints a script that a language server answers for too: its tokens leave these words alone (`hints.rs`).
+pub fn painter(language: &str, path: &Path) -> Option<crate::paintedhl::Painter> {
+    let script = language == "kotlin" && Manifest::of(path) == Some(Manifest::GradleKotlin);
+    script.then_some(gradle_kotlin as crate::paintedhl::Painter)
+}
+
+fn gradle_kotlin(text: &str) -> crate::paintedhl::Paints {
+    let found = Manifest::GradleKotlin.paints(text).into_iter();
+    found.map(|(span, role)| (span, name_of(role))).collect()
 }
 
 struct ManifestHighlighter {
@@ -212,12 +227,63 @@ mod tests {
         assert!(factory("json", Path::new("a.json")).is_none());
     }
 
+    /// The colours of IntelliJ IDEA's Islands schemes.
+    #[test]
+    fn gradle_scripts_have_the_colours_of_idea() {
+        for (id, marked, extension, property, argument) in
+            [("dark", 0xb3ae60, 0x57aaf7, 0xc77dbb, 0x56c1d6), ("light", 0x800000, 0x00627a, 0x871094, 0x4a86e8)]
+        {
+            let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
+            for (role, colour, italic) in [
+                (Role::Marked, marked, false),
+                (Role::Extension, extension, true),
+                (Role::Property, property, true),
+                (Role::Field, property, false),
+                (Role::Argument, argument, false),
+            ] {
+                let style = theme.style_in("kotlin", name_of(role)).expect("a style");
+                assert_eq!(style.color, Some(gpui_kit::rgb(colour).into()), "{role:?} in {id}");
+                assert_eq!(style.font_style == Some(gpui_kit::FontStyle::Italic), italic, "{role:?} in {id}");
+            }
+            let key = theme.style_in("toml", "property").and_then(|s| s.color);
+            assert_eq!(key, theme.style("keyword").and_then(|s| s.color), "keys of TOML in {id}");
+        }
+    }
+
+    #[test]
+    fn scripts_keep_their_colours_when_a_server_answers() {
+        let painter = painter("kotlin", Path::new("a/build.gradle.kts")).unwrap();
+        assert_eq!(painter("plugins { application }"), [(0..7, "dsl.style4"), (10..21, "property.extension")]);
+        assert!(super::painter("kotlin", Path::new("A.kt")).is_none());
+        assert!(super::painter("groovy", Path::new("build.gradle")).is_none(), "no server colours it");
+    }
+
     #[test]
     fn every_role_has_a_colour_in_every_scheme() {
         use Role::*;
         let roles = [
-            Package, Text, Version, Range, Extra, Source, Muted, Keyword, Separator, Comment, Variable, Marker,
-            Program, Flag, Scope, ScopeApi, ScopeTest,
+            Package,
+            Text,
+            Version,
+            Range,
+            Extra,
+            Source,
+            Distribution,
+            Release,
+            Annotation,
+            Muted,
+            Keyword,
+            Separator,
+            Comment,
+            Variable,
+            Marker,
+            Program,
+            Flag,
+            Marked,
+            Extension,
+            Property,
+            Field,
+            Argument,
         ];
         for id in ["light", "dark", "dark-hc", "solarized-light", "solarized-dark"] {
             let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
