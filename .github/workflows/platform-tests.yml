@@ -1,5 +1,5 @@
 name: Windows and macOS tests
-# Temporary: looks at the self-hosted runner, changes nothing. Not for merging.
+# Temporary: empties the build folder our own test jobs left on the runner. Not for merging.
 on:
   workflow_dispatch:
     inputs:
@@ -14,16 +14,15 @@ jobs:
     steps:
       - shell: bash
         run: |
-          set +e
-          . /etc/os-release; echo "system: $ID $VERSION_ID, glibc $(ldd --version | head -1 | grep -o '[0-9.]*$'), $(uname -m)"
-          echo "processor: $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2), threads $(nproc)"
-          echo "memory GB: $(awk '/MemTotal/{print int($2/1048576)}' /proc/meminfo), free $(awk '/MemAvailable/{print int($2/1048576)}' /proc/meminfo), swap $(awk '/SwapTotal/{print int($2/1048576)}' /proc/meminfo)"
-          echo "disk GB free: work $(df -BG --output=avail . | tail -1), tmp $(df -BG --output=avail /tmp | tail -1), root $(df -BG --output=avail / | tail -1)"
-          echo "root: $([ "$(id -u)" = 0 ] && echo yes || echo no), sudo without a password: $(sudo -n true 2>/dev/null && echo yes || echo no)"
-          echo "container: $([ -f /.dockerenv ] && echo docker || (grep -qaE 'lxc|container=' /proc/1/environ 2>/dev/null && echo yes || echo no)), wsl: $(grep -qi microsoft /proc/version && echo yes || echo no)"
-          echo "ptrace_scope: $(cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null)"
-          for t in gcc clang cmake make pkg-config git jq unzip xvfb-run Xvfb rustup cargo node npm python3 java mvn gradle go dotnet docker svn lldb-dap lldb sqlite3 zstd curl xdotool google-chrome chromium; do command -v $t >/dev/null && printf '%s ' "$t" || printf '[no %s] ' "$t"; done; echo
-          for p in libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev subversion mesa-vulkan-drivers; do dpkg -s $p >/dev/null 2>&1 && printf '%s ' "$p" || printf '[no %s] ' "$p"; done; echo
-          echo "variables: JAVA_HOME=$([ -n "$JAVA_HOME" ] && echo set || echo none) CARGO_TARGET_DIR=$([ -n "$CARGO_TARGET_DIR" ] && echo set || echo none) RUSTUP_HOME=$([ -n "$RUSTUP_HOME" ] && echo set || echo none)"
-          echo "would be deleted by Free disk space: $(ls -d /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL 2>/dev/null | tr '\n' ' ')"
-          echo "runner: $RUNNER_ENVIRONMENT $(ls /opt/hostedtoolcache 2>/dev/null | tr '\n' ' ')"
+          set -u
+          d=/var/lib/openidea-ci/target
+          [ -d "$d" ] && [ ! -L "$d" ] || { echo "result: no such folder"; exit 0; }
+          echo "result before: $(du -sm "$d" | cut -f1) MB, free $(df -BG --output=avail "$d" | tail -1)"
+          echo "result holds: $(ls -A "$d" | tr '\n' ' ')"
+          for f in "$d"/* "$d"/.[!.]*; do
+            case ${f##*/} in
+              debug | release | tmp | CACHEDIR.TAG | .rustc_info.json | .rustdoc_fingerprint.json | doc) rm -rf -- "$f" ;;
+            esac
+          done
+          echo "result left: $(ls -A "$d" | tr '\n' ' ')"
+          echo "result after: $(du -sm "$d" | cut -f1) MB, free $(df -BG --output=avail "$d" | tail -1)"
