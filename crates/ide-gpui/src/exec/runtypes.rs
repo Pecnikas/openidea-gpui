@@ -1,7 +1,7 @@
 //! The per-type forms of the run configuration dialog (web: `features/run/types.ts`, `goTypes.ts`,
 //! `pythonTypes.ts`, `jvmTypes.ts`): each type has fields stored in `params`, and the command line they produce.
 
-use crate::run::join_args;
+use crate::exec::run::join_args;
 use ide_run::RunConfig;
 use ide_run::import::split_args;
 use std::collections::BTreeMap;
@@ -409,7 +409,7 @@ static PYTHON: Type = Type {
         only(req("module", "Module"), |q| p(q, "mode") == "module"),
         f("args", "Arguments"),
         Field { control: Control::Interpreter, ..f("interpreter", "Interpreter") },
-        only(req("command", "Command"), crate::python::custom_command_visible),
+        only(req("command", "Command"), crate::lang::py::python::custom_command_visible),
         f("interpreterOptions", "Interpreter options"),
         f("runnerArgs", "Runner arguments"),
     ],
@@ -462,7 +462,7 @@ static DJANGO: Type = Type {
         f("port", "Port"),
         f("options", "Additional options"),
         Field { control: Control::Interpreter, ..f("interpreter", "Interpreter") },
-        only(req("command", "Command"), crate::python::custom_command_visible),
+        only(req("command", "Command"), crate::lang::py::python::custom_command_visible),
         f("runnerArgs", "Runner arguments"),
     ],
     line: |q| {
@@ -512,7 +512,7 @@ static SPHINX: Type = Type {
         f("builder", "Builder"),
         f("options", "Additional options"),
         Field { control: Control::Interpreter, ..f("interpreter", "Interpreter") },
-        only(req("command", "Command"), crate::python::custom_command_visible),
+        only(req("command", "Command"), crate::lang::py::python::custom_command_visible),
         f("runnerArgs", "Runner arguments"),
     ],
     line: |q| {
@@ -1649,8 +1649,8 @@ static FLUTTER: Type = Type {
         f("arguments", "Additional run arguments"),
         f("attachArguments", "Additional attach arguments"),
     ],
-    line: |q| line("flutter", crate::flutter::arguments(q)),
-    from: crate::flutter::form,
+    line: |q| line("flutter", crate::lang::mobile::flutter::arguments(q)),
+    from: crate::lang::mobile::flutter::form,
 };
 
 static ANDROID: Type = Type {
@@ -1693,7 +1693,7 @@ static ANDROID: Type = Type {
             p(q, "activity").trim(),
             &adb(),
             p(q, "debug"),
-            crate::android::apk::executable(),
+            crate::lang::mobile::android::apk::executable(),
         ];
         Line {
             command: "sh".into(),
@@ -2275,7 +2275,7 @@ static XCODE: Type = Type {
 
 /// Tests the running Unity Editor runs (`run::unity`): there is no command line.
 static UNITY_TEST: Type = Type {
-    id: crate::run::unity::TEST,
+    id: crate::exec::run::unity::TEST,
     label: "Unity Tests",
     owns_cwd: false,
     defaults: &[("mode", "editMode")],
@@ -2334,7 +2334,7 @@ static GPUI: Type = Type {
 
 /// What the running Unity Editor writes to its Console.
 static UNITY_CONSOLE: Type = Type {
-    id: crate::run::unity::CONSOLE,
+    id: crate::exec::run::unity::CONSOLE,
     label: "Unity Console",
     owns_cwd: false,
     defaults: &[],
@@ -2448,7 +2448,7 @@ impl Type {
         }
         let had_backtrace = self.form_params(&config).is_some_and(|q| !p(&q, "backtrace").is_empty());
         config.extras.params = params;
-        if matches!(self.id, "junit" | crate::run::unity::TEST) {
+        if matches!(self.id, "junit" | crate::exec::run::unity::TEST) {
             config.is_test = true;
         }
         if self.id == "rustc" {
@@ -3350,7 +3350,7 @@ mod tests {
     #[test]
     fn android_debug_is_refused_on_windows_with_the_way_to_attach() {
         let run = android_app();
-        let launched = crate::jvmagent::launch(&run, None, None).expect("an Android debug launch");
+        let launched = crate::lang::jvm::jvmagent::launch(&run, None, None).expect("an Android debug launch");
         for (config, debug) in [(&run, true), (&launched, false)] {
             let why = unavailable(config, debug, true, || true).expect("refused on Windows");
             assert!(why.contains("Debug") && why.contains("Attach Debugger to Android Process"), "{why}");
@@ -3385,7 +3385,7 @@ mod tests {
         params.insert("package".into(), "com.example.app".into());
         let app = ANDROID.apply(config("android", "", &[]), params);
         assert!(app.command.contains("gradle") || app.args.iter().any(|a| a.contains("gradle")));
-        assert!(!crate::testtree::recognised(&app));
+        assert!(!crate::testing::testtree::recognised(&app));
     }
 
     #[test]

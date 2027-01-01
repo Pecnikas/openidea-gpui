@@ -2,8 +2,8 @@
 //! `.properties` file, XML elements with nothing between their tags, and names a Gradle version catalog does not declare.
 
 use crate::backend::BackendEvent;
-use crate::editor::DocView;
-use crate::pyintent::{Carried, stamp};
+use crate::edit::editor::DocView;
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, Severity};
@@ -89,8 +89,8 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
                 .iter()
                 .map(|f| Diagnostic {
                     range: ide_core::Range::new(
-                        crate::lsp::pos_at(&lines, f.range.start),
-                        crate::lsp::pos_at(&lines, f.range.end),
+                        crate::code::lsp::pos_at(&lines, f.range.start),
+                        crate::code::lsp::pos_at(&lines, f.range.end),
                     ),
                     severity: Severity::Warning,
                     message: f.message.clone(),
@@ -181,7 +181,7 @@ fn trailing_spaces(text: &str) -> Vec<Found> {
     let mut add = |from: usize, to: usize| {
         if let Some(at) = spaces_at_end(&text[from..to]) {
             let range = from + at..to;
-            let message = crate::locale::text("Trailing spaces").to_string();
+            let message = crate::app::locale::text("Trailing spaces").to_string();
             found.push(Found { range: range.clone(), message, fix: Some(("Remove trailing spaces", range, "")) });
         }
     };
@@ -228,7 +228,7 @@ fn empty_elements(text: &str) -> Vec<Found> {
         let end = text.len() - after.len();
         found.push(Found {
             range: tag.start()..end,
-            message: crate::locale::text("XML tag has empty body").to_string(),
+            message: crate::app::locale::text("XML tag has empty body").to_string(),
             fix: None,
         });
     }
@@ -272,11 +272,14 @@ fn undeclared(text: &str) -> Vec<(String, bool, Range<usize>)> {
 /// script can add entries, `library("x", …)` next to `from(…)`, so the names it mentions are left out.
 fn unresolved_references(path: &Path, root: &Path, text: &str) -> Vec<Found> {
     static LITERAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"\n]*)"|'([^'\n]*)'"#).unwrap());
-    let builds = [crate::catalog::build_root(path, root), crate::catalog::build_root(&root.join("x"), root)];
+    let builds = [
+        crate::lang::jvm::build::catalog::build_root(path, root),
+        crate::lang::jvm::build::catalog::build_root(&root.join("x"), root),
+    ];
     let is_catalog = |(dir, settings): &(std::path::PathBuf, Option<String>)| {
         path == dir.join("gradle/libs.versions.toml")
-            || crate::catalog::declared_catalogs(settings.as_deref().unwrap_or("")).iter().any(|d| {
-                matches!(d, crate::catalog::Declared::File { file, .. } if path == dir.join(file.trim_start_matches("./")))
+            || crate::lang::jvm::build::catalog::declared_catalogs(settings.as_deref().unwrap_or("")).iter().any(|d| {
+                matches!(d, crate::lang::jvm::build::catalog::Declared::File { file, .. } if path == dir.join(file.trim_start_matches("./")))
             })
     };
     if !builds.iter().any(is_catalog) {
@@ -295,7 +298,7 @@ fn unresolved_references(path: &Path, root: &Path, text: &str) -> Vec<Found> {
             } else {
                 "Library '{name}' is not declared in this catalog"
             };
-            Found { range, message: crate::locale::message(message, "name", &name), fix: None }
+            Found { range, message: crate::app::locale::message(message, "name", &name), fix: None }
         })
         .collect()
 }
@@ -323,7 +326,10 @@ impl CodeActionProvider for Fix {
             let found = cx.update(|cx| {
                 let v = view.upgrade()?.read(cx);
                 let producer = of(v)?;
-                let on = crate::inspections::is_on(&crate::inspections::profile_of(&v.backend.effective()), producer);
+                let on = crate::code::analysis::inspections::is_on(
+                    &crate::code::analysis::inspections::profile_of(&v.backend.effective()),
+                    producer,
+                );
                 (on && v.configinspect.found.0 == stamp(&text)).then(|| v.configinspect.found.1.clone())
             });
             let here = found.unwrap_or_default().into_iter();
@@ -333,7 +339,7 @@ impl CodeActionProvider for Fix {
                 let edits = vec![(range.start, range.end, insert.to_owned())];
                 let carried = Carried { stamp: stamp(&text), edits, select: (caret, caret), also: None };
                 lsp_types::CodeAction {
-                    title: crate::locale::text(title).to_string(),
+                    title: crate::app::locale::text(title).to_string(),
                     kind: Some(lsp_types::CodeActionKind::QUICKFIX),
                     is_preferred: Some(true),
                     data: serde_json::to_value(carried).ok(),
@@ -352,7 +358,7 @@ impl CodeActionProvider for Fix {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        crate::pyintent::perform(state, action, window, cx);
+        crate::lang::py::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }

@@ -40,7 +40,8 @@ fn is_maven_test_goal(a: &str) -> bool {
 
 pub fn is_gradle_jvm_task(a: &str) -> bool {
     let task = a.rsplit(':').next().unwrap_or(a);
-    matches!(task, "test" | "bootRun" | "run" | "integrationTest" | "check") || crate::android::unittests::is_task(task)
+    matches!(task, "test" | "bootRun" | "run" | "integrationTest" | "check")
+        || crate::lang::mobile::android::unittests::is_task(task)
 }
 
 /// A Maven goal that runs the application in Maven's own JVM (`tomcat7:run`, `exec:java`).
@@ -97,7 +98,7 @@ pub fn launch(config: &RunConfig, pinned: Option<u16>, script: Option<&str>) -> 
         }
         params.insert("debug".into(), "true".into());
         out.allow_parallel = false;
-        return Some(crate::runtypes::type_for("android")?.apply(out, params));
+        return Some(crate::exec::runtypes::type_for("android")?.apply(out, params));
     }
     if is_maven(config) {
         if args

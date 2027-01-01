@@ -263,7 +263,7 @@ fn carry(files: &mut Files, lost: &mut Vec<Lost>, path: &Path, old: &str, new: &
                 path: path.to_path_buf(),
                 bp: Bp { state: None, ..bp },
                 len: old.len(),
-                hash: crate::recovery::hash(old),
+                hash: crate::app::recovery::hash(old),
             }),
         }
     }
@@ -276,7 +276,7 @@ fn bring_back(files: &mut Files, lost: &mut Vec<Lost>, path: &Path, text: &str) 
     if !lost.iter().any(|l| l.path == path && l.len == text.len()) {
         return false;
     }
-    let hash = crate::recovery::hash(text);
+    let hash = crate::app::recovery::hash(text);
     let list = files.entry(path.to_path_buf()).or_default();
     let before = list.len();
     lost.retain(|l| {
@@ -930,7 +930,9 @@ impl Breakpoints {
     pub fn toggle_watchpoint(&mut self, data_id: String, label: String, cx: &mut Context<Self>) {
         match self.others.watchpoints.iter().position(|w| w.data_id == data_id) {
             Some(at) => self.remove_watchpoint(at, cx),
-            None => self.add_watchpoint(data_id, label, "write", Some(crate::javadebug::JAVA_ADAPTER), cx),
+            None => {
+                self.add_watchpoint(data_id, label, "write", Some(crate::lang::jvm::java::javadebug::JAVA_ADAPTER), cx)
+            }
         }
     }
 

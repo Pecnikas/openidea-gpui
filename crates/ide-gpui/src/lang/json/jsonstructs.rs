@@ -1,16 +1,16 @@
 //! Paste JSON as Structs: the clipboard's JSON in an editable field, the types inferred from it with a name each
 //! (renaming one renames every use), the places the sample does not decide, the output option of the language
 //! (serde for Rust) and a preview of the code that Insert adds to the file as one edit. The sample is read on the
-//! background executor and a result that a later edit made stale is dropped. The conversion is [`crate::jsontypes`],
-//! the language [`crate::jsonrust`].
+//! background executor and a result that a later edit made stale is dropped. The conversion is [`crate::lang::json::jsontypes`],
+//! the language [`crate::lang::rust::jsonrust`].
 
-use crate::dialog;
-use crate::editor::DocView;
-use crate::jsontypes::{self, Choice, JsonError, Lang, Picks, Tree, Why};
-use crate::locale;
-use crate::syntax::LineStyles;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::app::locale;
+use crate::edit::editor::DocView;
+use crate::edit::paint::syntax::LineStyles;
+use crate::lang::json::jsontypes::{self, Choice, JsonError, Lang, Picks, Tree, Why};
+use crate::shell::workspace::Workspace;
+use crate::ui::dialog;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -323,7 +323,7 @@ impl JsonStructsDialog {
             None => String::new(),
         };
         let lines: Vec<String> = self.code.lines().take(SHOWN_LINES).map(str::to_owned).collect();
-        self.styles = crate::syntax::line_styles(self.lang.syntax(), &lines, cx);
+        self.styles = crate::edit::paint::syntax::line_styles(self.lang.syntax(), &lines, cx);
         cx.notify();
     }
 

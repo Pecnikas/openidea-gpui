@@ -1,7 +1,7 @@
 //! Debug on a Go configuration with a run target (SSH host, Docker image or Compose service): the run starts the
 //! program under Delve there (`ide_remote::delve`), the output announces the project folder and Delve's port, and the
 //! debugger attaches as Go Remote does, with the local checkout mapped to that folder.
-use crate::prompt::{Choice, Prompt};
+use crate::ui::prompt::{Choice, Prompt};
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use ide_core::remote_settings::{RunTarget, RunTargetKind};
 use ide_remote::delve::{DELVE_MISSING, DELVE_MODULE, GO_DEBUG_FOLDER, INSTALL_PARAM};
@@ -26,7 +26,7 @@ pub enum Event {
     /// The target has no Delve and the run may not install it.
     Missing,
     /// The run ended; `None` when it never started.
-    Ended(Option<crate::run::Exit>),
+    Ended(Option<crate::exec::run::Exit>),
     /// Stop was pressed in Debug while waiting.
     Cancelled,
     Timeout,
@@ -153,7 +153,7 @@ pub fn run_config(config: &RunConfig, root: &str, install: bool) -> Result<RunCo
         ));
     }
     let mut run = match config.extras.params.contains_key("goKind") {
-        true => crate::launch::go_form_plain(config, root),
+        true => crate::exec::launch::go_form_plain(config, root),
         false => config.clone(),
     };
     if !config.extras.params.contains_key("goKind") {

@@ -2,7 +2,7 @@
 //! restarts sourcekit-lsp when the developer directory changes.
 
 use super::sdk_picker;
-use crate::settings::{Opt, PageSpec, Section, groups};
+use crate::config::settings::{Opt, PageSpec, Section, groups};
 use ide_sdk::SdkKind;
 
 pub(super) fn page() -> PageSpec {

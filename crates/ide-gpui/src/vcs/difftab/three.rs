@@ -121,7 +121,7 @@ impl DiffTab {
                 let t = this.three.as_ref().unwrap();
                 let p = *theme::palette(cx);
                 let (font, _) = theme::code_font();
-                let (size, height) = (crate::viewopts::code_size(), crate::viewopts::code_line_height());
+                let (size, height) = (crate::shell::viewopts::code_size(), crate::shell::viewopts::code_line_height());
                 range
                     .filter_map(|i| Some((i, t.rows.get(i)?)))
                     .map(|(i, row)| {

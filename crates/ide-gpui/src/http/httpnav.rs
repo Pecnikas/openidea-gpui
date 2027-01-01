@@ -57,7 +57,7 @@ pub fn target_at(text: &str, offset: usize) -> Option<Target> {
     let found = LINE.captures(line)?;
     let (method, url) = (found.get(1).map(|m| m.as_str()), found.get(2)?);
     // `NOTE: /a` in a body: an extension method has to stand where a request starts.
-    if method.is_some_and(|m| !standard(m)) && !crate::httpedit::at_directive(&text[..start]) {
+    if method.is_some_and(|m| !standard(m)) && !crate::http::httpedit::at_directive(&text[..start]) {
         return None;
     }
     // A `{{host}}` variable stands for the scheme and host only before a path.

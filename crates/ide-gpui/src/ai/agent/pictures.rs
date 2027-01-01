@@ -146,7 +146,7 @@ impl AgentPanel {
                     None => {
                         let name = name.unwrap_or_else(|| "image".into());
                         this.error = Some(
-                            crate::locale::message(
+                            crate::app::locale::message(
                                 "{name} can't be attached: it is too large or damaged",
                                 "name",
                                 &name,

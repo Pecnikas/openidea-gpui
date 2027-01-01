@@ -2,7 +2,7 @@
 //! `\(…\)` and `\[…\]`.
 
 use super::parsed;
-use crate::actions::{Out, Sel};
+use crate::edit::actions::{Out, Sel};
 use ide_core::editor_settings::SmartKeysSettings;
 use regex::Regex;
 use std::sync::LazyLock;
@@ -199,7 +199,7 @@ mod tests {
                     caret += open.len();
                 }
                 Some(Typed::Edit(out)) => {
-                    text = crate::actions::splice(&text, &out.edits);
+                    text = crate::edit::actions::splice(&text, &out.edits);
                     caret = out.sels[0].head;
                 }
                 None => {
@@ -273,7 +273,7 @@ mod tests {
         let sels = [Sel { anchor: 0, head: 1 }, Sel { anchor: 3, head: 2 }];
         let mut keys = SmartKeysSettings::default();
         let Some(Typed::Edit(out)) = typed("latex", "a b", &sels, '$', &keys) else { panic!("an edit") };
-        assert_eq!(crate::actions::splice("a b", &out.edits), "$a$ $b$");
+        assert_eq!(crate::edit::actions::splice("a b", &out.edits), "$a$ $b$");
         assert_eq!((out.sels[0], out.sels[1]), (Sel { anchor: 1, head: 2 }, Sel { anchor: 6, head: 5 }));
         keys.surround_selection = false;
         assert_eq!(typed("latex", "a b", &sels, '$', &keys), None);

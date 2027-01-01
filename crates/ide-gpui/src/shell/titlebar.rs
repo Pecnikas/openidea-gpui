@@ -2,9 +2,9 @@
 //! popup frame shared with the branch and run widgets.
 
 use crate::backend::Backend;
-use crate::icons;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 use ide_workspace::recent::RecentProject;
@@ -34,7 +34,7 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
     WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: None,
-        tabbing_identifier: crate::wintabs::tabbing_identifier(),
+        tabbing_identifier: crate::shell::wintabs::tabbing_identifier(),
         app_id: app_id(),
         ..gpui_kit::component::TitleBar::window_options()
     }
@@ -55,7 +55,7 @@ pub fn bar(window: &Window, project: Option<&str>, cx: &App) -> gpui_kit::compon
         .pl(lights)
         .pr(px(0.))
         .border_b_0()
-        .bg(crate::look::title_background(cx.global::<theme::Setting>(), project, theme::palette(cx)))
+        .bg(crate::ui::look::title_background(cx.global::<theme::Setting>(), project, theme::palette(cx)))
 }
 
 /// IDEA's avatar initials (`projectInitials` of the web version).

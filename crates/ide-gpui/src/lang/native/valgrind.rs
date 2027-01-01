@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use ide_run::RunConfig;
 
-use crate::sanitizers::{Frame, Report, Sanitizer, Trace};
+use crate::lang::native::sanitizers::{Frame, Report, Sanitizer, Trace};
 
 /// The param that names the XML file of a configuration run under Valgrind.
 pub const XML_PARAM: &str = "valgrindXml";
@@ -81,7 +81,7 @@ fn frame(index: u32, body: &str, root: Option<&Path>) -> Frame {
         (None, file) => file,
         (Some(_), None) => None,
     };
-    let project = file.as_deref().is_some_and(|f| crate::sanitizers::in_project(f, root, None));
+    let project = file.as_deref().is_some_and(|f| crate::lang::native::sanitizers::in_project(f, root, None));
     Frame {
         index,
         function: field("fn").unwrap_or_default(),

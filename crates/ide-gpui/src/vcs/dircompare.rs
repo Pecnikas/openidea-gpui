@@ -3,11 +3,11 @@
 //! match the other.
 
 use crate::backend::Backend;
-use crate::difftab::DiffTab;
-use crate::git::Git;
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
+use crate::vcs::difftab::DiffTab;
+use crate::vcs::git::Git;
 use gpui_kit::base::actions::Confirm;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
@@ -336,11 +336,11 @@ impl DirCompareDialog {
         let (title, body) = match replaced.as_slice() {
             [] => return self.copy(to_right, cx),
             [row] => (
-                crate::locale::messages(
+                crate::app::locale::messages(
                     if to_right { "Replace {name} on the right?" } else { "Replace {name} on the left?" },
                     &[("name", row.name())],
                 ),
-                crate::locale::messages(
+                crate::app::locale::messages(
                     if to_right {
                         "{path} on the right is replaced by the one on the left; this cannot be undone."
                     } else {
@@ -352,12 +352,12 @@ impl DirCompareDialog {
             rows => {
                 let n = rows.len().to_string();
                 (
-                    crate::locale::message(
+                    crate::app::locale::message(
                         if to_right { "Replace {n} files on the right?" } else { "Replace {n} files on the left?" },
                         "n",
                         &n,
                     ),
-                    crate::locale::text("They are replaced by the ones on the other side; this cannot be undone.")
+                    crate::app::locale::text("They are replaced by the ones on the other side; this cannot be undone.")
                         .to_string(),
                 )
             }
@@ -388,9 +388,9 @@ impl DirCompareDialog {
         }
         let rows = self.deleted();
         let title = match rows.as_slice() {
-            [row] => crate::locale::message("Delete {name}?", "name", row.name()),
-            rows => crate::locale::message("Delete {name}?", "name", &{
-                crate::locale::message("{n} files", "n", &rows.len().to_string())
+            [row] => crate::app::locale::message("Delete {name}?", "name", row.name()),
+            rows => crate::app::locale::message("Delete {name}?", "name", &{
+                crate::app::locale::message("{n} files", "n", &rows.len().to_string())
             }),
         };
         let body = rows.iter().take(10).map(|r| r.path.as_str()).collect::<Vec<_>>().join("\n");
@@ -633,9 +633,9 @@ impl DirCompareDialog {
             Status::Equal => p.fg,
         };
         let icon = if row.dir {
-            crate::icons::icon("folder", metrics::ICON, cx).into_any_element()
+            crate::ui::icons::icon("folder", metrics::ICON, cx).into_any_element()
         } else {
-            crate::icons::file_icon(row.name(), metrics::ICON, cx).into_any_element()
+            crate::ui::icons::file_icon(row.name(), metrics::ICON, cx).into_any_element()
         };
         div()
             .id(("dircompare-row", i))

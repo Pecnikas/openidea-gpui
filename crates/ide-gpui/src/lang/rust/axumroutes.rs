@@ -1,10 +1,10 @@
 //! Axum routes that compile and panic when the program starts (`ide_host::ops::routes`): marked while typing, without
 //! the language server. The path that is meant is offered in Show Context Actions.
 
+use crate::app::locale::{messages, text as tr};
 use crate::backend::BackendEvent;
-use crate::editor::DocView;
-use crate::locale::{messages, text as tr};
-use crate::pyintent::{Carried, stamp};
+use crate::edit::editor::DocView;
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, Severity};
@@ -92,7 +92,7 @@ fn publish(view: &mut DocView, of: u64, found: Vec<RouteProblem>, cx: &mut Conte
     let root = view.backend.host.project_root(&view.backend.window).ok();
     let text = view.state.read(cx).text().clone();
     view.axumroutes.marked = !found.is_empty();
-    let at = |pos| crate::lsp::offset_of(&text, pos);
+    let at = |pos| crate::code::lsp::offset_of(&text, pos);
     // The quotes stay.
     let inside = |p: &RouteProblem| at(p.range.start) + 1..at(p.range.end).saturating_sub(1);
     let fixes = found.iter().filter_map(|p| Some((inside(p), p.fix.clone()?))).collect();
@@ -150,14 +150,17 @@ impl CodeActionProvider for Fix {
             // Show Quick Fixes asks from inside the view's own update: it is read once that is over.
             let found = cx.update(|cx| {
                 let v = view.upgrade()?.read(cx);
-                let on = crate::inspections::is_on(&crate::inspections::profile_of(&v.backend.effective()), PRODUCER);
+                let on = crate::code::analysis::inspections::is_on(
+                    &crate::code::analysis::inspections::profile_of(&v.backend.effective()),
+                    PRODUCER,
+                );
                 (on && v.axumroutes.fixes.0 == stamp(&text)).then(|| v.axumroutes.fixes.1.clone())
             });
             let here = found.unwrap_or_default().into_iter();
             let here = here.filter(|(at, _)| at.start <= range.end + 1 && range.start <= at.end + 1);
             let actions = here.map(|(at, insert)| {
                 let caret = at.start + insert.len();
-                let title = crate::locale::message("Replace with '{new}'", "new", &insert);
+                let title = crate::app::locale::message("Replace with '{new}'", "new", &insert);
                 let edits = vec![(at.start, at.end, insert)];
                 let carried = Carried { stamp: stamp(&text), edits, select: (caret, caret), also: None };
                 lsp_types::CodeAction {
@@ -180,7 +183,7 @@ impl CodeActionProvider for Fix {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        crate::pyintent::perform(state, action, window, cx);
+        crate::lang::py::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }

@@ -2,11 +2,11 @@
 //! Tracing is off until the user turns it on, and the trace never holds file contents (see `ide-lsp::trace`).
 //! The window reads the trace again every half second while it shows and tracing is on.
 
+use crate::app::locale::text;
 use crate::backend::Backend;
-use crate::icons;
-use crate::locale::text;
-use crate::lsp::{Intel, IntelEvent};
-use crate::theme::{self, metrics};
+use crate::code::lsp::{Intel, IntelEvent};
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::ServerId;
@@ -304,7 +304,7 @@ impl Render for LspConsolePanel {
                     }),
             )
             .child(
-                crate::find::icon_button("lspconsole-clear", "trash", text("Clear").to_string(), false, cx)
+                crate::edit::find::icon_button("lspconsole-clear", "trash", text("Clear").to_string(), false, cx)
                     .debug_selector(|| "lspconsole-clear".to_owned())
                     .when(self.chosen.is_some(), |d| d.on_click(cx.listener(|this, _, _, cx| this.clear(cx)))),
             )
@@ -409,15 +409,15 @@ impl Render for LspConsolePanel {
             .into_any_element()
         };
         let menu = self.picker.map(|at| {
-            let items: Vec<crate::ctxpop::Row> = self
+            let items: Vec<crate::ui::ctxpop::Row> = self
                 .servers
                 .iter()
                 .enumerate()
-                .map(|(i, s)| crate::ctxpop::Row::item(i, Self::server_label(s)).active(Some(s.id) == self.chosen))
+                .map(|(i, s)| crate::ui::ctxpop::Row::item(i, Self::server_label(s)).active(Some(s.id) == self.chosen))
                 .collect();
             let ids: Vec<ServerId> = self.servers.iter().map(|s| s.id).collect();
             let (pick, close) = (cx.entity(), cx.entity());
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "lspconsole-servers",
                 at,
                 &items,

@@ -1,8 +1,8 @@
 //! View options of the editors: soft wrap, whitespace, editor font size, and the inline blame and code vision
 //! switches.
 
-use crate::theme::metrics;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::theme::metrics;
 use gpui_kit::component::input::{EditorState, WrappingIndent};
 use gpui_kit::{App, Context, Entity, EntityId, Global, Pixels, Window, actions, px};
 use ide_core::settings::Settings;
@@ -99,8 +99,8 @@ const ZOOM_KEY: &str = "editor-zoom";
 
 /// Takes the editor zoom of the last session; Presentation mode keeps its own.
 pub fn restore_editor_zoom(backend: &crate::backend::Backend) {
-    if !crate::modes::presenting()
-        && let Some(zoom) = crate::session::ui_load(&backend.dirs.data, ZOOM_KEY)
+    if !crate::shell::modes::presenting()
+        && let Some(zoom) = crate::app::session::ui_load(&backend.dirs.data, ZOOM_KEY)
     {
         set_editor_zoom(zoom);
     }
@@ -108,7 +108,7 @@ pub fn restore_editor_zoom(backend: &crate::backend::Backend) {
 
 /// Rows grow with the font, rounded to whole pixels.
 pub fn code_line_height() -> Pixels {
-    px(line_height_for(f32::from(code_size()), crate::theme::line_ratio()))
+    px(line_height_for(f32::from(code_size()), crate::ui::theme::line_ratio()))
 }
 
 /// Wrapped continuation lines keep the indent of the first line when `editor.general.softWrapIndent` is on.
@@ -167,7 +167,7 @@ pub fn shown(state: &Entity<EditorState>, cx: &App) -> [bool; 2] {
 /// code vision.
 pub fn sync_menu(checks: [bool; 4], cx: &mut App) {
     if CHECKS.replace(checks) != checks {
-        cx.set_menus(crate::menus::menus());
+        cx.set_menus(crate::shell::menus::menus());
     }
 }
 
@@ -242,22 +242,22 @@ impl Workspace {
 impl Workspace {
     /// View › Appearance › Zoom IDE: stores `appearance.zoom` as the web does.
     pub fn zoom_ide(&mut self, direction: i32, window: &mut Window, cx: &mut Context<Self>) {
-        let mut setting = cx.global::<crate::theme::Setting>().clone();
+        let mut setting = cx.global::<crate::ui::theme::Setting>().clone();
         setting.zoom = next_ide_zoom(setting.zoom, direction);
         let zoom = setting.zoom.to_string();
-        crate::theme::set_setting(setting, window.appearance() == gpui_kit::WindowAppearance::Dark, cx);
-        crate::theme::store(self.backend(), cx, move |host, w| async move {
+        crate::ui::theme::set_setting(setting, window.appearance() == gpui_kit::WindowAppearance::Dark, cx);
+        crate::ui::theme::store(self.backend(), cx, move |host, w| async move {
             use ide_workspace::SettingsScope::Global;
             ide_host::ops::project::settings_set(&host, &w, Global, "appearance.zoom".into(), zoom).map(drop)
         });
-        crate::theme::apply_zoom(window);
+        crate::ui::theme::apply_zoom(window);
         cx.refresh_windows();
     }
 
     pub fn zoom_editors(&mut self, step: i32, cx: &mut Context<Self>) {
         ZOOM.set(stepped(ZOOM.get(), step));
-        if !crate::modes::presenting() {
-            crate::session::ui_store(&self.backend().dirs.data, ZOOM_KEY, &ZOOM.get());
+        if !crate::shell::modes::presenting() {
+            crate::app::session::ui_store(&self.backend().dirs.data, ZOOM_KEY, &ZOOM.get());
         }
         cx.refresh_windows();
     }

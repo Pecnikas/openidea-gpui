@@ -1,7 +1,7 @@
 //! Where the document of a library class lies under External Libraries: the servers open classes as
 //! `jdt://` and `jar:` documents or as files of their own cache, the tree lists the entries of archives.
 
-use crate::detekt::percent_decode as decode;
+use crate::lang::jvm::kotlin::detekt::percent_decode as decode;
 use ide_lsp::types::LibrarySourceOrigin;
 use std::path::{Path, PathBuf};
 

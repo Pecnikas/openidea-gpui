@@ -4,8 +4,8 @@
 //! declaration's tags from the caller, so each language brings its own reader (`c_doc_tags` for C / C++, `java_doc_tags`
 //! for Java, which also has a stub for the `///` of a Markdown comment, JEP 467).
 
-use crate::actions::{Out, Sel};
-use crate::editor::DocView;
+use crate::edit::actions::{Out, Sel};
+use crate::edit::editor::DocView;
 use gpui_kit::{Context, Window};
 use regex::Regex;
 use std::ops::Range;
@@ -198,7 +198,7 @@ fn split_top_level(params: &str, angles: bool) -> Vec<&str> {
 /// is a constructor / destructor. A type, a call or a statement gets none.
 pub fn c_doc_tags(text: &str) -> Vec<String> {
     // Brackets and commas in a default value's string or in a comment are no part of the signature.
-    let masked = crate::cppgen::mask_code(text);
+    let masked = crate::lang::native::cppgen::mask_code(text);
     let plain = C_COMMENT_OR_ATTRIBUTE.replace_all(&masked, " ");
     let mut s = plain.trim_start();
     if s.starts_with("template") && s["template".len()..].trim_start().starts_with('<') {
@@ -380,11 +380,11 @@ pub fn java_declaration(text: &str) -> Option<JavaDecl> {
 /// What the JavaDoc code templates write for the declaration at the start of `code`.
 fn java_template_lines(view: &DocView, code: &str) -> Vec<String> {
     let Some(decl) = java_declaration(code) else { return Vec::new() };
-    let file = view.backend.dirs.config.join(crate::newfile::SETTINGS_FILE);
+    let file = view.backend.dirs.config.join(crate::project::newfile::SETTINGS_FILE);
     let root = view.backend.host.project_root(&view.backend.window).ok();
     let project = root.as_deref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
-    let context = crate::newfile::context(&project.unwrap_or_default());
-    crate::javadoctemplate::lines(&decl, &crate::newfile::code_templates(&file), &context)
+    let context = crate::project::newfile::context(&project.unwrap_or_default());
+    crate::lang::jvm::java::javadoctemplate::lines(&decl, &crate::project::newfile::code_templates(&file), &context)
 }
 
 /// Whether the line comment at `at` stands right above a Java declaration that can have tags.
@@ -400,7 +400,7 @@ fn above_java_declaration(text: &str, at: usize) -> bool {
         let comment = root.descendant_for_byte_range(at, at + 3).filter(|n| n.kind() == "line_comment")?;
         comment.next_sibling().filter(|next| KINDS.contains(&next.kind())).map(|_| ())
     };
-    crate::smartkeys::parsed("java", text, above).is_some()
+    crate::edit::typing::smartkeys::parsed("java", text, above).is_some()
 }
 
 /// Enter after a `///` alone above a Java declaration: its tags go on `///` lines below, the caret stays on the summary
@@ -460,7 +460,7 @@ pub fn php_var_comment(text: &str, caret: usize) -> Option<Enter> {
 
 /// The stub a language server answered with: `$0` is where the caret goes.
 pub fn stub_edit(text: &gpui_kit::component::input::Rope, edit: &ide_core::TextEdit) -> Out {
-    let at = |p| crate::lsp::offset_of(text, p);
+    let at = |p| crate::code::lsp::offset_of(text, p);
     let range = at(edit.range.start)..at(edit.range.end);
     let stub = edit.new_text.replace("\r\n", "\n");
     let caret = stub.find("$0").unwrap_or(stub.len());
@@ -483,7 +483,7 @@ fn in_java_comment(text: &str, caret: usize) -> bool {
     let comment = |root: tree_sitter::Node<'_>| {
         root.descendant_for_byte_range(at, at + 3).filter(|n| n.kind() == "line_comment").map(|_| ())
     };
-    crate::smartkeys::parsed("java", text, comment).is_some()
+    crate::edit::typing::smartkeys::parsed("java", text, comment).is_some()
 }
 
 /// Enter in a C# or Java `///` line: the next line stays documentation and takes what is after the caret, as a split
@@ -508,13 +508,13 @@ pub fn in_xml_doc(text: &str, caret: usize) -> Option<Enter> {
 pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) -> bool {
     let (csharp, java) = (view.language == "csharp", view.language == "java");
     let yaml = view.language == "yaml";
-    let (script, php) = (crate::jschain::has_scripts(&view.language), view.language == "php");
-    if view.read_only || !(csharp || java || yaml || script || php || crate::lsp::is_c_family(&view.path)) {
+    let (script, php) = (crate::lang::web::jschain::has_scripts(&view.language), view.language == "php");
+    if view.read_only || !(csharp || java || yaml || script || php || crate::code::lsp::is_c_family(&view.path)) {
         return false;
     }
     let (text, caret) = {
         let s = view.state.read(cx);
-        let sels = crate::actions::selections(s);
+        let sels = crate::edit::actions::selections(s);
         if s.completion_menu_state().open || sels.len() != 1 || sels[0].anchor != sels[0].head {
             return false;
         }
@@ -531,22 +531,23 @@ pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<Do
         stub.or_else(|| in_xml_doc(&text, caret).filter(|_| in_java_comment(&text, caret)))
             .or_else(|| in_block_comment(&text, caret, opener(&text, caret, |open| is_java_code(&text, open))?))
     } else if yaml {
-        crate::yamlenter::enter(&text, caret, &view.indent.unit())
+        crate::lang::config::yamlenter::enter(&text, caret, &view.indent.unit())
     } else if php {
         let tags = |code: &str| view.backend.host.syntax().php_doc_tags(code);
         stubs_on(view).then(|| after_opener(&text, caret, tags)).flatten()
     } else if script {
-        crate::jschain::enter(&view.language, &text, caret, &view.indent.unit())
+        crate::lang::web::jschain::enter(&view.language, &text, caret, &view.indent.unit())
     } else {
         stubs_on(view).then(|| after_opener(&text, caret, c_doc_tags)).flatten().or_else(|| {
-            let is_code = |open: usize| crate::cppgen::mask_code(&format!("{}x", &text[..open])).ends_with('x');
+            let is_code =
+                |open: usize| crate::lang::native::cppgen::mask_code(&format!("{}x", &text[..open])).ends_with('x');
             in_block_comment(&text, caret, opener(&text, caret, is_code)?)
         })
     };
     let Some(edit) = edit else { return false };
     view.state.update(cx, |s, cx| {
         let out = Out { edits: vec![(edit.range, edit.insert)], sels: vec![Sel::caret(edit.caret)] };
-        crate::actions::apply(s, out, window, cx);
+        crate::edit::actions::apply(s, out, window, cx);
     });
     true
 }
@@ -605,7 +606,8 @@ mod tests {
     fn block(text: &str) -> Option<String> {
         let at = text.find('|').unwrap();
         let text = text.replacen('|', "", 1);
-        let is_code = |open: usize| crate::cppgen::mask_code(&format!("{}x", &text[..open])).ends_with('x');
+        let is_code =
+            |open: usize| crate::lang::native::cppgen::mask_code(&format!("{}x", &text[..open])).ends_with('x');
         let e = in_block_comment(&text, at, opener(&text, at, is_code)?)?;
         let mut out = text.clone();
         out.replace_range(e.range.clone(), &e.insert);

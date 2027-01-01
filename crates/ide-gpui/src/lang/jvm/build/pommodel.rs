@@ -2,10 +2,10 @@
 //! values and elements the model does not know, and definitions made twice. The host finds them with the POM's parents
 //! and profiles; Show Context Actions adds what is missing or removes an exact repetition.
 
-use crate::editor::DocView;
-use crate::lsp::Slot;
-use crate::pomdup::{offset, removal};
-use crate::pyintent::{Carried, stamp};
+use crate::code::lsp::Slot;
+use crate::edit::editor::DocView;
+use crate::lang::jvm::build::pomdup::{offset, removal};
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_build::maven::{PomModelProblem, PomModelProblemKind as Kind, PomUndefinedProperty};
@@ -49,7 +49,7 @@ fn producer(kind: Kind) -> &'static str {
 }
 
 fn message(p: &PomModelProblem) -> String {
-    use crate::locale::messages;
+    use crate::app::locale::messages;
     let detail = ("detail", p.detail.as_str());
     let container = ("container", p.container.as_deref().unwrap_or("project"));
     let value = ("value", p.value.as_deref().unwrap_or_default());
@@ -83,7 +83,7 @@ fn diagnostics(found: &Found) -> impl Iterator<Item = (&'static str, Vec<Diagnos
     };
     PRODUCERS.into_iter().map(move |of| {
         let undefined = found.properties.iter().filter(|_| of == PROPERTY).map(|p| {
-            let message = crate::locale::message("Cannot resolve property '{name}'", "name", &p.name);
+            let message = crate::app::locale::message("Cannot resolve property '{name}'", "name", &p.name);
             problem(p.range, Severity::Warning, message)
         });
         let model = found.problems.iter().filter(|p| producer(p.kind) == of).map(|p| {
@@ -97,7 +97,7 @@ fn diagnostics(found: &Found) -> impl Iterator<Item = (&'static str, Vec<Diagnos
     })
 }
 
-/// Checks the POM of `view` now; `crate::pomdup` says when.
+/// Checks the POM of `view` now; `crate::lang::jvm::build::pomdup` says when.
 pub fn check(view: &mut DocView, cx: &mut Context<DocView>) {
     let Some(provider) = view.provider() else { return };
     let text = view.text(cx);
@@ -257,7 +257,7 @@ fn fixes(text: &str, range: &Range<usize>, found: &Found, on: impl Fn(&str) -> b
     let mut out = Vec::new();
     for p in found.properties.iter().filter(|p| on(PROPERTY) && here(p.range)) {
         if let Some(edit) = declare_property(text, &p.name) {
-            out.push((crate::locale::message("Add property '{name}'", "name", &p.name), edit, true));
+            out.push((crate::app::locale::message("Add property '{name}'", "name", &p.name), edit, true));
         }
     }
     for p in found.problems.iter().filter(|p| on(producer(p.kind)) && here(p.range)) {
@@ -265,11 +265,11 @@ fn fixes(text: &str, range: &Range<usize>, found: &Found, on: impl Fn(&str) -> b
             (Kind::MissingCoordinate | Kind::MissingVersion, Some(at), _) => {
                 let tag = if p.kind == Kind::MissingVersion { "version" } else { &p.detail };
                 let edit = child(text, offset(text, at), tag, "  ");
-                out.push((crate::locale::message("Add <{tag}>", "tag", tag), edit, true));
+                out.push((crate::app::locale::message("Add <{tag}>", "tag", tag), edit, true));
             }
             (Kind::DuplicateDefinition, _, Some(element)) => {
                 let gone = removal(text, offset(text, element.start), offset(text, element.end));
-                let title = crate::locale::message("Remove duplicate {detail}", "detail", &p.detail);
+                let title = crate::app::locale::message("Remove duplicate {detail}", "detail", &p.detail);
                 let caret = gone.start;
                 out.push((title, (gone, String::new(), caret), false));
             }
@@ -301,12 +301,13 @@ impl CodeActionProvider for Fix {
             // Show Quick Fixes asks from inside the view's own update: it is read once that is over.
             let found = cx.update(|cx| {
                 let v = view.upgrade()?.read(cx);
-                let profile = crate::inspections::profile_of(&v.backend.effective());
+                let profile = crate::code::analysis::inspections::profile_of(&v.backend.effective());
                 let of = &v.pommodel.found;
                 (!v.read_only && of.0 == stamp(&text)).then(|| (profile, of.1.clone()))
             });
             let Some((profile, found)) = found else { return Ok(Vec::new()) };
-            let fixes = fixes(&text, &range, &found, |producer| crate::inspections::is_on(&profile, producer));
+            let fixes =
+                fixes(&text, &range, &found, |producer| crate::code::analysis::inspections::is_on(&profile, producer));
             let actions = fixes.into_iter().map(|(title, (range, insert, caret), preferred)| {
                 let edits = vec![(range.start, range.end, insert)];
                 let carried = Carried { stamp: stamp(&text), edits, select: (caret, caret), also: None };
@@ -330,7 +331,7 @@ impl CodeActionProvider for Fix {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        crate::pyintent::perform(state, action, window, cx);
+        crate::lang::py::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }

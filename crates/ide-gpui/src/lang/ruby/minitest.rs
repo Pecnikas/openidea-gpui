@@ -6,7 +6,7 @@
 //! only known in part has one path entry: the regular expression, between slashes, over the `Class#method` names it
 //! covers ([`pattern`]).
 
-use crate::targets::{Kind, Target, indent_of};
+use crate::exec::targets::{Kind, Target, indent_of};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;

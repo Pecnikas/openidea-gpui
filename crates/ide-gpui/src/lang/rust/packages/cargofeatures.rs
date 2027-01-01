@@ -1,9 +1,9 @@
 //! RustRover's checkboxes beside the `[features]` of a Cargo.toml. They are those of the Cargo tool window: the same
 //! project setting, which rust-analyzer and the runs of the package follow.
 
-use crate::decor::{Mark, MarkKind};
-use crate::editor::DocView;
-use crate::prompt::Level;
+use crate::edit::editor::DocView;
+use crate::edit::paint::decor::{Mark, MarkKind};
+use crate::ui::prompt::Level;
 use gpui_kit::component::input::{CodeActionProvider, EditorState, RopeExt};
 use gpui_kit::*;
 use ide_core::IdeEvent;
@@ -79,7 +79,7 @@ fn parse(text: &str) -> Option<Manifest> {
 
 /// Reads the manifest of the tab and puts a checkbox beside each of its features.
 pub fn refresh(view: &mut DocView, cx: &mut Context<DocView>) {
-    if !crate::manifest::is_manifest(&view.path) || view.read_only {
+    if !crate::lang::rust::packages::manifest::is_manifest(&view.path) || view.read_only {
         return;
     }
     let settings = view.backend.effective();
@@ -100,7 +100,7 @@ pub fn refresh(view: &mut DocView, cx: &mut Context<DocView>) {
 /// The context action for `name` (`package/feature`).
 pub fn title(name: &str, on: bool) -> String {
     let text = if on { "Disable feature '{0}'" } else { "Enable feature '{0}'" };
-    crate::locale::message(text, "0", name.rsplit('/').next().unwrap_or(name))
+    crate::app::locale::message(text, "0", name.rsplit('/').next().unwrap_or(name))
 }
 
 /// Turns the feature `name` (`package/feature`) on or off and saves the choice for the project.

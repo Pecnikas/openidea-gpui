@@ -2,8 +2,8 @@
 //! does not have the usual layout.
 
 use super::Git;
-use crate::locale;
-use crate::theme::{self, metrics};
+use crate::app::locale;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;

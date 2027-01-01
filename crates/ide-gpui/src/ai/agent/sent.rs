@@ -3,7 +3,7 @@
 //! `**kwargs` stay as written, and so do `# ` (a comment), `* ` (a line of a log or of a comment), all of a diff and
 //! what is in a ``` block.
 
-use crate::theme::Palette;
+use crate::ui::theme::Palette;
 use fancy_regex::Regex;
 use gpui_kit::{FontStyle, FontWeight, HighlightStyle, combine_highlights};
 use std::ops::Range;

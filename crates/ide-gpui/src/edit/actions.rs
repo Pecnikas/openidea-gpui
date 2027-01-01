@@ -3,11 +3,11 @@
 //!
 //! Every function takes any number of selections (the active one first); the vendored kit exposes them all.
 
-use crate::editor::DocView;
-use crate::mdstyle::Style;
-use crate::prompt::Level;
-use crate::quick::Item;
-use crate::workspace::Workspace;
+use crate::edit::editor::DocView;
+use crate::lang::markup::mdstyle::Style;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::Level;
+use crate::ui::quick::Item;
 use gpui_kit::base::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::input::Enter;
 use gpui_kit::base::input::{
@@ -314,7 +314,7 @@ fn statement(lines: &[Range<usize>], t: &str, i: usize) -> Range<usize> {
 
 /// Move Statement in a file of `language`: by its own rules where it has some.
 fn move_statement_in(language: &str, t: &str, sels: &[Sel], up: bool) -> Option<Out> {
-    crate::smartkeys::move_statement(language, t, sels, up).unwrap_or_else(|| move_statement(t, sels, up))
+    crate::edit::typing::smartkeys::move_statement(language, t, sels, up).unwrap_or_else(|| move_statement(t, sels, up))
 }
 
 /// cmd-shift-Up/Down: swaps the statement at the caret with the statement before or after it.
@@ -873,7 +873,7 @@ pub fn indent_pasted(text: &str, target: usize, tabs: bool, tab: usize, unit_col
 }
 
 /// Pastes `text` over a single selection with the block moved to the indentation of the caret line.
-pub fn reindent_paste(t: &str, sel: &Sel, text: &str, indent: &crate::indent::Indent) -> Option<Out> {
+pub fn reindent_paste(t: &str, sel: &Sel, text: &str, indent: &crate::edit::indent::Indent) -> Option<Out> {
     let text = text.replace("\r\n", "\n");
     let r = sel.range();
     if !text.contains('\n') || text.trim().is_empty() {
@@ -902,7 +902,7 @@ pub fn reindent_paste(t: &str, sel: &Sel, text: &str, indent: &crate::indent::In
 
 /// [`reindent_paste`] where indentation alone ends a block: the text keeps the column it is pasted at, except below a
 /// line that opens a block, whose body it becomes.
-fn paste_at_column(t: &str, sel: &Sel, text: &str, indent: &crate::indent::Indent) -> Option<Out> {
+fn paste_at_column(t: &str, sel: &Sel, text: &str, indent: &crate::edit::indent::Indent) -> Option<Out> {
     static OPENS_BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":\s*(?:#.*)?$").unwrap());
     let text = text.replace("\r\n", "\n");
     let r = sel.range();
@@ -991,7 +991,7 @@ pub fn plan_paste(
     linewise: bool,
     line_mode: &str,
     reformat: bool,
-    indent: &crate::indent::Indent,
+    indent: &crate::edit::indent::Indent,
     force: bool,
 ) -> Option<Out> {
     let line = (linewise && sels.iter().all(|s| s.empty())).then(|| line_paste(t, sels, text, line_mode)).flatten();
@@ -1041,9 +1041,9 @@ fn paste_text(
         [one] if one.empty() && view.language == "yaml" => yamlpaste::list_paste(&doc, text, one.head),
         _ => None,
     };
-    let literal = crate::strclip::paste(&view.language, &doc, &sels, text, &view.indent.unit());
-    let smart = if force { None } else { crate::smartkeys::paste(view, &doc, &sels, text) };
-    let whole = crate::smartkeys::whole_block(&view.language, &doc, &sels, text, view.indent.width());
+    let literal = crate::lang::web::strclip::paste(&view.language, &doc, &sels, text, &view.indent.unit());
+    let smart = if force { None } else { crate::edit::typing::smartkeys::paste(view, &doc, &sels, text) };
+    let whole = crate::edit::typing::smartkeys::whole_block(&view.language, &doc, &sels, text, view.indent.width());
     let block = whole.as_deref().filter(|_| reformat && !linewise).unwrap_or(text);
     let at_column = || match sels.as_slice() {
         [one] if reformat && !linewise && matches!(view.language.as_str(), "python" | "gdscript") => {
@@ -1053,10 +1053,10 @@ fn paste_text(
     };
     let planned = || plan_paste(&doc, &sels, block, linewise, &mode, reformat, &view.indent, force);
     let Some(out) = list.or(literal).or(smart).or_else(at_column).or_else(planned) else { return false };
-    let ranges = crate::importpaste::inserted(&out.edits);
+    let ranges = crate::code::importpaste::inserted(&out.edits);
     state.update(cx, |s, cx| apply(s, out, w, cx));
-    crate::j2k::pasted(view, &ranges, w, cx);
-    crate::importpaste::note(view, ranges, cx);
+    crate::lang::jvm::j2k::pasted(view, &ranges, w, cx);
+    crate::code::importpaste::note(view, ranges, cx);
     true
 }
 
@@ -1320,19 +1320,19 @@ fn home(view: &mut DocView, select: bool, window: &mut Window, cx: &mut Context<
 
 /// Where nothing can have the style, its shortcut goes on to what it is elsewhere (Ctrl+B on a link).
 fn style(view: &mut DocView, style: Style, window: &mut Window, cx: &mut Context<DocView>) {
-    if !crate::mdstyle::apply(view, style, window, cx) {
+    if !crate::lang::markup::mdstyle::apply(view, style, window, cx) {
         cx.propagate();
     }
 }
 
 fn by_word(view: &mut DocView, forward: bool, select: bool, window: &mut Window, cx: &mut Context<DocView>) {
-    if view.focused(window, cx) && crate::caretmove::by_word(view, forward, select, false, cx) {
+    if view.focused(window, cx) && crate::edit::caretmove::by_word(view, forward, select, false, cx) {
         cx.stop_propagation();
     }
 }
 
 fn delete_word(view: &mut DocView, forward: bool, window: &mut Window, cx: &mut Context<DocView>) {
-    if view.focused(window, cx) && crate::caretmove::delete_word(view, forward, false, window, cx) {
+    if view.focused(window, cx) && crate::edit::caretmove::delete_word(view, forward, false, window, cx) {
         cx.stop_propagation();
     }
 }
@@ -1373,28 +1373,30 @@ fn edit_parsed(
     cx: &mut Context<DocView>,
     f: impl Fn(&str, &[Sel], &str, Option<tree_sitter::Node<'_>>) -> Option<Out>,
 ) {
-    edit(view, window, cx, |t, s, l| match crate::smartkeys::parsed(l, t, |root| Some(f(t, s, l, Some(root)))) {
-        Some(out) => out,
-        None => f(t, s, l, None),
+    edit(view, window, cx, |t, s, l| {
+        match crate::edit::typing::smartkeys::parsed(l, t, |root| Some(f(t, s, l, Some(root)))) {
+            Some(out) => out,
+            None => f(t, s, l, None),
+        }
     })
 }
 
 /// Next / Previous Emmet Edit Point; in a file without tags the key goes on to its next binding.
 fn edit_point(view: &mut DocView, forward: bool, cx: &mut Context<DocView>) {
-    if !crate::editpoints::has_tags(&view.language) {
+    if !crate::edit::typing::editpoints::has_tags(&view.language) {
         return cx.propagate();
     }
     view.state.update(cx, |s, cx| {
         let (text, sels) = (s.text().to_string(), selections(s));
-        let step = |root: tree_sitter::Node<'_>| crate::editpoints::step(&text, root, &sels, forward);
-        if let Some(sels) = crate::smartkeys::parsed(&view.language, &text, step) {
+        let step = |root: tree_sitter::Node<'_>| crate::edit::typing::editpoints::step(&text, root, &sels, forward);
+        if let Some(sels) = crate::edit::typing::smartkeys::parsed(&view.language, &text, step) {
             set_selections(s, &sels, cx);
         }
     });
 }
 
 fn move_element(view: &mut DocView, right: bool, window: &mut Window, cx: &mut Context<DocView>) {
-    edit_parsed(view, window, cx, |t, s, _, root| crate::moveelement::swap(t, s, right, root))
+    edit_parsed(view, window, cx, |t, s, _, root| crate::edit::typing::moveelement::swap(t, s, right, root))
 }
 
 /// Whether every selection is in the script part of a CFML file: a `<cfscript>` block or a script component.
@@ -1402,7 +1404,7 @@ fn in_cfml_script(text: &str, sels: &[Sel], language: &str) -> bool {
     if text.len() > 1 << 20 || language != "cfml" {
         return false;
     }
-    let regions = crate::literals::SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
+    let regions = crate::edit::literals::SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
     let inside = |r: Range<usize>| regions.iter().any(|s| s.base <= r.start && r.end <= s.base + s.text.len());
     sels.iter().all(|s| inside(s.range()))
 }
@@ -1412,7 +1414,7 @@ fn in_cfml_script(text: &str, sels: &[Sel], language: &str) -> bool {
 fn jsx_children(text: &str, starts: &[usize], language: &str) -> Vec<bool> {
     let none = vec![false; starts.len()];
     // shortcut: the buffer is parsed again, so a big one keeps `//`; reuse the editor's tree if it gets one here.
-    if text.len() > 1 << 20 || !crate::jsxtags::is_jsx(language) {
+    if text.len() > 1 << 20 || !crate::lang::web::jsxtags::is_jsx(language) {
         return none;
     }
     let child = |root: tree_sitter::Node<'_>, at: usize| {
@@ -1428,7 +1430,7 @@ fn jsx_children(text: &str, starts: &[usize], language: &str) -> Vec<bool> {
         }
         matches!(node.kind(), "jsx_text" | "jsx_element" | "jsx_fragment")
     };
-    crate::literals::SYNTAX
+    crate::edit::literals::SYNTAX
         .with_parsed(&ide_core::LanguageId::new(language), text, &|| false, |p| {
             starts.iter().map(|&at| child(p.tree.root_node(), at)).collect()
         })
@@ -1443,7 +1445,7 @@ fn comment_language<'a>(language: &'a str, path: &std::path::Path) -> &'a str {
 }
 
 fn comment(text: &str, sels: &[Sel], language: &str, block: bool) -> Option<Out> {
-    if crate::jsxtags::is_jsx(language) {
+    if crate::lang::web::jsxtags::is_jsx(language) {
         const CHILD: (&str, &str) = ("{/*", "*/}");
         // cmd-/ takes the whole lines, and goes by where the first one starts.
         let ranges: Vec<Sel> = sels
@@ -1547,7 +1549,7 @@ fn extend(view: &mut DocView, grow: bool, window: &mut Window, cx: &mut Context<
                     let r = sel.range();
                     ranges
                         .iter()
-                        .map(|x| crate::lsp::offset_of(&rope, x.start)..crate::lsp::offset_of(&rope, x.end))
+                        .map(|x| crate::code::lsp::offset_of(&rope, x.start)..crate::code::lsp::offset_of(&rope, x.end))
                         .find(|x| x.start <= r.start && x.end >= r.end && *x != r)
                         .map_or(*sel, |x| sel.like(x))
                 })
@@ -1575,10 +1577,10 @@ fn column_step(view: &mut DocView, d_line: isize, d_col: isize, cx: &mut Context
         v.sort_by_key(|s| s.range().start);
         v
     };
-    let last = view.block.filter(|b| by_start(&crate::carets::block_sels(&text, *b, tab)) == by_start(&sels));
-    let block = crate::carets::extend_block(&text, tab, last, sels[0], d_line, d_col);
+    let last = view.block.filter(|b| by_start(&crate::edit::carets::block_sels(&text, *b, tab)) == by_start(&sels));
+    let block = crate::edit::carets::extend_block(&text, tab, last, sels[0], d_line, d_col);
     view.block = Some(block);
-    let list = crate::carets::block_sels(&text, block, tab);
+    let list = crate::edit::carets::block_sels(&text, block, tab);
     state.update(cx, |s, cx| set_selections(s, &list, cx));
 }
 
@@ -1588,7 +1590,7 @@ mod rust_imports;
 mod yamlpaste;
 
 pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
-    let script = crate::editor::is_script_language(&view.language);
+    let script = crate::edit::editor::is_script_language(&view.language);
     // Rustc diagnostics carry no document version. A later edit can make an import
     // necessary without touching its line, even after saving. Use the quick fix
     // only for the unedited document. Native organize actions remain available.
@@ -1625,7 +1627,7 @@ pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut
                     return Ok(false);
                 }
                 fix.clone()
-            } else if let Some(action) = crate::editor::organize_imports_action(found) {
+            } else if let Some(action) = crate::edit::editor::organize_imports_action(found) {
                 action
             } else {
                 return Ok(removed);
@@ -1759,7 +1761,7 @@ fn clip_line(view: &mut DocView, cut: bool, w: &mut Window, cx: &mut Context<Doc
         let s = view.state.read(cx);
         (s.text().to_string(), selections(s))
     };
-    if let Some(copied) = crate::strclip::copied(&view.language, &text, &sels) {
+    if let Some(copied) = crate::lang::web::strclip::copied(&view.language, &text, &sels) {
         cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
         cx.default_global::<ClipHistory>().record(copied, false);
         if cut && !view.read_only {
@@ -1809,7 +1811,7 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
         if !this.focused(w, cx) || this.read_only {
             return;
         }
-        if crate::smartkeys::backspace(this, w, cx) {
+        if crate::edit::typing::smartkeys::backspace(this, w, cx) {
             cx.stop_propagation();
             return;
         }
@@ -1837,20 +1839,20 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
             // A plain paste (including a one-line Java method) is inserted by the input widget.
             // The conversion offer rechecks the pasted range before opening and again before editing.
             let ranges = vec![(start..start + text.len(), text)];
-            crate::j2k::pasted(this, &ranges, w, cx);
-            crate::importpaste::note(this, ranges, cx);
+            crate::lang::jvm::j2k::pasted(this, &ranges, w, cx);
+            crate::code::importpaste::note(this, ranges, cx);
         }
     }))
     .on_action(cx.listener(|this, _: &JoinLines, w, cx| edit(this, w, cx, join_lines)))
     .on_action(cx.listener(|this, _: &ToggleCase, w, cx| edit(this, w, cx, |t, s, _| toggle_case(t, s))))
     .on_action(cx.listener(|this, _: &CycleCase, w, cx| {
         let on = smart(this, |s| s.editor.smart_keys.cycle_case.clone());
-        edit(this, w, cx, |t, s, _| crate::identcase::cycle(t, s, &on))
+        edit(this, w, cx, |t, s, _| crate::edit::identcase::cycle(t, s, &on))
     }))
     .on_action(cx.listener(|this, _: &CompleteStatement, w, cx| {
         let finish = |this: &mut DocView, w: &mut Window, cx: &mut Context<DocView>| {
             let unit = this.indent.unit();
-            edit(this, w, cx, |t, s, l| crate::finishstatement::complete(t, s, l, &unit));
+            edit(this, w, cx, |t, s, l| crate::edit::typing::finishstatement::complete(t, s, l, &unit));
         };
         if !this.state.read(cx).is_context_menu_open(cx) {
             return finish(this, w, cx);
@@ -1872,7 +1874,7 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
             let s = state.read(cx);
             (s.text().to_string(), selections(s))
         };
-        if let Some(out) = crate::smartkeys::start_new_line(this, &text, &sels) {
+        if let Some(out) = crate::edit::typing::smartkeys::start_new_line(this, &text, &sels) {
             state.update(cx, |s, cx| apply(s, out, w, cx));
             return;
         }
@@ -1889,9 +1891,11 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     }))
     .on_action(cx.listener(|this, _: &CopyJsonPointer, _, cx| match this.json_pointer(cx) {
         Some(pointer) => cx.write_to_clipboard(ClipboardItem::new_string(pointer)),
-        None => {
-            this.say(crate::prompt::Level::Info, "Put the caret on a property or a list item of a JSON file".into(), cx)
-        }
+        None => this.say(
+            crate::ui::prompt::Level::Info,
+            "Put the caret on a property or a list item of a JSON file".into(),
+            cx,
+        ),
     }))
     .on_action(cx.listener(|this, _: &CopyPathWithLineNumber, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(this.path_with_line(false, cx)));
@@ -1899,16 +1903,22 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &CopyAbsolutePathWithLineNumber, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(this.path_with_line(true, cx)));
     }))
-    .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleBold, w, cx| style(this, Style::Bold, w, cx)))
-    .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleItalic, w, cx| style(this, Style::Italic, w, cx)))
-    .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleStrikethrough, w, cx| style(this, Style::Strike, w, cx)))
-    .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleCodeSpan, w, cx| style(this, Style::Code, w, cx)))
-    .on_action(cx.listener(|this, _: &crate::mdstyle::CreateLink, w, cx| {
-        if !crate::mdlink::apply(this, w, cx) {
+    .on_action(cx.listener(|this, _: &crate::lang::markup::mdstyle::ToggleBold, w, cx| style(this, Style::Bold, w, cx)))
+    .on_action(
+        cx.listener(|this, _: &crate::lang::markup::mdstyle::ToggleItalic, w, cx| style(this, Style::Italic, w, cx)),
+    )
+    .on_action(cx.listener(|this, _: &crate::lang::markup::mdstyle::ToggleStrikethrough, w, cx| {
+        style(this, Style::Strike, w, cx)
+    }))
+    .on_action(
+        cx.listener(|this, _: &crate::lang::markup::mdstyle::ToggleCodeSpan, w, cx| style(this, Style::Code, w, cx)),
+    )
+    .on_action(cx.listener(|this, _: &crate::lang::markup::mdstyle::CreateLink, w, cx| {
+        if !crate::lang::markup::mdlink::apply(this, w, cx) {
             cx.propagate();
         }
     }))
-    .on_action(cx.listener(|this, _: &EscapeEntities, w, cx| edit(this, w, cx, crate::entities::encode)))
+    .on_action(cx.listener(|this, _: &EscapeEntities, w, cx| edit(this, w, cx, crate::lang::markup::entities::encode)))
     .on_action(cx.listener(|this, _: &PageUp, w, cx| this.state.update(cx, |s, cx| s.move_page(false, false, w, cx))))
     .on_action(cx.listener(|this, _: &PageDown, w, cx| this.state.update(cx, |s, cx| s.move_page(true, false, w, cx))))
     .on_action(cx.listener(|this, _: &PageUpWithSelection, w, cx| {
@@ -1922,22 +1932,22 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &TextStartWithSelection, _, cx| text_boundary(this, false, true, cx)))
     .on_action(cx.listener(|this, _: &TextEndWithSelection, _, cx| text_boundary(this, true, true, cx)))
     .on_action(cx.listener(|this, _: &NextWordInDifferentHumpsMode, _, cx| {
-        crate::caretmove::by_word(this, true, false, true, cx);
+        crate::edit::caretmove::by_word(this, true, false, true, cx);
     }))
     .on_action(cx.listener(|this, _: &PreviousWordInDifferentHumpsMode, _, cx| {
-        crate::caretmove::by_word(this, false, false, true, cx);
+        crate::edit::caretmove::by_word(this, false, false, true, cx);
     }))
     .on_action(cx.listener(|this, _: &NextWordInDifferentHumpsModeWithSelection, _, cx| {
-        crate::caretmove::by_word(this, true, true, true, cx);
+        crate::edit::caretmove::by_word(this, true, true, true, cx);
     }))
     .on_action(cx.listener(|this, _: &PreviousWordInDifferentHumpsModeWithSelection, _, cx| {
-        crate::caretmove::by_word(this, false, true, true, cx);
+        crate::edit::caretmove::by_word(this, false, true, true, cx);
     }))
     .on_action(cx.listener(|this, _: &DeleteToWordStartInDifferentHumpsMode, w, cx| {
-        crate::caretmove::delete_word(this, false, true, w, cx);
+        crate::edit::caretmove::delete_word(this, false, true, w, cx);
     }))
     .on_action(cx.listener(|this, _: &DeleteToWordEndInDifferentHumpsMode, w, cx| {
-        crate::caretmove::delete_word(this, true, true, w, cx);
+        crate::edit::caretmove::delete_word(this, true, true, w, cx);
     }))
     .on_action(cx.listener(|this, _: &PasteFromHistory, _, cx| {
         if this.read_only {
@@ -1949,7 +1959,7 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
         let s = this.state.read(cx);
         let at = s.cursor();
         let b = s.range_to_bounds(&(at..at)).unwrap_or_default();
-        this.menu = Some(crate::ctxmenu::Menu::History(point(b.origin.x, b.origin.y + b.size.height)));
+        this.menu = Some(crate::shell::ctxmenu::Menu::History(point(b.origin.x, b.origin.y + b.size.height)));
         cx.notify();
     }))
     .on_action(cx.listener(|this, _: &DuplicateLine, w, cx| edit(this, w, cx, |t, s, _| Some(duplicate(t, s)))))
@@ -1959,10 +1969,10 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &NextEditPoint, _, cx| edit_point(this, true, cx)))
     .on_action(cx.listener(|this, _: &PreviousEditPoint, _, cx| edit_point(this, false, cx)))
     .on_action(cx.listener(|this, _: &UpdateTag, w, cx| this.update_tag(w, cx)))
-    .on_action(cx.listener(|this, _: &Unwrap, w, cx| crate::unwrap::run(this, w, cx)))
+    .on_action(cx.listener(|this, _: &Unwrap, w, cx| crate::edit::typing::unwrap::run(this, w, cx)))
     .on_action(cx.listener(|this, _: &FillParagraph, w, cx| {
         let (width, tab) = (this.margin_column as usize, this.tab_size);
-        edit_parsed(this, w, cx, |t, s, l, root| crate::fillparagraph::fill(t, s, l, width, tab, root))
+        edit_parsed(this, w, cx, |t, s, l, root| crate::edit::typing::fillparagraph::fill(t, s, l, width, tab, root))
     }))
     .on_action(cx.listener(|this, _: &MoveElementLeft, w, cx| move_element(this, false, w, cx)))
     .on_action(cx.listener(|this, _: &MoveElementRight, w, cx| move_element(this, true, w, cx)))
@@ -1989,7 +1999,7 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &UnselectOccurrence, _, cx| {
         let state = this.state.clone();
         let sels = selections(state.read(cx));
-        if let Some(list) = crate::carets::unselect(&sels) {
+        if let Some(list) = crate::edit::carets::unselect(&sels) {
             state.update(cx, |s, cx| set_selections(s, &list, cx));
         }
     }))
@@ -2026,7 +2036,7 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
         }
     }))
     .capture_action(cx.listener(|this, _: &MoveEnd, w, cx| {
-        if this.focused(w, cx) && crate::caretmove::end(this, w, cx) {
+        if this.focused(w, cx) && crate::edit::caretmove::end(this, w, cx) {
             cx.stop_propagation();
         }
     }))
@@ -2074,10 +2084,14 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
         let sels: Vec<Sel> = line_end_carets(&text, main).into_iter().map(Sel::caret).collect();
         state.update(cx, |s, cx| set_selections(s, &sels, cx));
     }))
-    .on_action(cx.listener(|this, _: &FindNext, _, cx| crate::find::step(this, true, cx)))
-    .on_action(cx.listener(|this, _: &FindPrevious, _, cx| crate::find::step(this, false, cx)))
-    .on_action(cx.listener(|this, _: &crate::find::FindInFile, w, cx| crate::find::open(this, false, w, cx)))
-    .on_action(cx.listener(|this, _: &crate::find::ReplaceInFile, w, cx| crate::find::open(this, true, w, cx)))
+    .on_action(cx.listener(|this, _: &FindNext, _, cx| crate::edit::find::step(this, true, cx)))
+    .on_action(cx.listener(|this, _: &FindPrevious, _, cx| crate::edit::find::step(this, false, cx)))
+    .on_action(
+        cx.listener(|this, _: &crate::edit::find::FindInFile, w, cx| crate::edit::find::open(this, false, w, cx)),
+    )
+    .on_action(
+        cx.listener(|this, _: &crate::edit::find::ReplaceInFile, w, cx| crate::edit::find::open(this, true, w, cx)),
+    )
     .on_action(cx.listener(|this, _: &OptimizeImports, w, cx| optimize_imports(this, w, cx)))
     .on_action(cx.listener(|this, _: &RearrangeCode, w, cx| this.rearrange_code(w, cx)))
     .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, w, cx| {
@@ -2089,11 +2103,11 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
         if m.control || m.alt || m.platform || this.read_only {
             return;
         }
-        if ch == Some('}') && crate::goblocks::brace(this, w, cx)
+        if ch == Some('}') && crate::lang::go::goblocks::brace(this, w, cx)
             || ch.is_some_and(|c| {
-                crate::closetag::key(this, c, w, cx)
-                    || crate::blocktags::key(this, c, w, cx)
-                    || crate::smartkeys::pair_key(this, c, w, cx)
+                crate::edit::typing::closetag::key(this, c, w, cx)
+                    || crate::edit::typing::blocktags::key(this, c, w, cx)
+                    || crate::edit::typing::smartkeys::pair_key(this, c, w, cx)
             })
         {
             cx.stop_propagation();
@@ -2165,7 +2179,7 @@ pub fn file_structure(ws: &mut Workspace, window: &mut Window, cx: &mut Context<
                         run: None,
                         pinned: false,
                     };
-                    out.push((item, crate::deco_ui::symbol_icon(i.kind)));
+                    out.push((item, crate::edit::paint::deco_ui::symbol_icon(i.kind)));
                     walk(&i.children, path, depth + 1, out);
                 }
             }
@@ -2543,7 +2557,7 @@ mod tests {
 
     #[test]
     fn pasted_block_takes_the_caret_line_indent() {
-        let indent = crate::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
+        let indent = crate::edit::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
         let t = "fn f() {\n    \n}";
         let o = reindent_paste(t, &caret(13), "      if x {\n          y\n      }", &indent).unwrap();
         assert_eq!(run(t, &o), "fn f() {\n    if x {\n        y\n    }\n}");
@@ -2582,7 +2596,7 @@ mod tests {
 
     #[test]
     fn history_paste_puts_the_caret_after_the_text() {
-        let indent = crate::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
+        let indent = crate::edit::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
         let plan = |t: &str, sels: &[Sel]| plan_paste(t, sels, "XY", false, "above", false, &indent, true).unwrap();
         let o = plan("ab", &[caret(1)]);
         assert_eq!((run("ab", &o), o.sels), ("aXYb".to_owned(), vec![caret(3)]));
@@ -2618,7 +2632,7 @@ mod tests {
 
     #[test]
     fn a_paste_in_python_keeps_its_column_but_below_a_colon() {
-        let indent = crate::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
+        let indent = crate::edit::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
         let pasted = |marked: &str, text: &str| {
             let at = marked.find('|').unwrap();
             let t = marked.replace('|', "");
@@ -2637,7 +2651,7 @@ mod tests {
 
     #[test]
     fn paste_on_an_empty_line_starts_at_the_indent_above() {
-        let indent = crate::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
+        let indent = crate::edit::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
         let t = "fn f() {\n    a;\n\n}";
         let o = reindent_paste(t, &caret(16), "if x {\n    y\n}", &indent).unwrap();
         assert_eq!(run(t, &o), "fn f() {\n    a;\n    if x {\n        y\n    }\n}");
@@ -2647,7 +2661,7 @@ mod tests {
 
     #[test]
     fn a_line_paste_takes_the_indent_of_the_caret_line() {
-        let indent = crate::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
+        let indent = crate::edit::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
         let t = "fn f() {\n    a;\n}";
         let o = plan_paste(t, &[caret(13)], "if x {\n    y\n}\n", true, "above", true, &indent, false).unwrap();
         assert_eq!(run(t, &o), "fn f() {\n    if x {\n        y\n    }\n    a;\n}");
@@ -2658,7 +2672,7 @@ mod tests {
 
     #[test]
     fn a_line_paste_before_a_closer_takes_the_indent_above() {
-        let indent = crate::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
+        let indent = crate::edit::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
         let t = "fn f() {\n    a;\n}";
         let o = plan_paste(t, &[caret(16)], "if x {\n    y\n}\n", true, "above", true, &indent, false).unwrap();
         assert_eq!(run(t, &o), "fn f() {\n    a;\n    if x {\n        y\n    }\n}");
@@ -2666,7 +2680,7 @@ mod tests {
 
     #[test]
     fn paste_at_column_zero_before_text_takes_the_indent_of_that_line() {
-        let indent = crate::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
+        let indent = crate::edit::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
         let t = "fn f() {\n    a;\n}";
         let o = reindent_paste(t, &caret(9), "if x {\n    y\n}\n", &indent).unwrap();
         assert_eq!(run(t, &o), "fn f() {\n    if x {\n        y\n    }\n    a;\n}");
@@ -2676,7 +2690,7 @@ mod tests {
 
     #[test]
     fn reindent_fallback_needs_a_blank_line_and_keeps_leading_newlines_out_of_the_trim() {
-        let indent = crate::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
+        let indent = crate::edit::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
         let t = "    a;\nb\n";
         let o = reindent_paste(t, &caret(7), "p\n  q", &indent).unwrap();
         assert_eq!(run(t, &o), "    a;\np\nqb\n");

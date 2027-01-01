@@ -2,13 +2,13 @@
 //! Laravel, Symfony, ASP.NET Core, Express, Gin, Axum, …) by module or by file, the request each one takes, and its callers. The
 //! same actions are offered in the editor by the gutter icon of a Spring mapping and by Actions for URL.
 
+use crate::app::locale::{messages, text as tr};
 use crate::backend::{Backend, BackendEvent};
-use crate::ctxpop::{self, Row as MenuRow};
-use crate::locale::{messages, text as tr};
-use crate::prompt::Level;
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
-use crate::{httpclient, icons};
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::ctxpop::{self, Row as MenuRow};
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
+use crate::{http::httpclient, ui::icons};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -944,7 +944,7 @@ impl Workspace {
                 let file = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
                 let place = format!("{} {}  {file}:{}", c.method, c.url, c.line + 1);
                 let section = if c.possible { "Possible match" } else { "Clients" };
-                crate::chooser::Item::new(c.name.clone())
+                crate::ui::chooser::Item::new(c.name.clone())
                     .detail(place)
                     .icon(icons::file_icon_name(&file))
                     .section(section)
@@ -955,7 +955,7 @@ impl Workspace {
         window.defer(cx, move |window, cx| {
             chooser.update(cx, |c, cx| {
                 let pick = move |picked, window: &mut Window, cx: &mut App| {
-                    let crate::chooser::Picked::Item(i) = picked else { return };
+                    let crate::ui::chooser::Picked::Item(i) = picked else { return };
                     let Some(((path, at), _)) = found.get(i).cloned() else { return };
                     me.update(cx, |this, cx| this.open_file(path, Some(at), window, cx)).ok();
                 };
@@ -996,12 +996,12 @@ impl Workspace {
         const ACTIONS: [&str; 4] =
             ["Generate Request in HTTP Client", "Show All Endpoints of Module", "Find Clients", "Copy Full URL"];
         let offered: Vec<usize> = (0..ACTIONS.len()).filter(|i| *i != 2 || has_clients(&endpoint)).collect();
-        let items = offered.iter().map(|i| crate::chooser::Item::new(tr(ACTIONS[*i]).to_string())).collect();
+        let items = offered.iter().map(|i| crate::ui::chooser::Item::new(tr(ACTIONS[*i]).to_string())).collect();
         let title = format!("{} {}", endpoint.method, endpoint.url);
         let me = cx.weak_entity();
         self.chooser().clone().update(cx, |c, cx| {
             let pick = move |picked, window: &mut Window, cx: &mut App| {
-                let crate::chooser::Picked::Item(i) = picked else { return };
+                let crate::ui::chooser::Picked::Item(i) = picked else { return };
                 let e = endpoint.clone();
                 me.update(cx, |this, cx| match offered[i] {
                     0 => this.generate_request(e, window, cx),

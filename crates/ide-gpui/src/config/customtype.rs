@@ -1,7 +1,7 @@
 //! File types the user defines (Settings › Editor › File Types, `files.customFileTypes`): their files are coloured
 //! by comment delimiters and four groups of words, plus quoted strings and numbers, as IDEA's custom file types are.
 
-use crate::hints::TOKEN_TYPES;
+use crate::code::hints::TOKEN_TYPES;
 use ide_core::settings::{CustomFileType, FileSettings};
 use lsp_types::SemanticToken;
 

@@ -1,7 +1,7 @@
 //! A right-click menu drawn inside the window (the kit's native menu cannot be driven by a test or follow the theme):
 //! rows with a stable id, separators and submenus that open to the side when the pointer comes over their row and stay until it comes over another one.
 
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::ops::Range;
@@ -55,7 +55,7 @@ impl Row {
 
     pub fn hint(mut self, text: &str) -> Self {
         if let Row::Item { hint, .. } = &mut self {
-            *hint = Some(crate::ctxmenu::key_names(text));
+            *hint = Some(crate::shell::ctxmenu::key_names(text));
         }
         self
     }
@@ -195,7 +195,7 @@ fn selectable(row: &Row) -> bool {
 fn label(row: &Row) -> SharedString {
     match row {
         Row::Item { label, raw: true, .. } => label.clone().into(),
-        Row::Item { label, .. } | Row::Sub { label, .. } => crate::locale::text(label),
+        Row::Item { label, .. } | Row::Sub { label, .. } => crate::app::locale::text(label),
         Row::Sep => "".into(),
     }
 }
@@ -715,7 +715,7 @@ impl<E: ParentElement + IntoElement + 'static> RenderOnce for Level<E> {
         let edge = |name: &'static str, icon: &'static str, more: bool| {
             let key = format!("{}-{name}", self.prefix);
             let arrow = more.then(|| {
-                let icon = crate::icons::icon_tinted(icon, px(12.), Some(p.fg_muted), cx);
+                let icon = crate::ui::icons::icon_tinted(icon, px(12.), Some(p.fg_muted), cx);
                 div().debug_selector(move || key).child(icon)
             });
             let strip = div().flex_none().h(px(EDGE)).flex().items_center().justify_center();
@@ -762,7 +762,7 @@ fn listen(active: Active, cx: &mut App) {
 /// The enabled row of the open levels that shows the shortcut `key`, from the innermost level outward: it runs in place of
 /// the app's binding, which would act on what has the focus.
 fn own_row(list: &[Row], trail: &[usize], key: &Keystroke) -> Option<usize> {
-    let pressed = crate::ctxmenu::keystroke_label(key);
+    let pressed = crate::shell::ctxmenu::keystroke_label(key);
     (0..=trail.len().saturating_sub(1)).rev().find_map(|depth| {
         level(list, &trail[..trail.len().min(depth + 1)]).iter().find_map(|row| match row {
             Row::Item { id, hint: Some(hint), enabled: true, .. } if *hint == pressed => Some(*id),
@@ -860,12 +860,12 @@ mod tests {
 
     #[core::prelude::v1::test]
     fn a_data_row_named_like_a_catalog_key_keeps_its_name_in_russian() {
-        crate::locale::set("ru");
+        crate::app::locale::set("ru");
         let rows = [Row::item(1, "Update"), Row::data(2, "Update"), Row::data(3, "Delete")];
         let shown: Vec<_> = rows.iter().map(|r| label(r).to_string()).collect();
         let mut trail = Vec::new();
         let by_letter = step(&rows, &mut trail, &mut Vec::new(), "u", Some("u"));
-        crate::locale::set("en");
+        crate::app::locale::set("en");
         assert_eq!(shown, ["Обновить", "Update", "Delete"]);
         assert!(matches!(by_letter, Some(Move::Stay)) && trail == [1]);
     }

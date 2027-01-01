@@ -2,8 +2,8 @@
 //! (`[info]` lines, `- name` per test), MUnit's console (`==> X` / `==> i` per test, `Test run …` per suite) and
 //! junit-interface (`Test <class>.<method> failed: …`, failures only at the default verbosity).
 
-use crate::links::FileTarget;
-use crate::testtree::{Event, LineParser, Status, frame_target};
+use crate::exec::links::FileTarget;
+use crate::testing::testtree::{Event, LineParser, Status, frame_target};
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 
@@ -359,7 +359,7 @@ pub fn rerun_args(args: &[String], failed: &[&Vec<String>]) -> Option<Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testtree::{Node, Results, framework_of, parser_for};
+    use crate::testing::testtree::{Node, Results, framework_of, parser_for};
 
     // `sbt test` of sbt 1.11.7 with ScalaTest 3.2.19, MUnit 1.3.6 and junit-interface 0.13.2.
     const MIXED: &str = r#"[error] Test calc.JUnitStyleTest.fails failed: java.lang.AssertionError: expected:<1> but was:<2>, took 0.001 sec
@@ -447,7 +447,7 @@ Test run calc.MUnitCalc finished: 1 failed, 1 ignored, 2 total 0.042s
 
     fn results(text: &str) -> Results {
         let config =
-            ide_run::RunConfig { is_test: true, ..crate::runany::shell_config("", std::path::Path::new("/p")) };
+            ide_run::RunConfig { is_test: true, ..crate::exec::runany::shell_config("", std::path::Path::new("/p")) };
         let config =
             ide_run::RunConfig { kind: "sbt".into(), command: "sbt".into(), args: vec!["test".into()], ..config };
         assert!(framework_of(&config).is_some());

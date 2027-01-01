@@ -16,7 +16,7 @@ pub enum File {
 }
 
 pub fn file(path: &Path) -> Option<File> {
-    if crate::workflowneeds::applies(path) {
+    if crate::lang::config::workflowneeds::applies(path) {
         return Some(File::Workflow);
     }
     path.file_name().is_some_and(|n| n == "action.yml" || n == "action.yaml").then_some(File::Action)
@@ -577,7 +577,7 @@ fn root_of(tree: Node<'_>) -> Option<Node<'_>> {
 
 /// The outputs that the action or the reusable workflow in `text` declares.
 fn declared_outputs(text: &str) -> Vec<String> {
-    let outputs = crate::smartkeys::parsed("yaml", text, |tree| {
+    let outputs = crate::edit::typing::smartkeys::parsed("yaml", text, |tree| {
         let declared = Declarations { text, root: root_of(tree), path: &[], file: File::Action };
         // An action has only the first, a workflow only the second.
         let places: [&[&str]; 2] = [&["outputs"], &["on", "workflow_call", "outputs"]];
@@ -594,7 +594,7 @@ pub fn declaration(text: &str, at: usize, file: File) -> Option<(Range<usize>, R
     if from == to {
         return None;
     }
-    crate::smartkeys::parsed("yaml", text, |tree| {
+    crate::edit::typing::smartkeys::parsed("yaml", text, |tree| {
         let (path, before) = scalar_before(text, tree, to)?;
         let start = expression_start(before, CONDITION.is_match(&path.join("/")))?;
         let (mut object, typed) = reference(&before[start..])?;
@@ -614,7 +614,7 @@ pub fn complete(
     explicit: bool,
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Option<Completion> {
-    crate::smartkeys::parsed("yaml", text, |tree| {
+    crate::edit::typing::smartkeys::parsed("yaml", text, |tree| {
         let (path, before) = scalar_before(text, tree, at)?;
         let key = path.join("/");
         let contexts = contexts(&key, file);

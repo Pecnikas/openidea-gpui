@@ -3,9 +3,9 @@
 //! templates.
 
 use crate::backend::BackendEvent;
-use crate::editor::DocView;
-use crate::inspections;
-use crate::pyintent::{Carried, stamp};
+use crate::code::analysis::inspections;
+use crate::edit::editor::DocView;
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState, Rope, RopeExt as _};
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, IdeResult, IpcPath, Location, Pos, Severity};
@@ -139,7 +139,7 @@ fn named(host: &Host, window: &str, all: IdeResult<Vec<Named>>) -> Vec<(String, 
     let mut out: Vec<(String, String)> = Vec::new();
     for one in all.unwrap_or_default() {
         if out.iter().all(|(name, _)| *name != one.name) {
-            out.push((one.name, crate::python::fixture_where(&one.place.path.0, root.as_deref())));
+            out.push((one.name, crate::lang::py::python::fixture_where(&one.place.path.0, root.as_deref())));
         }
     }
     out
@@ -272,7 +272,7 @@ fn diagnostic(problem: &ops::DjangoProblem, text: &str) -> Diagnostic {
     Diagnostic {
         range: ide_core::Range { start: at(problem.from), end: at(problem.to) },
         severity: Severity::Warning,
-        message: crate::langactions::title(&problem.message),
+        message: crate::code::analysis::langactions::title(&problem.message),
         source: Some(if problem.producer.starts_with("jinja") { "Jinja2" } else { "Django" }.into()),
         code: None,
         unnecessary: false,
@@ -302,7 +302,7 @@ impl Fixes {
 
 fn fix(title: String, data: serde_json::Value) -> lsp_types::CodeAction {
     lsp_types::CodeAction {
-        title: crate::langactions::title(&title),
+        title: crate::code::analysis::langactions::title(&title),
         kind: Some(lsp_types::CodeActionKind::QUICKFIX),
         data: Some(data),
         ..Default::default()
@@ -380,7 +380,7 @@ impl CodeActionProvider for Fixes {
     ) -> Task<Result<()>> {
         let path = action.data.as_ref().and_then(|d| serde_json::from_value::<PathBuf>(d.get(CREATE)?.clone()).ok());
         let Some(path) = path else {
-            crate::pyintent::perform(state, action, window, cx);
+            crate::lang::py::pyintent::perform(state, action, window, cx);
             return Task::ready(Ok(()));
         };
         let view = self.view.clone();
@@ -391,7 +391,7 @@ impl CodeActionProvider for Fixes {
                     let created = created.await;
                     this.update(cx, |v, cx| match created {
                         Ok(path) => v.intel.clone().update(cx, |i, cx| i.open(path, None, cx)),
-                        Err(e) => v.say(crate::prompt::Level::Error, e.message, cx),
+                        Err(e) => v.say(crate::ui::prompt::Level::Error, e.message, cx),
                     })
                     .ok();
                 })

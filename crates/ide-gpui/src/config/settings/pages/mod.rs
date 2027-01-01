@@ -167,22 +167,22 @@ pub(super) fn sdk_picker(
     kind: SdkKind,
     key: &'static str,
     default: &'static str,
-) -> crate::settings::Opt {
-    crate::settings::Opt::custom(label, &["sdk", "toolchain", "detected"], move |draft, scope, _, cx| {
+) -> crate::config::settings::Opt {
+    crate::config::settings::Opt::custom(label, &["sdk", "toolchain", "detected"], move |draft, scope, _, cx| {
         let backend = draft.read(cx).backend().clone();
         // Python discovery probes project-local virtual environments. Match the host's sdk_detect
         // trust check here too, before starting the background scan or reading its cached result.
         if kind == SdkKind::Python && backend.host.require_trust_if_project(&backend.window).is_err() {
             return div()
                 .text_color(cx.theme().muted_foreground)
-                .child(crate::locale::text("Trust this project to detect Python interpreters."))
+                .child(crate::app::locale::text("Trust this project to detect Python interpreters."))
                 .into_any_element();
         }
         let root = backend.host.project(&backend.window).ok().map(|p| p.root.clone());
         let sdks = detected(kind, root, cx);
         let current = draft.read(cx).get(key, scope);
         let current = current.as_str().unwrap_or_default().to_owned();
-        let default = crate::locale::text(default);
+        let default = crate::app::locale::text(default);
         let shown = if current.is_empty() {
             default.to_string()
         } else {
@@ -215,7 +215,7 @@ pub(super) fn sdk_picker(
                     .dropdown_menu(menu),
             )
             .when(sdks_pending(kind, cx), |row| {
-                row.child(div().text_color(muted).child(crate::locale::text("Detecting…")))
+                row.child(div().text_color(muted).child(crate::app::locale::text("Detecting…")))
             })
             .into_any_element()
     })
@@ -226,37 +226,41 @@ pub const DOWNLOADABLE_JDKS: [u32; 5] = [25, 21, 17, 11, 8];
 
 /// Download JDK: a menu of Java versions; the chosen one downloads into the app's JDK folder, which every
 /// JDK picker lists once it is there.
-pub(super) fn jdk_download() -> crate::settings::Opt {
-    crate::settings::Opt::custom("Download JDK", &["download jdk", "temurin", "install jdk"], |draft, _, _, cx| {
-        let window = draft.read(cx).backend().window.clone();
-        let menu = move |mut menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
-            for version in DOWNLOADABLE_JDKS {
-                let window = window.clone();
-                menu = menu.item(
-                    PopupMenuItem::new(crate::locale::message(
-                        "JDK {version} (Eclipse Temurin)",
-                        "version",
-                        &version.to_string(),
-                    ))
-                    .on_click(move |_, _, cx| download_jdk(&window, version, cx)),
-                );
-            }
-            menu
-        };
-        Button::new("sdk-download-jdk")
-            .debug_selector(|| "sdk-download-jdk".into())
-            .label(crate::locale::text("Download JDK\u{2026}"))
-            .small()
-            .outline()
-            .dropdown_caret(true)
-            .dropdown_menu(menu)
-            .into_any_element()
-    })
+pub(super) fn jdk_download() -> crate::config::settings::Opt {
+    crate::config::settings::Opt::custom(
+        "Download JDK",
+        &["download jdk", "temurin", "install jdk"],
+        |draft, _, _, cx| {
+            let window = draft.read(cx).backend().window.clone();
+            let menu = move |mut menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                for version in DOWNLOADABLE_JDKS {
+                    let window = window.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(crate::app::locale::message(
+                            "JDK {version} (Eclipse Temurin)",
+                            "version",
+                            &version.to_string(),
+                        ))
+                        .on_click(move |_, _, cx| download_jdk(&window, version, cx)),
+                    );
+                }
+                menu
+            };
+            Button::new("sdk-download-jdk")
+                .debug_selector(|| "sdk-download-jdk".into())
+                .label(crate::app::locale::text("Download JDK\u{2026}"))
+                .small()
+                .outline()
+                .dropdown_caret(true)
+                .dropdown_menu(menu)
+                .into_any_element()
+        },
+    )
 }
 
 /// Downloads JDK `version` with the progress and result of the workspace window `window` (the backend's window id).
 pub fn download_jdk(window: &str, version: u32, cx: &mut App) {
-    let workspaces = crate::workspace::Workspace::open_windows(cx);
+    let workspaces = crate::shell::workspace::Workspace::open_windows(cx);
     let ws = workspaces
         .iter()
         .filter_map(|w| w.upgrade())

@@ -1,11 +1,11 @@
 //! Appearance & Behavior › Quick Lists: the lists on the left, the name and actions of the selected one on the right.
 //! Staged in the dialog's [`Draft`] until Apply; the shortcut of a list is set in Keymap.
 
-use crate::keymap::keymap_actions;
-use crate::locale::text as tr;
-use crate::quicklists::{SEPARATOR, new_id};
-use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
-use crate::theme::metrics;
+use crate::app::locale::text as tr;
+use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::shell::keymap::keymap_actions;
+use crate::shell::quicklists::{SEPARATOR, new_id};
+use crate::ui::theme::metrics;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
@@ -141,7 +141,7 @@ impl QuickListsView {
 
 impl Render for QuickListsView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let muted = crate::theme::palette(cx).fg_muted;
+        let muted = crate::ui::theme::palette(cx).fg_muted;
         let lists = self.lists(cx);
         let known = keymap_actions();
         let selected = lists.iter().find(|l| Some(&l.id) == self.selected.as_ref());

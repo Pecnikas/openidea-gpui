@@ -1,9 +1,9 @@
 //! Quick Lists: popups of actions the user put together in Settings › Appearance & Behavior › Quick Lists. Each is an
 //! action of its own, for Settings › Keymap and Search Everywhere.
 
-use crate::ctxpop::Row;
-use crate::keymap::keymap_actions;
-use crate::workspace::Workspace;
+use crate::shell::keymap::keymap_actions;
+use crate::shell::workspace::Workspace;
+use crate::ui::ctxpop::Row;
 use gpui_kit::*;
 use ide_core::settings::QuickList;
 
@@ -71,7 +71,7 @@ impl Workspace {
                 let Some(entry) = known.iter().find(|a| a.id == name) else { continue };
                 let can_run = window.is_action_available(entry.action.as_ref(), cx);
                 let row = Row::item(popup.actions.len(), entry.label).when(can_run);
-                popup.rows.push(match crate::ctxmenu::shortcut(window, entry.action.as_ref(), None) {
+                popup.rows.push(match crate::shell::ctxmenu::shortcut(window, entry.action.as_ref(), None) {
                     Some(keys) => row.hint(&keys),
                     None => row,
                 });
@@ -101,7 +101,7 @@ impl Workspace {
                 .ok();
             }
         };
-        let pick = |id: usize| -> crate::ctxpop::Pick {
+        let pick = |id: usize| -> crate::ui::ctxpop::Pick {
             let (action, close) = (popup.actions.get(id).map(|a| a.boxed_clone()), close.clone());
             Box::new(move |_, window, cx| {
                 close(window, cx);
@@ -110,7 +110,7 @@ impl Workspace {
                 }
             })
         };
-        Some(crate::ctxpop::menu("quick-list-popup", at, &popup.rows, pick, close.clone(), cx).into_any_element())
+        Some(crate::ui::ctxpop::menu("quick-list-popup", at, &popup.rows, pick, close.clone(), cx).into_any_element())
     }
 }
 

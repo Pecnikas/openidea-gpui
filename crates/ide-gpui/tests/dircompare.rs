@@ -4,8 +4,8 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;
-use ide_gpui::dircompare::status_label;
-use ide_gpui::tree::TreeEvent;
+use ide_gpui::project::tree::TreeEvent;
+use ide_gpui::vcs::dircompare::status_label;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -44,7 +44,7 @@ fn two_folders_list_their_differences_and_copy_to_the_right(cx: &mut TestAppCont
     rig.cx.update(|window, cx| {
         tree.update(cx, |t, cx| {
             t.select_many(vec![left.clone(), right.clone()], cx);
-            t.run_command(ide_gpui::tree::cmd::COMPARE_DIRS, window, cx);
+            t.run_command(ide_gpui::project::tree::cmd::COMPARE_DIRS, window, cx);
         })
     });
     rig.cx.run_until_parked();
@@ -144,7 +144,7 @@ fn the_preview_shows_the_file_on_disk_that_copy_writes(cx: &mut TestAppContext) 
     let mut rig = rig_with(cx, FILES);
     rig.trust();
     let dir = rig.project();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = dir.join("left/b.txt");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();

@@ -7,8 +7,8 @@
 //! lists the task's schedules with Send Now, Pause and Cancel.
 
 use super::{AgentPanel, Picker, icon_button};
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -275,7 +275,7 @@ pub fn describe(trigger: &AutomationTrigger) -> String {
         AutomationTrigger::Cron { expression, time_zone } => {
             format!("{expression} ({})", if time_zone.trim().is_empty() { "local" } else { time_zone })
         }
-        AutomationTrigger::OneShot { run_at_ms } => format!("Once \u{b7} {}", crate::difftab::stamp(*run_at_ms)),
+        AutomationTrigger::OneShot { run_at_ms } => format!("Once \u{b7} {}", crate::vcs::difftab::stamp(*run_at_ms)),
     }
 }
 
@@ -559,7 +559,7 @@ impl AgentPanel {
         };
         let prompt = Prompt {
             title: "Delete Automation".into(),
-            body: crate::locale::message("Delete \u{201c}{name}\u{201d} and its run history?", "name", &name),
+            body: crate::app::locale::message("Delete \u{201c}{name}\u{201d} and its run history?", "name", &name),
             input: None,
             choices: vec![Choice::new("Delete", run).danger().primary(), Choice::cancel()],
         };
@@ -703,7 +703,7 @@ impl AgentPanel {
                     (schedule, cron, tz) = (ScheduleKind::Cron, expression.clone(), time_zone.clone())
                 }
                 AutomationTrigger::OneShot { run_at_ms } => {
-                    (schedule, run_at) = (ScheduleKind::OneShot, crate::difftab::stamp(*run_at_ms))
+                    (schedule, run_at) = (ScheduleKind::OneShot, crate::vcs::difftab::stamp(*run_at_ms))
                 }
             }
         }
@@ -1101,7 +1101,7 @@ impl AgentPanel {
                 .rounded(metrics::control_radius())
                 .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(p.hover)))
                 .when(!enabled, |d| d.opacity(0.5))
-                .child(crate::icons::icon(icon, px(14.), cx))
+                .child(crate::ui::icons::icon(icon, px(14.), cx))
                 .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(label))
         };
         let now = || jiff::Timestamp::now().as_millisecond() as f64;
@@ -1206,7 +1206,7 @@ impl AgentPanel {
                             (true, format!("Every {}", interval_label(interval_secs)))
                         }
                         SessionScheduleKind::SendLater { run_at_ms } => {
-                            (false, format!("Send at {}", crate::difftab::stamp(run_at_ms)))
+                            (false, format!("Send at {}", crate::vcs::difftab::stamp(run_at_ms)))
                         }
                     };
                     let id = sc.id.clone();
@@ -1227,7 +1227,7 @@ impl AgentPanel {
                             .tooltip(move |window, cx| {
                                 gpui_kit::component::tooltip::Tooltip::new(tip).build(window, cx)
                             })
-                            .child(crate::icons::icon(icon, px(12.), cx))
+                            .child(crate::ui::icons::icon(icon, px(12.), cx))
                     };
                     div()
                         .debug_selector({
@@ -1244,7 +1244,7 @@ impl AgentPanel {
                         .border_1()
                         .border_color(p.border)
                         .text_size(metrics::fs_small())
-                        .child(crate::icons::icon(if is_loop { "refresh" } else { "clock" }, px(12.), cx))
+                        .child(crate::ui::icons::icon(if is_loop { "refresh" } else { "clock" }, px(12.), cx))
                         .child(div().flex_none().text_color(p.fg_strong).child(when))
                         .when(paused, |d| d.child(div().flex_none().text_color(p.warning).child("Paused")))
                         .child(
@@ -1295,7 +1295,7 @@ impl AgentPanel {
                 .border_b_1()
                 .border_color(p.border)
                 .text_size(metrics::fs_small())
-                .child(crate::icons::icon("clock", px(12.), cx))
+                .child(crate::ui::icons::icon("clock", px(12.), cx))
                 .child(
                     div().flex_1().min_w_0().truncate().text_color(p.fg_secondary).child(format!(
                         "{} #{} \u{b7} {}",
@@ -1563,7 +1563,7 @@ impl AgentPanel {
                         .child(div().truncate().text_color(p.fg_strong).child(name))
                         .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(sub)),
                 )
-                .child(crate::icons::icon("plus", px(14.), cx))
+                .child(crate::ui::icons::icon("plus", px(14.), cx))
                 .on_click(
                     cx.listener(move |this, _, window, cx| this.automation_open_form(None, name, prompt, window, cx)),
                 )
@@ -1597,7 +1597,7 @@ impl AgentPanel {
         {
             let by_agent = auto.next_run_override_ms.is_some();
             let label = if by_agent { "Next (by agent): {time}" } else { "Next: {time}" };
-            meta.push(crate::locale::message(label, "time", &crate::difftab::stamp(next)));
+            meta.push(crate::app::locale::message(label, "time", &crate::vcs::difftab::stamp(next)));
         }
         if let Some(max) = auto.max_runs {
             meta.push(format!("{}/{max} runs", auto.run_count));
@@ -1725,7 +1725,7 @@ impl AgentPanel {
             AutomationRunStatus::Cancelled => p.fg_muted,
         };
         let mut meta = vec![
-            crate::difftab::stamp(run.started_ms),
+            crate::vcs::difftab::stamp(run.started_ms),
             match &run.origin {
                 AutomationRunOrigin::Manual => "Manual run".to_owned(),
                 AutomationRunOrigin::Scheduled { .. } => "Scheduled run".to_owned(),
@@ -1873,7 +1873,7 @@ impl AgentPanel {
                 .find(|v| Some(&v.value) == option.current.as_ref())
                 .map(|v| v.name.clone())
                 .or_else(|| option.current.clone())
-                .unwrap_or_else(|| crate::locale::text("Agent default").to_string());
+                .unwrap_or_else(|| crate::app::locale::text("Agent default").to_string());
             let selector = format!("agent-automation-form-config-{}", option.id);
             let view = cx.entity();
             let set_default = form.config.contains_key(&option.id);
@@ -1884,7 +1884,7 @@ impl AgentPanel {
                 .dropdown_caret(true)
                 .label(SharedString::from(format!("{}: {name}", option.name)))
                 .dropdown_menu(move |menu: PopupMenu, _, _| {
-                    let choices = std::iter::once((crate::locale::text("Agent default").to_string(), None))
+                    let choices = std::iter::once((crate::app::locale::text("Agent default").to_string(), None))
                         .chain(option.values.iter().map(|v| (v.name.clone(), Some(v.value.clone()))));
                     choices.fold(menu.scrollable(true), |menu, (label, value)| {
                         let (view, id) = (view.clone(), option.id.clone());
@@ -1983,7 +1983,7 @@ impl AgentPanel {
                     .text_color(p.fg_muted)
                     .child(format!(
                         "Upcoming runs: {}",
-                        times.iter().map(|t| crate::difftab::stamp(*t)).collect::<Vec<_>>().join(" \u{b7} ")
+                        times.iter().map(|t| crate::vcs::difftab::stamp(*t)).collect::<Vec<_>>().join(" \u{b7} ")
                     ))
                     .into_any_element(),
             ),
@@ -2061,7 +2061,7 @@ impl AgentPanel {
         let self_schedule = div().debug_selector(|| "agent-automation-form-self-schedule".into()).child(
             Checkbox::new("agent-automation-form-self-schedule")
                 .checked(form.allow_agent_schedule)
-                .label(crate::locale::text("Let the agent schedule its next run"))
+                .label(crate::app::locale::text("Let the agent schedule its next run"))
                 .on_click(move |_, _, cx| {
                     panel.update(cx, |this, cx| {
                         if let Some(form) = this.automation_form() {

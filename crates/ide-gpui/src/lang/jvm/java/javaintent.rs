@@ -3,8 +3,8 @@
 //! They read the syntax tree, so they are offered before the language server is ready.
 
 use crate::backend::Backend;
-use crate::editor::DocView;
-use crate::pyintent::{Carried, stamp};
+use crate::edit::editor::DocView;
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::LanguageId;
@@ -22,7 +22,7 @@ pub struct Strings {
 
 fn action(title: &str, data: Option<serde_json::Value>) -> lsp_types::CodeAction {
     lsp_types::CodeAction {
-        title: crate::locale::text(title).to_string(),
+        title: crate::app::locale::text(title).to_string(),
         kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),
         data,
         ..Default::default()
@@ -32,7 +32,7 @@ fn action(title: &str, data: Option<serde_json::Value>) -> lsp_types::CodeAction
 /// An action that makes `edits` in `text` with the caret staying at its place.
 fn rewrite(title: &str, text: &str, caret: usize, edits: Vec<(Range<usize>, String)>) -> lsp_types::CodeAction {
     let edits: Vec<_> = edits.into_iter().map(|(r, t)| (r.start, r.end, t)).collect();
-    let at = crate::phpintent::moved(caret, &edits);
+    let at = crate::lang::php::phpintent::moved(caret, &edits);
     action(title, serde_json::to_value(Carried { stamp: stamp(text), edits, select: (at, at), also: None }).ok())
 }
 
@@ -98,7 +98,7 @@ impl CodeActionProvider for Strings {
     ) -> Task<Result<()>> {
         match action.data {
             Some(serde_json::Value::String(text)) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-            _ => crate::pyintent::perform(state, action, window, cx),
+            _ => crate::lang::py::pyintent::perform(state, action, window, cx),
         }
         Task::ready(Ok(()))
     }

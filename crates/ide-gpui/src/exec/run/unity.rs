@@ -2,8 +2,8 @@
 //! work and its `UnityTests` and `UnityConsole` events fill the tab.
 
 use super::{Run, Sink, render_chunk};
-use crate::links::FileTarget;
-use crate::testtree::{Event, Status};
+use crate::exec::links::FileTarget;
+use crate::testing::testtree::{Event, Status};
 use gpui_kit::*;
 use ide_core::error::ErrorKind;
 use ide_core::event::{
@@ -220,7 +220,7 @@ impl Run {
             (_, UnityTestMode::EditMode) => "Running EditMode tests",
             (_, UnityTestMode::PlayMode) => "Running PlayMode tests",
         };
-        self.print(id, OutputChunk::System { text: crate::locale::text(line).to_string() });
+        self.print(id, OutputChunk::System { text: crate::app::locale::text(line).to_string() });
         if !tests {
             return;
         }
@@ -245,7 +245,7 @@ impl Run {
                     Err(e) => (Some(e.message), None),
                 };
                 if let Some(text) = text {
-                    this.print(id, OutputChunk::System { text: crate::locale::text(&text).to_string() });
+                    this.print(id, OutputChunk::System { text: crate::app::locale::text(&text).to_string() });
                 }
                 // A closed tab has nothing to end.
                 if this.tabs.iter().any(|t| t.id.get() == Some(id)) {

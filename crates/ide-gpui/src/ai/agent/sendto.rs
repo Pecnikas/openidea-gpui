@@ -2,9 +2,9 @@
 //! for it after the end of a selection.
 
 use super::{AgentPanel, SendToAgent};
-use crate::editor::DocView;
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
+use crate::edit::editor::DocView;
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::input::{Rope, RopeExt as _};
 use gpui_kit::*;
 use std::ops::Range;
@@ -184,8 +184,8 @@ pub fn draw(view: &DocView, cx: &mut Context<DocView>) -> Option<impl IntoElemen
     let (row, _) = room(view, cx)?;
     let state = view.state.clone();
     let p = *theme::palette(cx);
-    let tip = crate::ctxmenu::tip("Send to Agent", &SendToAgent, cx);
-    let icon = |cx: &App| crate::icons::icon("toolwindow-agents", px(16.), cx);
+    let tip = crate::shell::ctxmenu::tip("Send to Agent", &SendToAgent, cx);
+    let icon = |cx: &App| crate::ui::icons::icon("toolwindow-agents", px(16.), cx);
     let layout = canvas(
         move |_, window, cx| {
             let s = state.read(cx);

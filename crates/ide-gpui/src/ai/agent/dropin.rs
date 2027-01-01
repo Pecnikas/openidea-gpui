@@ -1,9 +1,9 @@
 //! Files and pictures dropped on the composer or pasted into it.
 
 use super::AgentPanel;
-use crate::git::commit::ChangesDrag;
-use crate::theme;
-use crate::tree::TreeDrag;
+use crate::project::tree::TreeDrag;
+use crate::ui::theme;
+use crate::vcs::git::commit::ChangesDrag;
 use gpui_kit::*;
 
 /// Takes files dragged from the project tree, the changes list and other applications.

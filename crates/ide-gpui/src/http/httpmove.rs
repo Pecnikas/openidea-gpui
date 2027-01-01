@@ -1,9 +1,9 @@
 //! Refactor › Move (F6) in an `.http` file: requests go to another request file, which may not exist yet. The card is the
 //! one of `pymove`; this computes the edit and what it changes for other requests.
 
-use crate::javadlg::Next;
-use crate::locale::{message, messages};
-use crate::templatehl::script_open;
+use crate::app::locale::{message, messages};
+use crate::edit::paint::templatehl::script_open;
+use crate::lang::jvm::java::javadlg::Next;
 use ide_core::error::ErrorKind;
 use ide_core::{DocId, FileEdit, IdeResult, Pos, Range, TextEdit, WorkspaceEdit};
 use ide_host::Host;

@@ -2,11 +2,11 @@
 //! a class or struct with their field chooser, and the "Function declared but never defined" inspection, whose
 //! problems get Create Definition and Implement Inline as quick fixes. The code is read and written by `cppgen`.
 
-use crate::actions::{Out, Sel};
-use crate::cppgen::{self, Field, Generator, Prototype};
-use crate::editor::DocView;
-use crate::lsp::{Slot, pos_at};
-use crate::prompt::Level;
+use crate::code::lsp::{Slot, pos_at};
+use crate::edit::actions::{Out, Sel};
+use crate::edit::editor::DocView;
+use crate::lang::native::cppgen::{self, Field, Generator, Prototype};
+use crate::ui::prompt::Level;
 use gpui_kit::component::input::Rope;
 use gpui_kit::*;
 use std::ops::Range;
@@ -47,7 +47,7 @@ impl Shared {
     /// prototype defined nowhere for the plain list (`fixes`). Quick fixes are marked `true`.
     pub fn rows(&mut self, text: &Rope, range: Range<usize>, generate: bool, fixes: bool) -> Vec<(String, bool)> {
         let mut rows: Vec<(String, Local)> = Vec::new();
-        if crate::lsp::is_c_family(&self.path) && (generate || fixes) {
+        if crate::code::lsp::is_c_family(&self.path) && (generate || fixes) {
             let text = text.to_string();
             if generate {
                 rows.extend(
@@ -124,7 +124,7 @@ fn diagnostic(text: &Rope, p: &Prototype) -> ide_core::Diagnostic {
 /// Checks the file's prototypes after `delay`: clangd's go to definition answers a prototype with its definition
 /// when its index knows one, else with the prototype itself. Nothing is decided while clangd is busy.
 fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
-    if !crate::lsp::is_c_family(&view.path) || view.read_only || view.provider.is_none() {
+    if !crate::code::lsp::is_c_family(&view.path) || view.read_only || view.provider.is_none() {
         return;
     }
     let task = cx.spawn(async move |this, cx| {
@@ -209,7 +209,7 @@ fn apply(
     cx: &mut Context<DocView>,
 ) {
     view.state.update(cx, |s, cx| {
-        crate::actions::apply(s, Out { edits, sels: vec![Sel::caret(caret)] }, window, cx);
+        crate::edit::actions::apply(s, Out { edits, sels: vec![Sel::caret(caret)] }, window, cx);
         s.focus(window, cx);
     });
 }
@@ -237,7 +237,7 @@ fn generate(view: &mut DocView, g: Generator, window: &mut Window, cx: &mut Cont
         let (edits, caret) = g.edits(&text, &site, &chosen, &view.indent.unit());
         apply(view, edits, caret, window, cx);
     };
-    crate::fieldchooser::open(view, g.title().into(), rows, (true, needs_one), write, window, cx);
+    crate::ui::fieldchooser::open(view, g.title().into(), rows, (true, needs_one), write, window, cx);
 }
 
 /// Create Definition: an empty definition at the end of the header's source file (found as Switch Header/Source
@@ -250,7 +250,9 @@ fn create_definition(view: &mut DocView, p: Prototype, window: &mut Window, cx: 
     view.ask(
         move |host, w, request, doc, _| async move {
             let target = if cppgen::is_header(&path) {
-                let found = crate::headersource::switch(host.clone(), w.clone(), request, doc, path.clone()).await?;
+                let found =
+                    crate::lang::native::headersource::switch(host.clone(), w.clone(), request, doc, path.clone())
+                        .await?;
                 match found.filter(|f| cppgen::is_source(f)) {
                     Some(found) => found,
                     None => return Ok(None),

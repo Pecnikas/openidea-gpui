@@ -1,7 +1,7 @@
 //! Manual lookup of the fork's latest stable release. No startup work, download or
 //! installer. The link to the releases page never comes from the response.
-use crate::locale::text;
-use crate::settings::{Draft, Opt, PageSpec, Section, groups};
+use crate::app::locale::text;
+use crate::config::settings::{Draft, Opt, PageSpec, Section, groups};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::*;

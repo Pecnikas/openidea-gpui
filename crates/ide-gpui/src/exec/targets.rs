@@ -379,7 +379,7 @@ fn rust(text: &str, rel: &str, loose: bool) -> Vec<Target> {
 /// `//go:generate` directives.
 fn go(text: &str, rel: &str) -> Vec<Target> {
     let test_file = rel.ends_with("_test.go");
-    crate::gotargets::targets(text).into_iter().filter(|t| t.kind != Kind::Test || test_file).collect()
+    crate::lang::go::gotargets::targets(text).into_iter().filter(|t| t.kind != Kind::Test || test_file).collect()
 }
 
 pub(crate) fn indent_of(line: &str) -> usize {
@@ -549,7 +549,7 @@ fn rspec(text: &str) -> Vec<Target> {
             out.push(Target {
                 row: row as u32,
                 kind: Kind::Suite,
-                name: crate::testtree::rspec_description(&path),
+                name: crate::testing::testtree::rspec_description(&path),
                 path,
             });
         } else if EXAMPLES.contains(&word.as_str()) && block && !groups.is_empty() {
@@ -560,7 +560,7 @@ fn rspec(text: &str) -> Vec<Target> {
             out.push(Target {
                 row: row as u32,
                 kind: Kind::Test,
-                name: crate::testtree::rspec_description(&path),
+                name: crate::testing::testtree::rspec_description(&path),
                 path,
             });
         }
@@ -678,9 +678,9 @@ fn ruby_config(target: &Target, file: &Path, rel: &str) -> Option<(&'static str,
     // A class's tests and those of the classes inside it (`Shelf::BookTest#test_x`, `Shelf::BookTest::Edge#test_y`);
     // a module's classes, declared inside it or as `class Shelf::BookTest`.
     let pattern = match target.kind {
-        _ if crate::minitest::pattern(&target.path).is_some() => full.clone(),
+        _ if crate::lang::ruby::minitest::pattern(&target.path).is_some() => full.clone(),
         Kind::Test => format!("{full}#{}", target.path.get(1)?),
-        _ => format!("/^{}(#|::)/", crate::testtree::escape_regex(full)),
+        _ => format!("/^{}(#|::)/", crate::testing::testtree::escape_regex(full)),
     };
     let rake_test = ["Rakefile", "rakefile", "Rakefile.rb"].iter().map(|r| root.join(r)).any(|r| {
         std::fs::symlink_metadata(&r).is_ok_and(|m| m.is_file())
@@ -693,7 +693,7 @@ fn ruby_config(target: &Target, file: &Path, rel: &str) -> Option<(&'static str,
         rel.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b) || (cfg!(windows) && b == b'\\'));
     let (kind, (command, args)) = if rake_test && under_test && literal {
         // Rake's TestTask runs the tests through a shell, which would read the pattern's `(`, `|` and `#`.
-        let opts = crate::testtree::rake_word(&format!("--name={pattern}"));
+        let opts = crate::testing::testtree::rake_word(&format!("--name={pattern}"));
         ("rake", tool("rake", vec!["test".into(), format!("TEST={rel}"), format!("TESTOPTS={opts}")]))
     } else {
         let mut args: Vec<String> =
@@ -876,7 +876,7 @@ fn cpp(text: &str) -> Vec<Target> {
         .filter(|(_, l)| is_c_main(l))
         .map(|(row, _)| Target { row: row as u32, kind: Kind::Main, name: "main".into(), path: Vec::new() })
         .collect();
-    out.extend(crate::cpptests::declarations(text).into_iter().map(|t| Target {
+    out.extend(crate::lang::native::cpptests::declarations(text).into_iter().map(|t| Target {
         row: t.line,
         kind: Kind::Test,
         name: t.path.join("."),
@@ -917,8 +917,8 @@ pub fn native_owner<'a>(kind: Kind, file: &Path, configs: &'a [RunConfig]) -> Op
             c.extras
                 .test_runner
                 .as_deref()
-                .and_then(crate::cpptests::CppFramework::from_runner)
-                .is_some_and(|f| f != crate::cpptests::CppFramework::Ctest)
+                .and_then(crate::lang::native::cpptests::CppFramework::from_runner)
+                .is_some_and(|f| f != crate::lang::native::cpptests::CppFramework::Ctest)
         }),
         _ => {
             let owners: Vec<&RunConfig> = owners.collect();
@@ -934,12 +934,12 @@ pub fn native_config(target: &Target, file: &Path, rel: &str, line: &str, config
     if target.kind != Kind::Test {
         return Some(owner.clone());
     }
-    let framework = crate::cpptests::CppFramework::from_runner(owner.extras.test_runner.as_deref()?)?;
-    let test = crate::cpptests::declarations(line).into_iter().next().filter(|t| t.line == 0)?;
+    let framework = crate::lang::native::cpptests::CppFramework::from_runner(owner.extras.test_runner.as_deref()?)?;
+    let test = crate::lang::native::cpptests::declarations(line).into_iter().next().filter(|t| t.line == 0)?;
     let mut config = owner.clone();
     config.id = format!("context:target:{}:{rel}:{}", owner.id, test.path.join("/"));
     config.name = target.name.clone();
-    config.args.extend(crate::cpptests::filter(framework, &test));
+    config.args.extend(crate::lang::native::cpptests::filter(framework, &test));
     config.detected = true;
     Some(config)
 }
@@ -1011,17 +1011,17 @@ pub fn single_file_config(file: &Path, rel: &str) -> Option<RunConfig> {
         allow_parallel: false,
         extras: Default::default(),
     };
-    let ty = crate::runtypes::type_for("cc")?;
+    let ty = crate::exec::runtypes::type_for("cc")?;
     Some(ty.apply(config, params.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect()))
 }
 
 /// The configuration that runs a Rust file no Cargo package owns: `rustc` compiles it into the run cache by a before
 /// launch step (with the test harness for `test`), then the binary runs with `args`; Debug launches the same binary.
 pub fn rustc_config(file: &Path, id: String, name: String, test: bool, args: &[String]) -> Option<RunConfig> {
-    let ty = crate::runtypes::type_for("rustc")?;
+    let ty = crate::exec::runtypes::type_for("rustc")?;
     let mut params = ty.new_params();
     params.insert("file".into(), file.to_string_lossy().into_owned());
-    params.insert("programArgs".into(), crate::run::join_args(args));
+    params.insert("programArgs".into(), crate::exec::run::join_args(args));
     if test {
         params.insert("test".into(), "true".into());
     }
@@ -1121,13 +1121,13 @@ pub fn has_language(path: &Path) -> bool {
     let name = path.to_string_lossy();
     if is_rake_file(&name)
         || is_package_json(&name)
-        || crate::makefile::is_makefile(&name)
-        || crate::justfile::is_justfile(&name)
+        || crate::lang::config::makefile::is_makefile(&name)
+        || crate::lang::config::justfile::is_justfile(&name)
         || is_native(path)
         || is_gleam(path)
-        || crate::compose::is_yaml(path)
-        || crate::terraform::is_terraform(&name)
-        || crate::buildtargets::has_targets(&name)
+        || crate::infra::compose::is_yaml(path)
+        || crate::lang::config::terraform::is_terraform(&name)
+        || crate::exec::buildtargets::has_targets(&name)
     {
         return true;
     }
@@ -1178,10 +1178,10 @@ fn http(text: &str) -> Vec<Target> {
 
 /// Compose Up on `services:` and on each service of a Docker Compose file.
 fn compose(rel: &str, text: &str) -> Vec<Target> {
-    if !crate::compose::is_compose(Path::new(rel), text) {
+    if !crate::infra::compose::is_compose(Path::new(rel), text) {
         return Vec::new();
     }
-    crate::compose::targets(text)
+    crate::infra::compose::targets(text)
         .into_iter()
         .map(|t| Target { row: t.row, kind: Kind::Compose, name: t.service.unwrap_or_default(), path: Vec::new() })
         .collect()
@@ -1243,32 +1243,32 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
             .map(|(row, name)| Target { row, kind: Kind::Script, name, path: Vec::new() })
             .collect();
     }
-    if crate::makefile::is_makefile(rel) {
-        return crate::makefile::rules(text)
+    if crate::lang::config::makefile::is_makefile(rel) {
+        return crate::lang::config::makefile::rules(text)
             .into_iter()
             .map(|(row, name)| Target { row, kind: Kind::Make, name, path: Vec::new() })
             .collect();
     }
-    if crate::justfile::is_justfile(rel) {
-        return crate::justfile::targets(text);
+    if crate::lang::config::justfile::is_justfile(rel) {
+        return crate::lang::config::justfile::targets(text);
     }
-    if crate::compose::is_yaml(Path::new(rel)) {
+    if crate::infra::compose::is_yaml(Path::new(rel)) {
         return compose(rel, text);
     }
-    if crate::terraform::is_terraform(rel) {
-        return crate::terraform::targets(text);
+    if crate::lang::config::terraform::is_terraform(rel) {
+        return crate::lang::config::terraform::targets(text);
     }
-    if crate::buildtargets::has_targets(rel) {
-        return crate::buildtargets::targets(rel, text);
+    if crate::exec::buildtargets::has_targets(rel) {
+        return crate::exec::buildtargets::targets(rel, text);
     }
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel, false),
         Some("go") => go(text, rel),
-        Some("py") => crate::python::targets(text),
+        Some("py") => crate::lang::py::python::targets(text),
         Some("js" | "jsx" | "ts" | "tsx" | "mjs" | "cjs" | "mts" | "cts")
             if js_is_test_file(rel) || in_test_folder(rel) =>
         {
-            crate::jstargets::targets(text)
+            crate::lang::web::jstargets::targets(text)
         }
         Some("php") if rel.ends_with("Test.php") || rel.starts_with("test") || rel.contains("/test") => php(text),
         Some("rb") if rel.ends_with("_spec.rb") => rspec(text),
@@ -1278,17 +1278,17 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
                 || rel.starts_with("test")
                 || rel.contains("/test") =>
         {
-            crate::minitest::targets(text)
+            crate::lang::ruby::minitest::targets(text)
         }
         Some("rb") | None if ruby_shebang(text) => {
             vec![Target { row: 0, kind: Kind::Main, name: "main".into(), path: Vec::new() }]
         }
-        Some("java") => crate::jvmtargets::targets(text, false),
-        Some("scala") => crate::scala::targets(text),
+        Some("java") => crate::lang::jvm::jvmtargets::targets(text, false),
+        Some("scala") => crate::lang::jvm::scala::targets(text),
         Some("groovy") => {
-            let mut found = crate::spock::targets(text);
+            let mut found = crate::lang::jvm::spock::targets(text);
             let rows: Vec<u32> = found.iter().map(|t| t.row).collect();
-            let junit = crate::jvmtargets::targets(text, false)
+            let junit = crate::lang::jvm::jvmtargets::targets(text, false)
                 .into_iter()
                 .filter(|t| t.kind != Kind::Main && !rows.contains(&t.row));
             found.extend(junit);
@@ -1298,7 +1298,9 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
         Some("kt") if text.contains("io.kotest") => {
             let mut found = kotest(text);
             let rows: Vec<u32> = found.iter().map(|t| t.row).collect();
-            found.extend(crate::jvmtargets::targets(text, true).into_iter().filter(|t| !rows.contains(&t.row)));
+            found.extend(
+                crate::lang::jvm::jvmtargets::targets(text, true).into_iter().filter(|t| !rows.contains(&t.row)),
+            );
             found.sort_by_key(|t| t.row);
             found
         }
@@ -1307,14 +1309,14 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
             let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
             let main = Target { row: 0, kind: Kind::Main, name, path: Vec::new() };
             std::iter::once(main)
-                .chain(crate::jvmtargets::targets(text, true).into_iter().filter(|t| t.kind != Kind::Main))
+                .chain(crate::lang::jvm::jvmtargets::targets(text, true).into_iter().filter(|t| t.kind != Kind::Main))
                 .collect()
         }
-        Some("kt") => crate::jvmtargets::targets(text, true),
-        Some("cs") => crate::csharptargets::targets(text),
+        Some("kt") => crate::lang::jvm::jvmtargets::targets(text, true),
+        Some("cs") => crate::lang::dotnet::csharptargets::targets(text),
         Some("http" | "rest") => http(text),
         Some("gleam") => gleam(text, rel),
-        Some("swift") => crate::swift::targets(text, rel),
+        Some("swift") => crate::lang::native::swift::targets(text, rel),
         Some("c" | "cc" | "cpp" | "cxx" | "c++") => cpp(text),
         _ => Vec::new(),
     }
@@ -1345,7 +1347,7 @@ pub fn title(t: &Target) -> String {
         Kind::Bench if t.path.is_empty() => format!("Run benchmarks of '{}'", t.name),
         Kind::Bench => format!("Run benchmark '{}'", t.name),
         Kind::Doctest => format!("Run doctest '{}'", t.name),
-        Kind::Compose => crate::compose::title(Some(t.name.as_str()).filter(|n| !n.is_empty())),
+        Kind::Compose => crate::infra::compose::title(Some(t.name.as_str()).filter(|n| !n.is_empty())),
     }
 }
 
@@ -1360,9 +1362,11 @@ pub fn script(rel: &str) -> Option<Target> {
 }
 
 /// [`script`] for a file whose text is `text`: a `.tsx` file runs as a script only when it has no JSX. A Python file
-/// runs too, or its tests do (see [`crate::python::whole_file`]).
+/// runs too, or its tests do (see [`crate::lang::py::python::whole_file`]).
 pub fn script_in(rel: &str, text: &str) -> Option<Target> {
-    script(rel).or_else(|| crate::python::whole_file(rel, text)).filter(|_| !rel.ends_with(".tsx") || !has_jsx(text))
+    script(rel)
+        .or_else(|| crate::lang::py::python::whole_file(rel, text))
+        .filter(|_| !rel.ends_with(".tsx") || !has_jsx(text))
 }
 
 /// Whether `text` has a JSX element: a closing tag (`</div`, `</>`), a self-closing one (`/>`) or a fragment (`<>`).
@@ -1744,7 +1748,7 @@ pub fn js_runner(file: &Path) -> Option<JsTestRunner> {
 pub fn js_name_pattern(target: &Target, separator: &str) -> String {
     static PLACEHOLDER: LazyLock<regex::Regex> =
         LazyLock::new(|| regex::Regex::new(r"%[sdifjo#p]|\\\$\\\{[^}]*\\\}|\\\$\w+(?:\\\.\w+)*").unwrap());
-    let names = target.path.iter().map(|name| crate::testtree::escape_regex(name));
+    let names = target.path.iter().map(|name| crate::testing::testtree::escape_regex(name));
     let names = names.map(|name| PLACEHOLDER.replace_all(&name, ".*").into_owned());
     let pattern = names.collect::<Vec<_>>().join(separator);
     // A NUL can't be passed in an argument, nor a line break to npm's `.cmd` script on Windows.
@@ -1771,7 +1775,7 @@ fn js_test_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> 
     let mut env = BTreeMap::new();
     let (command, args, test_runner) = match runner {
         JsTestRunner::NodeTest => {
-            crate::jsrecords::with_name_pattern(&mut env, &js_name_pattern(target, " "));
+            crate::lang::web::jsrecords::with_name_pattern(&mut env, &js_name_pattern(target, " "));
             ("node", vec!["--test".to_owned(), path], "node-test")
         }
         JsTestRunner::Mocha => {
@@ -1879,8 +1883,8 @@ pub fn debuggable(t: &Target) -> bool {
 pub fn can_debug(t: &Target, config: &RunConfig) -> bool {
     debuggable(t)
         && (config.debug_adapter.is_some()
-            || crate::jvmagent::debuggable(config)
-            || crate::javarun::needs_resolve(config))
+            || crate::lang::jvm::jvmagent::debuggable(config)
+            || crate::lang::jvm::java::javarun::needs_resolve(config))
 }
 
 /// The command line that starts the nearest wrapper script (`gradlew`, `mvnw`) at or above `file` inside
@@ -1943,7 +1947,7 @@ fn kotlin_file_config(target: &Target, file: &Path, rel: &str, text: Option<&str
         allow_parallel: false,
         extras: Default::default(),
     };
-    let ty = crate::runtypes::type_for("kotlin-file")?;
+    let ty = crate::exec::runtypes::type_for("kotlin-file")?;
     Some(ty.apply(config, params.into_iter().map(|(k, v)| (k.to_owned(), v)).collect()))
 }
 
@@ -1994,7 +1998,7 @@ fn main_config(target: &Target, file: &Path, project: &Path, module_dir: &Path) 
         name,
         kind: "application".into(),
         command: "java".into(),
-        args: vec!["-cp".into(), crate::runtypes::CLASSPATH.into(), class],
+        args: vec!["-cp".into(), crate::exec::runtypes::CLASSPATH.into(), class],
         cwd: None,
         env: Default::default(),
         detected: false,
@@ -2022,7 +2026,9 @@ pub fn with_rust_test_runner(mut config: RunConfig, nextest: bool) -> RunConfig 
 /// features and profile chosen in the Cargo tool window apply to these only.
 pub fn takes_cargo_options(config: &RunConfig) -> bool {
     config.kind == "cargo"
-        && (config.detected || config.id.starts_with("gutter:") || config.id.starts_with(crate::cargo::TARGET_ID))
+        && (config.detected
+            || config.id.starts_with("gutter:")
+            || config.id.starts_with(crate::lang::rust::packages::cargo::TARGET_ID))
 }
 
 /// `config` with the Cargo tool window's choices: the chosen `package/feature`s of the packages it selects added to
@@ -2264,20 +2270,23 @@ pub fn default_packages(root: &Path) -> Vec<String> {
 }
 
 /// The target of a program or benchmark whose package is not known, by its folder.
-fn by_folder(file: &Path, rel: &str, kind: Kind) -> Option<crate::cargotargets::Selected> {
+fn by_folder(file: &Path, rel: &str, kind: Kind) -> Option<crate::lang::rust::packages::cargotargets::Selected> {
     let option = match kind {
         Kind::Main if rel.contains("examples/") => "--example",
         Kind::Main if rel.contains("src/bin/") => "--bin",
         Kind::Bench => {
             let args = vec!["--bench".to_owned(), bench_target(rel)?];
-            return Some(crate::cargotargets::Selected { args, features: Vec::new() });
+            return Some(crate::lang::rust::packages::cargotargets::Selected { args, features: Vec::new() });
         }
         _ => return None,
     };
     let stem = file.file_stem()?.to_string_lossy();
     let folder = file.parent().and_then(Path::file_name).filter(|_| stem == "main");
     let name = folder.map_or(stem, |f| f.to_string_lossy()).into_owned();
-    Some(crate::cargotargets::Selected { args: vec![option.to_owned(), name], features: Vec::new() })
+    Some(crate::lang::rust::packages::cargotargets::Selected {
+        args: vec![option.to_owned(), name],
+        features: Vec::new(),
+    })
 }
 
 /// The package of the project's root `Cargo.toml`, `None` for a virtual manifest (or no Cargo project).
@@ -2369,32 +2378,32 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
     if target.kind == Kind::Generate {
         let saved = text.is_none().then(|| std::fs::read_to_string(file).ok()).flatten();
         let directives = match text.or(saved.as_deref()) {
-            Some(text) => crate::golang::directive_run(text, target.row as usize, &target.name)?,
+            Some(text) => crate::lang::go::golang::directive_run(text, target.row as usize, &target.name)?,
             None => vec![target.name.as_str()],
         };
-        return crate::golang::generate(file, crate::golang::Scope::File, &directives);
+        return crate::lang::go::golang::generate(file, crate::lang::go::golang::Scope::File, &directives);
     }
     if target.kind == Kind::Script {
         return npm_script_config(target, file, rel);
     }
     if target.kind == Kind::Make {
-        return crate::makefile::config(target.name.split(' ').next()?, file, rel);
+        return crate::lang::config::makefile::config(target.name.split(' ').next()?, file, rel);
     }
     if target.kind == Kind::Just {
-        return crate::justfile::config(&target.name, file, rel);
+        return crate::lang::config::justfile::config(&target.name, file, rel);
     }
     if target.kind == Kind::Terraform {
-        return crate::terraform::config(target, file, rel);
+        return crate::lang::config::terraform::config(target, file, rel);
     }
     if target.kind == Kind::Entry {
-        return crate::buildtargets::config(target, file, rel);
+        return crate::exec::buildtargets::config(target, file, rel);
     }
     if target.kind == Kind::Compose {
-        return crate::compose::config(file, rel, Some(target.name.as_str()).filter(|n| !n.is_empty()));
+        return crate::infra::compose::config(file, rel, Some(target.name.as_str()).filter(|n| !n.is_empty()));
     }
     let dir = file.parent()?;
     if rel.ends_with(".swift") {
-        return crate::swift::config(target, file, rel);
+        return crate::lang::native::swift::config(target, file, rel);
     }
     let mut command_override = None::<String>;
     let mut env = std::collections::BTreeMap::new();
@@ -2403,8 +2412,8 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
     if rel.ends_with(".scala") {
         let saved = text.is_none().then(|| std::fs::read_to_string(file).ok()).flatten();
         let text = text.or(saved.as_deref())?;
-        sbt = crate::scala::sbt_run(target, file, rel, text).transpose().ok()?;
-        if sbt.is_none() && !crate::scala::selectable(target, text) {
+        sbt = crate::lang::jvm::scala::sbt_run(target, file, rel, text).transpose().ok()?;
+        if sbt.is_none() && !crate::lang::jvm::scala::selectable(target, text) {
             return None;
         }
     }
@@ -2449,13 +2458,13 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
             "go" => match target.kind {
                 Kind::Main => ("go", "go", vec!["run".into(), ".".into()], false, Some(dir)),
                 _ => {
-                    let args = [vec!["test".to_owned()], crate::gotargets::selection(target)].concat();
+                    let args = [vec!["test".to_owned()], crate::lang::go::gotargets::selection(target)].concat();
                     ("go", "go", args, true, Some(dir))
                 }
             },
             "py" => {
                 let text = text.map_or_else(|| std::fs::read_to_string(file).unwrap_or_default(), str::to_owned);
-                return crate::python::target_config(target, file, rel, &text);
+                return crate::lang::py::python::target_config(target, file, rel, &text);
             }
             "ts" | "mts" | "cts" | "tsx" | "js" | "mjs" | "cjs" if is_script(target) => {
                 return script_config(target, file, rel, text);
@@ -2465,7 +2474,10 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                 // PHPUnit reads its options up to the first path.
                 let mut args = vec!["vendor/bin/phpunit".to_owned()];
                 if target.kind == Kind::Test {
-                    args.extend(["--filter".into(), crate::phptests::method_filter(&target.path[0], &target.path[1])]);
+                    args.extend([
+                        "--filter".into(),
+                        crate::lang::php::phptests::method_filter(&target.path[0], &target.path[1]),
+                    ]);
                 }
                 args.push(rel.to_owned());
                 ("phpunit", "php", args, true, None)
@@ -2523,7 +2535,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     (
                         "maven",
                         "mvn",
-                        vec!["test".into(), format!("-Dtest={}", selector('#', crate::spock::maven_filter))],
+                        vec!["test".into(), format!("-Dtest={}", selector('#', crate::lang::jvm::spock::maven_filter))],
                         true,
                         Some(root),
                     )
@@ -2545,7 +2557,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     (
                         "gradle",
                         "gradle",
-                        vec![task, "--tests".into(), selector('.', crate::spock::gradle_filter)],
+                        vec![task, "--tests".into(), selector('.', crate::lang::jvm::spock::gradle_filter)],
                         true,
                         Some(build),
                     )
@@ -2554,7 +2566,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
             "cs" => {
                 let class = target.path.first()?;
                 let root = file.ancestors().nth(Path::new(rel).components().count());
-                if let Some(config) = root.and_then(|r| crate::run::unity::test_config(r, file, &target.path)) {
+                if let Some(config) = root.and_then(|r| crate::exec::run::unity::test_config(r, file, &target.path)) {
                     let (id, name) = (format!("gutter:{rel}:{}", target.name), format!("Test {}", target.name));
                     return Some(RunConfig { id, name, ..config });
                 }
@@ -2572,8 +2584,10 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
         let owner = above.find_map(|dir| Some((dir, root_package(dir)?)));
         let selected = match owner.as_ref().and_then(|(dir, _)| file.strip_prefix(dir).ok()) {
             Some(_) if target.kind == Kind::Doctest => None,
-            Some(own) => crate::cargotargets::of_file(owner.as_ref()?.0, &slashes(&own.to_string_lossy()))
-                .or_else(|| by_folder(file, rel, target.kind)),
+            Some(own) => {
+                crate::lang::rust::packages::cargotargets::of_file(owner.as_ref()?.0, &slashes(&own.to_string_lossy()))
+                    .or_else(|| by_folder(file, rel, target.kind))
+            }
             // No manifest on disk: the folder's name says it.
             None => by_folder(file, rel, target.kind),
         };
@@ -3226,7 +3240,7 @@ criterion_main!(benches);
         assert!(list(&find(rel, LOOSE)).contains(&(Kind::Test, "x::a".into())), "Cargo's paths carry the file");
 
         let main = config(&found[0], &file, rel).unwrap();
-        let output = crate::runtypes::rustc_output(&file.to_string_lossy(), false);
+        let output = crate::exec::runtypes::rustc_output(&file.to_string_lossy(), false);
         assert_eq!((main.kind.as_str(), main.command.as_str(), main.is_test), ("rustc", output.as_str(), false));
         assert_eq!(main.cwd.as_ref().map(|c| c.to_path_buf()), file.parent().map(Path::to_path_buf));
         assert_eq!(main.debug_adapter.as_deref(), Some("codelldb"));
@@ -3240,7 +3254,7 @@ criterion_main!(benches);
             (test.args.as_slice(), test.is_test),
             (["tests::b".to_owned(), "--exact".to_owned()].as_slice(), true)
         );
-        assert_eq!(test.command, crate::runtypes::rustc_output(&file.to_string_lossy(), true));
+        assert_eq!(test.command, crate::exec::runtypes::rustc_output(&file.to_string_lossy(), true));
         assert!(test.extras.before_launch[0].target.contains(" -g --test "));
         assert_eq!(config(&found[2], &file, rel).unwrap().args, ["tests::"]);
 
@@ -3665,7 +3679,7 @@ criterion_main!(benches);
     fn the_gutter_offers_debug_only_when_a_session_can_start() {
         let rs = find("src/lib.rs", "mod tests {\n    #[test]\n    fn adds() {}\n}\n");
         let cargo = config(&rs[1], Path::new("/p/src/lib.rs"), "src/lib.rs").unwrap();
-        assert!(can_debug(&rs[1], &cargo) && crate::launch::launch_config(&cargo, "/p").is_ok());
+        assert!(can_debug(&rs[1], &cargo) && crate::exec::launch::launch_config(&cargo, "/p").is_ok());
         let doc = find("src/lib.rs", "/// ```\n/// assert!(true);\n/// ```\npub fn f() {}\n");
         assert!(!can_debug(&doc[0], &config(&doc[0], Path::new("/p/src/lib.rs"), "src/lib.rs").unwrap()));
         let dir = tempfile::tempdir().unwrap();
@@ -4434,8 +4448,8 @@ end
         assert_eq!(vitest.command, "npx");
         assert_eq!(vitest.args, ["vitest", "run", "test/home.test.js", "-t", "^home (?:> )?renders$"]);
         assert_eq!(vitest.extras.test_runner.as_deref(), Some("vitest"));
-        assert_eq!(crate::testtree::framework_of(&vitest), Some(crate::testtree::Framework::Js));
-        assert_eq!(crate::testtree::framework_of(&mocha), Some(crate::testtree::Framework::Mocha));
+        assert_eq!(crate::testing::testtree::framework_of(&vitest), Some(crate::testing::testtree::Framework::Js));
+        assert_eq!(crate::testing::testtree::framework_of(&mocha), Some(crate::testing::testtree::Framework::Mocha));
     }
 
     #[test]

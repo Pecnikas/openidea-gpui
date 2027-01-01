@@ -214,7 +214,7 @@ pub fn file_href(href: &str) -> Option<(String, Option<u32>, Option<u32>)> {
         _ => href,
     };
     let (path, fragment) = local.split_at(local.find('#').unwrap_or(local.len()));
-    let decoded = crate::detekt::percent_decode(path);
+    let decoded = crate::lang::jvm::kotlin::detekt::percent_decode(path);
     // `file:///C:/src` names a drive.
     let decoded = decoded.strip_prefix('/').filter(|path| drive(path)).unwrap_or(&decoded);
     let (path, position) = split_position(decoded);

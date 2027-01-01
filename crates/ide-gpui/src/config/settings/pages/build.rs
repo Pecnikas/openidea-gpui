@@ -6,7 +6,7 @@ use super::{
     sdk_picker,
     toolchain_download::{Manager, option},
 };
-use crate::settings::{Opt, PageSpec, Section, groups};
+use crate::config::settings::{Opt, PageSpec, Section, groups};
 use ide_sdk::SdkKind;
 
 const BUILD_WINDOW_WHEN: &[(&str, &str)] = &[("always", "Always"), ("onError", "Only on errors"), ("never", "Never")];

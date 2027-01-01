@@ -2,9 +2,9 @@
 //! into the composer, regenerated or forked into a new task; a sent message is copied or rolled back to.
 
 use super::{AgentPanel, busy};
-use crate::ctxpop;
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::ctxpop;
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_agent::{AgentEntry, AgentPrompt, AgentStatus, AgentTask};
@@ -398,7 +398,7 @@ impl AgentPanel {
                         .rounded(metrics::control_radius())
                         .cursor_pointer()
                         .hover(|d| d.bg(p.toolbar_hover))
-                        .child(crate::icons::icon(icon, metrics::ICON, cx))
+                        .child(crate::ui::icons::icon(icon, metrics::ICON, cx))
                         .tooltip(theme::tooltip(tip.to_owned()))
                         .on_click(
                             cx.listener(move |this, _, window, cx| this.message_action(index, action, window, cx)),

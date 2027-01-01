@@ -1,7 +1,7 @@
 //! Tools › Actions on Save: what the editor runs before it writes a file (`editor.rs` `SaveStep`), each step on the
 //! text the last one left.
 
-use crate::settings::{Opt, PageSpec, Section, groups};
+use crate::config::settings::{Opt, PageSpec, Section, groups};
 
 pub(super) fn page() -> PageSpec {
     PageSpec::new("tools.actionsOnSave", groups::TOOLS, "Actions on Save")

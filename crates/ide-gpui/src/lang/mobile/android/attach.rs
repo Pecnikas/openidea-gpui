@@ -1,7 +1,7 @@
 //! Attach to a running app without installing it or stopping it on detach.
-use crate::chooser::{Item, Picked};
-use crate::prompt::Level;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::chooser::{Item, Picked};
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::cli_process::{CliTool, Decoding};
 use ide_core::{IdeError, IdeResult};
@@ -213,7 +213,7 @@ pub fn attach(
                 Err(e) => return ws.notify(Level::Error, e.message, cx),
             };
             let port = forward.port();
-            let close: crate::run::StopAndroidRun = Box::new(move |cx| {
+            let close: crate::exec::run::StopAndroidRun = Box::new(move |cx| {
                 cx.background_executor().spawn(async move { forward.remove() }).detach();
             });
             ws.debugger().update(cx, |d, cx| d.attach_android(config, root, port, close, cx));

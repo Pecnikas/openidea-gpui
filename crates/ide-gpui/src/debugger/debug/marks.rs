@@ -29,7 +29,7 @@ fn prefixed(mark: Option<&str>, value: String) -> String {
 
 impl Session {
     fn object<'a>(&self, value: &'a str, type_name: Option<&str>) -> Option<(&'a str, &'a str)> {
-        jvm_object(value, type_name).filter(|_| crate::javadebug::is_jvm_adapter(&self.adapter))
+        jvm_object(value, type_name).filter(|_| crate::lang::jvm::java::javadebug::is_jvm_adapter(&self.adapter))
     }
 
     /// The label of the object `value` shows.
@@ -53,7 +53,7 @@ impl Debugger {
     pub fn stand_in_jvm(&mut self, path: PathBuf, line: u32, scopes: Vec<Node>, cx: &mut Context<Self>) {
         self.stand_at(path, line, cx);
         let s = self.session_mut(DebugSessionId(u32::MAX));
-        (s.adapter, s.scopes) = (crate::javadebug::JAVA_ADAPTER.into(), scopes);
+        (s.adapter, s.scopes) = (crate::lang::jvm::java::javadebug::JAVA_ADAPTER.into(), scopes);
         self.sync_values(cx);
     }
 
@@ -95,7 +95,7 @@ impl Debugger {
 
     /// Asks for a label for the object of a row, or takes away the one it has.
     pub(super) fn mark_object(&mut self, menu: &DbgMenu, cx: &mut Context<Self>) {
-        use crate::prompt::{Choice, Prompt};
+        use crate::ui::prompt::{Choice, Prompt};
         let (Some((shown, object, mark)), Some(id)) = (self.markable(menu), self.active) else { return };
         if mark.is_some() {
             return self.set_mark(id, object, "", cx);
@@ -108,7 +108,7 @@ impl Debugger {
         let debugger = cx.weak_entity();
         let prompt = Prompt {
             title: "Mark Object".into(),
-            body: crate::locale::message("Label for {name}", "name", &shown),
+            body: crate::app::locale::message("Label for {name}", "name", &shown),
             input: Some(String::new()),
             choices: vec![
                 Choice::new("OK", move |text, _, cx| {

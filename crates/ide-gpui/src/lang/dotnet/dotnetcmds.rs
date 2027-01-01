@@ -1,13 +1,13 @@
 //! .NET commands on solutions, projects and T4 templates: `dotnet format`, `dotnet publish`, EF Core migrations,
 //! `t4` and user secrets. They stream into the Build window; Publish and the EF Core commands ask in one dialog.
 
-use crate::build::Job;
-use crate::dialog;
-use crate::locale::{message, messages, text};
-use crate::prompt::Level;
-use crate::quick::{Item, ItemRun};
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
+use crate::app::locale::{message, messages, text};
+use crate::exec::build::Job;
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::dialog;
+use crate::ui::prompt::Level;
+use crate::ui::quick::{Item, ItemRun};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -124,8 +124,8 @@ pub const COMMANDS: &[Command] = &[
 ];
 
 /// The context menu rows of a solution, project or template: `base + i` runs `COMMANDS[i]`.
-pub fn menu_rows(path: &Path, base: usize) -> Vec<crate::ctxpop::Row> {
-    use crate::ctxpop::Row;
+pub fn menu_rows(path: &Path, base: usize) -> Vec<crate::ui::ctxpop::Row> {
+    use crate::ui::ctxpop::Row;
     let row = |(i, c): (usize, &Command)| Row::item(base + i, c.title());
     let taken = || COMMANDS.iter().enumerate().filter(|(_, c)| c.takes(path));
     let mut rows: Vec<Row> = taken().filter(|(_, c)| !c.is_ef()).map(row).collect();
@@ -839,7 +839,7 @@ fn open_secrets(project: PathBuf, init: bool, window: &mut Window, cx: &mut Cont
 fn ask_init(ws: &mut Workspace, project: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
     let name = project.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let weak = cx.weak_entity();
-    let prompt = crate::prompt::Prompt {
+    let prompt = crate::ui::prompt::Prompt {
         title: text("Initialize User Secrets").to_string(),
         body: messages(
             "{project} has no UserSecretsId. dotnet user-secrets init adds one to the project file.",
@@ -847,11 +847,11 @@ fn ask_init(ws: &mut Workspace, project: PathBuf, window: &mut Window, cx: &mut 
         ),
         input: None,
         choices: vec![
-            crate::prompt::Choice::new("Initialize", move |_, window, cx| {
+            crate::ui::prompt::Choice::new("Initialize", move |_, window, cx| {
                 weak.update(cx, |_, cx| open_secrets(project, true, window, cx)).ok();
             })
             .primary(),
-            crate::prompt::Choice::cancel(),
+            crate::ui::prompt::Choice::cancel(),
         ],
     };
     ws.overlay().clone().update(cx, |o, cx| o.ask(prompt, window, cx));

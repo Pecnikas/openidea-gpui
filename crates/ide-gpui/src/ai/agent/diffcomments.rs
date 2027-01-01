@@ -3,9 +3,9 @@
 
 use super::sendto::mention;
 use super::{AgentPanel, AgentPanelEvent};
-use crate::difftab::DiffTab;
-use crate::difftab::review::{ReviewComment, ReviewPost, ReviewThread};
-use crate::theme;
+use crate::ui::theme;
+use crate::vcs::difftab::DiffTab;
+use crate::vcs::difftab::review::{ReviewComment, ReviewPost, ReviewThread};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::DiffSide;
@@ -103,7 +103,7 @@ impl AgentPanel {
             start: Some(c.start as u32),
             comments: vec![ReviewComment {
                 id: c.id,
-                author: crate::locale::text("You").to_string(),
+                author: crate::app::locale::text("You").to_string(),
                 body: c.body.clone(),
                 created_at: String::new(),
             }],
@@ -200,7 +200,7 @@ impl AgentPanel {
                 .flex_wrap()
                 .items_center()
                 .gap_2()
-                .child(div().flex_1().text_color(p.fg_secondary).child(crate::locale::message(
+                .child(div().flex_1().text_color(p.fg_secondary).child(crate::app::locale::message(
                     label,
                     "count",
                     &count.to_string(),
@@ -209,14 +209,14 @@ impl AgentPanel {
                     Button::new("agent-diff-comments-discard")
                         .small()
                         .ghost()
-                        .label(crate::locale::text("Discard"))
+                        .label(crate::app::locale::text("Discard"))
                         .on_click(cx.listener(|this, _, window, cx| this.ask_discard_diff_comments(window, cx))),
                 )
                 .child(
                     div().debug_selector(|| "agent-diff-comments-add".into()).child(
                         Button::new("agent-diff-comments-add")
                             .small()
-                            .label(crate::locale::text("Add to Message"))
+                            .label(crate::app::locale::text("Add to Message"))
                             .on_click(cx.listener(|this, _, window, cx| this.send_diff_comments(window, cx))),
                     ),
                 )
@@ -225,11 +225,11 @@ impl AgentPanel {
     }
 
     fn ask_discard_diff_comments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::prompt::{Choice, Prompt};
+        use crate::ui::prompt::{Choice, Prompt};
         let Some(task) = self.selected.clone() else { return };
         let me = cx.entity();
         let prompt = Prompt {
-            title: crate::locale::text("Discard the review comments?").into(),
+            title: crate::app::locale::text("Discard the review comments?").into(),
             body: "They were not added to a message.".into(),
             input: None,
             choices: vec![

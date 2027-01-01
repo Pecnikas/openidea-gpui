@@ -3,8 +3,8 @@
 
 use super::{AgentPanel, busy, icon_button};
 use crate::backend::Backend;
-use crate::ctxpop;
-use crate::theme::{self, metrics};
+use crate::ui::ctxpop;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::*;
 use ide_agent::{AgentEntry, AgentStatus, AgentTask};
 use ide_core::RequestId;
@@ -360,7 +360,7 @@ impl AgentPanel {
         }
         let task = &self.statusline_task()?.id;
         let (_, line) = self.statusline.shown.as_ref().filter(|(of, _)| of == task)?;
-        let (text, runs) = colored(line, |n| crate::term::default_color(n, cx));
+        let (text, runs) = colored(line, |n| crate::terminal::term::default_color(n, cx));
         if text.trim().is_empty() {
             return None;
         }

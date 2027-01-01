@@ -2,20 +2,11 @@
 
 mod delimited;
 
+use crate::app::recovery::{self, BUSY, Found, QUIET, Recovery};
+use crate::app::serial::Serial;
 use crate::backend::{Backend, BackendEvent};
-use crate::breakpoints::{Breakpoints, RowEdit};
-use crate::ctxpop::{self, Row};
-use crate::debug;
-use crate::deco_ui;
-use crate::decor::{self, Decor};
-use crate::difftab::DiffTab;
-use crate::docsync::{DocSync, Replace, Request};
-use crate::everywhere::SearchEverywhere;
-use crate::groups::{Dir, Node};
-use crate::hints::{self, Hints, Only};
-use crate::icons;
-use crate::lens::{self, Lens};
-use crate::lsp::{
+use crate::code::hints::{self, Hints, Only};
+use crate::code::lsp::{
     self, ApplyQuickFix, ConvertJavaToKotlin, Diag, ExpandMacroRecursively, FindReferences, FormatDocument,
     GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod, GotoTypeDeclaration, Intel, IntelEvent,
     NextProblem, ParameterInfo, PrevProblem, Provider, QuickDocumentation, RefactorConstant, RefactorField,
@@ -23,14 +14,23 @@ use crate::lsp::{
     RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorSuperclass, RefactorThis, RefactorTypeAlias,
     RefactorVariable, RenameSymbol, ShowUsages,
 };
-use crate::nav::{Edits, History, Place, Visit, Visits};
-use crate::prompt::{Choice, Level, Overlay, Prompt};
-use crate::quick::OpenFile;
-use crate::recovery::{self, BUSY, Found, QUIET, Recovery};
-use crate::serial::Serial;
-use crate::snippet::{self, Session};
-use crate::theme::{self, metrics};
-use crate::workspace::Services;
+use crate::debugger::breakpoints::{Breakpoints, RowEdit};
+use crate::debugger::debug;
+use crate::edit::docsync::{DocSync, Replace, Request};
+use crate::edit::paint::deco_ui;
+use crate::edit::paint::decor::{self, Decor};
+use crate::edit::paint::lens::{self, Lens};
+use crate::edit::snippets::snippet::{self, Session};
+use crate::navigate::everywhere::SearchEverywhere;
+use crate::navigate::nav::{Edits, History, Place, Visit, Visits};
+use crate::shell::groups::{Dir, Node};
+use crate::shell::workspace::Services;
+use crate::ui::ctxpop::{self, Row};
+use crate::ui::icons;
+use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
+use crate::ui::quick::OpenFile;
+use crate::ui::theme::{self, metrics};
+use crate::vcs::difftab::DiffTab;
 use gpui_kit::EntityInputHandler as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Sizable as _;
@@ -55,7 +55,7 @@ const IDLE_SAVE: Duration = Duration::from_millis(1000);
 
 pub enum DocEvent {
     /// The text changed: lists of places in the file follow.
-    TextMoved(crate::search::TextMove),
+    TextMoved(crate::navigate::search::TextMove),
     /// The diff of the file, from a line of it.
     ShowDiff(PathBuf, u32),
     /// The sources of a library class were found: open them at `Pos` and close the class tab (`from`).
@@ -67,7 +67,7 @@ pub enum DocEvent {
     /// Stage the change at these lines (first, count) of the file.
     StageHunk(PathBuf, u32, u32),
     /// Commit only this change.
-    CommitHunk(Box<crate::git::ShownHunk>),
+    CommitHunk(Box<crate::vcs::git::ShownHunk>),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
     /// Run with Coverage.
@@ -77,7 +77,7 @@ pub enum DocEvent {
     /// The play icon of the request on this line of an `.http` file.
     HttpRequest(u32),
     /// Run a command of a Markdown file.
-    Command(crate::mdcommands::Launch),
+    Command(crate::lang::markup::mdcommands::Launch),
     /// The gutter icon of a request mapping was clicked.
     Endpoint(Box<ide_host::ops::routes::Endpoint>),
     /// Generate Request in HTTP Client on this URL.
@@ -209,7 +209,7 @@ pub struct DocView {
     /// Whether it was on screen: a restored tab behind another one has not been.
     seen: bool,
     delimited: delimited::State,
-    pub blame: Entity<crate::blame::Blame>,
+    pub blame: Entity<crate::vcs::blame::Blame>,
     pub path: PathBuf,
     /// The project folder the area was opened on: gutter runs name their file relative to it.
     pub root: Option<PathBuf>,
@@ -225,19 +225,19 @@ pub struct DocView {
     /// A library class opened from a language server: its origin and what the banner offers.
     pub library: Option<Library>,
     /// A Python manifest: what its requirements check found (`requirements.rs`).
-    pub requirements: Option<Entity<crate::requirements::Requirements>>,
+    pub requirements: Option<Entity<crate::lang::py::packages::requirements::Requirements>>,
     /// A Maven or Gradle build file: whether it changed since the last reload.
-    load_changes: Option<Entity<crate::loadchanges::LoadChanges>>,
+    load_changes: Option<Entity<crate::lang::jvm::build::loadchanges::LoadChanges>>,
     /// The window's queue of agent edits waiting for Keep or Undo, and the ones of this file.
-    pub(crate) reviews: Entity<crate::agent::review::Queue>,
-    pub review: crate::agent::review::Review,
-    pub send: crate::agent::sendto::Button,
+    pub(crate) reviews: Entity<crate::ai::agent::review::Queue>,
+    pub review: crate::ai::agent::review::Review,
+    pub send: crate::ai::agent::sendto::Button,
     /// A Gemfile: its bundle's check and the locked versions (`bundler.rs`).
-    pub bundle: Option<Entity<crate::bundler::Bundle>>,
+    pub bundle: Option<Entity<crate::lang::ruby::bundler::Bundle>>,
     /// A migration or a class of jOOQ's generator: how they differ (`jooq/stale.rs`).
-    pub jooq_stale: Option<Entity<crate::jooq::stale::Stale>>,
+    pub jooq_stale: Option<Entity<crate::lang::jvm::jooq::stale::Stale>>,
     /// The build file of a project that is not loaded (`unlinked.rs`).
-    pub unlinked: Option<Entity<crate::unlinked::Unlinked>>,
+    pub unlinked: Option<Entity<crate::project::unlinked::Unlinked>>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
     pub(crate) edits: u64,
     /// Where the caret was after the edits made here that the history has not taken yet, one per line.
@@ -256,19 +256,19 @@ pub struct DocView {
     sibling_views: Vec<WeakEntity<DocView>>,
     /// `edits` when the last action on save was asked for: its answer is dropped if the text moved since.
     step_at: u64,
-    pub(crate) pasted: Option<crate::importpaste::Pasted>,
-    pub import_hint: crate::importhint::ImportHint,
+    pub(crate) pasted: Option<crate::code::importpaste::Pasted>,
+    pub import_hint: crate::code::importhint::ImportHint,
     /// The conversion callback owns the transition from the Java tab to the Kotlin tab.
     pub(crate) converting_to_kotlin: bool,
-    pub hier: Option<crate::pullup::Dialog>,
-    pub sig: Option<crate::javadlg::SignatureCard>,
-    pub iface: Option<crate::javadlg::InterfaceCard>,
+    pub hier: Option<crate::code::refactor::pullup::Dialog>,
+    pub sig: Option<crate::lang::jvm::java::javadlg::SignatureCard>,
+    pub iface: Option<crate::lang::jvm::java::javadlg::InterfaceCard>,
     /// Move of a Python module's top-level elements (`pymove.rs`).
-    pub moving: Option<crate::pymove::MoveCard>,
-    pub intro: Option<crate::javadlg::IntroduceCard>,
-    pub chooser: Option<crate::memberchooser::Chooser>,
-    pub(crate) cpp: crate::cppcode::State,
-    pub(crate) fields: Option<crate::fieldchooser::FieldChooser>,
+    pub moving: Option<crate::lang::py::pymove::MoveCard>,
+    pub intro: Option<crate::lang::jvm::java::javadlg::IntroduceCard>,
+    pub chooser: Option<crate::ui::memberchooser::Chooser>,
+    pub(crate) cpp: crate::lang::native::cppcode::State,
+    pub(crate) fields: Option<crate::ui::fieldchooser::FieldChooser>,
     /// The file changed (`Some(false)`) or vanished (`Some(true)`) on disk under unsaved edits.
     pub conflict: Option<bool>,
     /// Recovered unsaved text of a file that no longer exists on disk.
@@ -280,39 +280,39 @@ pub struct DocView {
     reopening: bool,
     pub(crate) provider: Option<Rc<Provider>>,
     /// Newer versions of the dependencies of a Gradle script or version catalog.
-    pub updates: crate::depupdates::Updates,
+    pub updates: crate::project::depupdates::Updates,
     /// The check of the names a pydantic `field_validator` lists.
-    pub pydantic: crate::pydantic::Check,
-    pub csharp_unused: crate::csharpunused::Check,
+    pub pydantic: crate::lang::py::pydantic::Check,
+    pub csharp_unused: crate::lang::dotnet::csharpunused::Check,
     pub httpjson: Option<Task<()>>,
     pub workflow_needs: Option<Task<()>>,
     pub ci_names: Option<Task<()>>,
     pub editorconfig: Option<Task<()>>,
     pub mdproblems: Option<Task<()>>,
-    pub pomdup: crate::pomdup::Check,
-    pub pommodel: crate::pommodel::Check,
-    pub javainspect: crate::javainspect::Check,
-    pub configinspect: crate::configinspect::Check,
-    pub axumroutes: crate::axumroutes::Check,
-    pub diesel: crate::diesel::Check,
+    pub pomdup: crate::lang::jvm::build::pomdup::Check,
+    pub pommodel: crate::lang::jvm::build::pommodel::Check,
+    pub javainspect: crate::lang::jvm::java::javainspect::Check,
+    pub configinspect: crate::code::analysis::configinspect::Check,
+    pub axumroutes: crate::lang::rust::axumroutes::Check,
+    pub diesel: crate::lang::rust::diesel::Check,
     /// The checks of the Python inspections.
-    pub pyinspect: crate::pyinspect::Check,
+    pub pyinspect: crate::lang::py::pyinspect::Check,
     /// The checks of a Django template.
-    pub django: crate::django::Check,
+    pub django: crate::lang::py::django::Check,
     /// The check of the names of go-jet's columns.
-    pub go_jet: crate::gojet::AliasCheck,
+    pub go_jet: crate::lang::go::gojet::AliasCheck,
     /// The check of the SQL in strings.
-    pub sql: crate::sqlstrings::Check,
-    pub cucumber: crate::cucumber::Check,
-    pub text_inspections: crate::textinspect::Check,
+    pub sql: crate::database::sqlstrings::Check,
+    pub cucumber: crate::testing::cucumber::Check,
+    pub text_inspections: crate::code::analysis::textinspect::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
     pub(crate) snippet: Option<Session>,
     /// The `{{ end }}`s added to a Go template that are still as they were written.
-    pub(crate) added_ends: Vec<crate::goblocks::AddedEnd>,
+    pub(crate) added_ends: Vec<crate::lang::go::goblocks::AddedEnd>,
     /// The one of the edit whose change event has not come yet.
-    pub(crate) pending_end: Option<crate::goblocks::AddedEnd>,
+    pub(crate) pending_end: Option<crate::lang::go::goblocks::AddedEnd>,
     /// The closing tags of markup the editor wrote, for whoever types them all the same.
-    pub(crate) closing: crate::closetag::Written,
+    pub(crate) closing: crate::edit::typing::closetag::Written,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
     list_open: bool,
     /// Edits of the snippet's mirrors still to come back through `on_edits`.
@@ -323,7 +323,7 @@ pub struct DocView {
     last_text: gpui_kit::component::input::Rope,
     hints: Hints,
     /// The newer-version check of a `Cargo.toml`.
-    manifest: Option<crate::manifest::Check>,
+    manifest: Option<crate::lang::rust::packages::manifest::Check>,
     pub(crate) diags: Vec<Diag>,
     /// The widget's counts of `diags`, set when they are replaced.
     pub(crate) inspections: [usize; 4],
@@ -332,21 +332,21 @@ pub struct DocView {
     plain: bool,
     /// Edited rows since each producer's last report. A newline change affects all rows below it.
     touched: HashMap<String, Vec<(usize, usize)>>,
-    pub(crate) grown: Vec<Vec<crate::actions::Sel>>,
-    pub(crate) chord: crate::carets::Chord,
-    pub(crate) block: Option<crate::carets::Block>,
+    pub(crate) grown: Vec<Vec<crate::edit::actions::Sel>>,
+    pub(crate) chord: crate::edit::carets::Chord,
+    pub(crate) block: Option<crate::edit::carets::Block>,
     pub tab_size: usize,
     pub margin_column: u32,
-    pub indent: crate::indent::Indent,
-    format_indent: crate::indent::Indent,
+    pub indent: crate::edit::indent::Indent,
+    format_indent: crate::edit::indent::Indent,
     /// What the indent is worked out from besides the settings: the language's convention, the
     /// file's EditorConfig and the indent detected in its text when it opened.
     format_inputs: (
         Option<(usize, bool)>,
         Option<ide_workspace::editorconfig::EditorConfigProps>,
-        Option<crate::indent::Detected>,
+        Option<crate::edit::indent::Detected>,
     ),
-    pub find: crate::find::Find,
+    pub find: crate::edit::find::Find,
     refactor: Option<Refactor>,
     host_undo: bool,
     /// F1 or ctrl-J asked for the hover: the diagnostic goes into it (the pointer gets the kit's popover instead).
@@ -355,11 +355,11 @@ pub struct DocView {
     away: u64,
     /// Where a Kotlin call that takes arguments was accepted: the caret goes inside the `()` the server inserts there.
     pub(crate) call_inside: Option<usize>,
-    pub(crate) quick: crate::quickdoc::QuickDoc,
+    pub(crate) quick: crate::code::quickdoc::QuickDoc,
     pub(crate) token_panel: bool,
     /// Expand Macro Recursively's popup.
-    pub macros: crate::macroexp::MacroPopup,
-    pub(crate) rename: Option<crate::rename::Session>,
+    pub macros: crate::lang::rust::macroexp::MacroPopup,
+    pub(crate) rename: Option<crate::code::refactor::rename::Session>,
     pub(crate) rename_old: Option<(String, usize)>,
     pub(crate) rename_marks: gpui_kit::component::input::RangeDecorationCollection,
     /// The import block folds once, when the parser has found the folds.
@@ -373,12 +373,12 @@ pub struct DocView {
     pub(crate) marker_tip: Option<(Point<Pixels>, usize, usize, String)>,
     pub lens: Lens,
     jumped: bool,
-    pub(crate) menu: Option<crate::ctxmenu::Menu>,
-    pub(crate) surround: Option<crate::tplui::Surround>,
+    pub(crate) menu: Option<crate::shell::ctxmenu::Menu>,
+    pub(crate) surround: Option<crate::edit::snippets::tplui::Surround>,
     /// What a smart key just typed, until the next key.
-    pub(crate) added: Option<crate::smartkeys::Added>,
+    pub(crate) added: Option<crate::edit::typing::smartkeys::Added>,
     /// What Find Next steps through after Find Usages in File.
-    pub(crate) usages: Option<crate::fileusages::Usages>,
+    pub(crate) usages: Option<crate::edit::fileusages::Usages>,
     focus_pending: bool,
     /// First row to scroll to once the editor has been laid out (a restored session).
     pending_top: Option<usize>,
@@ -389,7 +389,7 @@ pub struct DocView {
     breakpoints: Entity<Breakpoints>,
     /// The line of the breakpoint pressed in the gutter: released there it goes, on another line it moves.
     pressed_breakpoint: Option<u32>,
-    pub(crate) bookmarks: Entity<crate::bookmarks::Bookmarks>,
+    pub(crate) bookmarks: Entity<crate::navigate::bookmarks::Bookmarks>,
     backend_dirty: bool,
     pub(crate) features: FontFeatures,
     /// Names this view's requests among those of the other views of the same document.
@@ -476,7 +476,7 @@ pub(crate) fn show_diags(state: &Entity<EditorState>, diags: Vec<lsp::Diag>, cx:
 enum Renaming {
     /// The files changed, and what to add to that.
     Done(usize, Option<String>),
-    Review(crate::renamepreview::Review),
+    Review(crate::code::refactor::renamepreview::Review),
     Refused(String),
 }
 
@@ -489,7 +489,7 @@ impl DocView {
         let first = state.row_bounds(rows.start).map(|b| b.bottom_left());
         let Some(at) = state.range_to_bounds(&(caret..caret)).map(|b| b.bottom_left()).or(first) else { return };
         self.state.update(cx, |state, cx| state.clear_hover_state(cx));
-        self.menu = Some(crate::ctxmenu::Menu::Text(at));
+        self.menu = Some(crate::shell::ctxmenu::Menu::Text(at));
         cx.notify();
     }
 
@@ -530,8 +530,8 @@ impl DocView {
         let language = info.language.0.clone();
         let language_id = language.clone();
         let settings = backend.effective();
-        let grammar = crate::syntax::grammar_of(&backend.host, &language);
-        crate::indent::install_editing(&backend.host, &language, &grammar, cx);
+        let grammar = crate::edit::paint::syntax::grammar_of(&backend.host, &language);
+        crate::edit::indent::install_editing(&backend.host, &language, &grammar, cx);
         let state = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .line_number(true)
@@ -541,24 +541,25 @@ impl DocView {
                 .default_value(info.text.clone());
             if !plain {
                 state = state.language(grammar);
-                let own = crate::manifesthl::factory(&language, &info.path)
-                    .or_else(|| crate::templatehl::factory_of(&language, &info.path));
+                let own = crate::edit::paint::manifesthl::factory(&language, &info.path)
+                    .or_else(|| crate::edit::paint::templatehl::factory_of(&language, &info.path));
                 if let Some(factory) = own {
                     state.set_highlighter_factory(factory, cx);
                 }
-                if let Some(factory) = crate::paintedhl::factory(&language, &info.path) {
+                if let Some(factory) = crate::edit::paint::paintedhl::factory(&language, &info.path) {
                     state.set_highlighter_factory(factory, cx);
                 }
             }
             state
         });
-        crate::viewopts::reapply(&state, &info.path, plain, &settings, window, cx);
-        crate::rainbow::set_look(crate::rainbow::Look::of(&settings), cx);
+        crate::shell::viewopts::reapply(&state, &info.path, plain, &settings, window, cx);
+        crate::edit::paint::rainbow::set_look(crate::edit::paint::rainbow::Look::of(&settings), cx);
         let features = theme::code_features(settings.editor.ligatures);
-        let known = crate::indent::convention(&backend.host, &language);
-        let detected = crate::indent::detect(&info.text);
-        let indent = crate::indent::effective(&settings, &language, known, info.editorconfig.as_ref(), detected);
-        let format_indent = crate::indent::effective(&settings, &language, known, info.editorconfig.as_ref(), None);
+        let known = crate::edit::indent::convention(&backend.host, &language);
+        let detected = crate::edit::indent::detect(&info.text);
+        let indent = crate::edit::indent::effective(&settings, &language, known, info.editorconfig.as_ref(), detected);
+        let format_indent =
+            crate::edit::indent::effective(&settings, &language, known, info.editorconfig.as_ref(), None);
         state.update(cx, |state, cx| {
             state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
         });
@@ -576,34 +577,35 @@ impl DocView {
             state.update(cx, |state, _| {
                 provider.install(state);
                 Hints::install(provider, hints.answer(), state);
-                crate::pomdup::Fix::install(weak.clone(), &info.path, state);
+                crate::lang::jvm::build::pomdup::Fix::install(weak.clone(), &info.path, state);
                 if language == "properties" {
-                    let fix = crate::configinspect::Fix { view: weak.clone() };
+                    let fix = crate::code::analysis::configinspect::Fix { view: weak.clone() };
                     state.lsp_mut().code_action_providers.push(Rc::new(fix));
                 }
                 if language == "rust" {
-                    let fix = crate::axumroutes::Fix { view: weak.clone() };
+                    let fix = crate::lang::rust::axumroutes::Fix { view: weak.clone() };
                     state.lsp_mut().code_action_providers.push(Rc::new(fix));
                 }
-                crate::pyinspect::Fixes::install(weak.clone(), &info.path, state);
-                crate::django::Fixes::install(weak.clone(), &language, state);
-                crate::cucumber::Fix::install(weak.clone(), &info.path, state);
-                if crate::depupdates::applies(&info.path) {
-                    crate::depupdates::Fix::install(weak, state);
+                crate::lang::py::pyinspect::Fixes::install(weak.clone(), &info.path, state);
+                crate::lang::py::django::Fixes::install(weak.clone(), &language, state);
+                crate::testing::cucumber::Fix::install(weak.clone(), &info.path, state);
+                if crate::project::depupdates::applies(&info.path) {
+                    crate::project::depupdates::Fix::install(weak, state);
                 }
             });
         }
-        let requirements = (provider.is_some() && crate::requirements::is_manifest(&info.path)).then_some(requirements);
+        let requirements = (provider.is_some() && crate::lang::py::packages::requirements::is_manifest(&info.path))
+            .then_some(requirements);
         if let Some(r) = &requirements {
-            let fixes = crate::requirements::Fixes {
+            let fixes = crate::lang::py::packages::requirements::Fixes {
                 requirements: r.clone(),
                 path: info.path.to_path_buf(),
                 view: cx.weak_entity(),
             };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
         }
-        if provider.is_some() && crate::pyintent::applies(&info.path) {
-            let intentions = crate::pyintent::Intentions {
+        if provider.is_some() && crate::lang::py::pyintent::applies(&info.path) {
+            let intentions = crate::lang::py::pyintent::Intentions {
                 backend: backend.clone(),
                 intel: intel.clone(),
                 path: info.path.to_path_buf(),
@@ -612,8 +614,8 @@ impl DocView {
             // Ahead of the servers' actions, as PyCharm lists Create function before a suppression comment.
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(intentions)));
         }
-        if provider.is_some() && crate::pyintent::applies(&info.path) {
-            let fixes = crate::pyinstall::Fixes {
+        if provider.is_some() && crate::lang::py::pyintent::applies(&info.path) {
+            let fixes = crate::lang::py::packages::pyinstall::Fixes {
                 backend: backend.clone(),
                 intel: intel.clone(),
                 path: info.path.to_path_buf(),
@@ -621,33 +623,39 @@ impl DocView {
             };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(fixes)));
         }
-        if provider.is_some() && crate::javaintent::applies(&info.path) {
-            let strings = crate::javaintent::Strings { backend: backend.clone(), view: cx.weak_entity() };
-            let fixes = crate::javainspect::Fix { backend: backend.clone(), view: cx.weak_entity() };
+        if provider.is_some() && crate::lang::jvm::java::javaintent::applies(&info.path) {
+            let strings =
+                crate::lang::jvm::java::javaintent::Strings { backend: backend.clone(), view: cx.weak_entity() };
+            let fixes = crate::lang::jvm::java::javainspect::Fix { backend: backend.clone(), view: cx.weak_entity() };
             state.update(cx, |state, _| {
                 state.lsp_mut().code_action_providers.push(Rc::new(strings));
                 state.lsp_mut().code_action_providers.push(Rc::new(fixes));
             });
-            for producer in crate::javainspect::PRODUCERS {
-                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            for producer in crate::lang::jvm::java::javainspect::PRODUCERS {
+                crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
         if language == "rust" {
-            for producer in
-                [crate::axumroutes::PRODUCER, crate::diesel::SCHEMA, crate::diesel::MODEL, crate::diesel::ROWS]
-            {
-                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            for producer in [
+                crate::lang::rust::axumroutes::PRODUCER,
+                crate::lang::rust::diesel::SCHEMA,
+                crate::lang::rust::diesel::MODEL,
+                crate::lang::rust::diesel::ROWS,
+            ] {
+                crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
-        if let Some(producer) = crate::configinspect::producer(&language) {
-            crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+        if let Some(producer) = crate::code::analysis::configinspect::producer(&language) {
+            crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
         }
-        if provider.is_some() && !info.read_only && crate::cssintent::applies(&language) {
-            let intentions = crate::cssintent::Intentions { language: language.to_string() };
+        if provider.is_some() && !info.read_only && crate::lang::web::cssintent::applies(&language) {
+            let intentions = crate::lang::web::cssintent::Intentions { language: language.to_string() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
         }
-        if let Some(provider) = provider.clone().filter(|_| !info.read_only && crate::schemafix::applies(&language)) {
-            let fixes = crate::schemafix::Fixes {
+        if let Some(provider) =
+            provider.clone().filter(|_| !info.read_only && crate::lang::json::schemafix::applies(&language))
+        {
+            let fixes = crate::lang::json::schemafix::Fixes {
                 provider,
                 intel: intel.clone(),
                 path: info.path.to_path_buf(),
@@ -657,11 +665,11 @@ impl DocView {
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
         }
         if provider.is_some() && !info.read_only && language == "http" {
-            let separate = crate::httpintent::Separate { indent: indent.unit() };
+            let separate = crate::http::httpintent::Separate { indent: indent.unit() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(separate)));
         }
-        if provider.is_some() && crate::httpintent::has_urls(&language) {
-            let request = crate::httpintent::UrlRequest {
+        if provider.is_some() && crate::http::httpintent::has_urls(&language) {
+            let request = crate::http::httpintent::UrlRequest {
                 backend: backend.clone(),
                 view: cx.weak_entity(),
                 language: language.clone(),
@@ -669,15 +677,17 @@ impl DocView {
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(request)));
         }
         if provider.is_some() && language == "php" {
-            let intentions = crate::phpintent::Intentions { backend: backend.clone() };
+            let intentions = crate::lang::php::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
         }
-        if provider.is_some() && crate::services::image::PullIntention::applies(&info.path) {
-            let pull = crate::services::image::PullIntention { path: info.path.to_path_buf() };
+        if provider.is_some() && crate::infra::services::image::PullIntention::applies(&info.path) {
+            let pull = crate::infra::services::image::PullIntention { path: info.path.to_path_buf() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(pull)));
         }
-        if let Some(provider) = provider.as_ref().filter(|_| crate::intentions::supported(&backend, &language)) {
-            let intentions = crate::intentions::Intentions {
+        if let Some(provider) =
+            provider.as_ref().filter(|_| crate::code::analysis::intentions::supported(&backend, &language))
+        {
+            let intentions = crate::code::analysis::intentions::Intentions {
                 backend: backend.clone(),
                 language: language.to_string(),
                 provider: provider.clone(),
@@ -685,13 +695,15 @@ impl DocView {
             };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
         }
-        if let Some(provider) = provider.as_ref().filter(|_| crate::manifest::is_manifest(&info.path)) {
+        if let Some(provider) =
+            provider.as_ref().filter(|_| crate::lang::rust::packages::manifest::is_manifest(&info.path))
+        {
             provider.cargo_manifest.set(!info.read_only);
             if !info.read_only {
-                let toggle = crate::cargofeatures::Toggle { view: cx.weak_entity() };
-                let specification = crate::intentions::Intentions {
+                let toggle = crate::lang::rust::packages::cargofeatures::Toggle { view: cx.weak_entity() };
+                let specification = crate::code::analysis::intentions::Intentions {
                     backend: backend.clone(),
-                    language: crate::langactions::CARGO.to_owned(),
+                    language: crate::code::analysis::langactions::CARGO.to_owned(),
                     provider: provider.clone(),
                     view: cx.weak_entity(),
                 };
@@ -702,95 +714,136 @@ impl DocView {
                 });
             }
         }
-        if let Some(provider) = provider.as_ref().filter(|_| crate::pomcomplete::is_pom(&info.path)) {
+        if let Some(provider) = provider.as_ref().filter(|_| crate::lang::jvm::build::pomcomplete::is_pom(&info.path)) {
             provider.pom.set(!info.read_only);
         }
         if let Some(provider) = &provider {
             provider.rust.set(language == "rust" && !info.read_only);
         }
-        let manifest = (provider.is_some() && !info.read_only && crate::manifest::is_manifest(&info.path)).then(|| {
-            crate::pydantic::track(info.path.to_path_buf(), crate::manifest::PRODUCER, intel.clone(), cx);
-            crate::manifest::Check::default()
-        });
-        if provider.is_some() && crate::pydantic::applies(&info.path) {
-            crate::pydantic::track(info.path.to_path_buf(), crate::pydantic::PRODUCER, intel.clone(), cx);
+        let manifest =
+            (provider.is_some() && !info.read_only && crate::lang::rust::packages::manifest::is_manifest(&info.path))
+                .then(|| {
+                    crate::lang::py::pydantic::track(
+                        info.path.to_path_buf(),
+                        crate::lang::rust::packages::manifest::PRODUCER,
+                        intel.clone(),
+                        cx,
+                    );
+                    crate::lang::rust::packages::manifest::Check::default()
+                });
+        if provider.is_some() && crate::lang::py::pydantic::applies(&info.path) {
+            crate::lang::py::pydantic::track(
+                info.path.to_path_buf(),
+                crate::lang::py::pydantic::PRODUCER,
+                intel.clone(),
+                cx,
+            );
         }
-        if provider.is_some() && crate::csharpunused::applies(&info.path) {
-            crate::pydantic::track(info.path.to_path_buf(), crate::csharpunused::PRODUCER, intel.clone(), cx);
+        if provider.is_some() && crate::lang::dotnet::csharpunused::applies(&info.path) {
+            crate::lang::py::pydantic::track(
+                info.path.to_path_buf(),
+                crate::lang::dotnet::csharpunused::PRODUCER,
+                intel.clone(),
+                cx,
+            );
         }
-        if crate::editorconfig::applies(&info.path) {
-            for producer in crate::editorconfig::PRODUCERS {
-                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+        if crate::lang::config::editorconfig::applies(&info.path) {
+            for producer in crate::lang::config::editorconfig::PRODUCERS {
+                crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
             if provider.is_some() && !info.read_only {
-                let fixes = crate::editorconfig::Fixes { backend: backend.clone() };
+                let fixes = crate::lang::config::editorconfig::Fixes { backend: backend.clone() };
                 state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
             }
         }
         if info.language.as_str() == "markdown" {
-            for producer in crate::mdproblems::PRODUCERS {
-                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            for producer in crate::lang::markup::mdproblems::PRODUCERS {
+                crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
             if !info.read_only {
-                let fixes = crate::mdproblems::Fixes { backend: backend.clone() };
+                let fixes = crate::lang::markup::mdproblems::Fixes { backend: backend.clone() };
                 state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
             }
         }
-        if crate::httpjson::applies(&info.path) {
-            crate::pydantic::track(info.path.to_path_buf(), crate::httpjson::PRODUCER, intel.clone(), cx);
+        if crate::http::httpjson::applies(&info.path) {
+            crate::lang::py::pydantic::track(
+                info.path.to_path_buf(),
+                crate::http::httpjson::PRODUCER,
+                intel.clone(),
+                cx,
+            );
         }
-        if crate::workflowneeds::applies(&info.path) {
-            for producer in [crate::workflowneeds::UNDEFINED, crate::workflowneeds::CYCLIC] {
-                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+        if crate::lang::config::workflowneeds::applies(&info.path) {
+            for producer in [crate::lang::config::workflowneeds::UNDEFINED, crate::lang::config::workflowneeds::CYCLIC]
+            {
+                crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
-        if crate::cinames::applies(&info.path) {
-            for producer in crate::cinames::PRODUCERS {
-                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+        if crate::lang::config::cinames::applies(&info.path) {
+            for producer in crate::lang::config::cinames::PRODUCERS {
+                crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
             if provider.is_some() && !info.read_only {
-                let fixes = crate::cinames::Fixes { backend: backend.clone(), path: info.path.to_path_buf() };
+                let fixes =
+                    crate::lang::config::cinames::Fixes { backend: backend.clone(), path: info.path.to_path_buf() };
                 // Ahead of the intentions of YAML: what is wrong is fixed first.
                 state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(fixes)));
             }
         }
-        if crate::pomdup::is_xml(&info.path) {
-            for producer in std::iter::once(crate::pomdup::PRODUCER).chain(crate::pommodel::PRODUCERS) {
-                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+        if crate::lang::jvm::build::pomdup::is_xml(&info.path) {
+            for producer in std::iter::once(crate::lang::jvm::build::pomdup::PRODUCER)
+                .chain(crate::lang::jvm::build::pommodel::PRODUCERS)
+            {
+                crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
-        if crate::pyinspect::applies(&info.path) {
-            for producer in crate::pyinspect::producers() {
-                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+        if crate::lang::py::pyinspect::applies(&info.path) {
+            for producer in crate::lang::py::pyinspect::producers() {
+                crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
-        if crate::django::applies(&language) {
-            for producer in crate::django::PRODUCERS {
-                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+        if crate::lang::py::django::applies(&language) {
+            for producer in crate::lang::py::django::PRODUCERS {
+                crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
         if language == "go" {
-            crate::pydantic::track(info.path.to_path_buf(), crate::gojet::ALIASES, intel.clone(), cx);
+            crate::lang::py::pydantic::track(
+                info.path.to_path_buf(),
+                crate::lang::go::gojet::ALIASES,
+                intel.clone(),
+                cx,
+            );
         }
-        if crate::sqlstrings::applies(&language) {
-            crate::pydantic::track(info.path.to_path_buf(), crate::sqlstrings::PRODUCER, intel.clone(), cx);
+        if crate::database::sqlstrings::applies(&language) {
+            crate::lang::py::pydantic::track(
+                info.path.to_path_buf(),
+                crate::database::sqlstrings::PRODUCER,
+                intel.clone(),
+                cx,
+            );
         }
-        if crate::cucumber::is_feature(&info.path) {
-            crate::pydantic::track(info.path.to_path_buf(), crate::cucumber::PRODUCER, intel.clone(), cx);
+        if crate::testing::cucumber::is_feature(&info.path) {
+            crate::lang::py::pydantic::track(
+                info.path.to_path_buf(),
+                crate::testing::cucumber::PRODUCER,
+                intel.clone(),
+                cx,
+            );
         }
         if provider.is_some() && !info.read_only {
-            crate::textinspect::install(&backend, &language, &info.path, &intel, &state, cx);
+            crate::code::analysis::textinspect::install(&backend, &language, &info.path, &intel, &state, cx);
         }
-        let find = crate::find::Find::new(&state, window, cx);
-        let rename_marks = crate::rename::new_marks(&state, cx);
+        let find = crate::edit::find::Find::new(&state, window, cx);
+        let rename_marks = crate::code::refactor::rename::new_marks(&state, cx);
         let path = info.path.to_path_buf();
         let mut decor = state.update(cx, Decor::new);
         Self::fold_chip(&state, &decor.fold_tints, cx);
-        decor.look = crate::rainbow::Look::of(&settings);
+        decor.look = crate::edit::paint::rainbow::Look::of(&settings);
         let agent_button = settings.editor.appearance.agent_selection_button;
         let plugin_marks = state.update(cx, crate::plugins::decorations::Marks::new);
         let lens = Lens::default();
-        let review = crate::agent::review::Review::default();
+        let review = crate::ai::agent::review::Review::default();
         state.update(cx, |state, cx| lens.install(state, review.shown.clone(), cx));
         state.update(cx, |state, cx| {
             debug::install_gutter(
@@ -805,12 +858,15 @@ impl DocView {
             )
         });
         let events = backend.events.clone();
-        let bundle = crate::bundler::is_gemfile(&info.path)
-            .then(|| cx.new(|cx| crate::bundler::Bundle::new(backend.clone(), info.path.to_path_buf(), cx)));
-        let unlinked = crate::unlinked::applies(&info.path)
-            .then(|| cx.new(|cx| crate::unlinked::Unlinked::new(backend.clone(), info.path.to_path_buf(), cx)));
-        let jooq_stale = crate::jooq::stale::applies(&info.path)
-            .then(|| cx.new(|cx| crate::jooq::stale::Stale::new(backend.clone(), info.path.to_path_buf(), cx)));
+        let bundle = crate::lang::ruby::bundler::is_gemfile(&info.path).then(|| {
+            cx.new(|cx| crate::lang::ruby::bundler::Bundle::new(backend.clone(), info.path.to_path_buf(), cx))
+        });
+        let unlinked = crate::project::unlinked::applies(&info.path).then(|| {
+            cx.new(|cx| crate::project::unlinked::Unlinked::new(backend.clone(), info.path.to_path_buf(), cx))
+        });
+        let jooq_stale = crate::lang::jvm::jooq::stale::applies(&info.path).then(|| {
+            cx.new(|cx| crate::lang::jvm::jooq::stale::Stale::new(backend.clone(), info.path.to_path_buf(), cx))
+        });
         let mut subscriptions = vec![
             cx.observe(&breakpoints, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
             cx.observe(&bookmarks, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
@@ -828,7 +884,7 @@ impl DocView {
                     this.ask_again(window, cx);
                 }
                 if matches!(event, IntelEvent::Cucumber) {
-                    crate::cucumber::schedule(this, false, cx);
+                    crate::testing::cucumber::schedule(this, false, cx);
                 }
             }),
             cx.subscribe_in(&state, window, |this, _, event: &InputEditsEvent, window, cx| {
@@ -845,7 +901,7 @@ impl DocView {
                     this.format_typed(ch, window, cx);
                 }
                 if let InputEvent::Typed(text) = event {
-                    crate::smartkeys::typed(this, text.as_str(), window, cx);
+                    crate::edit::typing::smartkeys::typed(this, text.as_str(), window, cx);
                 }
                 if matches!(event, InputEvent::Typed(text) if text.as_str() == "/") {
                     this.document_typed(window, cx);
@@ -869,12 +925,12 @@ impl DocView {
                 Self::fold_chip(&this.state, &this.decor.fold_tints, cx);
                 this.plugin_marks.paint(cx);
                 this.show_plugin_messages(cx);
-                crate::agent::review::hunks::recolour(this, cx);
+                crate::ai::agent::review::hunks::recolour(this, cx);
             }),
             crate::plugins::decorations::observe(cx, |this, cx| this.load_plugin_marks(cx)),
             crate::plugins::decorations::observe_notices(cx),
         ];
-        let load_changes = crate::loadchanges::applies(&info.path).then_some(load_changes);
+        let load_changes = crate::lang::jvm::build::loadchanges::applies(&info.path).then_some(load_changes);
         if let Some(l) = &load_changes {
             subscriptions.push(cx.observe(l, |_, _, cx| cx.notify()));
             subscriptions.push(cx.observe_self(|this, cx| {
@@ -885,14 +941,18 @@ impl DocView {
             let (view, changes) = (cx.entity_id(), l.clone());
             subscriptions.push(cx.on_release(move |_, cx| changes.update(cx, |c, cx| c.set_unsaved(view, None, cx))));
         }
-        subscriptions.push(cx.observe(&reviews, |this, _, cx| crate::agent::review::hunks::refresh(this, cx)));
+        subscriptions.push(cx.observe(&reviews, |this, _, cx| crate::ai::agent::review::hunks::refresh(this, cx)));
         if let Some(r) = &requirements {
-            subscriptions.push(
-                cx.subscribe(r, |this, _, _: &crate::requirements::RequirementsEvent, cx| this.check_requirements(cx)),
-            );
+            subscriptions.push(cx.subscribe(
+                r,
+                |this, _, _: &crate::lang::py::packages::requirements::RequirementsEvent, cx| {
+                    this.check_requirements(cx)
+                },
+            ));
             subscriptions.push(cx.observe(r, |_, _, cx| cx.notify()));
         }
-        let interpreters = intel.read(cx).interpreters.clone().filter(|_| crate::pyintent::applies(&info.path));
+        let interpreters =
+            intel.read(cx).interpreters.clone().filter(|_| crate::lang::py::pyintent::applies(&info.path));
         if let Some(python) = interpreters.and_then(|p| p.upgrade()) {
             subscriptions.push(cx.observe(&python, |_, _, cx| cx.notify()));
         }
@@ -904,12 +964,15 @@ impl DocView {
         }
         if let Some(b) = &bundle {
             subscriptions.push(cx.observe(b, |this, _, cx| this.show_locked_versions(cx)));
-            subscriptions.push(cx.subscribe(b, |this, _, event: &crate::bundler::BundleEvent, cx| match event {
-                crate::bundler::BundleEvent::Failed(text) => this.say(Level::Error, text.clone(), cx),
+            subscriptions.push(cx.subscribe(b, |this, _, event: &crate::lang::ruby::bundler::BundleEvent, cx| {
+                match event {
+                    crate::lang::ruby::bundler::BundleEvent::Failed(text) => this.say(Level::Error, text.clone(), cx),
+                }
             }));
         }
-        let blame =
-            cx.new(|cx| crate::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx));
+        let blame = cx.new(|cx| {
+            crate::vcs::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx)
+        });
         let last_text = state.read(cx).text().clone();
         let read_text = last_text.clone();
         let mut this = Self {
@@ -934,7 +997,7 @@ impl DocView {
             load_changes,
             reviews,
             review,
-            send: crate::agent::sendto::Button::new(agent_button),
+            send: crate::ai::agent::sendto::Button::new(agent_button),
             bundle,
             jooq_stale,
             unlinked,
@@ -1085,26 +1148,26 @@ impl DocView {
         this.refresh_diags(cx);
         this.load_plugin_marks(cx);
         decor::open(&mut this, cx);
-        crate::agent::review::hunks::refresh(&mut this, cx);
-        crate::depupdates::schedule(&mut this, true, cx);
-        crate::pydantic::schedule(&mut this, true, cx);
-        crate::csharpunused::schedule(&mut this, cx);
-        crate::httpjson::schedule(&mut this, true, cx);
-        crate::workflowneeds::schedule(&mut this, true, cx);
-        crate::cinames::schedule(&mut this, true, cx);
-        crate::editorconfig::schedule(&mut this, true, cx);
-        crate::mdproblems::schedule(&mut this, true, cx);
-        crate::pomdup::schedule(&mut this, true, cx);
-        crate::javainspect::schedule(&mut this, true, cx);
-        crate::configinspect::schedule(&mut this, true, cx);
-        crate::axumroutes::schedule(&mut this, true, cx);
-        crate::diesel::schedule(&mut this, true, cx);
-        crate::pyinspect::schedule(&mut this, true, cx);
-        crate::django::schedule(&mut this, true, cx);
-        crate::sqlstrings::schedule(&mut this, true, cx);
-        crate::gojet::schedule(&mut this, true, cx);
-        crate::cucumber::schedule(&mut this, true, cx);
-        crate::textinspect::schedule(&mut this, true, cx);
+        crate::ai::agent::review::hunks::refresh(&mut this, cx);
+        crate::project::depupdates::schedule(&mut this, true, cx);
+        crate::lang::py::pydantic::schedule(&mut this, true, cx);
+        crate::lang::dotnet::csharpunused::schedule(&mut this, cx);
+        crate::http::httpjson::schedule(&mut this, true, cx);
+        crate::lang::config::workflowneeds::schedule(&mut this, true, cx);
+        crate::lang::config::cinames::schedule(&mut this, true, cx);
+        crate::lang::config::editorconfig::schedule(&mut this, true, cx);
+        crate::lang::markup::mdproblems::schedule(&mut this, true, cx);
+        crate::lang::jvm::build::pomdup::schedule(&mut this, true, cx);
+        crate::lang::jvm::java::javainspect::schedule(&mut this, true, cx);
+        crate::code::analysis::configinspect::schedule(&mut this, true, cx);
+        crate::lang::rust::axumroutes::schedule(&mut this, true, cx);
+        crate::lang::rust::diesel::schedule(&mut this, true, cx);
+        crate::lang::py::pyinspect::schedule(&mut this, true, cx);
+        crate::lang::py::django::schedule(&mut this, true, cx);
+        crate::database::sqlstrings::schedule(&mut this, true, cx);
+        crate::lang::go::gojet::schedule(&mut this, true, cx);
+        crate::testing::cucumber::schedule(&mut this, true, cx);
+        crate::code::analysis::textinspect::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
         // The file may have its lost lines again since it was last open.
@@ -1207,7 +1270,7 @@ impl DocView {
         let state = self.state.clone();
         let text = state.read(cx).text().clone();
         let values: Vec<gpui_kit::component::input::InlayHint> =
-            crate::bundler::line_versions(&text.to_string(), &check.locked)
+            crate::lang::ruby::bundler::line_versions(&text.to_string(), &check.locked)
                 .into_iter()
                 .filter(|(row, _)| (*row as usize) < text.lines_len())
                 .map(|(row, version)| gpui_kit::component::input::InlayHint {
@@ -1331,7 +1394,7 @@ impl DocView {
     }
 
     /// The indent Reformat Code asks the formatter for: the Code Style settings of the language.
-    pub fn format_indent(&self) -> crate::indent::Indent {
+    pub fn format_indent(&self) -> crate::edit::indent::Indent {
         self.format_indent
     }
 
@@ -1361,7 +1424,7 @@ impl DocView {
             if !self.plain {
                 let grammar = match level {
                     Highlighting::None => "text".into(),
-                    _ => crate::syntax::grammar_of(&self.backend.host, &self.language),
+                    _ => crate::edit::paint::syntax::grammar_of(&self.backend.host, &self.language),
                 };
                 self.state.update(cx, |s, cx| s.set_highlighter(grammar, cx));
             }
@@ -1379,14 +1442,14 @@ impl DocView {
         }
         // The host analysed the text it held; with edits still on their way the columns can be a few off until it reports again.
         self.diags = lsp::diags_in(self.state.read(cx).text(), &items);
-        self.diags.extend(crate::depupdates::diags(&self.updates));
+        self.diags.extend(crate::project::depupdates::diags(&self.updates));
         self.inspections = deco_ui::inspection_counts(&self.diags);
         let inset = deco_ui::corner_inset(self.inspections);
         self.state.update(cx, |s, _| s.set_corner_inset(inset));
         self.push_diags(cx);
         decor::stripe(self, cx);
-        crate::importpaste::published(self, cx);
-        crate::importhint::schedule(self, cx);
+        crate::code::importpaste::published(self, cx);
+        crate::code::importhint::schedule(self, cx);
     }
 
     /// Whether a problem the host reported at `line` still sits there: no edit since touched that line or changed the line count above it.
@@ -1467,7 +1530,7 @@ impl DocView {
                     if let Some(card) = this.sig.as_mut() {
                         card.busy = false;
                     }
-                    this.say(Level::Error, crate::hints::failure(e.as_ref()).message, cx)
+                    this.say(Level::Error, crate::code::hints::failure(e.as_ref()).message, cx)
                 })
                 .ok();
             }
@@ -1482,18 +1545,18 @@ impl DocView {
             .or_else(|| self.java_card_view(cx))
             .or_else(|| self.move_card_view(cx))
             .or_else(|| self.chooser_view(cx))
-            .or_else(|| crate::fieldchooser::render(self, cx))?;
+            .or_else(|| crate::ui::fieldchooser::render(self, cx))?;
         let view = cx.weak_entity();
         let close = move |window: &mut Window, cx: &mut App| {
             view.update(cx, |this, cx| {
                 this.close_card(window, cx);
                 this.close_move_card(window, cx);
                 this.close_chooser(window, cx);
-                crate::fieldchooser::close(this, window, cx);
+                crate::ui::fieldchooser::close(this, window, cx);
             })
             .ok();
         };
-        Some(crate::dialog::scrim("editor-dialog", close, cx).child(card).into_any_element())
+        Some(crate::ui::dialog::scrim("editor-dialog", close, cx).child(card).into_any_element())
     }
 
     pub(crate) fn ask_prompt(&self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
@@ -1510,7 +1573,7 @@ impl DocView {
 
     fn missing_interpreter(&self, cx: &App) -> Option<&'static str> {
         let python = self.intel.read(cx).interpreters.as_ref()?.upgrade()?;
-        crate::python::missing_interpreter(python.read(cx).status()?, self.root.as_deref()?, &self.path)
+        crate::lang::py::python::missing_interpreter(python.read(cx).status()?, self.root.as_deref()?, &self.path)
     }
 
     /// Installs requirements of this manifest into `python`; failures end in one notification.
@@ -1532,9 +1595,9 @@ impl DocView {
     }
 
     /// The Python name at the caret, for what is looked up about it.
-    pub(crate) fn asked_python(&self, cx: &App) -> crate::pydoc::Asked {
+    pub(crate) fn asked_python(&self, cx: &App) -> crate::lang::py::pydoc::Asked {
         let state = self.state.read(cx);
-        crate::pydoc::Asked {
+        crate::lang::py::pydoc::Asked {
             doc: self.doc,
             path: self.path.clone(),
             text: state.text().clone(),
@@ -1567,7 +1630,7 @@ impl DocView {
         let (len, pos) = (state.text().len(), lsp::pos_at(state.text(), state.cursor()));
         let origin = (self.path.clone(), pos);
         let python = self.language == "python";
-        let options = crate::usagesettings::options(&self.backend);
+        let options = crate::navigate::usagesettings::options(&self.backend);
         let (asked, text) = (self.path.clone(), word.clone());
         use futures::StreamExt as _;
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
@@ -1579,11 +1642,11 @@ impl DocView {
                 }
             };
             let mut found = match python {
-                true => crate::python::references(&host, &w, id, doc, pos, false, partial).await?,
+                true => crate::lang::py::python::references(&host, &w, id, doc, pos, false, partial).await?,
                 false => hints::references_so_far(&host, &w, id, doc, pos, false, partial).await?,
             };
             if options.text_occurrences && !text.is_empty() {
-                found = crate::usagesettings::with_text(&host, &w, id, &asked, &text, found).await?;
+                found = crate::navigate::usagesettings::with_text(&host, &w, id, &asked, &text, found).await?;
             }
             // One hidden by the filters may be left: what the window would show decides.
             let mut listed = Vec::new();
@@ -1593,7 +1656,7 @@ impl DocView {
                     found.classified.iter().find(|c| c.location == *l).and_then(|c| c.access.clone())
                 };
                 let places = found.locations.iter().map(|l| (l.path.to_path_buf(), l.range, class(l))).collect();
-                listed = crate::search::references_in(&host, &project.root, Some(&project.roots()), places);
+                listed = crate::navigate::search::references_in(&host, &project.root, Some(&project.roots()), places);
             }
             Ok((found, listed))
         });
@@ -1650,7 +1713,7 @@ impl DocView {
                         });
                     }
                     if options.skip_single
-                        && let Some(ws) = crate::workspace::Workspace::of_window(window, cx)
+                        && let Some(ws) = crate::shell::workspace::Workspace::of_window(window, cx)
                         && let Some((path, at)) = ws.read(cx).search_panel().read(cx).single(&listed)
                     {
                         return intel.update(cx, |i, cx| i.open(path, Some(at), cx));
@@ -1766,7 +1829,7 @@ impl DocView {
         let n = outline.node(found);
         let (name, kind, start, end, at) = (n.name.clone(), n.kind, n.start, n.end, Pos::new(n.at.0, n.at.1));
         if outline.shares_row(found) {
-            let text = crate::locale::messages(
+            let text = crate::app::locale::messages(
                 "Cannot perform refactoring. '{name}' shares its line with other code",
                 &[("name", &name)],
             );
@@ -1775,9 +1838,9 @@ impl DocView {
         let (view, kind) = (cx.entity(), format!("{kind:?}").to_lowercase());
         let prompt = Prompt {
             title: "Safe Delete".into(),
-            body: crate::locale::messages(
+            body: crate::app::locale::messages(
                 "Delete {kind} '{name}'?",
-                &[("kind", &crate::locale::text_in_context("safe delete", &kind)), ("name", &name)],
+                &[("kind", &crate::app::locale::text_in_context("safe delete", &kind)), ("name", &name)],
             ),
             input: None,
             choices: vec![
@@ -1830,7 +1893,7 @@ impl DocView {
                 let title = format!("Usages of {name}");
                 let prompt = Prompt {
                     title: "Usages Detected".into(),
-                    body: crate::locale::messages(
+                    body: crate::app::locale::messages(
                         "'{name}' has {count} usage(s) outside its declaration.",
                         &[("name", &name), ("count", &outside.len().to_string())],
                     ),
@@ -1890,17 +1953,17 @@ impl DocView {
     fn show_usages_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let intel = self.intel.clone();
         let word = self.word(cx);
-        let text_occurrences = crate::usagesettings::options(&self.backend).text_occurrences;
+        let text_occurrences = crate::navigate::usagesettings::options(&self.backend).text_occurrences;
         let (asked, text) = (self.path.clone(), word.clone());
         let python = self.language == "python";
         self.ask(
             move |host, w, id, doc, pos| async move {
                 let mut found = match python {
-                    true => crate::python::references(&host, &w, id, doc, pos, true, |_| {}).await?,
+                    true => crate::lang::py::python::references(&host, &w, id, doc, pos, true, |_| {}).await?,
                     false => hints::references(&host, &w, id, doc, pos, true).await?,
                 };
                 if text_occurrences && !text.is_empty() {
-                    found = crate::usagesettings::with_text(&host, &w, id, &asked, &text, found).await?;
+                    found = crate::navigate::usagesettings::with_text(&host, &w, id, &asked, &text, found).await?;
                 }
                 Ok((hints::usage_items(&host, &found.locations), hints::cut_short(&found)))
             },
@@ -1915,7 +1978,7 @@ impl DocView {
                             (i.path.clone(), ide_core::Range::new(i.pos.unwrap_or_default(), i.pos.unwrap_or_default()))
                         })
                         .collect();
-                    let find = crate::quick::Item {
+                    let find = crate::ui::quick::Item {
                         label: "Open in Find window".into(),
                         detail: format!("{n} usages"),
                         path: items[0].path.clone(),
@@ -1956,19 +2019,19 @@ impl DocView {
     /// to this one (`rails.rs`). A list when there are several.
     pub fn goto_related(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.related_task = None;
-        if crate::headersource::applies(&self.path) {
+        if crate::lang::native::headersource::applies(&self.path) {
             return self.related_symbol(window, cx);
         }
         // A gRPC method in Kotlin, or the call it serves.
         let served = self.decor.marks.rpc_at(self.state.read(cx).cursor_position().line);
         if !served.is_empty() {
-            return crate::koin::go_to(self, served, cx);
+            return crate::lang::jvm::kotlin::koin::go_to(self, served, cx);
         }
         if matches!(self.language.as_str(), "go" | "proto") {
             return self.go_related(window, cx);
         }
         if self.language == "kotlin" {
-            return crate::jooq::related(self, window, cx);
+            return crate::lang::jvm::jooq::related(self, window, cx);
         }
         if self.language == "rust" {
             return self.route_related(window, cx);
@@ -1977,7 +2040,7 @@ impl DocView {
         let (text, offset) = (state.text().clone(), state.cursor());
         let (path, edits) = (self.path.clone(), self.edits);
         let lookup = cx.background_executor().spawn(async move {
-            let found = crate::rails::targets(&path, &text.to_string(), offset);
+            let found = crate::lang::ruby::rails::targets(&path, &text.to_string(), offset);
             let root = path.ancestors().find(|d| d.join("app").is_dir()).map(Path::to_path_buf);
             (path, found, root)
         });
@@ -1997,8 +2060,13 @@ impl DocView {
         }));
     }
 
-    fn show_related(&mut self, found: Vec<crate::rails::Target>, root: Option<PathBuf>, cx: &mut Context<Self>) {
-        let pos = |t: &crate::rails::Target| t.line.map(|line| Pos { line, col: 0 });
+    fn show_related(
+        &mut self,
+        found: Vec<crate::lang::ruby::rails::Target>,
+        root: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let pos = |t: &crate::lang::ruby::rails::Target| t.line.map(|line| Pos { line, col: 0 });
         match found.as_slice() {
             [] => self.say(Level::Info, "No related symbols found".into(), cx),
             [one] => self.intel.update(cx, |i, cx| i.open(one.path.clone(), pos(one), cx)),
@@ -2007,7 +2075,7 @@ impl DocView {
                     .iter()
                     .map(|t| {
                         let shown = root.as_ref().and_then(|r| t.path.strip_prefix(r).ok()).unwrap_or(&t.path);
-                        crate::quick::Item {
+                        crate::ui::quick::Item {
                             label: t.label.clone().unwrap_or_else(|| shown.display().to_string()),
                             detail: t.group.label().to_owned(),
                             path: t.path.clone(),
@@ -2026,15 +2094,15 @@ impl DocView {
     /// Navigate › Switch Header/Source: clangd's counterpart of a C-family file, else a file of the same name.
     fn switch_header_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.path.clone();
-        if !crate::headersource::applies(&path) {
-            return self.say(Level::Error, crate::headersource::NOT_FOUND.into(), cx);
+        if !crate::lang::native::headersource::applies(&path) {
+            return self.say(Level::Error, crate::lang::native::headersource::NOT_FOUND.into(), cx);
         }
         let intel = self.intel.clone();
         self.ask(
-            move |host, w, request, doc, _| crate::headersource::switch(host, w, request, doc, path),
+            move |host, w, request, doc, _| crate::lang::native::headersource::switch(host, w, request, doc, path),
             move |this, found, _, cx| match found {
                 Some(path) => intel.update(cx, |i, cx| i.open(path, None, cx)),
-                None => this.say(Level::Error, crate::headersource::NOT_FOUND.into(), cx),
+                None => this.say(Level::Error, crate::lang::native::headersource::NOT_FOUND.into(), cx),
             },
             window,
             cx,
@@ -2044,10 +2112,12 @@ impl DocView {
     /// Navigate › Related Symbol: for a C-family file, its headers or sources, nearest first.
     fn related_symbol(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.path.clone();
-        let group = crate::headersource::counterpart_names(&path).map_or("", |(_, group)| group);
+        let group = crate::lang::native::headersource::counterpart_names(&path).map_or("", |(_, group)| group);
         let intel = self.intel.clone();
         self.ask(
-            move |host, w, _, _, _| async move { Ok(crate::headersource::counterparts(&host, &w, &path).await) },
+            move |host, w, _, _, _| async move {
+                Ok(crate::lang::native::headersource::counterparts(&host, &w, &path).await)
+            },
             move |this, found, _, cx| match found.as_slice() {
                 [] => this.say(Level::Info, "No related symbols".into(), cx),
                 [one] => intel.update(cx, |i, cx| i.open(one.clone(), None, cx)),
@@ -2175,7 +2245,7 @@ impl DocView {
                     input: None,
                     choices: vec![
                         Choice::new("Open Settings", move |_, window, cx| {
-                            crate::settings::open(backend, Some("languages.typescript"), window, cx);
+                            crate::config::settings::open(backend, Some("languages.typescript"), window, cx);
                         }).primary(),
                         Choice::cancel(),
                     ],
@@ -2228,9 +2298,9 @@ impl DocView {
             return;
         }
         if commit {
-            crate::rename::commit(self, window, cx)
+            crate::code::refactor::rename::commit(self, window, cx)
         } else {
-            crate::rename::cancel(self, window, cx)
+            crate::code::refactor::rename::cancel(self, window, cx)
         }
         cx.stop_propagation();
     }
@@ -2249,19 +2319,19 @@ impl DocView {
         if let Ok(Some(path)) = ide_host::ops::yaml::key_path(host, &self.backend.window, self.doc, &text, pos) {
             return path;
         }
-        let json = self.json_path(cx).map(|path| crate::jsonpath::reference(&path));
+        let json = self.json_path(cx).map(|path| crate::lang::json::jsonpath::reference(&path));
         json.filter(|path| !path.is_empty()).unwrap_or_else(|| self.path_with_line(false, cx))
     }
 
-    fn json_path(&self, cx: &App) -> Option<Vec<crate::jsonpath::Step>> {
+    fn json_path(&self, cx: &App) -> Option<Vec<crate::lang::json::jsonpath::Step>> {
         let state = self.state.read(cx);
-        crate::jsonpath::is_json(&self.language)
-            .then(|| crate::jsonpath::at(&state.text().to_string(), state.selected_range().start))
+        crate::lang::json::jsonpath::is_json(&self.language)
+            .then(|| crate::lang::json::jsonpath::at(&state.text().to_string(), state.selected_range().start))
     }
 
     /// The RFC 6901 pointer to the JSON value at the caret; `None` outside JSON and at the root of the document.
     pub(crate) fn json_pointer(&self, cx: &App) -> Option<String> {
-        self.json_path(cx).map(|path| crate::jsonpath::pointer(&path)).filter(|p| !p.is_empty())
+        self.json_path(cx).map(|path| crate::lang::json::jsonpath::pointer(&path)).filter(|p| !p.is_empty())
     }
 
     /// The path (from the project root unless `absolute`) and the caret's line, as `src/main.rs:12`.
@@ -2283,7 +2353,7 @@ impl DocView {
             return;
         }
         let prompt = Prompt {
-            title: crate::locale::message("Rename {name}", "name", &old),
+            title: crate::app::locale::message("Rename {name}", "name", &old),
             body: "Every reference is renamed.".into(),
             input: Some(initial),
             choices: vec![
@@ -2306,14 +2376,14 @@ impl DocView {
         cx: &mut Context<Self>,
     ) {
         let python = self.language == "python";
-        let scripts = crate::jschain::has_scripts(&self.language) || self.language == "html";
+        let scripts = crate::lang::web::jschain::has_scripts(&self.language) || self.language == "html";
         let new_name = name.clone();
         self.ask_at(
             at,
             move |host, w, id, doc, pos| async move {
-                use crate::python::FixtureRename;
+                use crate::lang::py::python::FixtureRename;
                 let fixture = match python {
-                    true => crate::python::rename_fixture(&host, &w, id, doc, pos, name.clone()).await?,
+                    true => crate::lang::py::python::rename_fixture(&host, &w, id, doc, pos, name.clone()).await?,
                     false => None,
                 };
                 let (edit, note) = match fixture {
@@ -2326,8 +2396,12 @@ impl DocView {
                         if !renamed.edit.files.is_empty() && (incomplete || (renamed.preview && scripts)) {
                             let project = host.project(&w)?;
                             let read = |path: &std::path::Path| project.text_of(path).ok();
-                            let review =
-                                crate::renamepreview::Review::new(renamed.edit, incomplete, &project.root, read);
+                            let review = crate::code::refactor::renamepreview::Review::new(
+                                renamed.edit,
+                                incomplete,
+                                &project.root,
+                                read,
+                            );
                             return Ok(Renaming::Review(review));
                         }
                         let note = incomplete.then(|| "; some usages could not be checked".to_owned());
@@ -2342,7 +2416,9 @@ impl DocView {
                 Renaming::Review(review) => {
                     let view = cx.entity();
                     // The preview reads the workspace, which may be asking for this rename.
-                    window.defer(cx, move |window, cx| crate::renamepreview::open(view, &new_name, review, window, cx));
+                    window.defer(cx, move |window, cx| {
+                        crate::code::refactor::renamepreview::open(view, &new_name, review, window, cx)
+                    });
                 }
                 Renaming::Done(files, note) => {
                     let note = note.unwrap_or_default();
@@ -2372,33 +2448,33 @@ impl DocView {
 
     /// What Run Context Configuration runs here: the test or suite on the caret's line, else the file's `main` or first
     /// suite, else the file itself when it runs as a script (a TypeScript file).
-    pub fn context_target(&self, cx: &App) -> Option<crate::targets::Target> {
-        if !crate::targets::has_language(&self.path) {
+    pub fn context_target(&self, cx: &App) -> Option<crate::exec::targets::Target> {
+        if !crate::exec::targets::has_language(&self.path) {
             return None;
         }
         let rel = self.rel_path().to_string_lossy().into_owned();
         let state = self.state.read(cx);
         let text = state.text().to_string();
         let loose = self.decor.marks.is_loose();
-        let mut found = crate::targets::find_as(&rel, &text, loose);
-        found.retain(|t| !crate::targets::kotlin_main_runs_nothing(t, &self.path));
-        crate::scala::retain_runnable(&mut found, &self.path, &rel, &text);
+        let mut found = crate::exec::targets::find_as(&rel, &text, loose);
+        found.retain(|t| !crate::exec::targets::kotlin_main_runs_nothing(t, &self.path));
+        crate::lang::jvm::scala::retain_runnable(&mut found, &self.path, &rel, &text);
         let row = state.cursor_position().line;
-        use crate::targets::Kind;
+        use crate::exec::targets::Kind;
         let kinds = [Kind::Test, Kind::Suite, Kind::Script, Kind::Make, Kind::Just, Kind::Entry];
         let found_at = |kind| found.iter().find(|t| t.kind == kind);
         let target = found
             .iter()
             .find(|t| t.row == row && kinds.contains(&t.kind))
-            .or_else(|| found_at(crate::targets::Kind::Main))
+            .or_else(|| found_at(crate::exec::targets::Kind::Main))
             .cloned()
-            .or_else(|| crate::targets::loose_whole(&found, &self.path, loose))
-            .or_else(|| found_at(crate::targets::Kind::Suite).cloned())
-            .or_else(|| crate::targets::script_in(&rel, &text));
-        if target.as_ref().is_some_and(|t| crate::targets::script(&t.name).is_some())
-            && let Some(dir) = crate::targets::script_dir(&self.path, &rel)
+            .or_else(|| crate::exec::targets::loose_whole(&found, &self.path, loose))
+            .or_else(|| found_at(crate::exec::targets::Kind::Suite).cloned())
+            .or_else(|| crate::exec::targets::script_in(&rel, &text));
+        if target.as_ref().is_some_and(|t| crate::exec::targets::script(&t.name).is_some())
+            && let Some(dir) = crate::exec::targets::script_dir(&self.path, &rel)
         {
-            crate::targets::warm_project_node_version(dir, &self.backend);
+            crate::exec::targets::warm_project_node_version(dir, &self.backend);
         }
         target
     }
@@ -2406,10 +2482,10 @@ impl DocView {
     /// Run or Debug [`Self::context_target`] as its play icon would.
     pub fn run_context(&mut self, debug: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(target) = self.context_target(cx) else { return };
-        if let Some(native) = crate::decor::native_kotlin(self, &target, cx) {
-            let jvm = crate::decor::target_config(self, target.row, &target, cx).filter(|_| native.jvm);
+        if let Some(native) = crate::edit::paint::decor::native_kotlin(self, &target, cx) {
+            let jvm = crate::edit::paint::decor::target_config(self, target.row, &target, cx).filter(|_| native.jvm);
             let mut choices = if debug { Vec::new() } else { native.native };
-            choices.extend(jvm.filter(|c| !debug || crate::targets::can_debug(&target, c)));
+            choices.extend(jvm.filter(|c| !debug || crate::exec::targets::can_debug(&target, c)));
             let trusted = self.backend.host.require_trust(&self.backend.window).is_ok();
             match choices.len() {
                 0 if debug => self.say(Level::Info, "Debugging Kotlin/Native is not supported".into(), cx),
@@ -2420,17 +2496,21 @@ impl DocView {
                     cx.emit(if debug { DocEvent::Debug(config) } else { DocEvent::Run(config) });
                 }
                 _ => {
-                    use crate::chooser::{Item, Picked};
+                    use crate::ui::chooser::{Item, Picked};
                     let items: Vec<Item> = choices
                         .iter()
                         .map(|c| {
-                            let how = if c.id.starts_with(crate::kotlinnative::ID) { "Kotlin/Native" } else { "JVM" };
+                            let how = if c.id.starts_with(crate::lang::jvm::kotlin::kotlinnative::ID) {
+                                "Kotlin/Native"
+                            } else {
+                                "JVM"
+                            };
                             Item::new(c.name.clone()).detail(how)
                         })
                         .collect();
                     let view = cx.entity();
                     window.defer(cx, move |window, cx| {
-                        let Some(ws) = crate::workspace::Workspace::of_window(window, cx) else { return };
+                        let Some(ws) = crate::shell::workspace::Workspace::of_window(window, cx) else { return };
                         let chooser = ws.read(cx).chooser().clone();
                         chooser.update(cx, |c, cx| {
                             let pick = move |picked: Picked, _: &mut Window, cx: &mut App| {
@@ -2445,8 +2525,8 @@ impl DocView {
             }
             return;
         }
-        let Some(config) = crate::decor::target_config(self, target.row, &target, cx) else { return };
-        if debug && !crate::targets::can_debug(&target, &config) {
+        let Some(config) = crate::edit::paint::decor::target_config(self, target.row, &target, cx) else { return };
+        if debug && !crate::exec::targets::can_debug(&target, &config) {
             return;
         }
         let config = Box::new(config);
@@ -2503,8 +2583,13 @@ impl DocView {
             (!r.is_empty())
                 .then(|| ide_core::Range { start: lsp::pos_at(s.text(), r.start), end: lsp::pos_at(s.text(), r.end) })
         };
-        let changed_text = crate::reformat::changed_text_only(&self.backend);
-        if !changed_only && !changed_text && range.is_none() && tool.is_none() && crate::ktlint::applies(&self.path) {
+        let changed_text = crate::code::reformat::changed_text_only(&self.backend);
+        if !changed_only
+            && !changed_text
+            && range.is_none()
+            && tool.is_none()
+            && crate::lang::jvm::kotlin::ktlint::applies(&self.path)
+        {
             return self.ktlint_format(window, cx);
         }
         // Reformat Code follows the Only VCS changed text of Reformat File….
@@ -2522,7 +2607,7 @@ impl DocView {
                 };
                 let version = ops::doc::doc_snapshot(&host, &w, doc).await?.version;
                 let changed_only =
-                    changed_only || remembered && crate::reformat::tracked(&host, &w, doc, &path).await.0;
+                    changed_only || remembered && crate::code::reformat::tracked(&host, &w, doc, &path).await.0;
                 let edits = if changed_only {
                     ops::lsp::lsp_format_changed(&host, &w, doc, options).await?
                 } else {
@@ -2557,11 +2642,11 @@ impl DocView {
             window.dispatch_action(ToggleCodeActions.boxed_clone(), cx);
             return;
         }
-        if event.button == MouseButton::Left && crate::lane::click(self, event.position, window, cx) {
+        if event.button == MouseButton::Left && crate::edit::paint::lane::click(self, event.position, window, cx) {
             cx.stop_propagation();
             return;
         }
-        if event.button == MouseButton::Left && crate::agent::review::click(self, event.position, window, cx) {
+        if event.button == MouseButton::Left && crate::ai::agent::review::click(self, event.position, window, cx) {
             cx.stop_propagation();
             return;
         }
@@ -2579,7 +2664,7 @@ impl DocView {
                 state.focus_handle(cx).focus(window, cx);
                 state.clear_hover_state(cx);
             });
-            self.menu = Some(crate::ctxmenu::Menu::Text(event.position));
+            self.menu = Some(crate::shell::ctxmenu::Menu::Text(event.position));
             cx.notify();
             return;
         }
@@ -2596,13 +2681,13 @@ impl DocView {
                 let row = text.offset_to_point(offset).row;
                 let line_start = text.line_start_offset(row);
                 let line = text.slice(line_start..text.line_end_offset(row)).to_string();
-                let include = crate::lsp::is_c_family(&self.path)
-                    .then(|| crate::lsp::include_span(&line))
+                let include = crate::code::lsp::is_c_family(&self.path)
+                    .then(|| crate::code::lsp::include_span(&line))
                     .flatten()
                     .map(|s| line_start + s.start..line_start + s.end);
                 // Between the words of an address or a path too.
                 let link = || {
-                    let span = crate::doclinks::span(&line, offset - line_start)?;
+                    let span = crate::code::doclinks::span(&line, offset - line_start)?;
                     Some(line_start + span.start..line_start + span.end)
                 };
                 include
@@ -2639,7 +2724,7 @@ impl DocView {
         if event.button == MouseButton::Right && !on_breakpoint {
             cx.stop_propagation();
             self.state.update(cx, |state, cx| state.clear_hover_state(cx));
-            self.menu = Some(crate::ctxmenu::Menu::Gutter(event.position, row));
+            self.menu = Some(crate::shell::ctxmenu::Menu::Gutter(event.position, row));
             cx.notify();
             return;
         }
@@ -2728,7 +2813,7 @@ impl DocView {
 
     /// What its tab is called: as a plugin names it, else the file's name.
     pub fn tab_name(&self) -> String {
-        if let Some(title) = crate::maven::effective_title(&self.path) {
+        if let Some(title) = crate::lang::jvm::build::maven::effective_title(&self.path) {
             return title;
         }
         self.tab_title.title().map_or_else(|| self.name(), str::to_owned)
@@ -2850,7 +2935,7 @@ impl DocView {
     }
 
     /// A per-file indent chosen in the status bar; the text stays as it is.
-    pub fn set_indent(&mut self, indent: crate::indent::Indent, cx: &mut Context<Self>) {
+    pub fn set_indent(&mut self, indent: crate::edit::indent::Indent, cx: &mut Context<Self>) {
         self.indent = indent;
         self.tab_size = indent.tab_size;
         self.state.update(cx, |state, cx| {
@@ -2883,15 +2968,15 @@ impl DocView {
     }
 
     /// Caret and first visible row, for the saved session.
-    pub fn view_state(&self, cx: &App) -> crate::session::View {
+    pub fn view_state(&self, cx: &App) -> crate::app::session::View {
         let state = self.state.read(cx);
         let range = state.selected_range();
-        let row = (state.scroll_y_f64().abs() / f64::from(crate::viewopts::code_line_height())).floor() as usize;
+        let row = (state.scroll_y_f64().abs() / f64::from(crate::shell::viewopts::code_line_height())).floor() as usize;
         let top_line = state.display_map().display_row_to_buffer_line(row);
-        crate::session::View { anchor: range.start, head: range.end, top_line }
+        crate::app::session::View { anchor: range.start, head: range.end, top_line }
     }
 
-    pub fn set_view_state(&mut self, view: crate::session::View, cx: &mut Context<Self>) {
+    pub fn set_view_state(&mut self, view: crate::app::session::View, cx: &mut Context<Self>) {
         let len = self.state.read(cx).text().len();
         let (anchor, head) = (view.anchor.min(len), view.head.min(len));
         let text = self.state.read(cx).text().clone();
@@ -3237,7 +3322,7 @@ impl DocView {
                 let new = self.text(cx);
                 self.breakpoints.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
                 self.bookmarks.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
-                cx.emit(DocEvent::TextMoved(crate::search::TextMove::replaced(&old, &new)));
+                cx.emit(DocEvent::TextMoved(crate::navigate::search::TextMove::replaced(&old, &new)));
                 let texts = std::rc::Rc::new((old, new));
                 self.intel.update(cx, |_, cx| cx.emit(lsp::IntelEvent::Replaced(path, texts)));
             }
@@ -3259,27 +3344,27 @@ impl DocView {
 
     fn on_edits(&mut self, event: &InputEditsEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.mirrored == 0 {
-            crate::recorder::edits(self, event, window, cx);
+            crate::edit::recorder::edits(self, event, window, cx);
         }
-        crate::importpaste::edited(self, cx);
-        crate::depupdates::schedule(self, false, cx);
-        crate::pydantic::schedule(self, false, cx);
-        crate::httpjson::schedule(self, false, cx);
-        crate::workflowneeds::schedule(self, false, cx);
-        crate::cinames::schedule(self, false, cx);
-        crate::editorconfig::schedule(self, false, cx);
-        crate::mdproblems::schedule(self, false, cx);
-        crate::pomdup::schedule(self, false, cx);
-        crate::configinspect::schedule(self, false, cx);
-        crate::axumroutes::schedule(self, false, cx);
-        crate::diesel::schedule(self, false, cx);
-        crate::javainspect::schedule(self, false, cx);
-        crate::pyinspect::schedule(self, false, cx);
-        crate::django::schedule(self, false, cx);
-        crate::sqlstrings::schedule(self, false, cx);
-        crate::gojet::schedule(self, false, cx);
-        crate::cucumber::schedule(self, false, cx);
-        crate::textinspect::schedule(self, false, cx);
+        crate::code::importpaste::edited(self, cx);
+        crate::project::depupdates::schedule(self, false, cx);
+        crate::lang::py::pydantic::schedule(self, false, cx);
+        crate::http::httpjson::schedule(self, false, cx);
+        crate::lang::config::workflowneeds::schedule(self, false, cx);
+        crate::lang::config::cinames::schedule(self, false, cx);
+        crate::lang::config::editorconfig::schedule(self, false, cx);
+        crate::lang::markup::mdproblems::schedule(self, false, cx);
+        crate::lang::jvm::build::pomdup::schedule(self, false, cx);
+        crate::code::analysis::configinspect::schedule(self, false, cx);
+        crate::lang::rust::axumroutes::schedule(self, false, cx);
+        crate::lang::rust::diesel::schedule(self, false, cx);
+        crate::lang::jvm::java::javainspect::schedule(self, false, cx);
+        crate::lang::py::pyinspect::schedule(self, false, cx);
+        crate::lang::py::django::schedule(self, false, cx);
+        crate::database::sqlstrings::schedule(self, false, cx);
+        crate::lang::go::gojet::schedule(self, false, cx);
+        crate::testing::cucumber::schedule(self, false, cx);
+        crate::code::analysis::textinspect::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
         let mut pasted_cr = false;
@@ -3318,10 +3403,15 @@ impl DocView {
                 new_end: (edit.new_end_position.row, edit.new_end_position.column),
             };
             let path = self.path.clone();
-            crate::rename::edited(self, edit.start_byte, edit.old_end_byte, edit.new_end_byte);
+            crate::code::refactor::rename::edited(self, edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             decor::shifted(self, row_edit);
             self.hints.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
-            crate::goblocks::edited(&mut self.added_ends, edit.start_byte, edit.old_end_byte, edit.new_end_byte);
+            crate::lang::go::goblocks::edited(
+                &mut self.added_ends,
+                edit.start_byte,
+                edit.old_end_byte,
+                edit.new_end_byte,
+            );
             self.closing.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.plugin_marks.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.review.moved(edit.start_byte, edit.old_end_byte, edit.new_end_byte, after.len());
@@ -3338,7 +3428,7 @@ impl DocView {
                 };
                 self.intel.update(cx, |_, cx| cx.emit(lsp::IntelEvent::Edited(path.clone(), change)));
                 let removed = self.sync.byte_slice(edit.start_byte..edit.old_end_byte).unwrap_or_default();
-                let by = crate::search::TextMove::edit(after, edit.start_byte, &removed, edit.new_end_byte);
+                let by = crate::navigate::search::TextMove::edit(after, edit.start_byte, &removed, edit.new_end_byte);
                 cx.emit(DocEvent::TextMoved(by));
             }
             before = after.clone();
@@ -3385,7 +3475,8 @@ impl DocView {
             // Only matched tags follow each other. Capture the deleted text before updating the mirror.
             if !own
                 && event.edits().len() == 1
-                && (crate::jsxtags::is_jsx(&self.language) || crate::marktags::is_markup(&self.language))
+                && (crate::lang::web::jsxtags::is_jsx(&self.language)
+                    || crate::edit::typing::marktags::is_markup(&self.language))
                 && !self.sync.has_echoes()
                 && let Some(deleted) = self.sync.byte_slice(edit.start_byte..edit.old_end_byte)
             {
@@ -3404,13 +3495,20 @@ impl DocView {
                 && (matches!(&*insert, "}" | ")" | "]" | ".") || self.language == "svelte" && insert.len() == 1)
                 && let Some((span, indent)) = {
                     let text = after.to_string();
-                    crate::indent::dedent_close(&text, edit.start_byte)
+                    crate::edit::indent::dedent_close(&text, edit.start_byte)
                         .or_else(|| {
                             (self.language == "svelte")
-                                .then(|| crate::indent::dedent_svelte(&text, edit.start_byte))
+                                .then(|| crate::edit::indent::dedent_svelte(&text, edit.start_byte))
                                 .flatten()
                         })
-                        .or_else(|| crate::jschain::on_dot(&self.language, &text, edit.start_byte, &self.indent.unit()))
+                        .or_else(|| {
+                            crate::lang::web::jschain::on_dot(
+                                &self.language,
+                                &text,
+                                edit.start_byte,
+                                &self.indent.unit(),
+                            )
+                        })
                 }
             {
                 dedent = Some((span, indent));
@@ -3429,9 +3527,11 @@ impl DocView {
             let caret = self.state.read(cx).selected_range().start;
             let caret = (caret + indent.len()).saturating_sub(span.len());
             self.state.update(cx, |s, cx| {
-                let out =
-                    crate::actions::Out { edits: vec![(span, indent)], sels: vec![crate::actions::Sel::caret(caret)] };
-                crate::actions::apply(s, out, window, cx);
+                let out = crate::edit::actions::Out {
+                    edits: vec![(span, indent)],
+                    sels: vec![crate::edit::actions::Sel::caret(caret)],
+                };
+                crate::edit::actions::apply(s, out, window, cx);
             });
         }
         if let Some((start, deleted, inserted)) = typed {
@@ -3501,21 +3601,21 @@ impl DocView {
         if self.read_only || self.save_idle || busy || automatic || !unsaved {
             return None;
         }
-        Some(self.text(cx)).filter(|text| crate::saveclean::may_clean(text))
+        Some(self.text(cx)).filter(|text| crate::edit::saveclean::may_clean(text))
     }
 
     /// Takes the spaces out before the file is written; `true` when the text changed. The carets keep their place, and
     /// the change is undone together with the edit before it.
-    fn clean(&mut self, found: &crate::saveclean::Cleaning, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn clean(&mut self, found: &crate::edit::saveclean::Cleaning, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let text = self.text(cx);
         let ends = |state: &EditorState| {
-            crate::actions::selections(state).into_iter().flat_map(|s| [s.anchor, s.head]).collect::<Vec<_>>()
+            crate::edit::actions::selections(state).into_iter().flat_map(|s| [s.anchor, s.head]).collect::<Vec<_>>()
         };
         let mut carets = ends(self.state.read(cx));
         for view in self.sibling_views.iter().filter_map(|v| v.upgrade()) {
             carets.extend(ends(view.read(cx).state.read(cx)));
         }
-        let (edits, left) = crate::saveclean::plan(found, &text, &carets, self.save_auto);
+        let (edits, left) = crate::edit::saveclean::plan(found, &text, &carets, self.save_auto);
         self.spaces_left = left;
         if edits.is_empty() {
             return false;
@@ -3525,12 +3625,12 @@ impl DocView {
         self.idle_skip = true;
         let before = self.edits;
         self.state.update(cx, |state, cx| {
-            let land = |at| crate::saveclean::caret_after(&edits, at);
-            let sels = crate::actions::selections(state)
+            let land = |at| crate::edit::saveclean::caret_after(&edits, at);
+            let sels = crate::edit::actions::selections(state)
                 .into_iter()
-                .map(|s| crate::actions::Sel { anchor: land(s.anchor), head: land(s.head) })
+                .map(|s| crate::edit::actions::Sel { anchor: land(s.anchor), head: land(s.head) })
                 .collect();
-            crate::actions::apply(state, crate::actions::Out { edits, sels }, window, cx);
+            crate::edit::actions::apply(state, crate::edit::actions::Out { edits, sels }, window, cx);
             if !refactored {
                 state.join_history_steps();
             }
@@ -3587,7 +3687,7 @@ impl DocView {
         };
         let (text, caret, pos) = {
             let s = self.state.read(cx);
-            let sels = crate::actions::selections(s);
+            let sels = crate::edit::actions::selections(s);
             if !on || sels.len() != 1 || sels[0].anchor != sels[0].head {
                 return;
             }
@@ -3626,13 +3726,15 @@ impl DocView {
         let Some(provider) = self.provider.clone() else { return };
         let (text, caret, pos) = {
             let s = self.state.read(cx);
-            let sels = crate::actions::selections(s);
+            let sels = crate::edit::actions::selections(s);
             if sels.len() != 1 || sels[0].anchor != sels[0].head {
                 return;
             }
             (s.text().clone(), s.selected_range(), lsp::pos_at(s.text(), sels[0].head))
         };
-        if !crate::doccomment::opens_xml_doc(&text.to_string(), caret.start) || !crate::doccomment::stubs_on(self) {
+        if !crate::edit::typing::doccomment::opens_xml_doc(&text.to_string(), caret.start)
+            || !crate::edit::typing::doccomment::stubs_on(self)
+        {
             return;
         }
         let format = self.format_indent;
@@ -3650,8 +3752,8 @@ impl DocView {
                     return;
                 }
                 if let Ok(Some(edit)) = answer {
-                    let out = crate::doccomment::stub_edit(&asked.text, &edit);
-                    this.state.update(cx, |s, cx| crate::actions::apply(s, out, window, cx));
+                    let out = crate::edit::typing::doccomment::stub_edit(&asked.text, &edit);
+                    this.state.update(cx, |s, cx| crate::edit::actions::apply(s, out, window, cx));
                 }
             })
             .ok();
@@ -3675,7 +3777,7 @@ impl DocView {
         }
         let (text, carets) = {
             let s = self.state.read(cx);
-            let sels = crate::actions::selections(s);
+            let sels = crate::edit::actions::selections(s);
             if sels.iter().any(|s| s.anchor != s.head) {
                 return;
             }
@@ -3710,7 +3812,7 @@ impl DocView {
         }
         let (text, caret) = {
             let s = self.state.read(cx);
-            let sels = crate::actions::selections(s);
+            let sels = crate::edit::actions::selections(s);
             if sels.len() != 1 || sels[0].anchor != sels[0].head {
                 return;
             }
@@ -3719,8 +3821,8 @@ impl DocView {
         let lang = self.language.as_str();
         let end = start + inserted.len();
         let follow = match inserted {
-            ">" => crate::jsxtags::close_on_gt(lang, &text, end),
-            "/" => crate::jsxtags::complete_close(lang, &text, end),
+            ">" => crate::lang::web::jsxtags::close_on_gt(lang, &text, end),
+            "/" => crate::lang::web::jsxtags::complete_close(lang, &text, end),
             _ => None,
         };
         let follow = follow.or_else(|| {
@@ -3730,8 +3832,8 @@ impl DocView {
                 Err(_) => self.backend.host.global_settings.read_effective(read),
             };
             on.then(|| {
-                crate::jsxtags::rename_partner(lang, &text, start, end, deleted)
-                    .or_else(|| crate::marktags::rename_partner(lang, &text, start, end, deleted))
+                crate::lang::web::jsxtags::rename_partner(lang, &text, start, end, deleted)
+                    .or_else(|| crate::edit::typing::marktags::rename_partner(lang, &text, start, end, deleted))
             })
             .flatten()
         });
@@ -3747,9 +3849,11 @@ impl DocView {
         // The follow-up is the editor's own edit, not typing.
         self.mirrored = 1;
         self.state.update(cx, |s, cx| {
-            let out =
-                crate::actions::Out { edits: vec![(f.range, f.insert)], sels: vec![crate::actions::Sel::caret(caret)] };
-            crate::actions::apply(s, out, window, cx);
+            let out = crate::edit::actions::Out {
+                edits: vec![(f.range, f.insert)],
+                sels: vec![crate::edit::actions::Sel::caret(caret)],
+            };
+            crate::edit::actions::apply(s, out, window, cx);
         });
     }
 
@@ -3776,7 +3880,7 @@ impl DocView {
     fn complete_again(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(provider) = self.provider.clone().filter(|_| self.language.as_str() == "python") else { return false };
         let state = self.state.read(cx);
-        let word = crate::lsp::word_start(state.text(), state.cursor());
+        let word = crate::code::lsp::word_start(state.text(), state.cursor());
         let open = state.completion_menu_state().open || provider.completing_at(state.cursor());
         if !open && !provider.completed_nothing(state.text(), state.cursor()) {
             provider.project_names.set(None);
@@ -3860,7 +3964,7 @@ impl DocView {
                 let reason = refusal.unwrap_or_else(|| only.missing());
                 let text = match only {
                     Only::Generate => reason,
-                    _ => crate::locale::messages("Cannot perform refactoring. {reason}", &[("reason", &reason)]),
+                    _ => crate::app::locale::messages("Cannot perform refactoring. {reason}", &[("reason", &reason)]),
                 };
                 self.say(Level::Info, text, cx)
             }
@@ -3892,13 +3996,13 @@ impl DocView {
     /// cmd-alt-T and cmd-alt-J: the surrounders of the language and the `$SELECTION$` templates around the selection,
     /// or around the line at the caret.
     fn surround_with(&mut self, templates_only: bool, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::templates as t;
+        use crate::edit::snippets::templates as t;
         if self.read_only {
             return;
         }
         let state = self.state.read(cx);
         let caret = state.selected_range();
-        if !caret.is_empty() || self.provider.is_none() || crate::actions::selections(state).len() > 1 {
+        if !caret.is_empty() || self.provider.is_none() || crate::edit::actions::selections(state).len() > 1 {
             return self.surround_show(templates_only, None, cx);
         }
         let text = state.text().clone();
@@ -3935,7 +4039,7 @@ impl DocView {
     }
 
     fn surround_show(&mut self, templates_only: bool, target: Option<std::ops::Range<usize>>, cx: &mut Context<Self>) {
-        use crate::templates as t;
+        use crate::edit::snippets::templates as t;
         let state = self.state.read(cx);
         let text = state.text().to_string();
         let sel = state.selected_range();
@@ -3963,23 +4067,24 @@ impl DocView {
         let selection = text[from..to].to_owned();
         let inline = selected && line_start(to) == first && !selection.trim().is_empty();
         let user = t::User::load(&self.backend.dirs.config);
-        let jsx = crate::jsxtags::is_part(&self.language, &text, from..to).then_some("jsx");
+        let jsx = crate::lang::web::jsxtags::is_part(&self.language, &text, from..to).then_some("jsx");
         let indented = !indent.is_empty();
         let mut entries = t::surround_entries(&user, &self.language, lines, inline, indented, templates_only, jsx);
         let json = (!templates_only && matches!(self.language.as_str(), "json" | "jsonc")).then(|| {
             let around = if selected { sel.clone() } else { line_start(sel.start)..line_end(sel.start) };
-            crate::jsonsurround::target(&text, around, !selected)
+            crate::lang::json::jsonsurround::target(&text, around, !selected)
         });
         let json = json.flatten();
         if let Some(target) = &json {
-            entries.splice(0..0, crate::jsonsurround::entries(target.kind));
+            entries.splice(0..0, crate::lang::json::jsonsurround::entries(target.kind));
         }
-        let emmet = !selection.trim().is_empty() && crate::emmet::Options::load(&self.backend.dirs.config).enabled;
-        if emmet && crate::emmet::wrap::syntax(&self.language, &text, from..to, !selected).is_some() {
+        let emmet = !selection.trim().is_empty()
+            && crate::edit::typing::emmet::Options::load(&self.backend.dirs.config).enabled;
+        if emmet && crate::edit::typing::emmet::wrap::syntax(&self.language, &text, from..to, !selected).is_some() {
             entries.push(t::Entry {
-                id: crate::emmet::wrap::ENTRY.into(),
+                id: crate::edit::typing::emmet::wrap::ENTRY.into(),
                 label: "Emmet".into(),
-                description: crate::locale::text("Surround with an Emmet abbreviation").to_string(),
+                description: crate::app::locale::text("Surround with an Emmet abbreviation").to_string(),
                 body: String::new(),
                 variables: Vec::new(),
                 mnemonic: None,
@@ -3990,8 +4095,8 @@ impl DocView {
             return;
         }
         let at = state.range_to_bounds(&(sel.start..sel.start)).unwrap_or_default();
-        crate::ctxpop::preselect(crate::tplui::MENU, 0, cx);
-        self.surround = Some(crate::tplui::Surround {
+        crate::ui::ctxpop::preselect(crate::edit::snippets::tplui::MENU, 0, cx);
+        self.surround = Some(crate::edit::snippets::tplui::Surround {
             at: point(at.origin.x, at.origin.y + at.size.height),
             entries,
             range: from..to,
@@ -4007,16 +4112,16 @@ impl DocView {
     /// Asks for the abbreviation that goes around the text of `pop`; one with no place for it is asked for again.
     fn ask_emmet_wrap(
         &mut self,
-        pop: crate::tplui::Surround,
+        pop: crate::edit::snippets::tplui::Surround,
         typed: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::prompt::{Choice, Prompt};
-        let ask = crate::locale::text("Abbreviation, e.g.");
+        use crate::ui::prompt::{Choice, Prompt};
+        let ask = crate::app::locale::text("Abbreviation, e.g.");
         let mut body = format!("{ask} ul>li*");
         if !typed.is_empty() {
-            let refused = crate::locale::text("This abbreviation has no place for the selected text.");
+            let refused = crate::app::locale::text("This abbreviation has no place for the selected text.");
             body = format!("{refused}\n{body}");
         }
         let (view, rev) = (cx.weak_entity(), self.decor.rev);
@@ -4028,12 +4133,13 @@ impl DocView {
                 }
                 let text = this.state.read(cx).text().to_string();
                 let whole = this.state.read(cx).selected_range().is_empty();
-                let syntax = crate::emmet::wrap::syntax(&this.language, &text, pop.range.clone(), whole);
-                let selection = crate::templates::dedent_selection(&pop.selection, &pop.indent).join("\n");
-                let wrapped = syntax.and_then(|s| crate::emmet::wrap::wrap(&abbreviation, &selection, s));
+                let syntax = crate::edit::typing::emmet::wrap::syntax(&this.language, &text, pop.range.clone(), whole);
+                let selection =
+                    crate::edit::snippets::templates::dedent_selection(&pop.selection, &pop.indent).join("\n");
+                let wrapped = syntax.and_then(|s| crate::edit::typing::emmet::wrap::wrap(&abbreviation, &selection, s));
                 let Some(wrapped) = wrapped else { return this.ask_emmet_wrap(pop, abbreviation, window, cx) };
-                let snippet = crate::templates::reindent(&wrapped, &pop.indent, &this.indent.unit());
-                this.replace_with_snippet(pop.range, crate::snippet::parse(&snippet), window, cx);
+                let snippet = crate::edit::snippets::templates::reindent(&wrapped, &pop.indent, &this.indent.unit());
+                this.replace_with_snippet(pop.range, crate::edit::snippets::snippet::parse(&snippet), window, cx);
             };
             view.update(cx, done).ok();
         });
@@ -4048,27 +4154,28 @@ impl DocView {
 
     /// Update Tag with Emmet: asks for an abbreviation and applies it to the element around the caret.
     pub(crate) fn update_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::prompt::{Choice, Prompt};
-        if self.read_only || !crate::emmet::Options::load(&self.backend.dirs.config).enabled {
+        use crate::ui::prompt::{Choice, Prompt};
+        if self.read_only || !crate::edit::typing::emmet::Options::load(&self.backend.dirs.config).enabled {
             return;
         }
         let find = |this: &Self, cx: &App| {
             let state = this.state.read(cx);
             let text = state.text().to_string();
-            let tag = crate::emmet::tag::enclosing(&text, state.cursor(), &this.language);
+            let tag = crate::edit::typing::emmet::tag::enclosing(&text, state.cursor(), &this.language);
             tag.map(|t| (text, t))
         };
         let Some((text, tag)) = find(self, cx) else {
             return self.say(Level::Info, "No tag at the caret".into(), cx);
         };
-        let ask = crate::locale::text("Abbreviation for <{0}>, e.g.").replace("{0}", &text[tag.name]);
+        let ask = crate::app::locale::text("Abbreviation for <{0}>, e.g.").replace("{0}", &text[tag.name]);
         let view = cx.weak_entity();
         let ok = Choice::new("OK", move |abbreviation, window, cx| {
             let done = |this: &mut Self, cx: &mut Context<Self>| {
                 let abbreviation = abbreviation.unwrap_or_default();
                 let Some((text, tag)) = find(this, cx).filter(|_| !abbreviation.trim().is_empty()) else { return };
-                let Some(edits) = crate::emmet::tag::update(&text, &this.language, &tag, &abbreviation) else {
-                    let refused = crate::locale::text("'{0}' does not describe a single element.");
+                let Some(edits) = crate::edit::typing::emmet::tag::update(&text, &this.language, &tag, &abbreviation)
+                else {
+                    let refused = crate::app::locale::text("'{0}' does not describe a single element.");
                     return this.say(Level::Warning, refused.replace("{0}", abbreviation.trim()), cx);
                 };
                 let caret = this.state.read(cx).cursor();
@@ -4090,7 +4197,7 @@ impl DocView {
     }
 
     pub(crate) fn surround_pick(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::templates as t;
+        use crate::edit::snippets::templates as t;
         let Some(pop) = self.surround.take() else { return };
         cx.notify();
         if pop.rev.is_some_and(|rev| rev != self.decor.rev) {
@@ -4108,13 +4215,13 @@ impl DocView {
             return;
         }
         let (mut range, mut selection, mut indent) = (pop.range.clone(), pop.selection.clone(), pop.indent.clone());
-        if let Some(json) = pop.json.clone().filter(|_| crate::jsonsurround::is_own(entry)) {
+        if let Some(json) = pop.json.clone().filter(|_| crate::lang::json::jsonsurround::is_own(entry)) {
             let line = text.line_start_offset(text.offset_to_point(json.start).row);
             indent = text.slice(line..json.start).chars().take_while(|c| matches!(c, ' ' | '\t')).collect();
-            selection = crate::jsonsurround::surrounded(entry, &text.slice(json.clone()).to_string());
+            selection = crate::lang::json::jsonsurround::surrounded(entry, &text.slice(json.clone()).to_string());
             range = json;
         }
-        if entry.id == crate::emmet::wrap::ENTRY {
+        if entry.id == crate::edit::typing::emmet::wrap::ENTRY {
             return self.ask_emmet_wrap(pop, String::new(), window, cx);
         }
         let (unit, path) = (self.indent.unit(), self.path.to_string_lossy().into_owned());
@@ -4128,7 +4235,7 @@ impl DocView {
             unit: &unit,
             go_return: None,
         };
-        let snippet = crate::snippet::parse(&t::surround_snippet(entry, &selection, &indent, &site));
+        let snippet = crate::edit::snippets::snippet::parse(&t::surround_snippet(entry, &selection, &indent, &site));
         provider.extras.expect(range.start, snippet.clone());
         self.state.update(cx, |s, cx| {
             let units = |b: usize| text.offset_to_offset_utf16(b);
@@ -4140,7 +4247,7 @@ impl DocView {
     /// Tab on a live template abbreviation or a postfix key: the word (and expression) before the caret becomes the
     /// expanded template, as one edit; false when there is nothing to expand.
     fn expand_template(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        use crate::templates as t;
+        use crate::edit::snippets::templates as t;
         let (Some(provider), false) = (self.provider.clone(), self.read_only) else { return false };
         let state = self.state.read(cx);
         let range = state.selected_range();
@@ -4229,8 +4336,8 @@ impl DocView {
                             template: false,
                         })
                         .collect();
-                    crate::ctxpop::preselect(crate::tplui::MENU, 0, cx);
-                    this.surround = Some(crate::tplui::Surround {
+                    crate::ui::ctxpop::preselect(crate::edit::snippets::tplui::MENU, 0, cx);
+                    this.surround = Some(crate::edit::snippets::tplui::Surround {
                         at: point(at.origin.x, at.origin.y + at.size.height),
                         entries,
                         range: range.clone(),
@@ -4264,37 +4371,46 @@ impl DocView {
 
     pub(crate) fn apply_row(
         &mut self,
-        row: &crate::templates::Row,
+        row: &crate::edit::snippets::templates::Row,
         caret: usize,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::templates as t;
+        use crate::edit::snippets::templates as t;
         self.replace_with_snippet(t::spans(row, caret), t::snippet_of(row), window, cx);
     }
 
     /// The Emmet abbreviation before the caret becomes markup or CSS when `key` is the one that expands it.
-    fn expand_emmet(&mut self, key: crate::emmet::Key, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        use crate::templates as t;
-        if self.read_only || self.provider.is_none() || self.snippet.is_some() || !crate::emmet::applies(&self.language)
+    fn expand_emmet(
+        &mut self,
+        key: crate::edit::typing::emmet::Key,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        use crate::edit::snippets::templates as t;
+        if self.read_only
+            || self.provider.is_none()
+            || self.snippet.is_some()
+            || !crate::edit::typing::emmet::applies(&self.language)
         {
             return false;
         }
         let state = self.state.read(cx);
         let range = state.selected_range();
-        if !range.is_empty() || state.completion_menu_state().open || crate::actions::selections(state).len() > 1 {
+        if !range.is_empty() || state.completion_menu_state().open || crate::edit::actions::selections(state).len() > 1
+        {
             return false;
         }
-        let options = crate::emmet::Options::load(&self.backend.dirs.config);
+        let options = crate::edit::typing::emmet::Options::load(&self.backend.dirs.config);
         if options.expand_key != key {
             return false;
         }
         let text = state.text().to_string();
-        let found = crate::emmet::expand(&self.language, &text, range.start, &options);
+        let found = crate::edit::typing::emmet::expand(&self.language, &text, range.start, &options);
         let Some((at, snippet)) = found else { return false };
         let line = &text[text[..at.start].rfind('\n').map_or(0, |i| i + 1)..];
         let indent = t::indentation(line);
-        let snippet = crate::snippet::parse(&t::reindent(&snippet, indent, &self.indent.unit()));
+        let snippet = crate::edit::snippets::snippet::parse(&t::reindent(&snippet, indent, &self.indent.unit()));
         self.replace_with_snippet(at, snippet, window, cx);
         true
     }
@@ -4303,7 +4419,7 @@ impl DocView {
     fn replace_with_snippet(
         &mut self,
         at: std::ops::Range<usize>,
-        snippet: crate::snippet::Snippet,
+        snippet: crate::edit::snippets::snippet::Snippet,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -4437,19 +4553,19 @@ impl DocView {
 
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         decor::backend_event(self, event, cx);
-        crate::pydantic::on_event(self, event, cx);
-        crate::cinames::on_event(self, event, cx);
-        crate::csharpunused::on_event(self, event, cx);
-        crate::pomdup::on_event(self, event, cx);
-        crate::configinspect::on_event(self, event, cx);
-        crate::axumroutes::on_event(self, event, cx);
-        crate::diesel::on_event(self, event, cx);
-        crate::pyinspect::on_event(self, event, cx);
-        crate::django::on_event(self, event, cx);
-        crate::sqlstrings::on_event(self, event, cx);
-        crate::gojet::on_editor_event(self, event, cx);
-        crate::cucumber::on_event(self, event, cx);
-        crate::textinspect::on_event(self, event, cx);
+        crate::lang::py::pydantic::on_event(self, event, cx);
+        crate::lang::config::cinames::on_event(self, event, cx);
+        crate::lang::dotnet::csharpunused::on_event(self, event, cx);
+        crate::lang::jvm::build::pomdup::on_event(self, event, cx);
+        crate::code::analysis::configinspect::on_event(self, event, cx);
+        crate::lang::rust::axumroutes::on_event(self, event, cx);
+        crate::lang::rust::diesel::on_event(self, event, cx);
+        crate::lang::py::pyinspect::on_event(self, event, cx);
+        crate::lang::py::django::on_event(self, event, cx);
+        crate::database::sqlstrings::on_event(self, event, cx);
+        crate::lang::go::gojet::on_editor_event(self, event, cx);
+        crate::testing::cucumber::on_event(self, event, cx);
+        crate::code::analysis::textinspect::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
             event
             && (self.path.extension().is_some_and(|e| e == "dart")
@@ -4467,19 +4583,20 @@ impl DocView {
         }
         if matches!(event, BackendEvent::Ide(IdeEvent::SettingsChanged { .. })) {
             self.plugin_marks.ask_again();
-            crate::javainspect::schedule(self, false, cx);
+            crate::lang::jvm::java::javainspect::schedule(self, false, cx);
             let settings = self.backend.effective();
             self.features = theme::code_features(settings.editor.ligatures);
             let (known, editorconfig, detected) = &self.format_inputs;
             self.format_indent =
-                crate::indent::effective(&settings, &self.language, *known, editorconfig.as_ref(), None);
-            let indent = crate::indent::effective(&settings, &self.language, *known, editorconfig.as_ref(), *detected);
+                crate::edit::indent::effective(&settings, &self.language, *known, editorconfig.as_ref(), None);
+            let indent =
+                crate::edit::indent::effective(&settings, &self.language, *known, editorconfig.as_ref(), *detected);
             self.state.update(cx, |state, cx| {
                 state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
             });
             self.margin_column = Backend::hard_wrap_of(&settings, &self.language);
-            crate::viewopts::reapply(&self.state, &self.path, self.provider.is_none(), &settings, window, cx);
-            if lsp::is_c_family(&self.path) || self.language.starts_with(crate::customtype::ID_PREFIX) {
+            crate::shell::viewopts::reapply(&self.state, &self.path, self.provider.is_none(), &settings, window, cx);
+            if lsp::is_c_family(&self.path) || self.language.starts_with(crate::config::customtype::ID_PREFIX) {
                 self.state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
             }
             if let Some(provider) = self.provider.clone() {
@@ -4487,9 +4604,9 @@ impl DocView {
                 let state = self.state.clone();
                 self.hints.refilter_inlays(&settings.editor, &provider, &state, cx);
             }
-            self.decor.look = crate::rainbow::Look::of(&settings);
+            self.decor.look = crate::edit::paint::rainbow::Look::of(&settings);
             self.send.on = settings.editor.appearance.agent_selection_button;
-            crate::rainbow::set_look(self.decor.look, cx);
+            crate::edit::paint::rainbow::set_look(self.decor.look, cx);
             cx.notify();
         }
         let ours = match event {
@@ -4512,21 +4629,21 @@ impl DocView {
         let settings = self.backend.effective();
         // A large file opened without highlighting stays without it.
         if !self.state.read(cx).language_name().is_empty() && self.highlighting != Highlighting::None {
-            let grammar = crate::syntax::grammar_of(&self.backend.host, &language);
-            crate::indent::install_editing(&self.backend.host, &language, &grammar, cx);
+            let grammar = crate::edit::paint::syntax::grammar_of(&self.backend.host, &language);
+            crate::edit::indent::install_editing(&self.backend.host, &language, &grammar, cx);
             self.state.update(cx, |s, cx| s.set_highlighter(grammar, cx));
         }
-        self.format_inputs.0 = crate::indent::convention(&self.backend.host, &language);
+        self.format_inputs.0 = crate::edit::indent::convention(&self.backend.host, &language);
         let (known, editorconfig, detected) = &self.format_inputs;
-        self.format_indent = crate::indent::effective(&settings, &language, *known, editorconfig.as_ref(), None);
-        self.indent = crate::indent::effective(&settings, &language, *known, editorconfig.as_ref(), *detected);
+        self.format_indent = crate::edit::indent::effective(&settings, &language, *known, editorconfig.as_ref(), None);
+        self.indent = crate::edit::indent::effective(&settings, &language, *known, editorconfig.as_ref(), *detected);
         let indent = self.indent;
         self.state.update(cx, |state, cx| {
             state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
         });
         self.tab_size = indent.tab_size;
         self.margin_column = Backend::hard_wrap_of(&settings, &language);
-        let custom = |l: &str| l.starts_with(crate::customtype::ID_PREFIX);
+        let custom = |l: &str| l.starts_with(crate::config::customtype::ID_PREFIX);
         let recolour = custom(&self.language) || custom(&language);
         self.language = language;
         if recolour {
@@ -4711,7 +4828,7 @@ impl DocView {
                         if let Some((base_version, version, changes)) = self.sync.take_acked() {
                             cx.emit(DocEvent::Acked { base_version, version, changes });
                         }
-                        crate::importpaste::synced(self, cx);
+                        crate::code::importpaste::synced(self, cx);
                         replaces
                     }
                     Err(e) => {
@@ -4923,7 +5040,7 @@ impl DocView {
         if self.offline {
             self.reload_wanted = false;
             if std::mem::take(&mut self.save_wanted) && !std::mem::take(&mut self.save_auto) {
-                let why = crate::locale::text("not connected, the text is kept here");
+                let why = crate::app::locale::text("not connected, the text is kept here");
                 cx.emit(DocEvent::SaveFailed(format!("{}: {why}", self.name())));
             }
             return;
@@ -5119,9 +5236,9 @@ impl Render for DocView {
                 .bg(theme.muted)
                 .text_color(theme.muted_foreground)
                 .child(div().flex_1().truncate().child("go.mod changed: the module requirements may need go mod tidy."))
-                .child(Button::new("go-tidy").small().label("Go Mod Tidy").on_click(
-                    cx.listener(|_, _, window, cx| window.dispatch_action(Box::new(crate::golang::GoModTidy), cx)),
-                ))
+                .child(Button::new("go-tidy").small().label("Go Mod Tidy").on_click(cx.listener(|_, _, window, cx| {
+                    window.dispatch_action(Box::new(crate::lang::go::golang::GoModTidy), cx)
+                })))
                 .child(Button::new("go-tidy-dismiss").small().label("Dismiss").on_click(cx.listener(
                     |this, _, _, cx| {
                         this.tidy_due = false;
@@ -5185,9 +5302,9 @@ impl Render for DocView {
             }
         }
         if self.state.read(cx).focus_handle(cx).contains_focused(window, cx) {
-            crate::rainbow::set_look(self.decor.look, cx);
-            let [wrap, whitespace] = crate::viewopts::shown(&self.state, cx);
-            crate::viewopts::sync_menu([wrap, whitespace, self.blame.read(cx).inline(), self.lens.on], cx);
+            crate::edit::paint::rainbow::set_look(self.decor.look, cx);
+            let [wrap, whitespace] = crate::shell::viewopts::shown(&self.state, cx);
+            crate::shell::viewopts::sync_menu([wrap, whitespace, self.blame.read(cx).inline(), self.lens.on], cx);
         }
         let signature = self.hints.signature_popup(self.state.read(cx), cx);
         let at = (self.state.read(cx).text().len(), self.state.read(cx).cursor());
@@ -5195,11 +5312,11 @@ impl Render for DocView {
         if self.quick.stale(at) {
             self.quick.follow_caret(at, &cx.weak_entity(), cx);
         }
-        crate::importhint::tick(self, window, cx);
-        let import_hint = crate::importhint::render(self, window, cx);
+        crate::code::importhint::tick(self, window, cx);
+        let import_hint = crate::code::importhint::render(self, window, cx);
         let quick_doc = self.quick.view(&self.state.clone(), cx);
-        let macro_popup = crate::macroexp::view(self, cx);
-        let token_panel = crate::tokeninfo::view(self, cx);
+        let macro_popup = crate::lang::rust::macroexp::view(self, cx);
+        let token_panel = crate::edit::paint::tokeninfo::view(self, cx);
         // A dialog that is open, such as Settings during the start, keeps the keyboard; the file gets it afterwards.
         if self.focus_pending && !gpui_kit::component::WindowExt::has_active_dialog(window, cx) {
             self.focus_pending = false;
@@ -5212,21 +5329,21 @@ impl Render for DocView {
         if self.fold_open && !self.state.read(cx).fold_candidates().is_empty() {
             self.fold_open = false;
             if self.backend.read_effective(|s| s.editor.folding.imports) {
-                self.state.update(cx, crate::actions::fold_imports);
+                self.state.update(cx, crate::edit::actions::fold_imports);
             }
         }
         if self.fold_bodies && !self.fold_open && !self.decor.outline.is_empty() {
             self.fold_bodies = false;
             if self.edits == 0 && self.backend.read_effective(|s| s.editor.folding.method_bodies) {
                 let methods = self.decor.outline.methods();
-                self.state.update(cx, |s, cx| crate::actions::fold_bodies(s, &methods, cx));
+                self.state.update(cx, |s, cx| crate::edit::actions::fold_bodies(s, &methods, cx));
             }
         }
         if self.pending_top.is_some() && self.state.read(cx).visible_row_range().is_some() {
             let top = self.pending_top.take().unwrap_or(0);
             self.state.update(cx, |s, cx| {
                 let row = s.display_map().buffer_line_to_display_row(top);
-                s.set_scroll_y_f64(-(row as f64) * f64::from(crate::viewopts::code_line_height()), cx)
+                s.set_scroll_y_f64(-(row as f64) * f64::from(crate::shell::viewopts::code_line_height()), cx)
             });
         }
         if std::mem::take(&mut self.reveal_pending) {
@@ -5236,20 +5353,20 @@ impl Render for DocView {
                 state.update(cx, reveal_caret).ok();
             });
         }
-        crate::rename::tick(self, window, cx);
+        crate::code::refactor::rename::tick(self, window, cx);
         decor::tick(self, cx);
-        crate::rainbow::tick(self, cx);
+        crate::edit::paint::rainbow::tick(self, cx);
         crate::plugins::decorations::tick(self, cx);
-        crate::vim::tick(self, window, cx);
+        crate::edit::vim::tick(self, window, cx);
         lens::tick(self, cx);
-        crate::agent::review::hunks::tick(self, window, cx);
-        crate::agent::sendto::tick(self, window, cx);
-        let send = crate::agent::sendto::room(self, cx);
+        crate::ai::agent::review::hunks::tick(self, window, cx);
+        crate::ai::agent::sendto::tick(self, window, cx);
+        let send = crate::ai::agent::sendto::room(self, cx);
         self.blame.update(cx, |b, _| b.room = send);
-        crate::find::tick(self, cx);
-        let find_bar = crate::find::bar(self, cx);
+        crate::edit::find::tick(self, cx);
+        let find_bar = crate::edit::find::bar(self, cx);
         let crumbs = deco_ui::breadcrumbs(self, cx);
-        let rename_hint = crate::rename::hint(self, cx);
+        let rename_hint = crate::code::refactor::rename::hint(self, cx);
         div()
             .size_full()
             .flex()
@@ -5257,80 +5374,88 @@ impl Render for DocView {
             .key_context(self.key_context())
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
-                cx.listener(|_, _, window, cx| window.dispatch_action(crate::lsp::NavBack.boxed_clone(), cx)),
+                cx.listener(|_, _, window, cx| window.dispatch_action(crate::code::lsp::NavBack.boxed_clone(), cx)),
             )
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Forward),
-                cx.listener(|_, _, window, cx| window.dispatch_action(crate::lsp::NavForward.boxed_clone(), cx)),
+                cx.listener(|_, _, window, cx| window.dispatch_action(crate::code::lsp::NavForward.boxed_clone(), cx)),
             )
-            .on_action(cx.listener(|this, _: &crate::blame::ToggleAnnotate, _, cx| {
+            .on_action(cx.listener(|this, _: &crate::vcs::blame::ToggleAnnotate, _, cx| {
                 this.blame.update(cx, |b, cx| b.toggle_annotate(cx))
             }))
-            .on_action(cx.listener(|this, _: &crate::actions::ShowContextMenu, _, cx| this.menu_at_caret(cx)))
+            .on_action(cx.listener(|this, _: &crate::edit::actions::ShowContextMenu, _, cx| this.menu_at_caret(cx)))
             .on_action(cx.listener(|this, _: &FindReferences, window, cx| this.find_references(window, cx)))
             .on_action(cx.listener(|this, _: &ShowUsages, window, cx| this.show_usages_popup(window, cx)))
-            .on_action(cx.listener(|this, _: &crate::usagesettings::FindUsagesSettings, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::navigate::usagesettings::FindUsagesSettings, window, cx| {
                 this.usages_settings(window, cx)
             }))
-            .on_action(cx.listener(|this, _: &crate::fileusages::FindUsagesInFile, _, cx| {
-                crate::fileusages::find(this, cx);
+            .on_action(cx.listener(|this, _: &crate::edit::fileusages::FindUsagesInFile, _, cx| {
+                crate::edit::fileusages::find(this, cx);
             }))
             .on_action(cx.listener(|this, _: &NextProblem, window, cx| decor::goto_problem(this, true, window, cx)))
             .on_action(cx.listener(|this, _: &PrevProblem, window, cx| decor::goto_problem(this, false, window, cx)))
             .on_action(cx.listener(|this, _: &GotoSuperMethod, window, cx| this.super_method(window, cx)))
             .on_action(cx.listener(|this, _: &GotoRelated, window, cx| this.goto_related(window, cx)))
-            .on_action(cx.listener(|this, _: &crate::lsp::SwitchHeaderSource, w, cx| this.switch_header_source(w, cx)))
-            .on_action(cx.listener(|this, _: &RenameSymbol, window, cx| crate::rename::start(this, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::code::lsp::SwitchHeaderSource, w, cx| this.switch_header_source(w, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &RenameSymbol, window, cx| {
+                    crate::code::refactor::rename::start(this, window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &FormatDocument, window, cx| this.format_document(window, cx)))
-            .on_action(cx.listener(|this, _: &crate::reformat::ReformatFile, w, cx| this.reformat_file(w, cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::ReformatChangedText, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::code::reformat::ReformatFile, w, cx| this.reformat_file(w, cx)))
+            .on_action(cx.listener(|this, _: &crate::edit::actions::ReformatChangedText, window, cx| {
                 this.format_scope(None, true, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &crate::menus::RunContext, w, cx| this.run_context(false, w, cx)))
-            .on_action(cx.listener(|this, _: &crate::menus::DebugContext, w, cx| this.run_context(true, w, cx)))
-            .on_action(
-                cx.listener(|this, _: &crate::templates::InsertLiveTemplate, w, cx| this.insert_live_template(w, cx)),
-            )
-            .on_action(cx.listener(|this, _: &crate::templates::SurroundWith, w, cx| this.surround_with(false, w, cx)))
-            .on_action(cx.listener(|this, _: &crate::templates::SurroundWithLiveTemplate, w, cx| {
+            .on_action(cx.listener(|this, _: &crate::shell::menus::RunContext, w, cx| this.run_context(false, w, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::menus::DebugContext, w, cx| this.run_context(true, w, cx)))
+            .on_action(cx.listener(|this, _: &crate::edit::snippets::templates::InsertLiveTemplate, w, cx| {
+                this.insert_live_template(w, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::edit::snippets::templates::SurroundWith, w, cx| {
+                this.surround_with(false, w, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::edit::snippets::templates::SurroundWithLiveTemplate, w, cx| {
                 this.surround_with(true, w, cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &ExpandMacroRecursively, window, cx| crate::macroexp::expand(this, window, cx)),
-            )
-            .on_action(cx.listener(|this, _: &crate::kmpactuals::GenerateMissingActuals, window, cx| {
-                crate::kmpactuals::run(this, window, cx)
+            .on_action(cx.listener(|this, _: &ExpandMacroRecursively, window, cx| {
+                crate::lang::rust::macroexp::expand(this, window, cx)
             }))
+            .on_action(cx.listener(
+                |this, _: &crate::lang::jvm::kotlin::kmpactuals::GenerateMissingActuals, window, cx| {
+                    crate::lang::jvm::kotlin::kmpactuals::run(this, window, cx)
+                },
+            ))
             .on_action(cx.listener(|this, _: &GotoImplementation, window, cx| {
                 this.goto_kind(ide_lsp::types::GotoKind::Implementation, "Implementations", window, cx)
             }))
             .on_action(cx.listener(|this, _: &GotoTypeDeclaration, window, cx| {
                 this.goto_kind(ide_lsp::types::GotoKind::TypeDefinition, "Type declarations", window, cx)
             }))
-            .on_action(
-                cx.listener(|this, _: &crate::lsp::GotoSourceDefinition, window, cx| {
-                    this.source_definition(window, cx)
-                }),
-            )
-            .on_action(cx.listener(|this, _: &crate::lsp::GotoProjectConfig, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::code::lsp::GotoSourceDefinition, window, cx| {
+                this.source_definition(window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::code::lsp::GotoProjectConfig, window, cx| {
                 this.open_typescript_file(ide_lsp::types::TypeScriptFile::ProjectConfig, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &crate::lsp::OpenTsServerLog, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::code::lsp::OpenTsServerLog, window, cx| {
                 this.open_typescript_file(ide_lsp::types::TypeScriptFile::ServerLog, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &crate::lsp::RestartTypeScriptService, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::code::lsp::RestartTypeScriptService, window, cx| {
                 this.restart_typescript(window, cx)
             }))
             .on_action(cx.listener(|this, _: &ApplyQuickFix, w, cx| this.apply_quick_fix(w, cx)))
             .on_action(cx.listener(|this, _: &GenerateCode, w, cx| this.actions_only(Only::Generate, w, cx)))
-            .on_action(cx.listener(|this, _: &crate::memberchooser::OverrideMethods, w, cx| {
+            .on_action(cx.listener(|this, _: &crate::ui::memberchooser::OverrideMethods, w, cx| {
                 if this.language == "java" {
                     this.start_generate(ide_lsp::jdtls::JavaGenerate::Override, w, cx)
                 } else {
                     this.actions_only(Only::Generate, w, cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::memberchooser::ImplementMethods, w, cx| {
+            .on_action(cx.listener(|this, _: &crate::ui::memberchooser::ImplementMethods, w, cx| {
                 if this.language == "java" {
                     this.start_generate(ide_lsp::jdtls::JavaGenerate::Implement, w, cx)
                 } else {
@@ -5398,21 +5523,23 @@ impl Render for DocView {
                 d.on_action(cx.listener(|this, _: &ConvertJavaToKotlin, w, cx| this.convert_to_kotlin(w, cx)))
             })
             .when(self.language == "kotlin", |d| {
-                d.on_action(cx.listener(|this, _: &crate::tsclient::GenerateTypeScriptClient, w, cx| {
+                d.on_action(cx.listener(|this, _: &crate::lang::web::tsclient::GenerateTypeScriptClient, w, cx| {
                     this.generate_ts_client(w, cx)
                 }))
             })
             .when(self.language == "kotlin" && !self.read_only, |d| {
-                d.on_action(cx.listener(|this, _: &crate::kotlinfill::FillMissingArguments, w, cx| {
-                    this.fill_arguments(false, w, cx)
-                }))
-                .on_action(
-                    cx.listener(|this, _: &crate::kotlinfill::FillAllArguments, w, cx| {
+                d.on_action(cx.listener(
+                    |this, _: &crate::lang::jvm::kotlin::kotlinfill::FillMissingArguments, w, cx| {
+                        this.fill_arguments(false, w, cx)
+                    },
+                ))
+                .on_action(cx.listener(
+                    |this, _: &crate::lang::jvm::kotlin::kotlinfill::FillAllArguments, w, cx| {
                         this.fill_arguments(true, w, cx)
-                    }),
-                )
+                    },
+                ))
             })
-            .on_action(cx.listener(|this, _: &crate::lsp::ChooseLookupItemReplace, w, cx| {
+            .on_action(cx.listener(|this, _: &crate::code::lsp::ChooseLookupItemReplace, w, cx| {
                 // Without an open list the key goes on to its next binding.
                 if !this.accept_on_tab(w, cx) {
                     cx.propagate();
@@ -5425,28 +5552,34 @@ impl Render for DocView {
                 }
             }))
             .on_action(
-                cx.listener(|this, _: &crate::lsp::PreviousMethodOverload, _, cx| this.switch_overload(false, cx)),
+                cx.listener(|this, _: &crate::code::lsp::PreviousMethodOverload, _, cx| {
+                    this.switch_overload(false, cx)
+                }),
             )
-            .on_action(cx.listener(|this, _: &crate::lsp::NextMethodOverload, _, cx| this.switch_overload(true, cx)))
-            .on_action(cx.listener(|this, _: &crate::lsp::ShowMacroExpansion, window, cx| {
+            .on_action(
+                cx.listener(|this, _: &crate::code::lsp::NextMethodOverload, _, cx| this.switch_overload(true, cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::code::lsp::ShowMacroExpansion, window, cx| {
                 if let Some(provider) = this.provider.clone() {
                     let (state, view) = (this.state.clone(), cx.entity());
                     this.quick.close();
                     window.defer(cx, move |_, cx| {
-                        crate::quickdoc::QuickDoc::open_macro_expansion(view, &provider, &state, cx)
+                        crate::code::quickdoc::QuickDoc::open_macro_expansion(view, &provider, &state, cx)
                     });
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::lsp::ExpressionTypeInfo, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::code::lsp::ExpressionTypeInfo, window, cx| {
                 if let Some(provider) = this.provider.clone() {
                     let (state, view) = (this.state.clone(), cx.entity());
                     this.quick.close();
                     this.key_hover = true;
-                    window.defer(cx, move |_, cx| crate::quickdoc::QuickDoc::open_type(view, &provider, &state, cx));
+                    window.defer(cx, move |_, cx| {
+                        crate::code::quickdoc::QuickDoc::open_type(view, &provider, &state, cx)
+                    });
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::lsp::ExternalDocumentation, _, cx| {
-                crate::pydoc::open_external(this, cx);
+            .on_action(cx.listener(|this, _: &crate::code::lsp::ExternalDocumentation, _, cx| {
+                crate::lang::py::pydoc::open_external(this, cx);
             }))
             .on_action(cx.listener(|this, _: &QuickDocumentation, window, cx| {
                 if this.quick.pin_open() {
@@ -5454,7 +5587,7 @@ impl Render for DocView {
                 } else if let Some(provider) = this.provider.clone() {
                     let (state, view) = (this.state.clone(), cx.entity());
                     this.key_hover = true;
-                    window.defer(cx, move |_, cx| crate::quickdoc::QuickDoc::open(view, &provider, &state, cx));
+                    window.defer(cx, move |_, cx| crate::code::quickdoc::QuickDoc::open(view, &provider, &state, cx));
                 }
             }))
             .capture_action(cx.listener(|this, action: &gpui_kit::base::input::Enter, w, cx| {
@@ -5468,18 +5601,18 @@ impl Render for DocView {
                         cx.stop_propagation();
                     }
                 } else if !this.state.read(cx).code_action_menu_state().open
-                    && (this.expand_emmet(crate::emmet::Key::Enter, w, cx)
-                        || crate::smartkeys::enter(this, w, cx)
-                        || crate::doccomment::enter(this, w, cx)
-                        || crate::goblocks::enter(this, w, cx)
-                        || crate::blocktags::enter_key(this, w, cx)
-                        || crate::goindent::enter_key(this, w, cx))
+                    && (this.expand_emmet(crate::edit::typing::emmet::Key::Enter, w, cx)
+                        || crate::edit::typing::smartkeys::enter(this, w, cx)
+                        || crate::edit::typing::doccomment::enter(this, w, cx)
+                        || crate::lang::go::goblocks::enter(this, w, cx)
+                        || crate::edit::typing::blocktags::enter_key(this, w, cx)
+                        || crate::lang::go::goindent::enter_key(this, w, cx))
                 {
                     cx.stop_propagation();
                 }
             }))
             .capture_action(cx.listener(|this, _: &ToggleCodeActions, w, cx| {
-                if this.focused(w, cx) && crate::importhint::accept(this, cx) {
+                if this.focused(w, cx) && crate::code::importhint::accept(this, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -5538,8 +5671,8 @@ impl Render for DocView {
                     this.rename_key(true, w, cx);
                 } else if this.snippet_step(true, cx)
                     || this.expand_template(w, cx)
-                    || this.expand_emmet(crate::emmet::Key::Tab, w, cx)
-                    || crate::smartkeys::table_tab(this, true, cx)
+                    || this.expand_emmet(crate::edit::typing::emmet::Key::Tab, w, cx)
+                    || crate::edit::typing::smartkeys::table_tab(this, true, cx)
                 {
                     cx.stop_propagation();
                 } else {
@@ -5550,7 +5683,7 @@ impl Render for DocView {
                 if !this.focused(w, cx) {
                     return;
                 }
-                if this.snippet_step(false, cx) || crate::smartkeys::table_tab(this, false, cx) {
+                if this.snippet_step(false, cx) || crate::edit::typing::smartkeys::table_tab(this, false, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -5577,37 +5710,44 @@ impl Render for DocView {
                     }
                 }
             }))
-            .children(crate::agent::review::banner(self, cx))
+            .children(crate::ai::agent::review::banner(self, cx))
             .children(note)
             .children(
                 (self.path.file_name().is_some_and(|p| p == "pubspec.yaml")
-                    && crate::flutter::is_pubspec(&self.path, &self.text(cx)))
-                .then(|| crate::flutter::banner(cx)),
+                    && crate::lang::mobile::flutter::is_pubspec(&self.path, &self.text(cx)))
+                .then(|| crate::lang::mobile::flutter::banner(cx)),
             )
             .children(
                 self.requirements
                     .clone()
                     .filter(|_| !preview)
-                    .and_then(|r| crate::requirements::banner(&r, &self.path, cx)),
+                    .and_then(|r| crate::lang::py::packages::requirements::banner(&r, &self.path, cx)),
             )
-            .children(self.missing_interpreter(cx).filter(|_| !preview).map(|text| crate::python::banner(text, cx)))
+            .children(
+                self.missing_interpreter(cx).filter(|_| !preview).map(|text| crate::lang::py::python::banner(text, cx)),
+            )
             .children(
                 self.load_changes
                     .clone()
                     .filter(|_| !preview)
-                    .and_then(|c| crate::loadchanges::banner(&c, &self.path, cx)),
+                    .and_then(|c| crate::lang::jvm::build::loadchanges::banner(&c, &self.path, cx)),
             )
             .children(crate::plugins::decorations::notices(&self.path.clone(), cx))
             .children(gone)
-            .children(self.bundle.clone().filter(|_| !preview).and_then(|b| crate::bundler::banner(&b, cx)))
-            .children(crate::blame::banner(&self.blame.clone(), cx))
-            .children(self.unlinked.clone().filter(|_| !preview).and_then(|u| crate::unlinked::banner(&u, cx)))
-            .children(self.jooq_stale.clone().filter(|_| !preview).and_then(|s| crate::jooq::stale::banner(&s, cx)))
+            .children(self.bundle.clone().filter(|_| !preview).and_then(|b| crate::lang::ruby::bundler::banner(&b, cx)))
+            .children(crate::vcs::blame::banner(&self.blame.clone(), cx))
+            .children(self.unlinked.clone().filter(|_| !preview).and_then(|u| crate::project::unlinked::banner(&u, cx)))
+            .children(
+                self.jooq_stale
+                    .clone()
+                    .filter(|_| !preview)
+                    .and_then(|s| crate::lang::jvm::jooq::stale::banner(&s, cx)),
+            )
             .children(bar)
             .children(tidy)
             .children(find_bar)
-            .map(|d| crate::recorder::observe(d, cx))
-            .map(|d| crate::actions::attach(d, cx))
+            .map(|d| crate::edit::recorder::observe(d, cx))
+            .map(|d| crate::edit::actions::attach(d, cx))
             .children(delimited_bar)
             .children(delimited_grid)
             .when(show_text, |d| {
@@ -5618,8 +5758,8 @@ impl Render for DocView {
                         .flex()
                         .flex_row()
                         .relative()
-                        .child(crate::swipe::layer(&self.state))
-                        .children(crate::blame::Blame::strip(&self.blame, cx))
+                        .child(crate::navigate::swipe::layer(&self.state))
+                        .children(crate::vcs::blame::Blame::strip(&self.blame, cx))
                         .child(
                             div()
                                 .flex_1()
@@ -5658,13 +5798,13 @@ impl Render for DocView {
                                         .readonly(self.read_only)
                                         .h(relative(1.))
                                         .bordered(false)
-                                        .text_size(crate::viewopts::code_size())
-                                        .line_height(crate::viewopts::code_line_height())
+                                        .text_size(crate::shell::viewopts::code_size())
+                                        .line_height(crate::shell::viewopts::code_line_height())
                                         .gutter_style(theme::gutter_style(theme::palette(cx))),
                                 )
                                 .child(lens::paint(self, cx))
-                                .child(crate::agent::review::draw(self, cx))
-                                .children(crate::agent::sendto::draw(self, cx))
+                                .child(crate::ai::agent::review::draw(self, cx))
+                                .children(crate::ai::agent::sendto::draw(self, cx))
                                 .children(self.plugin_labels(cx))
                                 .child(self.hints.paint_bulb(&self.state, cx))
                                 .children(signature)
@@ -5675,8 +5815,12 @@ impl Render for DocView {
                                 .children(deco_ui::overlays(self, cx))
                                 .children(crate::plugins::markers::tip(self, cx))
                                 .children(self.plugin_marks.more_menu(cx))
-                                .children(crate::ctxmenu::menu_view(self, window, cx))
-                                .children(self.surround.as_ref().map(|s| crate::tplui::view(s, &cx.entity(), cx)))
+                                .children(crate::shell::ctxmenu::menu_view(self, window, cx))
+                                .children(
+                                    self.surround
+                                        .as_ref()
+                                        .map(|s| crate::edit::snippets::tplui::view(s, &cx.entity(), cx)),
+                                )
                                 .child(self.blame.clone()),
                         ),
                 )
@@ -5717,7 +5861,7 @@ pub(crate) enum SaveStep {
     /// The first source action of this kind (or below it) of the n-th server that offers one.
     Source(&'static str, usize),
     Reformat,
-    /// Settings › Files: trailing spaces and the last line break ([`crate::saveclean`]).
+    /// Settings › Files: trailing spaces and the last line break ([`crate::edit::saveclean`]).
     Clean,
 }
 
@@ -5793,7 +5937,7 @@ pub(crate) async fn save_step(
     window: &str,
     doc: DocId,
     step: SaveStep,
-    format: crate::indent::Indent,
+    format: crate::edit::indent::Indent,
 ) -> ide_core::IdeResult<ide_core::Rearrangement> {
     let plain = |edits: Vec<ide_core::TextEdit>| ide_core::Rearrangement { edits, moves: Vec::new() };
     match step {
@@ -5836,13 +5980,13 @@ async fn save_cleaning(
     text: String,
     language: String,
     path: PathBuf,
-) -> ide_core::IdeResult<crate::saveclean::Cleaning> {
+) -> ide_core::IdeResult<crate::edit::saveclean::Cleaning> {
     let info = ops::doc::doc_snapshot(host, window, doc).await?;
     let settings = crate::backend::effective_settings(host, window);
-    let rules = crate::saveclean::Rules::new(&settings, info.editorconfig.as_ref());
+    let rules = crate::edit::saveclean::Rules::new(&settings, info.editorconfig.as_ref());
     host.blocking(move || {
         let extension = path.extension().unwrap_or_default().to_string_lossy();
-        Ok(crate::saveclean::cleaning(&base.to_string(), &text, &language, &extension, rules))
+        Ok(crate::edit::saveclean::cleaning(&base.to_string(), &text, &language, &extension, rules))
     })
     .await
 }
@@ -5898,11 +6042,11 @@ pub(crate) fn apply_text_edits(
         Some((old, new)) => through_moves(old, new, moves, offset).unwrap_or_else(|| shift_through(&ranges, offset)),
         None => shift_through(&ranges, offset),
     };
-    let sels: Vec<crate::actions::Sel> = crate::actions::selections(state)
+    let sels: Vec<crate::edit::actions::Sel> = crate::edit::actions::selections(state)
         .into_iter()
-        .map(|s| crate::actions::Sel { anchor: land(s.anchor), head: land(s.head) })
+        .map(|s| crate::edit::actions::Sel { anchor: land(s.anchor), head: land(s.head) })
         .collect();
-    crate::actions::apply(state, crate::actions::Out { edits: ranges, sels }, window, cx);
+    crate::edit::actions::apply(state, crate::edit::actions::Out { edits: ranges, sels }, window, cx);
 }
 
 /// Where `at` of `old` is in `new` when its line sits in the innermost of `moves`: the same place in the moved line.
@@ -6048,13 +6192,13 @@ type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 pub enum AreaEvent {
     /// Run a command of a Markdown file.
-    Command(crate::mdcommands::Launch),
+    Command(crate::lang::markup::mdcommands::Launch),
     /// A .NET assembly: it opens as its types.
     Assembly(PathBuf),
     /// A CSV or TSV file too large to edit: it opens as a read-only table.
     LargeTable(PathBuf),
     /// The text of an open file changed: lists of places in it follow.
-    TextMoved(PathBuf, crate::search::TextMove),
+    TextMoved(PathBuf, crate::navigate::search::TextMove),
     /// The host accepted an edit of the document.
     Edited {
         path: PathBuf,
@@ -6068,7 +6212,7 @@ pub enum AreaEvent {
     Changed,
     Diff(PathBuf, u32),
     StageHunk(PathBuf, u32, u32),
-    CommitHunk(Box<crate::git::ShownHunk>),
+    CommitHunk(Box<crate::vcs::git::ShownHunk>),
     /// Find Usages of this file.
     FileUsages(PathBuf),
     Run(Box<ide_run::RunConfig>),
@@ -6086,7 +6230,7 @@ pub enum AreaEvent {
     /// Open the notebook `path` in the notebook editor.
     Notebook(PathBuf),
     /// Resolve or Update Swift Packages on this `Package.swift`.
-    SwiftPackage(crate::swift::PackageOperation, PathBuf),
+    SwiftPackage(crate::lang::native::swift::PackageOperation, PathBuf),
     /// Sync Requirements from Imports on this requirements file.
     SyncRequirements(PathBuf),
     /// Install the dependencies of this package manifest.
@@ -6237,7 +6381,7 @@ struct Restoring {
     open: usize,
     order: HashMap<usize, Vec<PathBuf>>,
     active: HashMap<usize, PathBuf>,
-    views: HashMap<PathBuf, crate::session::View>,
+    views: HashMap<PathBuf, crate::app::session::View>,
     focus: Option<usize>,
 }
 
@@ -6395,7 +6539,7 @@ pub struct EditorArea {
     /// Paths of the documents closed last, newest at the end.
     closed: Vec<PathBuf>,
     /// Where the caret and the scroll were in the files whose tab was closed.
-    left_at: HashMap<PathBuf, crate::session::View>,
+    left_at: HashMap<PathBuf, crate::app::session::View>,
 }
 
 impl EditorArea {
@@ -6497,7 +6641,7 @@ impl EditorArea {
         }
     }
 
-    pub fn requirements(&self) -> &Entity<crate::requirements::Requirements> {
+    pub fn requirements(&self) -> &Entity<crate::lang::py::packages::requirements::Requirements> {
         &self.services.requirements
     }
 
@@ -6810,9 +6954,9 @@ impl EditorArea {
         self.tabs.iter().filter(|t| t.read(cx).is_dirty() && !t.read(cx).gone).cloned().collect()
     }
 
-    pub fn dirty_notebooks(&self, cx: &App) -> Vec<Entity<crate::notebook::NotebookView>> {
+    pub fn dirty_notebooks(&self, cx: &App) -> Vec<Entity<crate::lang::py::notebook::NotebookView>> {
         let notebooks = self.groups.iter().flat_map(|g| &g.extras).filter_map(|x| x.view.clone().downcast().ok());
-        notebooks.filter(|n: &Entity<crate::notebook::NotebookView>| n.read(cx).is_dirty(cx)).collect()
+        notebooks.filter(|n: &Entity<crate::lang::py::notebook::NotebookView>| n.read(cx).is_dirty(cx)).collect()
     }
 
     /// Files and notebooks with unsaved work.
@@ -6834,7 +6978,7 @@ impl EditorArea {
         }
         // What is shown or open changed: a model's file may be one of them.
         for view in self.shown() {
-            cx.defer(move |cx| view.update(cx, |v, cx| crate::pydantic::schedule(v, false, cx)));
+            cx.defer(move |cx| view.update(cx, |v, cx| crate::lang::py::pydantic::schedule(v, false, cx)));
         }
         cx.emit(AreaEvent::Changed);
         cx.notify();
@@ -6960,7 +7104,7 @@ impl EditorArea {
         if diff.is_some_and(|d| d.read(cx).has_unsent_comment(cx)) {
             let (area, key) = (cx.entity(), key.to_owned());
             let prompt = Prompt {
-                title: crate::locale::text("Discard the comment?").into(),
+                title: crate::app::locale::text("Discard the comment?").into(),
                 body: "The text you wrote was not posted.".into(),
                 input: None,
                 choices: vec![
@@ -6970,11 +7114,11 @@ impl EditorArea {
             };
             return self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
         }
-        let notebook = self.extra(key).and_then(|v| v.downcast::<crate::notebook::NotebookView>().ok());
+        let notebook = self.extra(key).and_then(|v| v.downcast::<crate::lang::py::notebook::NotebookView>().ok());
         let Some(notebook) = notebook.filter(|n| n.read(cx).is_dirty(cx)) else { return self.close_extra(key, cx) };
         let (area, area2, key, key2) = (cx.entity(), cx.entity(), key.to_owned(), key.to_owned());
         let prompt = Prompt {
-            title: crate::locale::message(
+            title: crate::app::locale::message(
                 "Save changes to {file}?",
                 "file",
                 &notebook.read(cx).path.file_name().unwrap_or_default().to_string_lossy(),
@@ -7158,9 +7302,9 @@ impl EditorArea {
                 let secs = now.duration_since(v.at).map_or(0, |d| d.as_secs());
                 let name = v.place.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let changed = if v.changed { " \u{b7} changed" } else { "" };
-                crate::quick::Item {
+                crate::ui::quick::Item {
                     label: if v.text.is_empty() { format!("{name}:{}", v.place.line + 1) } else { v.text.clone() },
-                    detail: format!("{} \u{b7} {}{changed}", v.place.line + 1, crate::nav::ago(secs)),
+                    detail: format!("{} \u{b7} {}{changed}", v.place.line + 1, crate::navigate::nav::ago(secs)),
                     path: v.place.path.clone(),
                     pos: Some(Pos::new(v.place.line, v.place.col)),
                     find: None,
@@ -7568,21 +7712,21 @@ impl EditorArea {
         let activate = matches!(mode, OpenMode::Focus | OpenMode::KeepTreeFocus);
         let restore = mode == OpenMode::Restore;
         // A notebook shows its cells; the diff viewer still reads it as text.
-        if crate::notebook::is_notebook(&path) && (activate || restore) && !self.diff_wanted.contains(&path) {
+        if crate::lang::py::notebook::is_notebook(&path) && (activate || restore) && !self.diff_wanted.contains(&path) {
             if restore {
                 self.restored_one(&path, None, cx);
             }
             cx.emit(AreaEvent::Notebook(path));
             return;
         }
-        if (activate || restore) && crate::assembly::opens(&path) {
+        if (activate || restore) && crate::lang::dotnet::assembly::opens(&path) {
             if restore {
                 self.restored_one(&path, None, cx);
             }
             cx.emit(AreaEvent::Assembly(path));
             return;
         }
-        if (activate || restore) && crate::csvpreview::opens(&path) {
+        if (activate || restore) && crate::database::csvpreview::opens(&path) {
             if restore {
                 self.restored_one(&path, None, cx);
             }
@@ -7591,7 +7735,7 @@ impl EditorArea {
         }
         if activate {
             self.wanted = Some((path.clone(), mode));
-            if crate::librarypath::opens_through_server(&path)
+            if crate::project::librarypath::opens_through_server(&path)
                 && !self.as_itself.remove(&path)
                 && !self.tabs.iter().any(|t| t.read(cx).path == path)
             {
@@ -7647,7 +7791,7 @@ impl EditorArea {
                                     }
                                     if virtual_doc {
                                         v.library = Some(library);
-                                        v.note = Some(if crate::maven::effective_pom_of(&path).is_some() {
+                                        v.note = Some(if crate::lang::jvm::build::maven::effective_pom_of(&path).is_some() {
                                             "What Maven builds with (read-only): the POM together with its parents and defaults."
                                         } else if decompiled {
                                             "Decompiled .class file: sources are not available."
@@ -7706,7 +7850,7 @@ impl EditorArea {
                                 found.file.display()
                             ),
                             None => {
-                                let name = crate::maven::effective_title(&path);
+                                let name = crate::lang::jvm::build::maven::effective_title(&path);
                                 let name = name.unwrap_or_else(|| path.display().to_string());
                                 format!("Cannot open {name}: {}", e.message)
                             }
@@ -7731,7 +7875,7 @@ impl EditorArea {
         cx: &mut Context<Self>,
     ) {
         use futures::FutureExt as _;
-        let source = crate::librarypath::is_library_source(&path);
+        let source = crate::project::librarypath::is_library_source(&path);
         let asked = path.clone();
         let mut request = self
             .services
@@ -7799,8 +7943,9 @@ impl EditorArea {
         cx: &mut Context<Self>,
     ) -> PathBuf {
         if let Some(version) = found.other_java.filter(|_| !std::mem::replace(&mut self.other_java_said, true)) {
-            let title = crate::locale::message("JDK classes open from Java {version}", "version", &version.to_string());
-            let hint = crate::locale::text(
+            let title =
+                crate::app::locale::message("JDK classes open from Java {version}", "version", &version.to_string());
+            let hint = crate::app::locale::text(
                 "The Java language server uses another JDK than this library. Choose the project JDK in Project Structure.",
             );
             self.overlay.update(cx, |o, cx| o.notify(Level::Info, format!("{title}. {hint}"), cx));
@@ -8080,7 +8225,7 @@ impl EditorArea {
         let (area, save_view, drop_view) = (cx.entity(), view.clone(), view.clone());
         let area2 = area.clone();
         let prompt = Prompt {
-            title: crate::locale::message("Save changes to {file}?", "file", &view.read(cx).name()),
+            title: crate::app::locale::message("Save changes to {file}?", "file", &view.read(cx).name()),
             body: "Your changes will be lost if you do not save them.".into(),
             input: None,
             choices: vec![
@@ -8432,8 +8577,8 @@ impl EditorArea {
     }
 
     /// What a restart needs to put the tabs back; `None` when nothing is open.
-    pub fn snapshot(&self, cx: &App) -> Option<crate::session::Session> {
-        use crate::session::{Layout, Session, View};
+    pub fn snapshot(&self, cx: &App) -> Option<crate::app::session::Session> {
+        use crate::app::session::{Layout, Session, View};
         fn walk(a: &EditorArea, node: &Node, cx: &App) -> Option<Layout> {
             match node {
                 Node::Leaf(id) => {
@@ -8479,7 +8624,7 @@ impl EditorArea {
     }
 
     /// Rebuilds the groups of a saved session and opens their files. Does nothing while documents are open.
-    pub fn restore(&mut self, session: &crate::session::Session, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn restore(&mut self, session: &crate::app::session::Session, window: &mut Window, cx: &mut Context<Self>) {
         if self.tabs.is_empty() {
             self.restore_layout(session, false, window, cx);
         }
@@ -8487,7 +8632,12 @@ impl EditorArea {
 
     /// Restores file tabs while keeping the original entities of unsaved documents, including
     /// deleted files. Extra tabs (notebooks, consoles, etc.) are outside the file layout.
-    pub fn switch_context(&mut self, session: &crate::session::Session, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn switch_context(
+        &mut self,
+        session: &crate::app::session::Session,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.restoring() {
             self.restore_layout(session, true, window, cx);
         }
@@ -8495,12 +8645,12 @@ impl EditorArea {
 
     fn restore_layout(
         &mut self,
-        session: &crate::session::Session,
+        session: &crate::app::session::Session,
         switching: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::session::Layout;
+        use crate::app::session::Layout;
         use std::collections::HashSet;
         fn build(
             l: &Layout,
@@ -8614,7 +8764,7 @@ impl EditorArea {
         let relative =
             self.root.as_ref().and_then(|r| view.read(cx).path.strip_prefix(r).ok()).map(|p| p.display().to_string());
         let mut rows = vec![
-            hinted(Row::item(CLOSE, "Close"), &crate::workspace::CloseTab, cx),
+            hinted(Row::item(CLOSE, "Close"), &crate::shell::workspace::CloseTab, cx),
             Row::item(OTHERS, "Close Other Tabs").when(g.tabs.len() > 1),
             Row::item(ALL, "Close All Tabs"),
             Row::item(UNMODIFIED, "Close Unmodified Tabs"),
@@ -8627,10 +8777,10 @@ impl EditorArea {
             rows.push(Row::item(READ_ONLY, "Close All Read-Only Tabs"));
         }
         rows.push(Row::Sep);
-        if let Some(rel) = relative.as_deref().filter(|r| crate::filecolor::pattern(r).is_some()) {
+        if let Some(rel) = relative.as_deref().filter(|r| crate::ui::filecolor::pattern(r).is_some()) {
             let settings = self.services.backend.effective();
-            let current = crate::filecolor::own(&settings, rel);
-            let mut colours: Vec<Row> = crate::filecolor::NAMES
+            let current = crate::ui::filecolor::own(&settings, rel);
+            let mut colours: Vec<Row> = crate::ui::filecolor::NAMES
                 .iter()
                 .enumerate()
                 .map(|(i, (name, label))| {
@@ -8660,7 +8810,7 @@ impl EditorArea {
                 .collect(),
             },
             Row::Sep,
-            hinted(Row::item(SPLIT_RIGHT, "Split Right"), &crate::workspace::SplitRight, cx),
+            hinted(Row::item(SPLIT_RIGHT, "Split Right"), &crate::shell::workspace::SplitRight, cx),
             Row::item(MOVE_RIGHT, "Split and Move Right"),
             Row::item(SPLIT_DOWN, "Split Down"),
             Row::item(MOVE_DOWN, "Split and Move Down"),
@@ -8685,11 +8835,11 @@ impl EditorArea {
         if view.read(cx).path.file_name().is_some_and(|n| n == "Package.swift") {
             rows.extend([
                 Row::Sep,
-                Row::item(SWIFT_RESOLVE, crate::swift::PackageOperation::Resolve.title()),
-                Row::item(SWIFT_UPDATE, crate::swift::PackageOperation::Update.title()),
+                Row::item(SWIFT_RESOLVE, crate::lang::native::swift::PackageOperation::Resolve.title()),
+                Row::item(SWIFT_UPDATE, crate::lang::native::swift::PackageOperation::Update.title()),
             ]);
         }
-        if let Some(manifest) = crate::installdeps::Manifest::of(&view.read(cx).path, self.root.as_deref()) {
+        if let Some(manifest) = crate::project::installdeps::Manifest::of(&view.read(cx).path, self.root.as_deref()) {
             rows.extend([Row::Sep, Row::item(INSTALL_DEPENDENCIES, manifest.title())]);
         }
         let requirements = view.read(cx).path.file_name().and_then(|n| n.to_str());
@@ -8698,10 +8848,10 @@ impl EditorArea {
         }
         rows.extend([
             Row::Sep,
-            hinted(Row::item(REOPEN, "Reopen Closed Tab"), &crate::workspace::ReopenClosedTab, cx)
+            hinted(Row::item(REOPEN, "Reopen Closed Tab"), &crate::shell::workspace::ReopenClosedTab, cx)
                 .when(!self.closed.is_empty()),
             Row::Sep,
-            Row::item(REVEAL, crate::ctxmenu::REVEAL).when(!self.services.backend.is_remote()),
+            Row::item(REVEAL, crate::shell::ctxmenu::REVEAL).when(!self.services.backend.is_remote()),
             Row::Sep,
             Row::item(BOOKMARK_TABS, "Bookmark Open Tabs\u{2026}"),
         ]);
@@ -8781,18 +8931,22 @@ impl EditorArea {
             NEW_WINDOW => {
                 self.close_in(view, Some(gid), window, cx);
                 window.defer(cx, move |_, cx| {
-                    crate::workspace::Workspace::open_sharing(path, cx);
+                    crate::shell::workspace::Workspace::open_sharing(path, cx);
                 });
             }
             REOPEN => self.reopen_closed(window, cx),
             REVEAL => cx.reveal_path(&ide_vfs::file_manager_path(&path)),
-            SWIFT_RESOLVE => cx.emit(AreaEvent::SwiftPackage(crate::swift::PackageOperation::Resolve, path)),
-            SWIFT_UPDATE => cx.emit(AreaEvent::SwiftPackage(crate::swift::PackageOperation::Update, path)),
+            SWIFT_RESOLVE => {
+                cx.emit(AreaEvent::SwiftPackage(crate::lang::native::swift::PackageOperation::Resolve, path))
+            }
+            SWIFT_UPDATE => {
+                cx.emit(AreaEvent::SwiftPackage(crate::lang::native::swift::PackageOperation::Update, path))
+            }
             SYNC_REQUIREMENTS => cx.emit(AreaEvent::SyncRequirements(path)),
             INSTALL_DEPENDENCIES => cx.emit(AreaEvent::InstallDependencies(path)),
-            BOOKMARK_TABS => window.dispatch_action(Box::new(crate::bookmarks::BookmarkOpenTabs), cx),
+            BOOKMARK_TABS => window.dispatch_action(Box::new(crate::navigate::bookmarks::BookmarkOpenTabs), cx),
             n @ COLOR..=CLEAR_COLOR => {
-                self.set_file_color(&path, crate::filecolor::NAMES.get(n - COLOR).map(|c| c.0), cx)
+                self.set_file_color(&path, crate::ui::filecolor::NAMES.get(n - COLOR).map(|c| c.0), cx)
             }
             COPY_ABSOLUTE => copy(path.display().to_string(), cx),
             COPY_ABSOLUTE_LINE => copy(view.read(cx).path_with_line(true, cx), cx),
@@ -8844,7 +8998,7 @@ impl EditorArea {
         };
         let backend = self.services.backend.clone();
         let settings = backend.effective();
-        let Some((scopes, colors)) = crate::filecolor::with_own(&settings, &rel, color) else { return };
+        let Some((scopes, colors)) = crate::ui::filecolor::with_own(&settings, &rel, color) else { return };
         let (scopes, colors) = (serde_json::to_string(&scopes), serde_json::to_string(&colors));
         let (Ok(scopes), Ok(colors)) = (scopes, colors) else { return };
         let task = backend.call(cx, move |host, w| async move {
@@ -8856,7 +9010,7 @@ impl EditorArea {
             if task.await.is_ok() {
                 // The tab and the project view take the new colour.
                 cx.update(|cx| {
-                    crate::filecolor::invalidate(&backend.window, cx);
+                    crate::ui::filecolor::invalidate(&backend.window, cx);
                     cx.refresh_windows();
                 });
             }
@@ -8884,8 +9038,8 @@ impl EditorArea {
     }
 
     fn extra_menu(&self, at: Point<Pixels>, key: String, cx: &mut Context<Self>) -> AnyElement {
-        let mut rows = vec![hinted(Row::item(cmd::CLOSE, "Close"), &crate::workspace::CloseTab, cx)];
-        let panel = self.extra(&key).and_then(|view| view.downcast::<crate::agent::AgentPanel>().ok());
+        let mut rows = vec![hinted(Row::item(cmd::CLOSE, "Close"), &crate::shell::workspace::CloseTab, cx)];
+        let panel = self.extra(&key).and_then(|view| view.downcast::<crate::ai::agent::AgentPanel>().ok());
         if let Some(task) = panel.map(|p| p.read(cx).tab_menu_rows()).filter(|rows| !rows.is_empty()) {
             rows.push(Row::Sep);
             rows.extend(task);
@@ -8900,7 +9054,7 @@ impl EditorArea {
                 Box::new(move |_, window, cx| {
                     area.update(cx, |a, cx| {
                         a.menu = None;
-                        match crate::agent::tab::tab_task(&key) {
+                        match crate::ai::agent::tab::tab_task(&key) {
                             Some(task) if id != cmd::CLOSE => cx.emit(AreaEvent::AgentTaskCommand(task.to_owned(), id)),
                             _ => a.close_extra_asking(&key, window, cx),
                         }
@@ -8978,7 +9132,7 @@ impl EditorArea {
     ) -> AnyElement {
         let p = *theme::palette(cx);
         let (status, errors) = self.mark(view, cx);
-        let colors = crate::filecolor::resolver(&self.services.backend, cx);
+        let colors = crate::ui::filecolor::resolver(&self.services.backend, cx);
         let v = view.read(cx);
         let dirty = v.is_dirty();
         let name = v.name();
@@ -9019,7 +9173,7 @@ impl EditorArea {
             .rounded(metrics::TAB_RADIUS)
             .cursor_pointer()
             .border_1()
-            .when_some(colors.tint(&v.path, crate::filecolor::Place::EditorTabs, p.island), |d, tint| d.bg(tint))
+            .when_some(colors.tint(&v.path, crate::ui::filecolor::Place::EditorTabs, p.island), |d, tint| d.bg(tint))
             .when(active, |d| d.bg(p.tab_selected).border_color(p.tab_selected_border).text_color(p.fg_strong))
             .when(!active, |d| {
                 d.border_color(gpui_kit::transparent_black()).text_color(p.fg_secondary).hover(|d| d.bg(p.tab_hover))
@@ -9052,7 +9206,7 @@ impl EditorArea {
                 div()
                     .min_w_0()
                     .truncate()
-                    .when_some(status, |d, kind| d.text_color(crate::tree::status_colour(kind, &p)))
+                    .when_some(status, |d, kind| d.text_color(crate::project::tree::status_colour(kind, &p)))
                     .when(errors, |d| d.underline().text_decoration_wavy().text_decoration_color(p.wave_error))
                     .when(preview, |d| d.font_family(theme::UI_ITALIC_FONT).italic())
                     .child(name),
@@ -9519,16 +9673,16 @@ type HintAction = fn() -> Box<dyn Action>;
 /// The empty editor's hints: label and the action a click runs.
 const EMPTY_HINTS: [(&str, Option<HintAction>); 6] = [
     ("Search Everywhere", Some(|| Box::new(SearchEverywhere))),
-    ("Project", Some(|| Box::new(crate::menus::ViewProject))),
+    ("Project", Some(|| Box::new(crate::shell::menus::ViewProject))),
     ("Go to File", Some(|| Box::new(OpenFile))),
-    ("Recent Files", Some(|| Box::new(crate::quick::RecentFiles))),
-    ("Navigation Bar", Some(|| Box::new(crate::quick::NavigationBar))),
+    ("Recent Files", Some(|| Box::new(crate::ui::quick::RecentFiles))),
+    ("Navigation Bar", Some(|| Box::new(crate::ui::quick::NavigationBar))),
     ("Drop files here to open them", None),
 ];
 
 /// The row with the keys of its action.
 fn hinted(row: Row, action: &dyn Action, cx: &App) -> Row {
-    match crate::ctxmenu::keys(action, cx) {
+    match crate::shell::ctxmenu::keys(action, cx) {
         Some(keys) => row.hint(&keys),
         None => row,
     }
@@ -9546,7 +9700,7 @@ impl Render for EditorArea {
                 .iter()
                 .zip(HINT_FALLBACKS)
                 .map(|((_, make), fallback)| {
-                    make.and_then(|m| crate::ctxmenu::shortcut(window, m().as_ref(), None))
+                    make.and_then(|m| crate::shell::ctxmenu::shortcut(window, m().as_ref(), None))
                         .or(fallback.map(str::to_owned))
                 })
                 .collect()
@@ -9568,7 +9722,7 @@ impl Render for EditorArea {
         div()
             .size_full()
             .track_focus(&self.menu_focus)
-            .on_action(cx.listener(|this, _: &crate::lsp::RecentLocations, _, cx| this.recent_locations(cx)))
+            .on_action(cx.listener(|this, _: &crate::code::lsp::RecentLocations, _, cx| this.recent_locations(cx)))
             .child(self.render_node(&layout, &live, cx))
             .children(menu)
     }

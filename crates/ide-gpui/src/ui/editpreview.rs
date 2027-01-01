@@ -2,9 +2,9 @@
 //! Before and After text and its destination, Cancel and a confirming button. It knows nothing of what the rows
 //! stand for; the caller gets the indexes of the checked ones and may adjust the rows after a toggle.
 
-use crate::dialog;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::dialog;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _};

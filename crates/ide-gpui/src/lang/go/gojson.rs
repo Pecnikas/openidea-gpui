@@ -3,7 +3,7 @@
 //! the sample does not always have, the type the user picks for a field the sample leaves open, the output as gofmt
 //! prints it, and where in the file it goes together with the `encoding/json` import it may need.
 
-use crate::jsontypes::{self, Choice, Field, Lang, Picks, Tree, Ty, Why, order};
+use crate::lang::json::jsontypes::{self, Choice, Field, Lang, Picks, Tree, Ty, Why, order};
 use regex::Regex;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -797,7 +797,7 @@ impl Header {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jsontypes::parse;
+    use crate::lang::json::jsontypes::parse;
     use std::path::Path;
     use std::process::{Command, Output};
 

@@ -1,10 +1,10 @@
 //! The preview of a rename that may leave usages behind or change ones that are not meant: every change with a checkbox,
 //! and nothing is written before it is confirmed.
 
-use crate::editor::DocView;
-use crate::editpreview::{self, Handlers, Row, Spec};
-use crate::locale::{message, text};
-use crate::prompt::Level;
+use crate::app::locale::{message, text};
+use crate::edit::editor::DocView;
+use crate::ui::editpreview::{self, Handlers, Row, Spec};
+use crate::ui::prompt::Level;
 use gpui_kit::component::input::Rope;
 use gpui_kit::*;
 use ide_core::{FileEdit, WorkspaceEdit};
@@ -37,7 +37,7 @@ fn rows(edit: &WorkspaceEdit, root: &Path, read: impl Fn(&Path) -> Option<String
                 let rope = Rope::from(read(path).unwrap_or_default().as_str());
                 let source = rope.to_string();
                 for edit in edits {
-                    let at = |p| crate::lsp::offset_of(&rope, p);
+                    let at = |p| crate::code::lsp::offset_of(&rope, p);
                     let (from, to) = (at(edit.range.start), at(edit.range.end));
                     let start = source[..from].rfind('\n').map_or(0, |i| i + 1);
                     let end = source[to..].find('\n').map_or(source.len(), |i| to + i);

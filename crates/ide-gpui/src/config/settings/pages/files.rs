@@ -2,9 +2,9 @@
 //! `pages/FileTypes.tsx`, `pages/ScopesBody.tsx`, `pages/FileColors.tsx`, `features/todo/TodoSettingsPage.tsx`). Open documents detect
 //! their language again when the file type patterns change (`ide_host::ops::project::set_settings`).
 
-use crate::customtype;
-use crate::settings::rows::{Codec, Column, rows, rows_with};
-use crate::settings::{Opt, PageSpec, Section, groups};
+use crate::config::customtype;
+use crate::config::settings::rows::{Codec, Column, rows, rows_with};
+use crate::config::settings::{Opt, PageSpec, Section, groups};
 use ide_core::settings::CustomFileType;
 use serde_json::{Map, Value as Json};
 use std::collections::BTreeMap;

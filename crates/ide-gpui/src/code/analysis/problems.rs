@@ -1,10 +1,10 @@
 //! The problems tool window: diagnostics of every file, grouped by file.
 
 use crate::backend::Backend;
-use crate::ctxpop;
-use crate::editor::EditorArea;
-use crate::lsp::{Intel, IntelEvent};
-use crate::theme::{self, metrics};
+use crate::code::lsp::{Intel, IntelEvent};
+use crate::edit::editor::EditorArea;
+use crate::ui::ctxpop;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -197,9 +197,10 @@ pub fn by_inspection(items: Vec<Problem>) -> Vec<(Option<String>, Vec<Problem>)>
 
 /// "2 errors, 1 warning" for the problems of an inspection.
 fn severity_counts(items: &[Problem]) -> String {
-    let typos = items.iter().filter(|(d, _)| crate::lsp::is_typo(d)).count();
-    let count =
-        |of: fn(Severity) -> bool| items.iter().filter(|(d, _)| of(d.severity) && !crate::lsp::is_typo(d)).count();
+    let typos = items.iter().filter(|(d, _)| crate::code::lsp::is_typo(d)).count();
+    let count = |of: fn(Severity) -> bool| {
+        items.iter().filter(|(d, _)| of(d.severity) && !crate::code::lsp::is_typo(d)).count()
+    };
     [
         (count(|s| s == Severity::Error), "1 error", "{count} errors"),
         (count(|s| s == Severity::Warning), "1 warning", "{count} warnings"),
@@ -208,7 +209,7 @@ fn severity_counts(items: &[Problem]) -> String {
     ]
     .into_iter()
     .filter(|(n, ..)| *n > 0)
-    .map(|(n, one, many)| crate::locale::message(if n == 1 { one } else { many }, "count", &n.to_string()))
+    .map(|(n, one, many)| crate::app::locale::message(if n == 1 { one } else { many }, "count", &n.to_string()))
     .collect::<Vec<_>>()
     .join(", ")
 }
@@ -325,7 +326,7 @@ impl ProblemsPanel {
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {
                 let text = format!("TypeScript Project Errors not saved: {}", e.message);
-                overlay.update(cx, |o, cx| o.notify(crate::prompt::Level::Error, text, cx));
+                overlay.update(cx, |o, cx| o.notify(crate::ui::prompt::Level::Error, text, cx));
             }
             this.update(cx, |_, cx| cx.notify()).ok();
         })
@@ -463,7 +464,7 @@ impl ProblemsPanel {
             .cursor_pointer()
             .when(pressed, |d| d.bg(p.selected))
             .hover(|d| d.bg(p.hover))
-            .child(crate::icons::icon(name, metrics::ICON, cx))
+            .child(crate::ui::icons::icon(name, metrics::ICON, cx))
     }
 }
 
@@ -490,14 +491,14 @@ pub fn group(mut items: Vec<Diagnostic>) -> Vec<(Diagnostic, Vec<Diagnostic>)> {
 
 /// The path as the project shows it: relative to the root, or as it is outside the root.
 pub fn shown(path: &Path, root: Option<&Path>) -> String {
-    let notebook = crate::notebook::cell_target(path).map(|(notebook, _)| notebook);
+    let notebook = crate::lang::py::notebook::cell_target(path).map(|(notebook, _)| notebook);
     let path = notebook.as_deref().unwrap_or(path);
     root.and_then(|root| path.strip_prefix(root).ok()).unwrap_or(path).display().to_string()
 }
 
 fn mark(d: &Diagnostic) -> &'static str {
     match d.severity {
-        _ if crate::lsp::is_typo(d) => "T",
+        _ if crate::code::lsp::is_typo(d) => "T",
         Severity::Error => "E",
         Severity::Warning => "W",
         Severity::Info => "I",
@@ -630,7 +631,7 @@ impl Render for ProblemsPanel {
             })];
             let range = self.clicked.as_ref().map(|d| d.range);
             let row = self.selected_diag.as_ref().map(|(m, c)| (m.as_str(), c.as_deref(), range));
-            if crate::detekt::pick(self.intel.read(cx).diagnostics_for(&path), pos, row).is_some() {
+            if crate::lang::jvm::kotlin::detekt::pick(self.intel.read(cx).diagnostics_for(&path), pos, row).is_some() {
                 items.push(ctxpop::Row::item(1, "Add to Detekt Baseline\u{2026}"));
             }
             ctxpop::menu(
@@ -647,7 +648,7 @@ impl Render for ProblemsPanel {
                             }
                         });
                         if id == 1 {
-                            window.dispatch_action(Box::new(crate::detekt::AddToDetektBaseline), cx);
+                            window.dispatch_action(Box::new(crate::lang::jvm::kotlin::detekt::AddToDetektBaseline), cx);
                         }
                     })
                 },

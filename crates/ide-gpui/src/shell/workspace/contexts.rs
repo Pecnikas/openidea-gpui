@@ -2,8 +2,8 @@
 //! per project. No buffer contents or Git operations belong to this file.
 
 use super::*;
-use crate::quick::{Item, ItemRun};
-use crate::session::{Layout, Session};
+use crate::app::session::{Layout, Session};
+use crate::ui::quick::{Item, ItemRun};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
@@ -309,7 +309,7 @@ impl Workspace {
     pub(super) fn branch_changed(&mut self, git: Entity<Git>, window: &mut Window, cx: &mut Context<Self>) {
         let git = git.read(cx);
         let Some(root) = self.session_root.clone() else { return };
-        if git.root() != Some(&root) || git.repo != crate::git::RepoState::Repo || git.info.is_none() {
+        if git.root() != Some(&root) || git.repo != crate::vcs::git::RepoState::Repo || git.info.is_none() {
             return;
         }
         let head = git.branch_name().map(str::to_owned);
@@ -350,7 +350,7 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::View;
+    use crate::app::session::View;
     use std::prelude::v1::test;
 
     #[test]
@@ -379,7 +379,7 @@ mod tests {
         catalog.write(&data, &root).unwrap();
         assert_eq!(Catalog::read(&data, &root).unwrap().named, catalog.named);
         assert!(Catalog::read(&data, &data).unwrap().branches.is_empty());
-        assert!(crate::session::load(&data, &root).is_none());
+        assert!(crate::app::session::load(&data, &root).is_none());
         catalog.named.remove("review");
         catalog.write(&data, &root).unwrap();
         let saved = Catalog::read(&data, &root).unwrap();

@@ -9,9 +9,9 @@ pub use hunks::Review;
 pub use paint::{Answer, BAR, banner, button_bounds, click, draw};
 
 use crate::backend::{Backend, BackendEvent};
-use crate::editor::DocView;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::workspace::Workspace;
+use crate::edit::editor::DocView;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
 use ide_agent::review::{AgentReviewFile, AgentReviewKeep, AgentReviewTarget};
 use ide_host::ops;
@@ -224,8 +224,8 @@ impl Queue {
 
 /// `title` translated, with `body` (the reason) after it.
 pub(super) fn sentence(title: &str, body: &str) -> String {
-    let title = crate::locale::text(title);
-    if body.is_empty() { title.to_string() } else { format!("{title}: {}", crate::locale::text(body)) }
+    let title = crate::app::locale::text(title);
+    if body.is_empty() { title.to_string() } else { format!("{title}: {}", crate::app::locale::text(body)) }
 }
 
 /// What the confirmation of an Undo of whole files says: what goes back, and which files are deleted.
@@ -236,11 +236,11 @@ pub fn confirmation(files: &[AgentReviewFile], root: Option<&Path>) -> String {
     };
     let list = |title: &str, unsure: bool| {
         let named: Vec<_> = files.iter().filter(|f| f.new_file && f.unconfirmed == unsure).map(name).collect();
-        (!named.is_empty()).then(|| format!("{}\n{}", crate::locale::text(title), named.join("\n")))
+        (!named.is_empty()).then(|| format!("{}\n{}", crate::app::locale::text(title), named.join("\n")))
     };
     let back = "The files go back to what they held before the agent. Your changes beside them stay.";
     [
-        files.iter().any(|f| !f.new_file).then(|| crate::locale::text(back).to_string()),
+        files.iter().any(|f| !f.new_file).then(|| crate::app::locale::text(back).to_string()),
         list("These files the agent created will be deleted:", false),
         list("OpenIDEA does not know whether the agent made these files. They will be deleted too:", true),
     ]
@@ -263,7 +263,7 @@ impl Workspace {
                 let text = "Some agent changes aren't marked for review. The changes waiting for Keep or Undo already \
                             take up 64 MB. Keep or undo some to make room for the next turn. Show changes in the task \
                             lists every file.";
-                self.overlay().update(cx, |o, cx| o.notify(Level::Warning, crate::locale::text(text), cx));
+                self.overlay().update(cx, |o, cx| o.notify(Level::Warning, crate::app::locale::text(text), cx));
             }
             QueueEvent::Failed(title, body) => {
                 let text = sentence(title, body);
@@ -359,7 +359,7 @@ impl Workspace {
             return;
         }
         if self.reviews().read(cx).working() {
-            return self.overlay().update(cx, |o, cx| o.notify(Level::Warning, crate::locale::text(WORKING), cx));
+            return self.overlay().update(cx, |o, cx| o.notify(Level::Warning, crate::app::locale::text(WORKING), cx));
         }
         if !all && !files.iter().any(|f| f.new_file) {
             return self.undo_agent_files_now(files, cx);
@@ -377,7 +377,7 @@ impl Workspace {
         });
         let title = if all { "Undo All Agent Changes" } else { "Undo Agent Changes" };
         let prompt = Prompt {
-            title: crate::locale::text(title).to_string(),
+            title: crate::app::locale::text(title).to_string(),
             body,
             input: None,
             choices: vec![undo.danger(), Choice::cancel()],
@@ -415,11 +415,11 @@ impl Workspace {
                     }
                 };
                 let me = cx.weak_entity();
-                let back: crate::prompt::NoticeAction = Rc::new(move |_, cx| {
+                let back: crate::ui::prompt::NoticeAction = Rc::new(move |_, cx| {
                     me.update(cx, |this, cx| this.take_back_agent_undo(id, cx)).ok();
                 });
                 this.overlay().update(cx, |o, cx| {
-                    let text = crate::locale::text("Agent changes undone");
+                    let text = crate::app::locale::text("Agent changes undone");
                     o.notify_with(Level::Info, text, vec![("Undo", back)], cx);
                 });
                 this.reviews().clone().update(cx, |q, cx| {

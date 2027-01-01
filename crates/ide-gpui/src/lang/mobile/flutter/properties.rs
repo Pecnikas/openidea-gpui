@@ -1,6 +1,6 @@
 //! Flutter Property Editor. Only the Dart server interprets source code or applies edits.
-use crate::editor::EditorArea;
-use crate::lsp::{self, Slot};
+use crate::code::lsp::{self, Slot};
+use crate::edit::editor::EditorArea;
 use gpui_kit::component::{
     Sizable as _,
     button::Button,
@@ -184,7 +184,7 @@ impl Properties {
 impl Render for Properties {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync(cx);
-        let p = *crate::theme::palette(cx);
+        let p = *crate::ui::theme::palette(cx);
         let panel = div().id("flutter-properties").size_full().overflow_y_scroll().flex().flex_col().p_2().gap_2();
         let Some(info) = &self.loaded else {
             let empty = if self.pending { "Looking up widget…" } else { "Place the caret in a Flutter widget call." };

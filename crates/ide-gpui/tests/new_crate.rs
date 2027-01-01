@@ -5,8 +5,8 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, TestAppContext};
-use ide_gpui::newcrate::NewCrateDialog;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::lang::rust::packages::newcrate::NewCrateDialog;
+use ide_gpui::shell::workspace::ToolId;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -18,7 +18,7 @@ const FILES: &[(&str, &[u8])] = &[
 
 fn rig_new(cx: &mut TestAppContext) -> Rig {
     let mut rig = rig_with(cx, FILES);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     rig
 }

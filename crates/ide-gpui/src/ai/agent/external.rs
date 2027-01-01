@@ -4,7 +4,7 @@
 //! forked, so the two never write to the same session.
 
 use super::{AgentPanel, icon_button};
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -427,7 +427,7 @@ impl AgentPanel {
                         .find(|pr| pr.id == s.provider)
                         .map_or(s.provider.clone(), |pr| pr.name.clone());
                     let place = folder(s.cwd.as_deref(), root.as_deref());
-                    let age = crate::nav::ago(((now - s.updated_ms).max(0.) / 1000.) as u64);
+                    let age = crate::navigate::nav::ago(((now - s.updated_ms).max(0.) / 1000.) as u64);
                     div()
                         .id(SharedString::from(selector.clone()))
                         .debug_selector(move || selector)

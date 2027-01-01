@@ -3,7 +3,7 @@
 //! the background after every edit; Create is off while it refuses.
 
 use crate::backend::Backend;
-use crate::theme;
+use crate::ui::theme;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -169,8 +169,9 @@ impl NewCrateDialog {
 impl Render for NewCrateDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
-        let label =
-            |text: &'static str| div().w(px(90.)).flex_none().text_color(p.fg_muted).child(crate::locale::text(text));
+        let label = |text: &'static str| {
+            div().w(px(90.)).flex_none().text_color(p.fg_muted).child(crate::app::locale::text(text))
+        };
         let row = || div().flex().flex_row().flex_wrap().items_center().gap_1();
         let (family, size) = theme::code_font();
         let rejection = self.plan.as_ref().and_then(|p| p.rejection.as_ref());
@@ -182,7 +183,7 @@ impl Render for NewCrateDialog {
         let kinds = RadioGroup::horizontal("newcrate-kind")
             .children(
                 [("Library", 0usize), ("Binary", 1)]
-                    .map(|(text, i)| Radio::new(("newcrate-kind-choice", i)).label(crate::locale::text(text))),
+                    .map(|(text, i)| Radio::new(("newcrate-kind-choice", i)).label(crate::app::locale::text(text))),
             )
             .selected_index(Some(self.kind as usize))
             .on_click(cx.listener(|this, i: &usize, _, cx| {
@@ -190,7 +191,7 @@ impl Render for NewCrateDialog {
             }));
         let folder = self.folder(cx);
         let preview = self.plan.as_ref().filter(|p| p.rejection.is_none()).map(|plan| match &plan.covered_by {
-            Some(pattern) => div().child(crate::locale::message(
+            Some(pattern) => div().child(crate::app::locale::message(
                 "Cargo.toml stays as it is: {pattern} covers this folder",
                 "pattern",
                 pattern,
@@ -217,7 +218,7 @@ impl Render for NewCrateDialog {
                     .pl(px(94.))
                     .text_size(theme::metrics::fs_small())
                     .text_color(p.fg_muted)
-                    .child(crate::locale::message("Crate folder: {path}", "path", &folder.display().to_string())),
+                    .child(crate::app::locale::message("Crate folder: {path}", "path", &folder.display().to_string())),
             )
             .when_some(preview, |d, preview| {
                 d.child(

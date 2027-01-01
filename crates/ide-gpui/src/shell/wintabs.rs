@@ -32,7 +32,7 @@ pub struct OpenRecentProject {
 
 /// The menu of the app's Dock icon (macOS): New Window and the recent projects that still exist.
 pub fn dock_menu(recent: &[ide_workspace::RecentProject]) -> Vec<MenuItem> {
-    let mut items = vec![MenuItem::action(crate::locale::text("New Window"), crate::workspace::NewWindow)];
+    let mut items = vec![MenuItem::action(crate::app::locale::text("New Window"), crate::shell::workspace::NewWindow)];
     let there = recent.iter().filter(|r| !r.missing).take(DOCK_PROJECTS);
     let mut projects: Vec<_> =
         there.map(|r| MenuItem::action(r.name.clone(), OpenRecentProject { path: r.path.to_path_buf() })).collect();
@@ -54,10 +54,10 @@ pub fn update_dock(recent: &ide_workspace::RecentProjects, cx: &App) {
 
 /// The Dock menu's items also run while no window of the app has the focus.
 pub fn init(cx: &mut App) {
-    cx.on_action(|_: &crate::workspace::NewWindow, cx| {
-        crate::workspace::Workspace::open_new(None, cx);
+    cx.on_action(|_: &crate::shell::workspace::NewWindow, cx| {
+        crate::shell::workspace::Workspace::open_new(None, cx);
     });
-    cx.on_action(|open: &OpenRecentProject, cx| crate::commands::open_forwarded(vec![open.path.clone()], cx));
+    cx.on_action(|open: &OpenRecentProject, cx| crate::app::commands::open_forwarded(vec![open.path.clone()], cx));
 }
 
 /// The identifier project windows share; `None` where the platform has no window tabs.

@@ -3,8 +3,8 @@
 //! brings the crate in. Those of the three that are installed run; nothing is installed or changed.
 
 use crate::backend::BackendEvent;
-use crate::prompt::Level;
-use crate::workspace::{ToolId, Workspace};
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeError, IdeEvent, IdeResult, Pos, Range, Severity};
 use std::collections::{BTreeMap, HashSet, VecDeque};
@@ -373,7 +373,7 @@ pub fn check(ws: &mut Workspace, cx: &mut Context<Workspace>) {
             if !report.missing.is_empty() {
                 let tools = report.missing.join(" ");
                 let text = "Not installed: {tools}. Install with: cargo install --locked {tools}";
-                ws.notify(Level::Info, crate::locale::message(text, "tools", &tools), cx);
+                ws.notify(Level::Info, crate::app::locale::message(text, "tools", &tools), cx);
             }
             events.update(cx, |_, cx| {
                 for (path, tool, items) in published(&project, &report) {
@@ -382,7 +382,7 @@ pub fn check(ws: &mut Workspace, cx: &mut Context<Workspace>) {
                 }
             });
             if report.issues.values().any(|i| !i.is_empty()) {
-                ws.problems().update(cx, |p, cx| p.set_tab(crate::problems::Tab::Project, cx));
+                ws.problems().update(cx, |p, cx| p.set_tab(crate::code::analysis::problems::Tab::Project, cx));
                 ws.show_tool(ToolId::Problems, cx);
             } else if !report.issues.is_empty() && report.failed.is_empty() {
                 ws.notify(Level::Info, "No problems in the dependencies", cx);

@@ -2,7 +2,7 @@
 //! of a pair renames the other. The pair is looked up in the text before the edit, so it is found whatever was typed,
 //! and a name that was deleted completely comes back in both tags.
 
-use crate::jsxtags::Follow;
+use crate::lang::web::jsxtags::Follow;
 use std::ops::Range;
 
 const MAX: usize = 1 << 20;

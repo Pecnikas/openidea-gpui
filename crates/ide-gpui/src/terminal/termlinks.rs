@@ -2,7 +2,7 @@
 //! `features/terminal/groupedLinks.ts`) and names without an extension (`Makefile:12`) or scripts in a shell's error
 //! (`run.sh: line 12:`), which are links only when the file exists. Columns are char indexes of the line.
 
-use crate::links::{FileTarget, Link};
+use crate::exec::links::{FileTarget, Link};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -286,7 +286,7 @@ mod tests {
             }
             _ => None,
         };
-        located(line, &crate::links::find_links(line)).into_iter().filter_map(file).collect()
+        located(line, &crate::exec::links::find_links(line)).into_iter().filter_map(file).collect()
     }
 
     fn file(shown: &str, path: &str, line: u32, col: Option<u32>) -> Vec<(String, String, u32, Option<u32>)> {

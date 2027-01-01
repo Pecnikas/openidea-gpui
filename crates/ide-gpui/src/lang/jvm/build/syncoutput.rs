@@ -1,7 +1,7 @@
 //! Sync Output: what the build tool printed during the last reload, below the tree of the Maven and Gradle windows.
 
-use crate::icons;
-use crate::theme::{self, metrics};
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use std::collections::VecDeque;

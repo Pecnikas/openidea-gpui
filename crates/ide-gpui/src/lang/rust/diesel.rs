@@ -2,12 +2,12 @@
 //! (Tools), which makes the folder of `diesel migration generate` without the Diesel CLI. Running migrations is a run
 //! configuration (`ide_run`). For sqlx, the columns of a query against the struct its rows are read into.
 
+use crate::app::locale::messages;
 use crate::backend::BackendEvent;
-use crate::editor::DocView;
-use crate::locale::messages;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::pyintent::stamp;
-use crate::workspace::Workspace;
+use crate::edit::editor::DocView;
+use crate::lang::py::pyintent::stamp;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, IdeResult, IpcPath, Severity};
 use ide_db::{CompletionModel, CompletionTable};
@@ -135,7 +135,7 @@ async fn problems(host: &Host, window: &str, path: IpcPath, text: String) -> Ide
         out.extend(model_problems(&models, &all));
     }
     if !tables.is_empty() {
-        let catalogs = crate::sqlstrings::catalogs(host, window).await;
+        let catalogs = crate::database::sqlstrings::catalogs(host, window).await;
         let databases: Vec<_> = catalogs.iter().map(|c| (c.name.as_str(), &c.model)).collect();
         out.extend(schema_problems(&tables, &databases));
     }
@@ -177,7 +177,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
 fn publish(view: &mut DocView, found: &[Problem], cx: &mut Context<DocView>) {
     view.diesel.marked = !found.is_empty();
     let text = view.state.read(cx).text().clone();
-    let at = |byte| crate::lsp::pos_at(&text, byte);
+    let at = |byte| crate::code::lsp::pos_at(&text, byte);
     let diagnostic = |p: &Problem| Diagnostic {
         range: ide_core::Range::new(at(p.range.start), at(p.range.end)),
         severity: Severity::Warning,
@@ -254,11 +254,11 @@ pub fn new_migration(ws: &mut Workspace, window: &mut Window, cx: &mut Context<W
         );
     };
     let this = cx.weak_entity();
-    let check: crate::prompt::Validate =
-        std::rc::Rc::new(|name, _| Task::ready(refused(&name).map(|why| crate::locale::text(why).to_string())));
+    let check: crate::ui::prompt::Validate =
+        std::rc::Rc::new(|name, _| Task::ready(refused(&name).map(|why| crate::app::locale::text(why).to_string())));
     let prompt = Prompt {
         title: "New Diesel Migration".into(),
-        body: crate::locale::message("A folder for it is made in {folder}.", "folder", &folder.to_string_lossy()),
+        body: crate::app::locale::message("A folder for it is made in {folder}.", "folder", &folder.to_string_lossy()),
         input: Some(String::new()),
         choices: vec![
             Choice::new("Create", move |name, _, cx| {

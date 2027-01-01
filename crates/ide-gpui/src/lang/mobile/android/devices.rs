@@ -4,10 +4,10 @@
 //! A phone, or an emulator whose AVD is unknown, goes by its adb serial; an AVD, running or not, is `avd:<name>`, so
 //! the choice survives restarting it.
 
-use crate::dialog;
-use crate::locale::{message, text};
-use crate::theme;
-use crate::workspace::Workspace;
+use crate::app::locale::{message, text};
+use crate::shell::workspace::Workspace;
+use crate::ui::dialog;
+use crate::ui::theme;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

@@ -2,11 +2,11 @@
 //! the caret. It reads the answer the semantic highlighting already got (`Semantic` in `hints.rs`) and is recomputed in
 //! the render, so it asks the server for nothing and holds no observer or timer: closing it drops the flag and that is all.
 
-use crate::editor::DocView;
-use crate::hints::{FileKind, TOKEN_TYPES, host_token_name};
-use crate::locale::text as tr;
-use crate::lsp::{offset_of, pos_at};
-use crate::theme;
+use crate::app::locale::text as tr;
+use crate::code::hints::{FileKind, TOKEN_TYPES, host_token_name};
+use crate::code::lsp::{offset_of, pos_at};
+use crate::edit::editor::DocView;
+use crate::ui::theme;
 use gpui_kit::component::input::{HighlightStyleResolver, Rope, RopeExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -60,7 +60,7 @@ pub fn publish(answer: &Answer, view: Option<Entity<DocView>>, mut last: Last, c
     *answer.borrow_mut() = Some(last);
     let Some(view) = view else { return };
     view.update(cx, |v, cx| {
-        crate::decor::suspend_calls(v, cx);
+        crate::edit::paint::decor::suspend_calls(v, cx);
         if v.inspecting_token() {
             cx.notify();
         }
@@ -251,9 +251,9 @@ impl DocView {
         let mut outcome = inspect(last.as_ref(), state.text(), state.cursor(), &servers, style);
         // Names the editor paints itself keep the editor's colour whatever the server says.
         if let Outcome::Token(found) = &mut outcome
-            && let Some(name) = crate::paintedhl::painter(&self.language, &self.path)
-                .or_else(|| crate::manifesthl::painter(&self.language, &self.path))
-                .and_then(|painter| crate::paintedhl::at(&painter, state.text(), state.cursor()))
+            && let Some(name) = crate::edit::paint::paintedhl::painter(&self.language, &self.path)
+                .or_else(|| crate::edit::paint::manifesthl::painter(&self.language, &self.path))
+                .and_then(|painter| crate::edit::paint::paintedhl::at(&painter, state.text(), state.cursor()))
         {
             found.applied = Applied::Highlight { name, colour: style(name).and_then(|s| s.color) };
         }
@@ -278,7 +278,7 @@ pub fn hex(colour: Hsla) -> String {
 fn show(name: &Name) -> String {
     match name {
         Name::Legend(n) => n.clone(),
-        Name::Unknown(i) => crate::locale::message("unknown ({n})", "n", &i.to_string()),
+        Name::Unknown(i) => crate::app::locale::message("unknown ({n})", "n", &i.to_string()),
     }
 }
 
@@ -322,7 +322,7 @@ pub fn view(v: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         Outcome::NotReady(status) => rows.push(
             div()
                 .text_color(muted)
-                .child(crate::locale::message("The language server is {state}", "state", &tr(state_text(status))))
+                .child(crate::app::locale::message("The language server is {state}", "state", &tr(state_text(status))))
                 .into_any_element(),
         ),
         Outcome::Failed(reason) => {
@@ -374,7 +374,7 @@ pub fn view(v: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                     let reason = match why {
                         Why::NoRule => tr("syntax highlighting (the type has no highlight rule)").to_string(),
                         Why::NoStyle(n) => {
-                            crate::locale::message("syntax highlighting (the theme has no style for {n})", "n", n)
+                            crate::app::locale::message("syntax highlighting (the theme has no style for {n})", "n", n)
                         }
                     };
                     plain(reason)
@@ -416,7 +416,7 @@ pub fn view(v: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                         .rounded(theme::metrics::control_radius())
                         .hover(|d| d.bg(p.toolbar_hover))
                         .tooltip(theme::tooltip(tr("Close")))
-                        .child(crate::icons::icon("close", px(12.), cx))
+                        .child(crate::ui::icons::icon("close", px(12.), cx))
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.close_token_inspector();
                             this.state.read(cx).focus_handle(cx).focus(window, cx);
@@ -428,7 +428,7 @@ pub fn view(v: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
     Some(
         div()
             .absolute()
-            .right(crate::lane::WIDTH + px(8.))
+            .right(crate::edit::paint::lane::WIDTH + px(8.))
             .bottom_2()
             .max_w_full()
             .when(v.quick.is_pinned(), |d| d.top(px(QUICK_DOC_HEIGHT + 16.)))

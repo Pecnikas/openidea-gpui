@@ -2,11 +2,11 @@
 //! import it (`collections.OrderedDict? ⌥⏎`). Alt+Enter or a click adds the import, or lists the candidates when there
 //! are several. The hint leaves the keyboard to the editor and goes away on any edit, caret move or blur.
 
-use crate::actions::smart;
-use crate::editor::DocView;
-use crate::importpaste::{self, Fix};
-use crate::lsp::{self, Slot};
-use crate::theme;
+use crate::code::importpaste::{self, Fix};
+use crate::code::lsp::{self, Slot};
+use crate::edit::actions::smart;
+use crate::edit::editor::DocView;
+use crate::ui::theme;
 use gpui_kit::component::input::RopeExt as _;
 use gpui_kit::*;
 use ide_core::editor_settings::PreferredImportStyle;
@@ -121,7 +121,7 @@ fn check(view: &mut DocView, turn: u64, cx: &mut Context<DocView>) {
             let one = qualified(&fixes[0].action, &word);
             let text = match fixes.len() {
                 1 => format!("{one}?"),
-                _ => crate::locale::text("{0}? (multiple choices\u{2026})").replace("{0}", &one),
+                _ => crate::app::locale::text("{0}? (multiple choices\u{2026})").replace("{0}", &one),
             };
             this.import_hint.asked.push(problem);
             this.import_hint.shown = Some(Shown { name, text: text.into(), fixes });
@@ -188,7 +188,7 @@ pub fn render(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> Opt
     let shown = view.import_hint.shown.as_ref()?;
     let at = view.state.read(cx).range_to_bounds(&(shown.name.start..shown.name.start))?;
     let p = *theme::palette(cx);
-    let keys = crate::ctxmenu::shortcut(window, &gpui_kit::component::input::ToggleCodeActions, None);
+    let keys = crate::shell::ctxmenu::shortcut(window, &gpui_kit::component::input::ToggleCodeActions, None);
     let hint = div()
         .id("import-hint")
         .debug_selector(|| "import-hint".into())

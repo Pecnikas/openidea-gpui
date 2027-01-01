@@ -1,12 +1,12 @@
 //! The project tree: directories load one level at a time and reload when the host reports a change.
 
 use crate::backend::{Backend, BackendEvent};
-use crate::ctxpop::{self, Row as MenuRow};
-use crate::editor::{AreaEvent, EditorArea};
-use crate::icons;
+use crate::edit::editor::{AreaEvent, EditorArea};
 use crate::plugins::ui::{MenuEntry, RunCommand};
-use crate::prompt::{Choice, Level, Overlay, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::ctxpop::{self, Row as MenuRow};
+use crate::ui::icons;
+use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::input::{self, Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -328,7 +328,7 @@ pub enum TreeEvent {
     /// Add New Project on a solution or a solution folder.
     AddDotnetProject(solution::Place),
     /// New Solution Folder in a solution or a solution folder, Rename and Remove on a solution folder.
-    SolutionFolder(crate::solutionfolders::Operation, solution::Place),
+    SolutionFolder(crate::lang::dotnet::solutionfolders::Operation, solution::Place),
     /// Autoscroll to Source: the selected file shows in the editor, the focus stays in the tree.
     Peek(PathBuf),
     /// A single click opened the file: it shows in the preview tab.
@@ -354,11 +354,11 @@ pub enum TreeEvent {
     /// An external tool of the settings, by name, on this file or folder.
     ExternalTool(String, PathBuf),
     /// A `go mod` / `go work` command on this `go.mod` or `go.work`.
-    GoModule(crate::golang::ModOp, PathBuf),
+    GoModule(crate::lang::go::golang::ModOp, PathBuf),
     /// Resolve or Update Swift Packages on this `Package.swift`.
-    SwiftPackage(crate::swift::PackageOperation, PathBuf),
+    SwiftPackage(crate::lang::native::swift::PackageOperation, PathBuf),
     /// A .NET command on this solution, project or T4 template.
-    Dotnet(crate::dotnetcmds::Command, PathBuf),
+    Dotnet(crate::lang::dotnet::dotnetcmds::Command, PathBuf),
     /// Sync Requirements from Imports on this requirements file.
     SyncRequirements(PathBuf),
     /// Install the dependencies of this package manifest.
@@ -369,7 +369,7 @@ pub enum TreeEvent {
     },
     /// New › Rust File › Module where several files can declare it: the user picks one.
     ChooseRustParent {
-        module: crate::rustmodule::Module,
+        module: crate::lang::rust::rustmodule::Module,
         body: String,
         parents: Vec<PathBuf>,
         dir: PathBuf,
@@ -675,7 +675,7 @@ pub fn chain_label(names: &[String], rel_parent: &str) -> String {
 /// A template's entry; a kind the project's Default test runner rules out is left out (`kind_offered`).
 fn template_row(t: usize, test_runner: &str) -> MenuRow {
     use cmd::*;
-    let template = &crate::newfile::TEMPLATES[t];
+    let template = &crate::project::newfile::TEMPLATES[t];
     let id = |kind: usize| NEW_TEMPLATE + t * KINDS + kind;
     match template.kinds {
         [_] => MenuRow::item(id(0), template.name),
@@ -684,7 +684,7 @@ fn template_row(t: usize, test_runner: &str) -> MenuRow {
             rows: kinds
                 .iter()
                 .enumerate()
-                .filter(|(_, k)| crate::newfile::kind_offered(template, k, test_runner))
+                .filter(|(_, k)| crate::project::newfile::kind_offered(template, k, test_runner))
                 .map(|(i, k)| MenuRow::item(id(i), k.label))
                 .collect(),
         },
@@ -707,13 +707,13 @@ fn new_rows(kind: Option<PackageKind>, templates: &[usize], test_runner: &str) -
         rows.push(MenuRow::Sep);
     }
     rows.extend(templates.iter().map(|&t| template_row(t, test_runner)));
-    if templates.iter().any(|&t| crate::newfile::TEMPLATES[t].needs == crate::newfile::Needs::Jvm) {
+    if templates.iter().any(|&t| crate::project::newfile::TEMPLATES[t].needs == crate::project::newfile::Needs::Jvm) {
         rows.push(MenuRow::item(NEW_BUNDLE, "Resource Bundle"));
     }
     rows.push(MenuRow::Sep);
     rows.push(MenuRow::Sub {
         label: "From Template\u{2026}".into(),
-        rows: (0..crate::newfile::TEMPLATES.len()).map(|t| template_row(t, test_runner)).collect(),
+        rows: (0..crate::project::newfile::TEMPLATES.len()).map(|t| template_row(t, test_runner)).collect(),
     });
     rows
 }
@@ -752,10 +752,10 @@ pub struct Tree {
     /// The Cargo workspace of the folder the open menu acts on.
     crate_workspace: Option<PathBuf>,
     /// What the file under the open context menu can run: its `main` or its tests.
-    runnable: Option<crate::targets::Target>,
+    runnable: Option<crate::exec::targets::Target>,
     /// The CMake target that runs `runnable` of a C / C++ file.
     native: Option<ide_run::RunConfig>,
-    runs: Option<gpui::WeakEntity<crate::run::Run>>,
+    runs: Option<gpui::WeakEntity<crate::exec::run::Run>>,
     autoscroll: bool,
     show_root_paths: bool,
     file_details: bool,
@@ -777,7 +777,7 @@ pub struct Tree {
     panes: panes::Panes,
     solution: solution::Pane,
     /// Set while a Unity project is open.
-    unity: Option<crate::unitytree::Marks>,
+    unity: Option<crate::lang::dotnet::unitytree::Marks>,
     unity_meta_warnings: bool,
     sort: Sort,
     folders_first: bool,
@@ -797,7 +797,7 @@ pub struct Tree {
     linked: HashMap<PathBuf, bool>,
     linked_task: Option<Task<()>>,
     /// The branch shown beside each repository root.
-    pub root_branches: HashMap<PathBuf, crate::git::RootBranch>,
+    pub root_branches: HashMap<PathBuf, crate::vcs::git::RootBranch>,
     dirs: HashMap<PathBuf, ChangeKind>,
     /// The Subversion working copies of the project; the Subversion menu shows in them.
     svn_roots: Vec<PathBuf>,
@@ -822,11 +822,11 @@ pub struct Tree {
     /// The file to select once the SDKs are read.
     locate_later: Option<PathBuf>,
     sdks_loading: bool,
-    caches: crate::modules::Caches,
+    caches: crate::project::modules::Caches,
     focus: FocusHandle,
     overlay: Entity<Overlay>,
-    bookmarks: Option<Entity<crate::bookmarks::Bookmarks>>,
-    maven: Option<Entity<crate::maven::MavenPanel>>,
+    bookmarks: Option<Entity<crate::navigate::bookmarks::Bookmarks>>,
+    maven: Option<Entity<crate::lang::jvm::build::maven::MavenPanel>>,
     editors: Entity<EditorArea>,
     backend: Backend,
     scroll: UniformListScrollHandle,
@@ -850,7 +850,7 @@ struct Renamed {
 
 impl Tree {
     /// The run list the context menu's Run of a C / C++ file looks its CMake target up in.
-    pub fn set_runs(&mut self, run: &Entity<crate::run::Run>) {
+    pub fn set_runs(&mut self, run: &Entity<crate::exec::run::Run>) {
         self.runs = Some(run.downgrade());
     }
 
@@ -949,7 +949,7 @@ impl Tree {
                 this.undo_rename(Some(*id), window, cx);
             }
         });
-        let o: Options = crate::session::ui_load(&backend.dirs.data, "tree").unwrap_or_default();
+        let o: Options = crate::app::session::ui_load(&backend.dirs.data, "tree").unwrap_or_default();
         Self {
             root: None,
             children: HashMap::new(),
@@ -1012,7 +1012,7 @@ impl Tree {
             locate_request: 0,
             locate_later: None,
             sdks_loading: false,
-            caches: crate::modules::Caches::from_env(),
+            caches: crate::project::modules::Caches::from_env(),
             focus: cx.focus_handle(),
             overlay,
             bookmarks: None,
@@ -1104,7 +1104,7 @@ impl Tree {
     }
 
     /// Reads the library roots from `caches` instead of the environment, when External Libraries opens.
-    pub fn set_caches(&mut self, caches: crate::modules::Caches) {
+    pub fn set_caches(&mut self, caches: crate::project::modules::Caches) {
         self.caches = caches;
         self.libs = None;
         self.libs_request += 1;
@@ -1265,7 +1265,11 @@ impl Tree {
         .detach();
     }
 
-    pub fn set_root_branches(&mut self, branches: HashMap<PathBuf, crate::git::RootBranch>, cx: &mut Context<Self>) {
+    pub fn set_root_branches(
+        &mut self,
+        branches: HashMap<PathBuf, crate::vcs::git::RootBranch>,
+        cx: &mut Context<Self>,
+    ) {
         self.root_branches = branches;
         cx.notify();
     }
@@ -1303,7 +1307,7 @@ impl Tree {
                     .truncate()
                     .child(b.branch.clone())
                     .when_some(b.detached.clone(), |d, commit| {
-                        let text = crate::locale::message("Detached HEAD at {commit}", "commit", &commit);
+                        let text = crate::app::locale::message("Detached HEAD at {commit}", "commit", &commit);
                         d.tooltip(theme::tooltip_raw(text))
                     }),
             )
@@ -1314,7 +1318,7 @@ impl Tree {
                     .id(SharedString::from(format!("tree-branch-changed-{row}")))
                     .flex_none()
                     .text_color(p.vcs_modified)
-                    .tooltip(theme::tooltip_raw(crate::locale::message(
+                    .tooltip(theme::tooltip_raw(crate::app::locale::message(
                         "{n} changed files",
                         "n",
                         &b.changed.to_string(),
@@ -1386,7 +1390,7 @@ impl Tree {
         let task = self.backend.call(cx, move |host, w| async move {
             let mut found = Vec::new();
             for path in paths {
-                let (hunks, linked) = crate::decor::changes_of(&host, &w, path.clone()).await;
+                let (hunks, linked) = crate::edit::paint::decor::changes_of(&host, &w, path.clone()).await;
                 found.push((path, linked.then_some(!hunks.is_empty())));
             }
             Ok(found)
@@ -1445,7 +1449,9 @@ impl Tree {
                 .unwrap_or_default();
             let modules = {
                 let host = host.clone();
-                tokio::task::spawn_blocking(move || crate::modules::module_dirs(&host, &root, build.as_ref(), attached))
+                tokio::task::spawn_blocking(move || {
+                    crate::project::modules::module_dirs(&host, &root, build.as_ref(), attached)
+                })
             }
             .await
             .unwrap_or_default();
@@ -1556,7 +1562,7 @@ impl Tree {
         let node = libraries_node();
         rows.push(Row {
             path: node.to_path_buf(),
-            name: crate::locale::text("External Libraries").to_string(),
+            name: crate::app::locale::text("External Libraries").to_string(),
             depth: 0,
             dir: true,
             dimmed: false,
@@ -1638,7 +1644,11 @@ impl Tree {
             }
             rows.push(Row {
                 path: extra.path.clone(),
-                name: if extra.module { extra.label.clone() } else { crate::locale::text(&extra.label).to_string() },
+                name: if extra.module {
+                    extra.label.clone()
+                } else {
+                    crate::app::locale::text(&extra.label).to_string()
+                },
                 depth: 0,
                 dir: true,
                 dimmed: false,
@@ -1879,10 +1889,11 @@ impl Tree {
             caches.build_cache = project.as_ref().map(|p| p.build_cache_dir());
             Ok(tokio::task::spawn_blocking(move || {
                 // The last good roots stay while a manifest is half-typed or has merge markers.
-                if known && crate::modules::manifests_unreadable(&root) {
+                if known && crate::project::modules::manifests_unreadable(&root) {
                     return None;
                 }
-                let (libs, names, local) = crate::modules::libraries(&root, build.as_ref(), &caches, &packages);
+                let (libs, names, local) =
+                    crate::project::modules::libraries(&root, build.as_ref(), &caches, &packages);
                 let own: Vec<PathBuf> = std::iter::once(root.clone())
                     .chain(project.iter().flat_map(|p| p.content_roots()))
                     .chain(local)
@@ -2326,7 +2337,7 @@ impl Tree {
         let request = self.locate_request;
         let name = path.to_string_lossy().into_owned();
         let known = if ide_core::is_virtual_uri(&name) {
-            crate::librarypath::entry_paths(&name, &self.library_archives())
+            crate::project::librarypath::entry_paths(&name, &self.library_archives())
         } else {
             // An archive's row is the archive.
             let row = ide_vfs::split_archive_path(path).filter(|(archive, entry)| {
@@ -2351,12 +2362,14 @@ impl Tree {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let paths = if cached {
                 let origin = ops::lsp::lsp_library_source_origin(&host, &w, path).await?;
-                origin.iter().flat_map(crate::librarypath::origin_paths).map(PathBuf::from).collect()
+                origin.iter().flat_map(crate::project::librarypath::origin_paths).map(PathBuf::from).collect()
             } else {
                 known
             };
-            host.blocking(move || Ok(paths.into_iter().filter(|p| crate::librarypath::exists(p)).collect::<Vec<_>>()))
-                .await
+            host.blocking(move || {
+                Ok(paths.into_iter().filter(|p| crate::project::librarypath::exists(p)).collect::<Vec<_>>())
+            })
+            .await
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(paths) = task.await else { return };
@@ -2564,12 +2577,15 @@ impl Tree {
     fn new_rows_here(&self) -> Vec<MenuRow> {
         let kind = self.package_kind_here();
         let templates = match (self.target_dir().or_else(|| self.root.clone()), self.root.as_deref()) {
-            (Some(dir), Some(root)) => {
-                crate::newfile::offered(&dir, root, kind == Some(PackageKind::Jvm), kind == Some(PackageKind::Python))
-            }
+            (Some(dir), Some(root)) => crate::project::newfile::offered(
+                &dir,
+                root,
+                kind == Some(PackageKind::Jvm),
+                kind == Some(PackageKind::Python),
+            ),
             _ => Vec::new(),
         };
-        let mut rows = new_rows(kind, &templates, &crate::python::test_runner(&self.backend));
+        let mut rows = new_rows(kind, &templates, &crate::lang::py::python::test_runner(&self.backend));
         if self.crate_workspace.is_some() {
             rows.insert(2, MenuRow::item(cmd::NEW_CRATE, "Cargo Crate\u{2026}"));
         }
@@ -2619,10 +2635,10 @@ impl Tree {
     }
 
     pub fn new_from_template(&mut self, template: usize, kind: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let fixed = crate::newfile::TEMPLATES
+        let fixed = crate::project::newfile::TEMPLATES
             .get(template)
             .and_then(|t| t.kinds.get(kind))
-            .and_then(crate::newfile::fixed_name);
+            .and_then(crate::project::newfile::fixed_name);
         match (fixed, self.target_dir().or_else(|| self.root.clone())) {
             (Some(_), Some(dir)) if !self.deny_write(&dir, cx) => {
                 self.create_from_template(dir, String::new(), template, kind, window, cx)
@@ -2742,7 +2758,7 @@ impl Tree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        use crate::newfile as nf;
+        use crate::project::newfile as nf;
         let (t, k) = (&nf::TEMPLATES[template], &nf::TEMPLATES[template].kinds[kind]);
         let Some((folders, name, file)) = nf::plan(t, k, &input) else {
             return self.overlay.update(cx, |o, cx| o.notify(Level::Error, "Not a valid file name", cx));
@@ -2756,7 +2772,7 @@ impl Tree {
             .unwrap_or_default();
         let package = match t.needs {
             nf::Needs::Jvm => nf::jvm_package(&rel, &self.roots),
-            nf::Needs::Go => crate::gopackage::of_folder(&target_dir, self.root.as_deref().unwrap_or(&dir)),
+            nf::Needs::Go => crate::lang::go::gopackage::of_folder(&target_dir, self.root.as_deref().unwrap_or(&dir)),
             nf::Needs::Node => nf::ts_test_module(&target_dir, self.root.as_deref().unwrap_or(&dir)).to_owned(),
             _ => String::new(),
         };
@@ -2765,7 +2781,7 @@ impl Tree {
         let body = match t.extension {
             "js" => {
                 let rel_file = if rel.is_empty() { file.clone() } else { format!("{rel}/{file}") };
-                let runner = crate::targets::js_test_package(&target_dir.join(&file), &rel_file).map(|(_, r)| r);
+                let runner = crate::exec::targets::js_test_package(&target_dir.join(&file), &rel_file).map(|(_, r)| r);
                 nf::javascript_body(k.label, runner, nf::esm_package(&target_dir)).unwrap_or(k.body)
             }
             _ => k.body,
@@ -2775,7 +2791,7 @@ impl Tree {
         if t.needs == nf::Needs::Cargo && matches!(k.label, "Module" | nf::RUST_MOD_FOLDER) {
             let own_folder = k.label == nf::RUST_MOD_FOLDER;
             let around = if own_folder { target_dir.parent().unwrap_or(&dir) } else { &target_dir };
-            let module = crate::rustmodule::Module::new(around.to_path_buf(), name.clone(), own_folder);
+            let module = crate::lang::rust::rustmodule::Module::new(around.to_path_buf(), name.clone(), own_folder);
             match module.parents(self.root.as_deref().unwrap_or(&dir)) {
                 Err(message) => return self.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx)),
                 Ok(parents) if parents.is_empty() => {}
@@ -2822,7 +2838,7 @@ impl Tree {
     /// Makes the module and declares it in `parent`; the tree shows it from `dir`.
     pub fn create_rust_module(
         &mut self,
-        module: crate::rustmodule::Module,
+        module: crate::lang::rust::rustmodule::Module,
         body: String,
         parent: PathBuf,
         dir: PathBuf,
@@ -2934,21 +2950,21 @@ impl Tree {
         blocked
     }
 
-    pub fn set_maven(&mut self, maven: Entity<crate::maven::MavenPanel>) {
+    pub fn set_maven(&mut self, maven: Entity<crate::lang::jvm::build::maven::MavenPanel>) {
         self.maven = Some(maven);
     }
 
-    pub fn set_bookmarks(&mut self, bookmarks: Entity<crate::bookmarks::Bookmarks>) {
+    pub fn set_bookmarks(&mut self, bookmarks: Entity<crate::navigate::bookmarks::Bookmarks>) {
         self.bookmarks = Some(bookmarks);
     }
 
     fn toggle_bookmark(&mut self, cx: &mut Context<Self>) {
         let Some(store) = self.bookmarks.clone() else { return };
-        let targets: Vec<crate::bookmarks::PathBookmark> = self
+        let targets: Vec<crate::navigate::bookmarks::PathBookmark> = self
             .selection()
             .into_iter()
             .filter(|p| !self.is_fixed(p))
-            .map(|path| crate::bookmarks::PathBookmark { dir: self.backend.is_dir(&path), path })
+            .map(|path| crate::navigate::bookmarks::PathBookmark { dir: self.backend.is_dir(&path), path })
             .collect();
         store.update(cx, |s, cx| s.toggle_paths(&targets, cx));
     }
@@ -3014,7 +3030,7 @@ impl Tree {
             let source = from.clone();
             let prompt = Prompt {
                 title: "Import updates incomplete".into(),
-                body: crate::locale::messages(
+                body: crate::app::locale::messages(
                     "{errors}\n\nNothing has been renamed. Retry checking references for {path} or rename with the available updates?",
                     &[("errors", &found.errors.join("\n")), ("path", &from.display().to_string())],
                 ),
@@ -3235,12 +3251,12 @@ impl Tree {
         }
         let this = cx.entity();
         let title = match paths.as_slice() {
-            [one] => crate::locale::message(
+            [one] => crate::app::locale::message(
                 "Delete {name}?",
                 "name",
                 &one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             ),
-            many => crate::locale::message("Delete {count} items?", "count", &many.len().to_string()),
+            many => crate::app::locale::message("Delete {count} items?", "count", &many.len().to_string()),
         };
         let prompt = Prompt {
             title,
@@ -3314,16 +3330,16 @@ pub(crate) fn delete_permanently_prompt(
     delete: impl FnOnce(Vec<PathBuf>, &mut Window, &mut App) + 'static,
 ) -> Prompt {
     let title = match paths.as_slice() {
-        [one] => crate::locale::message(
+        [one] => crate::app::locale::message(
             "Delete {name} permanently?",
             "name",
             &one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         ),
-        many => crate::locale::message("Delete {count} items permanently?", "count", &many.len().to_string()),
+        many => crate::app::locale::message("Delete {count} items permanently?", "count", &many.len().to_string()),
     };
     Prompt {
         title,
-        body: crate::locale::message(
+        body: crate::app::locale::message(
             "They could not be moved to the Trash: {reason}\nThis cannot be undone.",
             "reason",
             reason,
@@ -3386,7 +3402,9 @@ impl Tree {
             let same = rels.iter().all(|rel| marked(rel).and_then(|r| r.detected_from.as_deref()) == from);
             if let Some(from) = from.filter(|_| same && *kind == RootKind::Excluded) {
                 rows.push(MenuRow::Sep);
-                rows.push(MenuRow::data(0, crate::locale::message("Excluded by {file}", "file", from)).when(false));
+                rows.push(
+                    MenuRow::data(0, crate::app::locale::message("Excluded by {file}", "file", from)).when(false),
+                );
             }
             rows.push(MenuRow::item(cmd::UNMARK, *unmark));
         }
@@ -3453,7 +3471,7 @@ impl Tree {
         let inside = self.root.is_some();
         let svn = !sel.is_empty() && sel.iter().all(|p| self.svn_roots.iter().any(|r| p.starts_with(r)));
         let native = single && dirs == 1 && self.is_native_project(&sel[0]);
-        let playground = single && file && crate::goplayground::applies(&sel[0]);
+        let playground = single && file && crate::lang::go::goplayground::applies(&sel[0]);
         let convert = match sel.as_slice() {
             [one] => self.python_conversion(one),
             _ => None,
@@ -3546,7 +3564,8 @@ impl Tree {
             MenuRow::Sub {
                 label: "Open In".into(),
                 rows: vec![
-                    MenuRow::item(FINDER, crate::ctxmenu::FILE_MANAGER).when(single && !self.backend.is_remote()),
+                    MenuRow::item(FINDER, crate::shell::ctxmenu::FILE_MANAGER)
+                        .when(single && !self.backend.is_remote()),
                     MenuRow::item(ASSOCIATED_APP, "Associated Application").when(file && !self.backend.is_remote()),
                     MenuRow::item(TERMINAL, "Terminal").when(single),
                 ]
@@ -3605,7 +3624,7 @@ impl Tree {
         if let Some(mark) = self.mark_menu(&sel) {
             rows.extend([MenuRow::Sep, mark]);
         }
-        let go_ops = sel.first().filter(|_| file).map_or(&[][..], |p| crate::golang::ModOp::for_file(p));
+        let go_ops = sel.first().filter(|_| file).map_or(&[][..], |p| crate::lang::go::golang::ModOp::for_file(p));
         let go_work_add = single && !file && self.go_work_candidate(sel.first());
         if !go_ops.is_empty() || go_work_add {
             let at =
@@ -3646,7 +3665,7 @@ impl Tree {
         if single
             && dirs == 1
             && self.root.as_ref().is_some_and(|root| sel[0].starts_with(root))
-            && crate::run::xcode::container_actions(&sel[0])
+            && crate::exec::run::xcode::container_actions(&sel[0])
             && self.backend.host.require_trust(&self.backend.window).is_ok()
         {
             rows.push(MenuRow::Sub {
@@ -3663,21 +3682,25 @@ impl Tree {
             rows.splice(
                 at..at,
                 [
-                    MenuRow::item(SWIFT_RESOLVE, crate::swift::PackageOperation::Resolve.title()),
-                    MenuRow::item(SWIFT_UPDATE, crate::swift::PackageOperation::Update.title()),
+                    MenuRow::item(SWIFT_RESOLVE, crate::lang::native::swift::PackageOperation::Resolve.title()),
+                    MenuRow::item(SWIFT_UPDATE, crate::lang::native::swift::PackageOperation::Update.title()),
                     MenuRow::Sep,
                 ],
             );
         }
-        let manifest =
-            sel.first().filter(|_| file).and_then(|p| crate::installdeps::Manifest::of(p, self.root.as_deref()));
+        let manifest = sel
+            .first()
+            .filter(|_| file)
+            .and_then(|p| crate::project::installdeps::Manifest::of(p, self.root.as_deref()));
         if let Some(manifest) = manifest {
             let at =
                 rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
             rows.splice(at..at, [MenuRow::item(INSTALL_DEPENDENCIES, manifest.title()), MenuRow::Sep]);
         }
-        let mut dotnet =
-            sel.first().filter(|_| file).map_or_else(Vec::new, |p| crate::dotnetcmds::menu_rows(p, DOTNET));
+        let mut dotnet = sel
+            .first()
+            .filter(|_| file)
+            .map_or_else(Vec::new, |p| crate::lang::dotnet::dotnetcmds::menu_rows(p, DOTNET));
         if !dotnet.is_empty() {
             let at =
                 rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
@@ -3694,7 +3717,7 @@ impl Tree {
         if let Some(target) = self.runnable.as_ref().filter(|_| file) {
             let title = match &self.native {
                 Some(config) => format!("Run '{}'", config.name),
-                None => crate::targets::title(target),
+                None => crate::exec::targets::title(target),
             };
             let at =
                 rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
@@ -3706,7 +3729,7 @@ impl Tree {
                     MenuRow::Sep,
                 ],
             );
-            if self.native.as_ref().is_some_and(|c| c.id.starts_with(crate::kotlinnative::ID)) {
+            if self.native.as_ref().is_some_and(|c| c.id.starts_with(crate::lang::jvm::kotlin::kotlinnative::ID)) {
                 rows.remove(at + 1);
             }
         }
@@ -3717,7 +3740,7 @@ impl Tree {
     }
 
     fn external_tools(&self) -> Vec<(String, Vec<String>)> {
-        crate::exttools::grouped(&self.backend.effective().external_tools)
+        crate::exec::exttools::grouped(&self.backend.effective().external_tools)
     }
 
     /// A submenu for each group of external tools, run on the clicked file or folder.
@@ -3790,7 +3813,9 @@ impl Tree {
         let Ok(work) = crate::backend::read_text(&self.backend.host, &root.join("go.work")) else { return false };
         dir.starts_with(root)
             && self.backend.is_file(&dir.join("go.mod"))
-            && !crate::modules::go_work_uses(&work).iter().any(|u| crate::modules::join_clean(root, u) == *dir)
+            && !crate::project::modules::go_work_uses(&work)
+                .iter()
+                .any(|u| crate::project::modules::join_clean(root, u) == *dir)
     }
 
     /// The menu of a right-click, on the selected row.
@@ -3808,32 +3833,35 @@ impl Tree {
             (Pop::Item(_), [path], Some(root)) if self.rows.iter().any(|r| &r.path == path && !r.dir) => {
                 let rel = path.strip_prefix(root).unwrap_or(path).to_string_lossy().into_owned();
                 let big = !self.backend.is_remote()
-                    && std::fs::metadata(path).map_or(true, |m| m.len() as usize > crate::targets::MAX_SCAN);
+                    && std::fs::metadata(path).map_or(true, |m| m.len() as usize > crate::exec::targets::MAX_SCAN);
                 let text = if big {
                     String::new()
                 } else {
                     crate::backend::read_text(&self.backend.host, path).unwrap_or_default()
                 };
-                let found = crate::targets::find_at(path, &rel, &text);
-                let whole = crate::targets::loose_whole(&found, path, crate::targets::is_loose(path));
+                let found = crate::exec::targets::find_at(path, &rel, &text);
+                let whole = crate::exec::targets::loose_whole(&found, path, crate::exec::targets::is_loose(path));
                 let pick = found
                     .iter()
                     .find(|t| {
-                        t.kind == crate::targets::Kind::Main && !crate::targets::kotlin_main_runs_nothing(t, path)
+                        t.kind == crate::exec::targets::Kind::Main
+                            && !crate::exec::targets::kotlin_main_runs_nothing(t, path)
                     })
                     .or(whole.as_ref())
-                    .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Suite))
-                    .or_else(|| found.iter().find(|t| t.kind == crate::targets::Kind::Bench && t.path.is_empty()));
+                    .or_else(|| found.iter().find(|t| t.kind == crate::exec::targets::Kind::Suite))
+                    .or_else(|| {
+                        found.iter().find(|t| t.kind == crate::exec::targets::Kind::Bench && t.path.is_empty())
+                    });
                 self.native = None;
                 let kotlin = pick.and_then(|t| {
                     let run = self.runs.as_ref()?.upgrade()?;
-                    crate::kotlinnative::resolve_in(run.read(cx), path, t)
+                    crate::lang::jvm::kotlin::kotlinnative::resolve_in(run.read(cx), path, t)
                 });
-                let script = pick.is_none().then(|| crate::targets::script_in(&rel, &text)).flatten();
+                let script = pick.is_none().then(|| crate::exec::targets::script_in(&rel, &text)).flatten();
                 if script.is_some()
-                    && let Some(dir) = crate::targets::script_dir(path, &rel)
+                    && let Some(dir) = crate::exec::targets::script_dir(path, &rel)
                 {
-                    crate::targets::warm_project_node_version(dir, &self.backend);
+                    crate::exec::targets::warm_project_node_version(dir, &self.backend);
                 }
                 match pick {
                     // A native-only source set has no JVM class to run: its one executable, else no Run item.
@@ -3841,17 +3869,17 @@ impl Tree {
                         self.native = kotlin.and_then(|mut k| (k.native.len() == 1).then(|| k.native.remove(0)));
                         self.native.as_ref().map(|_| t.clone())
                     }
-                    Some(t) if crate::targets::is_gleam(path) => {
+                    Some(t) if crate::exec::targets::is_gleam(path) => {
                         let run = self.runs.as_ref().and_then(|r| r.upgrade());
-                        self.native = run.and_then(|r| crate::targets::gleam_config(&rel, r.read(cx).configs()));
+                        self.native = run.and_then(|r| crate::exec::targets::gleam_config(&rel, r.read(cx).configs()));
                         self.native.as_ref().map(|_| t.clone())
                     }
-                    Some(t) if crate::targets::is_native(path) => {
+                    Some(t) if crate::exec::targets::is_native(path) => {
                         let run = self.runs.as_ref().and_then(|r| r.upgrade());
                         let configs = run.as_ref().map(|r| r.read(cx).configs()).unwrap_or_default();
-                        self.native = crate::targets::native_config(t, path, &rel, "", configs).or_else(|| {
-                            (t.kind == crate::targets::Kind::Main)
-                                .then(|| crate::targets::single_file_config(path, &rel))
+                        self.native = crate::exec::targets::native_config(t, path, &rel, "", configs).or_else(|| {
+                            (t.kind == crate::exec::targets::Kind::Main)
+                                .then(|| crate::exec::targets::single_file_config(path, &rel))
                                 .flatten()
                         });
                         self.native.as_ref().map(|_| t.clone())
@@ -3917,7 +3945,7 @@ impl Tree {
                 }
             }
             NEW_SOLUTION_FOLDER | RENAME_SOLUTION_FOLDER | REMOVE_SOLUTION_FOLDER => {
-                use crate::solutionfolders::Operation;
+                use crate::lang::dotnet::solutionfolders::Operation;
                 let operation = match command {
                     NEW_SOLUTION_FOLDER => Operation::New,
                     RENAME_SOLUTION_FOLDER => Operation::Rename,
@@ -3991,7 +4019,13 @@ impl Tree {
             }
             GO_PLAYGROUND => {
                 if let [path] = paths.as_slice() {
-                    crate::goplayground::share_file(&self.backend, path.clone(), self.overlay.clone(), window, cx);
+                    crate::lang::go::goplayground::share_file(
+                        &self.backend,
+                        path.clone(),
+                        self.overlay.clone(),
+                        window,
+                        cx,
+                    );
                 }
             }
             ASSOCIATED_APP => {
@@ -4073,7 +4107,7 @@ impl Tree {
                             .unwrap_or(file)
                             .to_string_lossy()
                             .into_owned();
-                        crate::targets::config(target, file, &rel)
+                        crate::exec::targets::config(target, file, &rel)
                     })
                 });
                 match config {
@@ -4089,7 +4123,9 @@ impl Tree {
                 }
             }
             id if (GO_MODULE..GO_MODULE + 5).contains(&id) => {
-                let op = paths.first().and_then(|p| crate::golang::ModOp::for_file(p).get(id - GO_MODULE).copied());
+                let op = paths
+                    .first()
+                    .and_then(|p| crate::lang::go::golang::ModOp::for_file(p).get(id - GO_MODULE).copied());
                 if let (Some(op), Some(path)) = (op, paths.first()) {
                     cx.emit(TreeEvent::GoModule(op, path.clone()));
                 }
@@ -4098,7 +4134,11 @@ impl Tree {
                 let work = self.root.as_ref().map(|r| r.join("go.work"));
                 let config = work.zip(paths.first()).and_then(|(work, dir)| {
                     let rel = dir.strip_prefix(work.parent()?).ok()?.to_string_lossy().into_owned();
-                    crate::golang::module_command(crate::golang::ModOp::Use, &work, Some(&format!("./{rel}")))
+                    crate::lang::go::golang::module_command(
+                        crate::lang::go::golang::ModOp::Use,
+                        &work,
+                        Some(&format!("./{rel}")),
+                    )
                 });
                 if let Some(config) = config {
                     cx.emit(TreeEvent::Run(Box::new(config)));
@@ -4106,11 +4146,11 @@ impl Tree {
             }
             GO_GENERATE_FILE | GO_GENERATE_PACKAGE => {
                 let scope = if command == GO_GENERATE_FILE {
-                    crate::golang::Scope::File
+                    crate::lang::go::golang::Scope::File
                 } else {
-                    crate::golang::Scope::Package
+                    crate::lang::go::golang::Scope::Package
                 };
-                if let Some(config) = paths.first().and_then(|p| crate::golang::generate(p, scope, &[])) {
+                if let Some(config) = paths.first().and_then(|p| crate::lang::go::golang::generate(p, scope, &[])) {
                     cx.emit(TreeEvent::Run(Box::new(config)));
                 }
             }
@@ -4125,9 +4165,9 @@ impl Tree {
             SWIFT_RESOLVE | SWIFT_UPDATE => {
                 if let Some(path) = paths.first() {
                     let operation = if command == SWIFT_RESOLVE {
-                        crate::swift::PackageOperation::Resolve
+                        crate::lang::native::swift::PackageOperation::Resolve
                     } else {
-                        crate::swift::PackageOperation::Update
+                        crate::lang::native::swift::PackageOperation::Update
                     };
                     cx.emit(TreeEvent::SwiftPackage(operation, path.clone()));
                 }
@@ -4137,9 +4177,9 @@ impl Tree {
                     cx.emit(TreeEvent::InstallDependencies(path.clone()));
                 }
             }
-            id if (DOTNET..DOTNET + crate::dotnetcmds::COMMANDS.len()).contains(&id) => {
+            id if (DOTNET..DOTNET + crate::lang::dotnet::dotnetcmds::COMMANDS.len()).contains(&id) => {
                 if let Some(path) = paths.first().cloned().or_else(|| self.solution_file()) {
-                    cx.emit(TreeEvent::Dotnet(crate::dotnetcmds::COMMANDS[id - DOTNET], path.clone()));
+                    cx.emit(TreeEvent::Dotnet(crate::lang::dotnet::dotnetcmds::COMMANDS[id - DOTNET], path.clone()));
                 }
             }
             SYNC_REQUIREMENTS => {
@@ -4262,7 +4302,7 @@ impl Tree {
             pane: self.panes.chosen.clone(),
             unity_meta_warnings: self.unity_meta_warnings,
         };
-        crate::session::ui_store(&self.backend.dirs.data, "tree", &options);
+        crate::app::session::ui_store(&self.backend.dirs.data, "tree", &options);
     }
 
     /// The shortcuts of Cut, Copy and Paste; in the name editor they belong to its text.
@@ -4307,15 +4347,15 @@ impl Tree {
         let root = self.root.clone().unwrap_or_default();
         let initial = dir.strip_prefix(&root).unwrap_or(&dir).display().to_string();
         let what = match paths.as_slice() {
-            [one] => crate::locale::message(
+            [one] => crate::app::locale::message(
                 if self.rows.iter().any(|r| &r.path == one && r.dir) { "directory '{name}'" } else { "file '{name}'" },
                 "name",
                 &one.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
             ),
-            many => crate::locale::message("{count} items", "count", &many.len().to_string()),
+            many => crate::app::locale::message("{count} items", "count", &many.len().to_string()),
         };
         let prompt = Prompt {
-            title: crate::locale::message(if cut { "Move {what}" } else { "Copy {what}" }, "what", &what),
+            title: crate::app::locale::message(if cut { "Move {what}" } else { "Copy {what}" }, "what", &what),
             body: "To directory:".into(),
             input: Some(initial),
             choices: vec![
@@ -4323,7 +4363,7 @@ impl Tree {
                     let typed = typed.unwrap_or_default();
                     let typed = typed.trim();
                     let dir = if typed.is_empty() { root.clone() } else { root.join(typed) };
-                    let dir = crate::links::join_path(&dir, "");
+                    let dir = crate::exec::links::join_path(&dir, "");
                     this.update(cx, |t, cx| {
                         if let Some(p) = paths.iter().find(|p| dir.starts_with(p)) {
                             let message = format!("Cannot place '{}' inside itself", p.display());
@@ -4345,8 +4385,9 @@ impl Tree {
         paths: Vec<PathBuf>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<Entity<crate::exportpages::ExportPagesDialog>> {
-        (!paths.is_empty()).then(|| crate::exportpages::open(&self.backend, self.overlay.clone(), paths, window, cx))
+    ) -> Option<Entity<crate::project::exportpages::ExportPagesDialog>> {
+        (!paths.is_empty())
+            .then(|| crate::project::exportpages::open(&self.backend, self.overlay.clone(), paths, window, cx))
     }
 
     pub fn find_usages(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
@@ -4603,7 +4644,7 @@ impl Render for Tree {
             cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
                 let p = *theme::palette(cx);
                 let q = this.query.to_lowercase();
-                let colors = crate::filecolor::resolver(&this.backend, cx);
+                let colors = crate::ui::filecolor::resolver(&this.backend, cx);
                 range
                     .filter_map(|i| this.rows.get(i).map(|row| (i, row)))
                     .map(|(i, row)| {
@@ -4680,7 +4721,7 @@ impl Render for Tree {
                             .cursor_pointer()
                             .when_some(
                                 (!selected)
-                                    .then(|| colors.tint(&row.path, crate::filecolor::Place::ProjectView, p.island))
+                                    .then(|| colors.tint(&row.path, crate::ui::filecolor::Place::ProjectView, p.island))
                                     .flatten(),
                                 |d, tint| d.bg(tint).rounded(metrics::control_radius()),
                             )
@@ -4845,7 +4886,7 @@ impl Render for Tree {
             .key_context("Tree")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::open_selected))
-            .on_action(cx.listener(|this, _: &crate::actions::ShowContextMenu, _, cx| this.menu_at_selection(cx)))
+            .on_action(cx.listener(|this, _: &crate::edit::actions::ShowContextMenu, _, cx| this.menu_at_selection(cx)))
             .on_action(cx.listener(|this, _: &Rename, window, cx| this.rename_selected(window, cx)))
             .on_action(cx.listener(|this, _: &gpui_kit::base::input::Undo, window, cx| {
                 if this.renamed.is_some() {

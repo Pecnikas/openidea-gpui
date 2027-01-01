@@ -2,10 +2,10 @@
 //! (`java.action.applyRefactoringCommand`): a pick list asks for the package, class, field or parameter, then the
 //! server checks the move and computes the edit.
 
-use crate::chooser::{Item, Picked};
-use crate::editor::DocView;
-use crate::javadlg::{Next, next};
-use crate::prompt::{Choice, Level, Prompt};
+use crate::edit::editor::DocView;
+use crate::lang::jvm::java::javadlg::{Next, next};
+use crate::ui::chooser::{Item, Picked};
+use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
 use ide_host::ops::lsp;
 use ide_lsp::types::{Command, ServerRefactored};
@@ -27,7 +27,7 @@ fn text(value: &Value, key: &str) -> String {
 pub fn package_rows(packages: Vec<Value>) -> Vec<(Item, Value)> {
     let row = |p: Value| {
         let name = text(&p, "displayName");
-        let label = if name.is_empty() { crate::locale::text("(default package)").to_string() } else { name };
+        let label = if name.is_empty() { crate::app::locale::text("(default package)").to_string() } else { name };
         (Item::new(label).detail(text(&p, "path")).icon("package"), p)
     };
     packages.into_iter().filter(|p| p["isParentOfSelectedFile"] != true).map(row).collect()
@@ -38,7 +38,7 @@ pub fn receiver_rows(targets: Vec<Value>) -> Vec<(Item, Value)> {
     let row = |t: Value| {
         let kind = if t["isField"] == true { "Field" } else { "Parameter" };
         let label = format!("{} {}", text(&t, "type"), text(&t, "name"));
-        (Item::new(label).detail(crate::locale::text(kind).to_string()), t)
+        (Item::new(label).detail(crate::app::locale::text(kind).to_string()), t)
     };
     targets.into_iter().map(row).collect()
 }
@@ -91,19 +91,19 @@ impl DocView {
         let arg = |i: usize| args.get(i).cloned().unwrap_or_default();
         let (params, moved) = (arg(1), arg(2));
         let name = text(&moved, "displayName");
-        let to_class = crate::locale::message("Move {name} to Class", "name", &name);
+        let to_class = crate::app::locale::message("Move {name} to Class", "name", &name);
         match arg(0).as_str().unwrap_or_default() {
             "changeSignature" => self.start_signature(window, cx),
             "moveFile" => {
                 let uri = text(&moved, "uri");
                 let path = ide_lsp::uri_to_path(&uri).unwrap_or_else(|| self.path.clone());
                 let file = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                let title = crate::locale::message("Move {name} to Package", "name", &file);
+                let title = crate::app::locale::message("Move {name} to Package", "name", &file);
                 let what = Move { kind: "moveResource", request: json!({ "sourceUris": [uri], "params": null }) };
                 self.java_destinations(what, title, "No packages to move the file to", package_rows, window, cx)
             }
             "moveInstanceMethod" => {
-                let title = crate::locale::message("Move Instance Method {name}", "name", &name);
+                let title = crate::app::locale::message("Move Instance Method {name}", "name", &name);
                 let none = "No fields or parameters to move the method to";
                 let what = Move::new("moveInstanceMethod", &params);
                 self.java_destinations(what, title, none, receiver_rows, window, cx)
@@ -121,8 +121,8 @@ impl DocView {
                 match (can("newFile"), can("class")) {
                     (true, true) => {
                         let rows = vec![
-                            Item::new(crate::locale::message("Move {name} to a new file", "name", &name)),
-                            Item::new(crate::locale::message("Move {name} to another class", "name", &name)),
+                            Item::new(crate::app::locale::message("Move {name} to a new file", "name", &name)),
+                            Item::new(crate::app::locale::message("Move {name} to another class", "name", &name)),
                         ];
                         let run = move |this: &mut Self, i: usize, window: &mut Window, cx: &mut Context<Self>| match i
                         {
@@ -214,7 +214,7 @@ impl DocView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(ws) = crate::workspace::Workspace::of_window(window, cx) else { return };
+        let Some(ws) = crate::shell::workspace::Workspace::of_window(window, cx) else { return };
         let view = cx.weak_entity();
         // The workspace may be the one that is calling: the list opens once it is free.
         window.defer(cx, move |window, cx| {
@@ -249,7 +249,9 @@ impl DocView {
         cx: &mut Context<Self>,
     ) {
         match next(answer) {
-            Next::Fail(why) => self.say(Level::Info, crate::locale::message("Cannot move: {why}", "why", &why), cx),
+            Next::Fail(why) => {
+                self.say(Level::Info, crate::app::locale::message("Cannot move: {why}", "why", &why), cx)
+            }
             Next::Apply(edit) => self.ask(
                 move |host, w, _, _, _| async move { lsp::apply_workspace_edit(&host, &w, edit).await },
                 |_, (), _, _| {},

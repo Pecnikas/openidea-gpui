@@ -3,7 +3,7 @@
 //! Thoughts, notices, plans and tool output are left out.
 
 use super::{AgentPanel, organize};
-use crate::prompt::Level;
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_agent::{AgentEntry, AgentQuestion, AgentSubagentStatus, AgentTask, AgentToolDiff, AgentToolStatus};
 use ide_host::ops;
@@ -327,7 +327,7 @@ impl AgentPanel {
                 let agent =
                     this.providers.iter().find(|p| p.id == task.provider).map_or(&task.provider, |p| &p.name).clone();
                 let Some(text) = conversation_markdown(task, &agent, &entries) else {
-                    let empty = crate::locale::text("This task has no messages to export").to_string();
+                    let empty = crate::app::locale::text("This task has no messages to export").to_string();
                     this.overlay.update(cx, |o, cx| o.notify_with(Level::Info, empty, Vec::new(), cx));
                     return;
                 };
@@ -343,11 +343,17 @@ impl AgentPanel {
                         let (level, text) = match written {
                             Ok(()) => {
                                 let path = path.display().to_string();
-                                (Level::Info, crate::locale::message("Conversation exported to {path}", "path", &path))
+                                (
+                                    Level::Info,
+                                    crate::app::locale::message("Conversation exported to {path}", "path", &path),
+                                )
                             }
                             Err(e) => {
                                 let e = e.message;
-                                (Level::Error, crate::locale::message("Cannot export the conversation: {e}", "e", &e))
+                                (
+                                    Level::Error,
+                                    crate::app::locale::message("Cannot export the conversation: {e}", "e", &e),
+                                )
                             }
                         };
                         this.overlay.update(cx, |o, cx| o.notify_with(level, text, Vec::new(), cx));

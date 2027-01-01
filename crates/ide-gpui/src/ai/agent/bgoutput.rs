@@ -1,7 +1,7 @@
 //! The output of a background command, below its row: followed while the command runs, readable until it is closed.
 
 use super::{AgentPanel, view};
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::*;
 use ide_agent::{AgentBackgroundOutput, AgentBackgroundTask};
@@ -128,7 +128,8 @@ impl AgentPanel {
 
     pub(super) fn output_view(&self, opened: &Opened, cx: &App) -> AnyElement {
         let p = *theme::palette(cx);
-        let note = |text: &str| div().px_4().text_color(p.fg_muted).child(crate::locale::text(text)).into_any_element();
+        let note =
+            |text: &str| div().px_4().text_color(p.fg_muted).child(crate::app::locale::text(text)).into_any_element();
         if opened.text.is_empty() {
             return note(match (opened.read, self.runs(&opened.task, &opened.background.id)) {
                 (Read::Loading, _) => "Loading\u{2026}",
@@ -147,7 +148,7 @@ impl AgentPanel {
         let list = uniform_list("agent-background-lines", rows, move |range, _, cx| {
             range
                 .map(|i| {
-                    let (text, runs) = view::colored(&lines[i], |n| crate::term::default_color(n, cx));
+                    let (text, runs) = view::colored(&lines[i], |n| crate::terminal::term::default_color(n, cx));
                     div().h(ROW).whitespace_nowrap().child(StyledText::new(text).with_highlights(runs))
                 })
                 .collect::<Vec<_>>()

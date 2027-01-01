@@ -1,8 +1,8 @@
 //! Refactor › Move › Move to File of vtsls: the command needs a target, chosen from tsserver's
 //! suggestions and the project's other files of the same language (`typescriptCommands.ts`).
 
-use crate::chooser::{Item, Picked};
-use crate::lsp::{Provider, Slot};
+use crate::code::lsp::{Provider, Slot};
+use crate::ui::chooser::{Item, Picked};
 use gpui_kit::*;
 use ide_lsp::types::Command;
 use std::collections::HashSet;
@@ -60,7 +60,7 @@ pub fn rows(root: &Path, from: &Path, suggested: &[PathBuf], project: &[PathBuf]
         .iter()
         .map(|(p, section)| {
             let name = label(p);
-            Item::new(name.clone()).icon(crate::icons::file_icon_name(&name)).section(*section)
+            Item::new(name.clone()).icon(crate::ui::icons::file_icon_name(&name)).section(*section)
         })
         .collect();
     (items, paths.into_iter().map(|(p, _)| p).collect())
@@ -86,7 +86,7 @@ pub fn choose(provider: Rc<Provider>, slot: Slot, len: usize, command: Command, 
         .spawn(cx, async move |cx| {
             let Ok((items, paths)) = ask.await else { return };
             cx.update(|window, cx| {
-                let Some(ws) = crate::workspace::Workspace::of_window(window, cx) else { return };
+                let Some(ws) = crate::shell::workspace::Workspace::of_window(window, cx) else { return };
                 let chooser = ws.read(cx).chooser().clone();
                 chooser.update(cx, |c, cx| {
                     c.show(

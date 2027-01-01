@@ -1,7 +1,7 @@
 //! The xUnit, NUnit and MSTest classes and methods of a C# file for the gutter's run icons (upstream
 //! `features/run/csharpTargets.ts`).
 
-use crate::targets::{Kind, Target};
+use crate::exec::targets::{Kind, Target};
 use regex::Regex;
 use std::sync::LazyLock;
 

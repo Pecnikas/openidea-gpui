@@ -3,9 +3,9 @@
 //! the old name back, shift-F6 again opens the dialog. The live edits stay out of the undo history and the old text is
 //! put back before the server renames, so the project-wide rename is one undoable edit computed against the original text.
 
-use crate::editor::DocView;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::theme;
+use crate::edit::editor::DocView;
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::theme;
 use gpui_kit::component::input::{RangeDecoration, RangeDecorationCollection, RangeDecorationStyle};
 use gpui_kit::*;
 use std::ops::Range;
@@ -86,7 +86,7 @@ pub fn start(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>)
                 return Ok(Found::Refused(why));
             }
             let fixture = match python {
-                true => crate::python::fixture_rename_target(&host, &w, doc, pos).await,
+                true => crate::lang::py::python::fixture_rename_target(&host, &w, doc, pos).await,
                 false => None,
             };
             let range = match fixture {
@@ -129,7 +129,7 @@ pub fn start(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>)
 /// The rename dialog of an element a plugin's policy applies to: each name is checked while it is typed.
 fn checked_dialog(view: &mut DocView, range: ide_core::Range, window: &mut Window, cx: &mut Context<DocView>) {
     let text = view.state.read(cx).text().clone();
-    let (from, to) = (crate::lsp::offset_of(&text, range.start), crate::lsp::offset_of(&text, range.end));
+    let (from, to) = (crate::code::lsp::offset_of(&text, range.start), crate::code::lsp::offset_of(&text, range.end));
     let old = text.slice(from..to).to_string();
     if old.is_empty() {
         return view.say(Level::Info, "This element can't be renamed".into(), cx);
@@ -137,7 +137,7 @@ fn checked_dialog(view: &mut DocView, range: ide_core::Range, window: &mut Windo
     let (rev, doc, backend, this) = (view.decor.rev, view.doc, view.backend.clone(), cx.entity().downgrade());
     const CHANGED: &str = "The file changed; rename cancelled";
     let editor = this.clone();
-    let check: crate::prompt::Validate = std::rc::Rc::new(move |name, cx| {
+    let check: crate::ui::prompt::Validate = std::rc::Rc::new(move |name, cx| {
         let same = |cx: &App| editor.upgrade().is_some_and(|v| v.read(cx).decor.rev == rev);
         if !same(cx) {
             return Task::ready(Some(CHANGED.to_owned()));
@@ -154,7 +154,7 @@ fn checked_dialog(view: &mut DocView, range: ide_core::Range, window: &mut Windo
         })
     });
     let prompt = Prompt {
-        title: crate::locale::message("Rename {name}", "name", &old),
+        title: crate::app::locale::message("Rename {name}", "name", &old),
         body: "Every reference is renamed.".into(),
         input: Some(old.clone()),
         choices: vec![
@@ -182,7 +182,8 @@ fn begin(
     cx: &mut Context<DocView>,
 ) {
     let text = view.state.read(cx).text().clone();
-    let offsets = |r: &ide_core::Range| crate::lsp::offset_of(&text, r.start)..crate::lsp::offset_of(&text, r.end);
+    let offsets =
+        |r: &ide_core::Range| crate::code::lsp::offset_of(&text, r.start)..crate::code::lsp::offset_of(&text, r.end);
     let primary = offsets(&primary);
     if primary.is_empty() {
         let old = view.word(cx);
@@ -330,7 +331,7 @@ pub fn hint(view: &DocView, cx: &App) -> Option<AnyElement> {
             .bg(p.elev)
             .text_size(theme::metrics::fs_small())
             .text_color(p.fg_subtle)
-            .child(crate::ctxmenu::key_names(&crate::locale::text(
+            .child(crate::shell::ctxmenu::key_names(&crate::app::locale::text(
                 "Rename in place: \u{21a9} to finish, \u{238b} to cancel, \u{21e7}F6 for more options",
             )))
             .into_any_element(),

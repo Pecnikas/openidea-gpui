@@ -113,7 +113,8 @@ impl Unlinked {
             if dir.is_empty() || !can_hold_project(&dir) {
                 return Ok(None);
             }
-            let skipped: BTreeMap<PathBuf, Vec<String>> = crate::session::ui_load(&data, SKIPPED).unwrap_or_default();
+            let skipped: BTreeMap<PathBuf, Vec<String>> =
+                crate::app::session::ui_load(&data, SKIPPED).unwrap_or_default();
             if skipped.get(&root).is_some_and(|s| is_skipped(&dir, s)) {
                 return Ok(None);
             }
@@ -172,24 +173,25 @@ impl Unlinked {
     fn skip(&mut self, cx: &mut Context<Self>) {
         let Some((root, dir)) = self.offered.take() else { return };
         let data = &self.backend.dirs.data;
-        let mut skipped: BTreeMap<PathBuf, Vec<String>> = crate::session::ui_load(data, SKIPPED).unwrap_or_default();
+        let mut skipped: BTreeMap<PathBuf, Vec<String>> =
+            crate::app::session::ui_load(data, SKIPPED).unwrap_or_default();
         skipped.entry(root).or_default().push(dir);
-        crate::session::ui_store(data, SKIPPED, &skipped);
+        crate::app::session::ui_store(data, SKIPPED, &skipped);
         cx.notify();
     }
 }
 
-pub fn banner(unlinked: &Entity<Unlinked>, cx: &mut Context<crate::editor::DocView>) -> Option<AnyElement> {
+pub fn banner(unlinked: &Entity<Unlinked>, cx: &mut Context<crate::edit::editor::DocView>) -> Option<AnyElement> {
     use gpui_kit::component::Sizable as _;
     use gpui_kit::component::button::Button;
     unlinked.read(cx).offered()?;
-    let p = *crate::theme::palette(cx);
+    let p = *crate::ui::theme::palette(cx);
     let button = |id: &'static str, label: &'static str, run: fn(&mut Unlinked, &mut Context<Unlinked>)| {
         let unlinked = unlinked.clone();
         Button::new(id)
             .debug_selector(move || id.into())
             .small()
-            .label(crate::locale::text(label))
+            .label(crate::app::locale::text(label))
             .on_click(move |_, _, cx| unlinked.update(cx, run))
     };
     Some(
@@ -202,8 +204,8 @@ pub fn banner(unlinked: &Entity<Unlinked>, cx: &mut Context<crate::editor::DocVi
             .px_3()
             .py_1()
             .bg(p.feedback_warning)
-            .child(crate::icons::icon("warning", px(16.), cx))
-            .child(div().flex_1().min_w_0().child(crate::locale::text("This project is not loaded")))
+            .child(crate::ui::icons::icon("warning", px(16.), cx))
+            .child(div().flex_1().min_w_0().child(crate::app::locale::text("This project is not loaded")))
             .child(button("unlinked-load", "Load Project", Unlinked::load))
             .child(button("unlinked-skip", "Skip", Unlinked::skip))
             .into_any_element(),

@@ -2,8 +2,8 @@
 
 pub mod properties;
 
-use crate::run::join_args;
-use crate::runtypes::Params;
+use crate::exec::run::join_args;
+use crate::exec::runtypes::Params;
 use ide_run::RunConfig;
 use ide_run::import::split_args;
 use serde_json::{Value, json};
@@ -183,7 +183,7 @@ impl Machine {
     }
 }
 
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
 use gpui_kit::*;
 use std::path::Path;
 
@@ -307,7 +307,7 @@ pub fn open_devtools(ws: &Workspace, page: &'static str, cx: &mut Context<Worksp
         let result = task.await;
         ws.update(cx, |ws, cx| match result {
             Ok(url) => cx.open_url(&url),
-            Err(e) => ws.notify(crate::prompt::Level::Error, e.message, cx),
+            Err(e) => ws.notify(crate::ui::prompt::Level::Error, e.message, cx),
         })
         .ok();
     })
@@ -315,7 +315,7 @@ pub fn open_devtools(ws: &Workspace, page: &'static str, cx: &mut Context<Worksp
 }
 
 pub fn banner(cx: &App) -> gpui_kit::AnyElement {
-    use crate::menus::*;
+    use crate::shell::menus::*;
     use gpui_kit::component::{Sizable as _, button::Button};
     use gpui_kit::*;
     type BannerAction = (&'static str, &'static str, fn() -> Box<dyn Action>);
@@ -332,7 +332,7 @@ pub fn banner(cx: &App) -> gpui_kit::AnyElement {
         .gap_2()
         .px_3()
         .py_1()
-        .child(crate::icons::icon("file-dart", px(16.), cx))
+        .child(crate::ui::icons::icon("file-dart", px(16.), cx))
         .children(actions.into_iter().map(|(id, label, action)| {
             Button::new(id).small().label(label).on_click(move |_, window, cx| window.dispatch_action(action(), cx))
         }))

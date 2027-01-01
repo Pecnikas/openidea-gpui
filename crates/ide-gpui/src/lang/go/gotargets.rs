@@ -2,8 +2,8 @@
 //! `t.Run` subtests with literal names and table-driven cases, and `main`. Comments and literal contents
 //! are tokens of their own, so braces and words inside them never count.
 
-use crate::gotablecases::{Case, Source};
-use crate::targets::{Kind, Target};
+use crate::exec::targets::{Kind, Target};
+use crate::lang::go::gotablecases::{Case, Source};
 
 pub(crate) struct Token {
     pub text: String,
@@ -578,7 +578,7 @@ fn generate(raw: &Raw) -> Option<String> {
 
 pub fn targets(text: &str) -> Vec<Target> {
     // `go generate -run` selects a directive by its text, so a repeated one cannot run alone.
-    let repeated = crate::golang::repeated_directives(text);
+    let repeated = crate::lang::go::golang::repeated_directives(text);
     let directives = scan(text)
         .iter()
         .filter_map(|r| Some(Target { row: r.line, kind: Kind::Generate, name: generate(r)?, path: Vec::new() }))

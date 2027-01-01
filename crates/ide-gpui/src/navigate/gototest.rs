@@ -3,11 +3,11 @@
 //! file's own `#[cfg(test)]` module) and the project's source and test roots. One match opens; several, or none, show a
 //! chooser whose last row creates a test from a template.
 
-use crate::headersource::{HEADERS, SOURCES};
-use crate::prompt::Level;
-use crate::quick::{Item, ItemRun};
-use crate::testcreate;
-use crate::workspace::Workspace;
+use crate::lang::native::headersource::{HEADERS, SOURCES};
+use crate::shell::workspace::Workspace;
+use crate::testing::testcreate;
+use crate::ui::prompt::Level;
+use crate::ui::quick::{Item, ItemRun};
 use gpui_kit::*;
 use ide_core::Pos;
 use ide_host::ops;
@@ -418,7 +418,7 @@ pub fn choices(
             "go" => go_package(text).unwrap_or_default(),
             _ => {
                 let rel_dir = rel(root, &dir).unwrap_or_default();
-                crate::newfile::jvm_package(&rel_dir, roots)
+                crate::project::newfile::jvm_package(&rel_dir, roots)
             }
         };
         let mut text = template(&test_name, &name, &package);
@@ -471,7 +471,7 @@ pub fn run(ws: &mut Workspace, create: bool, window: &mut Window, cx: &mut Conte
     let Some(root) = ws.project().map(|p| p.root.clone()) else { return };
     let (path, text, line) = {
         let v = view.read(cx);
-        (v.path.clone(), v.text(cx), crate::lsp::pos_at(v.state.read(cx).text(), v.state.read(cx).cursor()).line)
+        (v.path.clone(), v.text(cx), crate::code::lsp::pos_at(v.state.read(cx).text(), v.state.read(cx).cursor()).line)
     };
     let task = ws.backend().call(cx, {
         let (root, path, text) = (root.clone(), path.clone(), text.clone());
@@ -496,12 +496,12 @@ pub fn run(ws: &mut Workspace, create: bool, window: &mut Window, cx: &mut Conte
             let found = nearest_group(&root, &roots, &path, groups).unwrap_or_default();
             // Python: the function or method around the caret has its own test.
             let wanted = (ext_of(&path.to_string_lossy()) == "py")
-                .then(|| crate::pytestnav::wanted(&text, line, is_test_side(&root, &path, &roots)))
+                .then(|| crate::lang::py::pytestnav::wanted(&text, line, is_test_side(&root, &path, &roots)))
                 .flatten();
             let places: HashMap<PathBuf, Pos> = wanted.map_or_else(HashMap::new, |wanted| {
                 let place = |p: &PathBuf| {
                     let text = std::fs::read_to_string(p).ok()?;
-                    Some((p.clone(), crate::pytestnav::find(&text, &wanted)?))
+                    Some((p.clone(), crate::lang::py::pytestnav::find(&text, &wanted)?))
                 };
                 found.iter().filter_map(place).collect()
             });
@@ -668,7 +668,8 @@ fn create_python(
         Some(view) => Some(view.read(cx).text(cx)),
         None => std::fs::read_to_string(&test).ok(),
     };
-    let runner = testcreate::PyRunner::of(&crate::python::test_runner(ws.backend()), &project, existing.as_deref());
+    let runner =
+        testcreate::PyRunner::of(&crate::lang::py::python::test_runner(ws.backend()), &project, existing.as_deref());
     let members = testcreate::python_members(&text);
     let module = testcreate::python_module(&subject);
     let class = testcreate::module_class(&module);
@@ -723,7 +724,7 @@ fn write_python_test(
                     }
                     if runner == testcreate::PyRunner::Unittest && testcreate::python_class_conflict(&old, &class) {
                         let source = "A class named {name} already exists and is not a unittest.TestCase";
-                        ws.notify(Level::Warning, crate::locale::message(source, "name", &class), cx);
+                        ws.notify(Level::Warning, crate::app::locale::message(source, "name", &class), cx);
                         return Some(());
                     }
                     let new = testcreate::python_test_text((runner, &class), &module, &chosen, Some(&old));

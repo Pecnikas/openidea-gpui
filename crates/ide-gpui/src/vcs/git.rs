@@ -62,8 +62,8 @@ pub use worktrees::{
 };
 
 use crate::backend::{Backend, BackendEvent};
-use crate::prompt::{Choice, Level, Prompt};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Level, Prompt};
 use futures::StreamExt as _;
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffMode, DiffSide, DiffState};
 use gpui_kit::*;
@@ -208,7 +208,7 @@ pub struct Git {
     pub busy: Option<String>,
     /// The commit being made, which [`Self::cancel_commit`] stops with its hooks.
     committing: Option<(RequestId, CancellationToken)>,
-    /// Per `.gitignore`, the staged files it was last offered to unstage ([`crate::ignoredadd`]).
+    /// Per `.gitignore`, the staged files it was last offered to unstage ([`crate::vcs::ignoredadd`]).
     pub(crate) ignored_offered: std::collections::HashMap<PathBuf, std::collections::HashSet<PathBuf>>,
     /// The last line git printed during a remote operation.
     pub progress: String,
@@ -659,23 +659,23 @@ impl Git {
         let name = if let [one] = hit.as_slice() {
             one.rel_path.clone()
         } else {
-            crate::locale::message("{n} files", "n", &hit.len().to_string())
+            crate::app::locale::message("{n} files", "n", &hit.len().to_string())
         };
         let paths: Vec<PathBuf> = hit.iter().map(|c| c.path.0.clone()).collect();
         let body = if untracked {
-            crate::locale::message(
+            crate::app::locale::message(
                 "{name}: untracked files are deleted by a rollback; this cannot be undone.",
                 "name",
                 &name,
             )
         } else if paths.iter().all(|p| self.is_submodule(p)) {
-            crate::locale::message(
+            crate::app::locale::message(
                 "{name} goes back to the commit the project records; the files inside it are kept.",
                 "name",
                 &name,
             )
         } else {
-            crate::locale::message(
+            crate::app::locale::message(
                 "All uncommitted changes to {name} in the working tree are lost; this cannot be undone.",
                 "name",
                 &name,
@@ -683,7 +683,7 @@ impl Git {
         };
         let git = cx.entity();
         let prompt = Prompt {
-            title: crate::locale::message("Roll back {name}?", "name", &name),
+            title: crate::app::locale::message("Roll back {name}?", "name", &name),
             body,
             input: None,
             choices: vec![
@@ -710,7 +710,7 @@ impl Git {
     /// Get from Revision: writes and removes the files of `takes`, then says what went wrong, if anything did.
     pub fn get_from_revision(
         &mut self,
-        takes: Vec<crate::branchcompare::Take>,
+        takes: Vec<crate::vcs::branchcompare::Take>,
         then: impl FnOnce(Option<String>, &mut App) + 'static,
         cx: &mut Context<Self>,
     ) {
@@ -768,7 +768,7 @@ impl Git {
         if self.commit_block_for(&request.message, request.amend, include.len()).is_some() {
             return;
         }
-        let patterns = crate::todo::Pattern::all(&settings.todo);
+        let patterns = crate::navigate::todo::Pattern::all(&settings.todo);
         let base = if request.amend { "HEAD~1" } else { "HEAD" };
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let mut found = Vec::new();
@@ -781,7 +781,7 @@ impl Git {
                     text
                 };
                 let before = vcs::vcs_file_at(&host, &w, path.clone(), Some(base.into())).await.ok().flatten();
-                let items = crate::todo::new_items(before.as_deref(), &after, &patterns);
+                let items = crate::navigate::todo::new_items(before.as_deref(), &after, &patterns);
                 found.extend(items.into_iter().map(|(line, text)| (path.clone(), line, text)));
             }
             Ok(found)
@@ -821,16 +821,16 @@ impl Git {
             })
             .collect();
         if found.len() > 5 {
-            items.push(crate::locale::message("and {count} more", "count", &(found.len() - 5).to_string()));
+            items.push(crate::app::locale::message("and {count} more", "count", &(found.len() - 5).to_string()));
         }
         let (git, key) = (cx.entity(), self.key.clone());
         let prompt = Prompt {
             title: if found.len() == 1 {
-                crate::locale::text("1 TODO item found").to_string()
+                crate::app::locale::text("1 TODO item found").to_string()
             } else {
-                crate::locale::message("{count} TODO items found", "count", &found.len().to_string())
+                crate::app::locale::message("{count} TODO items found", "count", &found.len().to_string())
             },
-            body: crate::locale::message("The changes add:\n{items}", "items", &items.join("\n")),
+            body: crate::app::locale::message("The changes add:\n{items}", "items", &items.join("\n")),
             input: None,
             choices: vec![
                 Choice::new("Commit Anyway", move |_, window, cx| {
@@ -900,16 +900,16 @@ impl Git {
             })
             .collect();
         if large.len() > 5 {
-            names.push(crate::locale::message("and {count} more", "count", &(large.len() - 5).to_string()));
+            names.push(crate::app::locale::message("and {count} more", "count", &(large.len() - 5).to_string()));
         }
         let (git, key) = (cx.entity(), self.key.clone());
         let prompt = Prompt {
             title: if large.len() == 1 {
-                crate::locale::text("Commit a large file?").to_string()
+                crate::app::locale::text("Commit a large file?").to_string()
             } else {
-                crate::locale::message("Commit {count} large files?", "count", &large.len().to_string())
+                crate::app::locale::message("Commit {count} large files?", "count", &large.len().to_string())
             },
-            body: crate::locale::messages(
+            body: crate::app::locale::messages(
                 "Larger than {limit} MB: {files}.",
                 &[("limit", &limit_mb.to_string()), ("files", &names.join(", "))],
             ),
@@ -1000,7 +1000,7 @@ impl Git {
         let count = found.len();
         if count > 5 {
             found.truncate(5);
-            found.push(crate::locale::message("and {count} more", "count", &(count - 5).to_string()));
+            found.push(crate::app::locale::message("and {count} more", "count", &(count - 5).to_string()));
         }
         let (git, key) = (cx.entity(), self.key.clone());
         let mut choices = vec![Choice::new("Commit Anyway", move |_, _, cx| {
@@ -1018,8 +1018,8 @@ impl Git {
         }
         choices.push(Choice::cancel());
         let title = match count {
-            1 => crate::locale::text("A commit check found a problem").to_string(),
-            n => crate::locale::message("Commit checks found {count} problems", "count", &n.to_string()),
+            1 => crate::app::locale::text("A commit check found a problem").to_string(),
+            n => crate::app::locale::message("Commit checks found {count} problems", "count", &n.to_string()),
         };
         let prompt = Prompt { title, body: found.join("\n"), input: None, choices };
         if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
@@ -1080,14 +1080,14 @@ impl Git {
             (false, false, true) => "Amend commit partially failed",
         };
         let made: Vec<PathBuf> = made.iter().flatten().cloned().collect();
-        let mut lines = vec![crate::locale::text(title).to_string()];
+        let mut lines = vec![crate::app::locale::text(title).to_string()];
         for (text, roots) in [
             ("Stopped in {repositories}.", stopped.at.as_slice()),
             ("Completed in {repositories}.", &made),
             ("Not started in {repositories}.", &stopped.rest),
         ] {
             if !roots.is_empty() {
-                lines.push(crate::locale::message(text, "repositories", &self.repository_names(roots)));
+                lines.push(crate::app::locale::message(text, "repositories", &self.repository_names(roots)));
             }
         }
         if !cancelled {
@@ -1432,7 +1432,7 @@ impl Git {
         let workspace = self.workspace.clone();
         let view = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
             git.update(cx, |g, cx| g.show_update_info(cx));
-            workspace.update(cx, |w, cx| w.show_tool(crate::workspace::ToolId::Git, cx)).ok();
+            workspace.update(cx, |w, cx| w.show_tool(crate::shell::workspace::ToolId::Git, cx)).ok();
         });
         let text = format!("Updated by {how}: {count} {}", if count == 1 { "commit" } else { "commits" });
         overlay.update(cx, |o, cx| o.notify_with(Level::Info, text, vec![("View Commits", view)], cx));
@@ -1554,7 +1554,7 @@ impl Git {
         self.backend.call(cx, move |host, w| async move {
             let entries = ops::history::history_list_dir(&host, &w, path).await?.entries;
             let read = |id: String| ops::doc::history_content(&host, &w, id);
-            crate::difftab::block_revisions(&text, lines, entries, read).await
+            crate::vcs::difftab::block_revisions(&text, lines, entries, read).await
         })
     }
 
@@ -1616,7 +1616,7 @@ impl Git {
         self.backend.call(cx, move |host, w| async move {
             let old_path = old.unwrap_or_else(|| path.clone());
             let before = vcs::vcs_file_at(&host, &w, old_path, Some(from)).await.ok().flatten();
-            let after = if to == crate::difftab::WORKING_TREE {
+            let after = if to == crate::vcs::difftab::WORKING_TREE {
                 ops::blocking(move || match path.try_exists() {
                     Ok(false) => Ok(None),
                     _ => ide_vfs::load_text(&path).map(|f| Some(f.text)),
@@ -1641,9 +1641,9 @@ impl Git {
         cx: &App,
     ) -> Task<IdeResult<(Option<(ImageFormat, Vec<u8>)>, Option<(ImageFormat, Vec<u8>)>)>> {
         self.backend.call(cx, move |host, w| async move {
-            let decode = |url: Option<String>| url.as_deref().and_then(crate::difftab::decode_data_url);
+            let decode = |url: Option<String>| url.as_deref().and_then(crate::vcs::difftab::decode_data_url);
             let (from, to) = match (revs, staging) {
-                (Some((from, to)), _) => (from, Some(to).filter(|to| to != crate::difftab::WORKING_TREE)),
+                (Some((from, to)), _) => (from, Some(to).filter(|to| to != crate::vcs::difftab::WORKING_TREE)),
                 (None, Staging::Staged) => ("HEAD".into(), Some(":0".into())),
                 (None, Staging::Unstaged) => (":0".into(), None),
                 (None, Staging::All) => ("HEAD".into(), None),
@@ -1721,9 +1721,9 @@ impl Git {
                 ));
             };
             let text = if unstage {
-                (staged.text == to).then(|| crate::difftab::pick(&base, &to, |i| i != k))
+                (staged.text == to).then(|| crate::vcs::difftab::pick(&base, &to, |i| i != k))
             } else {
-                (staged.text == base).then(|| crate::difftab::pick(&base, &to, |i| i == k))
+                (staged.text == base).then(|| crate::vcs::difftab::pick(&base, &to, |i| i == k))
             };
             let text = text.ok_or_else(|| {
                 ide_core::IdeError::new(ErrorKind::Unavailable, "The index changed: the diff was reloaded")

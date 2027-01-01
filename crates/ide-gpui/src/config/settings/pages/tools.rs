@@ -3,9 +3,9 @@
 //! settings and open tabs take the view options at once; the proxy applies to the next request
 //! once written; automatic sync runs on startup and after a change (`settingsync.rs`).
 
-use crate::locale::Note;
-use crate::settings::rows::{Codec, Column, KEEPING_RECORDS, rows_with};
-use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::app::locale::Note;
+use crate::config::settings::rows::{Codec, Column, KEEPING_RECORDS, rows_with};
+use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
@@ -217,7 +217,7 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
     ]
 }
 
-const MAX_SCROLLBACK: u32 = crate::term::MAX_SCROLLBACK;
+const MAX_SCROLLBACK: u32 = crate::terminal::term::MAX_SCROLLBACK;
 
 const SSH_COLUMNS: &[Column] = &[
     ("name", "Name"),
@@ -377,7 +377,7 @@ impl Render for PasswordField {
 #[derive(Default)]
 struct SyncState {
     running: bool,
-    message: Option<(bool, crate::locale::Note)>,
+    message: Option<(bool, crate::app::locale::Note)>,
     /// The repository has settings this machine never synced: merge or replace.
     needs_choice: bool,
     /// The repository that asked for the choice.
@@ -407,11 +407,13 @@ fn webdav_password(draft: &Entity<Draft>, _: PageScope, window: &mut Window, cx:
     let current = current_repository(cx);
     let d = draft.read(cx);
     if current.is_empty() || d.saved("settingsSync.useWebdav", PageScope::Global) != true || d.modified() {
-        return div().child(crate::locale::text("Enable WebDAV and apply the URL and login first.")).into_any_element();
+        return div()
+            .child(crate::app::locale::text("Enable WebDAV and apply the URL and login first."))
+            .into_any_element();
     }
     let backend = d.backend().clone();
     let input = window.use_keyed_state(SharedString::from(format!("webdav-password-{current}")), cx, |window, cx| {
-        InputState::new(window, cx).masked(true).placeholder(crate::locale::text("Empty uses the saved password"))
+        InputState::new(window, cx).masked(true).placeholder(crate::app::locale::text("Empty uses the saved password"))
     });
     let running = cx.default_global::<SyncState>().running;
     div()
@@ -421,7 +423,7 @@ fn webdav_password(draft: &Entity<Draft>, _: PageScope, window: &mut Window, cx:
         .child(div().w(px(230.)).child(Input::new(&input).small()))
         .child(
             Button::new("webdav-check")
-                .label(crate::locale::text("Check Connection and Save"))
+                .label(crate::app::locale::text("Check Connection and Save"))
                 .small()
                 .disabled(running)
                 .on_click(move |_, window, cx| {
@@ -475,7 +477,7 @@ fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App
         let draft = draft.clone();
         Button::new(id)
             .debug_selector(move || id.to_owned())
-            .label(crate::locale::text(label))
+            .label(crate::app::locale::text(label))
             .small()
             .disabled(running || !configured || unsaved)
             .on_click(move |_, _, cx| sync(&draft, mode, cx))
@@ -496,7 +498,7 @@ fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App
         };
         let cancel = Button::new("settings-sync-overwrite-cancel")
             .debug_selector(|| "settings-sync-overwrite-cancel".into())
-            .label(crate::locale::text("Cancel"))
+            .label(crate::app::locale::text("Cancel"))
             .small()
             .on_click(|_, _, cx| {
                 cx.default_global::<SyncState>().overwrite = None;
@@ -504,7 +506,10 @@ fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App
             });
         row = row
             .child(
-                div().w_full().debug_selector(|| "settings-sync-question".into()).child(crate::locale::text(question)),
+                div()
+                    .w_full()
+                    .debug_selector(|| "settings-sync-question".into())
+                    .child(crate::app::locale::text(question)),
             )
             .child(button("settings-sync-overwrite", label, Some(mode)).danger())
             .child(cancel);
@@ -518,7 +523,7 @@ fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App
             let current = current.clone();
             Button::new(id)
                 .debug_selector(move || id.to_owned())
-                .label(crate::locale::text(label))
+                .label(crate::app::locale::text(label))
                 .small()
                 .disabled(running || !configured || unsaved)
                 .on_click(move |_, _, cx| {
@@ -540,9 +545,9 @@ fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App
             ));
     }
     let note = if running {
-        Some((muted, crate::locale::text("Syncing…").to_string()))
+        Some((muted, crate::app::locale::text("Syncing…").to_string()))
     } else if unsaved {
-        Some((muted, crate::locale::text("Apply your changes first.").to_string()))
+        Some((muted, crate::app::locale::text("Apply your changes first.").to_string()))
     } else {
         message.map(|(ok, note)| (if ok { muted } else { danger }, note.show()))
     };
@@ -610,7 +615,7 @@ fn sync(draft: &Entity<Draft>, mode: Option<SettingsSyncMode>, cx: &mut App) {
                         )
                     };
                     state.message = Some((true, text));
-                    crate::settingsync::synced(cx);
+                    crate::config::settingsync::synced(cx);
                     if result.settings_changed {
                         let backend = draft.read(cx).backend().clone();
                         draft.update(cx, |d, cx| {

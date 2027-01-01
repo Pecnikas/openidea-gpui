@@ -1,7 +1,7 @@
 //! Introduce ruleset in Show Context Actions (Alt+Enter) on declarations of a CSS, SCSS or Less rule: moves them to a
 //! new rule with the same selector, where that changes nothing of what the browser computes.
 
-use crate::pyintent::{Carried, stamp};
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use regex::Regex;
@@ -81,7 +81,7 @@ impl Parser<'_> {
             b'/' if rest.starts_with("/*") => rest[2..].find("*/")? + 4,
             b'/' if self.line_comments && rest.starts_with("//") => rest.find('\n').unwrap_or(rest.len()),
             b'"' | b'\'' => {
-                let end = crate::helm::string_end(rest.as_bytes(), 0);
+                let end = crate::edit::paint::helm::string_end(rest.as_bytes(), 0);
                 if end < 2 || rest.as_bytes()[end - 1] != rest.as_bytes()[0] {
                     return None;
                 }
@@ -558,7 +558,7 @@ impl CodeActionProvider for Intentions {
         if text.len() > 1 << 20 {
             return Task::ready(Ok(Vec::new()));
         }
-        let title = crate::locale::text("Introduce ruleset").to_string();
+        let title = crate::app::locale::text("Introduce ruleset").to_string();
         let language = self.language.clone();
         cx.background_spawn(async move {
             let Some((edits, caret)) = introduced(&text, range, &language) else { return Ok(Vec::new()) };
@@ -581,7 +581,7 @@ impl CodeActionProvider for Intentions {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        crate::pyintent::perform(state, action, window, cx);
+        crate::lang::py::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }
@@ -599,7 +599,7 @@ mod tests {
             if matches!(c, '|' | '«' | '»') { marks.push(text.len()) } else { text.push(c) }
         }
         let (edits, caret) = introduced(&text, marks[0]..*marks.last().unwrap(), language)?;
-        let mut out = crate::actions::splice(&text, &edits);
+        let mut out = crate::edit::actions::splice(&text, &edits);
         out.insert(caret, '|');
         Some(out)
     }

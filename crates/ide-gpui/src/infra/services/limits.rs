@@ -2,7 +2,7 @@
 //! for the next start; `devcontainer.json` and Compose files are never written.
 
 use super::*;
-use crate::locale;
+use crate::app::locale;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -206,7 +206,7 @@ impl Render for LimitsDialog {
             .text_size(metrics::fs_ui())
             .child(field("limits-cpus", "CPUs", &self.cpus))
             .child(field("limits-memory", "Memory (GB)", &self.memory))
-            .children(self.notes().into_iter().map(|note| crate::dialog::hint(note, cx)))
+            .children(self.notes().into_iter().map(|note| crate::ui::dialog::hint(note, cx)))
             .when_some(self.error.clone(), |d, e| {
                 d.child(div().debug_selector(|| "limits-error".into()).text_color(p.danger).child(e))
             });
@@ -237,7 +237,7 @@ impl Render for LimitsDialog {
             buttons.insert(0, remove.into_any_element());
         }
         let me = cx.weak_entity();
-        crate::dialog::modal(
+        crate::ui::dialog::modal(
             "limits-dialog",
             locale::message("Limits of {name}", "name", &self.container.name),
             px(420.),

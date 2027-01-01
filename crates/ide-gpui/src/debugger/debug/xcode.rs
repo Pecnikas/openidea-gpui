@@ -1,7 +1,7 @@
 //! Debug an Xcode scheme: on a simulator by attaching LLDB to the app suspended by simctl, on the Mac by
 //! launching what the run built under LLDB.
 use super::*;
-use crate::run::Exit;
+use crate::exec::run::Exit;
 use futures::channel::oneshot;
 use ide_core::RunId;
 use serde_json::json;
@@ -48,13 +48,13 @@ pub(crate) fn translated(message: &str) -> String {
         message.split_once(ide_run::xcode_mac::DEBUGGER_SAID).map_or((message, None), |(w, s)| (w, Some(s)));
     let why = ide_run::xcode_mac::TEXTS.iter().copied().chain([FAILED]).find_map(|text| {
         let values = values_of(text, why)?;
-        Some(crate::locale::messages(text, &values))
+        Some(crate::app::locale::messages(text, &values))
     });
     match (why, said) {
         (None, _) => message.to_owned(),
         (Some(why), None) => why,
         (Some(why), Some(said)) => {
-            format!("{why}\n{}", crate::locale::message("The debugger said: {text}", "text", said))
+            format!("{why}\n{}", crate::app::locale::message("The debugger said: {text}", "text", said))
         }
     }
 }
@@ -82,7 +82,7 @@ impl Debugger {
         cx: &mut Context<Self>,
     ) {
         if !ide_run::xcode::host_supported() {
-            return self.fail(crate::locale::text("Xcode schemes are debugged on macOS only.").to_string(), cx);
+            return self.fail(crate::app::locale::text("Xcode schemes are debugged on macOS only.").to_string(), cx);
         }
         self.starting = true;
         let stale: Vec<_> = self
@@ -208,13 +208,13 @@ mod tests {
 
     #[test]
     fn the_hosts_reasons_are_shown_in_russian() {
-        crate::locale::set("ru");
+        crate::app::locale::set("ru");
         let shown = ide_run::xcode_mac::TEXTS.map(|t| (t, translated(&t.replace('{', "<").replace('}', ">"))));
         let failed = translated(FAILED);
         let refused = format!("{}{}no", ide_run::xcode_mac::NO_LLDB_DAP, ide_run::xcode_mac::DEBUGGER_SAID);
         let refused = translated(&refused);
         let other = translated("something else");
-        crate::locale::set("en");
+        crate::app::locale::set("en");
         for (english, russian) in shown {
             let names = english.split('{').skip(1).map(|rest| rest.split_once('}').unwrap().0);
             for name in names {

@@ -2,8 +2,8 @@
 
 use super::transport::{Connected, Port, Prepared, Target, Transport, Tunnel};
 use super::{container, ssh};
+use crate::app::locale;
 use crate::backend::Backend;
-use crate::locale;
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::*;

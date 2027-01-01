@@ -63,7 +63,7 @@ pub fn local_file(path: &Path, uses: &str) -> Option<PathBuf> {
         Some(root) => root,
         None => path.ancestors().skip(1).find(|dir| dir.join(".git").exists())?,
     };
-    let place = crate::links::join_path(root, local);
+    let place = crate::exec::links::join_path(root, local);
     // In the runner's order: the first one is the action.
     let itself = is_yaml(&place).then(|| place.clone());
     let files = itself.into_iter().chain(["action.yml", "action.yaml", "Dockerfile"].map(|name| place.join(name)));

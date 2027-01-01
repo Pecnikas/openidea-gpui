@@ -31,7 +31,7 @@ fn remember_bounds(data: &Path, window: &Window) {
     let WindowBounds::Windowed(b) = window.window_bounds() else { return };
     if b.size.width >= MIN_SIZE.width && b.size.height >= MIN_SIZE.height {
         let saved: Saved = [b.origin.x, b.origin.y, b.size.width, b.size.height].map(f32::from);
-        crate::session::ui_store(data, BOUNDS_KEY, &saved);
+        crate::app::session::ui_store(data, BOUNDS_KEY, &saved);
     }
 }
 
@@ -46,8 +46,8 @@ impl Render for DetachedTerminal {
             .text_color(palette.fg)
             .text_sm()
             .key_context("Workspace")
-            .on_action(cx.listener(|_, _: &crate::menus::DockTerminal, window, _| window.remove_window()))
-            .on_action(cx.listener(|this, _: &crate::menus::ViewTerminal, window, cx| {
+            .on_action(cx.listener(|_, _: &crate::shell::menus::DockTerminal, window, _| window.remove_window()))
+            .on_action(cx.listener(|this, _: &crate::shell::menus::ViewTerminal, window, cx| {
                 focus(&this.panel, window, cx);
             }))
             .child(
@@ -57,11 +57,11 @@ impl Render for DetachedTerminal {
                     .justify_between()
                     .px_2()
                     .py_1()
-                    .child(crate::locale::text("Terminal"))
+                    .child(crate::app::locale::text("Terminal"))
                     .child(
                         Button::new("terminal-dock")
                             .small()
-                            .label(crate::locale::text("Dock Terminal"))
+                            .label(crate::app::locale::text("Dock Terminal"))
                             .on_click(|_, window, _| window.remove_window()),
                     ),
             )
@@ -142,10 +142,10 @@ impl Workspace {
                 return;
             }
             let screens: Vec<_> = cx.displays().iter().map(|d| d.bounds()).collect();
-            let bounds = opening_bounds(crate::session::ui_load(&data, BOUNDS_KEY), &screens);
+            let bounds = opening_bounds(crate::app::session::ui_load(&data, BOUNDS_KEY), &screens);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
-                app_id: crate::titlebar::app_id(),
+                app_id: crate::shell::titlebar::app_id(),
                 ..Default::default()
             };
             let opened = gpui_kit::open_window(options, cx, |window, cx| {

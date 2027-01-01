@@ -2,8 +2,8 @@
 //! an editable table of user variables, Copy / Paste, and the inherited system variables.
 
 use crate::backend::Backend;
-use crate::run::parse_env;
-use crate::theme::{self, metrics};
+use crate::exec::run::parse_env;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};

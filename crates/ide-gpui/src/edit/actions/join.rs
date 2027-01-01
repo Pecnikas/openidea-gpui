@@ -1,7 +1,7 @@
 //! What Join Lines leaves out where two lines meet: the backslash that continued a line, and the quotes between the
 //! halves of one string.
 
-use crate::literals::{Kind, Literals};
+use crate::edit::literals::{Kind, Literals};
 use regex::Regex;
 use std::collections::HashMap;
 use std::ops::Range;

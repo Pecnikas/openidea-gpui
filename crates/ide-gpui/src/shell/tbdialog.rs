@@ -2,10 +2,10 @@
 //! right groups of the title bar, reordered by dragging them or with Move Up / Move Down, removed, added back, and
 //! Restore Defaults. OK saves `appearance.mainToolbar`.
 
-use crate::icons;
-use crate::theme::{self, metrics};
-use crate::toolbar;
-use crate::workspace::Workspace;
+use crate::shell::toolbar;
+use crate::shell::workspace::Workspace;
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::base::actions::{Cancel, Confirm};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

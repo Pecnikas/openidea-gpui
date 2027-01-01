@@ -2,7 +2,7 @@
 //! for what the sample leaves open, and which of those the crate that owns the file can use (read from its
 //! Cargo.toml, which is never changed).
 
-use crate::jsontypes::{Choice, Field, Lang, Tree, Ty, Why, order, top_level};
+use crate::lang::json::jsontypes::{Choice, Field, Lang, Tree, Ty, Why, order, top_level};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -301,7 +301,7 @@ fn crate_support(file: &Path) -> Option<(bool, bool, bool)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::jsontypes::parse;
+    use crate::lang::json::jsontypes::parse;
 
     const SAMPLE: &str = r#"{
         "id": 1, "type": "user", "self": true, "user-name": "a", "userName": "b", "Content-Type": "x",

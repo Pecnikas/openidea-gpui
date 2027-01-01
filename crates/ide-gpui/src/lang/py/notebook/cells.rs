@@ -1,7 +1,7 @@
 //! Split Cell, Merge Cell Above / Below and running the cells above or from the selected one on, from the menu of a cell.
 
 use super::*;
-use crate::ctxpop::{self, Row};
+use crate::ui::ctxpop::{self, Row};
 use gpui_kit::component::input::default_context_menu;
 use gpui_kit::component::native_menu::NativeMenu;
 
@@ -28,7 +28,7 @@ pub(super) fn editor_menu(
         let Some(view) = view.upgrade() else { return menu };
         let enabled = view.read(cx).cell_actions();
         for (i, label) in ACTIONS.into_iter().enumerate() {
-            menu = menu.menu_with_disabled(crate::locale::text(label), !enabled[i], action(i));
+            menu = menu.menu_with_disabled(crate::app::locale::text(label), !enabled[i], action(i));
         }
         menu
     }

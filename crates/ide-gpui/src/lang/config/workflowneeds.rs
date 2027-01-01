@@ -1,7 +1,7 @@
 //! `needs:` of a GitHub Actions workflow that can never be met: a job the workflow does not have, and jobs that wait
 //! for each other.
 
-use crate::editor::DocView;
+use crate::edit::editor::DocView;
 use gpui_kit::{Context, Task};
 use ide_host::formats::needs::{self, Problems};
 use std::path::Path;
@@ -17,7 +17,7 @@ pub fn applies(path: &Path) -> bool {
 }
 
 fn problems(text: &str) -> Problems {
-    needs::problems(crate::smartkeys::syntax(), text, &crate::locale::message)
+    needs::problems(crate::edit::typing::smartkeys::syntax(), text, &crate::app::locale::message)
 }
 
 /// Checks the file again once the text has rested (`now`: at once).

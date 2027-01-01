@@ -4,9 +4,9 @@
 //! through pip (or `uv pip --python`, `conda install`), as the host's `sdk_python_pip` does it.
 
 use crate::backend::{Backend, BackendEvent};
-use crate::editor::EditorArea;
-use crate::prompt::{Choice, Level, Overlay, Prompt};
-use crate::theme::{self, metrics};
+use crate::edit::editor::EditorArea;
+use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
+use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use gpui_kit::component::button::ButtonVariants as _;
@@ -79,11 +79,12 @@ impl Row {
 fn row_ops(row: &Row) -> Vec<(Op, String)> {
     match row {
         Row::Installed { latest, .. } => {
-            let upgrade =
-                latest.as_ref().map(|l| (Op::Upgrade, crate::locale::message("Upgrade to {version}", "version", l)));
-            upgrade.into_iter().chain([(Op::Uninstall, crate::locale::text("Uninstall").to_string())]).collect()
+            let upgrade = latest
+                .as_ref()
+                .map(|l| (Op::Upgrade, crate::app::locale::message("Upgrade to {version}", "version", l)));
+            upgrade.into_iter().chain([(Op::Uninstall, crate::app::locale::text("Uninstall").to_string())]).collect()
         }
-        Row::Pypi { .. } => vec![(Op::Install, crate::locale::text("Install").to_string())],
+        Row::Pypi { .. } => vec![(Op::Install, crate::app::locale::text("Install").to_string())],
     }
 }
 
@@ -185,7 +186,7 @@ pub struct PackagesPanel {
     backend: Backend,
     editors: Entity<EditorArea>,
     overlay: Entity<Overlay>,
-    workspace: WeakEntity<crate::workspace::Workspace>,
+    workspace: WeakEntity<crate::shell::workspace::Workspace>,
     pub query: Entity<InputState>,
     /// The folder of the active file, which picks the interpreter as runs do.
     near: Option<PathBuf>,
@@ -227,7 +228,7 @@ pub struct PackagesPanel {
     generation: u64,
     /// Reads the packages; dropped with the interpreter they are of, which stops the request on the host.
     listing: Option<Task<()>>,
-    requests: crate::lsp::Slot,
+    requests: crate::code::lsp::Slot,
     started: bool,
     search: Option<Task<()>>,
     details: Option<Task<()>>,
@@ -240,7 +241,7 @@ impl PackagesPanel {
         backend: Backend,
         editors: Entity<EditorArea>,
         overlay: Entity<Overlay>,
-        workspace: WeakEntity<crate::workspace::Workspace>,
+        workspace: WeakEntity<crate::shell::workspace::Workspace>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -771,7 +772,7 @@ fn icon_button(id: &'static str, name: &'static str, tip: &'static str, cx: &App
         .cursor_pointer()
         .hover(|d| d.bg(p.hover))
         .tooltip(theme::tooltip(tip.to_owned()))
-        .child(crate::icons::icon(name, metrics::ICON, cx))
+        .child(crate::ui::icons::icon(name, metrics::ICON, cx))
 }
 
 fn chip(id: String, label: String, on: bool, cx: &App) -> Stateful<Div> {
@@ -955,7 +956,8 @@ impl PackagesPanel {
                     icon_button("packages-sync-requirements", "download", "Sync Requirements from Imports\u{2026}", cx)
                         .when(self.python.is_some(), |d| {
                             d.on_click(|_, window, cx| {
-                                window.dispatch_action(Box::new(crate::reqsync::SyncRequirements), cx)
+                                window
+                                    .dispatch_action(Box::new(crate::lang::py::packages::reqsync::SyncRequirements), cx)
                             })
                         }),
                 )
@@ -1240,10 +1242,10 @@ impl Render for PackagesPanel {
             let items: Vec<_> = ops
                 .iter()
                 .enumerate()
-                .map(|(i, (_, label))| crate::ctxpop::Row::data(i, label.clone()).when(!busy))
+                .map(|(i, (_, label))| crate::ui::ctxpop::Row::data(i, label.clone()).when(!busy))
                 .collect();
             let (pick, close) = (cx.entity(), cx.entity());
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "package-menu",
                 at,
                 &items,

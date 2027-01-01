@@ -3,11 +3,11 @@
 //! memray, dotnet-trace, perf) and opens what it recorded in a Profiler tab: a flame graph, the call tree and the
 //! method list. Saved snapshots (`.cpuprofile`, `pstats`, `.jfr`) open there too.
 
-use crate::jvmagent;
-use crate::lsp::Intel;
-use crate::prompt::Level;
-use crate::theme;
-use crate::workspace::{ToolId, Workspace};
+use crate::code::lsp::Intel;
+use crate::lang::jvm::jvmagent;
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::prompt::Level;
+use crate::ui::theme;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -192,7 +192,7 @@ pub async fn prepare(
     let config = if config.kind == "dotnet" && mode == ProfileMode::Cpu {
         dotnet_config(host, root.clone(), config).await?
     } else {
-        crate::python::with_project_interpreter(host, window, config).await
+        crate::lang::py::python::with_project_interpreter(host, window, config).await
     };
     host.blocking(move || {
         let out = ide_run::wrap::new_output_dir(&cache, KEEP_RUNS)?;
@@ -242,7 +242,7 @@ pub fn run(ws: &mut Workspace, config: RunConfig, mode: ProfileMode, cx: &mut Co
     if config.kind == "dotnet" && mode == ProfileMode::Cpu && supports(&config) {
         let (run, weak, steps) = (ws.run_bar().read(cx).run().clone(), cx.entity().downgrade(), config.clone());
         cx.defer(move |cx| {
-            let then = move |_: &mut crate::run::Run, _: RunConfig, cx: &mut Context<crate::run::Run>| {
+            let then = move |_: &mut crate::exec::run::Run, _: RunConfig, cx: &mut Context<crate::exec::run::Run>| {
                 let start = move |cx: &mut App| drop(weak.update(cx, |w, cx| start(w, config, mode, cx)));
                 cx.defer(start);
             };
@@ -262,7 +262,7 @@ fn start(ws: &mut Workspace, config: RunConfig, mode: ProfileMode, cx: &mut Cont
         ws.update(cx, |w, cx| match plan {
             Err(e) if matches!(&e.data, Some(ide_core::error::ErrorData::Tool { missing: true, .. })) => {
                 let text = "Profiling needs the .NET tool dotnet-trace.";
-                let text = crate::locale::text(text).to_string();
+                let text = crate::app::locale::text(text).to_string();
                 w.tool_prompts()
                     .clone()
                     .update(cx, |t, cx| t.offer_tool(DOTNET_TRACE.to_owned(), Level::Warning, text, cx));
@@ -312,9 +312,9 @@ fn offer_install(
     (config, mode): (RunConfig, ProfileMode),
     cx: &mut Context<Workspace>,
 ) {
-    let install = install.map(|i| crate::toolprompt::install_config(tool, i.command, i.args, i.cwd));
+    let install = install.map(|i| crate::code::toolprompt::install_config(tool, i.command, i.args, i.cwd));
     let again = Rc::new(move |w: &mut Workspace, cx: &mut Context<Workspace>| run(w, config.clone(), mode, cx));
-    crate::toolprompt::offer_install_then(
+    crate::code::toolprompt::offer_install_then(
         w,
         format!("{tool} is not installed. {message}"),
         install,
@@ -426,7 +426,7 @@ fn offer_debug_info(
         return w.notify(Level::Info, note, cx);
     };
     let weak = cx.entity().downgrade();
-    let action: crate::toolprompt::Handler = Rc::new(move |_, cx| {
+    let action: crate::code::toolprompt::Handler = Rc::new(move |_, cx| {
         let config = config.clone();
         weak.update(cx, |w, cx| run(w, config, mode, cx)).ok();
     });
@@ -505,7 +505,7 @@ fn open(w: &mut Workspace, name: String, profile: Profile, spec: Option<ProfileS
         view.source = spec.filter(|s| matches!(s, ProfileSpec::PythonRun { .. })).map(|s| (ws, s));
         view
     });
-    let tab = crate::editor::ViewTab {
+    let tab = crate::edit::editor::ViewTab {
         key: format!("profile:{serial}"),
         title: format!("{name} Profile").into(),
         icon: "profile",
@@ -519,7 +519,7 @@ fn open(w: &mut Workspace, name: String, profile: Profile, spec: Option<ProfileS
 /// `812 ms`, `1,204 samples`, `3.1 MB`.
 pub fn weight(w: f64, unit: &str) -> String {
     match unit {
-        "bytes" => crate::debug::size(w as u64),
+        "bytes" => crate::debugger::debug::size(w as u64),
         "ms" if w >= 10_000. => format!("{:.1} s", w / 1000.),
         "ms" => format!("{} ms", w.round() as u64),
         _ => format!("{} {unit}", w.round() as u64),
@@ -765,7 +765,7 @@ impl ProfilerView {
                     cx.notify();
                 }
                 Err(e) => {
-                    let text = format!("{}: {}", crate::locale::text("Couldn't show that thread"), e.message);
+                    let text = format!("{}: {}", crate::app::locale::text("Couldn't show that thread"), e.message);
                     ws.update(cx, |w, cx| w.notify(Level::Error, text, cx)).ok();
                 }
             })
@@ -777,7 +777,7 @@ impl ProfilerView {
     fn thread_label(&self, thread: Option<u32>) -> String {
         match thread.and_then(|id| self.profile.threads.iter().find(|t| t.id == id)) {
             Some(t) => format!("{} ({})", t.name, weight(t.total * 1000., "ms")),
-            None => crate::locale::text("All threads merged").to_string(),
+            None => crate::app::locale::text("All threads merged").to_string(),
         }
     }
 
@@ -785,9 +785,9 @@ impl ProfilerView {
         let ids: Vec<Option<u32>> =
             std::iter::once(None).chain(self.profile.threads.iter().map(|t| Some(t.id))).collect();
         let rows: Vec<_> =
-            ids.iter().enumerate().map(|(i, id)| crate::ctxpop::Row::data(i, self.thread_label(*id))).collect();
+            ids.iter().enumerate().map(|(i, id)| crate::ui::ctxpop::Row::data(i, self.thread_label(*id))).collect();
         let (pick, close) = (cx.entity(), cx.entity());
-        crate::ctxpop::menu(
+        crate::ui::ctxpop::menu(
             "prof-thread",
             at,
             &rows,
@@ -979,7 +979,7 @@ impl Render for ProfilerView {
                 )
             })
             .when_some(self.focused.filter(|_| self.pane == Pane::Tree), |d, node| {
-                let text = crate::locale::message("Focused on {name}", "name", self.name(node));
+                let text = crate::app::locale::message("Focused on {name}", "name", self.name(node));
                 d.child(div().min_w_0().truncate().text_color(p.fg_muted).child(text)).child(
                     div()
                         .id("prof-reset-focus")
@@ -1012,8 +1012,8 @@ impl Render for ProfilerView {
                         .cursor_pointer()
                         .hover(|d| d.bg(p.toolbar_hover))
                         .child(div().truncate().child(self.thread_label(self.thread)))
-                        .child(crate::icons::icon("chevron-down", theme::metrics::ICON, cx))
-                        .tooltip(theme::tooltip(crate::locale::text("Thread").to_string()))
+                        .child(crate::ui::icons::icon("chevron-down", theme::metrics::ICON, cx))
+                        .tooltip(theme::tooltip(crate::app::locale::text("Thread").to_string()))
                         .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
                             this.thread_menu = Some(e.position());
                             cx.notify();
@@ -1024,10 +1024,10 @@ impl Render for ProfilerView {
         let threads = self.thread_menu.map(|at| self.thread_menu(at, cx));
         let menu = self.menu.map(|(at, node)| {
             let (pick, close) = (cx.entity(), cx.entity());
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "prof-menu",
                 at,
-                &[crate::ctxpop::Row::item(0, "Focus on Subtree")],
+                &[crate::ui::ctxpop::Row::item(0, "Focus on Subtree")],
                 move |_| {
                     let view = pick.clone();
                     Box::new(move |_, _, cx| {

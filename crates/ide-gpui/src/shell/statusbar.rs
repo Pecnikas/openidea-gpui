@@ -3,19 +3,19 @@
 //! "..." popup, and a popup per widget.
 
 use crate::backend::{Backend, BackendEvent};
-use crate::editor::{DocView, EditorArea};
-use crate::git::GitBar;
-use crate::icons;
-use crate::indent::Indent;
-use crate::lsp::Intel;
-use crate::prompt::{Choice, Level, Overlay, Prompt};
-use crate::python::{Interpreters, InterpretersEvent};
-use crate::quick::Mode;
-use crate::rubies::{Rubies, RubiesEvent};
-use crate::theme::{self, metrics};
-use crate::titlebar::{popup_frame, popup_row, popup_rule};
-use crate::workspace::ToolId;
-use crate::workspace::Workspace;
+use crate::code::lsp::Intel;
+use crate::edit::editor::{DocView, EditorArea};
+use crate::edit::indent::Indent;
+use crate::lang::py::python::{Interpreters, InterpretersEvent};
+use crate::lang::ruby::rubies::{Rubies, RubiesEvent};
+use crate::shell::titlebar::{popup_frame, popup_row, popup_rule};
+use crate::shell::workspace::ToolId;
+use crate::shell::workspace::Workspace;
+use crate::ui::icons;
+use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
+use crate::ui::quick::Mode;
+use crate::ui::theme::{self, metrics};
+use crate::vcs::git::GitBar;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -141,7 +141,9 @@ impl Item {
 
 /// Whether `appearance.statusBarWidgets` shows the memory indicator (hidden by default, as on the web).
 fn memory_shown(cx: &App) -> bool {
-    Backend::appearance(cx).and_then(|a| a.status_bar_widgets.get(crate::memory::WIDGET).copied()).unwrap_or(false)
+    Backend::appearance(cx)
+        .and_then(|a| a.status_bar_widgets.get(crate::shell::memory::WIDGET).copied())
+        .unwrap_or(false)
 }
 
 /// The items that go into the overflow popup: the lowest priorities first, until the rest and the
@@ -295,11 +297,11 @@ pub struct StatusBar {
     mcp: Option<Result<u16, String>>,
     /// Asks for `mcp` every few seconds; `None` while the settings keep the server off.
     mcp_poll: Option<gpui_kit::Task<()>>,
-    venv: Option<Entity<crate::venv::VenvDialog>>,
+    venv: Option<Entity<crate::lang::py::packages::venv::VenvDialog>>,
     /// The memory indicator: shown, its last reading and the task that keeps reading.
     memory_shown: bool,
-    memory: Option<crate::memory::Sample>,
-    machine: crate::memory::Machine,
+    memory: Option<crate::shell::memory::Sample>,
+    machine: crate::shell::memory::Machine,
     memory_poll: Option<gpui_kit::Task<()>>,
     collected: usize,
     /// The status bar menu (right click): where it opened.
@@ -316,7 +318,7 @@ pub struct StatusBar {
     widths: RefCell<Widths>,
     _subscription: Subscription,
     /// The connection of a remote window.
-    remote: Option<Entity<crate::remote::RemoteSession>>,
+    remote: Option<Entity<crate::infra::remote::RemoteSession>>,
 }
 
 impl StatusBar {
@@ -329,7 +331,7 @@ impl StatusBar {
         self.hint.as_deref()
     }
 
-    pub fn set_remote(&mut self, session: Entity<crate::remote::RemoteSession>, cx: &mut Context<Self>) {
+    pub fn set_remote(&mut self, session: Entity<crate::infra::remote::RemoteSession>, cx: &mut Context<Self>) {
         self.remote = Some(session);
         cx.notify();
     }
@@ -455,7 +457,7 @@ impl StatusBar {
     /// Reads the MCP server's state while the settings turn it on. The host applies a setting before it reports the
     /// change, so a server that is off has already stopped and has nothing to tell.
     fn follow_mcp(&mut self, cx: &mut Context<Self>) {
-        if !crate::mcp::watched(&self.backend) {
+        if !crate::ai::mcp::watched(&self.backend) {
             self.mcp_poll = None;
             if self.mcp.take().is_some() {
                 cx.notify();
@@ -465,7 +467,7 @@ impl StatusBar {
         // Started anew when it already runs: another port or a failed start shows at once.
         self.mcp_poll = Some(cx.spawn(async move |this, cx| {
             loop {
-                let Ok(task) = this.update(cx, |this, cx| crate::mcp::status(&this.backend, cx)) else { break };
+                let Ok(task) = this.update(cx, |this, cx| crate::ai::mcp::status(&this.backend, cx)) else { break };
                 let shown = match task.await {
                     Ok(s) if s.running => s.port.map(Ok),
                     Ok(s) => s.error.map(Err),
@@ -503,14 +505,14 @@ impl StatusBar {
         self.memory_poll = shown.then(|| {
             cx.spawn(async move |this, cx| {
                 loop {
-                    let sample = cx.background_executor().spawn(async { crate::memory::sample() }).await;
+                    let sample = cx.background_executor().spawn(async { crate::shell::memory::sample() }).await;
                     let machine = this.update(cx, |this, cx| {
                         this.backend.call(cx, |host, window| async move {
                             ide_host::ops::host_metrics::host_metrics(&host, &window, false).await
                         })
                     });
                     let Ok(machine) = machine else { return };
-                    let machine = machine.await.map(|m| crate::memory::Machine::of(&m)).unwrap_or_default();
+                    let machine = machine.await.map(|m| crate::shell::memory::Machine::of(&m)).unwrap_or_default();
                     if this
                         .update(cx, |this, cx| {
                             this.memory = sample;
@@ -521,7 +523,7 @@ impl StatusBar {
                     {
                         return;
                     }
-                    cx.background_executor().timer(crate::memory::INTERVAL).await;
+                    cx.background_executor().timer(crate::shell::memory::INTERVAL).await;
                 }
             })
         });
@@ -533,7 +535,7 @@ impl StatusBar {
 
     /// The memory indicator's click: frees what the allocator holds back and reads again.
     pub fn collect_memory(&mut self, cx: &mut Context<Self>) {
-        let task = cx.background_executor().spawn(async { crate::memory::collect() });
+        let task = cx.background_executor().spawn(async { crate::shell::memory::collect() });
         cx.spawn(async move |this, cx| {
             let (before, after) = task.await;
             this.update(cx, |this, cx| {
@@ -542,7 +544,7 @@ impl StatusBar {
                     this.memory = after.or(this.memory);
                 }
                 if let (Some(before), Some(after)) = (before, after) {
-                    let text = crate::memory::released(before, after);
+                    let text = crate::shell::memory::released(before, after);
                     this.overlay.update(cx, |o, cx| o.notify(Level::Info, text, cx));
                 }
                 cx.notify();
@@ -552,7 +554,7 @@ impl StatusBar {
         .detach();
     }
 
-    pub fn memory(&self) -> Option<crate::memory::Sample> {
+    pub fn memory(&self) -> Option<crate::shell::memory::Sample> {
         self.memory.filter(|_| self.memory_shown)
     }
 
@@ -571,7 +573,7 @@ impl StatusBar {
         self.menu = None;
         self.show_memory(shown, cx);
         let mut widgets = Backend::appearance(cx).map(|a| a.status_bar_widgets).unwrap_or_default();
-        widgets.insert(crate::memory::WIDGET.to_owned(), shown);
+        widgets.insert(crate::shell::memory::WIDGET.to_owned(), shown);
         let json = serde_json::to_string(&widgets).unwrap_or_else(|_| "{}".into());
         self.backend
             .call(cx, move |host, w| async move {
@@ -806,13 +808,13 @@ impl StatusBar {
     }
 
     /// The Create Virtual Environment dialog while it is open.
-    pub fn venv_dialog(&self) -> Option<&Entity<crate::venv::VenvDialog>> {
+    pub fn venv_dialog(&self) -> Option<&Entity<crate::lang::py::packages::venv::VenvDialog>> {
         self.venv.as_ref()
     }
 
     /// Opens Create Virtual Environment; the environment it creates becomes the project interpreter.
     pub fn create_venv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::venv::{VenvDialog, VenvEvent};
+        use crate::lang::py::packages::venv::{VenvDialog, VenvEvent};
         use gpui_kit::component::WindowExt as _;
         use gpui_kit::component::button::{Button, ButtonVariants as _};
         use gpui_kit::component::dialog::DialogFooter;
@@ -877,7 +879,7 @@ impl StatusBar {
     }
 
     /// The table whose rows are in front.
-    fn table_view(&self, cx: &App) -> Option<Entity<crate::db::TableView>> {
+    fn table_view(&self, cx: &App) -> Option<Entity<crate::database::db::TableView>> {
         let area = self.editors.read(cx);
         area.extra(&area.front_extra()?)?.downcast().ok()
     }
@@ -924,9 +926,9 @@ impl StatusBar {
                     .map_or_else(|| v.encoding.clone(), |(_, l)| (*l).to_owned());
                 if v.has_bom { format!("{name} BOM") } else { name }
             }),
-            Item::Indent => {
-                v.map(|v| crate::outline::indent_label(v.indent.tab_size.min(255) as u8, v.indent.insert_spaces))
-            }
+            Item::Indent => v.map(|v| {
+                crate::edit::paint::outline::indent_label(v.indent.tab_size.min(255) as u8, v.indent.insert_spaces)
+            }),
             Item::Schema => {
                 let v = v?;
                 let info = self.schema.as_ref().filter(|s| s.doc == v.doc && has_schemas(&v.language))?;
@@ -938,9 +940,11 @@ impl StatusBar {
                 machine if machine.is_empty() => m.label(),
                 machine => format!("{} \u{b7} {machine}", m.label()),
             }),
-            Item::Vim => crate::vim::status(cx),
-            Item::Branch => (self.branch.read(cx).git().read(cx).repo == crate::git::RepoState::Repo).then(String::new),
-            Item::SourceSet => v.and_then(|v| crate::kmp::source_set(&v.path)).map(|(_, set)| set),
+            Item::Vim => crate::edit::vim::status(cx),
+            Item::Branch => {
+                (self.branch.read(cx).git().read(cx).repo == crate::vcs::git::RepoState::Repo).then(String::new)
+            }
+            Item::SourceSet => v.and_then(|v| crate::lang::jvm::kotlin::kmp::source_set(&v.path)).map(|(_, set)| set),
             Item::Interpreter => {
                 let python = self.python.read(cx);
                 python.status().map(|s| s.label(&python.hidden()))
@@ -960,7 +964,7 @@ impl StatusBar {
         if info.behind > 0 {
             label.push_str(&format!(" \u{2193}{}", info.behind));
         }
-        self.text_width(&label, window) + 16. + 6. + f32::from(crate::theme::metrics::ICON)
+        self.text_width(&label, window) + 16. + 6. + f32::from(crate::ui::theme::metrics::ICON)
     }
 
     /// The width the text takes in the font of the last frame.
@@ -1059,7 +1063,7 @@ impl StatusBar {
         choices.push(Choice::cancel());
         let prompt = Prompt {
             title: "Change File Encoding".into(),
-            body: crate::locale::message(
+            body: crate::app::locale::message(
                 "Use {encoding} for this file?\nReload reads the file again. Convert keeps the current text and changes its encoding on save.",
                 "encoding",
                 label,
@@ -1302,7 +1306,7 @@ impl StatusBar {
                 d.child(div().child(label.clone())).child(progress(fraction, px(80.), &p))
             })
             .when(item == Item::Servers, |d| {
-                let (errors, warnings) = crate::problems::counts(self.intel.read(cx));
+                let (errors, warnings) = crate::code::analysis::problems::counts(self.intel.read(cx));
                 let (name, tint) = match (errors, warnings) {
                     (0, 0) => ("check", None),
                     (0, _) => ("warning", Some(p.warning)),
@@ -1372,7 +1376,7 @@ impl StatusBar {
             Item::Memory | Item::Vim | Item::Remote => return None,
             Item::Servers => {
                 let is_typescript = self.view(cx).is_some_and(|v| v.read(cx).is_typescript());
-                let (errors, warnings) = crate::problems::counts(self.intel.read(cx));
+                let (errors, warnings) = crate::code::analysis::problems::counts(self.intel.read(cx));
                 let servers = self.intel.read(cx).server_lines();
                 frame(260., cx)
                     .child(
@@ -1383,7 +1387,7 @@ impl StatusBar {
                             })),
                     )
                     .child(
-                        row("servers-console".into(), crate::locale::text("LSP Console").to_string(), false, cx)
+                        row("servers-console".into(), crate::app::locale::text("LSP Console").to_string(), false, cx)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.close(cx);
                                 this.intel.update(cx, |i, cx| i.show(ToolId::LspConsole, cx));
@@ -1516,9 +1520,9 @@ impl StatusBar {
                 }
                 frame(320., cx)
                     .key_context("QuickOpen")
-                    .on_action(cx.listener(|this, _: &crate::quick::QuickUp, _, cx| this.step_schema(-1, cx)))
-                    .on_action(cx.listener(|this, _: &crate::quick::QuickDown, _, cx| this.step_schema(1, cx)))
-                    .on_action(cx.listener(|this, _: &crate::quick::QuickClose, _, cx| this.close(cx)))
+                    .on_action(cx.listener(|this, _: &crate::ui::quick::QuickUp, _, cx| this.step_schema(-1, cx)))
+                    .on_action(cx.listener(|this, _: &crate::ui::quick::QuickDown, _, cx| this.step_schema(1, cx)))
+                    .on_action(cx.listener(|this, _: &crate::ui::quick::QuickClose, _, cx| this.close(cx)))
                     .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("JSON Schema"))
                     .child(div().px(px(8.)).pb(px(4.)).child(Input::new(&self.search)))
                     .children(list)
@@ -1547,10 +1551,10 @@ impl StatusBar {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().child(crate::locale::text(&t.title)))
+                            .child(div().child(crate::app::locale::text(&t.title)))
                             .children(
                                 t.cancelling
-                                    .then(|| crate::locale::text("Cancelling\u{2026}"))
+                                    .then(|| crate::app::locale::text("Cancelling\u{2026}"))
                                     .or_else(|| t.message.clone().map(Into::into))
                                     .map(|m| div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(m)),
                             )
@@ -1658,7 +1662,7 @@ impl StatusBar {
                     .child(row("python-packages".into(), "Manage Packages\u{2026}".into(), false, cx).on_click(
                         cx.listener(|this, _, window, cx| {
                             this.close(cx);
-                            let tool = crate::workspace::ToolId::PythonPackages;
+                            let tool = crate::shell::workspace::ToolId::PythonPackages;
                             this.workspace.update(cx, |w, cx| w.open_tool(tool, window, cx)).ok();
                         }),
                     ))
@@ -1739,7 +1743,7 @@ impl Render for StatusBar {
         self.python.update(cx, |py, cx| py.sync(root.as_deref(), !restricted, cx));
         self.ruby.update(cx, |r, cx| r.sync(root.as_deref(), !restricted, cx));
         let crumbs = match &view {
-            Some(v) => crate::deco_ui::crumbs(v.read(cx), root.as_deref(), cx),
+            Some(v) => crate::edit::paint::deco_ui::crumbs(v.read(cx), root.as_deref(), cx),
             None => self.table_view(cx).map(|t| t.read(cx).crumbs()).unwrap_or_default(),
         };
         self.widths.borrow_mut().follow(window.text_style().font(), metrics::fs_ui());
@@ -1762,7 +1766,7 @@ impl Render for StatusBar {
                         d.on_click(cx.listener(move |this, _, window, cx| {
                             let node = node.clone();
                             let show = |w: &mut Workspace, cx: &mut Context<Workspace>| {
-                                w.open_tool(crate::workspace::ToolId::Database, window, cx);
+                                w.open_tool(crate::shell::workspace::ToolId::Database, window, cx);
                                 w.database_panel().update(cx, |d, cx| d.reveal(node, cx));
                             };
                             this.workspace.update(cx, show).ok();
@@ -1860,10 +1864,10 @@ impl Render for StatusBar {
         let menu = self.menu.map(|at| {
             let me = cx.entity();
             let (pick, close) = (me.clone(), me);
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "status-menu",
                 at,
-                &[crate::ctxpop::Row::item(0, "Memory Indicator").active(self.memory_shown)],
+                &[crate::ui::ctxpop::Row::item(0, "Memory Indicator").active(self.memory_shown)],
                 move |_| {
                     let bar = pick.clone();
                     Box::new(move |_, _, cx| bar.update(cx, |b, cx| b.toggle_memory_widget(cx)))
@@ -1908,7 +1912,7 @@ impl Render for StatusBar {
             .children(self.plugin_items(crate::plugins::status::Side::Left, cx))
             .child(div().flex_1().min_w_0())
             .children(restricted.then(|| {
-                div().px(px(4.)).flex_none().text_color(p.warning).child(crate::locale::text("Restricted mode"))
+                div().px(px(4.)).flex_none().text_color(p.warning).child(crate::app::locale::text("Restricted mode"))
             }))
             .children(self.agents(cx))
             .children(self.background_item(cx))
@@ -1948,7 +1952,7 @@ impl Render for StatusBar {
 impl StatusBar {
     /// Reads the projects the MCP server holds without a window.
     pub fn load_background(&mut self, cx: &mut Context<Self>) {
-        let task = crate::mcp::background_projects(&self.backend, cx);
+        let task = crate::ai::mcp::background_projects(&self.backend, cx);
         cx.spawn(async move |this, cx| {
             let Ok(list) = task.await else { return };
             this.update(cx, |this, cx| {
@@ -1999,7 +2003,7 @@ impl StatusBar {
     fn background_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let at = self.background_menu?;
         let n = self.background.len();
-        let mut rows: Vec<crate::ctxpop::Row> = self
+        let mut rows: Vec<crate::ui::ctxpop::Row> = self
             .background
             .iter()
             .enumerate()
@@ -2009,15 +2013,15 @@ impl StatusBar {
                     .0
                     .file_name()
                     .map_or_else(|| project.root.0.display().to_string(), |n| n.to_string_lossy().into_owned());
-                crate::ctxpop::Row::item(i, format!("Unload {name}")).hint(&background_state(project))
+                crate::ui::ctxpop::Row::item(i, format!("Unload {name}")).hint(&background_state(project))
             })
             .collect();
-        rows.push(crate::ctxpop::Row::Sep);
-        rows.push(crate::ctxpop::Row::item(n, "Unload All"));
+        rows.push(crate::ui::ctxpop::Row::Sep);
+        rows.push(crate::ui::ctxpop::Row::item(n, "Unload All"));
         let roots: Vec<ide_core::IpcPath> = self.background.iter().map(|p| p.root.clone()).collect();
         let (pick, close) = (cx.entity(), cx.entity());
         Some(
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "status-mcp-background-menu",
                 at,
                 &rows,
@@ -2029,7 +2033,7 @@ impl StatusBar {
                             let chosen: Vec<_> =
                                 if item < roots.len() { vec![roots[item].clone()] } else { roots.clone() };
                             for root in chosen {
-                                crate::mcp::unload_background(&this.backend, root, cx).detach();
+                                crate::ai::mcp::unload_background(&this.backend, root, cx).detach();
                             }
                             cx.notify();
                         })
@@ -2099,7 +2103,7 @@ pub fn background_state(project: &ide_host::mcp::McpBackgroundProject) -> String
     match project.unloads_in_seconds {
         Some(s) if s < 60 => format!("Unloads in {s}s"),
         Some(s) => format!("Unloads in {}m", s.div_ceil(60)),
-        None => format!("Idle {}", crate::nav::ago(u64::from(project.idle_seconds))),
+        None => format!("Idle {}", crate::navigate::nav::ago(u64::from(project.idle_seconds))),
     }
 }
 

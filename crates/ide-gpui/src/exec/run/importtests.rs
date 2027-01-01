@@ -2,7 +2,7 @@
 //! the tab can't be rerun and its results are no gutter state.
 
 use super::*;
-use crate::testimport::{Imported, JunitTree, Report};
+use crate::testing::testimport::{Imported, JunitTree, Report};
 use testtree::{IMPORTED as KIND, imported};
 
 /// How many files that could not be imported the notification names.
@@ -22,7 +22,7 @@ fn read_reports(paths: &[PathBuf]) -> (Vec<(String, Imported)>, Vec<Failure>) {
     let mut junit_files: Vec<&PathBuf> = Vec::new();
     for path in paths {
         let report = std::fs::read(path)
-            .map(|bytes| crate::testimport::parse(&String::from_utf8_lossy(&bytes), &mut junit))
+            .map(|bytes| crate::testing::testimport::parse(&String::from_utf8_lossy(&bytes), &mut junit))
             .map_err(|e| e.to_string());
         let why = match report {
             Ok(Some(Report::Junit)) => {
@@ -61,7 +61,7 @@ impl Run {
             files: true,
             directories: false,
             multiple: true,
-            prompt: Some(crate::locale::text("Import")),
+            prompt: Some(crate::app::locale::text("Import")),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = chosen.await {
@@ -92,7 +92,7 @@ impl Run {
                         .iter()
                         .take(MAX_NAMED_FILES)
                         .map(|(file, why)| {
-                            let why = crate::locale::text(why);
+                            let why = crate::app::locale::text(why);
                             if one { why.to_string() } else { format!("{}: {why}", file_name(file)) }
                         })
                         .collect();
@@ -103,7 +103,7 @@ impl Run {
                         true => "Cannot import test results: {error}",
                         false => "Some files were not imported: {error}",
                     };
-                    this.tell(crate::locale::message(message, "error", &lines.join("\n")), cx);
+                    this.tell(crate::app::locale::message(message, "error", &lines.join("\n")), cx);
                 }
                 for (name, report) in tabs {
                     this.show_imported(name, report, cx);
@@ -190,7 +190,7 @@ impl Run {
         self.trace_at = None;
         let workspace = self.workspace.clone();
         cx.defer(move |cx| {
-            workspace.update(cx, |w, cx| w.show_tool(crate::workspace::ToolId::Run, cx)).ok();
+            workspace.update(cx, |w, cx| w.show_tool(crate::shell::workspace::ToolId::Run, cx)).ok();
         });
         cx.notify();
     }
@@ -215,7 +215,7 @@ mod tests {
         let (a, b) = (write("a.xml", &suite("A")), write("b.xml", &suite("B")));
         let names = |paths: &[PathBuf]| {
             let (tabs, failures) = read_reports(paths);
-            let passed = |results: &crate::testtree::Results| results.counts().passed;
+            let passed = |results: &crate::testing::testtree::Results| results.counts().passed;
             let tabs: Vec<_> = tabs.into_iter().map(|(name, tab)| (name, passed(&tab.results))).collect();
             (tabs, failures.iter().map(|(file, _)| file_name(file)).collect::<Vec<_>>())
         };

@@ -1,7 +1,7 @@
 //! A local Xcode test run writes one xcresult bundle. xcresulttool reports tests (including Swift
 //! Testing) with their identifiers and nested failure messages after xcodebuild exits.
-use crate::links::{FileTarget, Link, find_links};
-use crate::testtree::{Event, LineParser, Status, duration_ms};
+use crate::exec::links::{FileTarget, Link, find_links};
+use crate::testing::testtree::{Event, LineParser, Status, duration_ms};
 use ide_run::RunConfig;
 use ide_run::xcode::RESULT_BUNDLE_PARAM;
 use serde_json::Value;
@@ -109,7 +109,7 @@ fn visit(node: &Value, parent: &[String], out: &mut Vec<Event>) {
                 let messages = messages.filter(|m| m["nodeType"].as_str().is_some_and(|ty| ty.ends_with("Message")));
                 let comparison = messages
                     .filter_map(|m| m["name"].as_str())
-                    .find_map(|text| crate::testcompare::swift::equality(text.trim())?.0);
+                    .find_map(|text| crate::testing::testcompare::swift::equality(text.trim())?.0);
                 out.extend(comparison.map(|comparison| Event::Comparison { path: path.clone(), comparison }));
             }
         }
@@ -154,11 +154,12 @@ pub(crate) fn rerun_args(args: &[String], failed: &[&Vec<String>]) -> Option<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testtree::{Results, rerun_failed};
+    use crate::testing::testtree::{Results, rerun_failed};
     #[test]
     fn xcresult_builds_the_tree_and_reruns_the_failed_identifier() {
         let values = r#"XCTAssertEqual failed: (\"4\") is not equal to (\"5\")"#;
-        let report = include_str!("../../tests/fixtures/xcresult-tests.json").replace("XCTAssertEqual failed", values);
+        let report =
+            include_str!("../../../tests/fixtures/xcresult-tests.json").replace("XCTAssertEqual failed", values);
         let events = parse(&report).unwrap();
         assert!(events.iter().any(
             |e| matches!(e,Event::Location{target,..} if target.path=="CartTests.swift" && target.line==Some(14))

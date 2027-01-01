@@ -3,11 +3,11 @@
 //! are not listed and never touched; the page edits the user settings. Each server is one draft key, staged as
 //! you type and written by Apply.
 
-use crate::locale::{message, text};
-use crate::run::{join_args, split_args};
-use crate::settings::pages::cmake::remember;
-use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
-use crate::theme::metrics;
+use crate::app::locale::{message, text};
+use crate::config::settings::pages::cmake::remember;
+use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::exec::run::{join_args, split_args};
+use crate::ui::theme::metrics;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -666,7 +666,7 @@ impl ServersView {
     }
 
     fn labelled(&self, field: Field, body: impl IntoElement, cx: &App) -> Div {
-        let p = *crate::theme::palette(cx);
+        let p = *crate::ui::theme::palette(cx);
         div()
             .flex()
             .flex_col()
@@ -679,7 +679,7 @@ impl ServersView {
 
 impl Render for ServersView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = *crate::theme::palette(cx);
+        let p = *crate::ui::theme::palette(cx);
         let (border, muted, selected_bg, hover) = (p.border, p.fg_muted, p.selected, p.hover);
         let mut list = div()
             .id("language-servers-list")

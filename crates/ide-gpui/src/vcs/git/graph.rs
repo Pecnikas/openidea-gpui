@@ -1,7 +1,7 @@
 //! Commit graph lanes of the log and their colours, computed from the parents of commits in topological order (children before
 //! parents), as `features/vcs/graph.ts` does for the web log. Pages continue from the state of the one before.
 
-use crate::theme::Palette;
+use crate::ui::theme::Palette;
 use gpui_kit::Hsla;
 use std::collections::HashMap;
 

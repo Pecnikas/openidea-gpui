@@ -1,10 +1,10 @@
 //! What the Services window leaves to the workspace: prompts, dialogs, terminals and notifications.
 
 use super::*;
-use crate::locale;
-use crate::services::ServicesEvent as E;
-use crate::services::create::{CreateDialog, CreateEvent};
-use crate::services::image::PullImage;
+use crate::app::locale;
+use crate::infra::services::ServicesEvent as E;
+use crate::infra::services::create::{CreateDialog, CreateEvent};
+use crate::infra::services::image::PullImage;
 
 /// The last command run with Exec\u{2026}, offered again.
 const EXEC_KEY: &str = "docker-exec-command";
@@ -39,7 +39,7 @@ impl Workspace {
             E::Exec(id) => {
                 let Some(name) = panel.read(cx).container(&id).map(|c| c.name.clone()) else { return };
                 let data = self.backend.dirs.data.clone();
-                let last = crate::session::ui_load::<String>(&data, EXEC_KEY).unwrap_or_default();
+                let last = crate::app::session::ui_load::<String>(&data, EXEC_KEY).unwrap_or_default();
                 let body = locale::message("Command to run in {name}, e.g. ls -la /tmp", "name", &name);
                 let prompt = Prompt {
                     title: "Run Command in Container".into(),
@@ -50,7 +50,7 @@ impl Workspace {
                             let Some(command) = command.filter(|c| !c.trim().is_empty()) else { return };
                             // As in a shell, a leading space keeps the command (a password in it) out of the history.
                             if !command.starts_with(char::is_whitespace) {
-                                crate::session::ui_store(&data, EXEC_KEY, &command.trim());
+                                crate::app::session::ui_store(&data, EXEC_KEY, &command.trim());
                             }
                             panel.update(cx, |p, cx| p.exec(&id, &command, cx))
                         })

@@ -4,10 +4,10 @@
 //! Compose services scaled.
 
 use crate::backend::Backend;
-use crate::ctxpop::Row as MenuRow;
-use crate::icons;
-use crate::prompt::Level;
-use crate::theme::{self, metrics};
+use crate::ui::ctxpop::Row as MenuRow;
+use crate::ui::icons;
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -414,7 +414,7 @@ impl ServicesPanel {
             _ => return None,
         };
         let (me, closer) = (cx.entity(), cx.entity());
-        let pick = move |which: usize| -> crate::ctxpop::Pick {
+        let pick = move |which: usize| -> crate::ui::ctxpop::Pick {
             let (me, node) = (me.clone(), node.clone());
             Box::new(move |_, _, cx| {
                 me.update(cx, |this, cx| {
@@ -450,7 +450,7 @@ impl ServicesPanel {
                 cx.notify()
             })
         };
-        Some(crate::ctxpop::menu("svc-menu", at, &rows, pick, close, cx).into_any_element())
+        Some(crate::ui::ctxpop::menu("svc-menu", at, &rows, pick, close, cx).into_any_element())
     }
 
     fn images(&self) -> &[ide_docker::DockerImage] {
@@ -530,7 +530,7 @@ impl ServicesPanel {
             rows.push(Row {
                 depth: 1,
                 node: Node::Images,
-                label: crate::locale::text("Images").to_string(),
+                label: crate::app::locale::text("Images").to_string(),
                 detail: snapshot.images.len().to_string(),
                 icon: "docker-images",
                 expanded: Some(expanded),

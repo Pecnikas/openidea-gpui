@@ -2,9 +2,9 @@
 //! values and above the watches in Variables.
 
 use super::{DbgMenu, Debugger, Node};
-use crate::breakpoints::InlineWatch;
-use crate::dbgdata;
-use crate::prompt::{Choice, Prompt};
+use crate::debugger::breakpoints::InlineWatch;
+use crate::debugger::dbgdata;
+use crate::ui::prompt::{Choice, Prompt};
 use gpui_kit::component::input::RopeExt as _;
 use gpui_kit::*;
 use ide_core::DebugSessionId;

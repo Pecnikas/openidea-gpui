@@ -191,7 +191,7 @@ impl DatabasePanel {
             let local = std::fs::read_to_string(dir.join("dataSources.local.xml")).unwrap_or_default();
             let mut found = parse(&xml, &local, &root);
             let known: HashSet<String> = ops::db::db_sources(&host, &w)?.into_iter().map(|s| s.id).collect();
-            let ignored: Ignored = crate::session::ui_load(&data, IGNORED_KEY).unwrap_or_default();
+            let ignored: Ignored = crate::app::session::ui_load(&data, IGNORED_KEY).unwrap_or_default();
             let ignored = ignored.get(&root.to_string_lossy().into_owned()).cloned().unwrap_or_default();
             found.retain(|s| !known.contains(&s.id) && !ignored.contains(&s.id));
             Ok((root, found))
@@ -229,9 +229,9 @@ impl DatabasePanel {
                 .ok();
         };
         let ignore = move |_: &mut Window, _: &mut App| {
-            let mut all: Ignored = crate::session::ui_load(&data, IGNORED_KEY).unwrap_or_default();
+            let mut all: Ignored = crate::app::session::ui_load(&data, IGNORED_KEY).unwrap_or_default();
             all.entry(root.to_string_lossy().into_owned()).or_default().extend(ids.clone());
-            crate::session::ui_store(&data, IGNORED_KEY, &all);
+            crate::app::session::ui_store(&data, IGNORED_KEY, &all);
         };
         self.overlay.clone().update(cx, |o, cx| {
             o.offer(Level::Info, text, vec![("Import", Rc::new(import) as _), ("Ignore", Rc::new(ignore) as _)], cx)

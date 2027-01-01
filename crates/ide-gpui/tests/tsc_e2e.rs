@@ -8,7 +8,7 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
 use std::path::Path;
 use std::time::{Duration, Instant};
 

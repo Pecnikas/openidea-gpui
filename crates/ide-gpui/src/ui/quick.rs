@@ -1,9 +1,9 @@
 //! Quick open: files, symbols, go to line and short pick lists in one popup.
 
 use crate::backend::{Backend, BackendEvent};
-use crate::lsp::Intel;
-use crate::theme::{self, metrics};
-use crate::workspace::ToolId;
+use crate::code::lsp::Intel;
+use crate::shell::workspace::ToolId;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -108,7 +108,7 @@ fn best_name(items: &[Item], query: &str) -> usize {
 /// `name` as a path of the disk when it is pasted as one: absolute, `~/` or a `file://` URL.
 fn disk_path(name: &str) -> Option<String> {
     if name.starts_with("file://") {
-        return Some(crate::lsp::path_of(&name.parse().ok()?).to_string_lossy().into_owned());
+        return Some(crate::code::lsp::path_of(&name.parse().ok()?).to_string_lossy().into_owned());
     }
     (name.starts_with("~/") || Path::new(name).is_absolute()).then(|| name.to_owned())
 }
@@ -413,8 +413,8 @@ impl QuickOpen {
             return vec![None; self.items.len()];
         }
         let base = theme::palette(cx).popup;
-        let colors = crate::filecolor::resolver(&self.backend, cx);
-        let tint = |i: &Item| colors.tint(&i.path, crate::filecolor::Place::Popups, base);
+        let colors = crate::ui::filecolor::resolver(&self.backend, cx);
+        let tint = |i: &Item| colors.tint(&i.path, crate::ui::filecolor::Place::Popups, base);
         self.items.iter().map(|i| i.pos.and_then(|_| tint(i))).collect()
     }
 
@@ -440,7 +440,7 @@ impl QuickOpen {
         let query = self.input.read(cx).value().to_string();
         if self.mode == Mode::List {
             let q = query.trim().to_lowercase();
-            let latin = crate::typedlayout::alternative(&q, cx);
+            let latin = crate::ui::typedlayout::alternative(&q, cx);
             let shown = |i: &&Item| listed(i, &q) || latin.as_ref().is_some_and(|q| listed(i, q));
             self.items = self.all.iter().map(|(i, _)| i).filter(shown).cloned().collect();
             self.load_preview(cx);
@@ -448,7 +448,7 @@ impl QuickOpen {
         }
         if self.mode == Mode::Structure {
             let q = query.to_lowercase();
-            let latin = crate::typedlayout::alternative(&q, cx);
+            let latin = crate::ui::typedlayout::alternative(&q, cx);
             let shown = |label: &str| label.contains(&q) || latin.as_ref().is_some_and(|q| label.contains(q));
             (self.items, self.icons) = self.all.iter().filter(|(i, _)| shown(&i.label.to_lowercase())).cloned().unzip();
             return cx.notify();
@@ -462,7 +462,7 @@ impl QuickOpen {
                 let recent = self.mode == Mode::Recent;
                 let (name, pos) = if recent { ("", None) } else { split_location(&query) };
                 let filter = recent.then(|| query.trim().to_lowercase());
-                let latin = crate::typedlayout::alternative(name, cx);
+                let latin = crate::ui::typedlayout::alternative(name, cx);
                 let name = name.to_owned();
                 let call = backend.call(cx, move |host, w| async move {
                     let root = host.project_root(&w)?;
@@ -498,7 +498,7 @@ impl QuickOpen {
             }
             Mode::Symbols | Mode::Classes if !query.is_empty() => {
                 let filter = if self.mode == Mode::Classes { SymbolFilter::Types } else { SymbolFilter::All };
-                let latin = crate::typedlayout::alternative(&query, cx);
+                let latin = crate::ui::typedlayout::alternative(&query, cx);
                 let call = backend.call(cx, move |host, w| async move {
                     let found = find_symbols(&host, &w, query, latin, filter, LIMIT).await?;
                     Ok(found
@@ -630,7 +630,7 @@ impl Render for QuickOpen {
                         .cursor_pointer()
                         .when(on, |d| d.bg(p.selected))
                         .when(!on, |d| d.hover(|d| d.bg(p.hover)))
-                        .child(crate::icons::icon(tool.icon(), metrics::ICON, cx))
+                        .child(crate::ui::icons::icon(tool.icon(), metrics::ICON, cx))
                         .child(tool.label())
                         .on_click(cx.listener(move |this, _, window, cx| this.choose_tool(i, window, cx)))
                         .into_any_element()
@@ -657,7 +657,7 @@ impl Render for QuickOpen {
                         .items_center()
                         .text_size(metrics::fs_small())
                         .text_color(p.fg_secondary)
-                        .child(crate::icons::file_icon(&name, metrics::ICON, cx))
+                        .child(crate::ui::icons::file_icon(&name, metrics::ICON, cx))
                         .child(name)
                         .into_any_element(),
                 );
@@ -677,7 +677,7 @@ impl Render for QuickOpen {
                     .when_some(tints[i], |d, tint| d.bg(tint))
                     .when(i == self.selected, |d| d.bg(p.selected))
                     .when(i != self.selected, |d| d.hover(|d| d.bg(p.hover)))
-                    .children(self.icons.get(i).map(|name| crate::icons::icon(name, metrics::ICON, cx)))
+                    .children(self.icons.get(i).map(|name| crate::ui::icons::icon(name, metrics::ICON, cx)))
                     .child(item.label.clone())
                     .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(item.detail.clone()))
                     .on_click(cx.listener(move |this, _, window, cx| this.choose(i, window, cx)))

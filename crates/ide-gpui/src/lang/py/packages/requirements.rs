@@ -4,7 +4,7 @@
 //! pip (or `uv pip`) as the interpreter settings do. Installs run one at a time as a status bar task.
 
 use crate::backend::{Backend, BackendEvent};
-use crate::lsp::{Intel, Provider};
+use crate::code::lsp::{Intel, Provider};
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use gpui_kit::*;
@@ -89,10 +89,10 @@ pub struct Requirements {
 /// The latest check of each manifest: a newer one cancels the older on the host, and a reply that still
 /// arrives from the older one is stale (it may report on another interpreter).
 #[derive(Default)]
-struct Checks(HashMap<PathBuf, (crate::lsp::Slot, u64)>);
+struct Checks(HashMap<PathBuf, (crate::code::lsp::Slot, u64)>);
 
 impl Checks {
-    fn begin(&mut self, path: &Path) -> (crate::lsp::Slot, u64) {
+    fn begin(&mut self, path: &Path) -> (crate::code::lsp::Slot, u64) {
         let (slot, generation) = self.0.entry(path.to_path_buf()).or_default();
         *generation += 1;
         (slot.clone(), *generation)
@@ -280,7 +280,7 @@ impl Requirements {
 pub struct Fixes {
     pub requirements: Entity<Requirements>,
     pub path: PathBuf,
-    pub view: WeakEntity<crate::editor::DocView>,
+    pub view: WeakEntity<crate::edit::editor::DocView>,
 }
 
 const INSTALL_ALL: &str = "Install all missing requirements";
@@ -358,14 +358,14 @@ impl gpui_kit::component::input::CodeActionProvider for Fixes {
 pub fn banner(
     requirements: &Entity<Requirements>,
     path: &Path,
-    cx: &mut Context<crate::editor::DocView>,
+    cx: &mut Context<crate::edit::editor::DocView>,
 ) -> Option<AnyElement> {
     use gpui_kit::component::Sizable as _;
     use gpui_kit::component::button::Button;
     let found = requirements.read(cx).banner(path)?;
     let python = found.python.to_path_buf();
     let all: Vec<String> = found.unsatisfied.iter().map(|u| u.dependency.requirement.clone()).collect();
-    let p = *crate::theme::palette(cx);
+    let p = *crate::ui::theme::palette(cx);
     let ignore = requirements.clone();
     Some(
         div()
@@ -377,7 +377,7 @@ pub fn banner(
             .px_3()
             .py_1()
             .bg(p.feedback_warning)
-            .child(crate::icons::icon("warning", px(16.), cx))
+            .child(crate::ui::icons::icon("warning", px(16.), cx))
             .child(div().flex_1().child("Package requirements are not satisfied"))
             .child(Button::new("requirements-install").small().label("Install requirements").on_click(
                 cx.listener(move |this, _, _, cx| this.install_requirements(python.clone(), all.clone(), cx)),

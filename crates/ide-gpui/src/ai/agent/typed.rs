@@ -79,8 +79,9 @@ impl AgentPanel {
         self.toggle_picker(Picker::Config(index), cx);
         self.model_search = None;
         if self.takes_typed_model() {
-            let input =
-                cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Search or enter a model ID")));
+            let input = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(crate::app::locale::text("Search or enter a model ID"))
+            });
             let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => cx.notify(),
                 InputEvent::PressEnter { .. } => this.enter_model(window, cx),

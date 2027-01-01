@@ -2,25 +2,25 @@
 //! menu (`onContextMenu`, editor/core/controller.ts) that have a native action, in the web order, with the shortcut of each;
 //! Cut and Copy only with a selection, as there. The gutter menu is `gutterMenu.ts`.
 
-use crate::actions::{
-    CopyAbsolutePathWithLineNumber, CopyPathWithLineNumber, CopyReference, FoldAll, PasteFromHistory, ToggleColumnMode,
-    UnfoldAll,
-};
-use crate::ctxpop::{self, Row};
-use crate::editor::DocView;
-use crate::jsonstructs::PasteJsonAsStructs;
-use crate::lsp::{
+use crate::code::lsp::{
     ExpandMacroRecursively, FindReferences, GenerateCode, GotoImplementation, GotoRelated, GotoSuperMethod,
     GotoTypeDeclaration, RefactorConstant, RefactorField, RefactorInline, RefactorInterface, RefactorMethod,
     RefactorMove, RefactorParameter, RefactorPullUp, RefactorPushDown, RefactorSafeDelete, RefactorSignature,
     RefactorSuperclass, RefactorThis, RefactorTypeAlias, RefactorVariable, RenameSymbol,
 };
-use crate::menus::{
+use crate::edit::actions::{
+    CopyAbsolutePathWithLineNumber, CopyPathWithLineNumber, CopyReference, FoldAll, PasteFromHistory, ToggleColumnMode,
+    UnfoldAll,
+};
+use crate::edit::editor::DocView;
+use crate::lang::json::jsonstructs::PasteJsonAsStructs;
+use crate::navigate::search::FindInFiles;
+use crate::shell::menus::{
     DebugContext, GitCompareWithRevision, GitShowDiff, GitShowHistory, GitShowHistoryForSelection,
     LocalHistoryPutLabel, LocalHistoryShow, LocalHistoryShowForSelection, RunContext,
 };
-use crate::search::FindInFiles;
-use crate::workspace::SplitRight;
+use crate::shell::workspace::SplitRight;
+use crate::ui::ctxpop::{self, Row};
 use gpui_kit::component::input::{Copy, Cut, GoToDefinition, Paste, Position, ToggleCodeActions};
 use gpui_kit::*;
 
@@ -44,7 +44,7 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
     let item = |label: &'static str, action: Box<dyn Action>| Entry::Item(label.into(), action, false);
     let mut v = vec![
         item("Show Context Actions", Box::new(ToggleCodeActions)),
-        item("Send to Agent", Box::new(crate::agent::SendToAgent)),
+        item("Send to Agent", Box::new(crate::ai::agent::SendToAgent)),
         Entry::Sep,
     ];
     if selection {
@@ -74,12 +74,12 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
             item("Implementation(s)", Box::new(GotoImplementation)),
             item("Type Declaration", Box::new(GotoTypeDeclaration)),
             item("Super Method", Box::new(GotoSuperMethod)),
-            item("Test", Box::new(crate::gototest::GotoTest)),
+            item("Test", Box::new(crate::navigate::gototest::GotoTest)),
             item("Related Symbol\u{2026}", Box::new(GotoRelated)),
             Entry::Sep,
-            item("Type Hierarchy", Box::new(crate::hierarchy::TypeHierarchy)),
-            item("Method Hierarchy", Box::new(crate::hierarchy::MethodHierarchy)),
-            item("Call Hierarchy", Box::new(crate::hierarchy::CallHierarchy)),
+            item("Type Hierarchy", Box::new(crate::navigate::hierarchy::TypeHierarchy)),
+            item("Method Hierarchy", Box::new(crate::navigate::hierarchy::MethodHierarchy)),
+            item("Call Hierarchy", Box::new(crate::navigate::hierarchy::CallHierarchy)),
         ],
     ));
     v.push(Entry::Sep);
@@ -136,9 +136,9 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
         v.push(Entry::Sep);
         v.push(item(
             "Execute Selection in Python Console",
-            Box::new(crate::pyconsole::ExecuteSelectionInPythonConsole),
+            Box::new(crate::lang::py::pyconsole::ExecuteSelectionInPythonConsole),
         ));
-        v.push(item("Run File in Python Console", Box::new(crate::pyconsole::RunFileInPythonConsole)));
+        v.push(item("Run File in Python Console", Box::new(crate::lang::py::pyconsole::RunFileInPythonConsole)));
     }
     v
 }
@@ -151,7 +151,7 @@ pub fn with_rust_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
         at..at,
         [
             expand("Expand Macro Recursively", Box::new(ExpandMacroRecursively)),
-            expand("Expand Macros in File", Box::new(crate::cargoexpand::ExpandMacrosInFile)),
+            expand("Expand Macros in File", Box::new(crate::lang::rust::cargoexpand::ExpandMacrosInFile)),
         ],
     );
     let at = v.iter().position(|e| e.label() == Some("Paste")).map_or(v.len(), |i| i + 1);
@@ -167,12 +167,15 @@ pub fn with_kotlin_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
     v.splice(
         at..at,
         [
-            item("Fill Missing Arguments", Box::new(crate::kotlinfill::FillMissingArguments)),
-            item("Fill All Arguments", Box::new(crate::kotlinfill::FillAllArguments)),
-            item("JSON to Kotlin Data Class\u{2026}", Box::new(crate::jsonkotlin::JsonToKotlinDataClass)),
+            item("Fill Missing Arguments", Box::new(crate::lang::jvm::kotlin::kotlinfill::FillMissingArguments)),
+            item("Fill All Arguments", Box::new(crate::lang::jvm::kotlin::kotlinfill::FillAllArguments)),
+            item(
+                "JSON to Kotlin Data Class\u{2026}",
+                Box::new(crate::lang::jvm::kotlin::jsonkotlin::JsonToKotlinDataClass),
+            ),
             Entry::Item(
                 "Generate Missing Actuals\u{2026}".into(),
-                Box::new(crate::kmpactuals::GenerateMissingActuals),
+                Box::new(crate::lang::jvm::kotlin::kmpactuals::GenerateMissingActuals),
                 false,
             ),
         ],
@@ -184,16 +187,20 @@ pub fn with_kotlin_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
             at,
             Entry::Item(
                 "Replace Deprecated Usages\u{2026}".into(),
-                Box::new(crate::kotlin_replace::ReplaceDeprecatedUsages),
+                Box::new(crate::lang::jvm::kotlin::kotlin_replace::ReplaceDeprecatedUsages),
                 false,
             ),
         );
     }
     v.extend([
         Entry::Sep,
-        item("Generate TypeScript Client\u{2026}", Box::new(crate::tsclient::GenerateTypeScriptClient)),
-        Entry::Item("Run Detekt".into(), Box::new(crate::detekt::RunDetekt), false),
-        Entry::Item("Add to Detekt Baseline\u{2026}".into(), Box::new(crate::detekt::AddToDetektBaseline), false),
+        item("Generate TypeScript Client\u{2026}", Box::new(crate::lang::web::tsclient::GenerateTypeScriptClient)),
+        Entry::Item("Run Detekt".into(), Box::new(crate::lang::jvm::kotlin::detekt::RunDetekt), false),
+        Entry::Item(
+            "Add to Detekt Baseline\u{2026}".into(),
+            Box::new(crate::lang::jvm::kotlin::detekt::AddToDetektBaseline),
+            false,
+        ),
     ]);
     v
 }
@@ -201,8 +208,11 @@ pub fn with_kotlin_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
 /// A Go file's menu also has JSON to Go Struct, after Generate.
 pub fn with_go_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
     let at = v.iter().position(|e| e.label() == Some("Generate\u{2026}")).map_or(v.len(), |i| i + 1);
-    v.insert(at, Entry::Item("JSON to Go Struct\u{2026}".into(), Box::new(crate::gojson::JsonToGoStruct), read_only));
-    let playground = Box::new(crate::goplayground::OpenInGoPlayground);
+    v.insert(
+        at,
+        Entry::Item("JSON to Go Struct\u{2026}".into(), Box::new(crate::lang::go::gojson::JsonToGoStruct), read_only),
+    );
+    let playground = Box::new(crate::lang::go::goplayground::OpenInGoPlayground);
     v.extend([Entry::Sep, Entry::Item("Open in Go Playground\u{2026}".into(), playground, false)]);
     v
 }
@@ -210,7 +220,7 @@ pub fn with_go_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
 /// The menu of an `.http` file also copies the request at the caret as a cURL command, after Paste.
 pub fn with_http_items(mut v: Vec<Entry>) -> Vec<Entry> {
     let at = v.iter().position(|e| e.label() == Some("Paste")).map_or(v.len(), |i| i + 1);
-    let curl = Entry::Item("Convert to cURL and Copy".into(), Box::new(crate::httpclient::ConvertToCurl), false);
+    let curl = Entry::Item("Convert to cURL and Copy".into(), Box::new(crate::http::httpclient::ConvertToCurl), false);
     v.insert(at, Entry::Sub("Copy / Paste Special".into(), vec![curl]));
     v
 }
@@ -218,7 +228,10 @@ pub fn with_http_items(mut v: Vec<Entry>) -> Vec<Entry> {
 /// Markup also has Update Tag with Emmet, after Generate.
 pub fn with_markup_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
     let at = v.iter().position(|e| e.label() == Some("Generate\u{2026}")).map_or(v.len(), |i| i + 1);
-    v.insert(at, Entry::Item("Update Tag with Emmet\u{2026}".into(), Box::new(crate::actions::UpdateTag), read_only));
+    v.insert(
+        at,
+        Entry::Item("Update Tag with Emmet\u{2026}".into(), Box::new(crate::edit::actions::UpdateTag), read_only),
+    );
     v
 }
 
@@ -240,11 +253,11 @@ pub fn file_entries(path: &std::path::Path) -> Vec<Entry> {
     match path.extension().and_then(|e| e.to_str()) {
         Some("go") => vec![
             Entry::Sep,
-            item("Go Generate File", Box::new(crate::golang::GoGenerateFile)),
-            item("Go Generate Package", Box::new(crate::golang::GoGeneratePackage)),
+            item("Go Generate File", Box::new(crate::lang::go::golang::GoGenerateFile)),
+            item("Go Generate Package", Box::new(crate::lang::go::golang::GoGeneratePackage)),
         ],
         _ => {
-            let ops = crate::golang::ModOp::for_file(path);
+            let ops = crate::lang::go::golang::ModOp::for_file(path);
             let mut v: Vec<Entry> = ops.iter().map(|op| item(op.title(), op.action())).collect();
             if !v.is_empty() {
                 v.insert(0, Entry::Sep);
@@ -256,9 +269,13 @@ pub fn file_entries(path: &std::path::Path) -> Vec<Entry> {
 
 /// A submenu for each group of external tools, run on the editor's file.
 fn tool_entries(tools: &[ide_core::workflow_settings::ExternalTool]) -> Vec<Entry> {
-    let groups = crate::exttools::grouped(tools).into_iter().map(|(group, names)| {
+    let groups = crate::exec::exttools::grouped(tools).into_iter().map(|(group, names)| {
         let run = |name: String| {
-            Entry::Item(name.clone().into(), Box::new(crate::exttools::RunExternalTool(name)) as Box<dyn Action>, false)
+            Entry::Item(
+                name.clone().into(),
+                Box::new(crate::exec::exttools::RunExternalTool(name)) as Box<dyn Action>,
+                false,
+            )
         };
         Entry::Sub(group.into(), names.into_iter().map(run).collect())
     });
@@ -351,7 +368,7 @@ pub const REVEAL: &str = if cfg!(target_os = "macos") {
 /// Match the keymap settings on Linux and Windows and the native menu symbols on macOS.
 pub fn keystroke_label(key: &Keystroke) -> String {
     if !cfg!(target_os = "macos") {
-        return crate::settings::keymap::display(&crate::settings::keymap::keystroke_to_web(key));
+        return crate::config::settings::keymap::display(&crate::config::settings::keymap::keystroke_to_web(key));
     }
     let m = key.modifiers;
     let mut out = String::new();
@@ -406,7 +423,7 @@ pub fn keys(action: &dyn Action, cx: &App) -> Option<String> {
 
 /// A button's tooltip: its name and the keys of `action`.
 pub fn tip(label: &str, action: &dyn Action, cx: &App) -> String {
-    let label = crate::locale::text(label);
+    let label = crate::app::locale::text(label);
     keys(action, cx).map_or_else(|| label.to_string(), |keys| format!("{label} ({keys})"))
 }
 
@@ -457,14 +474,14 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
         Menu::Gutter(at, row) => {
             let marked = view.bookmarks.read(cx).lines_in(&view.path).contains(&(row as u32));
             let field = matches!(view.language.as_str(), "java" | "kotlin")
-                && crate::jvmfield::field_at(&view.path, &view.text(cx), row as u32).is_some();
+                && crate::lang::jvm::jvmfield::field_at(&view.path, &view.text(cx), row as u32).is_some();
             let mut rows = gutter_rows(view.blame.read(cx).annotate, marked, field);
             if view.language.as_str() == "swift"
-                && crate::swift::method_at(&view.path, &view.text(cx), row as u32).is_some()
+                && crate::lang::native::swift::method_at(&view.path, &view.text(cx), row as u32).is_some()
             {
                 rows.extend([Row::Sep, Row::item(gutter::METHOD_BREAKPOINT, "Toggle Method Breakpoint")]);
             }
-            if crate::coverage::covered_stripe(view, row, cx).is_some() {
+            if crate::exec::coverage::covered_stripe(view, row, cx).is_some() {
                 rows.extend([Row::Sep, Row::item(gutter::COVERING_TESTS, "Show Covering Tests")]);
             }
             (at, rows, "gutter-menu")
@@ -474,18 +491,18 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             let focus = view.state.read(cx).focus_handle(cx);
             let python = view.language == "python";
             let mut list = entries(selection, view.read_only, python);
-            if crate::jsonpath::is_json(&view.language)
+            if crate::lang::json::jsonpath::is_json(&view.language)
                 && let Some(Entry::Sub(_, copies)) = list.iter_mut().find(|e| e.label() == Some("Copy / Paste Special"))
             {
                 copies.insert(
                     1,
-                    Entry::Item("Copy JSON Pointer".into(), Box::new(crate::actions::CopyJsonPointer), false),
+                    Entry::Item("Copy JSON Pointer".into(), Box::new(crate::edit::actions::CopyJsonPointer), false),
                 );
             }
             list.push(Entry::Item(
                 "Compare with Clipboard".into(),
-                Box::new(crate::actions::CompareWithClipboard),
-                !crate::compare::clipboard_has_text(cx),
+                Box::new(crate::edit::actions::CompareWithClipboard),
+                !crate::vcs::compare::clipboard_has_text(cx),
             ));
             if view.language == "rust" {
                 list = with_rust_items(list, view.read_only);
@@ -496,43 +513,47 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             if view.language == "go" {
                 list = with_go_items(list, view.read_only);
             }
-            if crate::marktags::is_markup(&view.language) && view.language != "php" {
+            if crate::edit::typing::marktags::is_markup(&view.language) && view.language != "php" {
                 list = with_markup_items(list, view.read_only);
             }
             if view.path.extension().is_some_and(|e| e == "http" || e == "rest") {
                 list = with_http_items(list);
             }
             if let Some(target) = view.context_target(cx) {
-                let debug = crate::decor::native_kotlin(view, &target, cx).is_none_or(|n| n.jvm);
-                list = with_run_items(list, &crate::targets::label(&target), debug);
+                let debug = crate::edit::paint::decor::native_kotlin(view, &target, cx).is_none_or(|n| n.jvm);
+                list = with_run_items(list, &crate::exec::targets::label(&target), debug);
             }
-            if window.is_action_available(&crate::debug::AddInlineWatch, cx) {
+            if window.is_action_available(&crate::debugger::debug::AddInlineWatch, cx) {
                 list.extend([
                     Entry::Sep,
-                    Entry::Item("Add Inline Watch".into(), Box::new(crate::debug::AddInlineWatch), false),
+                    Entry::Item("Add Inline Watch".into(), Box::new(crate::debugger::debug::AddInlineWatch), false),
                 ]);
             }
             let root = view.root.clone();
-            if let Some(manifest) = crate::installdeps::Manifest::of(&view.path, root.as_deref()) {
-                let install = Box::new(crate::installdeps::InstallDependencies);
+            if let Some(manifest) = crate::project::installdeps::Manifest::of(&view.path, root.as_deref()) {
+                let install = Box::new(crate::project::installdeps::InstallDependencies);
                 list.extend([Entry::Sep, Entry::Item(manifest.title().into(), install, false)]);
             }
             list.extend(file_entries(&view.path));
             if view.language == "go" {
                 let text = view.text(cx);
-                if crate::gojet::applies(&text) {
-                    let regenerate = Box::new(crate::gojet::RegenerateGoJetCode);
-                    list.push(Entry::Item(crate::gojet::TITLE.into(), regenerate, false));
+                if crate::lang::go::gojet::applies(&text) {
+                    let regenerate = Box::new(crate::lang::go::gojet::RegenerateGoJetCode);
+                    list.push(Entry::Item(crate::lang::go::gojet::TITLE.into(), regenerate, false));
                 }
-                if crate::gojet::names_tables(&text) {
-                    list.push(Entry::Item(crate::gojet::SHOW.into(), Box::new(crate::gojet::ShowGoJetTable), false));
+                if crate::lang::go::gojet::names_tables(&text) {
+                    list.push(Entry::Item(
+                        crate::lang::go::gojet::SHOW.into(),
+                        Box::new(crate::lang::go::gojet::ShowGoJetTable),
+                        false,
+                    ));
                 }
             }
             if view.language == "ruby" {
                 list.push(Entry::Sep);
                 list.push(Entry::Item(
                     "Execute Selection in IRB Console".into(),
-                    Box::new(crate::irb::ExecuteSelectionInIrbConsole),
+                    Box::new(crate::lang::ruby::irb::ExecuteSelectionInIrbConsole),
                     false,
                 ));
             }
@@ -540,7 +561,7 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
                 list.push(Entry::Sep);
                 list.push(Entry::Item(
                     "Execute Selection in Rust Console".into(),
-                    Box::new(crate::evcxr::ExecuteSelectionInRustConsole),
+                    Box::new(crate::lang::rust::evcxr::ExecuteSelectionInRustConsole),
                     false,
                 ));
             }
@@ -550,13 +571,17 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             (at, list, "editor-menu")
         }
         Menu::Imports(at) => {
-            let list = crate::importpaste::titles(view).into_iter().enumerate().map(|(i, t)| Row::item(i, t)).collect();
+            let list =
+                crate::code::importpaste::titles(view).into_iter().enumerate().map(|(i, t)| Row::item(i, t)).collect();
             (at, list, "imports-menu")
         }
         Menu::History(at) => {
-            let clips = cx.try_global::<crate::actions::ClipHistory>().map(|h| h.0.clone()).unwrap_or_default();
-            let list =
-                clips.iter().enumerate().map(|(i, c)| Row::data(i, crate::actions::clip_label(&c.text))).collect();
+            let clips = cx.try_global::<crate::edit::actions::ClipHistory>().map(|h| h.0.clone()).unwrap_or_default();
+            let list = clips
+                .iter()
+                .enumerate()
+                .map(|(i, c)| Row::data(i, crate::edit::actions::clip_label(&c.text)))
+                .collect();
             (at, list, "history-menu")
         }
     };
@@ -582,7 +607,7 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
                         if imports {
                             let n = v.pasted.as_ref().map_or(0, |p| p.found.len());
                             let chosen = if id >= n { (0..n).collect() } else { vec![id] };
-                            crate::importpaste::apply(v, &chosen, cx);
+                            crate::code::importpaste::apply(v, &chosen, cx);
                         }
                         if gutter_row.is_some() && id == gutter::ANNOTATE {
                             v.blame.update(cx, |b, cx| b.toggle_annotate(cx));
@@ -599,11 +624,11 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
                             let state = v.state.clone();
                             state.update(cx, |s, cx| s.set_cursor_position(Position::new(row as u32, 0), window, cx));
                             let action: Box<dyn Action> = match id {
-                                gutter::BOOKMARK => Box::new(crate::bookmarks::ToggleBookmark),
-                                gutter::FIELD_WATCHPOINT => Box::new(crate::debug::ToggleFieldWatchpoint),
-                                gutter::COVERING_TESTS => Box::new(crate::coverage::ShowCoveringTests),
-                                gutter::METHOD_BREAKPOINT => Box::new(crate::debug::ToggleMethodBreakpoint),
-                                _ => Box::new(crate::bookmarks::RenameBookmarkAtCaret),
+                                gutter::BOOKMARK => Box::new(crate::navigate::bookmarks::ToggleBookmark),
+                                gutter::FIELD_WATCHPOINT => Box::new(crate::debugger::debug::ToggleFieldWatchpoint),
+                                gutter::COVERING_TESTS => Box::new(crate::exec::coverage::ShowCoveringTests),
+                                gutter::METHOD_BREAKPOINT => Box::new(crate::debugger::debug::ToggleMethodBreakpoint),
+                                _ => Box::new(crate::navigate::bookmarks::RenameBookmarkAtCaret),
                             };
                             let handle = state.read(cx).focus_handle(cx);
                             window.defer(cx, move |window, cx| {
@@ -618,7 +643,7 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
                         let view = view.clone();
                         window.defer(cx, move |window, cx| {
                             window.focus(&handle, cx);
-                            view.update(cx, |v, cx| crate::actions::paste_entry(v, id, window, cx));
+                            view.update(cx, |v, cx| crate::edit::actions::paste_entry(v, id, window, cx));
                         });
                     } else if let Some(action) = text.then(|| actions.get(id).map(|a| a.boxed_clone())).flatten() {
                         window.defer(cx, move |window, cx| {
@@ -651,7 +676,7 @@ mod tests {
     /// A refactoring that is only in the menu could not be searched for or given a shortcut.
     #[test]
     fn every_refactoring_of_the_menu_is_an_action_with_the_same_name() {
-        let actions = crate::keymap::keymap_actions();
+        let actions = crate::shell::keymap::keymap_actions();
         let menu = entries(false, false, false).into_iter().find_map(|e| match e {
             Entry::Sub(label, items) if label.as_ref() == "Refactor" => Some(items),
             _ => None,

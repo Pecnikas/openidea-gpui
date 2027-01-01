@@ -5,7 +5,7 @@ use super::details::{self, Details};
 use super::heatmap::Heatmap;
 use super::rows::{CopyAs, Target};
 use super::*;
-use crate::ctxpop::{self, Row as MenuRow};
+use crate::ui::ctxpop::{self, Row as MenuRow};
 use ide_core::settings::{TableColorMapping, TableColorMappingScope};
 use std::ops::RangeInclusive;
 
@@ -403,7 +403,7 @@ impl Grid {
     /// Stores `database.<key>` in the layer that sets it (the project's, else the user's).
     fn store_setting(&self, key: &str, value: serde_json::Value, cx: &mut Context<Self>) {
         let key = format!("database.{key}");
-        let scope = crate::viewopts::layer_of(&self.backend, &key);
+        let scope = crate::shell::viewopts::layer_of(&self.backend, &key);
         let task = self.backend.call(cx, move |host, w| async move {
             ops::project::settings_set(&host, &w, scope, key, value.to_string()).map(drop)
         });
@@ -620,7 +620,7 @@ impl Render for Grid {
                     cx.emit(GridEvent::DeleteRows)
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::actions::CopyReference, _, cx| this.copy_reference(cx)))
+            .on_action(cx.listener(|this, _: &crate::edit::actions::CopyReference, _, cx| this.copy_reference(cx)))
             .flex_1()
             .min_w_0()
             .min_h_0()

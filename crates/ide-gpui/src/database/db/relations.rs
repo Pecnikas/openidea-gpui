@@ -1,5 +1,5 @@
 use super::*;
-use crate::ctxpop;
+use crate::ui::ctxpop;
 use ide_db::{CompletionModel, ForeignKey};
 
 type Name = (String, String);

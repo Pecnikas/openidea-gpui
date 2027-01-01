@@ -39,7 +39,7 @@ impl Default for Details {
 
 impl Details {
     pub fn load(backend: &Backend) -> Self {
-        crate::session::ui_load(&backend.dirs.data, KEY).unwrap_or_default()
+        crate::app::session::ui_load(&backend.dirs.data, KEY).unwrap_or_default()
     }
 
     /// The edge towards the grid follows the pointer inside `area`, the grid and the panel together.
@@ -102,7 +102,7 @@ fn figure(n: f64) -> String {
 impl Grid {
     fn change_details(&mut self, change: impl FnOnce(&mut Details), cx: &mut Context<Self>) {
         change(&mut self.details);
-        crate::session::ui_store(&self.backend().dirs.data, KEY, &self.details);
+        crate::app::session::ui_store(&self.backend().dirs.data, KEY, &self.details);
         cx.notify();
     }
 

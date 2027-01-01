@@ -1,13 +1,13 @@
 //! The running Unity Editor of a Unity project, beside the run widget: Play, Pause, Step and the connection, whose menu
 //! refreshes the assets and adds the OpenIDEA package the Editor answers through.
 
+use crate::app::locale::{message, text};
 use crate::backend::Backend;
-use crate::ctxpop::{self, Row};
-use crate::icons;
-use crate::locale::{message, text};
-use crate::prompt::{Choice, Level, Prompt};
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::ctxpop::{self, Row};
+use crate::ui::icons;
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::error::ErrorKind;
@@ -494,11 +494,14 @@ impl Render for UnityBar {
                             FILTER => window.dispatch_action(FilterUnityTests.boxed_clone(), cx),
                             CLEAR_FILTER => window.dispatch_action(ClearUnityTestFilter.boxed_clone(), cx),
                             CONSOLE => window.dispatch_action(ShowUnityConsole.boxed_clone(), cx),
-                            MODEL => window.dispatch_action(crate::unitymodel::ShowUnityProjectModel.boxed_clone(), cx),
-                            ATTACH => window.dispatch_action(crate::debug::AttachToProcess.boxed_clone(), cx),
+                            MODEL => window.dispatch_action(
+                                crate::lang::dotnet::unitymodel::ShowUnityProjectModel.boxed_clone(),
+                                cx,
+                            ),
+                            ATTACH => window.dispatch_action(crate::debugger::debug::AttachToProcess.boxed_clone(), cx),
                             SETTINGS => {
                                 let backend = bar.read(cx).backend.clone();
-                                crate::settings::open(backend, Some("languages.unity"), window, cx)
+                                crate::config::settings::open(backend, Some("languages.unity"), window, cx)
                             }
                             _ => {}
                         }

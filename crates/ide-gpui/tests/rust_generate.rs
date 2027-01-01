@@ -5,7 +5,7 @@ mod common;
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
 use ide_core::event::ServerStatus;
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::time::{Duration, Instant};
 
 const MAIN: &str = concat!(
@@ -32,7 +32,7 @@ fn list_at(rig: &mut common::Rig, view: &Entity<DocView>, line: u32, col: u32, k
                 s.set_cursor_position(Position::new(line, col), window, cx);
             });
             if keys == "generate" {
-                cx.dispatch_action(ide_gpui::lsp::GenerateCode);
+                cx.dispatch_action(ide_gpui::code::lsp::GenerateCode);
             } else {
                 cx.simulate_keystrokes(keys);
             }
@@ -63,7 +63,7 @@ fn open_text(cx: &mut TestAppContext, main: &str) -> (common::Rig, Entity<DocVie
     let manifest: &[u8] = b"[package]\nname = \"gen\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
     let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/main.rs", main.as_bytes())]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("src/main.rs");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -145,7 +145,7 @@ fn optimize_imports_drops_an_unused_one_and_completion_imports_what_it_inserts(c
     let manifest: &[u8] = b"[package]\nname = \"gen\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
     let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/main.rs", IMPORTS.as_bytes())]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("src/main.rs");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -157,7 +157,7 @@ fn optimize_imports_drops_an_unused_one_and_completion_imports_what_it_inserts(c
     let mut asked = Instant::now() - Duration::from_secs(60);
     rig.until("the unused import to go", |cx| {
         if asked.elapsed() > Duration::from_secs(3) {
-            cx.dispatch_action(ide_gpui::actions::OptimizeImports);
+            cx.dispatch_action(ide_gpui::edit::actions::OptimizeImports);
             asked = Instant::now();
         }
         !text(cx).contains("std::fmt::Write")

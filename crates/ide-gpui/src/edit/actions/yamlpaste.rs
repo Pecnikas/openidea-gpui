@@ -1,7 +1,7 @@
 //! Lines pasted into a YAML list become its items, with one `- ` each whether they were copied with it or not.
 
 use super::{Out, Sel, line_end, line_start};
-use crate::literals::SYNTAX;
+use crate::edit::literals::SYNTAX;
 use std::ops::Range;
 use tree_sitter::Node;
 

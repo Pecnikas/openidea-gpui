@@ -5,9 +5,9 @@
 //! prelude ahead of the driver that answers its completion requests (`pyconsole.py`).
 
 use crate::backend::{Backend, BackendEvent};
-use crate::editor::EditorArea;
-use crate::term::TermView;
-use crate::theme::{self, metrics};
+use crate::edit::editor::EditorArea;
+use crate::terminal::term::TermView;
+use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use gpui_kit::component::ActiveTheme as _;
@@ -45,7 +45,7 @@ const SHOW_VARIABLES: &str = "python-console-variables";
 /// The commands run in each project, newest last.
 const HISTORIES: &str = "python-console-history";
 
-const DRIVER: &str = include_str!("../data/console.py");
+const DRIVER: &str = include_str!("../../../data/console.py");
 const PRELUDE: &str = include_str!("pyconsole.py");
 const HISTORY: usize = 200;
 const SHOWN_COMPLETIONS: usize = 8;
@@ -282,7 +282,7 @@ fn interpreter_setting(backend: &Backend) -> String {
 /// What of `history` is written to disk: a command that seems to carry a password or a token stays in the session, as in
 /// Run Anything.
 fn remembered(history: &[String]) -> Vec<String> {
-    history.iter().filter(|code| !crate::runany::looks_secret(code)).cloned().collect()
+    history.iter().filter(|code| !crate::exec::runany::looks_secret(code)).cloned().collect()
 }
 
 static CONSOLES: AtomicU64 = AtomicU64::new(1);
@@ -370,7 +370,7 @@ enum Queued {
 pub struct ConsolePanel {
     backend: Backend,
     editors: Entity<EditorArea>,
-    workspace: WeakEntity<crate::workspace::Workspace>,
+    workspace: WeakEntity<crate::shell::workspace::Workspace>,
     pub output: Entity<TermView>,
     pub input: Entity<TextareaState>,
     pub status: Status,
@@ -406,7 +406,7 @@ impl ConsolePanel {
     pub fn new(
         backend: Backend,
         editors: Entity<EditorArea>,
-        workspace: WeakEntity<crate::workspace::Workspace>,
+        workspace: WeakEntity<crate::shell::workspace::Workspace>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -414,7 +414,7 @@ impl ConsolePanel {
             let mut view = TermView::new(Box::new(|_, _| {}), Box::new(|_, _, _| {}), false, cx);
             let (workspace, backend, handle) = (workspace.clone(), backend.clone(), window.window_handle());
             view.on_link(std::rc::Rc::new(move |link, cx| {
-                crate::run::open_link(link, &workspace, Some(handle), &backend, None, cx)
+                crate::exec::run::open_link(link, &workspace, Some(handle), &backend, None, cx)
             }));
             view
         });
@@ -450,7 +450,7 @@ impl ConsolePanel {
                 _ => {}
             }),
         ];
-        let show_variables = crate::session::ui_load(&backend.dirs.data, SHOW_VARIABLES).unwrap_or(true);
+        let show_variables = crate::app::session::ui_load(&backend.dirs.data, SHOW_VARIABLES).unwrap_or(true);
         Self {
             backend,
             editors,
@@ -690,7 +690,7 @@ impl ConsolePanel {
             return;
         }
         let mut all: BTreeMap<String, Vec<String>> =
-            crate::session::ui_load(&self.backend.dirs.data, HISTORIES).unwrap_or_default();
+            crate::app::session::ui_load(&self.backend.dirs.data, HISTORIES).unwrap_or_default();
         let mut history = all.remove(&root.display().to_string()).unwrap_or_default();
         history.append(&mut self.history);
         let over = history.len().saturating_sub(HISTORY);
@@ -701,9 +701,9 @@ impl ConsolePanel {
     fn store_history(&self) {
         let Some(root) = &self.history_root else { return };
         let data = &self.backend.dirs.data;
-        let mut all: BTreeMap<String, Vec<String>> = crate::session::ui_load(data, HISTORIES).unwrap_or_default();
+        let mut all: BTreeMap<String, Vec<String>> = crate::app::session::ui_load(data, HISTORIES).unwrap_or_default();
         all.insert(root.display().to_string(), remembered(&self.history));
-        crate::session::ui_store(data, HISTORIES, &all);
+        crate::app::session::ui_store(data, HISTORIES, &all);
     }
 
     fn enqueue(&mut self, queued: Queued, cx: &mut Context<Self>) {
@@ -752,7 +752,7 @@ impl ConsolePanel {
 
     fn toggle_variables(&mut self, cx: &mut Context<Self>) {
         self.show_variables = !self.show_variables;
-        crate::session::ui_store(&self.backend.dirs.data, SHOW_VARIABLES, &self.show_variables);
+        crate::app::session::ui_store(&self.backend.dirs.data, SHOW_VARIABLES, &self.show_variables);
         cx.notify();
     }
 
@@ -794,7 +794,7 @@ impl ConsolePanel {
             let text = self.input.read(cx).text().to_string();
             let lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
             let mut start = 0;
-            for (line, styles) in lines.iter().zip(crate::syntax::line_styles("python", &lines, cx)) {
+            for (line, styles) in lines.iter().zip(crate::edit::paint::syntax::line_styles("python", &lines, cx)) {
                 let moved = styles.into_iter().map(|(r, style)| (start + r.start..start + r.end, style));
                 found.extend(moved.map(|(range, style)| TextDecoration::new(range, style)));
                 start += line.len() + 1;
@@ -941,7 +941,10 @@ impl ConsolePanel {
 
 /// Execute Selection in Python Console: the selection of the active Python editor, or its caret's
 /// line, runs as one block; the console shows (keeping the focus in the editor) and starts if needed.
-pub fn execute_selection(ws: &mut crate::workspace::Workspace, cx: &mut Context<crate::workspace::Workspace>) {
+pub fn execute_selection(
+    ws: &mut crate::shell::workspace::Workspace,
+    cx: &mut Context<crate::shell::workspace::Workspace>,
+) {
     let Some(view) = ws.active_editor(cx) else { return };
     let view = view.read(cx);
     if view.language != "python" {
@@ -952,12 +955,12 @@ pub fn execute_selection(ws: &mut crate::workspace::Workspace, cx: &mut Context<
     if code.trim().is_empty() {
         return;
     }
-    ws.show_tool(crate::workspace::ToolId::PythonConsole, cx);
+    ws.show_tool(crate::shell::workspace::ToolId::PythonConsole, cx);
     ws.python_console().update(cx, |c, cx| c.execute(code, cx));
 }
 
 /// Run File in Python Console: the active Python file is saved and run in the console as a script.
-pub fn run_file(ws: &mut crate::workspace::Workspace, cx: &mut Context<crate::workspace::Workspace>) {
+pub fn run_file(ws: &mut crate::shell::workspace::Workspace, cx: &mut Context<crate::shell::workspace::Workspace>) {
     let Some(view) = ws.active_editor(cx) else { return };
     if view.read(cx).language != "python" {
         return;
@@ -971,7 +974,7 @@ pub fn run_file(ws: &mut crate::workspace::Workspace, cx: &mut Context<crate::wo
     cx.spawn(async move |ws, cx| {
         if saved.await {
             ws.update(cx, |ws, cx| {
-                ws.show_tool(crate::workspace::ToolId::PythonConsole, cx);
+                ws.show_tool(crate::shell::workspace::ToolId::PythonConsole, cx);
                 console.update(cx, |c, cx| c.execute_file(path, cx));
             })
             .ok();
@@ -1006,7 +1009,7 @@ pub(crate) fn icon_button(
         .tooltip(theme::tooltip(tip.to_owned()))
         .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(p.hover)))
         .when(!enabled, |d| d.opacity(0.4))
-        .child(crate::icons::icon(name, metrics::ICON, cx))
+        .child(crate::ui::icons::icon(name, metrics::ICON, cx))
 }
 
 impl ConsolePanel {
@@ -1167,7 +1170,7 @@ impl Render for ConsolePanel {
         base.flex()
             .flex_col()
             .on_action(cx.listener(|this, _: &ClearPythonConsole, _, cx| this.clear(cx)))
-            .on_action(cx.listener(|this, _: &crate::run::ClearConsole, _, cx| this.clear(cx)))
+            .on_action(cx.listener(|this, _: &crate::exec::run::ClearConsole, _, cx| this.clear(cx)))
             .on_action(cx.listener(|this, _: &ShowVariables, _, cx| this.toggle_variables(cx)))
             .child(toolbar)
             .child(
@@ -1220,8 +1223,9 @@ mod tests {
 
     #[test]
     fn the_editor_menu_offers_execute_selection_in_python_files_only() {
-        let last =
-            |python| crate::ctxmenu::entries(false, false, python).last().and_then(|e| e.label().map(str::to_owned));
+        let last = |python| {
+            crate::shell::ctxmenu::entries(false, false, python).last().and_then(|e| e.label().map(str::to_owned))
+        };
         assert_eq!(last(true), Some("Run File in Python Console".into()));
         assert_ne!(last(false), Some("Run File in Python Console".into()));
     }

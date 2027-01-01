@@ -19,7 +19,7 @@ pub struct MainClasses {
 
 /// The qualified name of an indexed class, `source` being its file: `com.acme.App`, `com.acme.App$Tool`.
 fn qualified(symbol: &SymbolMatch, source: &str) -> String {
-    let package = crate::jvmimports::package_of(source);
+    let package = crate::lang::jvm::jvmimports::package_of(source);
     let outer = symbol.container.as_deref().unwrap_or_default();
     let outer = outer.strip_prefix(package).unwrap_or(outer).trim_start_matches('.').replace('.', "$");
     let name = if outer.is_empty() { symbol.name.clone() } else { format!("{outer}${}", symbol.name) };

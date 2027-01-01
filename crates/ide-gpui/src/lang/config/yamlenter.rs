@@ -1,7 +1,7 @@
 //! Enter in YAML where the end of the line says more than `key:` or `-` (`yamlIndent` of the web's `languages.ts`):
 //! a list item's key, a comment after the key, a block scalar's header, and a key whose children are already below.
 
-use crate::doccomment::Enter;
+use crate::edit::typing::doccomment::Enter;
 
 /// The end of the code of `line`: where a comment starts, else its trimmed end. And whether a comment was found.
 fn code_end(line: &str) -> (usize, bool) {

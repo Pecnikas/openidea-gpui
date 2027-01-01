@@ -2,7 +2,7 @@
 //! from the project index, kept to what fits its use and the languages that can see each other. Of several same-named JVM
 //! classes the file's imports and package name the one it means.
 
-use crate::jvmimports as jvm;
+use crate::lang::jvm::jvmimports as jvm;
 use ide_core::{DocId, LanguageId, Location, Pos, SymbolKind};
 use ide_host::Host;
 use ide_index::SymbolMatch;

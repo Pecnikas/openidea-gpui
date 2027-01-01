@@ -4,10 +4,10 @@
 //! `Meta+Shift+O`), the same table the web version reads, and applied to the live key bindings.
 
 use super::{Draft, Opt, PageScope, PageSpec, Section};
-use crate::keymap::keymap_actions;
 use crate::plugins::ui::{self, RunCommand};
-use crate::quicklists;
-use crate::theme::{self, metrics};
+use crate::shell::keymap::keymap_actions;
+use crate::shell::quicklists;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -41,9 +41,9 @@ fn translated_label(entry: &KeymapAction) -> SharedString {
     if entry.id.starts_with(MACRO_PREFIX)
         && let Some(name) = entry.label.strip_prefix("Play Macro · ")
     {
-        return format!("{} · {name}", crate::locale::text("Play Macro")).into();
+        return format!("{} · {name}", crate::app::locale::text("Play Macro")).into();
     }
-    crate::locale::text(&entry.label)
+    crate::app::locale::text(&entry.label)
 }
 
 pub(crate) fn macro_id(id: u64) -> String {
@@ -72,7 +72,7 @@ fn macro_entry(id: u64, title: &str) -> KeymapAction {
         id: macro_id(id),
         label: format!("Play Macro · {title}"),
         group: "Macros",
-        action: Box::new(crate::recorder::NamedMacro { id, delete: false }),
+        action: Box::new(crate::edit::recorder::NamedMacro { id, delete: false }),
     }
 }
 
@@ -184,8 +184,9 @@ struct Preset {
 
 /// The shortcuts of the bundled keymap `id`; `None` for the app's own table (also for an unknown id).
 fn preset(id: &str) -> Option<Overrides> {
-    static ALL: std::sync::LazyLock<BTreeMap<String, Preset>> =
-        std::sync::LazyLock::new(|| serde_json::from_str(include_str!("../../data/keymaps.json")).unwrap_or_default());
+    static ALL: std::sync::LazyLock<BTreeMap<String, Preset>> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(include_str!("../../../data/keymaps.json")).unwrap_or_default()
+    });
     fn table(id: &str) -> Option<Overrides> {
         let preset = ALL.get(id)?;
         let mut keys = preset.parent.as_deref().and_then(table).unwrap_or_default();
@@ -304,7 +305,7 @@ pub fn apply(overrides: &Overrides, cx: &mut App) {
 /// [`apply`] for the shortcuts of a bundled keymap `base` and the user's: a focused terminal keeps the shell's keys
 /// the bundled keymap takes (Ctrl+C, Ctrl+R), while a shortcut the user chose works there too.
 fn apply_over(base: &Overrides, overrides: &Overrides, cx: &mut App) {
-    let macros = crate::recorder::names(cx);
+    let macros = crate::edit::recorder::names(cx);
     let lists = quicklists::lists(cx);
     let mut active_overrides = overrides.clone();
     // A deleted macro must immediately stop consuming its key. Its ID is never reused.
@@ -362,7 +363,11 @@ fn apply_over(base: &Overrides, overrides: &Overrides, cx: &mut App) {
             }
         }
         if contexts.is_empty() {
-            let context = if entry.id.starts_with(MACRO_PREFIX) { crate::keymap::EDITOR } else { crate::keymap::WS };
+            let context = if entry.id.starts_with(MACRO_PREFIX) {
+                crate::shell::keymap::EDITOR
+            } else {
+                crate::shell::keymap::WS
+            };
             contexts.push(KeyBindingContextPredicate::parse(context).ok().map(Rc::new));
         }
         let active: Vec<KeyBinding> =
@@ -606,9 +611,9 @@ pub struct KeymapView {
 
 impl KeymapView {
     pub fn new(draft: Entity<Draft>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Filter by name or shortcut")));
-        let code = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Abbreviation")));
+        let filter = cx
+            .new(|cx| InputState::new(window, cx).placeholder(crate::app::locale::text("Filter by name or shortcut")));
+        let code = cx.new(|cx| InputState::new(window, cx).placeholder(crate::app::locale::text("Abbreviation")));
         let me = cx.entity().downgrade();
         let intercept = cx.intercept_keystrokes(move |event, window, cx| {
             let Some(me) = me.upgrade() else { return };
@@ -638,7 +643,7 @@ impl KeymapView {
         Self {
             draft,
             filter,
-            actions: entries(&crate::recorder::names(cx), &quicklists::lists(cx))
+            actions: entries(&crate::edit::recorder::names(cx), &quicklists::lists(cx))
                 .into_iter()
                 .chain(plugin_entries(cx))
                 .collect(),
@@ -856,7 +861,7 @@ impl KeymapView {
         let q = query.to_lowercase();
         entry.label.to_lowercase().contains(&q)
             || translated_label(entry).to_lowercase().contains(&q)
-            || crate::locale::text(entry.group).to_lowercase().contains(&q)
+            || crate::app::locale::text(entry.group).to_lowercase().contains(&q)
             || entry.id.to_lowercase().contains(&q)
             || entry.group.to_lowercase().contains(&q)
             || codes.iter().any(|c| c.to_lowercase().contains(&q))
@@ -901,7 +906,7 @@ impl KeymapView {
                         .icon(gpui_kit::component::IconName::Close)
                         .xsmall()
                         .ghost()
-                        .tooltip(crate::locale::message("Remove abbreviation {code}", "code", &code))
+                        .tooltip(crate::app::locale::message("Remove abbreviation {code}", "code", &code))
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_abbreviation(&id, &code, cx))),
                 )
                 .into_any_element()
@@ -924,7 +929,7 @@ impl KeymapView {
                         .icon(gpui_kit::component::IconName::Close)
                         .xsmall()
                         .ghost()
-                        .tooltip(crate::locale::message("Remove {shortcut}", "shortcut", &label))
+                        .tooltip(crate::app::locale::message("Remove {shortcut}", "shortcut", &label))
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_key(&id, &key, cx))),
                 )
         });
@@ -946,7 +951,7 @@ impl KeymapView {
                         div()
                             .text_size(metrics::fs_tiny())
                             .text_color(theme.muted_foreground)
-                            .child(crate::locale::text(entry.group)),
+                            .child(crate::app::locale::text(entry.group)),
                     ),
             )
             .child(
@@ -971,7 +976,7 @@ impl KeymapView {
                                 div()
                                     .text_size(metrics::fs_small())
                                     .text_color(theme.danger)
-                                    .child(crate::locale::text("The action already has this abbreviation")),
+                                    .child(crate::app::locale::text("The action already has this abbreviation")),
                             )
                         })
                     })
@@ -984,13 +989,13 @@ impl KeymapView {
                                 .border_1()
                                 .border_color(theme.ring)
                                 .text_size(metrics::fs_small())
-                                .child(crate::locale::text("Press a shortcut\u{2026}")),
+                                .child(crate::app::locale::text("Press a shortcut\u{2026}")),
                         )
                     }),
             )
             .child(
                 Button::new(SharedString::from(format!("keymap-add-{id}")))
-                    .label(crate::locale::text("Add Shortcut"))
+                    .label(crate::app::locale::text("Add Shortcut"))
                     .xsmall()
                     .ghost()
                     .on_click(cx.listener(move |this, _, window, cx| this.record(&add, window, cx))),
@@ -1000,12 +1005,12 @@ impl KeymapView {
                     .icon(gpui_kit::component::IconName::CaseSensitive)
                     .xsmall()
                     .ghost()
-                    .tooltip(crate::locale::text("Add Abbreviation"))
+                    .tooltip(crate::app::locale::text("Add Abbreviation"))
                     .on_click(cx.listener(move |this, _, window, cx| this.abbreviate(&abbreviate, window, cx))),
             )
             .child(
                 Button::new(SharedString::from(format!("keymap-reset-{id}")))
-                    .label(crate::locale::text("Reset"))
+                    .label(crate::app::locale::text("Reset"))
                     .xsmall()
                     .ghost()
                     .disabled(!modified)
@@ -1029,7 +1034,7 @@ impl KeymapView {
                 .rounded_md()
                 .border_1()
                 .border_color(theme.warning)
-                .child(crate::locale::messages(
+                .child(crate::app::locale::messages(
                     "The shortcut {shortcut} is already assigned to {actions}. Assign it to {action} as well, or remove it from the other actions?",
                     &[
                         ("shortcut", display(&c.key).as_str()),
@@ -1043,20 +1048,20 @@ impl KeymapView {
                         .gap_2()
                         .child(
                             Button::new("keymap-conflict-remove")
-                                .label(crate::locale::text("Remove"))
+                                .label(crate::app::locale::text("Remove"))
                                 .small()
                                 .primary()
                                 .on_click(cx.listener(|this, _, _, cx| this.resolve(Some(true), cx))),
                         )
                         .child(
                             Button::new("keymap-conflict-leave")
-                                .label(crate::locale::text("Leave"))
+                                .label(crate::app::locale::text("Leave"))
                                 .small()
                                 .on_click(cx.listener(|this, _, _, cx| this.resolve(Some(false), cx))),
                         )
                         .child(
                             Button::new("keymap-conflict-cancel")
-                                .label(crate::locale::text("Cancel"))
+                                .label(crate::app::locale::text("Cancel"))
                                 .small()
                                 .ghost()
                                 .on_click(cx.listener(|this, _, _, cx| this.resolve(None, cx))),
@@ -1105,7 +1110,7 @@ impl Render for KeymapView {
                 .max_h(px(420.))
                 .overflow_y_scroll()
                 .children(rows)
-                .when(count == 0, |d| d.child(crate::locale::text("No actions match the filter"))),
+                .when(count == 0, |d| d.child(crate::app::locale::text("No actions match the filter"))),
         )
     }
 }

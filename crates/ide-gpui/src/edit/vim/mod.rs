@@ -10,7 +10,7 @@ mod rcscript;
 pub mod text;
 
 use crate::backend::Backend;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
 use engine::{Mode, Vim};
 use gpui_kit::base::input::{InputBaseState, InputModeKind};
 use gpui_kit::component::input::{EditorState, TextDecoration, TextareaState};
@@ -137,7 +137,7 @@ pub fn set_enabled(on: bool, cx: &mut App) {
     if load && let Some(home) = rc_home(cx) {
         load_rc(&home, cx);
     }
-    cx.set_menus(crate::menus::menus());
+    cx.set_menus(crate::shell::menus::menus());
     cx.refresh_windows();
 }
 
@@ -334,11 +334,11 @@ fn run_action(id: &str, ws: &Entity<Workspace>, window: &mut Window, cx: &mut Ap
 
 fn run_window_command(key: char, count: usize, ws: &Entity<Workspace>, window: &mut Window, cx: &mut App) {
     let action: Box<dyn Action> = match key {
-        'v' => Box::new(crate::workspace::SplitRight),
-        's' => Box::new(crate::workspace::SplitDown),
-        'c' => Box::new(crate::workspace::Unsplit),
-        'o' => Box::new(crate::workspace::UnsplitAll),
-        'q' => Box::new(crate::workspace::CloseTab),
+        'v' => Box::new(crate::shell::workspace::SplitRight),
+        's' => Box::new(crate::shell::workspace::SplitDown),
+        'c' => Box::new(crate::shell::workspace::Unsplit),
+        'o' => Box::new(crate::shell::workspace::UnsplitAll),
+        'q' => Box::new(crate::shell::workspace::CloseTab),
         _ => {
             let editors = ws.read(cx).editors().clone();
             editors.update(cx, |a, cx| a.window_command(key, count, cx));
@@ -376,7 +376,7 @@ fn block_at<M: InputModeKind>(
 /// The block caret of the commit message.
 pub fn tick_message(message: &Entity<TextareaState>, window: &Window, cx: &mut App) {
     let block = block_at(message, window, cx);
-    let color = crate::theme::palette(cx).caret.opacity(0.35);
+    let color = crate::ui::theme::palette(cx).caret.opacity(0.35);
     let style = HighlightStyle { background_color: Some(color), ..Default::default() };
     let shown: Vec<_> = block.into_iter().map(|r| TextDecoration::new(r, style)).collect();
     if message.read(cx).decorations() != shown {
@@ -385,12 +385,12 @@ pub fn tick_message(message: &Entity<TextareaState>, window: &Window, cx: &mut A
 }
 
 /// Draws the block caret of Normal mode in an editor.
-pub fn tick(view: &mut crate::editor::DocView, window: &Window, cx: &mut Context<crate::editor::DocView>) {
+pub fn tick(view: &mut crate::edit::editor::DocView, window: &Window, cx: &mut Context<crate::edit::editor::DocView>) {
     let block = block_at(&view.state, window, cx);
     if view.decor.vim_seen.as_ref() == Some(&block) {
         return;
     }
-    let color = crate::theme::palette(cx).caret.opacity(0.35);
+    let color = crate::ui::theme::palette(cx).caret.opacity(0.35);
     let ranges = block.clone().map_or_else(Vec::new, |r| {
         vec![
             gpui_kit::component::input::RangeDecoration::new(r)
@@ -403,7 +403,7 @@ pub fn tick(view: &mut crate::editor::DocView, window: &Window, cx: &mut Context
 }
 
 /// The block caret drawn now (tests).
-pub fn block(view: &crate::editor::DocView, cx: &App) -> Vec<std::ops::Range<usize>> {
+pub fn block(view: &crate::edit::editor::DocView, cx: &App) -> Vec<std::ops::Range<usize>> {
     view.decor.vim_block.get_ranges(cx)
 }
 
@@ -412,7 +412,7 @@ impl Workspace {
     pub fn toggle_vim(&mut self, cx: &mut Context<Self>) {
         set_enabled(!enabled(cx), cx);
         let text = if enabled(cx) { "Vim mode on" } else { "Vim mode off" };
-        self.notify(crate::prompt::Level::Info, text, cx);
+        self.notify(crate::ui::prompt::Level::Info, text, cx);
     }
 
     /// Tools › Reload .ideavimrc.
@@ -424,6 +424,6 @@ impl Workspace {
             Some(path) => format!("Vim: {} reloaded", path.display()),
             None => "Vim: no ~/.openideavimrc or ~/.ideavimrc".to_owned(),
         };
-        self.notify(crate::prompt::Level::Info, text, cx);
+        self.notify(crate::ui::prompt::Level::Info, text, cx);
     }
 }

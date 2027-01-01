@@ -6,12 +6,12 @@ use super::checks;
 use super::graph::{self, RefKind};
 use super::revtree::RevisionBrowser;
 use super::{Git, GitEvent, LogFilter, RepoState, date, day_range, range_label};
-use crate::ctxpop::{self, Row};
-use crate::difftab::ChainFile;
-use crate::icons;
 use crate::plugins::ui;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::ctxpop::{self, Row};
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
+use crate::vcs::difftab::ChainFile;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -246,9 +246,9 @@ pub struct LogPanel {
     pipelines_width: f32,
     /// The GitLab Pipelines column; shown only while an account serves a remote of the project.
     show_pipelines: bool,
-    gitlab: Option<(Entity<crate::gitlab::GitLab>, Subscription)>,
+    gitlab: Option<(Entity<crate::vcs::gitlab::GitLab>, Subscription)>,
     gitlab_linked: bool,
-    pipelines: crate::gitlab::commit_status::CommitPipelines,
+    pipelines: crate::vcs::gitlab::commit_status::CommitPipelines,
     /// Verification code per commit, asked for the rows on screen; dropped with the log it was read for.
     signatures: std::collections::HashMap<String, String>,
     signatures_asked: HashSet<String>,
@@ -834,7 +834,12 @@ impl LogPanel {
                 )
                 .children(self.shown().into_iter().map(|col| {
                     if col == Col::Pipelines {
-                        return crate::gitlab::commit_status::cell(i, self.width(col), self.pipelines.get(&id), cx);
+                        return crate::vcs::gitlab::commit_status::cell(
+                            i,
+                            self.width(col),
+                            self.pipelines.get(&id),
+                            cx,
+                        );
                     }
                     if col == Col::Checks {
                         let cell = div().w(px(self.width(col))).flex_none().flex().items_center();
@@ -934,7 +939,7 @@ impl LogPanel {
     }
 
     /// The window's GitLab side: the Pipelines column is shown while an account serves a remote.
-    pub fn set_gitlab(&mut self, gitlab: Entity<crate::gitlab::GitLab>, cx: &mut Context<Self>) {
+    pub fn set_gitlab(&mut self, gitlab: Entity<crate::vcs::gitlab::GitLab>, cx: &mut Context<Self>) {
         let sub = cx.observe(&gitlab, |this, gitlab, cx| {
             let linked = gitlab.read(cx).link.is_some();
             if linked != this.gitlab_linked {
@@ -971,7 +976,7 @@ impl LogPanel {
         if wanted.is_empty() {
             return;
         }
-        let task = crate::gitlab::commit_status::fetch(&gitlab, wanted.clone(), cx);
+        let task = crate::vcs::gitlab::commit_status::fetch(&gitlab, wanted.clone(), cx);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -988,8 +993,8 @@ impl LogPanel {
     fn linked(&self, id: &'static str, text: String, cx: &App) -> AnyElement {
         let issues = self.git.read(cx).backend().effective().vcs.issue_navigation;
         match &self.gitlab {
-            Some((gitlab, _)) => crate::gitlab::references::linked_text(id, text, gitlab, &issues, cx),
-            None => crate::issuelinks::linked_text(id, text, &issues, cx),
+            Some((gitlab, _)) => crate::vcs::gitlab::references::linked_text(id, text, gitlab, &issues, cx),
+            None => crate::vcs::issuelinks::linked_text(id, text, &issues, cx),
         }
     }
 
@@ -1627,7 +1632,7 @@ impl LogPanel {
         .flex_1()
         .min_h_0();
         let (fetching, git) = (self.git.read(cx).busy.is_some(), self.git.clone());
-        let fetch = crate::find::icon_button(
+        let fetch = crate::edit::find::icon_button(
             "git-fetch",
             "git-fetch",
             if fetching { "Fetching\u{2026}" } else { "Fetch" }.into(),
@@ -1660,10 +1665,10 @@ impl LogPanel {
                     .border_b_1()
                     .border_color(p.border)
                     .child(
-                        crate::find::icon_button(
+                        crate::edit::find::icon_button(
                             "git-branches-group",
                             "folder",
-                            crate::locale::text("Group by Directory").into(),
+                            crate::app::locale::text("Group by Directory").into(),
                             self.view.group_by_directory,
                             cx,
                         )
@@ -1674,10 +1679,10 @@ impl LogPanel {
                     )
                     .child(fetch)
                     .child(
-                        crate::find::icon_button(
+                        crate::edit::find::icon_button(
                             "git-branches-view",
                             "more",
-                            crate::locale::text("View Options").into(),
+                            crate::app::locale::text("View Options").into(),
                             false,
                             cx,
                         )
@@ -1707,7 +1712,7 @@ impl LogPanel {
                 .flex_row()
                 .items_center()
                 .gap(px(4.))
-                .child(crate::icons::icon("folder", px(14.), cx))
+                .child(crate::ui::icons::icon("folder", px(14.), cx))
                 .child(div().truncate().child(name))
                 .child(div().flex_none().text_color(p.fg_muted).child(head))
         });
@@ -1777,7 +1782,7 @@ impl LogPanel {
                     .when(on, |d| d.bg(p.selected))
                     .hover(|d| d.bg(p.hover))
                     .when(current, |d| d.font_weight(FontWeight::SEMIBOLD))
-                    .child(crate::icons::icon(
+                    .child(crate::ui::icons::icon(
                         if current { "current-branch-label" } else { "branch-label" },
                         px(14.),
                         cx,
@@ -1979,7 +1984,7 @@ impl LogPanel {
                                                 .ok();
                                         }
                                     }))
-                                    .child(crate::icons::file_icon(name, px(14.), cx))
+                                    .child(crate::ui::icons::file_icon(name, px(14.), cx))
                                     .child(div().truncate().text_color(color).child(name.clone()))
                                     .into_any_element()
                             }
@@ -2026,8 +2031,8 @@ impl LogPanel {
                     .children(committed.map(|t| div().child(t))),
             )
             .child(div().mt_2().flex_none().text_color(p.fg_secondary).child(match files.len() {
-                1 => crate::locale::text("1 file").to_string(),
-                n => crate::locale::message("{count} files", "count", &n.to_string()),
+                1 => crate::app::locale::text("1 file").to_string(),
+                n => crate::app::locale::message("{count} files", "count", &n.to_string()),
             }))
             .child(
                 div()
@@ -2215,7 +2220,7 @@ impl LogPanel {
                 let mut rows = ui::rows(&entries, 0);
                 let servers = self.upload_servers(files, cx);
                 rows.extend(servers.iter().enumerate().map(|(i, server)| {
-                    Row::data(UPLOAD + i, crate::locale::message("Upload to {server}", "server", &server.name))
+                    Row::data(UPLOAD + i, crate::app::locale::message("Upload to {server}", "server", &server.name))
                 }));
                 let (files, commit, workspace) = (files.clone(), commit.clone(), self.workspace.clone());
                 let pick = move |id: usize| -> ctxpop::Pick {
@@ -2352,7 +2357,13 @@ impl LogPanel {
                     .text_size(metrics::fs_small())
                     .when(tab.selected == Some(k), |d| d.bg(p.selection))
                     .hover(|d| d.bg(p.toolbar_hover))
-                    .child(div().flex_none().w(px(120.)).text_color(p.fg_muted).child(crate::difftab::stamp(r.time_ms)))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(120.))
+                            .text_color(p.fg_muted)
+                            .child(crate::vcs::difftab::stamp(r.time_ms)),
+                    )
                     .child(div().flex_none().w(px(140.)).truncate().text_color(p.fg_muted).child(r.author.clone()))
                     .child(div().flex_1().min_w_0().truncate().child(r.summary.clone()))
                     .on_click(
@@ -2416,7 +2427,7 @@ impl Render for LogPanel {
             Button::new("git-resolve-conflicts")
                 .primary()
                 .small()
-                .label(crate::locale::message("Resolve Conflicts ({count})", "count", &conflicts.to_string()))
+                .label(crate::app::locale::message("Resolve Conflicts ({count})", "count", &conflicts.to_string()))
                 .on_click(move |_, window, cx| {
                     workspace.update(cx, |w, cx| w.conflicts().update(cx, |d, cx| d.show(window, cx))).ok();
                 })

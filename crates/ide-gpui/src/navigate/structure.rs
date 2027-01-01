@@ -1,11 +1,11 @@
 //! The Structure tool window: the outline of the active file as a tree that follows the caret.
 
-use crate::ctxpop::{self, Row};
-use crate::deco_ui::symbol_icon;
-use crate::editor::{DocView, EditorArea};
-use crate::icons;
-use crate::outline::Outline;
-use crate::theme::{self, metrics};
+use crate::edit::editor::{DocView, EditorArea};
+use crate::edit::paint::deco_ui::symbol_icon;
+use crate::edit::paint::outline::Outline;
+use crate::ui::ctxpop::{self, Row};
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -561,7 +561,7 @@ impl StructurePanel {
     ) -> AnyElement {
         let p = *theme::palette(cx);
         let v = view.read(cx);
-        let changed = self.editors.read(cx).mark(view, cx).0.map(|kind| crate::tree::status_colour(kind, &p));
+        let changed = self.editors.read(cx).mark(view, cx).0.map(|kind| crate::project::tree::status_colour(kind, &p));
         let outline = &v.decor.outline;
         let node = outline.node(i).clone();
         let has_children = i + 1 < outline.len() && outline.parent(i + 1) == Some(i);

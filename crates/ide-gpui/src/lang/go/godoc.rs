@@ -20,8 +20,8 @@ pub fn pkg_go_dev(href: &str) -> Option<(String, String)> {
         LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?$").unwrap());
     static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new("@[^/]*").unwrap());
     let url = url::Url::parse(href).ok().filter(|u| u.host_str() == Some("pkg.go.dev"))?;
-    let name = crate::detekt::percent_decode(url.fragment()?);
-    let path = crate::detekt::percent_decode(url.path().strip_prefix('/')?);
+    let name = crate::lang::jvm::kotlin::detekt::percent_decode(url.fragment()?);
+    let path = crate::lang::jvm::kotlin::detekt::percent_decode(url.path().strip_prefix('/')?);
     let path = VERSION.replace(&path, "").into_owned();
     (!path.is_empty() && NAME.is_match(&name)).then_some((path, name))
 }
@@ -106,7 +106,7 @@ pub fn type_names(signature: &str) -> Vec<(Range<usize>, Name)> {
             visit(child, code, out);
         }
     }
-    let names = crate::smartkeys::parsed("go", &code, |root| {
+    let names = crate::edit::typing::smartkeys::parsed("go", &code, |root| {
         let mut out = Vec::new();
         visit(root, &code, &mut out);
         Some(out)

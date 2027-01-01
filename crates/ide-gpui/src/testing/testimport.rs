@@ -1,9 +1,9 @@
 //! Import Tests from File: a results tree from the XML that Export Test Results (ours or IDEA's, `<testrun>`) writes, or
 //! from a JUnit XML report (`<testsuites>`, `<testsuite>`).
 
-use crate::links::FileTarget;
-use crate::testcompare::Comparison;
-use crate::testtree::{Event, Results, Status};
+use crate::exec::links::FileTarget;
+use crate::testing::testcompare::Comparison;
+use crate::testing::testtree::{Event, Results, Status};
 use regex::{Captures, Regex};
 use roxmltree::{Document, Node, ParsingOptions};
 use std::collections::{HashMap, HashSet};
@@ -360,7 +360,7 @@ fn trim_end_of_line(text: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testexport::{Info, xml};
+    use crate::testing::testexport::{Info, xml};
 
     fn parse(xml: &str) -> Option<Imported> {
         let mut junit = JunitTree::default();
@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(output(&r, &["calc", "TestAdd"]), ["a <b> & \"c\"\ttab", "", "  last"]);
         assert_eq!(place(&r, &["calc", "TestSub"]), Some(("/work/app/calc/sub_test.go".into(), Some(9), false)));
         let failed = r.get(r.find(&path(&["calc", "TestSub"])).unwrap()).unwrap();
-        assert_eq!(crate::testcompare::of(failed), Some(Comparison::new("a\n\"b\"\t", "a\n<c>")));
+        assert_eq!(crate::testing::testcompare::of(failed), Some(Comparison::new("a\n\"b\"\t", "a\n<c>")));
         assert_eq!(xml(&r, &info()), text);
     }
 

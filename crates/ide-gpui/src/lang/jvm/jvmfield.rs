@@ -118,7 +118,7 @@ pub fn field_at(path: &Path, text: &str, line: u32) -> Option<Field> {
         if !kotlin || !stack.is_empty() {
             return None;
         }
-        crate::targets::file_class("", path, Some(text))?
+        crate::exec::targets::file_class("", path, Some(text))?
     } else if in_class {
         classes.join("$")
     } else {

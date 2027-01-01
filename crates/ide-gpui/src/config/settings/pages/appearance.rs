@@ -1,7 +1,7 @@
 //! Appearance & Behavior (web: `pages/behavior.tsx`): theme, UI font, zoom, compact mode, main
 //! toolbar and status bar; System Settings › Local History.
 
-use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -31,15 +31,15 @@ const ANCHORS: &[(&str, &str)] = &[
 /// The notifications "Don't Show Again" was chosen for, each with a button that shows it again.
 fn muted(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App) -> AnyElement {
     let data = draft.read(cx).backend().dirs.data.clone();
-    let muted = crate::theme::palette(cx).fg_muted;
-    let list = crate::mutes::list(&data);
+    let muted = crate::ui::theme::palette(cx).fg_muted;
+    let list = crate::config::mutes::list(&data);
     if list.is_empty() {
-        return div().text_color(muted).child(crate::locale::text("No hidden notifications")).into_any_element();
+        return div().text_color(muted).child(crate::app::locale::text("No hidden notifications")).into_any_element();
     }
     let rows = list.into_iter().enumerate().map(|(i, entry)| {
         let scope: SharedString = match &entry.project {
             Some(root) => root.display().to_string().into(),
-            None => crate::locale::text("All projects"),
+            None => crate::app::locale::text("All projects"),
         };
         let data = data.clone();
         div()
@@ -51,10 +51,10 @@ fn muted(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App) -> A
             .child(
                 Button::new(("muted-restore", i))
                     .debug_selector(move || format!("muted-restore-{i}"))
-                    .label(crate::locale::text("Show Again"))
+                    .label(crate::app::locale::text("Show Again"))
                     .small()
                     .on_click(move |_, window, _| {
-                        crate::mutes::restore(&data, &entry);
+                        crate::config::mutes::restore(&data, &entry);
                         window.refresh();
                     }),
             )
@@ -64,7 +64,7 @@ fn muted(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App) -> A
 
 pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
     let font = crate::backend::Backend::appearance(cx).map(|a| a.ui_font_family).unwrap_or_default();
-    let fonts = super::font_families(cx, &[crate::theme::UI_FONT, &font]);
+    let fonts = super::font_families(cx, &[crate::ui::theme::UI_FONT, &font]);
     vec![
         PageSpec::new("appearance.language", groups::APPEARANCE, "Language and Region")
             .order(1)
@@ -89,8 +89,8 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                 Opt::float(
                     "appearance.uiFontSize",
                     "UI font size",
-                    f64::from(*crate::theme::UI_FONT_SIZES.start()),
-                    f64::from(*crate::theme::UI_FONT_SIZES.end()),
+                    f64::from(*crate::ui::theme::UI_FONT_SIZES.start()),
+                    f64::from(*crate::ui::theme::UI_FONT_SIZES.end()),
                     1.,
                 ),
             ]))
@@ -100,8 +100,8 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                     Opt::int(
                         "appearance.zoom",
                         "Zoom",
-                        i64::from(crate::theme::MIN_ZOOM),
-                        i64::from(crate::theme::MAX_ZOOM),
+                        i64::from(crate::ui::theme::MIN_ZOOM),
+                        i64::from(crate::ui::theme::MAX_ZOOM),
                     )
                     .hint("The whole IDE, in percent (View › Zoom IDE)."),
                 ],
@@ -118,7 +118,7 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                         div()
                             .child(
                                 Button::new("settings-toolbar-reset")
-                                    .label(crate::locale::text("Restore Default Toolbar"))
+                                    .label(crate::app::locale::text("Restore Default Toolbar"))
                                     .small()
                                     .ghost()
                                     .disabled(!custom)

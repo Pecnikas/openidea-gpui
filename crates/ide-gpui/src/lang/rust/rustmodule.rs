@@ -39,7 +39,7 @@ impl Module {
         let other = if self.path == flat { dir.join(&self.name).join("mod.rs") } else { flat };
         if other.is_file() {
             let other = other.display().to_string();
-            return Err(crate::locale::message("Rust module already exists at {path}", "path", &other));
+            return Err(crate::app::locale::message("Rust module already exists at {path}", "path", &other));
         }
         let found: Vec<_> = files.into_iter().filter(|f| f.is_file()).collect();
         let mut chars = self.name.chars();
@@ -47,7 +47,7 @@ impl Module {
             && chars.all(|c| c.is_alphanumeric() || c == '_')
             && !matches!(self.name.as_str(), "_" | "crate" | "self" | "super");
         if !found.is_empty() && !valid {
-            return Err(crate::locale::text("Not a valid file name").to_string());
+            return Err(crate::app::locale::text("Not a valid file name").to_string());
         }
         Ok(found)
     }

@@ -4,7 +4,7 @@
 //! Swift the same is done for plain strings, on one line; verbatim, raw, multi-line and interpolated ones stay as they
 //! are. Ruby's `"…"` and `'…'` keep to the escapes that each of them has. In SQL the quotes of a `'…'` are doubled.
 
-use crate::actions::{Out, Sel};
+use crate::edit::actions::{Out, Sel};
 use ide_db::{DbDriver, assist};
 use std::ops::Range;
 use tree_sitter::Node;
@@ -53,7 +53,7 @@ fn literals(language: &str, text: &str, sels: &[Sel], unit: &str) -> Option<Vec<
         return None;
     }
     let find = |root: Node| sels.iter().map(|s| literal(kind, root, text, s.range(), unit)).collect::<Option<Vec<_>>>();
-    crate::literals::SYNTAX
+    crate::edit::literals::SYNTAX
         .with_parsed(&ide_core::LanguageId::new(language), text, &|| false, |p| find(p.tree.root_node()))
         .ok()?
 }
@@ -479,7 +479,7 @@ mod tests {
     fn pasted(language: &str, marked: &str, text: &str) -> Option<String> {
         let (doc, sels) = sels(marked);
         let out = paste(language, &doc, &sels, text, "  ")?;
-        let mut done = crate::actions::splice(&doc, &out.edits);
+        let mut done = crate::edit::actions::splice(&doc, &out.edits);
         done.insert(out.sels[0].head, '¦');
         Some(done)
     }

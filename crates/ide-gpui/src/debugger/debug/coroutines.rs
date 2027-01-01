@@ -3,7 +3,7 @@
 //! opens its source. The list is read once a stop, when the tab shows.
 
 use super::{DebugPanel, Debugger};
-use crate::icons;
+use crate::ui::icons;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;

@@ -1,12 +1,12 @@
 //! Tools › Explain npm Versions: an editor tab with the declared, locked and installed version of every dependency of
 //! each install root of the project, and the command that fixes a mismatch, run after a confirmation.
 
-use crate::locale;
-use crate::npminstall;
-use crate::npmversions::{self, Command, Report, State};
-use crate::prompt::{Choice, Level, Prompt};
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
+use crate::app::locale;
+use crate::lang::web::npm::npminstall;
+use crate::lang::web::npm::npmversions::{self, Command, Report, State};
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -46,7 +46,7 @@ pub fn open(ws: &mut Workspace, cx: &mut Context<Workspace>) {
             cx.new(|cx| NpmVersions::new(weak, project, extra, cx))
         }
     };
-    let tab = crate::editor::ViewTab {
+    let tab = crate::edit::editor::ViewTab {
         key: KEY.into(),
         title: "npm Versions".into(),
         icon: "build-dependencies",
@@ -366,7 +366,7 @@ impl Render for NpmVersions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::npmversions::Row;
+    use crate::lang::web::npm::npmversions::Row;
     use core::prelude::v1::test;
 
     fn report(states: &[State], notice: Option<&'static str>) -> Report {

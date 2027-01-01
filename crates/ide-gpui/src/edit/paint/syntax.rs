@@ -1,7 +1,7 @@
 //! The editor's grammars, and syntax colours for a few lines of text outside the editor (previews, the
 //! conflict dialog).
 
-use crate::theme;
+use crate::ui::theme;
 use gpui_kit::component::highlighter::{
     GrammarConfig, HighlightTheme, InjectionFinder, LanguageRegistry, SyntaxHighlighter, set_injection_finder,
 };
@@ -45,7 +45,7 @@ pub fn register_grammars() {
             spans: |language, root, text| {
                 let found = ide_language::string_tokens(language, root, text).into_iter();
                 let mut found: Vec<_> =
-                    found.map(|(range, kind)| (range, crate::hints::embedded_name(kind).into())).collect();
+                    found.map(|(range, kind)| (range, crate::code::hints::embedded_name(kind).into())).collect();
                 if language == "rust" {
                     let generics = ide_language::rust_generics(root, text).into_iter();
                     found.extend(generics.map(|(range, kind)| match kind {

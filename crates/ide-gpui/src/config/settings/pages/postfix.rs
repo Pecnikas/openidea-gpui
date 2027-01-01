@@ -2,10 +2,10 @@
 //! edit and delete. The edits go to `postfix-templates.json` in the config directory, staged in the dialog's [`Draft`]
 //! until Apply; the editor reads the file again at the next expansion.
 
-use crate::locale::text as tr;
-use crate::settings::{Draft, Opt, PageSpec, Section, groups};
-use crate::templates::{self as t, CustomPostfix, Options};
-use crate::theme::metrics;
+use crate::app::locale::text as tr;
+use crate::config::settings::{Draft, Opt, PageSpec, Section, groups};
+use crate::edit::snippets::templates::{self as t, CustomPostfix, Options};
+use crate::ui::theme::metrics;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -182,7 +182,7 @@ fn is_builtin(id: &str) -> bool {
 
 impl Render for PostfixView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = *crate::theme::palette(cx);
+        let p = *crate::ui::theme::palette(cx);
         let options = self.options(cx);
         let switch = |id: &'static str, label: &str, on: bool, set: fn(&mut Options, bool), cx: &mut Context<Self>| {
             Checkbox::new(id)
@@ -275,7 +275,7 @@ impl Render for PostfixView {
         let builtin = self.selected.as_deref().is_some_and(is_builtin);
         let deletable = self.selected.as_ref().is_some_and(|id| !builtin || options.overrides.contains_key(id));
         let kinds = div().flex().flex_wrap().items_center().gap_x_3().gap_y_1().child(tr("Expression types")).children(
-            crate::postfixtypes::KINDS.iter().map(|(id, name)| {
+            crate::edit::snippets::postfixtypes::KINDS.iter().map(|(id, name)| {
                 Checkbox::new(SharedString::from(format!("postfix-type-{id}")))
                     .label(tr(name))
                     .checked(self.expression_types.iter().any(|t| t == id))

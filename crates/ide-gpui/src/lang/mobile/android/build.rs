@@ -2,9 +2,9 @@
 //! Project. Gradle runs in the Run tool window; a finished build says which files it made.
 
 use super::{app_modules, gradle_root};
-use crate::prompt::Level;
-use crate::run::Exit;
-use crate::workspace::Workspace;
+use crate::exec::run::Exit;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::Level;
 use gpui_kit::{App, Context, Window, actions};
 use ide_build::android::{AndroidModule, AndroidVariant};
 use ide_host::ops;
@@ -101,7 +101,7 @@ pub fn start(ws: &mut Workspace, goal: Goal, cx: &mut Context<Workspace>) {
         this.update(cx, |ws, cx| {
             if works.is_empty() {
                 let text = "The project has no Android application module with a build variant.";
-                return ws.notify(Level::Warning, crate::locale::text(text).to_string(), cx);
+                return ws.notify(Level::Warning, crate::app::locale::text(text).to_string(), cx);
             }
             next(ws, goal, works, cx);
         })
@@ -146,7 +146,7 @@ fn config(ws: &Workspace, goal: Goal, dir: &Path, work: &Work, cx: &App) -> RunC
     }
     RunConfig {
         id: format!("android:build:{}:{}", dir.display(), work.tasks.join(" ")),
-        name: crate::locale::text(goal.title()).to_string(),
+        name: crate::app::locale::text(goal.title()).to_string(),
         kind: "gradle".into(),
         command,
         args,
@@ -162,7 +162,7 @@ fn config(ws: &Workspace, goal: Goal, dir: &Path, work: &Work, cx: &App) -> RunC
 
 fn tell(ws: &mut Workspace, what: &'static str, files: Vec<PathBuf>, cx: &mut Context<Workspace>) {
     let lines = files.iter().map(|f| format!("\n{}", f.display()));
-    let text = format!("{}{}", crate::locale::text(what), lines.collect::<String>());
+    let text = format!("{}{}", crate::app::locale::text(what), lines.collect::<String>());
     let reveal = files.into_iter().next().filter(|_| !ws.backend().is_remote());
     let Some(file) = reveal else { return ws.notify(Level::Info, text, cx) };
     let show = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| cx.reveal_path(&ide_vfs::file_manager_path(&file)));

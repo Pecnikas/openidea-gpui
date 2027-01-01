@@ -2,9 +2,9 @@
 //! the members of the class at the caret and the classes they can move to, a card over the editor picks them, the server
 //! checks the move and computes the edit, problems are confirmed first and the edit is applied as one change.
 
-use crate::editor::DocView;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::theme::{self, metrics};
+use crate::edit::editor::DocView;
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -331,7 +331,7 @@ impl DocView {
         });
         let ready = d.ready();
         Some(
-            crate::dialog::card("hier-dialog", px(520.), cx)
+            crate::ui::dialog::card("hier-dialog", px(520.), cx)
                 .track_focus(&d.focus)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     let Some(d) = this.hier.as_mut().filter(|d| d.focus.is_focused(window)) else { return };

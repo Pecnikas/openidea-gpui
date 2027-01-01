@@ -54,7 +54,7 @@ fn chain_indent(language: &str, text: &str, dot: usize, unit: &str) -> Option<St
     let named = script[after..].starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '$' | '#' | '(' | '['));
     let code = if named { script.to_owned() } else { format!("{}x{}", &script[..after], &script[after..]) };
     let id = ide_core::LanguageId::new(lang);
-    crate::literals::SYNTAX
+    crate::edit::literals::SYNTAX
         .with_parsed(&id, &code, &|| false, |p| {
             let token = p.tree.root_node().descendant_for_byte_range(dot, after)?;
             let access = std::iter::successors(Some(token), |n| n.parent())
@@ -99,7 +99,7 @@ pub fn on_dot(language: &str, text: &str, at: usize, unit: &str) -> Option<(Rang
 }
 
 /// Enter at `caret` right before a chain's dot: the indent of the new line.
-pub fn enter(language: &str, text: &str, caret: usize, unit: &str) -> Option<crate::doccomment::Enter> {
+pub fn enter(language: &str, text: &str, caret: usize, unit: &str) -> Option<crate::edit::typing::doccomment::Enter> {
     let end = caret + text[caret..].len() - text[caret..].trim_start_matches([' ', '\t']).len();
     let rest = &text[end..];
     let dot = rest.strip_prefix("?.").or_else(|| rest.strip_prefix('.'))?;
@@ -109,7 +109,7 @@ pub fn enter(language: &str, text: &str, caret: usize, unit: &str) -> Option<cra
     let broken = format!("{}\n{}", &text[..caret], rest);
     let indent = chain_indent(language, &broken, caret + 1, unit)?;
     let insert = format!("\n{indent}");
-    Some(crate::doccomment::Enter { range: caret..end, caret: caret + insert.len(), insert })
+    Some(crate::edit::typing::doccomment::Enter { range: caret..end, caret: caret + insert.len(), insert })
 }
 
 #[cfg(test)]

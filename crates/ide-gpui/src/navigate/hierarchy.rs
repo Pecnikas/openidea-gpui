@@ -4,11 +4,11 @@
 //! defines the method.
 
 use crate::backend::Backend;
-use crate::deco_ui::symbol_icon;
-use crate::editor::{DocView, EditorArea};
-use crate::icons;
-use crate::search::Change;
-use crate::theme::{self, metrics};
+use crate::edit::editor::{DocView, EditorArea};
+use crate::edit::paint::deco_ui::symbol_icon;
+use crate::navigate::search::Change;
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{DocId, IdeResult, OutlineItem, Pos, RequestId, SymbolKind};
@@ -756,7 +756,7 @@ impl HierarchyPanel {
     pub fn new(
         editors: Entity<EditorArea>,
         backend: Backend,
-        intel: &Entity<crate::lsp::Intel>,
+        intel: &Entity<crate::code::lsp::Intel>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.subscribe(intel, |this, _, event, cx| {
@@ -765,7 +765,7 @@ impl HierarchyPanel {
             }
         })
         .detach();
-        let options = crate::session::ui_load(&backend.dirs.data, OPTIONS_KEY).unwrap_or_default();
+        let options = crate::app::session::ui_load(&backend.dirs.data, OPTIONS_KEY).unwrap_or_default();
         Self {
             editors,
             backend,
@@ -816,7 +816,7 @@ impl HierarchyPanel {
     /// The project is open: its scope.
     pub fn project_opened(&mut self, root: &Path, cx: &mut Context<Self>) {
         let all: BTreeMap<String, String> =
-            crate::session::ui_load(&self.backend.dirs.data, SCOPE_KEY).unwrap_or_default();
+            crate::app::session::ui_load(&self.backend.dirs.data, SCOPE_KEY).unwrap_or_default();
         self.scope = all.get(&root.display().to_string()).cloned().unwrap_or_default();
         cx.notify();
     }
@@ -830,14 +830,14 @@ impl HierarchyPanel {
         self.scope = scope;
         if let Ok(project) = self.backend.host.project(&self.backend.window) {
             let data = &self.backend.dirs.data;
-            let mut all: BTreeMap<String, String> = crate::session::ui_load(data, SCOPE_KEY).unwrap_or_default();
+            let mut all: BTreeMap<String, String> = crate::app::session::ui_load(data, SCOPE_KEY).unwrap_or_default();
             let root = project.root.display().to_string();
             if self.scope.is_empty() {
                 all.remove(&root);
             } else {
                 all.insert(root, self.scope.clone());
             }
-            crate::session::ui_store(data, SCOPE_KEY, &all);
+            crate::app::session::ui_store(data, SCOPE_KEY, &all);
         }
         cx.notify();
     }
@@ -866,7 +866,7 @@ impl HierarchyPanel {
     /// Orders every level by name instead of the language server's order.
     pub fn set_sorted(&mut self, on: bool, cx: &mut Context<Self>) {
         self.options.sort_alphabetically = on;
-        crate::session::ui_store(&self.backend.dirs.data, OPTIONS_KEY, &self.options);
+        crate::app::session::ui_store(&self.backend.dirs.data, OPTIONS_KEY, &self.options);
         cx.notify();
     }
 
@@ -898,7 +898,7 @@ impl HierarchyPanel {
             return Vec::new();
         }
         let (scope, ..) = self.active_scope();
-        let resolver = crate::filecolor::resolver(&self.backend, cx);
+        let resolver = crate::ui::filecolor::resolver(&self.backend, cx);
         let own = self.nodes[0].item.path.to_path_buf();
         let shown = |path: &Path| match scope.as_str() {
             "" => true,
@@ -938,7 +938,7 @@ impl HierarchyPanel {
             (false, HierarchyDirection::Outgoing) => "inherits {method}",
             (false, HierarchyDirection::Incoming) => "doesn't declare {method}",
         };
-        Some(crate::locale::message(template, "method", name))
+        Some(crate::app::locale::message(template, "method", name))
     }
 
     /// Reads which of the classes `ids` declare the method.
@@ -988,7 +988,7 @@ impl HierarchyPanel {
         self.view = Some(view.downgrade());
         self.file = None;
         let state = view.read(cx).state.read(cx);
-        self.origin = Some(crate::lsp::pos_at(state.text(), state.cursor()));
+        self.origin = Some(crate::code::lsp::pos_at(state.text(), state.cursor()));
         self.reload(view, window, cx);
     }
 
@@ -1061,14 +1061,14 @@ impl HierarchyPanel {
         let path = view.read(cx).path.clone();
         cx.notify();
         let state = view.read(cx).state.read(cx);
-        let origin = self.origin.map(|at| crate::lsp::offset_of(state.text(), at));
+        let origin = self.origin.map(|at| crate::code::lsp::offset_of(state.text(), at));
         view.update(cx, |v, cx| {
             v.ask_at(
                 origin,
                 move |host, w, _, doc, at| async move { Ok(asked(&host, &w, doc, &path, at, mode, direction).await) },
                 move |view, answer, _, cx| {
                     let ((root, items), method) = answer.unwrap_or_else(|e| {
-                        view.say(crate::prompt::Level::Error, e.message, cx);
+                        view.say(crate::ui::prompt::Level::Error, e.message, cx);
                         ((None, Vec::new()), None)
                     });
                     panel.update(cx, |p, cx| p.loaded(generation, root, items, method, cx))
@@ -1275,8 +1275,8 @@ impl HierarchyPanel {
             _ if n.recursion => Some("recursive".to_owned()),
             _ if i == 0 && none_left => {
                 let (_, label, custom) = self.active_scope();
-                let label = if custom { label } else { crate::locale::text(&label).to_string() };
-                Some(crate::locale::message("\u{2014} none in {scope}", "scope", &label))
+                let label = if custom { label } else { crate::app::locale::text(&label).to_string() };
+                Some(crate::app::locale::message("\u{2014} none in {scope}", "scope", &label))
             }
             _ if calls > 1 => Some(format!("({calls} calls)")),
             _ => None,
@@ -1335,7 +1335,7 @@ impl HierarchyPanel {
 
 impl HierarchyPanel {
     fn scope_menu(&self, at: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
-        use crate::ctxpop::Row;
+        use crate::ui::ctxpop::Row;
         let scopes = self.scopes();
         let (current, ..) = self.active_scope();
         let mut rows = Vec::new();
@@ -1347,7 +1347,7 @@ impl HierarchyPanel {
             rows.push(row.active(*name == current));
         }
         let (pick, close) = (cx.entity(), cx.entity());
-        crate::ctxpop::menu(
+        crate::ui::ctxpop::menu(
             "hierarchy-scopes",
             at,
             &rows,
@@ -1383,7 +1383,7 @@ impl Render for HierarchyPanel {
             } else {
                 "Use Call Hierarchy (\u{2303}\u{2325}H), Type Hierarchy (\u{2303}H) or Method Hierarchy (\u{2303}\u{21e7}H) on a symbol to see its hierarchy here"
             };
-            let text = crate::ctxmenu::key_names(&crate::locale::text(text));
+            let text = crate::shell::ctxmenu::key_names(&crate::app::locale::text(text));
             return div().id("hierarchy-empty").p(px(12.)).text_color(p.fg_muted).child(text).into_any_element();
         }
         let button = |id: &'static str, icon: &'static str, tip: &'static str, on: bool| {
@@ -1473,7 +1473,7 @@ impl Render for HierarchyPanel {
                     .child(div().truncate().child(if custom {
                         SharedString::from(label)
                     } else {
-                        crate::locale::text(&label)
+                        crate::app::locale::text(&label)
                     }))
                     .child(icons::icon_tinted("chevron-down", px(12.), Some(p.fg_muted), cx))
                     .tooltip(theme::tooltip("Scope"))

@@ -62,7 +62,7 @@ impl Debugger {
     }
 
     pub(super) fn edit_variable(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
-        use crate::prompt::{Choice, Prompt};
+        use crate::ui::prompt::{Choice, Prompt};
         let Some(edit) = self.variable_edit(&path).filter(|_| self.caps().set_value) else { return };
         let Some(ws) = self.workspace.clone() else { return };
         let (Some(handle), Ok(overlay)) = (Workspace::window_of(&ws, cx), ws.read_with(cx, |w, _| w.overlay().clone()))
@@ -72,7 +72,7 @@ impl Debugger {
         let debugger = cx.weak_entity();
         let prompt = Prompt {
             title: "Set Value".into(),
-            body: crate::locale::message("New value for {name}", "name", &edit.name),
+            body: crate::app::locale::message("New value for {name}", "name", &edit.name),
             input: Some(edit.initial.clone()),
             choices: vec![
                 Choice::new("Set Value", move |text, _, cx| {

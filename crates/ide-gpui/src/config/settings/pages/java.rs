@@ -3,7 +3,7 @@
 //! next Gradle sync and jdtls start use the choice.
 
 use super::sdk_picker;
-use crate::settings::{Opt, PageSpec, Section, groups};
+use crate::config::settings::{Opt, PageSpec, Section, groups};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
@@ -205,18 +205,16 @@ fn missing_jdk_banner() -> Opt {
             .rounded_md()
             .border_1()
             .border_color(theme.warning)
-            .child(
-                div()
-                    .flex_1()
-                    .child(crate::locale::text("No JDK found. Gradle needs a JDK to run: add one or choose its home.")),
-            )
+            .child(div().flex_1().child(crate::app::locale::text(
+                "No JDK found. Gradle needs a JDK to run: add one or choose its home.",
+            )))
             .child(
                 Button::new("gradle-choose-jdk")
                     .debug_selector(|| "gradle-choose-jdk".into())
-                    .label(crate::locale::text("Choose JDK\u{2026}"))
+                    .label(crate::app::locale::text("Choose JDK\u{2026}"))
                     .small()
                     .on_click(|_, window, cx| {
-                        if let Some(view) = crate::settings::dialog_view(cx) {
+                        if let Some(view) = crate::config::settings::dialog_view(cx) {
                             view.update(cx, |v, cx| {
                                 // A settings search such as "gradle jvm" would otherwise hide the SDKs page.
                                 v.search("", window, cx);

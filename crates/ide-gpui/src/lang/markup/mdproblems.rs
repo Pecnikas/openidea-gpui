@@ -2,11 +2,11 @@
 //! a space after its marker, and link definitions that nothing uses or that repeat an earlier label. Alt+Enter updates
 //! the table and adds the space. Links that lead nowhere are the host's to find; they are only worded here.
 
+use crate::app::locale::text as tr;
 use crate::backend::Backend;
-use crate::editor::DocView;
-use crate::locale::text as tr;
-use crate::mdreference::{label_end, span};
-use crate::pyintent::{Carried, stamp};
+use crate::edit::editor::DocView;
+use crate::lang::markup::mdreference::{label_end, span};
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::{Diagnostic, Pos, Severity};
@@ -66,10 +66,10 @@ fn worded(message: &str) -> Option<String> {
         let (before, after) = form.split_once("{name}")?;
         let rest = message.strip_prefix(before)?;
         let Some((between, end)) = after.split_once("{file}") else {
-            return Some(crate::locale::message(form, "name", rest.strip_suffix(after)?));
+            return Some(crate::app::locale::message(form, "name", rest.strip_suffix(after)?));
         };
         let (name, file) = rest.strip_suffix(end)?.rsplit_once(between)?;
-        Some(crate::locale::messages(form, &[("name", name), ("file", file)]))
+        Some(crate::app::locale::messages(form, &[("name", name), ("file", file)]))
     })
 }
 
@@ -87,7 +87,7 @@ pub fn tidy(backend: &Backend, actions: &mut Vec<ide_lsp::types::CodeAction>) {
         let code = a.diagnostics.first()?.server.as_deref()?;
         LINKS.into_iter().find(|l| *l == code)
     };
-    actions.retain(|a| of(a).is_none_or(|producer| crate::inspections::is_on_in(backend, producer)));
+    actions.retain(|a| of(a).is_none_or(|producer| crate::code::analysis::inspections::is_on_in(backend, producer)));
     for action in actions.iter_mut().filter(|a| of(a).is_some()) {
         action.title = worded(&action.title).unwrap_or_else(|| action.title.clone());
     }
@@ -141,7 +141,7 @@ fn problems(syntax: &ide_language::Syntax, text: &str) -> Vec<Problem> {
     }
     // Most files have neither and are not parsed again.
     if text.contains("]:") || text.contains('#') {
-        let tree = crate::mdexport::parse(text);
+        let tree = crate::lang::markup::mdexport::parse(text);
         let mut labels = Labels::default();
         walk(text, &tree, &mut labels, &mut out);
         let mut seen = HashSet::new();
@@ -239,7 +239,7 @@ impl CodeActionProvider for Fixes {
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
         let text = state.read(cx).text().to_string();
-        let on = |producer: &str| crate::inspections::is_on_in(&self.backend, producer);
+        let on = |producer: &str| crate::code::analysis::inspections::is_on_in(&self.backend, producer);
         let found = fixes(&self.backend.host.syntax(), &text, range, on);
         let action = |(title, carried): (&'static str, Carried)| lsp_types::CodeAction {
             title: tr(title).to_string(),
@@ -258,7 +258,7 @@ impl CodeActionProvider for Fixes {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        crate::pyintent::perform(state, action, window, cx);
+        crate::lang::py::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }
@@ -269,7 +269,7 @@ mod tests {
     use core::prelude::v1::test;
 
     fn found(text: &str) -> Vec<(&'static str, String)> {
-        let found = problems(&crate::literals::SYNTAX, text);
+        let found = problems(&crate::edit::literals::SYNTAX, text);
         found.into_iter().map(|p| (p.producer, text[p.range].to_owned())).collect()
     }
 
@@ -277,16 +277,16 @@ mod tests {
     fn fixed(marked: &str) -> Option<String> {
         let at = marked.find('¦').unwrap();
         let text = marked.replacen('¦', "", 1);
-        let (_, carried) = fixes(&crate::literals::SYNTAX, &text, at..at, |_| true).into_iter().next()?;
+        let (_, carried) = fixes(&crate::edit::literals::SYNTAX, &text, at..at, |_| true).into_iter().next()?;
         let edits: Vec<_> = carried.edits.into_iter().map(|(a, b, t)| (a..b, t)).collect();
-        let mut out = crate::actions::splice(&text, &edits);
+        let mut out = crate::edit::actions::splice(&text, &edits);
         out.insert(carried.select.0, '¦');
         Some(out)
     }
 
     #[test]
     fn what_the_host_says_of_links_is_translated() {
-        crate::locale::set("ru");
+        crate::app::locale::set("ru");
         let shown = [
             "File \"a \"b\".md\" does not exist",
             "There is no heading \"x\" in \"план.md\"",
@@ -294,7 +294,7 @@ mod tests {
             "Change to \"docs/{name}.md\"",
         ]
         .map(|m| worded(m).unwrap());
-        crate::locale::set("en");
+        crate::app::locale::set("en");
         assert_eq!(
             shown,
             [

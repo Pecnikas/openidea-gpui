@@ -1,8 +1,8 @@
 //! File › Export to HTML… (`features/export-html` of the web): the file in the editor or its selection as one page in
 //! the editor's colours that needs no other files, with the file's line numbers if asked.
 
-use crate::editor::DocView;
-use crate::theme;
+use crate::edit::editor::DocView;
+use crate::ui::theme;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::radio::{Radio, RadioGroup};
@@ -141,7 +141,7 @@ pub struct ExportHtmlDialog {
 
 /// The only selected range; several have no single text to export.
 fn selected(view: &DocView, cx: &App) -> Option<Range<usize>> {
-    let sels = crate::actions::selections(view.state.read(cx));
+    let sels = crate::edit::actions::selections(view.state.read(cx));
     match sels.as_slice() {
         [one] if !one.empty() => Some(one.range()),
         _ => None,
@@ -162,7 +162,7 @@ impl ExportHtmlDialog {
             InputEvent::PressEnter { .. } => this.export(window, cx),
             _ => {}
         });
-        let options = crate::session::ui_load(&data, OPTIONS_KEY).unwrap_or_default();
+        let options = crate::app::session::ui_load(&data, OPTIONS_KEY).unwrap_or_default();
         let mut this = Self {
             view: view.downgrade(),
             data,
@@ -196,7 +196,7 @@ impl ExportHtmlDialog {
 
     fn set_options(&mut self, options: Options, cx: &mut Context<Self>) {
         self.options = options;
-        crate::session::ui_store(&self.data, OPTIONS_KEY, &options);
+        crate::app::session::ui_store(&self.data, OPTIONS_KEY, &options);
         cx.notify();
     }
 
@@ -205,7 +205,7 @@ impl ExportHtmlDialog {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(crate::locale::text("Choose").to_string().into()),
+            prompt: Some(crate::app::locale::text("Choose").to_string().into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = chosen.await else { return };
@@ -247,7 +247,7 @@ impl ExportHtmlDialog {
             return self.changed(cx);
         }
         let Some(body) = self.body(cx) else {
-            self.error = Some(crate::locale::text("The text to export is no longer in the editor.").to_string());
+            self.error = Some(crate::app::locale::text("The text to export is no longer in the editor.").to_string());
             return cx.notify();
         };
         self.writing = true;
@@ -265,7 +265,7 @@ impl ExportHtmlDialog {
                     Ok(()) => {
                         window.close_dialog(cx);
                         if this.options.open_in_browser
-                            && let Err(e) = crate::tree::open_with_system(&target, cx)
+                            && let Err(e) = crate::project::tree::open_with_system(&target, cx)
                         {
                             tracing::warn!("open {}: {e}", target.display());
                         }
@@ -291,10 +291,14 @@ impl Render for ExportHtmlDialog {
         let p = *theme::palette(cx);
         let options = self.options;
         let what = RadioGroup::vertical("export-html-what")
-            .child(Radio::new("export-html-file").label(crate::locale::message("File '{name}'", "name", &self.name)))
+            .child(Radio::new("export-html-file").label(crate::app::locale::message(
+                "File '{name}'",
+                "name",
+                &self.name,
+            )))
             .child(
                 Radio::new("export-html-selection")
-                    .label(crate::locale::text("Selected text"))
+                    .label(crate::app::locale::text("Selected text"))
                     .disabled(!self.has_selection),
             )
             .selected_index(Some(self.selection as usize))
@@ -303,7 +307,7 @@ impl Render for ExportHtmlDialog {
                 cx.notify();
             }));
         let browse = gpui_kit::component::button::Button::new("export-html-browse")
-            .label(crate::locale::text("Browse\u{2026}"))
+            .label(crate::app::locale::text("Browse\u{2026}"))
             .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx)));
         let exists = self.target(cx).filter(|_| self.exists).and_then(|t| Some(t.file_name()?.display().to_string()));
         div()
@@ -312,13 +316,13 @@ impl Render for ExportHtmlDialog {
             .gap_2()
             .w(px(500.))
             .child(what)
-            .child(div().text_color(p.fg_muted).child(crate::locale::text("Output directory")))
+            .child(div().text_color(p.fg_muted).child(crate::app::locale::text("Output directory")))
             .child(
                 div().flex().flex_row().gap_1().child(div().flex_1().child(Input::new(&self.directory))).child(browse),
             )
             .child(
                 Checkbox::new("export-html-numbers")
-                    .label(crate::locale::text("Show line numbers"))
+                    .label(crate::app::locale::text("Show line numbers"))
                     .checked(options.line_numbers)
                     .on_click(cx.listener(move |this, on: &bool, _, cx| {
                         this.set_options(Options { line_numbers: *on, ..options }, cx)
@@ -326,14 +330,14 @@ impl Render for ExportHtmlDialog {
             )
             .child(
                 Checkbox::new("export-html-open")
-                    .label(crate::locale::text("Open exported file in browser"))
+                    .label(crate::app::locale::text("Open exported file in browser"))
                     .checked(options.open_in_browser)
                     .on_click(cx.listener(move |this, on: &bool, _, cx| {
                         this.set_options(Options { open_in_browser: *on, ..options }, cx)
                     })),
             )
             .when_some(exists, |d, name| {
-                let text = crate::locale::message("File '{name}' already exists.", "name", &name);
+                let text = crate::app::locale::message("File '{name}' already exists.", "name", &name);
                 d.child(div().debug_selector(|| "export-html-exists".into()).text_color(p.warning).child(text))
             })
             .when_some(self.error.clone(), |d, e| d.child(div().text_color(p.danger).child(e)))
@@ -351,18 +355,18 @@ pub fn open(view: &Entity<DocView>, data: PathBuf, window: &mut Window, cx: &mut
         let (run, now) = (shown.clone(), shown.read(cx));
         let ready = !now.writing && now.target(cx).is_some();
         let label = if now.exists { "Overwrite" } else { "Export" };
-        d.title(crate::locale::text("Export to HTML")).on_ok(|_, _, _| false).child(shown.clone()).footer(
+        d.title(crate::app::locale::text("Export to HTML")).on_ok(|_, _, _| false).child(shown.clone()).footer(
             DialogFooter::new()
                 .child(
                     Button::new("export-html-cancel")
-                        .label(crate::locale::text("Cancel"))
+                        .label(crate::app::locale::text("Cancel"))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
                 .child(
                     Button::new("export-html-export")
                         .primary()
                         .disabled(!ready)
-                        .label(crate::locale::text(label))
+                        .label(crate::app::locale::text(label))
                         .on_click(move |_, window, cx| run.update(cx, |d, cx| d.export(window, cx))),
                 ),
         )

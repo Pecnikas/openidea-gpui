@@ -1,7 +1,7 @@
 //! Generate DTD from XML File: a document type declaration that describes the elements and attributes of the file in the
 //! editor, put at its top.
 
-use crate::editor::DocView;
+use crate::edit::editor::DocView;
 use gpui_kit::*;
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
@@ -225,8 +225,12 @@ impl DocView {
                 });
             }
             Err(reason) => {
-                let text = format!("{}: {}", crate::locale::text("Cannot generate a DTD"), crate::locale::text(reason));
-                self.say(crate::prompt::Level::Warning, text, cx)
+                let text = format!(
+                    "{}: {}",
+                    crate::app::locale::text("Cannot generate a DTD"),
+                    crate::app::locale::text(reason)
+                );
+                self.say(crate::ui::prompt::Level::Warning, text, cx)
             }
         }
     }

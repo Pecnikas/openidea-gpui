@@ -8,8 +8,8 @@
 use super::mcp::{join_args, split_args};
 use super::providers::agent_protocols;
 use super::{AgentPanel, AgentPanelEvent};
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -243,7 +243,9 @@ pub fn provider_status(agent: &AgentProvider) -> String {
         AgentSource::Registry { version, .. } => format!("ACP Registry \u{b7} {version}"),
         AgentSource::Custom => "Agent file".into(),
         AgentSource::Builtin if agent.command_overridden => "Custom executable".into(),
-        AgentSource::Builtin if uses_managed_cli(agent) => crate::locale::text("Installed by OpenIDEA").to_string(),
+        AgentSource::Builtin if uses_managed_cli(agent) => {
+            crate::app::locale::text("Installed by OpenIDEA").to_string()
+        }
         AgentSource::Builtin if agent.installed => "Found on PATH".into(),
         AgentSource::Builtin => "Not found on PATH".into(),
     }
@@ -267,10 +269,14 @@ pub fn probe_summary(probe: &AgentProbe) -> String {
 pub fn update_text(update: &Update) -> (String, bool) {
     match update {
         Update::Checking => ("Checking\u{2026}".into(), false),
-        Update::Updating => (crate::locale::text("Installing with npm\u{2026}").to_string(), false),
-        Update::Installing(_) => (crate::locale::text("Installing the CLI\u{2026}").to_string(), false),
-        Update::Installed => (crate::locale::text("Installed the CLI. New sessions will use it.").to_string(), false),
-        Update::Removing => (crate::locale::text("Removing the copy OpenIDEA installed\u{2026}").to_string(), false),
+        Update::Updating => (crate::app::locale::text("Installing with npm\u{2026}").to_string(), false),
+        Update::Installing(_) => (crate::app::locale::text("Installing the CLI\u{2026}").to_string(), false),
+        Update::Installed => {
+            (crate::app::locale::text("Installed the CLI. New sessions will use it.").to_string(), false)
+        }
+        Update::Removing => {
+            (crate::app::locale::text("Removing the copy OpenIDEA installed\u{2026}").to_string(), false)
+        }
         Update::Failed(e) => (e.clone(), true),
         Update::Done(result) => match result {
             AgentCliUpdateResult::Available(o) => (
@@ -278,14 +284,14 @@ pub fn update_text(update: &Update) -> (String, bool) {
                 false,
             ),
             AgentCliUpdateResult::InstallManaged(o) => (
-                crate::locale::messages(
+                crate::app::locale::messages(
                     "Installed: {current} \u{b7} npm latest: {latest}. OpenIDEA can install and manage {latest} at {path}.",
                     &[("current", &o.current), ("latest", &o.latest), ("path", &o.prefix.display().to_string())],
                 ),
                 false,
             ),
             AgentCliUpdateResult::Permission { current, latest, prefix, .. } => (
-                crate::locale::messages(
+                crate::app::locale::messages(
                     "Installed: {current} \u{b7} npm latest: {latest}. No write permission for the npm installation at {path}.",
                     &[("current", current), ("latest", latest), ("path", &prefix.display().to_string())],
                 ),
@@ -302,14 +308,14 @@ pub fn update_text(update: &Update) -> (String, bool) {
             }
             AgentCliUpdateResult::Unmanaged { current, latest } => {
                 let versions = match (current, latest) {
-                    (Some(current), Some(latest)) => crate::locale::messages(
+                    (Some(current), Some(latest)) => crate::app::locale::messages(
                         "Installed: {current} \u{b7} npm latest: {latest}. ",
                         &[("current", current), ("latest", latest)],
                     ),
-                    (Some(current), None) => crate::locale::message("Installed: {current}. ", "current", current),
+                    (Some(current), None) => crate::app::locale::message("Installed: {current}. ", "current", current),
                     _ => String::new(),
                 };
-                let text = crate::locale::text(
+                let text = crate::app::locale::text(
                     "This is not a global npm install OpenIDEA can update. Use its original installer.",
                 );
                 (format!("{versions}{text}"), false)
@@ -331,12 +337,12 @@ fn is_copilot(agent: &AgentProvider) -> bool {
 /// Whose account an agent's sessions use; an API key or a cloud provider names none.
 pub fn account_text(account: &ClaudeAuthStatus) -> String {
     match (&account.email, &account.organization) {
-        (Some(email), Some(organization)) => crate::locale::messages(
+        (Some(email), Some(organization)) => crate::app::locale::messages(
             "Signed in as {email} ({organization})",
             &[("email", email), ("organization", organization)],
         ),
-        (Some(email), None) => crate::locale::message("Signed in as {email}", "email", email),
-        _ => crate::locale::text("Signed in").to_string(),
+        (Some(email), None) => crate::app::locale::message("Signed in as {email}", "email", email),
+        _ => crate::app::locale::text("Signed in").to_string(),
     }
 }
 
@@ -884,16 +890,16 @@ impl AgentPanel {
             })
         };
         let body = if registry {
-            crate::locale::message(
+            crate::app::locale::message(
                 "Remove {name} from this computer? Its tasks stay, but can't continue until it is installed again.",
                 "name",
                 &agent.name,
             )
         } else {
-            crate::locale::message("Remove \u{201c}{name}\u{201d} and its agent file?", "name", &agent.name)
+            crate::app::locale::message("Remove \u{201c}{name}\u{201d} and its agent file?", "name", &agent.name)
         };
         let prompt = Prompt {
-            title: crate::locale::message("Remove {name}", "name", &agent.name),
+            title: crate::app::locale::message("Remove {name}", "name", &agent.name),
             body,
             input: None,
             choices: vec![Choice::new("Remove", run).danger().primary(), Choice::cancel()],
@@ -954,7 +960,7 @@ impl AgentPanel {
         }
         let (panel, id) = (cx.entity(), id.to_owned());
         let prompt = Prompt {
-            title: crate::locale::message("Sign In: {name}", "name", &agent.name),
+            title: crate::app::locale::message("Sign In: {name}", "name", &agent.name),
             body: "GitHub Enterprise host. Leave empty for GitHub.com, or enter your *.ghe.com host.".into(),
             input: Some(String::new()),
             choices: vec![
@@ -1000,7 +1006,7 @@ impl AgentPanel {
                     let update = match result {
                         Ok(AgentCliInstallResult::Installed) => Some(Update::Installed),
                         Ok(AgentCliInstallResult::NodeRequired) => Some(Update::Failed(
-                            crate::locale::text("Install Node.js with npm on the project host, then try again.")
+                            crate::app::locale::text("Install Node.js with npm on the project host, then try again.")
                                 .to_string(),
                         )),
                         Ok(AgentCliInstallResult::Error { code }) => {
@@ -1218,7 +1224,7 @@ impl AgentPanel {
 
     fn agent_card(&self, agent: &AgentProvider, page: &AgentsPage, cx: &mut Context<Self>) -> AnyElement {
         let mut pills = vec![
-            crate::locale::text(match agent.source {
+            crate::app::locale::text(match agent.source {
                 AgentSource::Builtin => "Built-in",
                 AgentSource::Custom if agent.base.is_some() => "Copy",
                 AgentSource::Custom => "Custom",
@@ -1232,7 +1238,7 @@ impl AgentPanel {
         }
         let hidden = !self.offers(&agent.id);
         if hidden {
-            pills.push(crate::locale::text("Hidden").to_string());
+            pills.push(crate::app::locale::text("Hidden").to_string());
         }
         if let AgentSource::Registry { update: Some(version), .. } = &agent.source {
             pills.push(format!("{version} is available"));
@@ -1246,7 +1252,7 @@ impl AgentPanel {
         };
         let base = agent.base.as_ref().map(|base| {
             let name = self.providers.iter().find(|p| p.id == *base).map_or(base.as_str(), |p| p.name.as_str());
-            crate::locale::message("Based on {name}", "name", name)
+            crate::app::locale::message("Based on {name}", "name", name)
         });
         let status = base.map_or(status.clone(), |base| format!("{base} \u{b7} {status}"));
         let account = page.accounts.get(&agent.id).filter(|_| probe.is_none());
@@ -1256,7 +1262,7 @@ impl AgentPanel {
             Button::new(SharedString::from(selector.clone()))
                 .debug_selector(move || selector)
                 .small()
-                .label(crate::locale::text(label))
+                .label(crate::app::locale::text(label))
         };
         let mut actions = Vec::new();
         if agent.installed && !current && !hidden {
@@ -1290,7 +1296,7 @@ impl AgentPanel {
             actions.push(
                 button("visibility", if hidden { "Show in Pickers" } else { "Hide from Pickers" }, &agent.id)
                     .ghost()
-                    .tooltip(crate::locale::text(
+                    .tooltip(crate::app::locale::text(
                         "Whether this agent is offered where one is chosen; the tasks it has keep working",
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| this.agent_set_hidden(&id, !hidden, cx)))
@@ -1302,7 +1308,7 @@ impl AgentPanel {
             actions.push(
                 button("duplicate", "Duplicate\u{2026}", &agent.id)
                     .ghost()
-                    .tooltip(crate::locale::text("Add a copy of this agent with its own environment and sign-in"))
+                    .tooltip(crate::app::locale::text("Add a copy of this agent with its own environment and sign-in"))
                     .on_click(cx.listener(move |this, _, window, cx| this.agent_duplicate(&id, window, cx)))
                     .into_any_element(),
             );
@@ -1351,9 +1357,9 @@ impl AgentPanel {
             if let Some((offer, managed)) = update.and_then(update_offer) {
                 let id = agent.id.clone();
                 let label = if managed {
-                    crate::locale::message("Install {version} in OpenIDEA", "version", &offer.latest)
+                    crate::app::locale::message("Install {version} in OpenIDEA", "version", &offer.latest)
                 } else {
-                    crate::locale::message("Update to {version}", "version", &offer.latest)
+                    crate::app::locale::message("Update to {version}", "version", &offer.latest)
                 };
                 let selector = format!("agent-agents-update-{}", agent.id);
                 actions.push(
@@ -1372,7 +1378,7 @@ impl AgentPanel {
                     button("cli-remove", "Remove OpenIDEA Copy", &agent.id)
                         .ghost()
                         .disabled(update_busy(update))
-                        .tooltip(crate::locale::text("Run the CLI found on PATH again"))
+                        .tooltip(crate::app::locale::text("Run the CLI found on PATH again"))
                         .on_click(cx.listener(move |this, _, _, cx| this.agent_cli_remove(&id, cx)))
                         .into_any_element(),
                 );
@@ -1517,7 +1523,7 @@ impl AgentPanel {
                         .text_color(p.fg_muted)
                         .child(match base {
                             Some(base) => {
-                                crate::locale::message("Runs the same command as {name}.", "name", &base.name)
+                                crate::app::locale::message("Runs the same command as {name}.", "name", &base.name)
                             }
                             None => read_only_text(reason).to_owned(),
                         })
@@ -1549,14 +1555,14 @@ impl AgentPanel {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(crate::locale::text(if signed_in { "Signed in" } else { "Not signed in" }))
+                    .child(crate::app::locale::text(if signed_in { "Signed in" } else { "Not signed in" }))
                     .child(
                         Button::new("agent-agents-details-check-sign-in")
                             .debug_selector(|| "agent-agents-details-check-sign-in".into())
                             .small()
                             .ghost()
-                            .label(crate::locale::text("Refresh"))
-                            .tooltip(crate::locale::text("Refresh sign-in status and models"))
+                            .label(crate::app::locale::text("Refresh"))
+                            .tooltip(crate::app::locale::text("Refresh sign-in status and models"))
                             .on_click(cx.listener(move |this, _, _, cx| this.recheck_sign_in(&id, cx))),
                     )
                     .into_any_element(),
@@ -1663,7 +1669,7 @@ impl AgentPanel {
                     .debug_selector(|| "agent-agents-custom-save".into())
                     .small()
                     .primary()
-                    .label(crate::locale::text(if form.base.is_some() { "Duplicate" } else { "Add" }))
+                    .label(crate::app::locale::text(if form.base.is_some() { "Duplicate" } else { "Add" }))
                     .on_click(cx.listener(|this, _, _, cx| this.agent_save_custom(cx))),
             )
             .child(
@@ -1680,7 +1686,7 @@ impl AgentPanel {
                     })),
             );
         let title = match &form.base {
-            Some((_, name)) => crate::locale::message("Duplicate {name}", "name", name),
+            Some((_, name)) => crate::app::locale::message("Duplicate {name}", "name", name),
             None => "Add Custom Agent".into(),
         };
         form_page(title, fields, form.error.clone(), "agent-agents-custom-error", buttons, cx)
@@ -1737,7 +1743,7 @@ fn installs_button(details: &Details) -> Option<AnyElement> {
             .small()
             .outline()
             .dropdown_caret(true)
-            .label(crate::locale::text("Installs"))
+            .label(crate::app::locale::text("Installs"))
             .dropdown_menu(move |menu: PopupMenu, _, cx| {
                 let current = command.read(cx).value().trim().to_owned();
                 installs.iter().fold(menu.scrollable(true), |menu, install| {
@@ -1764,7 +1770,7 @@ fn install_label(install: &AgentExecutable) -> String {
     for (applies, note) in [(install.managed, "Installed by OpenIDEA"), (install.auto, "Auto-detected")] {
         if applies {
             label.push_str("  ");
-            label.push_str(&crate::locale::text(note));
+            label.push_str(&crate::app::locale::text(note));
         }
     }
     label
@@ -1782,10 +1788,10 @@ pub(super) fn field(
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(crate::locale::text(label)))
+        .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(crate::app::locale::text(label)))
         .child(div().debug_selector(move || selector.into()).child(child))
         .when_some(hint, |d, hint| {
-            d.child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(crate::locale::text(hint)))
+            d.child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(crate::app::locale::text(hint)))
         })
         .into_any_element()
 }

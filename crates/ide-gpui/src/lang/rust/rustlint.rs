@@ -2,7 +2,7 @@
 //! file, its level in `Cargo.toml` or an option of `clippy.toml`, and the page that explains a Clippy lint or a
 //! compiler error.
 
-use crate::lsp::{offset_of, pos_at};
+use crate::code::lsp::{offset_of, pos_at};
 use ide_core::{Diagnostic, FileEdit, Range, TextEdit, WorkspaceEdit};
 use ide_language::Syntax;
 use ide_lsp::types::CodeAction;

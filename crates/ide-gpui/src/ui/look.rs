@@ -1,8 +1,8 @@
 //! Appearance extras of the window: the background image (Appearance › Background Image), the project colour
 //! in the title bar (`appearance.projectColorsInToolbar`) and the splash screen shown while the app starts.
 
-use crate::theme::{self, Palette, Setting};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::theme::{self, Palette, Setting};
 use gpui_kit::*;
 use ide_core::settings::BackgroundImageSettings;
 use std::path::PathBuf;
@@ -120,7 +120,7 @@ pub fn anchor(name: &str) -> (i8, i8) {
 
 /// The colour of a project (its avatar's first colour).
 pub fn project_color(name: &str) -> Hsla {
-    crate::titlebar::project_colors(name).0
+    crate::shell::titlebar::project_colors(name).0
 }
 
 /// The outline a theme gives the editor and tool window islands, over their content so that it takes no space. `None` for
@@ -190,7 +190,7 @@ impl Workspace {
             });
             cx.spawn(async move |this, cx| {
                 if let Err(e) = task.await {
-                    this.update(cx, |w, cx| w.notify(crate::prompt::Level::Error, e.message, cx)).ok();
+                    this.update(cx, |w, cx| w.notify(crate::ui::prompt::Level::Error, e.message, cx)).ok();
                 }
             })
             .detach();
@@ -231,7 +231,7 @@ impl Render for Splash {
             .border_color(p.border_strong)
             .rounded(metrics_radius())
             .text_color(p.fg_strong)
-            .child(crate::titlebar::avatar("OpenIDEA", px(56.), cx).text_size(px(22.)))
+            .child(crate::shell::titlebar::avatar("OpenIDEA", px(56.), cx).text_size(px(22.)))
             .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child("OpenIDEA GPUI"))
             .child(
                 div()
@@ -262,7 +262,7 @@ pub fn show_splash(cx: &mut App) {
         is_minimizable: false,
         focus: false,
         window_background: WindowBackgroundAppearance::Transparent,
-        app_id: crate::titlebar::app_id(),
+        app_id: crate::shell::titlebar::app_id(),
         ..Default::default()
     };
     let handle = open_window(options, cx, |_, cx| cx.new(|_| Splash)).ok().map(|(h, _)| h);

@@ -1,7 +1,7 @@
 //! The gutter play icon on the first block of a Terraform or OpenTofu file (upstream `features/run/terraformGutter.ts`):
 //! Init, Validate, Plan, Apply and Destroy for the file's folder (its root module).
 
-use crate::targets::{Kind, Target};
+use crate::exec::targets::{Kind, Target};
 use ide_run::RunConfig;
 use regex::Regex;
 use std::path::Path;
@@ -52,7 +52,7 @@ fn tool(dir: &Path) -> &'static str {
 /// What the menu says of a folder whose `init` hasn't run.
 pub fn not_initialized(target: &Target, file: &Path) -> Option<String> {
     let dir = file.parent().filter(|d| target.kind == Kind::Terraform && !d.join(".terraform").exists())?;
-    Some(crate::locale::message("Not initialized yet: '{tool} init' may be needed", "tool", tool(dir)))
+    Some(crate::app::locale::message("Not initialized yet: '{tool} init' may be needed", "tool", tool(dir)))
 }
 
 /// The run of the command `target` names in the folder of `file`.

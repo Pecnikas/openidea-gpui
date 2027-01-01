@@ -379,8 +379,8 @@ mod tests {
     /// The colour and font of a word in a file as the editor paints it, as the tables of `tests/idea_colours` write them.
     fn shown(text: &str, paints: &Paints, at: usize, dark: bool) -> String {
         use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
-        crate::syntax::register_grammars();
-        let config = crate::theme::config(dark).highlight.expect("highlight");
+        crate::edit::paint::syntax::register_grammars();
+        let config = crate::ui::theme::config(dark).highlight.expect("highlight");
         let mut theme = (*HighlightTheme::default_dark()).clone();
         theme.style = config;
         let mut base = SyntaxHighlighter::new("kotlin");
@@ -394,7 +394,7 @@ mod tests {
         let found = runs.into_iter().find(|(run, _)| run.contains(&at)).map(|(_, style)| style).unwrap_or_default();
         let plain = theme.style.syntax.style("variable").and_then(|s| s.color);
         let color = found.color.or(plain).expect("the colour of text");
-        let mut out = crate::ideacolours::hex(color);
+        let mut out = crate::edit::paint::ideacolours::hex(color);
         if found.font_style == Some(gpui_kit::FontStyle::Italic) {
             out += " italic";
         }
@@ -453,7 +453,7 @@ mod tests {
     /// routes, which Ktor marked up to 3.3.1: the table is for the 3.6 of the fixture.
     #[test]
     fn kotlin_has_the_colours_of_idea_word_by_word() {
-        let table = include_str!("../tests/idea_colours/kotlin.tsv");
+        let table = include_str!("../../../tests/idea_colours/kotlin.tsv");
         let with = |version: KtorVersion| {
             let paint = |text: &str| {
                 let found = ide_language::kotlin_paints(text, version).into_iter();
@@ -520,8 +520,8 @@ suspend fun g() { return f(null, 'c') }
         ] {
             let at = broken.rfind(word).unwrap();
             let want =
-                crate::theme::config(true).highlight.expect("highlight").syntax.style(name).and_then(|s| s.color);
-            let want = crate::ideacolours::hex(want.expect("a colour"));
+                crate::ui::theme::config(true).highlight.expect("highlight").syntax.style(name).and_then(|s| s.color);
+            let want = crate::edit::paint::ideacolours::hex(want.expect("a colour"));
             assert_eq!(&shown(broken, &none, at, true)[..7], want, "{word}");
         }
     }
@@ -539,10 +539,10 @@ suspend fun g() { return f(null, 'c') }
                 [("light", 3.4), ("dark", 4.5), ("dark-hc", 7.), ("solarized-light", 2.5), ("solarized-dark", 2.5)]
             {
                 for red_green in [false, true] {
-                    let theme = crate::theme::config_of(id, red_green).highlight.expect("highlight").syntax;
-                    let island = crate::theme::Palette::named(id, red_green).island;
+                    let theme = crate::ui::theme::config_of(id, red_green).highlight.expect("highlight").syntax;
+                    let island = crate::ui::theme::Palette::named(id, red_green).island;
                     let color = theme.style_in("kotlin", name_of(role)).and_then(|s| s.color).expect("a colour");
-                    let found = crate::theme::contrast(color, island);
+                    let found = crate::ui::theme::contrast(color, island);
                     assert!(found >= min, "{role:?} in {id}: {found:.2}");
                 }
             }

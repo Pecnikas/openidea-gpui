@@ -337,7 +337,7 @@ impl DatabasePanel {
                     .debug_selector(|| "db-store".into())
                     .disabled(form.busy)
                     .checked(form.draft.save_password)
-                    .label(crate::locale::text("Save in password store"))
+                    .label(crate::app::locale::text("Save in password store"))
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         if let Some(f) = this.form.as_mut() {
                             f.draft.save_password = *on;

@@ -1,7 +1,7 @@
 //! Export of the rows a console or a table shows: the format menu, the save dialog and the file.
 
 use super::*;
-use crate::ctxpop::{self, Row as MenuRow};
+use crate::ui::ctxpop::{self, Row as MenuRow};
 use ide_core::{IdeError, IdeResult};
 
 const EXPORT_KEY: &str = "db-export-folder";
@@ -37,7 +37,7 @@ pub(super) fn save(
     cx: &mut App,
 ) -> Task<IdeResult<()>> {
     let data = backend.dirs.data.clone();
-    let last = crate::session::ui_load::<PathBuf>(&data, EXPORT_KEY).filter(|d| d.is_dir());
+    let last = crate::app::session::ui_load::<PathBuf>(&data, EXPORT_KEY).filter(|d| d.is_dir());
     let suggested = format!("{name}.{}", format.extension());
     let asked = cx.prompt_for_new_path(&last.unwrap_or_else(home), Some(&suggested));
     window.spawn(cx, async move |cx| {
@@ -50,7 +50,7 @@ pub(super) fn save(
                 };
                 ide_vfs::replace_file_bytes(&path, &bytes)
                     .map_err(|e| IdeError::invalid(format!("{}: {}", path.display(), e.message)))?;
-                crate::session::ui_store(&data, EXPORT_KEY, &path.parent());
+                crate::app::session::ui_store(&data, EXPORT_KEY, &path.parent());
                 Ok(())
             })
             .await

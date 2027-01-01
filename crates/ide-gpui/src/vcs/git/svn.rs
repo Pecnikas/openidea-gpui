@@ -3,9 +3,9 @@
 //! same model and commands as a Git repository.
 
 use super::Git;
-use crate::locale;
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
+use crate::app::locale;
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};

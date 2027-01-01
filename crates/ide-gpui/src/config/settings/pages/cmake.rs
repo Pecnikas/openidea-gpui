@@ -4,9 +4,9 @@
 //! fields a page does not show are kept. After Apply the run list reloads and the CMake projects configure
 //! again (`Run::cmake_settings_changed`).
 
-use crate::locale::{message, text as tr};
-use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
-use crate::theme::{self, metrics};
+use crate::app::locale::{message, text as tr};
+use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -354,7 +354,7 @@ impl PageView for ProfilesView {
         }
         subs.push(cx.subscribe_in(&env, window, |this, input, e: &InputEvent, _, cx| {
             if matches!(e, InputEvent::Change) {
-                let value = crate::settings::dialog::split_pairs(&input.read(cx).value());
+                let value = crate::config::settings::dialog::split_pairs(&input.read(cx).value());
                 this.update_profile(|p| p["env"] = value.clone(), cx);
             }
         }));
@@ -515,7 +515,7 @@ impl ProfilesView {
         if self.shown.as_ref() != Some(&(index, profile.clone())) {
             for ((key, _), input) in PROFILE_FIELDS.iter().zip(&self.inputs) {
                 let value = match *key {
-                    "cmakeArgs" | "buildArgs" => crate::run::join_args(&args(&profile, key)),
+                    "cmakeArgs" | "buildArgs" => crate::exec::run::join_args(&args(&profile, key)),
                     _ => text(&profile, key),
                 };
                 if input.read(cx).value() != value.as_str() {

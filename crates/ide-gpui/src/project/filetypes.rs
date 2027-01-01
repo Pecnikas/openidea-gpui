@@ -1,9 +1,9 @@
 //! File › Override File Type…: the language of the open file, whatever its name says. Kept per file in the project's
 //! settings (`files.fileTypeOverrides`), as IDEA keeps it per project.
 
-use crate::chooser::{Item, Picked};
-use crate::prompt::Level;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::chooser::{Item, Picked};
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::IdeEvent;
 use ide_workspace::SettingsScope;
@@ -31,7 +31,7 @@ impl Workspace {
         let mut items = Vec::new();
         let mut targets = Vec::new();
         if overrides.contains_key(&key) {
-            items.push(Item::new(crate::locale::text("Revert File Type Override")));
+            items.push(Item::new(crate::app::locale::text("Revert File Type Override")));
             targets.push(None);
         }
         for (i, (name, id)) in languages.iter().enumerate() {
@@ -47,8 +47,8 @@ impl Workspace {
         let ws = cx.weak_entity();
         self.chooser().clone().update(cx, |c, cx| {
             c.show(
-                crate::locale::text("Override File Type"),
-                crate::locale::text("File type"),
+                crate::app::locale::text("Override File Type"),
+                crate::app::locale::text("File type"),
                 items,
                 false,
                 move |picked, _, cx| {

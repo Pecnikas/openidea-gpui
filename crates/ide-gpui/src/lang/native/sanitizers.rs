@@ -2,9 +2,9 @@
 //! MemorySanitizer) in a run's output, as CLion's Sanitizers tab: one node per report, its stack traces under it, each
 //! frame a link to its line; frames outside the project are dimmed.
 
-use crate::icons;
-use crate::links::FileTarget;
-use crate::theme::{self, metrics};
+use crate::exec::links::FileTarget;
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_run::RunConfig;
@@ -686,7 +686,10 @@ mod tests {
 
     #[test]
     fn address_sanitizer_reports_of_gcc_and_clang_have_access_free_and_allocation_traces() {
-        for text in [include_str!("../data/sanitizers/uaf-gcc.txt"), include_str!("../data/sanitizers/uaf-clang.txt")] {
+        for text in [
+            include_str!("../../../data/sanitizers/uaf-gcc.txt"),
+            include_str!("../../../data/sanitizers/uaf-clang.txt"),
+        ] {
             let reports = parse(text);
             assert_eq!(reports.len(), 1, "{reports:#?}");
             let r = &reports[0];
@@ -710,8 +713,10 @@ mod tests {
 
     #[test]
     fn leak_sanitizer_lists_each_leak() {
-        for text in [include_str!("../data/sanitizers/leak-gcc.txt"), include_str!("../data/sanitizers/leak-clang.txt")]
-        {
+        for text in [
+            include_str!("../../../data/sanitizers/leak-gcc.txt"),
+            include_str!("../../../data/sanitizers/leak-clang.txt"),
+        ] {
             let reports = parse(text);
             assert_eq!(reports.len(), 1);
             let r = &reports[0];
@@ -724,8 +729,10 @@ mod tests {
 
     #[test]
     fn thread_sanitizer_reports_both_accesses_and_the_threads() {
-        for text in [include_str!("../data/sanitizers/race-gcc.txt"), include_str!("../data/sanitizers/race-clang.txt")]
-        {
+        for text in [
+            include_str!("../../../data/sanitizers/race-gcc.txt"),
+            include_str!("../../../data/sanitizers/race-clang.txt"),
+        ] {
             let reports = parse(text);
             assert_eq!(reports.len(), 1);
             let r = &reports[0];
@@ -740,7 +747,9 @@ mod tests {
 
     #[test]
     fn undefined_behavior_reports_end_before_the_programs_output() {
-        for text in [include_str!("../data/sanitizers/ub-gcc.txt"), include_str!("../data/sanitizers/ub-clang.txt")] {
+        for text in
+            [include_str!("../../../data/sanitizers/ub-gcc.txt"), include_str!("../../../data/sanitizers/ub-clang.txt")]
+        {
             let reports = parse(text);
             assert_eq!(reports.len(), 1);
             let r = &reports[0];

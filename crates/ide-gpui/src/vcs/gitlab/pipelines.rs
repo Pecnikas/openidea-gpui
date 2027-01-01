@@ -3,9 +3,9 @@
 //! its colours, followed while the job runs. Retry, Cancel and Play ask first and refresh after.
 
 use super::{GitLab, ago, duration, status_icon, status_label};
-use crate::prompt::{Choice, Overlay, Prompt};
-use crate::theme::{self, metrics};
-use crate::workspace::ToolId;
+use crate::shell::workspace::ToolId;
+use crate::ui::prompt::{Choice, Overlay, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::Selectable as _;
 use gpui_kit::component::Sizable as _;
@@ -168,7 +168,7 @@ impl PipelinesPanel {
     }
 
     /// Keeps the Branch scope on the repository's current branch.
-    pub fn follow_git(&mut self, git: &Entity<crate::git::Git>, cx: &mut Context<Self>) {
+    pub fn follow_git(&mut self, git: &Entity<crate::vcs::git::Git>, cx: &mut Context<Self>) {
         self._subscriptions.push(cx.observe(git, |this, git, cx| {
             let branch = git.read(cx).branch_name().map(str::to_owned);
             this.set_branch(branch, cx);
@@ -522,7 +522,7 @@ impl PipelinesPanel {
             .when(selected, |d| d.bg(p.selected))
             .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
             .on_click(cx.listener(move |this, _, _, cx| this.select(id, cx)))
-            .child(crate::icons::icon_tinted(icon, px(14.), Some(color), cx))
+            .child(crate::ui::icons::icon_tinted(icon, px(14.), Some(color), cx))
             .child(
                 div()
                     .flex_1()
@@ -574,7 +574,7 @@ impl PipelinesPanel {
                     .when(selected, |d| d.bg(p.selected))
                     .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
                     .on_click(cx.listener(move |this, _, _, cx| this.open_job(id, cx)))
-                    .child(crate::icons::icon_tinted(icon, px(14.), Some(color), cx))
+                    .child(crate::ui::icons::icon_tinted(icon, px(14.), Some(color), cx))
                     .child(div().flex_1().min_w_0().truncate().child(job.name.clone()))
                     .when(job.allow_failure && job.status == "failed", |d| {
                         d.child(div().text_size(metrics::fs_tiny()).text_color(p.warning).child("allowed to fail"))
@@ -736,7 +736,7 @@ impl PipelinesPanel {
 /// The colour of an ANSI index or true colour, as the terminal draws it.
 fn ansi(c: AnsiColor, cx: &App) -> Hsla {
     match c {
-        AnsiColor::Indexed(i) => crate::term::default_color(i as usize, cx),
+        AnsiColor::Indexed(i) => crate::terminal::term::default_color(i as usize, cx),
         AnsiColor::Rgb(r, g, b) => gpui_kit::rgb((u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)).into(),
     }
 }
@@ -777,7 +777,7 @@ impl Render for PipelinesPanel {
                             .p(px(4.))
                             .child(div().flex_1().child(Select::new(&self.scope).small()))
                             .child(
-                                crate::find::icon_button(
+                                crate::edit::find::icon_button(
                                     "gitlab-pipelines-refresh",
                                     "refresh",
                                     "Refresh".into(),
