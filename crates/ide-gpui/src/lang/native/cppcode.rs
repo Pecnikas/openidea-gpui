@@ -1,4 +1,4 @@
-//! C / C++ in the editor tab (web `editor/lsp/semantic/cpp/generate.ts`, `unimplemented.ts`): the Generate rows of
+//! C / C++ in the editor tab: the Generate rows of
 //! a class or struct with their field chooser, and the "Function declared but never defined" inspection, whose
 //! problems get Create Definition and Implement Inline as quick fixes. The code is read and written by `cppgen`.
 

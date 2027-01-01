@@ -3,22 +3,17 @@
 
 use crate::backend::Backend;
 use crate::edit::editor::{DocEvent, DocView};
+use crate::http::regex;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState, RopeExt as _};
 use gpui_kit::*;
 use ide_core::LanguageId;
 use ide_http::parse::HttpRequestBlock;
 use ide_language::{Literal, LiteralKind};
+use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
-
-fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a constant pattern")
-}
-
-// ---------------------------------------------------------------------------
-// Generate Request in HTTP Client
 
 /// Whether the URLs of `language` can be requests: not the requests themselves, nor XML, where most name a namespace.
 pub fn has_urls(language: &str) -> bool {
@@ -122,7 +117,7 @@ pub fn request_url_at(text: &str, offset: usize, language: &str, literals: Optio
     if !has_urls(language) {
         return None;
     }
-    let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, offset);
     let line = text[start..].split('\n').next()?;
     let mut from = 0;
     let (begin, end) = loop {
@@ -211,7 +206,6 @@ impl CodeActionProvider for UrlRequest {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Parameters on separate lines. The request sent stays the same: `ide-http` joins the lines again.
 
 type Edits = Vec<(usize, usize, String)>;
@@ -229,7 +223,7 @@ fn lines(text: &str, first: u32, last: u32) -> Option<Range<usize>> {
         n => text.match_indices('\n').nth(n as usize - 1).map(|(i, _)| i + 1),
     };
     let last = start(last)?;
-    Some(start(first)?..text[last..].find('\n').map_or(text.len(), |i| last + i))
+    Some(start(first)?..line_end(text, last))
 }
 
 /// Where the request target that starts at `from` ends, as `ide_http::parse` reads it.

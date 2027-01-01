@@ -1,9 +1,9 @@
-//! The memory indicator of the status bar (the web's `MemoryStatus.tsx`): the footprint of the IDE process and
-//! of the processes it started, sampled off the UI thread. Hidden by default; the status bar menu shows it.
+//! The memory indicator of the status bar: the footprint of the IDE process and of the processes it started, sampled
+//! off the UI thread. Hidden by default; the status bar menu shows it.
 
 use std::time::Duration;
 
-/// Status bar widget id, as the web's `MEMORY_WIDGET` (`appearance.statusBarWidgets`).
+/// Status bar widget id in `appearance.statusBarWidgets`.
 pub const WIDGET: &str = "perf.memory";
 /// How often the indicator samples (`METRICS_INTERVAL_MS`).
 pub const INTERVAL: Duration = Duration::from_secs(5);
@@ -17,7 +17,7 @@ fn trim(n: f64) -> String {
     s.strip_suffix(".0").map(str::to_owned).unwrap_or(s)
 }
 
-/// `512B`, `12K`, `412M`, `1.9G` (binary units, as IDEA's indicator and the web's `formatBytes`).
+/// `512B`, `12K`, `412M`, `1.9G` (binary units, as IDEA's indicator).
 pub fn format_bytes(bytes: u64) -> String {
     let b = bytes as f64;
     if b < KB {
@@ -30,7 +30,7 @@ pub fn format_bytes(bytes: u64) -> String {
     if m < 1024. { format!("{m}M") } else { format!("{}G", trim(b / GB)) }
 }
 
-/// `560 MB`, `1.1 GB` (the web's `formatSize`).
+/// `560 MB`, `1.1 GB`.
 pub fn format_size(bytes: u64) -> String {
     let b = bytes as f64;
     if b < KB {

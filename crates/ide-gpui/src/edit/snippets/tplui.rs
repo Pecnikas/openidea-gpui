@@ -1,4 +1,4 @@
-//! The Surround With popup (web `editor.ts` `surroundWith`, chooser `popup/Chooser.tsx`): the rows of
+//! The Surround With popup: the rows of
 //! `templates::surround_entries` at the caret, picked by the mouse or the menu's keys.
 
 use crate::edit::editor::DocView;
