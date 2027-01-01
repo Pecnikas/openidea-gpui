@@ -4,8 +4,8 @@
 
 use crate::app::locale;
 use crate::backend::Backend;
+use crate::code::refactor::editpreview::{self, Handlers, Row, Spec};
 use crate::shell::workspace::Workspace;
-use crate::ui::editpreview::{self, Handlers, Row, Spec};
 use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::IpcPath;
