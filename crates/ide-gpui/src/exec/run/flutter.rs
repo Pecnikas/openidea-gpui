@@ -152,15 +152,14 @@ impl Run {
     }
 
     pub fn flutter_service(&self) -> Option<String> {
-        self.tabs[self.flutter_tab()?].flutter.as_ref()?.lock().unwrap().service.clone()
+        self.tabs[self.flutter_tab()?].flutter.as_ref()?.lock().service.clone()
     }
 
     pub fn flutter_restart(&mut self, full: bool, save: bool, cx: &mut Context<Self>) {
-        if let Some(tab) = self.flutter_tab() {
-            let message = self.tabs[tab].flutter.as_ref().unwrap().lock().unwrap().restart(full, save);
-            if let Some(message) = message {
-                return self.send_input(tab, message, cx);
-            }
+        if let Some(tab) = self.flutter_tab()
+            && let Some(message) = self.tabs[tab].flutter.as_ref().and_then(|m| m.lock().restart(full, save))
+        {
+            return self.send_input(tab, message, cx);
         }
         if !save {
             self.tell("No Flutter app is ready for hot reload.".into(), cx);
