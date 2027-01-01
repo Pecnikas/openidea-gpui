@@ -40,6 +40,8 @@ pub struct Grid {
     pub(super) target: Option<Target>,
     /// How many rows are before the first one shown.
     first: usize,
+    /// The number of the first row of all: 1, or 0 for an array.
+    origin: usize,
     widths: Vec<Pixels>,
     /// The font size `widths` were worked out for.
     measured: Option<Pixels>,
@@ -83,6 +85,7 @@ impl Grid {
             unset: HashSet::new(),
             target: None,
             first: 0,
+            origin: 1,
             widths: Vec::new(),
             measured: None,
             menu: None,
@@ -124,6 +127,30 @@ impl Grid {
         }
         self.first = first;
         self.scroll.set_offset(Point::default());
+        self.measure(cx);
+        cx.notify();
+    }
+
+    /// Shows a part of an array or a data frame, whose rows are counted from 0. `keep` leaves the grid where it stands:
+    /// the same value, read again.
+    pub fn set_table(
+        &mut self,
+        columns: Vec<String>,
+        types: Vec<String>,
+        rows: Vec<Vec<Option<String>>>,
+        first: usize,
+        keep: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let (selected, moved) = (self.selected, first != self.first);
+        self.set(None, cx);
+        (self.columns, self.types, self.rows) = (columns, types, rows);
+        (self.first, self.origin) = (first, 0);
+        if keep && !moved {
+            self.selected = selected.filter(|(r, c)| *r < self.rows.len() && *c < self.columns.len());
+        } else {
+            self.scroll.set_offset(Point::default());
+        }
         self.measure(cx);
         cx.notify();
     }
@@ -526,7 +553,7 @@ impl Render for Grid {
                 .when(stripe, |d| d.bg(p.current_line).debug_selector(move || format!("db-stripe-{r}")))
                 .when(is_current, |d| d.bg(current_row).debug_selector(move || format!("db-current-row-{r}")))
                 .child(cell(px(NUMBER)).text_color(p.fg_muted).child(if r < self.first_added() {
-                    (self.first + r + 1).to_string()
+                    (self.first + r + self.origin).to_string()
                 } else {
                     "+".to_owned()
                 }))
