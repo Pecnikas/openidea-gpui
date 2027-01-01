@@ -258,6 +258,24 @@ mod blocking_tests {
     }
 
     #[test]
+    fn blocking_starts_at_the_first_poll_and_not_before() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        runtime("ambient").block_on(async {
+            let ran = Arc::new(AtomicBool::new(false));
+            let flag = ran.clone();
+            let work = blocking(move || {
+                flag.store(true, Ordering::SeqCst);
+                Ok(())
+            });
+            // Long enough for a blocking thread to have taken the work, had it been handed over.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            assert!(!ran.load(Ordering::SeqCst));
+            work.await.unwrap();
+            assert!(ran.load(Ordering::SeqCst));
+        });
+    }
+
+    #[test]
     fn blocking_maps_a_panic_to_an_internal_error() {
         runtime("ambient").block_on(async {
             assert_panic(&blocking::<()>(|| panic!("boom")).await.unwrap_err());
