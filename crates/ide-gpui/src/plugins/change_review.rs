@@ -4,13 +4,13 @@
 use super::ui::{self, MenuEntry};
 use super::view::{Line, lines_of};
 use crate::backend::Backend;
-use crate::ctxpop::{self, Row as MenuRow};
-use crate::difftab::DiffTab;
-use crate::difftab::review::{Poster, ReviewComment, ReviewPost, ReviewThread};
-use crate::git::commit::tool;
-use crate::icons;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::ctxpop::{self, Row as MenuRow};
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
+use crate::vcs::difftab::DiffTab;
+use crate::vcs::difftab::review::{Poster, ReviewComment, ReviewPost, ReviewThread};
+use crate::vcs::git::commit::tool;
 use futures::future::Either;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -455,7 +455,7 @@ impl ChangeReview {
         }
         if let Some(wanted) = located {
             let Some(key) = self.files.iter().find(|(_, f)| f.comparison_key == wanted).map(|(k, _)| k.clone()) else {
-                self.error = Some(crate::locale::text("File not found").into());
+                self.error = Some(crate::app::locale::text("File not found").into());
                 return;
             };
             if let Some(at) = self.lines.iter().position(|l| l.key == key) {
@@ -829,8 +829,8 @@ impl ChangeReview {
         match &self.preview {
             Preview::Diff(tab) => tab.clone().into_any_element(),
             Preview::Text(text) => note(text.clone().into()),
-            Preview::Loading => note(crate::locale::text("Loading\u{2026}")),
-            Preview::None => note(crate::locale::text("Select a file to preview its diff")),
+            Preview::Loading => note(crate::app::locale::text("Loading\u{2026}")),
+            Preview::None => note(crate::app::locale::text("Select a file to preview its diff")),
         }
     }
 
@@ -860,7 +860,7 @@ impl ChangeReview {
 }
 
 fn unexpected() -> IdeError {
-    IdeError::internal(crate::locale::text("The plugin returned an unexpected response.").to_string())
+    IdeError::internal(crate::app::locale::text("The plugin returned an unexpected response.").to_string())
 }
 
 impl Render for ChangeReview {
@@ -886,7 +886,7 @@ impl Render for ChangeReview {
                 .children(
                     self.model
                         .is_none()
-                        .then(|| div().child(crate::locale::text("The plugin could not show this view"))),
+                        .then(|| div().child(crate::app::locale::text("The plugin could not show this view"))),
                 )
                 .child(div().whitespace_normal().child(e))
                 .when(self.model.is_none(), |d| {
@@ -894,13 +894,13 @@ impl Render for ChangeReview {
                         Button::new("change-review-retry")
                             .small()
                             .ghost()
-                            .label(crate::locale::text("Retry"))
+                            .label(crate::app::locale::text("Retry"))
                             .on_click(cx.listener(|this, _, _, cx| this.reload(None, cx))),
                     )
                 })
         });
         let Some(model) = self.model.clone() else {
-            let loading = self.error.is_none().then(|| crate::locale::text("Loading\u{2026}"));
+            let loading = self.error.is_none().then(|| crate::app::locale::text("Loading\u{2026}"));
             return root
                 .children(error)
                 .children(loading.map(|t| div().p(px(12.)).text_color(p.fg_muted).child(t)))

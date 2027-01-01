@@ -4,13 +4,13 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Focusable as _, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 const TEXT: &str = "fn main() {\n    let alpha = beta;\n    gamma(alpha);\n}\n";
 
 fn open(cx: &mut TestAppContext) -> Rig {
     let mut rig = rig_with(cx, &[("main.rs", TEXT.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("main.rs");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -49,7 +49,7 @@ fn vim_on(rig: &mut Rig) {
 }
 
 fn status(rig: &mut Rig) -> Option<String> {
-    rig.cx.update(|_, cx| ide_gpui::vim::status(cx))
+    rig.cx.update(|_, cx| ide_gpui::edit::vim::status(cx))
 }
 
 #[gpui_kit::test]
@@ -113,7 +113,7 @@ fn an_rc_mapping_applies_and_the_choice_is_remembered(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(home.path().join(".ideavimrc"), "\" mine\nnnoremap X dd\nset hlsearch\n").unwrap();
     vim_on(&mut rig);
-    let ignored = rig.cx.update(|_, cx| ide_gpui::vim::load_rc(home.path(), cx));
+    let ignored = rig.cx.update(|_, cx| ide_gpui::edit::vim::load_rc(home.path(), cx));
     assert_eq!(ignored, 1, "`set hlsearch` is reported, not run");
     put_caret(&mut rig, 0);
     press(&mut rig, "shift-x");
@@ -129,7 +129,7 @@ fn an_rc_mapping_applies_and_the_choice_is_remembered(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_pending_command_does_not_follow_the_focus_to_another_file(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"one two three"), ("b.txt", b"one two three")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     vim_on(&mut rig);
     for (n, name) in ["a.txt", "b.txt"].into_iter().enumerate() {
         let file = rig.project().join(name);
@@ -155,7 +155,7 @@ fn a_held_insert_prefix_is_typed_before_a_shortcut(cx: &mut TestAppContext) {
     let home = tempfile::tempdir().unwrap();
     std::fs::write(home.path().join(".ideavimrc"), "inoremap jk <Esc>\n").unwrap();
     vim_on(&mut rig);
-    rig.cx.update(|_, cx| ide_gpui::vim::load_rc(home.path(), cx));
+    rig.cx.update(|_, cx| ide_gpui::edit::vim::load_rc(home.path(), cx));
     put_caret(&mut rig, 0);
     press(&mut rig, "i j cmd-s");
     assert!(text(&rig).starts_with("jfn main"), "{}", text(&rig));
@@ -164,7 +164,7 @@ fn a_held_insert_prefix_is_typed_before_a_shortcut(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn insert_mode_stays_when_focus_moves_to_another_file(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"one"), ("b.txt", b"two")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     vim_on(&mut rig);
     for (n, name) in ["a.txt", "b.txt"].into_iter().enumerate() {
         let file = rig.project().join(name);
@@ -230,7 +230,7 @@ fn a_mapping_runs_an_action_by_intellijs_id_and_the_list_copies_one(cx: &mut Tes
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join(".ideavimrc"), "nmap gz <Action>(EditorTextEnd)\nnmap <A-u> <Action>(EditorDeleteLine)\n")
         .unwrap();
-    rig.cx.update(|_, cx| ide_gpui::vim::set_rc_home(home, cx));
+    rig.cx.update(|_, cx| ide_gpui::edit::vim::set_rc_home(home, cx));
     vim_on(&mut rig);
     put_caret(&mut rig, 0);
     press(&mut rig, "alt-u");
@@ -256,9 +256,9 @@ fn vim_edits_the_commit_message_and_escape_in_normal_mode_is_left_to_the_ide(cx:
     let git = rig.ws.read_with(&rig.cx, |w, cx| w.git(cx));
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
     rig.until("the repository", |cx| {
-        git.read_with(cx, |g, _| g.repo == ide_gpui::git::RepoState::Repo && g.busy.is_none())
+        git.read_with(cx, |g, _| g.repo == ide_gpui::vcs::git::RepoState::Repo && g.busy.is_none())
     });
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Commit, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
     let message = panel.read_with(&rig.cx, |p, _| p.message().clone());
     let value = |rig: &Rig| message.read_with(&rig.cx, |m, _| m.value().to_string());
@@ -322,11 +322,11 @@ fn the_block_caret_leaves_with_the_focus(cx: &mut TestAppContext) {
     let block = |rig: &mut Rig| {
         rig.cx.update(|window, _| window.refresh());
         rig.cx.run_until_parked();
-        view(rig).read_with(&rig.cx, ide_gpui::vim::block)
+        view(rig).read_with(&rig.cx, ide_gpui::edit::vim::block)
     };
     assert_eq!(block(&mut rig).as_slice(), std::slice::from_ref(&(0..1)));
     // The search field takes the focus.
     let editor = view(&rig);
-    rig.cx.update(|window, cx| editor.update(cx, |v, cx| ide_gpui::find::open(v, false, window, cx)));
+    rig.cx.update(|window, cx| editor.update(cx, |v, cx| ide_gpui::edit::find::open(v, false, window, cx)));
     assert!(block(&mut rig).is_empty());
 }

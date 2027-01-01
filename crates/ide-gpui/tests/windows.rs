@@ -5,10 +5,10 @@ use gpui_kit::{AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualT
 use ide_core::event::DebugEvent;
 use ide_core::{DebugSessionId, Diagnostic, IdeEvent, Pos, Range, Severity};
 use ide_gpui::backend::{Backend, Dirs};
-use ide_gpui::quick::{Mode, QuickOpen};
-use ide_gpui::run::Run;
-use ide_gpui::term::TermPanel;
-use ide_gpui::workspace::{Quit, Save, Workspace};
+use ide_gpui::exec::run::Run;
+use ide_gpui::shell::workspace::{Quit, Save, Workspace};
+use ide_gpui::terminal::term::TermPanel;
+use ide_gpui::ui::quick::{Mode, QuickOpen};
 use ide_run::RunConfig;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -290,7 +290,7 @@ fn the_breakpoints_of_both_windows_survive_in_the_file(cx: &mut TestAppContext) 
     t.a.cx.update(|_, cx| ba.update(cx, |b, cx| b.toggle(&fa, 1, cx)));
     let store = t.dir.path().join("config/breakpoints.json");
     let lines = |root: &Path, file: &Path| -> Vec<u32> {
-        ide_gpui::breakpoints::load(&store, root)
+        ide_gpui::debugger::breakpoints::load(&store, root)
             .get(file)
             .map(|l| l.iter().map(|b| b.line).collect())
             .unwrap_or_default()
@@ -456,7 +456,7 @@ fn arguments_open_one_window_per_folder_and_files_as_tabs(cx: &mut TestAppContex
     let (dir, pa, pb) = setup(cx);
     let outside = project(dir.path(), "pc", "only_c.txt");
     let args = vec![pa.clone(), pa.clone(), pb.clone(), pa.join("only_a.txt"), outside.join("only_c.txt")];
-    cx.update(|cx| ide_gpui::commands::open_arguments(args, cx));
+    cx.update(|cx| ide_gpui::app::commands::open_arguments(args, cx));
     let mut waited = 0;
     let shown = loop {
         cx.run_until_parked();
@@ -590,7 +590,7 @@ fn trusting_the_parent_folder_in_one_window_closes_the_question_in_another(cx: &
     let asks = |w: &Win| w.ws.read_with(&w.cx, |w, _| w.trust_question().is_some());
     t.until("both trust questions", |t| asks(&t.a) && asks(&t.b));
     let question = t.a.ws.read_with(&t.a.cx, |w, _| w.trust_question().cloned()).unwrap();
-    t.a.cx.update(|_, cx| question.update(cx, |q, cx| q.answer(ide_gpui::trust::Decision::TrustParent, cx)));
+    t.a.cx.update(|_, cx| question.update(cx, |q, cx| q.answer(ide_gpui::app::trust::Decision::TrustParent, cx)));
     let trusted = |w: &Win| w.ws.read_with(&w.cx, |w, _| w.project().is_some_and(|p| p.trusted));
     t.until("both projects trusted", |t| trusted(&t.a) && trusted(&t.b));
     t.b.cx.run_until_parked();
@@ -628,7 +628,7 @@ fn a_menu_of_one_window_does_not_take_the_keys_of_another(cx: &mut TestAppContex
 
 /// What a second launch of the binary hands over: (root, tab count) of every window once `count` windows show.
 fn forwarded(cx: &mut TestAppContext, args: Vec<PathBuf>, count: usize, tabs: usize) -> Vec<(PathBuf, usize)> {
-    cx.update(|cx| ide_gpui::commands::open_forwarded(args, cx));
+    cx.update(|cx| ide_gpui::app::commands::open_forwarded(args, cx));
     let mut waited = 0;
     loop {
         cx.run_until_parked();
@@ -653,7 +653,7 @@ fn forwarded(cx: &mut TestAppContext, args: Vec<PathBuf>, count: usize, tabs: us
 #[gpui_kit::test]
 fn a_second_launch_opens_its_folder_as_a_window_and_its_file_in_the_window_that_has_it(cx: &mut TestAppContext) {
     let (_dir, pa, pb) = setup(cx);
-    cx.update(|cx| ide_gpui::commands::open_arguments(vec![pa.clone()], cx));
+    cx.update(|cx| ide_gpui::app::commands::open_arguments(vec![pa.clone()], cx));
     forwarded(cx, vec![], 1, 0);
     let shown = forwarded(cx, vec![pb.clone()], 2, 0);
     assert!(shown.iter().any(|s| s.0 == pb), "{shown:?}");
@@ -670,7 +670,7 @@ fn a_second_launch_puts_a_file_in_the_folder_asked_for_with_it_not_the_window_ar
     let sub = pa.join("sub");
     std::fs::create_dir_all(&sub).unwrap();
     std::fs::write(sub.join("a.txt"), "a\n").unwrap();
-    cx.update(|cx| ide_gpui::commands::open_arguments(vec![pa.clone()], cx));
+    cx.update(|cx| ide_gpui::app::commands::open_arguments(vec![pa.clone()], cx));
     forwarded(cx, vec![], 1, 0);
     let shown = forwarded(cx, vec![sub.clone(), sub.join("a.txt")], 2, 1);
     let tabs = |root: &Path| shown.iter().find(|s| s.0 == root).map(|s| s.1);
@@ -680,7 +680,7 @@ fn a_second_launch_puts_a_file_in_the_folder_asked_for_with_it_not_the_window_ar
 
 /// The command line of `words`, as the first launch or a later one takes it.
 fn line(words: &[&str]) -> Vec<PathBuf> {
-    ide_gpui::commands::arguments(words.iter().map(PathBuf::from)).unwrap()
+    ide_gpui::app::commands::arguments(words.iter().map(PathBuf::from)).unwrap()
 }
 
 /// Waits until the caret of a window's active tab is at `line`:`column`, both counted from 0.
@@ -711,7 +711,7 @@ fn unity_opens_a_script_at_its_line_at_the_start_and_in_the_running_app(cx: &mut
     }
     let (project, path) = (pa.to_str().unwrap(), script.to_str().unwrap());
     let args = line(&[project, "--file", path, "--line", "3", "--column", "5"]);
-    cx.update(|cx| ide_gpui::commands::open_arguments(args, cx));
+    cx.update(|cx| ide_gpui::app::commands::open_arguments(args, cx));
     caret_reaches(cx, &script, 2, 4);
 
     // The next double-click arrives through the instance socket.
@@ -730,20 +730,20 @@ fn new_window_opens_a_file_beside_the_window_of_its_project(cx: &mut TestAppCont
     let mut t = two(cx);
     let args = |files: &[PathBuf]| {
         let line = std::iter::once(PathBuf::from("--new-window")).chain(files.iter().cloned());
-        ide_gpui::commands::arguments(line).unwrap()
+        ide_gpui::app::commands::arguments(line).unwrap()
     };
     let file = t.a.root.join("only_a.txt");
     // The folder is open already: its window comes to the front, no other one opens.
-    cx.update(|cx| ide_gpui::commands::open_forwarded(args(&[t.a.root.clone()]), cx));
+    cx.update(|cx| ide_gpui::app::commands::open_forwarded(args(&[t.a.root.clone()]), cx));
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), 2);
-    cx.update(|cx| ide_gpui::commands::open_forwarded(args(std::slice::from_ref(&file)), cx));
+    cx.update(|cx| ide_gpui::app::commands::open_forwarded(args(std::slice::from_ref(&file)), cx));
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), 3, "the file has a window of its own");
     assert_eq!(t.a.tabs(), 0);
     // Without the flag the file is a tab of the window that holds it.
     let before = cx.update(|cx| cx.windows().len());
-    cx.update(|cx| ide_gpui::commands::open_forwarded(vec![file], cx));
+    cx.update(|cx| ide_gpui::app::commands::open_forwarded(vec![file], cx));
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), before);
     t.until("nothing left to do", |_| true);

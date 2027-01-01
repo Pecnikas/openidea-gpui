@@ -1,9 +1,9 @@
 //! Report to Author: the diagnostics of a plugin that failed, for the user to read, change and hand to its author as a
 //! GitHub issue. Nothing is sent by the IDE; the browser opens with the form filled in.
 
-use crate::locale::{message, messages, text};
-use crate::prompt::{Choice, Level, Prompt};
-use crate::workspace::Workspace;
+use crate::app::locale::{message, messages, text};
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
 use ide_host::plugins::{MarketPlugin, PluginFailure, PluginFailureKind, PluginHost, PluginInfo, PluginSource};
 use url::Url;
@@ -163,7 +163,7 @@ impl Workspace {
             let press = move |window: &mut Window, cx: &mut App| {
                 me.update(cx, |this, cx| this.report_plugin(&info, &failure, &target, window, cx)).ok();
             };
-            buttons.push(("Report to Author\u{2026}", std::rc::Rc::new(press) as crate::prompt::NoticeAction));
+            buttons.push(("Report to Author\u{2026}", std::rc::Rc::new(press) as crate::ui::prompt::NoticeAction));
         }
         self.overlay().clone().update(cx, |o, cx| o.notify_with(level, notice, buttons, cx));
     }

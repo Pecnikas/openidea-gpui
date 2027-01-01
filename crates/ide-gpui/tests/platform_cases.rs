@@ -44,14 +44,14 @@ fn names(dir: &std::path::Path) -> Vec<String> {
 fn a_crlf_csv_keeps_its_bytes_through_the_data_view(cx: &mut TestAppContext) {
     let original: &[u8] = b"id,code\r\n1,\"007\"\r\n2,008\r\n";
     let mut rig = rig_with(cx, &[("codes.csv", original)]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("codes.csv");
     let ws = rig.ws.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
     rig.until("the CSV tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
     let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
     click(&mut rig, "delimited-Data", 1);
-    rig.cx.dispatch_action(ide_gpui::workspace::SaveAll);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::SaveAll);
     rig.cx.run_until_parked();
     assert_eq!(std::fs::read(&file).unwrap(), original, "showing the data view changed the file");
 
@@ -72,7 +72,7 @@ fn a_crlf_csv_keeps_its_bytes_through_the_data_view(cx: &mut TestAppContext) {
     });
     rig.cx.run_until_parked();
     rig.until("the edited cell", |cx| view.read_with(cx, |v, _| v.is_dirty()));
-    rig.cx.dispatch_action(ide_gpui::workspace::SaveAll);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::SaveAll);
     rig.until("the edited CSV on disk", |cx| !view.read_with(cx, |v, _| v.is_dirty()));
     // Only the edited field changes: the quoted "007" and every CRLF stay as they were.
     assert_eq!(String::from_utf8(std::fs::read(&file).unwrap()).unwrap(), "id,code\r\n1,\"007\"\r\n3,008\r\n");
@@ -162,7 +162,7 @@ fn a_run_output_link_opens_the_main_rs_its_path_names_among_two(cx: &mut TestApp
         extras: Default::default(),
     };
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config, cx)));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Run, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Run, cx)));
     let printed = run.clone();
     rig.until("the printed link", |cx| {
         printed.read_with(cx, |r, cx| {
@@ -195,7 +195,7 @@ fn a_run_output_link_opens_the_main_rs_its_path_names_among_two(cx: &mut TestApp
     let line = ws.read_with(&rig.cx, |w, cx| {
         let v = w.editors().read(cx).active().unwrap().read(cx);
         let s = v.state.read(cx);
-        ide_gpui::lsp::pos_at(s.text(), s.cursor()).line
+        ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line
     });
     assert_eq!(line, 2);
 }
@@ -207,7 +207,7 @@ fn a_run_output_link_opens_the_main_rs_its_path_names_among_two(cx: &mut TestApp
 fn ctrl_f2_stops_the_running_program(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"a\n")]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.txt");
     let ws = rig.ws.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
@@ -247,7 +247,7 @@ fn ctrl_f2_stops_the_running_program(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn ctrl_left_in_a_terminal_is_left_to_the_shell(cx: &mut TestAppContext) {
     let action = cx.update(|cx| {
-        ide_gpui::keymap::bind(cx);
+        ide_gpui::shell::keymap::bind(cx);
         let stack = [KeyContext::parse("Workspace").unwrap(), KeyContext::parse("Terminal").unwrap()];
         let keymap = cx.key_bindings();
         let (found, _) = keymap.borrow().bindings_for_input(&[Keystroke::parse("ctrl-left").unwrap()], &stack);
@@ -334,7 +334,7 @@ fn unstaging_a_renamed_file_then_committing_leaves_the_rename_out(cx: &mut TestA
     });
     rig.trust();
     let git_model = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
-    let wait = |rig: &mut common::Rig, what: &str, done: &dyn Fn(&ide_gpui::git::Git) -> bool| {
+    let wait = |rig: &mut common::Rig, what: &str, done: &dyn Fn(&ide_gpui::vcs::git::Git) -> bool| {
         let g = git_model.clone();
         rig.until(what, |cx| g.read_with(cx, |g, _| g.busy.is_none() && done(g)));
     };
@@ -385,19 +385,19 @@ fn unstaging_a_renamed_file_then_committing_leaves_the_rename_out(cx: &mut TestA
 /// does not build on Windows).
 fn choose_jdk(cx: &mut TestAppContext, search: Option<&str>) {
     let mut rig = rig_with(cx, &[("a.txt", b"a\n")]);
-    rig.cx.update(|_, cx| ide_gpui::settings::pages::no_detected_jdks_for_test(cx));
+    rig.cx.update(|_, cx| ide_gpui::config::settings::pages::no_detected_jdks_for_test(cx));
     let file = rig.project().join("a.txt");
     let ws = rig.ws.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("cmd-,");
     rig.cx.run_until_parked();
-    let settings = rig.cx.update(|_, cx| ide_gpui::settings::dialog_view(cx)).expect("Cmd+, opens Settings");
+    let settings = rig.cx.update(|_, cx| ide_gpui::config::settings::dialog_view(cx)).expect("Cmd+, opens Settings");
     match search {
         Some(query) => settings.update_in(&mut rig.cx, |v, window, cx| v.search(query, window, cx)),
         None => assert!(settings.update(&mut rig.cx, |v, cx| v.select("build.gradle", cx))),
