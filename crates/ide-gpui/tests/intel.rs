@@ -5,9 +5,9 @@ use gpui_kit::{AppContext as _, Entity, Focusable as _, TestAppContext, VisualTe
 use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};
 use ide_gpui::backend::{Backend, BackendEvent, Dirs};
 use ide_gpui::code::lsp::IntelEvent;
+use ide_gpui::navigate::quick::{Mode, QuickOpen};
 use ide_gpui::navigate::search::SearchPanel;
 use ide_gpui::shell::workspace::{PrevTab, Workspace};
-use ide_gpui::ui::quick::{Mode, QuickOpen};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -299,14 +299,12 @@ fn quick_open_finds_files_symbols_and_lines(cx: &mut TestAppContext) {
 }
 
 fn rust_analyzer_present() -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("rust-analyzer").is_file()))
+    ide_core::needs::on_path("rust-analyzer").is_some()
 }
 
 #[gpui_kit::test]
 fn rust_analyzer_drives_diagnostics_completion_and_definition(cx: &mut TestAppContext) {
     if !rust_analyzer_present() {
-        println!("skipped: rust-analyzer is not on PATH");
         return;
     }
     let main = "mod shapes;\nuse shapes::Point;\n\nfn main() {\n    let p = Point { alpha: 1 };\n    let n: i32 = \"text\";\n    p.al\n}\n";
@@ -396,7 +394,6 @@ fn rust_analyzer_drives_diagnostics_completion_and_definition(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn rust_analyzer_hints_and_ranked_completion_for_a_file_opened_before_the_server_is_ready(cx: &mut TestAppContext) {
     if !rust_analyzer_present() {
-        println!("skipped: rust-analyzer is not on PATH");
         return;
     }
     let main = "mod shapes;\nuse shapes::Point;\n\nfn main() {\n    let mut total = 0;\n    for i in 0..5 {\n        let p = Point { alpha: i, beta: i * 2 };\n        total += p.sum();\n    }\n}\n\nfn helper() -> i32 {\n    42\n}\n";

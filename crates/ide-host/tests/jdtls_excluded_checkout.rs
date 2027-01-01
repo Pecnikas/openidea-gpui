@@ -81,8 +81,6 @@ async fn excluded_checkout_does_not_shadow_the_projects_own_build() {
         |key: &str, value: &str| ops::project::set_settings(&host, WINDOW, SettingsScope::Project, key, value).unwrap();
     set("projectStructure.excluded", r#"[".worktrees"]"#);
     set("languages.java.jdtlsShared", "true");
-    let repo = base.join("m2").to_string_lossy().replace('\\', "/");
-    set("languages.java.maven.localRepository", &serde_json::to_string(&repo).unwrap());
 
     let doc = ops::doc::doc_open(&host, WINDOW, app.clone()).await.unwrap().id;
     // `Foo` in `return Foo.answer();`

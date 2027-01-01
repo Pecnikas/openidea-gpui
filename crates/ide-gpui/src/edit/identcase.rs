@@ -17,7 +17,7 @@ enum Case {
 
 /// Whether `c` is a combining mark: a decomposed accent or a vowel sign, which belongs to the letter before it.
 pub(crate) fn is_mark(c: char) -> bool {
-    static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{M}$").unwrap());
+    static MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\p{M}$").expect("a valid pattern"));
     !c.is_ascii() && MARK.is_match(c.encode_utf8(&mut [0; 4]))
 }
 

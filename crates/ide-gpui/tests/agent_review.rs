@@ -6,7 +6,7 @@ mod common;
 mod rig;
 
 use gpui_kit::{Entity, Modifiers, TestAppContext, px};
-use ide_gpui::ai::agent::review::{self, Answer, button_bounds};
+use ide_gpui::ai::agent::changes::review::{self, Answer, button_bounds};
 use ide_gpui::edit::editor::DocView;
 use rig::{AgentRig, agent_rig, click, shown, until};
 use std::path::PathBuf;

@@ -1,5 +1,7 @@
 //! Code intelligence shared by all languages: the language-server client, hints, documentation and navigation fallbacks.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod analysis;
 pub mod cmdform;
 pub mod doclinks;

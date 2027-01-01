@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::app::session::{Layout, Session};
-use crate::ui::quick::{Item, ItemRun};
+use crate::navigate::quick::{Item, ItemRun};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 

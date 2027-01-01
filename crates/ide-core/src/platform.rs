@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+/// Moves the app's data folder (an absolute path). The app's helpers need it too, to find the running app.
+pub const APP_DATA_DIR_ENV: &str = "OPENIDEA_GPUI_DATA_DIR";
+
 /// The Windows OS build used by ConPTY; unavailable on other platforms or on query failure.
 #[cfg(windows)]
 pub fn windows_build_number() -> Option<u32> {

@@ -6,7 +6,7 @@ mod common;
 use gpui_kit::{Action, AppContext as _, Entity, TestAppContext};
 use ide_gpui::config::settings::keymap::{KeymapView, keystroke_to_web, web_to_gpui};
 use ide_gpui::config::settings::{Draft, SettingsView};
-use ide_gpui::ui::quick::GoToLine;
+use ide_gpui::navigate::quick::GoToLine;
 
 fn keys_for(rig: &mut common::Rig, action: &dyn Action) -> Vec<String> {
     rig.cx.update(|_, cx| {

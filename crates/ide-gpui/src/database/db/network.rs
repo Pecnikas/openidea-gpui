@@ -141,7 +141,10 @@ impl DatabasePanel {
             if previous.is_none() {
                 let mut taken: Vec<String> = db.sources()?.into_iter().map(|s| s.id).collect();
                 taken.extend(db.skipped_sources().into_iter().map(|s| s.id));
-                source.id = (1..).map(|n| format!("network-{n}")).find(|id| !taken.contains(id)).unwrap();
+                source.id = (1..)
+                    .map(|n| format!("network-{n}"))
+                    .find(|id| !taken.contains(id))
+                    .expect("the numbers do not run out");
             }
             db.test(&source, Some(secret.clone()), None).await.map_err(|e| {
                 match source.driver == DbDriver::Mongodb && e.kind == ide_core::error::ErrorKind::InvalidInput {

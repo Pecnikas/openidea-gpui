@@ -334,7 +334,7 @@ fn run_configurations_breakpoints_and_open_editors_go_through_the_window(cx: &mu
     assert_eq!(visible["visible"], true);
     assert_eq!(visible["selectedText"], "echo one");
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_agent_tab("test-task".into(), window, cx)));
-    let key = ide_gpui::ai::agent::tab::tab_key("test-task");
+    let key = ide_gpui::ai::agent::tasks::tab::tab_key("test-task");
     assert!(ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key).is_some()));
     let behind = current(&mut rig, 400, &|f| f["visible"] == false);
     assert_eq!((&behind["filePath"], &behind["selectedText"]), (&"main.sh".into(), &"echo one".into()), "{behind}");
@@ -428,7 +428,7 @@ fn an_agent_shows_a_range_in_a_preview_tab_without_taking_the_focus(cx: &mut Tes
     assert_eq!(paths(&rig), ["b.txt"]);
 
     // An agent's tab stays in view: the file opens beside it.
-    let key = ide_gpui::ai::agent::tab::tab_key("test-task");
+    let key = ide_gpui::ai::agent::tasks::tab::tab_key("test-task");
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_agent_tab("test-task".into(), window, cx)));
     let agent_group = ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).focused_id());
     assert_eq!(open(&mut rig, 3, serde_json::json!({"filePath": "a.txt", "line": 2})), "[success]");

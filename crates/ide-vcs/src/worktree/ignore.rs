@@ -203,18 +203,14 @@ pub fn add_to_ignore(paths: &[PathBuf], destination: IgnoreDestination) -> IdeRe
                     .take_while(|p| p.starts_with(repo.root()))
                     .find(|p| p.join(".gitignore").symlink_metadata().is_ok())
                     .unwrap_or(repo.root());
-                (
-                    base.join(".gitignore"),
-                    pattern(&repo.git_spelling(path.strip_prefix(base).unwrap()), directory)?,
-                    base,
-                )
+                (base.join(".gitignore"), pattern(&repo.git_spelling(inside(path, base)?), directory)?, base)
             }
         };
-        no_symlinks(file.parent().unwrap())?;
+        no_symlinks(folder(&file)?)?;
         validate_file(&file)?;
         edits.entry(file).or_default().push(IgnoreRule {
             pattern: rule,
-            relative: repo.git_spelling(path.strip_prefix(base).unwrap()).into_owned(),
+            relative: repo.git_spelling(inside(path, base)?).into_owned(),
             directory,
         });
     }
@@ -387,11 +383,19 @@ fn sync_error_is_tolerable(e: &std::io::Error) -> bool {
     false
 }
 
+fn inside<'a>(path: &'a Path, base: &Path) -> IdeResult<&'a Path> {
+    path.strip_prefix(base).map_err(|_| IdeError::invalid("The path is outside the repository"))
+}
+
+fn folder(file: &Path) -> IdeResult<&Path> {
+    file.parent().ok_or_else(|| IdeError::invalid("The ignore file has no folder"))
+}
+
 fn append(file: &Path, rules: &[IgnoreRule]) -> IdeResult<()> {
-    no_symlinks(file.parent().unwrap())?;
-    fs::create_dir_all(file.parent().unwrap())?;
+    no_symlinks(folder(file)?)?;
+    fs::create_dir_all(folder(file)?)?;
     // Conventional sibling lock: create_new never follows a preexisting symlink.
-    let lock_path = file.with_file_name(format!("{}.lock", file.file_name().unwrap().to_string_lossy()));
+    let lock_path = file.with_file_name(format!("{}.lock", file.file_name().unwrap_or_default().to_string_lossy()));
     let lock = fs::OpenOptions::new().write(true).create_new(true).open(&lock_path);
     // Keep lock cleanup scoped to successfully acquired locks only.
     let _lock = Lock {
@@ -435,7 +439,7 @@ fn append(file: &Path, rules: &[IgnoreRule]) -> IdeResult<()> {
     if updated == bytes {
         return Ok(());
     }
-    let mut temp = tempfile::NamedTempFile::new_in(file.parent().unwrap())?;
+    let mut temp = tempfile::NamedTempFile::new_in(folder(file)?)?;
     let permissions = match fs::metadata(file) {
         Ok(meta) => meta.permissions(),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => _lock.file.metadata()?.permissions(),
@@ -457,7 +461,7 @@ fn append(file: &Path, rules: &[IgnoreRule]) -> IdeResult<()> {
 }
 
 fn replace_if_unchanged(file: &Path, before: Option<Snapshot>, temp: tempfile::NamedTempFile) -> IdeResult<()> {
-    no_symlinks(file.parent().unwrap())?;
+    no_symlinks(folder(file)?)?;
     if snapshot(file)? != before {
         return Err(IdeError::invalid("Ignore file changed while preparing the update; retry"));
     }

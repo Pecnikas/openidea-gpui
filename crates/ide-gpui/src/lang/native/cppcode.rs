@@ -237,7 +237,7 @@ fn generate(view: &mut DocView, g: Generator, window: &mut Window, cx: &mut Cont
         let (edits, caret) = g.edits(&text, &site, &chosen, &view.indent.unit());
         apply(view, edits, caret, window, cx);
     };
-    crate::ui::fieldchooser::open(view, g.title().into(), rows, (true, needs_one), write, window, cx);
+    crate::code::refactor::fieldchooser::open(view, g.title().into(), rows, (true, needs_one), write, window, cx);
 }
 
 /// Create Definition: an empty definition at the end of the header's source file (found as Switch Header/Source
