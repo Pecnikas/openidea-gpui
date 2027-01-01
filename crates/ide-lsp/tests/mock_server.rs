@@ -2630,6 +2630,12 @@ async fn a_progress_task_that_stops_reporting_is_marked_but_stays_open() {
     h.open("a.mk", "x");
     h.wait_status("mock", ServerStatus::Ready).await;
     let peer = h.launcher.state("mock").peer();
+    // The paused clock runs on while the test waits, so a task can stall again between two looks: what counts is
+    // that a status or an event was reported since, not that it is the last one.
+    let busy_since = async |seen: usize| {
+        eventually(|| h.statuses("mock").iter().skip(seen).any(|s| *s == ServerStatus::Busy)).await;
+    };
+    let seen = h.statuses("mock").len();
     peer.notify(
         "$/progress",
         json!({ "token": "mvn", "value": {
@@ -2640,7 +2646,7 @@ async fn a_progress_task_that_stops_reporting_is_marked_but_stays_open() {
         } }),
     )
     .unwrap();
-    h.wait_status("mock", ServerStatus::Busy).await;
+    busy_since(seen).await;
     // The import is blocked on a repository that never answers: nothing reports again.
     tokio::time::advance(Duration::from_secs(200)).await;
     h.wait_status("mock", ServerStatus::Ready).await;
@@ -2663,18 +2669,20 @@ async fn a_progress_task_that_stops_reporting_is_marked_but_stays_open() {
     );
 
     // A late report brings it back to Busy and finishes in the same task.
+    let seen = h.statuses("mock").len();
     peer.notify(
         "$/progress",
         json!({ "token": "mvn", "value": { "kind": "report", "message": "halfway", "percentage": 60 } }),
     )
     .unwrap();
-    h.wait_status("mock", ServerStatus::Busy).await;
+    busy_since(seen).await;
     peer.notify("$/progress", json!({ "token": "mvn", "value": { "kind": "end" } })).unwrap();
+    // The same task ends with the final message.
+    eventually(|| {
+        h.events.lock().iter().any(|e| matches!(e, IdeEvent::Task { title, message: Some(m), done: true, .. } if title == "Initialize Workspace" && m == "halfway"))
+    })
+    .await;
     h.wait_status("mock", ServerStatus::Ready).await;
-    assert!(
-        h.events.lock().iter().any(|e| matches!(e, IdeEvent::Task { title, message: Some(m), done: true, .. } if title == "Initialize Workspace" && m == "halfway")),
-        "the same task ends with the final message"
-    );
 }
 
 /// While a server says it is loading the project (rust-analyzer: `serverStatus`
@@ -4703,6 +4711,27 @@ async fn library_classes_in_jars_open_as_their_source_or_decompiled() {
     assert_eq!(h.mgr.virtual_document(&class).await.unwrap().text, source);
     assert!(s.requested("workspace/executeCommand").is_empty(), "no server round trip for cached sources");
 
+    // A multiplatform library: its sources are in source sets, those of one class in several files.
+    let stdlib = repo.path().join("org/jetbrains/kotlin/kotlin-stdlib/2.2.0");
+    jar(&stdlib.join("kotlin-stdlib-2.2.0.jar"), &[("kotlin/collections/CollectionsKt.class", "\u{0}")]);
+    let header =
+        "@file:kotlin.jvm.JvmMultifileClass\n@file:kotlin.jvm.JvmName(\"CollectionsKt\")\npackage kotlin.collections\n";
+    jar(
+        &stdlib.join("kotlin-stdlib-2.2.0-sources.jar"),
+        &[
+            ("commonMain/generated/_Collections.kt", &format!("{header}fun <T> Iterable<T>.runApplication() = Unit\n")),
+            ("commonMain/kotlin/collections/Collections.kt", &format!("{header}fun <T> emptyList() = EmptyList\n")),
+        ],
+    );
+    let facade = jar_uri(&stdlib.join("kotlin-stdlib-2.2.0.jar"), "kotlin/collections/CollectionsKt.class");
+    s.respond("textDocument/definition", json!({ "uri": facade, "range": r(0, 6, 11) }));
+    let defs = h.mgr.goto(doc, Pos::new(1, 8), GotoKind::Definition).await.unwrap();
+    let sources = jar_uri(&stdlib.join("kotlin-stdlib-2.2.0-sources.jar"), "commonMain/generated/_Collections.kt");
+    assert_eq!(
+        defs,
+        vec![ide_core::Location { path: sources.clone().into(), range: rng(3, 20, 3, 34), uri: Some(sources) }]
+    );
+
     // No sources jar: the server's `decompile` command.
     let thing = jar_uri(&other, "acme/Thing.class");
     s.respond("textDocument/definition", json!({ "uri": thing, "range": r(0, 6, 11) }));
@@ -4771,6 +4800,13 @@ async fn library_classes_without_sources_open_decompiled_by_a_running_jdtls() {
     let vd = h.mgr.virtual_document(&jdt).await.unwrap();
     assert_eq!(vd.text, decompiled);
     assert!(k.requested("workspace/executeCommand").is_empty(), "the Kotlin stub is not asked for");
+
+    // The class as Java sees it lacks the name, as a multi-file facade lacks its functions: the Kotlin stub has it.
+    let defs = h.mgr.goto(doc, Pos::new(0, 6), GotoKind::Definition).await.unwrap();
+    assert_eq!(
+        defs,
+        vec![ide_core::Location { path: class.clone().into(), range: rng(0, 6, 0, 11), uri: Some(class.clone()) }]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]

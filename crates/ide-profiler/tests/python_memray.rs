@@ -21,6 +21,9 @@ fn python() -> Option<String> {
     let python = named.clone().unwrap_or_else(|| "python3".into());
     let ok = Command::new(&python).args(["-c", "import memray"]).output().is_ok_and(|o| o.status.success());
     assert!(ok || named.is_none(), "MEMRAY_PYTHON={python} cannot import memray");
+    if !ok {
+        ide_core::needs::skipped("memray", "python3 cannot import memray");
+    }
     ok.then_some(python)
 }
 

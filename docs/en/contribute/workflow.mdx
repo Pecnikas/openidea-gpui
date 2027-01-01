@@ -72,6 +72,17 @@ A workflow (`.github/workflows/pr-check.yml`) reads each PR's description when i
 | Plugins, SDK or `wit/`  | `plugins/build.sh`, `cargo test -p ide-host --test plugins`                                                         |
 | UI or runtime behaviour | Verify in the running app (`cargo run -p ide-gpui`)                                                                 |
 
+### Tests that need a tool
+
+A test that needs a program, a server or a file the machine may lack asks for it through `ide_core::needs` (the `testing` feature of `ide-core`): `require!("dlv", "go");` at its start, or `needs::skipped("mysql", "why")` and a return. Without the need it passes, prints `SKIPPED` with the reason and is counted in a log:
+
+- after `cargo nextest run`, `scripts/skip-report.sh` lists the skipped tests by need;
+- for `cargo test`, name the log: `OPENIDEA_SKIP_LOG=$PWD/skips.jsonl cargo test -p ide-svn; scripts/skip-report.sh skips.jsonl`.
+
+`OPENIDEA_TEST_HAS=svn,jdk` promises needs: a test that misses one of them fails. `*`, or `OPENIDEA_TEST_NO_SKIP=1`, promises all. The jobs of CI promise what they install.
+
+A test that is too slow or needs too much for a normal run is `#[ignore = "reason"]`d and stands in a list of `testenv/suites`; the test `ignored_tests` of `ide-core` checks both. The reason of a benchmark starts with `measurement: `.
+
 ### What CI runs
 
 `.github/workflows/ci.yml` runs on every push and pull request to `main`. While the pull request of a `release/*` branch is a draft, its pushes start nothing: run **CI** by hand on the branch, or mark the pull request as ready for review.

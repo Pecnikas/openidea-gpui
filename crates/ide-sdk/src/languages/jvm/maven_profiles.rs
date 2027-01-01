@@ -4,6 +4,7 @@
 //! user `settings.xml`. The profiles chosen in the Maven tool window are therefore
 //! passed as a copy of the user's settings with those profiles activated.
 
+use ide_core::json::merge;
 use ide_core::settings::Settings;
 use ide_language::LanguageServerConfig;
 use serde_json::{Value, json};
@@ -168,22 +169,6 @@ pub(crate) fn mask_comments(text: &str) -> String {
 
 fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
-}
-
-fn merge(base: &mut Value, layer: Value) {
-    match (base, layer) {
-        (Value::Object(base), Value::Object(layer)) => {
-            for (k, v) in layer {
-                match base.get_mut(&k) {
-                    Some(existing) => merge(existing, v),
-                    None => {
-                        base.insert(k, v);
-                    }
-                }
-            }
-        }
-        (base, layer) => *base = layer,
-    }
 }
 
 #[cfg(test)]
