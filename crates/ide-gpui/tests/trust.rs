@@ -4,7 +4,7 @@ mod common;
 
 use common::rig_undecided;
 use gpui_kit::{Modifiers, TestAppContext};
-use ide_gpui::trust::Decision;
+use ide_gpui::shell::entry::trust::Decision;
 
 fn click(rig: &mut common::Rig, selector: &'static str) {
     rig.cx.update(|window, _| window.refresh());

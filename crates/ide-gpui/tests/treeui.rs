@@ -7,8 +7,8 @@ use gpui_kit::{
     point, px,
 };
 use ide_gpui::backend::{Backend, Dirs};
-use ide_gpui::tree::Tree;
-use ide_gpui::workspace::Workspace;
+use ide_gpui::project::tree::Tree;
+use ide_gpui::shell::workspace::Workspace;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -99,10 +99,10 @@ fn rig_with(cx: &mut TestAppContext, layout: impl FnOnce(&std::path::Path)) -> R
     // As the host spells it: `std` gives `\\?\` paths on Windows.
     let project = dunce::canonicalize(&project).unwrap();
     let (start, base) = (project.clone(), dir.path().to_path_buf());
-    ide_gpui::trust::record_restricted(&Dirs::under(&base).data, &project);
+    ide_gpui::shell::entry::trust::record_restricted(&Dirs::under(&base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
-        ide_gpui::keymap::bind(cx);
+        ide_gpui::shell::keymap::bind(cx);
         Backend::init(cx, Dirs::under(&base)).unwrap();
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| Workspace::new(Some(start), window, cx))
@@ -155,7 +155,7 @@ fn several_rows_are_selected_and_deleted_together(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn arrow_keys_and_speed_search_move_the_selection(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    run_command(&mut rig, ide_gpui::tree::cmd::PREVIEW_TAB);
+    run_command(&mut rig, ide_gpui::project::tree::cmd::PREVIEW_TAB);
     rig.click("tree-row-1");
     rig.until("the preview", |r| r.ws.read_with(&r.cx, |w, cx| w.editors().read(cx).active().is_some()));
     rig.focus_tree();
@@ -221,7 +221,7 @@ fn show_context_menu_opens_the_menu_of_the_selected_row(cx: &mut TestAppContext)
     let mut rig = rig(cx);
     rig.click("tree-row-2");
     rig.focus_tree();
-    rig.cx.dispatch_action(ide_gpui::actions::ShowContextMenu);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::ShowContextMenu);
     rig.cx.run_until_parked();
     assert_eq!(rig.selection(), ["b.txt"]);
     rig.click("tree-menu-10");
@@ -260,8 +260,8 @@ fn an_item_of_a_submenu_runs_and_a_click_outside_closes_the_menu(cx: &mut TestAp
 fn from_template_in_the_new_menu_offers_every_template_even_without_its_build_file(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let name = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    let rust = ide_gpui::newfile::TEMPLATES.iter().position(|t| t.name == "Rust File").unwrap();
-    let kinds = ide_gpui::newfile::TEMPLATES[rust].kinds;
+    let rust = ide_gpui::project::newfile::TEMPLATES.iter().position(|t| t.name == "Rust File").unwrap();
+    let kinds = ide_gpui::project::newfile::TEMPLATES[rust].kinds;
     let structure = kinds.iter().position(|k| k.label == "Struct").unwrap();
     assert!(!rig.project.join("Cargo.toml").exists());
     right_click(&mut rig, "tree-row-0");
@@ -294,7 +294,7 @@ fn a_new_rust_module_is_declared_in_the_parent_the_user_picks(cx: &mut TestAppCo
         std::fs::write(project.join("src/lib.rs"), "").unwrap();
         std::fs::write(project.join("src/main.rs"), "fn main() {}").unwrap();
     });
-    let rust = ide_gpui::newfile::TEMPLATES.iter().position(|t| t.name == "Rust File").unwrap();
+    let rust = ide_gpui::project::newfile::TEMPLATES.iter().position(|t| t.name == "Rust File").unwrap();
     let make = |rig: &mut Rig, kind: usize, name: &str| {
         let tree = rig.tree();
         rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.new_from_template(rust, kind, window, cx)));
@@ -327,8 +327,9 @@ fn a_resource_bundle_is_made_with_a_file_per_locale_and_keeps_existing_files(cx:
     });
     let dir = rig.project.join("res");
     let ws = rig.ws.clone();
-    let dialog =
-        rig.cx.update(|window, cx| ws.update(cx, |w, cx| ide_gpui::resbundle::open(w, dir.clone(), window, cx)));
+    let dialog = rig.cx.update(|window, cx| {
+        ws.update(cx, |w, cx| ide_gpui::lang::jvm::java::resbundle::open(w, dir.clone(), window, cx))
+    });
     let fill = |rig: &mut Rig, name: &str, locales: &str| {
         rig.cx.update(|window, cx| {
             dialog.update(cx, |d, cx| {
@@ -354,12 +355,12 @@ fn a_resource_bundle_is_made_with_a_file_per_locale_and_keeps_existing_files(cx:
 fn clicking_a_submenu_row_opens_it_and_kotlin_class_creates_a_file(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let name = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
-    let kotlin = ide_gpui::newfile::TEMPLATES.iter().position(|t| t.name == "Kotlin Class/File").unwrap();
+    let kotlin = ide_gpui::project::newfile::TEMPLATES.iter().position(|t| t.name == "Kotlin Class/File").unwrap();
     // The class template includes "File Header", which the user's file template settings fill.
     let config = Dirs::under(rig._dir.path()).config;
     std::fs::create_dir_all(&config).unwrap();
     std::fs::write(
-        config.join(ide_gpui::newfile::SETTINGS_FILE),
+        config.join(ide_gpui::project::newfile::SETTINGS_FILE),
         r#"{"includes": {"File Header": "/** $NAME$ of $PROJECT_NAME$ */"}}"#,
     )
     .unwrap();
@@ -423,7 +424,7 @@ fn move_and_copy_ask_for_the_target_directory(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn f6_and_f5_open_the_move_and_copy_dialogs_of_the_tree(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     right_click(&mut rig, "tree-row-3");
     rig.cx.simulate_keystrokes("escape");
     rig.focus_tree();
@@ -572,7 +573,7 @@ fn moving_two_python_files_together_both_arrive(cx: &mut TestAppContext) {
 fn the_tool_buttons_stand_in_the_window_header_next_to_the_title_chevron(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let island = rig.cx.debug_bounds("island-Project").expect("the Project window");
-    let header = island.top()..island.top() + ide_gpui::theme::metrics::header();
+    let header = island.top()..island.top() + ide_gpui::ui::theme::metrics::header();
     for id in ["tree-locate", "tree-expand", "tree-collapse", "tree-options-button"] {
         let at = rig.cx.debug_bounds(id).unwrap_or_else(|| panic!("no {id}")).center();
         assert!(header.contains(&at.y), "{id} stands in the header");
@@ -614,7 +615,7 @@ fn the_options_are_kept(cx: &mut TestAppContext) {
 
 fn kept_options(rig: &Rig) -> serde_json::Value {
     let data = Dirs::under(rig._dir.path()).data;
-    ide_gpui::session::ui_load(&data, "tree").expect("the options file")
+    ide_gpui::app::session::ui_load(&data, "tree").expect("the options file")
 }
 
 fn click_file(rig: &mut Rig, name: &str) {
@@ -636,7 +637,7 @@ fn preview_is(rig: &Rig, name: &str) -> bool {
 fn save_options(root: &std::path::Path, options: &serde_json::Value) {
     let data = Dirs::under(root.parent().unwrap()).data;
     std::fs::create_dir_all(&data).unwrap();
-    ide_gpui::session::ui_store(&data, "tree", options);
+    ide_gpui::app::session::ui_store(&data, "tree", options);
 }
 
 #[gpui_kit::test]
@@ -705,7 +706,7 @@ fn a_python_package_makes_a_folder_and_an_init_file_in_each_new_level(cx: &mut T
     let mut rig = rig(cx);
     rig.cx.update(|window, cx| {
         rig.ws.update(cx, |w, cx| {
-            w.tree().update(cx, |t, cx| t.new_package(ide_gpui::tree::PackageKind::Python, window, cx))
+            w.tree().update(cx, |t, cx| t.new_package(ide_gpui::project::tree::PackageKind::Python, window, cx))
         })
     });
     let input = rig.tree().read_with(&rig.cx, |t, _| t.inline_input()).expect("the name editor");
@@ -719,7 +720,7 @@ fn a_python_package_makes_a_folder_and_an_init_file_in_each_new_level(cx: &mut T
 #[gpui_kit::test]
 fn the_new_popup_offers_file_templates_and_creates_the_file_from_one(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    let json = ide_gpui::newfile::TEMPLATES.iter().position(|t| t.name == "JSON File").unwrap();
+    let json = ide_gpui::project::newfile::TEMPLATES.iter().position(|t| t.name == "JSON File").unwrap();
     rig.focus_tree();
     rig.cx.simulate_keystrokes("ctrl-enter");
     let selector: &'static str = Box::leak(format!("tree-new-{}", 1000 + json * 16).into_boxed_str());
@@ -827,7 +828,7 @@ fn a_new_item_in_an_opened_chain_row_draws_its_name_editor_and_turning_compact_o
     rig.click(Box::leak(format!("tree-row-{row}").into_boxed_str()));
     rig.until("the chain open", |r| r.visible().contains(&"Order.kt".to_owned()));
 
-    let kotlin = ide_gpui::newfile::TEMPLATES.iter().position(|t| t.name == "Kotlin Class/File").unwrap();
+    let kotlin = ide_gpui::project::newfile::TEMPLATES.iter().position(|t| t.name == "Kotlin Class/File").unwrap();
     let tree = rig.tree();
     rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.new_from_template(kotlin, 0, window, cx)));
     rig.cx.run_until_parked();
@@ -884,8 +885,8 @@ fn files_dropped_from_the_finder_onto_a_folder_are_copied_in(cx: &mut TestAppCon
 #[test]
 fn a_drop_on_a_file_lands_in_its_folder() {
     let file = PathBuf::from("/p/sub/a.txt");
-    assert_eq!(ide_gpui::tree::drop_dir(&file, false), Some(PathBuf::from("/p/sub")));
-    assert_eq!(ide_gpui::tree::drop_dir(&file, true), Some(file));
+    assert_eq!(ide_gpui::project::tree::drop_dir(&file, false), Some(PathBuf::from("/p/sub")));
+    assert_eq!(ide_gpui::project::tree::drop_dir(&file, true), Some(file));
 }
 
 #[gpui_kit::test]
@@ -921,8 +922,9 @@ fn the_external_libraries_node_lists_go_modules_when_opened(cx: &mut TestAppCont
             .unwrap();
     });
     let go_mod_cache = Some(cache.path().to_path_buf());
-    rig.tree()
-        .update(&mut rig.cx, |t, _| t.set_caches(ide_gpui::modules::Caches { go_mod_cache, ..Default::default() }));
+    rig.tree().update(&mut rig.cx, |t, _| {
+        t.set_caches(ide_gpui::project::modules::Caches { go_mod_cache, ..Default::default() })
+    });
     rig.until("the libraries node", |r| r.tree().read_with(&r.cx, |t, _| !t.extra_roots().is_empty()));
     let at = rig.visible().len();
     let row: &'static str = Box::leak(format!("tree-row-{at}").into_boxed_str());
@@ -1023,7 +1025,7 @@ fn a_single_click_only_selects_until_the_preview_tab_is_on(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn a_file_preview_keeps_typing_in_tree_search_and_arrows_cycle_only_matches(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    run_command(&mut rig, ide_gpui::tree::cmd::PREVIEW_TAB);
+    run_command(&mut rig, ide_gpui::project::tree::cmd::PREVIEW_TAB);
     rig.click("tree-row-1");
     rig.until("preview loaded", |r| r.ws.read_with(&r.cx, |w, cx| w.active_editor(cx).is_some()));
     rig.cx.update(|window, _| window.refresh());
@@ -1047,7 +1049,7 @@ fn a_file_preview_keeps_typing_in_tree_search_and_arrows_cycle_only_matches(cx: 
 
 #[gpui_kit::test]
 fn file_nesting_tracks_new_and_removed_parents_and_reveal_selects_the_real_child(cx: &mut TestAppContext) {
-    use ide_gpui::tree::cmd::FILE_NESTING;
+    use ide_gpui::project::tree::cmd::FILE_NESTING;
     let mut rig = rig_with(cx, |root| {
         tree_state(root, serde_json::json!({ "nesting": true }));
         std::fs::write(root.join("app.js.map"), "unchanged").unwrap();
@@ -1092,7 +1094,7 @@ fn stored_tree(rig: &Rig) -> serde_json::Value {
 
 /// The rules as the File Nesting Rules dialog shows them; the dialog stays open.
 fn shown_rules(rig: &mut Rig) -> String {
-    run_command(rig, ide_gpui::tree::cmd::NESTING_RULES);
+    run_command(rig, ide_gpui::project::tree::cmd::NESTING_RULES);
     assert_eq!(rig.prompt().as_deref(), Some("File Nesting Rules"));
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let area = overlay.read_with(&rig.cx, |o, _| o.area().cloned()).expect("a field of several lines");
@@ -1110,7 +1112,7 @@ fn the_nesting_rules_list_each_parent_once_and_saved_ones_stay(cx: &mut TestAppC
     rig.answer("Cancel");
 
     // Another option of the view stores no rules, so the default ones can grow with the next version.
-    run_command(&mut rig, ide_gpui::tree::cmd::FILE_DETAILS);
+    run_command(&mut rig, ide_gpui::project::tree::cmd::FILE_DETAILS);
     assert!(stored_tree(&rig).get("nesting_rules").is_none());
 
     shown_rules(&mut rig);
@@ -1213,9 +1215,9 @@ fn file_nesting_is_on_unless_it_was_switched_off(cx: &mut TestAppContext) {
     let nested = |r: &Rig| !r.visible().contains(&"app.js".to_owned());
     let mut fresh = rig_with(cx, compiled);
     assert!(nested(&fresh));
-    run_command(&mut fresh, ide_gpui::tree::cmd::FILE_DETAILS);
+    run_command(&mut fresh, ide_gpui::project::tree::cmd::FILE_DETAILS);
     assert!(stored_tree(&fresh).get("nesting").is_none(), "another option does not make it a choice");
-    run_command(&mut fresh, ide_gpui::tree::cmd::FILE_NESTING);
+    run_command(&mut fresh, ide_gpui::project::tree::cmd::FILE_NESTING);
     assert!(!nested(&fresh));
     assert_eq!(stored_tree(&fresh)["nesting"], false);
 
@@ -1379,7 +1381,7 @@ fn python_module_rig(cx: &mut TestAppContext) -> Rig {
 
 #[gpui_kit::test]
 fn a_python_module_converts_to_a_package_after_the_prompt_and_undo_restores_the_tree(cx: &mut TestAppContext) {
-    use ide_gpui::tree::cmd::CONVERT_PY_PACKAGE;
+    use ide_gpui::project::tree::cmd::CONVERT_PY_PACKAGE;
     let mut rig = python_module_rig(cx);
     let (job, package) = (rig.project.join("sub/job.py"), rig.project.join("sub/job"));
     run_command(&mut rig, CONVERT_PY_PACKAGE);
@@ -1412,7 +1414,7 @@ fn a_python_module_converts_to_a_package_after_the_prompt_and_undo_restores_the_
 
 #[gpui_kit::test]
 fn converting_a_python_module_leaves_unsaved_edits_alone(cx: &mut TestAppContext) {
-    use ide_gpui::tree::cmd::CONVERT_PY_PACKAGE;
+    use ide_gpui::project::tree::cmd::CONVERT_PY_PACKAGE;
     let mut rig = python_module_rig(cx);
     let job = rig.project.join("sub/job.py");
     rig.cx.update(|window, cx| {
@@ -1465,7 +1467,7 @@ fn pick_mark(rig: &mut Rig, row: &str, id: usize) -> bool {
 
 #[gpui_kit::test]
 fn mark_as_excluded_leaves_files_and_folders_out_and_cancel_exclusion_brings_them_back(cx: &mut TestAppContext) {
-    use ide_gpui::tree::cmd::{MARK, UNMARK};
+    use ide_gpui::project::tree::cmd::{MARK, UNMARK};
     // The last of the roles of Mark as.
     const EXCLUDED: usize = MARK + 4;
     let mut rig = rig(cx);
@@ -1526,7 +1528,7 @@ fn sticky_folders_stay_over_the_scrolled_list_and_scroll_back_on_a_click(cx: &mu
     assert!(rig.cx.debug_bounds("tree-sticky-0").is_none(), "off by default");
     scroll_top(&mut rig);
 
-    run_command(&mut rig, ide_gpui::tree::cmd::STICKY);
+    run_command(&mut rig, ide_gpui::project::tree::cmd::STICKY);
     let store = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     rig.until("the setting", |_| {
         ide_host::ops::project::settings_get_global(&store.host).appearance.tree_sticky_scroll

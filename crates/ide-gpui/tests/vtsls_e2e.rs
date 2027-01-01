@@ -6,7 +6,8 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::backend::BackendEvent;
+use ide_gpui::edit::editor::DocView;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -54,7 +55,7 @@ fn ts_app_with(cx: &mut TestAppContext, settings: Option<&str>) -> Rig {
         }
     });
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig
 }
 
@@ -365,8 +366,10 @@ fn find_usages_lists_the_uses_in_other_files(cx: &mut TestAppContext) {
     rig.cx.simulate_keystrokes("alt-f7");
     let files =
         |rig: &Rig| panel.read_with(&rig.cx, |p, _| p.groups().iter().map(|g| g.rel.clone()).collect::<Vec<_>>());
-    wait_ticking(&mut rig, "the usages", 60, |rig| files(rig).iter().any(|f| f.ends_with("tests/cart.test.ts")));
-    assert!(files(&rig).iter().any(|f| f.ends_with("src/index.ts")), "{:?}", files(&rig));
+    wait_ticking(&mut rig, "the usages", 60, |rig| {
+        let files = files(rig);
+        ["tests/cart.test.ts", "src/index.ts"].iter().all(|name| files.iter().any(|f| f.ends_with(name)))
+    });
 }
 
 #[gpui_kit::test]
@@ -387,10 +390,13 @@ fn rename_changes_the_symbol_in_every_file(cx: &mut TestAppContext) {
             w.editors().read(cx).tabs().iter().find(|v| v.read(cx).path == cart).map(|v| v.read(cx).text(cx))
         })
     };
+    // The files of one edit change one after the other.
     wait_ticking(&mut rig, "the renamed use in cart.ts", 60, |rig| {
         open_cart(rig).unwrap_or_else(|| read(rig.project().join("src/cart.ts"))).contains("sumMoney(sum")
     });
-    assert!(text(&rig, &money).contains("export function sumMoney(a: Cents"));
+    wait_ticking(&mut rig, "the renamed function", 30, |rig| {
+        text(rig, &money).contains("export function sumMoney(a: Cents")
+    });
 }
 
 #[gpui_kit::test]
@@ -409,9 +415,9 @@ fn inlay_hints_name_the_parameters(cx: &mut TestAppContext) {
 fn the_errors_of_the_file_are_in_problems(cx: &mut TestAppContext) {
     let (mut rig, view) = index_ready(cx);
     let path = view.read_with(&rig.cx, |v, _| v.path.clone());
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Problems, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Problems, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.problems());
-    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_tab(ide_gpui::problems::Tab::Project, cx)));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_tab(ide_gpui::code::analysis::problems::Tab::Project, cx)));
     let listed = panel.read_with(&rig.cx, |p, cx| p.arranged(cx));
     let (_, items) = listed.iter().find(|(f, _)| *f == path).expect("src/index.ts in Problems");
     assert!(items.iter().any(|(d, _)| d.message.contains("unusedHelper")), "{items:?}");
@@ -442,7 +448,7 @@ fn go_to_source_definition_opens_the_javascript_of_a_package(cx: &mut TestAppCon
     let view = open(&mut rig, "src/greet.ts");
     ready(&mut rig, &view, ide_core::Pos::new(0, 10));
     caret_on(&mut rig, &view, "greet(\"a\")", 0);
-    rig.cx.dispatch_action(ide_gpui::lsp::GotoSourceDefinition);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::GotoSourceDefinition);
     wait_for(&mut rig, "index.js", 60, |rig| {
         active_path(rig).is_some_and(|p| p.ends_with("node_modules/greeter/index.js"))
     });
@@ -453,7 +459,7 @@ fn go_to_source_definition_opens_the_javascript_of_a_package(cx: &mut TestAppCon
 fn typescript_project_configuration_opens_the_tsconfig(cx: &mut TestAppContext) {
     let (mut rig, view) = index_ready(cx);
     caret_on(&mut rig, &view, "formatMoney(total)", 0);
-    rig.cx.dispatch_action(ide_gpui::lsp::GotoProjectConfig);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::GotoProjectConfig);
     wait_for(&mut rig, "tsconfig.json", 60, |rig| active_path(rig).is_some_and(|p| p.ends_with("tsconfig.json")));
 }
 
@@ -474,12 +480,12 @@ fn add_missing_and_remove_unused_imports(cx: &mut TestAppContext) {
         intel.read_with(&rig.cx, |i, _| i.diagnostics_for(&path).iter().any(|d| d.message.contains("addMoney")))
     });
     caret_on(&mut rig, &view, "const total", 0);
-    rig.cx.dispatch_action(ide_gpui::actions::AddMissingImports);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::AddMissingImports);
     let v = view.clone();
     wait_for(&mut rig, "the added import", 30, move |rig| {
         text(rig, &v).contains("import { addMoney, cents, formatMoney } from \"./money.ts\";")
     });
-    rig.cx.dispatch_action(ide_gpui::actions::RemoveUnusedImports);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::RemoveUnusedImports);
     let v = view.clone();
     wait_for(&mut rig, "the unused import to go", 30, move |rig| !text(rig, &v).contains("Unused"));
     assert!(text(&rig, &view).contains("import { Cart, type Product } from \"./cart.ts\";"));
@@ -490,7 +496,7 @@ fn add_missing_and_remove_unused_imports(cx: &mut TestAppContext) {
 fn the_servers_popup_names_the_typescript_version_and_restart_brings_the_service_back(cx: &mut TestAppContext) {
     let (mut rig, view) = index_ready(cx);
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
-    rig.cx.update(|_, cx| bar.update(cx, |b, cx| b.toggle(ide_gpui::statusbar::Item::Servers, cx)));
+    rig.cx.update(|_, cx| bar.update(cx, |b, cx| b.toggle(ide_gpui::shell::statusbar::Item::Servers, cx)));
     wait_for(&mut rig, "the TypeScript version", 30, |rig| {
         bar.read_with(&rig.cx, |b, _| {
             b.typescript_version().is_some_and(|v| v.split('.').take(2).all(|n| n.parse::<u32>().is_ok()))
@@ -506,7 +512,7 @@ fn the_servers_popup_names_the_typescript_version_and_restart_brings_the_service
     };
     let before = pid().expect("vtsls runs");
     caret_on(&mut rig, &view, "formatMoney(total)", 0);
-    rig.cx.dispatch_action(ide_gpui::lsp::RestartTypeScriptService);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::RestartTypeScriptService);
     wait_for(&mut rig, "a new vtsls", 60, |_| pid().is_some_and(|p| p != before));
     ready(&mut rig, &view, ide_core::Pos::new(1, 10));
 }
@@ -579,7 +585,7 @@ fn type_hierarchy_lists_the_implementing_classes_and_the_supertypes(cx: &mut Tes
     assert_eq!(names, [("Base", ide_core::SymbolKind::Class), ("Shape", ide_core::SymbolKind::Interface)]);
     let shape_item = &supers[1];
     let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().host.clone());
-    let (_, _, area) = ide_gpui::hints::method_in(&host, shape_item, "area").expect("area() in Shape's body");
+    let (_, _, area) = ide_gpui::code::hints::method_in(&host, shape_item, "area").expect("area() in Shape's body");
     assert_eq!(area, ide_core::Pos::new(1, 2));
 }
 
@@ -598,7 +604,7 @@ fn choosing_a_typescript_version_restarts_vtsls_on_it(cx: &mut TestAppContext) {
     };
     let bundled = version(&bin.join("../lib/node_modules/@vtsls/language-server/node_modules/typescript"));
     let Some(wanted) = version(&lib.join("..")).filter(|v| Some(v) != bundled.as_ref()) else {
-        eprintln!("no second TypeScript next to vtsls: skipped");
+        common::skipped("typescript", "no second TypeScript next to vtsls");
         return;
     };
     let doc = view.read_with(&rig.cx, |v, _| v.doc);
@@ -633,7 +639,7 @@ fn monorepo(cx: &mut TestAppContext) -> Rig {
         }
     });
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig
 }
 
@@ -737,7 +743,9 @@ fn rename_in_one_package_changes_the_uses_in_the_other(cx: &mut TestAppContext) 
     wait_ticking(&mut rig, "the renamed use in package b", 60, |rig| b_text(rig).contains("sumCents(sum, line.price)"));
     let b = b_text(&rig);
     assert!(b.contains("import { sumCents, type Cents, formatCents } from \"@monorepo/a\";"), "{b}");
-    assert!(text(&rig, &a).contains("export function sumCents(a: Cents"));
+    wait_ticking(&mut rig, "the renamed function", 30, |rig| {
+        text(rig, &a).contains("export function sumCents(a: Cents")
+    });
 }
 
 /// A file no tsconfig includes is checked in an inferred project: hover, completion and its errors.
@@ -802,6 +810,17 @@ fn move_to_file_moves_a_function_and_rewrites_its_imports(cx: &mut TestAppContex
     });
     let labels = chooser.read_with(&rig.cx, |c, _| c.labels());
     assert_eq!(chooser.read_with(&rig.cx, |c, _| c.title().to_owned()), "Move to File");
+    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+    let applied = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = applied.clone();
+    rig.cx.update(|_, cx| {
+        cx.subscribe(&events, move |_, e: &BackendEvent, _| {
+            if matches!(e, BackendEvent::Ide(ide_core::IdeEvent::WorkspaceEditApplied { .. })) {
+                seen.set(true);
+            }
+        })
+        .detach()
+    });
     assert!(!labels.iter().any(|l| l == "src/money.ts"), "the file itself is no target: {labels:?}");
     assert!(labels.iter().any(|l| l == "tests/cart.test.ts"), "the project's other files are: {labels:?}");
     rig.cx.update(|window, cx| {
@@ -822,6 +841,8 @@ fn move_to_file_moves_a_function_and_rewrites_its_imports(cx: &mut TestAppContex
     wait_for(&mut rig, "the import of formatMoney from cart.ts", 60, move |rig| {
         text(rig, &index2).lines().any(|l| l.starts_with("import") && l.contains("formatMoney") && l.contains("./cart"))
     });
+    // The files change one after the other, and only then the editors know the edit as one that Undo takes back.
+    wait_for(&mut rig, "the applied edit", 30, |_| applied.get());
     assert!(cart_text(&rig).contains("export function formatMoney(value: Cents"), "{}", cart_text(&rig));
     assert!(!text(&rig, &money).contains("function formatMoney"), "{}", text(&rig, &money));
 
@@ -857,7 +878,9 @@ fn move_to_a_new_file_opens_the_created_module(cx: &mut TestAppContext) {
         }) && text(rig, &index).lines().any(|l| l.starts_with("import") && l.contains("./formatMoney"))
     });
     assert!(target.is_file());
-    assert!(!text(&rig, &money).contains("function formatMoney"));
+    wait_for(&mut rig, "the function gone from money.ts", 30, |rig| {
+        !text(rig, &money).contains("function formatMoney")
+    });
 }
 
 /// Types `typed` at the caret and accepts the completion `label`, waiting for vtsls to offer it.

@@ -22,7 +22,7 @@ fn ctrl_h_and_ctrl_alt_h_fill_the_window_and_a_click_opens_the_hit(cx: &mut Test
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     wait(&mut rig, "the outline", |cx| view.read_with(cx, |v, _| v.decor.outline.len() == 4));
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -61,7 +61,7 @@ fn the_rows_stay_on_their_code_while_the_file_is_edited(cx: &mut TestAppContext)
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     wait(&mut rig, "the outline", |cx| view.read_with(cx, |v, _| v.decor.outline.len() == 4));
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -98,7 +98,7 @@ fn the_method_hierarchy_marks_the_classes_and_a_level_can_be_sorted_and_scoped(c
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     wait(&mut rig, "the outline", |cx| view.read_with(cx, |v, _| v.decor.outline.len() == 6));
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -149,7 +149,7 @@ fn a_class_of_an_installed_python_package_shows_its_subclasses_and_bases(cx: &mu
         ],
     );
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.hierarchy());
     let file = rig.project().join(&models);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
@@ -177,7 +177,7 @@ fn a_class_of_an_installed_python_package_shows_its_subclasses_and_bases(cx: &mu
 fn an_annotation_shows_the_hierarchy_of_the_class_it_names(cx: &mut TestAppContext) {
     let source = b"class Base:\n    pass\nclass Child(Base):\n    pass\ndef f(x: Child):  # //def 2:6\n    pass\n";
     let (mut rig, _) = common::rig_fake_with(cx, &[("app.py", source)], common::fake_python);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.hierarchy());
     let file = rig.project().join("app.py");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
@@ -208,7 +208,7 @@ fn the_method_hierarchy_follows_the_call_at_the_caret(cx: &mut TestAppContext) {
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     wait(&mut rig, "the outline", |cx| view.read_with(cx, |v, _| v.decor.outline.len() == 6));
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -232,7 +232,7 @@ fn expand_all_loads_every_level_and_collapse_all_closes_them(cx: &mut TestAppCon
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     wait(&mut rig, "the outline", |cx| view.read_with(cx, |v, _| v.decor.outline.len() == 5));
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -255,10 +255,10 @@ fn expand_all_loads_every_level_and_collapse_all_closes_them(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn type_hierarchy_opens_only_with_a_type_and_works_on_a_file_of_the_project_view(cx: &mut TestAppContext) {
-    use ide_gpui::workspace::ToolId;
+    use ide_gpui::shell::workspace::ToolId;
     let (mut rig, _) =
         rig_fake(cx, &[("a.fk", SOURCE), ("b.fk", b"class Other\nclass Below < Other\n"), ("c.txt", b"x\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let text = rig.project().join("c.txt");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(text, None, window, cx)));
     let ws = rig.ws.clone();

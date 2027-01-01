@@ -82,15 +82,25 @@ fn property_ref_at(text: &str, at: usize) -> Option<(&str, usize, usize)> {
     (close >= at).then(|| (text[open + 2..close].trim(), open, close + 1))
 }
 
+/// Whether `root` is the `<project>` of a POM, with Maven's namespace or none.
+pub(super) fn is_project_element(root: roxmltree::Node) -> bool {
+    const NAMESPACES: [&str; 2] = ["http://maven.apache.org/pom/", "https://maven.apache.org/pom/"];
+    root.tag_name().name() == "project"
+        && root.tag_name().namespace().is_none_or(|ns| {
+            let ns = ns.trim().to_ascii_lowercase();
+            NAMESPACES.iter().any(|known| ns.starts_with(known))
+        })
+}
+
 /// The elements containing `at`, from the root down to the innermost one.
 pub(crate) fn element_path(root: &Element, at: usize) -> Vec<&Element> {
     let mut path = vec![root];
-    loop {
-        let Some(next) = path.last().unwrap().children.iter().find(|c| c.start <= at && at < c.end) else {
-            return path;
-        };
+    let mut innermost = root;
+    while let Some(next) = innermost.children.iter().find(|c| c.start <= at && at < c.end) {
         path.push(next);
+        innermost = next;
     }
+    path
 }
 
 /// The `<groupId>` / `<artifactId>` of a dependency or plugin element, with the

@@ -4,7 +4,7 @@
 //! them (document edits) travel through one channel to a single foreground task, which emits them
 //! from [`Events`]; the UI thread never waits for the host.
 
-use crate::recovery::Store;
+use crate::app::recovery::Store;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui_kit::{App, AppContext as _, Entity, EventEmitter, Global, Task, WeakEntity};
@@ -28,9 +28,6 @@ pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(10);
 pub const IDENTITY: &str = ide_host::data_dirs::APP_ID;
 const IDENTITY_0_1_0: &str = "ai.l0ng.openidea.gpui";
 
-pub const ENV_CONFIG_DIR: &str = "OPENIDEA_GPUI_CONFIG_DIR";
-pub const ENV_DATA_DIR: &str = "OPENIDEA_GPUI_DATA_DIR";
-
 /// Never the directories of the desktop app (`ai.l0ng.openidea`).
 #[derive(Clone, Debug)]
 pub struct Dirs {
@@ -42,14 +39,14 @@ pub struct Dirs {
 
 impl Dirs {
     pub fn from_env() -> Self {
-        let var = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
-        let under = |base: Option<PathBuf>| {
-            let base = base.unwrap_or_else(std::env::temp_dir);
-            adopt_old_dir(&base.join(IDENTITY_0_1_0), base.join(IDENTITY))
+        // Only the default folders have the app's name, and a 0.1.0 folder beside them.
+        let adopted = |dir: PathBuf| match dir.ends_with(IDENTITY) {
+            true => adopt_old_dir(&dir.with_file_name(IDENTITY_0_1_0), dir),
+            false => dir,
         };
         Self {
-            config: var(ENV_CONFIG_DIR).unwrap_or_else(|| under(dirs::config_dir())),
-            data: var(ENV_DATA_DIR).unwrap_or_else(|| under(dirs::data_dir())),
+            config: adopted(ide_host::data_dirs::config_dir()),
+            data: adopted(ide_host::data_dirs::data_dir()),
             home: None,
         }
     }
@@ -120,7 +117,7 @@ pub enum BackendEvent {
     /// What Settings › Files cleans in the text about to be written.
     SaveClean {
         doc: DocId,
-        found: crate::saveclean::Cleaning,
+        found: ide_edit::saveclean::Cleaning,
     },
     /// The host undid (or redid) the refactoring `id` over all its files.
     Refactored {
@@ -190,8 +187,8 @@ impl Core {
             if tokio::time::timeout(limit, stop).await.is_err() {
                 tracing::warn!("the host did not stop within {limit:?}");
             }
-            crate::android::attach::close_all();
-            crate::daemons::stop_owned();
+            crate::lang::mobile::android::attach::close_all();
+            crate::lang::jvm::build::daemons::stop_owned();
             core.host.web.remove_html();
             done.send(()).ok();
         });
@@ -253,7 +250,7 @@ pub struct Backend {
     pub store: Arc<Store>,
     tx: UnboundedSender<Tagged>,
     /// The folders and archives (`<archive>!`) External Libraries lists, which hold Java packages.
-    pub library_roots: Arc<Mutex<Vec<PathBuf>>>,
+    pub library_roots: Arc<parking_lot::Mutex<Vec<PathBuf>>>,
 }
 
 type FileStamp = Option<(std::time::SystemTime, u64)>;
@@ -342,7 +339,7 @@ impl Backend {
     }
 
     pub fn init(cx: &mut App, dirs: Dirs) -> IdeResult<()> {
-        crate::typedlayout::init(cx);
+        crate::ui::typedlayout::init(cx);
         let runtime = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(4)
@@ -445,7 +442,7 @@ impl Backend {
             }
         })
         .detach();
-        crate::recorder::init(dirs.data.join("macros.json"), cx);
+        crate::edit::recorder::init(dirs.data.join("macros.json"), cx);
         cx.set_global(Shared {
             recent: Arc::new(RecentProjects::load(&dirs.config)),
             store: Store::new(dirs.data.join("recovery")),
@@ -485,7 +482,7 @@ impl Backend {
         let (notices, events) = unbounded();
         let authorize = {
             let (trust, location) = (local.trust.clone(), location.to_owned());
-            Box::new(move || crate::remote::check_trust(&trust, &location))
+            Box::new(move || crate::infra::remote::check_trust(&trust, &location))
         };
         let link = RemoteLink::new(runtime.clone(), authorize, sink_for(&label), move |event| {
             notices.unbounded_send(event).ok();
@@ -676,7 +673,7 @@ impl Backend {
             host.wait_closes().await;
             let others = core.labels.lock().map(|l| l.clone()).unwrap_or_default();
             if !others.iter().any(|l| host.project(l).is_ok_and(|p| is_gradle(&p.root))) {
-                crate::daemons::stop_owned();
+                crate::lang::jvm::build::daemons::stop_owned();
             }
         });
     }

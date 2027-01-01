@@ -6,8 +6,8 @@ mod common;
 mod rig;
 
 use gpui_kit::{Entity, Modifiers, TestAppContext, px};
-use ide_gpui::agent::review::{self, Answer, button_bounds};
-use ide_gpui::editor::DocView;
+use ide_gpui::ai::agent::changes::review::{self, Answer, button_bounds};
+use ide_gpui::edit::editor::DocView;
 use rig::{AgentRig, agent_rig, click, shown, until};
 use std::path::PathBuf;
 
@@ -276,7 +276,7 @@ fn a_created_file_is_deleted_only_after_a_confirmation(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn the_bar_and_the_keys_walk_the_edits_and_answer_whole_files(cx: &mut TestAppContext) {
     let mut a = review_rig(cx, &[("a.txt", BASE.as_bytes()), ("b.txt", BASE.as_bytes())], true);
-    a.cx().update(|_, cx| ide_gpui::keymap::bind(cx));
+    a.cx().update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let first = open(&mut a, "a.txt");
     a.new_task(&format!("edit a.txt {EDITED}"));
     a.turn(&format!("edit b.txt {EDITED}"));
@@ -349,7 +349,7 @@ fn a_narrow_bar_moves_its_answers_to_a_menu(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_changed_words_follow_the_theme(cx: &mut TestAppContext) {
-    use ide_gpui::theme::Palette;
+    use ide_gpui::ui::theme::Palette;
     let mut a = review_rig(cx, &[("a.txt", BASE.as_bytes())], true);
     let view = open(&mut a, "a.txt");
     a.new_task(&format!("edit a.txt {EDITED}"));

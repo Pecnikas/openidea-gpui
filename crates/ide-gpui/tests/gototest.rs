@@ -50,7 +50,7 @@ fn cmd_shift_t_goes_from_a_kotlin_class_to_its_test_and_back(cx: &mut TestAppCon
         ],
     );
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "src/main/kotlin/shop/orders/OrderService.kt");
 
     rig.cx.simulate_keystrokes("cmd-shift-t");
@@ -72,7 +72,7 @@ fn create_test_in_a_go_file_writes_its_test_file(cx: &mut TestAppContext) {
         ],
     );
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "cart/cart.go");
 
     // No test yet: the chooser holds Create New Test… alone.
@@ -109,7 +109,7 @@ fn in_rust_the_key_reaches_the_tests_module_and_the_tests_folder(cx: &mut TestAp
         ],
     );
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
 
     // The file's own module: the caret lands on `#[cfg(test)]`.
     open(&mut rig, "src/lib.rs");
@@ -130,7 +130,7 @@ fn in_rust_the_key_reaches_the_tests_module_and_the_tests_folder(cx: &mut TestAp
 
     // Create New Test… on a file without a module appends one to the buffer.
     open(&mut rig, "src/parse.rs");
-    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::gototest::run(w, true, window, cx)));
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::navigate::gototest::run(w, true, window, cx)));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     rig.until("the module", |cx| view.read_with(cx, |v, cx| v.text(cx).contains("#[cfg(test)]\nmod tests {")));
     let text = view.read_with(&rig.cx, |v, cx| v.text(cx));
@@ -140,7 +140,7 @@ fn in_rust_the_key_reaches_the_tests_module_and_the_tests_folder(cx: &mut TestAp
 #[gpui_kit::test]
 fn reopen_closed_tab_moves_to_its_own_key(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"a\n"), ("b.txt", b"b\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.txt");
     open(&mut rig, "b.txt");
     rig.cx.simulate_keystrokes("cmd-w");
@@ -163,7 +163,7 @@ fn create_test_writes_nothing_through_a_test_root_that_leads_out_of_the_project(
     open(&mut rig, "src/main/kotlin/shop/Foo.kt");
 
     let before = overlay.read_with(&rig.cx, |o, _| o.log().len());
-    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::gototest::run(w, true, window, cx)));
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::navigate::gototest::run(w, true, window, cx)));
     // Other notifications, such as a missing language server, may come in between.
     rig.until("the refusal", |cx| {
         overlay.read_with(cx, |o, _| o.log().iter().skip(before).any(|n| n.text.starts_with("Cannot create the test")))
@@ -189,7 +189,7 @@ fn python_goes_to_its_test_and_back_and_create_test_extends_the_test_file(cx: &m
         ],
     );
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     wait_indexed(&mut rig, "models.py");
     wait_indexed(&mut rig, "test_models.py");
     open(&mut rig, "src/tasks/models.py");
@@ -202,12 +202,12 @@ fn python_goes_to_its_test_and_back_and_create_test_extends_the_test_file(cx: &m
     let subject = rig.project().join("src/tasks/models.py");
     wait_active(&mut rig, &subject);
 
-    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::gototest::run(w, true, window, cx)));
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::navigate::gototest::run(w, true, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the Create Test dialog", |cx| {
-        ws.read_with(cx, |w, _| w.deploy_dialog::<ide_gpui::testcreate::CreateTestDialog>().is_some())
+        ws.read_with(cx, |w, _| w.deploy_dialog::<ide_gpui::testing::testcreate::CreateTestDialog>().is_some())
     });
-    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<ide_gpui::testcreate::CreateTestDialog>());
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<ide_gpui::testing::testcreate::CreateTestDialog>());
     let dialog = dialog.expect("the Create Test dialog");
     let labels: Vec<String> = dialog.read_with(&rig.cx, |d, _| d.members.iter().map(|m| m.label()).collect());
     assert_eq!(labels, ["TaskList.add", "TaskList.pending", "helper"]);
@@ -227,20 +227,23 @@ fn python_goes_to_its_test_and_back_and_create_test_extends_the_test_file(cx: &m
     assert!(text.contains("def test_add():\n"), "the test there stays: {text}");
     assert!(text.contains("class TestTaskList:\n    def test_pending(self):\n"), "{text}");
     assert!(text.contains("\ndef test_helper():\n"), "{text}");
-    assert!(rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<ide_gpui::testcreate::CreateTestDialog>().is_none()));
+    assert!(
+        rig.ws
+            .read_with(&rig.cx, |w, _| w.deploy_dialog::<ide_gpui::testing::testcreate::CreateTestDialog>().is_none())
+    );
 }
 
 /// The dialog's fields choose where the test goes and how it is written; a class of that name that is no TestCase stays
 /// as it is.
 #[gpui_kit::test]
 fn create_test_writes_the_chosen_file_and_unittest_class(cx: &mut TestAppContext) {
-    use ide_gpui::testcreate::{CreateTestDialog, PyRunner};
+    use ide_gpui::testing::testcreate::{CreateTestDialog, PyRunner};
     let mut rig = rig_with(cx, &[("pyproject.toml", b"[project]\n"), ("models.py", MODELS)]);
     rig.trust();
     wait_indexed(&mut rig, "models.py");
     let create = |rig: &mut Rig, class: &str| {
         open(rig, "models.py");
-        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::gototest::run(w, true, window, cx)));
+        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::navigate::gototest::run(w, true, window, cx)));
         let ws = rig.ws.clone();
         rig.until("the dialog", |cx| ws.read_with(cx, |w, _| w.deploy_dialog::<CreateTestDialog>().is_some()));
         let dialog = rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<CreateTestDialog>()).unwrap();
@@ -293,7 +296,7 @@ fn ruby_goes_between_classes_and_tests_and_create_test_writes_a_minitest_test(cx
         ],
     );
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     wait_indexed(&mut rig, "library.rb");
     wait_indexed(&mut rig, "library_test.rb");
     open(&mut rig, "lib/shelf/library.rb");
@@ -337,7 +340,7 @@ fn ruby_fixture_opens_its_only_spec_and_goes_back_from_its_minitest_test(cx: &mu
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ruby-app");
     let mut rig = rig_prepared(cx, &[], false, |project| copy_dir(&fixture, project));
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
 
     wait_indexed(&mut rig, "book_spec.rb");
     wait_indexed(&mut rig, "library.rb");
@@ -354,7 +357,7 @@ fn ruby_fixture_opens_its_only_spec_and_goes_back_from_its_minitest_test(cx: &mu
 
 #[gpui_kit::test]
 fn a_go_to_chooser_shows_the_file_color_of_tests(cx: &mut TestAppContext) {
-    use ide_gpui::quick::Item;
+    use ide_gpui::navigate::quick::Item;
     let mut rig = common::rig_with(cx, &[("src/a.go", b"package a\n"), ("src/a_test.go", b"package a\n")]);
     let item = |name: &str| Item {
         label: name.into(),
@@ -388,7 +391,7 @@ fn python_goes_from_a_method_to_the_test_named_after_it(cx: &mut TestAppContext)
         ],
     );
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     wait_indexed(&mut rig, "models.py");
     wait_indexed(&mut rig, "test_models.py");
     open(&mut rig, "src/tasks/models.py");

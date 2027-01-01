@@ -6,9 +6,9 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
-use ide_gpui::everywhere::{Everywhere, Sec, Tab};
+use ide_gpui::navigate::everywhere::{Everywhere, Sec, Tab};
 use ide_gpui::plugins::{self, PluginsPage};
-use ide_gpui::theme;
+use ide_gpui::ui::theme;
 use std::path::PathBuf;
 
 const STRING_TOOLS: &str = "openidea.string-tools";
@@ -130,7 +130,7 @@ fn a_plugin_installs_runs_from_find_action_and_disables(cx: &mut TestAppContext)
     needed.enabled = true;
     needed.dependents =
         vec![ide_host::plugins::DependentInfo { id: "other".into(), name: "Other".into(), enabled: true }];
-    e.update(&mut rig.cx, |_, cx| cx.emit(ide_gpui::everywhere::TogglePlugin(Box::new(needed))));
+    e.update(&mut rig.cx, |_, cx| cx.emit(ide_gpui::navigate::everywhere::TogglePlugin(Box::new(needed))));
     rig.cx.run_until_parked();
     overlay.read_with(&rig.cx, |o, _| {
         assert_eq!(o.title(), Some("Disable plugin"));
@@ -682,8 +682,8 @@ fn the_screenshots_of_a_plugin_open_one_at_a_time(cx: &mut TestAppContext) {
 
     let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let view = rig.cx.update(|window, cx| {
-        let source = plugins::screenshots::Source::Installed;
-        plugins::screenshots::open(&backend, "acme.shots", "Shots", source, window, cx).unwrap()
+        let source = plugins::page::screenshots::Source::Installed;
+        plugins::page::screenshots::open(&backend, "acme.shots", "Shots", source, window, cx).unwrap()
     });
     let shown = |cx: &gpui_kit::VisualTestContext| {
         view.read_with(cx, |v, _| v.shown().map(|(at, of, alt)| (at, of, alt.to_owned())))
