@@ -19,7 +19,7 @@ fn plugins_are_linked_where_the_app_looks_for_them() {
     std::fs::create_dir(&plugin).unwrap();
     std::fs::write(
         plugin.join("plugin.toml"),
-        "id = \"test.linked\"\nname = \"Linked\"\nversion = \"1.0.0\"\napi = \"1.0\"\n",
+        "id = \"test.linked\"\nname = \"Linked\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.0\"\n",
     )
     .unwrap();
     let (system, data, other) = (tmp.path().join("system"), tmp.path().join("data"), tmp.path().join("other"));
