@@ -1,6 +1,5 @@
 //! What the database tools show: sources, schemas, tables and pages.
 
-use crate::conn::QueryResult;
 use crate::source::{DataSource, DbDriver};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -397,4 +396,45 @@ pub struct Databases {
     /// The database the data source connects to (its setting, or the server default).
     pub current: String,
     pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "DbResultColumn")]
+pub struct ResultColumn {
+    pub name: String,
+    pub type_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "DbQueryResult")]
+pub struct QueryResult {
+    pub statement: String,
+    pub columns: Vec<ResultColumn>,
+    /// Cell text; `None` is SQL NULL. Binary values are `0x…` hex.
+    pub rows: Vec<Vec<Option<String>>>,
+    /// Rows changed by a DML statement (`None` for queries).
+    pub affected: Option<f64>,
+    /// More rows exist beyond the limit.
+    pub has_more: bool,
+    pub elapsed_ms: f64,
+    /// Until the server's first answer; the rest of `elapsed_ms` is fetching.
+    pub execution_ms: f64,
+    /// Cells of `rows` cut short by [`QueryResult::cap_cells`], in row order.
+    pub truncated: Vec<TruncatedCell>,
+}
+
+/// A cell of a [`QueryResult`] whose text was cut to a prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "DbTruncatedCell")]
+pub struct TruncatedCell {
+    pub row: u32,
+    pub column: u32,
+    /// Length of the whole value in UTF-16 code units (what a JavaScript string counts).
+    pub length: u32,
+    /// FNV-1a (32 bits) of the whole value's UTF-16 code units, each taken as one 16-bit step,
+    /// so a client that reads the value again can tell whether it is the one that was cut.
+    pub hash: u32,
 }

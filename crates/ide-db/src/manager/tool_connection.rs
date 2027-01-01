@@ -1,8 +1,8 @@
 //! A data source as the settings of a tool that reads the database itself, such as a code generator: a URL without the
 //! password, and the variables libpq's clients (Go's `lib/pq` and pgx among them) read the rest from.
 
-use super::{DataSource, DbDriver, DbSslMode};
 use crate::manager::DbManager;
+use crate::source::{DataSource, DbDriver, DbSslMode};
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
 use specta::Type;
