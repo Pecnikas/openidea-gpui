@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 
 macro_rules! re {
     ($name:ident, $re:expr) => {
-        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).unwrap());
+        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).expect("a valid pattern"));
     };
 }
 

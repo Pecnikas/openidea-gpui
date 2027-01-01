@@ -1,5 +1,5 @@
-//! The task list's sections and filter (`model.ts` `groupTasks`, `taskSearch.ts`): what waits for the user first, the
-//! archived last; search matches the title loosely and the folder and branch by word.
+//! The task list's sections and filter: what waits for the user first, the archived last; search matches the title
+//! loosely and the folder and branch by word.
 
 use ide_agent::{AgentAttentionReason, AgentStatus, AgentTask};
 

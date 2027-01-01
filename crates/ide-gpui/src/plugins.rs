@@ -1,5 +1,7 @@
-//! Plugins (`features/plugins`): the plugin host every window shares, the Plugins page (installed plugins and the
-//! marketplace, Install from Disk, Import IntelliJ Theme), plugin commands in Find Action, and plugin themes.
+//! Plugins: the plugin host every window shares, the Plugins page (installed plugins and the marketplace, Install from
+//! Disk, Import IntelliJ Theme), plugin commands in Find Action, and plugin themes.
+
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
 pub mod commit;
 pub mod editor;
@@ -340,7 +342,7 @@ pub fn consent_text(preview: &InstallPreview) -> String {
     lines.join("\n")
 }
 
-/// OpenIDEA token ← IntelliJ `ui` keys, first present wins (`intellijTheme.ts`).
+/// OpenIDEA token ← IntelliJ `ui` keys, first present wins.
 const UI_KEYS: &[(&str, &[&str])] = &[
     ("--bg-app", &["Panel.background"]),
     ("--bg-frame", &["MainWindow.background", "MainToolbar.background", "Panel.background"]),

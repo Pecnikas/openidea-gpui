@@ -1,5 +1,5 @@
-//! The Git tool window at the bottom, as the web log: branches tree, commit list with its graph, filter bar,
-//! details of the selected commit, and the diff of the shown commit or file.
+//! The Git tool window at the bottom: branches tree, commit list with its graph, filter bar, details of the selected
+//! commit, and the diff of the shown commit or file.
 
 mod branches;
 pub(crate) mod checks;

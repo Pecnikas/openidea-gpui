@@ -84,11 +84,13 @@ enum Node {
     If { condition: String, then: Vec<Node>, otherwise: Vec<Node> },
 }
 
-static EACH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#foreach\s*\(\s*\$(\w+)\s+in\s+\$(\w+)\s*\)$").unwrap());
-static IF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#if\s*\((.*)\)$").unwrap());
-static COMPARISON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^\$(\w+)\s*(==|!=)\s*"([^"]*)"$"#).unwrap());
+static EACH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^#foreach\s*\(\s*\$(\w+)\s+in\s+\$(\w+)\s*\)$").expect("a valid pattern"));
+static IF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^#if\s*\((.*)\)$").expect("a valid pattern"));
+static COMPARISON: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^\$(\w+)\s*(==|!=)\s*"([^"]*)"$"#).expect("a valid pattern"));
 /// `$NAME$` as in the other templates, `${NAME}` or `$NAME`.
-static VARIABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\{(\w+)\}|\$(\w+)").unwrap());
+static VARIABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\$\{(\w+)\}|\$(\w+)").expect("a valid pattern"));
 
 /// The nodes up to the `#end` or `#else` that closes them, and whether it was an `#else`.
 fn parse<'a>(lines: &mut impl Iterator<Item = &'a str>) -> (Vec<Node>, bool) {
@@ -159,7 +161,7 @@ fn text(value: &Value, separator: &str) -> String {
 fn fill(line: &str, variables: &Variables) -> String {
     let (mut out, mut done) = (String::new(), 0);
     for m in VARIABLE.captures_iter(line) {
-        let whole = m.get(0).unwrap();
+        let whole = m.get_match();
         if whole.start() < done {
             continue;
         }
