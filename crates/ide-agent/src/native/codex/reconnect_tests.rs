@@ -1,6 +1,7 @@
 //! User-facing task operations through the native shim, with a local app-server stand-in.
 use super::*;
-use crate::{AgentManager, AgentPrompt, AgentStatus, Isolation, NewAgentTask};
+use crate::manager::AgentManager;
+use crate::{AgentPrompt, AgentStatus, Isolation, NewAgentTask};
 
 #[derive(Default)]
 struct Runtime {
@@ -59,9 +60,9 @@ impl Handler for Connection {
 }
 fn manager(dir: &Path, runtime: Arc<Runtime>) -> AgentManager {
     let agents = dir.join("agents");
-    crate::provider::set_builtin_command(&agents, None, "codex", Some("/missing/fixture-codex")).unwrap();
+    crate::providers::provider::set_builtin_command(&agents, None, "codex", Some("/missing/fixture-codex")).unwrap();
     AgentManager::with_connector(
-        crate::AgentPaths {
+        crate::manager::AgentPaths {
             project_root: dir.into(),
             store_dir: dir.join("store"),
             worktrees_dir: dir.join("worktrees"),
@@ -74,7 +75,7 @@ fn manager(dir: &Path, runtime: Arc<Runtime>) -> AgentManager {
         },
         tokio::runtime::Handle::current(),
         Arc::new(move |spec, _, client, _| {
-            assert_eq!(spec.driver, crate::provider::Driver::Codex);
+            assert_eq!(spec.driver, crate::providers::provider::Driver::Codex);
             let handler = Arc::new(Connection { runtime: runtime.clone(), peer: OnceLock::new() });
             let (a, b) = tokio::io::duplex(1 << 20);
             let (r, w) = tokio::io::split(b);
@@ -161,7 +162,7 @@ async fn explicit_tier_survives_standard_only_reconnect_before_immediate_prompt(
                 let current = mgr.task(&task.id).unwrap();
                 let mut s = current.state.lock();
                 let catalog = serde_json::from_value(
-                    json!({"fingerprint":"fixture", "schema":2, "config":catalog_config, "thoughtLevels":{"a":catalog_config.iter().filter(|o|crate::config::is_per_model_option(o)).collect::<Vec<_>>() }}),
+                    json!({"fingerprint":"fixture", "schema":2, "config":catalog_config, "thoughtLevels":{"a":catalog_config.iter().filter(|o|crate::task::config::is_per_model_option(o)).collect::<Vec<_>>() }}),
                 )
                 .unwrap();
                 mgr.shared

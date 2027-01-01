@@ -63,13 +63,15 @@ impl Scrollback {
         self.scan_osc(chunk);
         // An alternate-screen switch split across chunks: only the bytes around the boundary
         // are rescanned (a sequence wholly in `chunk` is found below either way).
-        if !self.alt_tail.is_empty() {
-            let mut boundary = std::mem::take(&mut self.alt_tail);
+        let mut boundary = std::mem::take(&mut self.alt_tail);
+        if !boundary.is_empty() {
             boundary.push_str(&chunk[..floor_char_boundary(chunk, ALT_SEQ_MAX - 1)]);
             self.alt_screen = scan_alt_screen(self.alt_screen, &boundary);
         }
         self.alt_screen = scan_alt_screen(self.alt_screen, chunk);
-        self.alt_tail = unfinished_escape(chunk, ALT_SEQ_MAX - 1).to_owned();
+        // A short chunk may be only the middle of the sequence.
+        let end = if chunk.len() < ALT_SEQ_MAX && !boundary.is_empty() { &boundary } else { chunk };
+        self.alt_tail = unfinished_escape(end, ALT_SEQ_MAX - 1).to_owned();
 
         // Honour explicit scrollback clears so `clear` / Cmd+K doesn't replay cleared history.
         let mut slice = chunk;
@@ -410,6 +412,17 @@ mod tests {
         sb.push("etion;bHMK");
         sb.push("bHMK\x07x\x1b]133;OpenIDEA;Completion;YQ==\x07y\x1b]133;C\x07");
         assert_eq!(sb.snapshot(), "ls xy\x1b]133;C\x07");
+    }
+
+    #[test]
+    fn alt_screen_switches_that_arrive_byte_by_byte_count() {
+        let mut sb = Scrollback::new("/".into());
+        for (sequence, on) in [("\x1b[?1049h", true), ("\x1b[?47l", false)] {
+            for byte in sequence.chars() {
+                sb.push(&byte.to_string());
+            }
+            assert_eq!(sb.is_alt_screen(), on);
+        }
     }
 
     #[test]
