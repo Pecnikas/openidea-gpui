@@ -64,7 +64,7 @@ pub(super) struct Questions {
 impl PluginHost {
     /// Lets the plugins of this host call each other: calls come from their own threads.
     pub fn connect_plugins(self: &Arc<Self>) {
-        *self.shared.host.write() = Arc::downgrade(self);
+        *self.shared.host.write() = crate::back_ref::BackRef::new(self);
     }
 
     /// The APIs `manifest` can be given: those of the plugins in `with` (packages about to be

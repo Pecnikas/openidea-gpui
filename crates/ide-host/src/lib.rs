@@ -5,6 +5,7 @@
 
 pub mod agent_secrets;
 pub mod automations;
+mod back_ref;
 pub mod catalogue;
 pub mod data_dirs;
 mod diagnostics;

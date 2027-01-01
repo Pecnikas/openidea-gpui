@@ -1155,7 +1155,7 @@ pub(super) struct Shared {
     pub websockets: super::websocket::WebSocketHub,
     pub workspace: RwLock<Option<Arc<dyn PluginWorkspace>>>,
     /// The host, for calls from one plugin to another ([`super::PluginHost::connect_plugins`]).
-    pub(super) host: RwLock<std::sync::Weak<super::PluginHost>>,
+    pub(super) host: RwLock<crate::back_ref::BackRef<super::PluginHost>>,
     /// `<plugins>/.data`: one directory per plugin id.
     pub data_dir: PathBuf,
     pub(super) tasks: Mutex<HashMap<u64, TaskEntry>>,
@@ -1312,7 +1312,7 @@ impl Shared {
             mcp_visibility: super::mcp::VisibilityCache::new(),
             websockets: super::websocket::WebSocketHub::new(sink.clone()),
             workspace: RwLock::new(None),
-            host: RwLock::default(),
+            host: RwLock::new(crate::back_ref::BackRef::dangling()),
             secrets: RwLock::new(Arc::new(FileSecretStore { dir: data_dir.clone() })),
             path_var: RwLock::new(Arc::new(|| std::env::var_os("PATH"))),
             languages: super::PluginLanguages::new(),
