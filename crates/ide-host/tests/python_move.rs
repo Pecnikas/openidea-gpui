@@ -123,7 +123,7 @@ def helper(x):
 
 
 # The thing to move.
-# 中文注释 🎉
+# `中文注释` 🎉
 @staticmethod
 def double(x) -> "int":
     return helper(x) * 2
@@ -166,7 +166,7 @@ async fn moves_into_a_new_module_and_updates_every_spelling_then_undoes_it() {
     assert!(lib.contains("from pkg.shapes.box import Box\n"), "{lib}");
     assert!(!lib.contains("def double") && !lib.contains("class Box") && !lib.contains("中文"), "{lib}");
     let moved = p.text("pkg/shapes/box.py").await;
-    assert!(moved.contains("# The thing to move.\n# 中文注释 🎉\n@staticmethod\ndef double"), "{moved}");
+    assert!(moved.contains("# The thing to move.\n# `中文注释` 🎉\n@staticmethod\ndef double"), "{moved}");
     assert!(moved.contains("from pkg.lib import LIMIT\n") && moved.contains("from pkg.lib import helper\n"), "{moved}");
     assert_eq!(p.text("pkg/__init__.py").await, "from .shapes.box import Box\n");
     // The two modules now import each other, which is the one warning.

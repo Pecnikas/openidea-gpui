@@ -28,6 +28,7 @@ fn reads_lfs_content_of_a_revision_and_the_index() {
         repo.set_execution_allowed(true);
         let error = repo.file_bytes_at_bounded(Path::new("icon.png"), ":0", 1024).unwrap_err();
         assert_eq!(error.kind, ErrorKind::Unavailable);
+        ide_core::needs::skipped("git-lfs", "git-lfs is not installed: only its absence was tested");
         return;
     }
     git(&work, &["lfs", "install", "--local"]);

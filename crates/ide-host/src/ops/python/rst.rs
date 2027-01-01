@@ -88,7 +88,7 @@ mod tests {
     #[test]
     fn renders_without_reading_past_the_document() {
         let Some(python) = python().filter(|p| has_docutils(p)) else {
-            eprintln!("skipped: no Python with docutils");
+            ide_core::needs::skipped("docutils", "no Python with docutils");
             return;
         };
         let dir = tempfile::tempdir().unwrap();
@@ -112,7 +112,7 @@ mod tests {
     #[test]
     fn says_when_docutils_is_missing() {
         let Some(python) = python() else {
-            eprintln!("skipped: no Python");
+            ide_core::needs::skipped("python3", "python3 is not installed");
             return;
         };
         // A stand-in interpreter whose `import docutils` fails, wherever docutils is installed.

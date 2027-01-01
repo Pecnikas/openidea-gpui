@@ -13,6 +13,8 @@
 //! thread. Positions are 0-based lines and UTF-16 columns. Locate Duplicates
 //! refuses a scope whose token count exceeds its budget.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod duplicates;
 pub mod java;
 mod lines;

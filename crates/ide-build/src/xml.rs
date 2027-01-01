@@ -54,6 +54,11 @@ fn declared_encoding(bytes: &[u8]) -> Option<&'static Encoding> {
     None
 }
 
+/// How deep elements may nest. What reads an [`Element`] recurses, and so does dropping it.
+const MAX_DEPTH: usize = 256;
+/// The `;` of an entity comes at most this far after its `&`.
+const MAX_ENTITY: usize = 12;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Element {
     pub name: String,
@@ -97,7 +102,7 @@ fn decode_entities(raw: &str, out: &mut String) {
     while let Some(i) = rest.find('&') {
         out.push_str(&rest[..i]);
         let tail = &rest[i..];
-        let Some(end) = tail.find(';').filter(|&e| e <= 12) else {
+        let Some(end) = tail.bytes().take(MAX_ENTITY + 1).position(|b| b == b';') else {
             out.push('&');
             rest = &tail[1..];
             continue;
@@ -134,7 +139,7 @@ thread_local! {
     pub(crate) static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Parses `text` and returns its root element, or `None` when there is none.
+/// Parses `text` and returns its root element, or `None` when there is none or it nests too deep.
 /// Unbalanced end tags close the innermost matching element; unclosed elements
 /// are closed at the end of input.
 pub fn parse(text: &str) -> Option<Element> {
@@ -204,6 +209,8 @@ pub fn parse(text: &str) -> Option<Element> {
                 Element { name: local(&inner[..name_end]), start, inner_end: after, end: after, ..Element::default() };
             if empty {
                 stack.last_mut()?.children.push(el);
+            } else if stack.len() > MAX_DEPTH {
+                return None;
             } else {
                 stack.push(el);
             }
@@ -243,6 +250,23 @@ mod tests {
         let items: Vec<String> = root.list("list", "item").iter().map(|e| e.text.clone()).collect();
         assert_eq!(items, ["1", "2"]);
         assert_eq!(root.children_named("name").count(), 1);
+    }
+
+    #[test]
+    fn elements_nested_too_deep_are_refused() {
+        let nested = |levels: usize| parse(&format!("{}{}", "<a>".repeat(levels), "</a>".repeat(levels)));
+        assert!(nested(200).is_some());
+        assert!(nested(100_000).is_none());
+        assert!(parse(&"<a>".repeat(100_000)).is_none());
+    }
+
+    #[test]
+    fn ampersands_that_start_no_entity_take_linear_time() {
+        let text = "&".repeat(4_000_000);
+        let started = std::time::Instant::now();
+        let root = parse(&format!("<a>{text}</a>")).unwrap();
+        assert_eq!(root.text.len(), text.len());
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     }
 
     #[test]

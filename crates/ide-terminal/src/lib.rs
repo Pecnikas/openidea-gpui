@@ -1,6 +1,8 @@
 //! Integrated terminal sessions over a native PTY, or over a [`TerminalChannel`]
 //! such as an SSH shell. Rendering is xterm.js.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod completion;
 mod fish;
 mod history;
@@ -1348,7 +1350,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "prints the peak buffered output bytes; see issue #3936"]
+    #[ignore = "measurement: the peak of buffered output bytes, issue #3936"]
     fn output_backpressure_numbers() {
         let (feed, receiver) = feed();
         let chunk = vec![b'x'; 16 * 1024];
@@ -1660,6 +1662,7 @@ mod tests {
     #[test]
     fn bash_integration_reports_cwd() {
         if !Path::new("/bin/bash").exists() {
+            ide_core::needs::skipped("bash", "there is no /bin/bash");
             return;
         }
         let h = harness();
@@ -1783,6 +1786,7 @@ mod tests {
     #[test]
     fn bash_integration_survives_a_trailing_semicolon_in_prompt_command() {
         if !Path::new("/bin/bash").exists() {
+            ide_core::needs::skipped("bash", "there is no /bin/bash");
             return;
         }
         let home = std::env::temp_dir().join(format!("openidea-prompt-command-test-{}", std::process::id()));
@@ -2293,7 +2297,7 @@ mod windows_sessions {
     /// `cargo test -p ide-terminal --lib -- --ignored --nocapture first_terminal_latency`.
     /// `OPENIDEA_PTY_INTEGRATION=1`: with shell integration. `OPENIDEA_PTY_TRACE=1`: each chunk.
     #[test]
-    #[ignore = "prints the first terminal's latency"]
+    #[ignore = "measurement: the time to the first terminal's first line"]
     fn first_terminal_latency() {
         let (shell, args, needle) = match std::env::var("OPENIDEA_PTY_SHELL") {
             Ok(shell) => (shell, Vec::new(), "PS "),
@@ -2456,7 +2460,7 @@ mod windows_busy {
     fn powershell_integration_marks_the_prompt_and_completes() {
         for shell in ["powershell.exe", "pwsh.exe"] {
             if find_in_path(shell).is_none() {
-                eprintln!("{shell} is not installed: skipped");
+                ide_core::needs::skipped(shell, &format!("{shell} is not installed"));
                 continue;
             }
             let manager = TerminalManager::new();
@@ -2484,7 +2488,7 @@ mod windows_busy {
             .map(|dir| PathBuf::from(dir).join("Git").join("bin").join("bash.exe"))
             .find(|p| p.is_file())
         else {
-            eprintln!("Git for Windows is not installed: skipped");
+            ide_core::needs::skipped("git-bash", "Git for Windows is not installed");
             return;
         };
         let manager = TerminalManager::new();

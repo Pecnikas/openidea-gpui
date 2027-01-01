@@ -3581,6 +3581,30 @@ impl Window {
         self.refresh();
     }
 
+    /// OpenIDEA: the hitboxes of the frame on screen, the front one first, each with a point where no hitbox in
+    /// front of it takes the click. Those covered everywhere are left out.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clickable_areas(&self) -> Vec<(Bounds<Pixels>, Point<Pixels>)> {
+        let screen = Bounds::new(Point::default(), self.viewport_size());
+        let mut front: Vec<Bounds<Pixels>> = Vec::new();
+        let mut areas = Vec::new();
+        for hitbox in self.rendered_frame.hitboxes.iter().rev() {
+            let area = hitbox.bounds.intersect(&hitbox.content_mask.bounds).intersect(&screen);
+            if area.size.width < px(1.) || area.size.height < px(1.) {
+                continue;
+            }
+            let free = [(0.5, 0.5), (0.1, 0.5), (0.9, 0.5), (0.5, 0.1), (0.5, 0.9), (0.1, 0.1), (0.9, 0.9)]
+                .map(|(x, y)| area.origin + point(area.size.width * x, area.size.height * y))
+                .into_iter()
+                .find(|p| !front.iter().any(|f| f.contains(p)));
+            if let Some(free) = free {
+                areas.push((area, free));
+            }
+            front.push(area);
+        }
+        areas
+    }
+
     /// The size of an em for the base font of the application. Adjusting this value allows the
     /// UI to scale, just like zooming a web page.
     pub fn rem_size(&self) -> Pixels {

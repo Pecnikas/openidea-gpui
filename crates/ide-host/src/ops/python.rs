@@ -762,7 +762,7 @@ mod tests {
     fn debug_adds_the_plots_backend_to_the_launch_env_unless_it_sets_one() {
         let root = std::env::temp_dir().join("project");
         if ide_core::process::host_var_os_in(&root, "MPLBACKEND").is_some() {
-            eprintln!("skipped: this machine sets MPLBACKEND");
+            ide_core::needs::skipped("no-mplbackend", "the environment sets MPLBACKEND");
             return;
         }
         let plots = ide_run::plots::Plots { backend: root.join("backend"), dir: root.join("plots") };

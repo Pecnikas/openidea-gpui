@@ -11,7 +11,9 @@ fn has_sdk() -> bool {
         .arg("--list-sdks")
         .output()
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).lines().any(|l| l.starts_with("10.")));
-    assert!(found || std::env::var_os("CI").is_none(), "CI needs the .NET 10 SDK");
+    if !found {
+        ide_core::needs::skipped("dotnet", "the .NET 10 SDK is not installed");
+    }
     found
 }
 

@@ -2,9 +2,9 @@
 //! macro calls, and the code of a documentation example. Rust's own grammar sees a call of a macro as loose tokens and
 //! a comment as one piece.
 
-use super::super::highlight::SyntaxHighlightKind as K;
-use super::super::java_embedded::Tokens;
 use super::children;
+use crate::syntax::java::embedded::Tokens;
+use crate::syntax::structure::highlight::SyntaxHighlightKind as K;
 use std::ops::Range;
 use tree_sitter::Node;
 
@@ -201,7 +201,7 @@ fn placeholder(own: &str, base: usize, found: &mut Tokens) {
     // `width$` and `precision$` name arguments too.
     for (dollar, _) in own.match_indices('$').filter(|(i, _)| *i > colon) {
         let word = |c: char| c.is_alphanumeric() || c == '_';
-        let from = own[..dollar].rfind(|c| !word(c)).map_or(0, |i| i + 1);
+        let from = own[..dollar].trim_end_matches(word).len();
         if from > colon && from < dollar {
             let digits = own[from..dollar].bytes().all(|b| b.is_ascii_digit());
             plain.push((from..dollar, if digits { K::Number } else { K::Variable }));

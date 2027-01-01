@@ -13,24 +13,9 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-fn which(name: &str) -> Option<PathBuf> {
-    let names = [name.to_owned(), format!("{name}.exe")];
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
-        .find(|p| p.is_file())
-}
-
-/// Whether svn is installed: skipped locally without it, a failure in CI (`CI` set).
+/// Whether svn is installed; says so where the test has to skip itself.
 fn have_svn() -> bool {
-    let missing: Vec<&str> = ["svn", "svnadmin"].into_iter().filter(|t| which(t).is_none()).collect();
-    if missing.is_empty() {
-        return true;
-    }
-    // Windows CI runners have no Subversion from a trusted source: the tests skip there.
-    if !cfg!(windows) && std::env::var_os("CI").is_some_and(|v| !v.is_empty() && v != "false") {
-        panic!("CI must install {missing:?} for the Subversion tests");
-    }
-    false
+    ["svn", "svnadmin"].iter().all(|t| ide_core::needs::on_path(t).is_some())
 }
 
 /// `path` as a `file://` URL, `file:///C:/…` on Windows.
