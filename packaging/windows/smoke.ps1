@@ -13,6 +13,8 @@ public static class SmokeWindow {
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint id);
+    [DllImport("user32.dll", EntryPoint = "GetClassLongPtrW")]
+    public static extern IntPtr GetClassLongPtr(IntPtr window, int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     static extern int GetClassName(IntPtr window, StringBuilder name, int capacity);
     public static bool IsFolderDialog(IntPtr window, uint process) {
@@ -56,6 +58,29 @@ function Save-AppImage([IntPtr]$Window, [string]$Name) {
     } finally { $image.Dispose() }
 }
 
+# The icons all windows of the app share: the taskbar and Alt+Tab draw the large one, a caption the small one.
+function Save-WindowIcons([IntPtr]$Window) {
+    foreach ($icon in @{ large = -14; small = -34 }.GetEnumerator()) {
+        $handle = [SmokeWindow]::GetClassLongPtr($Window, $icon.Value)
+        if ($handle -eq [IntPtr]::Zero) { throw "The window has no $($icon.Key) icon" }
+        $image = [System.Drawing.Icon]::FromHandle($handle).ToBitmap()
+        try { $image.Save("$evidence/icon-$($icon.Key).png", [System.Drawing.Imaging.ImageFormat]::Png) }
+        finally { $image.Dispose() }
+    }
+    Write-Host 'Verified the window icons'
+}
+
+function Save-Screen([string]$Name) {
+    $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $image = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
+    try {
+        $graphics = [System.Drawing.Graphics]::FromImage($image)
+        try { $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $image.Size) }
+        finally { $graphics.Dispose() }
+        $image.Save("$evidence/$Name.png", [System.Drawing.Imaging.ImageFormat]::Png)
+    } finally { $image.Dispose() }
+}
+
 $root = Join-Path $env:RUNNER_TEMP ([guid]::NewGuid())
 $evidence = Join-Path $env:RUNNER_TEMP 'openidea-smoke-results'
 $archive = Get-Item "$PSScriptRoot/../../dist/*.zip"
@@ -91,6 +116,8 @@ try {
     # The project title appears before Cargo run configurations have been discovered.
     Start-Sleep -Seconds 5
     Save-AppImage $main '01-project'
+    Save-WindowIcons $main
+    Save-Screen '01-taskbar'
     Send-AppKeys $main '^r'
     Wait-SmokeCondition 'Ctrl+R running the Rust sample' {
         (Test-Path "$project/run.txt") -and (Get-Content "$project/run.txt" -Raw) -eq 'rust-ok'
