@@ -15,7 +15,7 @@ pub(super) struct Operation {
     pub started: bool,
     pub closed: bool,
     pub run: Option<ide_core::RunId>,
-    pub terminal: Option<(std::sync::Weak<crate::Host>, ide_core::TerminalId)>,
+    pub terminal: Option<(crate::back_ref::BackRef<crate::Host>, ide_core::TerminalId)>,
 }
 
 pub(super) struct ActivePluginRun {
@@ -704,7 +704,7 @@ impl PluginHost {
         if let Ok(info) = &result {
             let mut operations = self.shared.operations.lock();
             if let Some(op) = operations.get_mut(operation) {
-                op.terminal = Some((Arc::downgrade(host), info.id));
+                op.terminal = Some((crate::back_ref::BackRef::new(host), info.id));
                 if op.closed {
                     let _ = host.terminals.kill(info.id);
                 }

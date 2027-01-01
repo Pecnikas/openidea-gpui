@@ -113,7 +113,7 @@ pub struct WebPtyCommand {
 
 pub(in crate::plugins) struct WebPtySession {
     id: ide_core::TerminalId,
-    host: std::sync::Weak<crate::Host>,
+    host: crate::back_ref::BackRef<crate::Host>,
     window: String,
 }
 
@@ -227,7 +227,7 @@ impl PluginHost {
             let _ = host.terminals.kill(info.id);
             return Err(IdeError::cancelled());
         }
-        entries.push(WebPtySession { id: info.id, host: std::sync::Arc::downgrade(host), window: window.to_owned() });
+        entries.push(WebPtySession { id: info.id, host: crate::back_ref::BackRef::new(host), window: window.to_owned() });
         Ok(info)
     }
 
