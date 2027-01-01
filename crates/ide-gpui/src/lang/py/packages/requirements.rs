@@ -12,6 +12,7 @@ use ide_core::{Diagnostic, IdeEvent, Pos, Range, RequestId, Severity, TaskId};
 use ide_host::ops::{self, Channel};
 use ide_workspace::dependencies::PythonRequirements;
 use ide_workspace::dependencies::python::is_requirements_path;
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -200,12 +201,12 @@ impl Requirements {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let sink = host.window_sink(&w);
             let id = TaskId::next();
-            let current = std::sync::Arc::new(std::sync::Mutex::new(None::<RequestId>));
+            let current = std::sync::Arc::new(Mutex::new(None::<RequestId>));
             let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
             let (stop_host, stop_current, stop_flag) = (host.clone(), current.clone(), cancelled.clone());
             let _cancel = ide_core::task::on_cancel(id, move || {
                 stop_flag.store(true, std::sync::atomic::Ordering::SeqCst);
-                if let Some(request) = *stop_current.lock().unwrap() {
+                if let Some(request) = *stop_current.lock() {
                     stop_host.cancel_request(request);
                 }
             });
@@ -233,7 +234,7 @@ impl Requirements {
                     }
                 });
                 let request = RequestId::next();
-                *current.lock().unwrap() = Some(request);
+                *current.lock() = Some(request);
                 let result = ops::sdk::python_pip(
                     &host,
                     &w,

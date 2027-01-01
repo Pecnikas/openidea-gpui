@@ -14,8 +14,10 @@ use std::sync::LazyLock;
 /// Starts the file name of the reports the IDE asked for.
 const PREFIX: &str = "openidea-tests";
 
-static REPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:[a-z]:[\\/]|/).*\.trx\s*$").unwrap());
-static FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bin (.+\.(?:cs|fs|vb)):(?:line )?(\d+)").unwrap());
+static REPORT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)(?:[a-z]:[\\/]|/).*\.trx\s*$").expect("a valid pattern"));
+static FRAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bin (.+\.(?:cs|fs|vb)):(?:line )?(\d+)").expect("a valid pattern"));
 
 pub fn is_test_run(config: &RunConfig) -> bool {
     let dotnet = Path::new(&config.command).file_stem().is_some_and(|s| s == "dotnet");
@@ -98,9 +100,10 @@ pub fn with_report(mut config: RunConfig, dir: Option<&Path>) -> RunConfig {
 }
 
 static HOST: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:Waiting for debugger to attach\.\.\.\s*)?Process Id:\s*([1-9]\d*),\s*Name:\s*\S+").unwrap()
+    Regex::new(r"^(?:Waiting for debugger to attach\.\.\.\s*)?Process Id:\s*([1-9]\d*),\s*Name:\s*\S+")
+        .expect("a valid pattern")
 });
-static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*m").unwrap());
+static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*m").expect("a valid pattern"));
 
 /// Finds the test hosts that wait for a debugger in the output of a run, which arrives in pieces of any size.
 #[derive(Default)]

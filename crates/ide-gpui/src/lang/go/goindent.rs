@@ -8,8 +8,9 @@ use ide_edit::literals::literal_at;
 use regex::Regex;
 use std::sync::LazyLock;
 
-static SWITCH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:\w+:\s*)?(?:switch|select)\b[^{]*\{$").unwrap());
-static CASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:case\b.*|default\s*):$").unwrap());
+static SWITCH: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*(?:\w+:\s*)?(?:switch|select)\b[^{]*\{$").expect("a valid pattern"));
+static CASE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:case\b.*|default\s*):$").expect("a valid pattern"));
 
 /// Whether `line` leaves a bracket open before its end.
 fn leaves_open(line: &str) -> bool {
