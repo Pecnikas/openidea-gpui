@@ -63,7 +63,9 @@ fn effort(task: &AgentTask) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AgentCost, AgentUsage, config::parse_options, statusline::test_task};
+    use crate::statusline::test_task;
+    use crate::task::config::parse_options;
+    use crate::{AgentCost, AgentUsage};
 
     #[test]
     fn native_uses_only_known_session_fields() {

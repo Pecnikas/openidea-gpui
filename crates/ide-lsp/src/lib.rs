@@ -622,7 +622,7 @@ fn read_jar_source(uri: &str, encoding: Option<&str>) -> Option<(String, ide_vfs
         Some(e) if !e.entry.ends_with(".class") => {
             library_source::read_entry(&e.jar, &e.entry, encoding).map(|loaded| (e.entry, loaded))
         }
-        Some(_) => library_source::class_source(uri, encoding)
+        Some(_) => library_source::class_source(uri, None, encoding)
             .and_then(|(source, loaded)| Some((library_source::parse(&source)?.entry, loaded))),
         None => None,
     }
@@ -659,7 +659,9 @@ async fn library_sources(snap: &DocSnap, root: &Path, pos: Pos, locs: Vec<Locati
                 let Some(uri) = loc.uri.as_deref().filter(|u| jar_class(u)) else {
                     return loc;
                 };
-                let Some((source, loaded)) = library_source::class_source(uri, None) else { return loc };
+                let Some((source, loaded)) = library_source::class_source(uri, name.as_deref(), None) else {
+                    return loc;
+                };
                 let range =
                     name.as_deref().map(|n| library_source::declaration_range(&loaded.text, n)).unwrap_or_default();
                 Location { path: source.clone().into(), range, uri: Some(source) }
@@ -3422,7 +3424,16 @@ impl LspManager {
                             .unwrap_or(loc.range)
                     }
                 }
-                (Some(name), Some(doc)) => library_source::declaration_range(&doc.text, name),
+                (Some(name), Some(doc)) => {
+                    let range = library_source::declaration_range(&doc.text, name);
+                    // Java cannot see every Kotlin declaration (a multi-file facade is empty): the
+                    // Kotlin server's signature says more than a class without it.
+                    if range == Range::default() {
+                        out.push(loc);
+                        continue;
+                    }
+                    range
+                }
                 _ if jdt => loc.range,
                 _ => Range::default(),
             };
@@ -6393,7 +6404,7 @@ impl LspManager {
         let original = uri.to_owned();
         let archive = sources.clone();
         let found = tokio::task::spawn_blocking(move || {
-            library_source::source_in_archive(&original, &archive, None).map(|(uri, loaded)| {
+            library_source::source_in_archive(&original, &archive, name.as_deref(), None).map(|(uri, loaded)| {
                 let range =
                     name.as_deref().map(|n| library_source::declaration_range(&loaded.text, n)).unwrap_or_default();
                 Location { path: uri.clone().into(), uri: Some(uri), range }
@@ -6768,7 +6779,7 @@ impl LspManager {
                 // document change flow.
                 let (owned_uri, owned_path, owned_encoding) = (uri.to_owned(), path.clone(), encoding.to_owned());
                 let found = tokio::task::spawn_blocking(move || {
-                    library_source::source_in_archive(&owned_uri, Path::new(&owned_path), Some(&owned_encoding))
+                    library_source::source_in_archive(&owned_uri, Path::new(&owned_path), None, Some(&owned_encoding))
                 })
                 .await
                 .map_err(|e| IdeError::internal(e.to_string()))?;

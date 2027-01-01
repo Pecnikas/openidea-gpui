@@ -497,7 +497,9 @@ mod tests {
 
     #[tokio::test]
     async fn an_ipv6_loopback_websocket_connects() {
-        let Ok(listener) = TcpListener::bind("[::1]:0").await else { return }; // no IPv6 loopback here
+        let Ok(listener) = TcpListener::bind("[::1]:0").await else {
+            return ide_core::needs::skipped("ipv6", "no IPv6 loopback here");
+        };
         let url = format!("ws://[::1]:{}/socket", listener.local_addr().unwrap().port());
         let server = tokio::spawn(async move {
             let (stream, _) = listener.accept().await.unwrap();
