@@ -10173,7 +10173,9 @@ async fn delete_running_agent(no_load: bool) {
         #[cfg(windows)]
         let mut cmd = {
             let mut cmd = tokio::process::Command::new("cmd");
-            cmd.args(["/D", "/C", "echo ready>agent-ready & ping -n 30 127.0.0.1 >nul"]);
+            // By its path: `cargo test` adds a folder per native library to PATH, and cmd reads none longer than 8191.
+            let ping = r"%SystemRoot%\System32\ping.exe";
+            cmd.args(["/D", "/C", &format!("echo ready>agent-ready & {ping} -n 30 127.0.0.1 >nul")]);
             cmd
         };
         ide_core::process::prepare(cmd.as_std_mut());
