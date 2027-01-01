@@ -2,11 +2,11 @@
 //! revisions on the server after the ones checked out; Working Copies, what each checkout is; and the browser of a
 //! repository, with the history and the text of what is selected.
 
-use super::Git;
 use crate::app::locale;
 use crate::shell::workspace::Workspace;
 use crate::ui::ctxpop::{self, Row};
 use crate::ui::theme::{self, metrics};
+use crate::vcs::git::Git;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, WindowExt as _};
@@ -486,7 +486,7 @@ impl WorkingCopies {
         window.defer(cx, move |window, cx| {
             window.close_dialog(cx);
             if let CopyAction::Branches = action {
-                super::svnbranches::open_branches(git, root, window, cx);
+                super::branches::open_branches(git, root, window, cx);
                 return;
             }
             git.update(cx, |g, cx| match action {
