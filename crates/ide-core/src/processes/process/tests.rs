@@ -5,19 +5,20 @@ use super::*;
 fn startup_raises_the_soft_file_limit_in_a_child_process() {
     const CHILD_FLAG: &str = "OPENIDEA_TEST_RAISE_NOFILE_CHILD";
     if std::env::var_os(CHILD_FLAG).is_none() {
+        // libtest names a test without the crate.
+        let (_, module) = module_path!().split_once("::").unwrap();
         let result = Command::new("sh")
-            .args([
-                "-c",
-                r#"ulimit -Sn 64 && exec "$0" --exact process::tests::startup_raises_the_soft_file_limit_in_a_child_process"#,
-            ])
+            .args(["-c", r#"ulimit -Sn 64 && exec "$0" --exact "$1""#])
             .arg(std::env::current_exe().unwrap())
+            .arg(format!("{module}::startup_raises_the_soft_file_limit_in_a_child_process"))
             .env(CHILD_FLAG, "1")
             .output()
             .unwrap();
+        let output = String::from_utf8_lossy(&result.stdout);
+        // A name that matches no test also exits with 0.
         assert!(
-            result.status.success(),
-            "{}\n{}",
-            String::from_utf8_lossy(&result.stdout),
+            result.status.success() && output.contains("1 passed"),
+            "{output}\n{}",
             String::from_utf8_lossy(&result.stderr)
         );
         return;

@@ -23,22 +23,23 @@ enum Scope {
 /// (`com.acme.Outer$Inner`), as Gradle, Surefire and the JUnit runner take it.
 pub fn targets(text: &str, kotlin: bool) -> Vec<Target> {
     static TEST: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^@(?:[\w.]+\.)?(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b").unwrap()
+        Regex::new(r"^@(?:[\w.]+\.)?(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b")
+            .expect("a valid pattern")
     });
-    static NESTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^@(?:[\w.]+\.)?Nested\b").unwrap());
+    static NESTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^@(?:[\w.]+\.)?Nested\b").expect("a valid pattern"));
     static CLASS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"^(?:(?:@[\w.]+(?:\((?:[^()]|\([^()]*\))*\))?|public|private|protected|internal|abstract|final|open|static",
             r"|sealed|non-sealed|strictfp|data|inner|value|annotation|enum|expect|actual|fun)\s+)*",
             r"(?:class|object|interface|enum|record|@interface)\s+(`[^`]+`|[\w$]+)",
         ))
-        .unwrap()
+        .expect("a valid pattern")
     });
     static FUN: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\bfun\s+(?:<[^>]*>\s*)?(?:`([^`]+)`|([\w$]+))").unwrap());
-    static VOID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bvoid\s+([\w$]+)").unwrap());
+        LazyLock::new(|| Regex::new(r"\bfun\s+(?:<[^>]*>\s*)?(?:`([^`]+)`|([\w$]+))").expect("a valid pattern"));
+    static VOID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bvoid\s+([\w$]+)").expect("a valid pattern"));
     static MEMBER: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\b(?:fun|val|var|init|companion|typealias)\b").unwrap());
+        LazyLock::new(|| Regex::new(r"\b(?:fun|val|var|init|companion|typealias)\b").expect("a valid pattern"));
     let method = if kotlin { &FUN } else { &VOID };
 
     let code = blank(text, kotlin);

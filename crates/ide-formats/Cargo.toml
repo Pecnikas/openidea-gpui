@@ -28,6 +28,10 @@ fancy-regex = "0.21"
 regex.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false }
 
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
+
 [dev-dependencies]
 ide-core.workspace = true
 ignore.workspace = true

@@ -1,5 +1,5 @@
 //! What the shown task changed, in the session itself: a strip above the composer that lists its files with Review,
-//! Rollback All and Accept All (`SessionComposer.tsx`), and the summary under each message of what its turn changed.
+//! Rollback All and Accept All, and the summary under each message of what its turn changed.
 
 use super::rollback_paths;
 use crate::ai::agent::{AgentPanel, busy, icon_button};

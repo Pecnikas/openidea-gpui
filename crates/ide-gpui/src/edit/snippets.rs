@@ -2,7 +2,6 @@
 
 pub mod postfixscan;
 pub mod postfixtypes;
-pub mod snippet;
 pub mod templates;
 pub mod tplui;
 pub mod varname;
