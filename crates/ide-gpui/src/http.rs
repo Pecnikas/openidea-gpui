@@ -10,3 +10,8 @@ pub mod httpintent;
 pub mod httpjson;
 pub mod httpmove;
 pub mod httpnav;
+
+/// A pattern of this area, each a literal.
+fn regex(pattern: &str) -> regex::Regex {
+    regex::Regex::new(pattern).expect("a constant pattern")
+}

@@ -362,7 +362,7 @@ impl Default for Settings {
     }
 }
 
-/// IDEA's keymap for the OS (`src/platform/keymaps/`).
+/// IDEA's keymap for the OS.
 fn default_keymap() -> &'static str {
     if cfg!(target_os = "macos") { "intellij-macos" } else { "intellij-windows" }
 }

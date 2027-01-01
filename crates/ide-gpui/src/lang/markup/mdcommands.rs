@@ -2,9 +2,10 @@
 //! any code block runs on its own when it is a command the IDE knows. The gutter part is in `decor.rs`.
 
 use crate::app::locale;
-use crate::edit::actions::line_start;
 use ide_core::settings::MarkdownCommandDirectory;
 use ide_run::RunConfig;
+use ide_text::line_end;
+use ide_text::line_start;
 use regex::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -226,7 +227,7 @@ fn fenced_lines(text: &str, block: Node) -> Vec<String> {
     let closing = children.iter().filter(|n| n.kind() == "fenced_code_block_delimiter").nth(1);
     let to = closing.map_or(content.end_byte(), |n| line_start(text, n.start_byte()));
     while at < to {
-        let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+        let end = line_end(text, at);
         let marker = markers.iter().filter(|m| (at..=end).contains(&m.start_byte())).map(|m| m.end_byte()).max();
         let mut from = marker.unwrap_or(at).clamp(at, end);
         while from < end && is_blank(bytes[from]) && column(text, from + 1) <= fence {

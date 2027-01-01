@@ -27,7 +27,7 @@ fn the_kit_reads_the_islands_palettes_and_switches_at_run_time(cx: &mut TestAppC
         assert_eq!(cx.theme().highlight_theme.style.editor_background, Some(dark.island));
         assert!(theme::is_dark(cx));
         assert_eq!(cx.theme().font_family.as_ref(), theme::UI_FONT);
-        assert_eq!(cx.theme().mono_font_family.as_ref(), theme::CODE_FONT);
+        assert_eq!(cx.theme().mono_font_family.as_ref(), "JetBrains Mono");
     });
 }
 

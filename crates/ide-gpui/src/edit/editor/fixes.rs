@@ -139,8 +139,6 @@ impl DocView {
         });
     }
 
-    /// The imports a completion brings along: edits above the inserted text, applied as ordinary typing.
-    /// shortcut: an edit at or after the insertion is dropped; servers put imports above it.
     /// A completion accepted before its resolve answered (vtsls sends auto-imports only there): its edits are asked
     /// for now and added above the inserted text (`before..end`) when they come, unless the text up to its end changed
     /// since: an edit above it, or the accept undone.
@@ -172,6 +170,8 @@ impl DocView {
         .detach();
     }
 
+    /// The imports a completion brings along: edits above the inserted text, applied as ordinary typing.
+    /// shortcut: an edit at or after the insertion is dropped; servers put imports above it.
     pub(super) fn add_edits(
         &mut self,
         mut edits: Vec<ide_core::TextEdit>,

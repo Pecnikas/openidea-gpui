@@ -1,4 +1,4 @@
-//! The names a Go table test gives its subtests (upstream `features/run/goTableCases.ts`): rows with or without field
+//! The names a Go table test gives its subtests: rows with or without field
 //! names, and names put together with `+` or `fmt.Sprintf`. A name that isn't known without running the test is left
 //! out.
 

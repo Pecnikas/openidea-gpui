@@ -1,6 +1,5 @@
-//! The status bar as the web one: breadcrumbs and the notice on the left, the widgets of the active
-//! file and the background tasks on the right (lowest priority first), the ones that do not fit in a
-//! "..." popup, and a popup per widget.
+//! The status bar: breadcrumbs and the notice on the left, the widgets of the active file and the background tasks on
+//! the right (lowest priority first), the ones that do not fit in a "..." popup, and a popup per widget.
 
 use crate::backend::{Backend, BackendEvent};
 use crate::code::lsp::Intel;
@@ -31,6 +30,8 @@ const DONE_LINGER: Duration = Duration::from_millis(600);
 /// A task that ends sooner (a language server's work per keystroke) never reaches the bar.
 const SHOW_DELAY: Duration = Duration::from_millis(500);
 /// The YAML server may still be starting: the schema widget asks again this often, this many times.
+/// How often the MCP widget looks at the server.
+const MCP_POLL: Duration = Duration::from_secs(2);
 const SCHEMA_RETRY: Duration = Duration::from_secs(2);
 const SCHEMA_TRIES: u32 = 30;
 /// Rows of the schema popup; the filter finds the rest.
@@ -139,15 +140,15 @@ impl Item {
     }
 }
 
-/// Whether `appearance.statusBarWidgets` shows the memory indicator (hidden by default, as on the web).
+/// Whether `appearance.statusBarWidgets` shows the memory indicator (hidden by default).
 fn memory_shown(cx: &App) -> bool {
     Backend::appearance(cx)
         .and_then(|a| a.status_bar_widgets.get(crate::shell::memory::WIDGET).copied())
         .unwrap_or(false)
 }
 
-/// The items that go into the overflow popup: the lowest priorities first, until the rest and the
-/// button fit (`overflowingStatusItems` of the web version). Empty items take no room.
+/// The items that go into the overflow popup: the lowest priorities first, until the rest and the button fit. Empty
+/// items take no room.
 pub fn overflowing(items: &[(Item, f32)], available: f32, gap: f32, more: f32) -> HashSet<Item> {
     let shown: Vec<_> = items.iter().filter(|(_, w)| *w > 0.).collect();
     let mut total: f32 = shown.iter().map(|(_, w)| w + gap).sum();
@@ -484,7 +485,7 @@ impl StatusBar {
                 {
                     break;
                 }
-                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                cx.background_executor().timer(MCP_POLL).await;
             }
         }));
     }
@@ -1963,7 +1964,7 @@ impl StatusBar {
         .detach();
     }
 
-    /// How many projects the MCP server serves without a window (`BackgroundStatus.tsx`); a click lists them.
+    /// How many projects the MCP server serves without a window; a click lists them.
     fn background_item(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         if self.background.is_empty() {
             return None;
@@ -2047,7 +2048,7 @@ impl StatusBar {
         )
     }
 
-    /// Agent tasks waiting for the user and running (`AgentsStatus.tsx`); a click opens the one that needs the user most.
+    /// Agent tasks waiting for the user and running; a click opens the one that needs the user most.
     fn agents(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let p = *theme::palette(cx);
         let ws = self.workspace.upgrade()?;

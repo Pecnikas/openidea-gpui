@@ -6,6 +6,7 @@
 //! `request` (`command`, `arguments`), `response` (`request_seq`, `success`,
 //! `command`, `message`, `body`) or `event` (`event`, `body`).
 
+use ide_core::redact::PROGRAM_OUTPUT;
 use ide_jsonrpc::framing;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
@@ -155,7 +156,7 @@ impl Connection {
             let mut reader = BufReader::new(reader);
             let mut noise = |line: &[u8]| {
                 let text = ide_jsonrpc::output::decode(line);
-                tracing::warn!("dap: output outside the protocol: {text}");
+                tracing::warn!(target: PROGRAM_OUTPUT, "dap: output outside the protocol: {text}");
                 on_output(text);
             };
             loop {

@@ -1,4 +1,4 @@
-//! The Plots tool window, as `features/plots` of the web version (PyCharm's SciView): matplotlib figures that
+//! The Plots tool window (PyCharm's SciView): matplotlib figures that
 //! Python runs, debug sessions and the Python Console show with `plt.show()`. The host points matplotlib at
 //! its backend (`ide_run::plots`), which saves each figure as a PNG and reports it as `PlotAdded`; the
 //! selected figure shows large beside a column of thumbnails. A new figure selects itself and brings the

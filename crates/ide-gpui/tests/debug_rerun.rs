@@ -41,8 +41,8 @@ fn a_rerun_waits_for_the_program_of_the_ended_session_instead_of_asking(cx: &mut
         std::env::set_var("FAKE_DAP_DIR", &state);
     }
 
-    let manifest = b"[package]\nname = \"slowexit\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
-    let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/main.rs", PROGRAM.as_bytes())]);
+    let manifest = common::debuggable_manifest("slowexit");
+    let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest.as_bytes()), ("src/main.rs", PROGRAM.as_bytes())]);
     rig.trust();
     let config = RunConfig {
         id: "test:cargo".into(),
