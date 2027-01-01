@@ -1,7 +1,8 @@
 //! The plugins' items in the status bar: those their manifests declare, and what their running code puts in place of them.
 
-use super::ui::{self, RunCommand};
+use super::RunCommand;
 use super::when;
+use crate::plugins::ui;
 use crate::shell::statusbar::StatusBar;
 use crate::ui::ctxpop::{self, Row};
 use crate::ui::theme::{self, metrics};

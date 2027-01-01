@@ -1,8 +1,9 @@
 //! What plugins add to Run and Debug output: highlight rules and links that run one of their commands. The host
 //! validated the patterns; the plugin never sees the output, only the text of a link that was clicked.
 
-use super::ui::{self, RunCommand};
+use super::RunCommand;
 use crate::exec::links::{self, Link};
+use crate::plugins::ui;
 use alacritty_terminal::vte::ansi::NamedColor;
 use gpui_kit::*;
 use ide_host::plugins::PluginHost;
@@ -107,7 +108,7 @@ pub fn rules(window: &Arc<str>, cx: &App) -> Arc<Rules> {
 }
 
 /// Reads the rules of the plugins `window` has again.
-pub(super) fn refresh(window: &Arc<str>, plugins: &PluginHost, cx: &mut App) {
+pub(in crate::plugins) fn refresh(window: &Arc<str>, plugins: &PluginHost, cx: &mut App) {
     let compile = |pattern: &str, ignore| RegexBuilder::new(pattern).case_insensitive(ignore).build().ok();
     let looks = plugins.console_rules().into_iter().filter(|(plugin, _)| ui::runs(plugin, window, cx));
     let looks = looks.flat_map(|(_, rules)| rules).filter(|r| r.enabled);

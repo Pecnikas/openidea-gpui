@@ -320,7 +320,7 @@ fn index_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
         true,
         |_, _| (),
         |_, _, _, ()| async { Ok(()) },
-        |v, _, cx| super::navigation::edited(&v.backend, &v.path, cx),
+        |v, _, cx| crate::plugins::navigation::edited(&v.backend, &v.path, cx),
     );
     view.decor.put(Slot::Indexing, task);
 }
@@ -330,7 +330,7 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     actions_later(view, Duration::ZERO, LATE_RETRIES, cx);
     index_later(view, Duration::ZERO, cx);
     // Edits that were dropped with the tab are not in the file.
-    cx.on_release(|v, cx| super::navigation::edited(&v.backend, &v.path, cx)).detach();
+    cx.on_release(|v, cx| crate::plugins::navigation::edited(&v.backend, &v.path, cx)).detach();
 }
 
 pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
