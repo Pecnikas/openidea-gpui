@@ -1,7 +1,6 @@
-//! Languages & Frameworks › Rust (web: `settings/languages/LanguagePages.tsx` `RustPage`). Writing a
-//! `languages.*` key reconfigures the project's language servers (`ide_host::ops::project::
-//! set_settings`): rust-analyzer restarts with the new check command, on-save check and rustfmt
-//! arguments.
+//! Languages & Frameworks › Rust. Writing a `languages.*` key reconfigures the project's language servers
+//! (`ide_host::ops::project:: set_settings`): rust-analyzer restarts with the new check command, on-save check and
+//! rustfmt arguments.
 
 use crate::config::settings::pages::sdk_picker;
 use crate::config::settings::{Opt, PageSpec, Section, groups};

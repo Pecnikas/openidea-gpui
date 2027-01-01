@@ -639,7 +639,7 @@ impl JdbcPool {
     }
 }
 
-fn decode(data: &[u8], sql: &str, elapsed_ms: f64) -> IdeResult<QueryResult> {
+pub(crate) fn decode(data: &[u8], sql: &str, elapsed_ms: f64) -> IdeResult<QueryResult> {
     let mut input = Cursor::new(data);
     fn bytes<const N: usize>(input: &mut Cursor<&[u8]>) -> IdeResult<[u8; N]> {
         let mut buf = [0; N];

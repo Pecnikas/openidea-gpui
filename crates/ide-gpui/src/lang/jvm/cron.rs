@@ -317,14 +317,14 @@ pub fn scheduled(text: &str) -> Vec<Literal<'_>> {
         Regex::new(
             r"(?m)^[ \t]*import\s+(org\.springframework\.scheduling\.annotation|io\.quarkus\.scheduler)\.(?:Scheduled\b|\*)",
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
     // Comments, text blocks, strings and characters are matched whole, so nothing inside them counts.
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?s)/\*.*?\*/|//[^\n]*|""".*?"""|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|@Scheduled\s*\(|\bcron\s*=|[()]|[^\s\w]|\w+"#,
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
     if !text.contains("@Scheduled") {
         return Vec::new();

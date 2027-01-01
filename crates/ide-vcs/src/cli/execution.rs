@@ -1,6 +1,5 @@
 //! Whether Git may run what a repository names, and which Git runs, for the work on this thread.
 
-use crate::api::Repo;
 use std::path::Path;
 
 /// What git started on this thread may do, and which executable it is.
@@ -52,7 +51,7 @@ pub(crate) fn scoped_git_executable() -> Option<std::sync::Arc<Path>> {
 thread_local! { static OPENING_GIT: std::cell::RefCell<Option<std::sync::Arc<Path>>> = const { std::cell::RefCell::new(None) }; }
 
 /// Runs `f` with `git` (a project's Path to Git executable; `None` for the default) as the git
-/// executable of every [`Repo`] opened in it on this thread, and of [`init`]: for work on behalf
+/// executable of every [`Repo`](crate::Repo) opened in it on this thread, and of [`init`](crate::init): for work on behalf
 /// of a project that opens its own repositories. It grants no execution.
 pub fn with_git_executable<T>(git: Option<&Path>, f: impl FnOnce() -> T) -> T {
     struct Restore(Option<std::sync::Arc<Path>>);
@@ -68,27 +67,4 @@ pub fn with_git_executable<T>(git: Option<&Path>, f: impl FnOnce() -> T) -> T {
 
 pub(crate) fn opening_git_executable() -> Option<std::sync::Arc<Path>> {
     OPENING_GIT.with(|opening| opening.borrow().clone())
-}
-
-impl Repo {
-    /// Whether git may run what the repository's config names (hooks, filters, the fsmonitor,
-    /// signature verifiers, a promisor) and use the configured git executable. A repository
-    /// starts without it: only a caller that knows the project is trusted grants it.
-    pub fn set_execution_allowed(&self, allowed: bool) {
-        let _scope = self.execution_scope();
-        if self.execution_allowed.swap(allowed, std::sync::atomic::Ordering::AcqRel) != allowed {
-            *self.mailmaps.lock().unwrap_or_else(|p| p.into_inner()) = None;
-        }
-    }
-    /// The git executable from this repository's project settings (`None` or empty: the default,
-    /// see [`set_default_git_executable`]). A relative path resolves against the worktree root.
-    /// Used only while execution is allowed.
-    pub fn set_git_executable(&self, path: Option<&Path>) {
-        let path = path.filter(|p| !p.as_os_str().is_empty()).map(std::sync::Arc::from);
-        *self.git_executable.write().unwrap_or_else(|p| p.into_inner()) = path;
-    }
-    pub(crate) fn execution_scope(&self) -> ExecutionScope {
-        let git = self.git_executable.read().unwrap_or_else(|p| p.into_inner()).clone();
-        ExecutionScope::enter_with(self.execution_allowed.load(std::sync::atomic::Ordering::Acquire), git)
-    }
 }

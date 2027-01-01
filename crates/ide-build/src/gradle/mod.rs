@@ -3,10 +3,11 @@
 //! `gradle tasks --all` (after a sync; until then the usual tasks of the
 //! applied plugins are shown).
 
-pub(crate) mod gradle_deps;
+pub(crate) mod android_plugin;
 mod isolated_projects;
 mod linked;
 mod reported;
+pub(crate) mod reported_android;
 mod script;
 mod settings;
 #[cfg(test)]

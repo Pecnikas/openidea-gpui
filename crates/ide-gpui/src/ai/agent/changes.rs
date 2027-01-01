@@ -1,6 +1,6 @@
-//! A task's changes (`ChangesTab.tsx`): the files it changed in its last turn, since it started, or by commit for a
-//! worktree task; each opens in a read-only diff, selected ones (or all) roll back, and a worktree task's changes are
-//! accepted into the project's checkout.
+//! A task's changes: the files it changed in its last turn, since it started, or by commit for a worktree task; each
+//! opens in a read-only diff, selected ones (or all) roll back, and a worktree task's changes are accepted into the
+//! project's checkout.
 
 pub mod diffcomments;
 pub mod review;

@@ -1,7 +1,7 @@
-//! Submodules (`changeModules.ts`): each submodule is a repository of its own next to the project's. A commit goes
-//! to the repository that owns each file (a submodule before the parent, so the parent can take its new pointer);
-//! the parent shows a moved submodule as a change of its own (the pointer); Update Project brings detached
-//! submodules to the commit the parent records, and initializes the ones never checked out.
+//! Submodules: each submodule is a repository of its own next to the project's. A commit goes to the repository that
+//! owns each file (a submodule before the parent, so the parent can take its new pointer); the parent shows a moved
+//! submodule as a change of its own (the pointer); Update Project brings detached submodules to the commit the parent
+//! records, and initializes the ones never checked out.
 
 use super::Git;
 use gpui_kit::*;

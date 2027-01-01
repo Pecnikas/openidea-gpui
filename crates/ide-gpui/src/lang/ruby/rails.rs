@@ -69,7 +69,7 @@ static PLURALS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         (r"^(ax|test)is$", "${1}es"),
         (r"s?$", "s"),
     ]
-    .map(|(rule, plural)| (Regex::new(rule).unwrap(), plural))
+    .map(|(rule, plural)| (Regex::new(rule).expect("a valid pattern"), plural))
     .into()
 });
 
@@ -106,7 +106,7 @@ pub fn controller_name(resource: &str) -> String {
 
 fn rails_file(path: &str) -> Option<RailsFile> {
     static APP: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(.*)/app/(controllers|views|helpers|models)/(.+)$").unwrap());
+        LazyLock::new(|| Regex::new(r"^(.*)/app/(controllers|views|helpers|models)/(.+)$").expect("a valid pattern"));
     let m = APP.captures(path)?;
     let (root, dir, rest) = (m[1].to_owned(), &m[2], &m[3]);
     match dir {
@@ -132,8 +132,9 @@ fn rails_file(path: &str) -> Option<RailsFile> {
     }
 }
 
-static DEF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*def\s+(?:self\.)?([A-Za-z_]\w*[!?]?)").unwrap());
-static CLASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*class\s").unwrap());
+static DEF: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*def\s+(?:self\.)?([A-Za-z_]\w*[!?]?)").expect("a valid pattern"));
+static CLASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*class\s").expect("a valid pattern"));
 
 /// The method whose `def` is nearest above byte `offset` (the action at the caret).
 pub fn action_at(text: &str, offset: usize) -> Option<String> {
@@ -256,11 +257,11 @@ pub fn targets(path: &Path, text: &str, offset: usize) -> Vec<Target> {
                 .collect();
             // A module may prefix its tables with its name: `Admin::User` is in `admin_users` or `users`.
             let tables: Vec<String> = resources.iter().map(|t| regex::escape(&t.replace('/', "_"))).collect();
-            let migration = Regex::new(&format!(r"^\d+_\w*(?:create|to)_(?:{})\.rb$", tables.join("|"))).unwrap();
+            let migration = Regex::new(&format!(r"^\d+_\w*(?:create|to)_(?:{})\.rb$", tables.join("|"))).ok();
             let migrations = list(&format!("{root}/db/migrate"))
                 .unwrap_or_default()
                 .into_iter()
-                .filter(|n| migration.is_match(n))
+                .filter(|n| migration.as_ref().is_some_and(|m| m.is_match(n)))
                 .map(|n| target(format!("{root}/db/migrate/{n}"), Group::Migration));
             resources.iter().flat_map(|r| controller(&root, r, None)).chain(migrations).collect()
         }
@@ -285,24 +286,27 @@ pub enum Reference {
 }
 
 static CALLBACK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*(?:(?:prepend|append|skip)_)?(?:before|after|around)_[a-z_]+\b|^\s*(?:helper_method|validate|rescue_from|after_commit|after_rollback)\b").unwrap()
+    Regex::new(r"^\s*(?:(?:prepend|append|skip)_)?(?:before|after|around)_[a-z_]+\b|^\s*(?:helper_method|validate|rescue_from|after_commit|after_rollback)\b").expect("a valid pattern")
 });
-static SYMBOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[^\w:]):([A-Za-z_]\w*[!?]?)").unwrap());
+static SYMBOL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[^\w:]):([A-Za-z_]\w*[!?]?)").expect("a valid pattern"));
 /// `if: :a`, `:unless => :a`, `if: [:a, :b]`; the call may have started on a line above.
 static CONDITION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(^|[^\w:.@$])(?:(?:if|unless):|:(?:if|unless)\s*=>)\s*(?::[A-Za-z_]\w*[!?]?|\[\s*:[A-Za-z_]\w*[!?]?(?:\s*,\s*:[A-Za-z_]\w*[!?]?)*)",
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
-static ACTION_STRING: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(["'])((?:[a-z0-9_]+/)*[a-z0-9_]+)#([a-z_]\w*[!?]?)["']"#).unwrap());
+static ACTION_STRING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(["'])((?:[a-z0-9_]+/)*[a-z0-9_]+)#([a-z_]\w*[!?]?)["']"#).expect("a valid pattern")
+});
 static RESOURCES: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*(resources?)\s+((?::[a-z_]\w*\s*,\s*)*:[a-z_]\w*)").unwrap());
-static RESOURCE_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":([a-z_]\w*)").unwrap());
+    LazyLock::new(|| Regex::new(r"^\s*(resources?)\s+((?::[a-z_]\w*\s*,\s*)*:[a-z_]\w*)").expect("a valid pattern"));
+static RESOURCE_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":([a-z_]\w*)").expect("a valid pattern"));
 
 static NAMESPACE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^\s*(?:namespace\s*\(?\s*[:"']([a-z_]\w*)|scope\b.*\bmodule:\s*[:"']([a-z_][\w/]*))"#).unwrap()
+    Regex::new(r#"^\s*(?:namespace\s*\(?\s*[:"']([a-z_]\w*)|scope\b.*\bmodule:\s*[:"']([a-z_][\w/]*))"#)
+        .expect("a valid pattern")
 });
 
 /// The controller folder the `namespace :admin` and `scope module: :admin` blocks around byte `line_start` of a
@@ -374,8 +378,9 @@ pub fn reference_at(text: &str, offset: usize, routes: bool) -> Option<Reference
         return None;
     }
     let callback = CALLBACK.is_match(line);
-    let in_condition =
-        |at: usize| CONDITION.captures_iter(line).any(|m| m.get(1).unwrap().end() < at && at < m.get(0).unwrap().end());
+    let in_condition = |at: usize| {
+        CONDITION.captures_iter(line).any(|m| m.get(1).is_some_and(|open| open.end() < at) && at < m.get_match().end())
+    };
     for m in SYMBOL.captures_iter(line) {
         let (whole, lead) = (m.get(0)?, m.get(1)?);
         let at = whole.start() + lead.len();
@@ -389,7 +394,8 @@ pub fn reference_at(text: &str, offset: usize, routes: bool) -> Option<Reference
 /// `config/routes.rb` or a file of `config/routes/`.
 pub fn is_routes(path: &Path) -> Option<PathBuf> {
     let s = path.to_string_lossy().replace('\\', "/");
-    static ROUTES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/config/routes(?:/[^/]+)?\.rb$").unwrap());
+    static ROUTES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"/config/routes(?:/[^/]+)?\.rb$").expect("a valid pattern"));
     ROUTES.find(&s).map(|m| PathBuf::from(&s[..m.start()]))
 }
 
@@ -409,7 +415,8 @@ fn method(path: &Path, text: &str, name: &str) -> Option<(PathBuf, u32, String)>
         return Some((path.to_path_buf(), line, name.to_owned()));
     }
     let s = path.to_string_lossy().replace('\\', "/");
-    static APP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.*)/app/(controllers|models)/").unwrap());
+    static APP: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(.*)/app/(controllers|models)/").expect("a valid pattern"));
     let m = APP.captures(&s)?;
     let base = match &m[2] {
         "models" => format!("{}/app/models/application_record.rb", &m[1]),
