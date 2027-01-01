@@ -15,10 +15,12 @@ pub fn is_void(name: &str) -> bool {
 }
 
 static TAG: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"<!--(?s:.*?)-->|<(/?)([A-Za-z][\w:.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(/?)>"#).unwrap()
+    Regex::new(r#"<!--(?s:.*?)-->|<(/?)([A-Za-z][\w:.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(/?)>"#)
+        .expect("a valid pattern")
 });
-static ATTR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"([^\s=/>"']+)(?:\s*=(?:\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?)?"#).unwrap());
+static ATTR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"([^\s=/>"']+)(?:\s*=(?:\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?)?"#).expect("a valid pattern")
+});
 
 struct Attr {
     name: Range<usize>,
@@ -42,14 +44,14 @@ fn attributes(masked: &str, within: Range<usize>) -> Vec<Attr> {
     let place = |m: regex::Match| within.start + m.start()..within.start + m.end();
     ATTR.captures_iter(&masked[within.clone()])
         .map(|c| {
-            let range = place(c.get(0).unwrap());
+            let range = place(c.get(0).expect("the whole match"));
             let (value, quote) = match (c.get(2), c.get(3), c.get(4)) {
                 (Some(v), ..) => (Some(place(v)), "\""),
                 (_, Some(v), _) => (Some(place(v)), "'"),
                 (.., Some(v)) => (Some(place(v)), ""),
                 _ => (c[0].ends_with('=').then_some(range.end..range.end), ""),
             };
-            Attr { name: place(c.get(1).unwrap()), value, quote, range }
+            Attr { name: place(c.get(1).expect("every attribute has a name")), value, quote, range }
         })
         .collect()
 }
@@ -80,7 +82,7 @@ pub fn enclosing(source: &str, pos: usize, language: &str) -> Option<Tag> {
     };
     let mut at = 0;
     while let Some(c) = TAG.captures_at(&text, at) {
-        let range = c.get(0).unwrap().range();
+        let range = c.get(0).expect("the whole match").range();
         at = range.end;
         let Some(name) = c.get(2) else { continue };
         let label = name.as_str();
@@ -100,7 +102,7 @@ pub fn enclosing(source: &str, pos: usize, language: &str) -> Option<Tag> {
         if range.start > pos && !stack.iter().any(|t| t.range.start <= pos) {
             break;
         }
-        let attrs = attributes(&text, c.get(3).unwrap().range());
+        let attrs = attributes(&text, c.get(3).expect("a tag with a name has this group").range());
         let tag = Tag { name: name.range(), range: range.clone(), attrs, close: None };
         if !c[4].is_empty() || is_void(label) {
             finish(tag, range.end);
@@ -122,14 +124,14 @@ pub fn enclosing(source: &str, pos: usize, language: &str) -> Option<Tag> {
 /// The edits that apply `abbreviation` to `tag`: a leading name renames the element, `.class` adds classes, `#id` and
 /// `[attr=value]` set attributes. `None` when the abbreviation is not a single element.
 pub fn update(source: &str, language: &str, tag: &Tag, abbreviation: &str) -> Option<Vec<(Range<usize>, String)>> {
-    static BRACKETS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[[^\]]*\]").unwrap());
+    static BRACKETS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[[^\]]*\]").expect("a valid pattern"));
     let abbr = abbreviation.trim();
     if abbr.is_empty() || BRACKETS.replace_all(abbr, "").contains(['>', '+', '^', '*', '{']) {
         return None;
     }
     let html = super::call("html", json!({ "abbr": abbr }));
     let html = html.as_str()?;
-    let made = TAG.captures(html).filter(|c| c.get(0).unwrap().start() == 0 && c.get(2).is_some())?;
+    let made = TAG.captures(html).filter(|c| c.get(0).expect("the whole match").start() == 0 && c.get(2).is_some())?;
     let text = masked(language, source);
     let old_name = &source[tag.name.clone()];
     let name = if abbr.starts_with(|c: char| c.is_ascii_alphabetic()) { &made[2] } else { old_name };
@@ -139,7 +141,7 @@ pub fn update(source: &str, language: &str, tag: &Tag, abbreviation: &str) -> Op
     }
     // Names are case-insensitive; the last of `[ID=a id=b]` wins, at the place of the first.
     let mut wanted: Vec<(String, Attr)> = Vec::new();
-    for attr in attributes(html, made.get(3).unwrap().range()) {
+    for attr in attributes(html, made.get(3).expect("a tag with a name has this group").range()) {
         let key = html[attr.name.clone()].to_ascii_lowercase();
         match wanted.iter_mut().find(|(k, _)| *k == key) {
             Some(same) => same.1 = attr,

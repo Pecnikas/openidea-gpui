@@ -127,7 +127,7 @@ impl Repo {
             }
         };
         match operation {
-            RebaseEditorOperation::Start { .. } => unreachable!(),
+            RebaseEditorOperation::Start { .. } => unreachable!("handled above"),
             RebaseEditorOperation::Continue { stage } => ops::continue_op(self, stage, run),
             RebaseEditorOperation::Skip => ops::skip_op(self, run),
         }

@@ -13,7 +13,7 @@ pub use replay::{replayed, without_queries};
 use crate::app::serial::Serial;
 use crate::backend::{Backend, BackendEvent};
 use crate::exec::links::{self, Link};
-use crate::plugins::console::Look;
+use crate::plugins::ui::console::Look;
 use crate::shell::workspace::Workspace;
 use crate::terminal::findbar::{Closed, FindBar};
 use crate::ui::ctxpop;
@@ -976,9 +976,9 @@ impl TermView {
         (!own).then_some(line)
     }
 
-    fn rules(&self, cx: &App) -> Option<Arc<crate::plugins::console::Rules>> {
+    fn rules(&self, cx: &App) -> Option<Arc<crate::plugins::ui::console::Rules>> {
         let window = self.plugin_rules.as_ref()?;
-        Some(crate::plugins::console::rules(window, cx)).filter(|r| !r.is_empty())
+        Some(crate::plugins::ui::console::rules(window, cx)).filter(|r| !r.is_empty())
     }
 
     /// How plugins want the cells on screen to look, by grid line and column.
@@ -1876,8 +1876,9 @@ impl Layout {
         }
         if let Layout::Split { children, .. } = self
             && children.len() == 1
+            && let Some(only) = children.pop()
         {
-            *self = children.pop().unwrap();
+            *self = only;
         }
     }
 }
@@ -2382,10 +2383,10 @@ impl TermPanel {
             let (sink, view) = (tab.sink.clone(), tab.view.clone());
             let (held, ready) = std::sync::mpsc::channel::<String>();
             // What the shell writes before its earlier output is shown waits for it.
-            let live = std::sync::Arc::new(std::sync::Mutex::new(Some(held)));
+            let live = std::sync::Arc::new(parking_lot::Mutex::new(Some(held)));
             let gate = live.clone();
             let task = self.backend.call(cx, move |host, w| async move {
-                let output = Channel::new(move |chunk: String| match &*gate.lock().unwrap() {
+                let output = Channel::new(move |chunk: String| match &*gate.lock() {
                     Some(held) => held.send(chunk).unwrap_or_default(),
                     None => sink.send(chunk),
                 });
@@ -2398,7 +2399,7 @@ impl TermPanel {
                     Ok(attached) => {
                         view.update(cx, |v, cx| v.reset(cx));
                         sink.try_send(without_queries(&attached.buffered).into_owned());
-                        let mut gate = live.lock().unwrap();
+                        let mut gate = live.lock();
                         ready.try_iter().for_each(|chunk| sink.try_send(chunk));
                         *gate = None;
                     }

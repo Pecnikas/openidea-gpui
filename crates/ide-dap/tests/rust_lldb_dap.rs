@@ -423,3 +423,52 @@ async fn memory_of_a_slice_and_a_pointer_and_the_disassembly_follows_an_instruct
     manager.stop(s).await.unwrap();
     std::fs::remove_dir_all(&dir).ok();
 }
+
+const TESTS: &str = r#"#[cfg(test)]
+mod tests {
+    #[test]
+    fn other() {
+        println!("other ran");
+    }
+
+    #[test]
+    fn parse_a() {
+        println!("parse_a ran");
+    }
+}
+"#;
+
+/// The filter language of nextest (`-E`) means nothing to the test binary the debugger starts: a breakpoint in a test
+/// it leaves out is not reached, one in a selected test is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs cargo, cargo-nextest and lldb-dap"]
+async fn a_nextest_filterset_selects_the_tests_that_are_debugged() {
+    let _serial = SERIAL.lock().await;
+    let dir = project("nextest");
+    std::fs::write(dir.join("src/lib.rs"), TESTS).unwrap();
+    let list = |filter: &str| ["nextest", "list", "--message-format", "json", "-E", filter].map(str::to_owned);
+    let config = |filter: &str| LaunchConfig {
+        extra_json: Some(
+            serde_json::json!({ "cargo": { "args": ["test", "--no-run"], "nextestList": list(filter) }, "env": [] })
+                .to_string(),
+        ),
+        ..launch(&dir)
+    };
+    let (manager, owner, events) = manager();
+    let at = |line| Breakpoint { line, condition: None, ..bp("") };
+    manager.set_breakpoints("test", dir.join("src/lib.rs"), vec![at(4), at(9)]).await.unwrap();
+    let id = manager.start(config("test(parse)"), owner.clone()).await.expect("lldb-dap session starts");
+    let (s, thread) = events.stopped_after(0).await.expect("stops in the selected test");
+    assert_eq!(s, id);
+    let frames = manager.stack_trace(s, thread).await.unwrap();
+    assert_eq!(frames[0].line, 9, "{frames:?}");
+    let seen = events.0.lock().len();
+    manager.resume(s, thread).await.unwrap();
+    assert_eq!(events.stopped_after(seen).await, None, "the other test does not run");
+
+    let error = manager.start(config("test(nope)"), owner.clone()).await.unwrap_err();
+    assert!(error.message.contains("No test matches"), "{}", error.message);
+    let error = manager.start(config("test(nope"), owner).await.unwrap_err();
+    assert!(error.message.contains("expected close parenthesis"), "{}", error.message);
+    std::fs::remove_dir_all(&dir).ok();
+}

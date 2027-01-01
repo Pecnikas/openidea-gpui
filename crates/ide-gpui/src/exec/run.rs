@@ -52,6 +52,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
 actions!(run, [ClearConsole, ImportTests]);
@@ -61,14 +62,17 @@ static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::ne
     regex::Regex::new(
         r"(?:^|/)(?:\.openidea/run(?:\.local)?\.toml|Package\.swift|project\.pbxproj|[^/]+\.xcscheme|pubspec\.yaml|lib/main\.dart|package\.json|deno\.jsonc?|Cargo\.toml|gleam\.toml|build\.gradle(?:\.kts)?|pom\.xml|go\.(?:mod|work)|launchSettings\.json|[^/]+\.(?:cs|fs|vb)proj|pyproject\.toml|setup\.cfg|pytest\.ini|manage\.py|(?:GNU)?[Mm]akefile|\.?[Jj]ustfile|CMakeLists\.txt|CMakeCache\.txt|index-[^/]+\.json|meson\.build|intro-targets\.json)$",
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 /// The `SettingsChanged` key of an edited `run.local.toml`, which Git ignores: `FsChanged` leaves it out.
 const LOCAL_CONFIGS: &str = "run.local";
 const RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
-/// How long after a configure its own file changes (`.cmake` scripts, `CMakeLists.txt`) are ignored.
+/// How long after a configure a changed project file (`.cmake` scripts, `CMakeLists.txt`) may be its own work.
 const CONFIGURE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
 const CMAKE_RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(800);
+/// How many configures in a row may follow changes made while one ran: a project that writes another text into its own
+/// files each time would configure for ever.
+const CMAKE_FOLLOW_UPS: u8 = 3;
 /// How long a Flutter app gets to stop on its device before Stop signals `flutter run`.
 const FLUTTER_STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -159,13 +163,13 @@ struct CargoRerun {
     doctests: Option<RunConfig>,
 }
 
-type OutputSlot = std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<dyn Fn(OutputChunk) + Send + Sync>>>>;
+type OutputSlot = std::sync::Arc<parking_lot::Mutex<Option<std::sync::Arc<dyn Fn(OutputChunk) + Send + Sync>>>>;
 
 struct RunTab {
     automatic: Option<Rc<automation::Schedule>>,
     xcode_session: Option<ide_core::DebugSessionId>,
     xcresult: Option<xcresult::Bundle>,
-    flutter: Option<std::sync::Arc<std::sync::Mutex<crate::lang::mobile::flutter::Machine>>>,
+    flutter: Option<std::sync::Arc<parking_lot::Mutex<crate::lang::mobile::flutter::Machine>>>,
     /// The device a Flutter run went to.
     device: Option<String>,
     view: Entity<TermView>,
@@ -393,6 +397,11 @@ pub struct Run {
     cmake_serial: u64,
     /// When a CMake configure last ended: the files it wrote do not configure again.
     configure_ended: Option<std::time::Instant>,
+    /// The content of the CMake project files at their last change (`None`: removed), which tells an edit made while a
+    /// configure runs from a file that each configure writes again.
+    cmake_files: std::collections::HashMap<PathBuf, Option<u64>>,
+    /// The configures since the last change that no configure can have made.
+    cmake_follow_ups: u8,
     /// The configures that ran by themselves (`cmake::NEEDS_CONFIGURE`), so a failed one is not repeated.
     configured: std::collections::HashSet<String>,
     /// The compilation database clangd reads (the active CMake profile's build directory).
@@ -497,8 +506,12 @@ impl Run {
                     }
                 }
                 let dirs = this.cmake_build_dirs();
-                if !dirs.is_empty() && !this.configuring() && changed().any(|p| cmake::is_project_file(p, &dirs)) {
-                    this.schedule_cmake_reload(cx);
+                let changed: Vec<PathBuf> = match dirs.is_empty() {
+                    true => Vec::new(),
+                    false => changed().filter(|p| cmake::is_project_file(p, &dirs)).map(|p| p.0.clone()).collect(),
+                };
+                if !changed.is_empty() {
+                    this.cmake_files_changed(changed, cx);
                 }
             }
             _ => {}
@@ -552,6 +565,8 @@ impl Run {
             reload_request: 0,
             cmake_serial: 0,
             configure_ended: None,
+            cmake_files: Default::default(),
+            cmake_follow_ups: 0,
             configured: Default::default(),
             clangd_db: cmake::Database::default(),
             clangd_restarts: 0,
@@ -1282,13 +1297,55 @@ impl Run {
         cmake::configure_configs(&self.configs).into_iter().map(|c| cmake::build_directory(c, &root)).collect()
     }
 
+    /// Configures again for changed project files. While a configure runs, or right after it, they may be its own work:
+    /// then only for a file with other content than at its last change.
+    fn cmake_files_changed(&mut self, changed: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let own = self.configuring();
+        let read = cx.background_executor().spawn(async move {
+            let content = |p: &PathBuf| {
+                use std::hash::{DefaultHasher, Hash, Hasher};
+                let mut hasher = DefaultHasher::new();
+                std::fs::read(p).ok()?.hash(&mut hasher);
+                Some(hasher.finish())
+            };
+            changed.into_iter().map(|p| (content(&p), p)).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let files = read.await;
+            this.update(cx, |this, cx| {
+                let mut edited = false;
+                for (content, path) in files {
+                    edited |= this.cmake_files.insert(path, content) != Some(content);
+                }
+                if !own {
+                    this.cmake_follow_ups = 0;
+                } else if edited && this.cmake_follow_ups < CMAKE_FOLLOW_UPS {
+                    this.cmake_follow_ups += 1;
+                } else {
+                    return;
+                }
+                this.schedule_cmake_reload(cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// An edit of a `CMakeLists.txt` configures the project again in the background, once for a burst of saves,
-    /// as CLion reloads a CMake project on its changes.
+    /// as CLion reloads a CMake project on its changes. It waits for a configure that runs: that one may have read the
+    /// file before the edit.
     fn schedule_cmake_reload(&mut self, cx: &mut Context<Self>) {
         self.cmake_serial += 1;
         let serial = self.cmake_serial;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(CMAKE_RELOAD_AFTER).await;
+            loop {
+                cx.background_executor().timer(CMAKE_RELOAD_AFTER).await;
+                match this.read_with(cx, |this, _| this.cmake_serial == serial && this.configuring()) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(_) => return,
+                }
+            }
             this.update(cx, |this, cx| {
                 if this.cmake_serial != serial || !this.trusted(cx) {
                     return;
@@ -2328,7 +2385,7 @@ impl Run {
                         let mut runs =
                             runs.into_iter().map(|c| crate::exec::targets::with_rust_test_runner(c, nextest));
                         if testtree::framework_of(&rerun_of) == Some(testtree::Framework::Cargo) {
-                            let first = runs.next().unwrap();
+                            let Some(first) = runs.next() else { return };
                             let rerun = CargoRerun { original: rerun_of.clone(), doctests: runs.next() };
                             this.start_job(first, Job { cargo_rerun: Some(Rc::new(rerun)), ..Job::default() }, cx);
                         } else {
@@ -2443,7 +2500,7 @@ impl Run {
             return open.into_iter().for_each(|run| self.exited(run, None, cx));
         }
         for tab in self.tabs.iter().filter(|t| t.exit.is_none()) {
-            let (Some(run), Some(output)) = (tab.id.get(), tab.output.lock().unwrap().clone()) else { continue };
+            let (Some(run), Some(output)) = (tab.id.get(), tab.output.lock().clone()) else { continue };
             // Test results and reports were built from the output so far, which must not count twice.
             let replay = tab.tests.is_none();
             let (live, view) = (output.clone(), tab.view.clone());
@@ -2496,15 +2553,15 @@ impl Run {
             Some(OutputWatch::Xcode(w)) => w.started.take(),
             _ => None,
         };
-        let watch = watch.map(std::sync::Mutex::new);
+        let watch = watch.map(parking_lot::Mutex::new);
         let py_records = crate::lang::py::python::reports_records(&config)
-            .then(|| std::sync::Mutex::new(crate::lang::py::python::RecordFilter::default()));
+            .then(|| parking_lot::Mutex::new(crate::lang::py::python::RecordFilter::default()));
         // The records of the Ruby test reporter go to the test tree only.
         let records = (feed.is_some() && testtree::framework_of(&config) == Some(testtree::Framework::Ruby))
-            .then(|| std::sync::Mutex::new(testtree::RecordFilter::default()));
+            .then(|| parking_lot::Mutex::new(testtree::RecordFilter::default()));
         // Swift Testing's event stream shares stdout with the readable output; the console shows only the latter.
         let swift = (testtree::framework_of(&config) == Some(testtree::Framework::Swift))
-            .then(|| std::sync::Mutex::new(crate::lang::native::swifttest::ConsoleFilter::default()));
+            .then(|| parking_lot::Mutex::new(crate::lang::native::swifttest::ConsoleFilter::default()));
         // The records of the IDE's JS test reporter are the test tree's, not the console's.
         let js_records = testtree::records_runner(&config)
             .map(|_| JsRecordFilter::default())
@@ -2513,7 +2570,7 @@ impl Run {
                 let php = testtree::framework_of(&config) == Some(testtree::Framework::Php);
                 php.then(|| JsRecordFilter::with_mark(crate::lang::php::phptests::MARK))
             })
-            .map(std::sync::Mutex::new);
+            .map(parking_lot::Mutex::new);
         let started = self.backend.call_trusted(cx, move |host, w| async move {
             #[cfg(windows)]
             let (config, stream) = {
@@ -2521,16 +2578,16 @@ impl Run {
                 let file = crate::lang::native::swifttest::EventFile::prepare(&mut config, || {
                     feed.is_some() && crate::lang::native::swifttest::stream_supported()
                 })?;
-                (config, file.map(|f| std::sync::Mutex::new(Some(f))))
+                (config, file.map(|f| parking_lot::Mutex::new(Some(f))))
             };
             let take = std::sync::Arc::new(move |mut chunk: OutputChunk| {
                 // The host sends its final system line after both streams drain and before RunExited.
                 #[cfg(windows)]
                 if let (Some(stream), Some(feed)) = (&stream, &feed) {
                     let done = matches!(&chunk, OutputChunk::System { text } if text.starts_with('\n'));
-                    let mut current = stream.lock().unwrap();
+                    let mut current = stream.lock();
                     if let Some(file) = current.as_mut() {
-                        let result = file.drain(|line| feed.lock().unwrap().push_record(line));
+                        let result = file.drain(|line| feed.lock().push_record(line));
                         if done {
                             if let Err(err) = result
                                 && err.kind() != std::io::ErrorKind::NotFound
@@ -2543,18 +2600,18 @@ impl Run {
                 }
                 if let (Some(feed), OutputChunk::Stdout { text } | OutputChunk::Stderr { text }) = (&feed, &chunk) {
                     let stderr = matches!(chunk, OutputChunk::Stderr { .. });
-                    feed.lock().unwrap().push_from(stderr, text);
+                    feed.lock().push_from(stderr, text);
                 }
                 if let Some(machine) = &flutter {
                     match &mut chunk {
                         OutputChunk::Stdout { text } => {
-                            *text = machine.lock().unwrap().push(text);
+                            *text = machine.lock().push(text);
                             if text.is_empty() {
                                 return;
                             }
                         }
                         OutputChunk::System { .. } => {
-                            let rest = machine.lock().unwrap().finish();
+                            let rest = machine.lock().finish();
                             if !rest.is_empty() {
                                 output.send(render_chunk(OutputChunk::Stdout { text: rest }, pty));
                             }
@@ -2569,31 +2626,31 @@ impl Run {
                     _ => None,
                 };
                 if let (Some((reports, wake)), Some(text)) = (&san, report_text)
-                    && reports.lock().unwrap().push(text)
+                    && reports.lock().unwrap_or_else(PoisonError::into_inner).push(text)
                 {
                     wake.wake();
                 }
                 if let (Some(records), OutputChunk::Stdout { text }) = (&records, &mut chunk) {
-                    *text = records.lock().unwrap().filter(text);
+                    *text = records.lock().filter(text);
                     if text.is_empty() {
                         return;
                     }
                 }
                 // The host sends the final system message after draining both streams.
                 if let (Some(records), OutputChunk::System { .. }) = (&records, &chunk) {
-                    let rest = records.lock().unwrap().flush();
+                    let rest = records.lock().flush();
                     if !rest.is_empty() {
                         output.send(render_chunk(OutputChunk::Stdout { text: rest }, pty));
                     }
                 }
                 if let (Some(records), OutputChunk::Stdout { text }) = (&js_records, &mut chunk) {
-                    *text = records.lock().unwrap().filter(text);
+                    *text = records.lock().filter(text);
                     if text.is_empty() {
                         return;
                     }
                 }
                 if let Some(watch) = &watch {
-                    match &mut *watch.lock().unwrap() {
+                    match &mut *watch.lock() {
                         OutputWatch::Jvm(tx, ports) => {
                             if let OutputChunk::Stdout { text } | OutputChunk::Stderr { text } = &chunk {
                                 ports.push(text).into_iter().for_each(|p| tx.unbounded_send(p).unwrap_or_default());
@@ -2609,14 +2666,12 @@ impl Run {
                     }
                 }
                 let chunk = match (&py_records, &swift, chunk) {
-                    (Some(f), _, OutputChunk::Stdout { text }) => {
-                        OutputChunk::Stdout { text: f.lock().unwrap().filter(&text) }
-                    }
+                    (Some(f), _, OutputChunk::Stdout { text }) => OutputChunk::Stdout { text: f.lock().filter(&text) },
                     (_, Some(filter), OutputChunk::Stdout { text }) => {
-                        OutputChunk::Stdout { text: filter.lock().unwrap().filter(&text) }
+                        OutputChunk::Stdout { text: filter.lock().filter(&text) }
                     }
                     (_, Some(filter), OutputChunk::System { text }) => {
-                        let rest = filter.lock().unwrap().flush();
+                        let rest = filter.lock().flush();
                         if !rest.is_empty() {
                             output.send(render_chunk(OutputChunk::Stdout { text: rest + "\n" }, pty));
                         }
@@ -2626,7 +2681,7 @@ impl Run {
                 };
                 output.send(render_chunk(chunk, pty))
             });
-            *slot.lock().unwrap() = Some(take.clone());
+            *slot.lock() = Some(take.clone());
             let channel = Channel::new(move |chunk| take(chunk));
             let config = crate::lang::py::python::with_project_interpreter(&host, &w, config).await;
             let config = crate::lang::jvm::jvmagent::with_run_token(&host, &w, config).await;
@@ -2676,7 +2731,7 @@ impl Run {
                         tab.rundir.take();
                         tab.xcresult.take();
                         if let Some((feed, ..)) = &tab.tests {
-                            feed.lock().unwrap().finish(None);
+                            feed.lock().finish(None);
                         }
                     }
                     this.tell(format!("Cannot run: {message}"), cx);
@@ -2761,7 +2816,7 @@ impl Run {
             && let Some(docs) = tab.cargo_rerun.as_ref().and_then(|r| r.doctests.clone())
         {
             if let Some((feed, ..)) = &tab.tests {
-                feed.lock().unwrap().continue_cargo(exit);
+                feed.lock().continue_cargo(exit);
             }
             tab.first_failure = (exit != 0).then_some(exit);
             tab.id.set(None);
@@ -2778,7 +2833,7 @@ impl Run {
         if !cmake::configure_configs(std::slice::from_ref(&tab.config)).is_empty() {
             self.configure_ended = Some(std::time::Instant::now());
         }
-        if tab.sanitizers.0.lock().unwrap().finish() {
+        if tab.sanitizers.0.lock().unwrap_or_else(PoisonError::into_inner).finish() {
             cx.notify();
         }
         if let Some(xml) = crate::lang::native::valgrind::xml_of(&tab.config) {
@@ -2787,7 +2842,7 @@ impl Run {
                 std::fs::read_to_string(&xml).map(|x| crate::lang::native::valgrind::parse(&x, root.as_deref()));
             std::fs::remove_file(&xml).ok();
             if let Some(found) = found.ok().filter(|f| !f.is_empty()) {
-                tab.sanitizers.0.lock().unwrap().reports.extend(found);
+                tab.sanitizers.0.lock().unwrap_or_else(PoisonError::into_inner).reports.extend(found);
                 tab.show_sanitizers = true;
                 tab.sanitizers.1.update(cx, |_, cx| {
                     cx.emit(SanitizerEvent::Changed);
@@ -2801,16 +2856,16 @@ impl Run {
                 let task = self.backend.call_trusted(cx, move |host, w| async move { bundle.read(&host, &w).await });
                 cx.spawn(async move |this, cx| {
                     match task.await {
-                        Ok(events) => feed.lock().unwrap().results.apply(events),
+                        Ok(events) => feed.lock().results.apply(events),
                         Err(e) => {
                             this.update(cx, |r, cx| r.tell(e.message, cx)).ok();
                         }
                     }
-                    feed.lock().unwrap().finish(code);
+                    feed.lock().finish(code);
                 })
                 .detach();
             } else {
-                feed.lock().unwrap().finish(code);
+                feed.lock().finish(code);
             }
             if crate::lang::dotnet::dotnettests::is_test_run(&tab.config) {
                 cx.emit(TestsEnded { config: tab.config.clone(), feed: feed.clone() });
@@ -2830,7 +2885,7 @@ impl Run {
                 });
                 cx.spawn(async move |_, _| {
                     if let Ok(cases) = task.await {
-                        feed.lock().unwrap().add_reports(cases);
+                        feed.lock().add_reports(cases);
                     }
                 })
                 .detach();
@@ -2878,7 +2933,7 @@ impl Run {
         }
         let t = &mut self.tabs[tab];
         match t.id.get() {
-            Some(id) => match t.flutter.as_ref().filter(|_| first).and_then(|m| m.lock().unwrap().stop()) {
+            Some(id) => match t.flutter.as_ref().filter(|_| first).and_then(|m| m.lock().stop()) {
                 Some(request) => self.stop_flutter(id, request, cx),
                 None if cfg!(windows)
                     && first
@@ -3726,10 +3781,10 @@ impl Render for Run {
                             .flex_col()
                             .children(panes)
                             .when_some(find.filter(|_| !showing_reports), |d, input| d.child(input))
-                            .child(div().flex_1().min_h_0().p_1().map(|d| match active {
-                                Some(tab) if showing_reports => d.child(tab.sanitizers.1.clone()),
-                                Some(_) if output_el.is_some() => d.child(output_el.unwrap()),
-                                Some(tab) => {
+                            .child(div().flex_1().min_h_0().p_1().map(|d| match (active, output_el) {
+                                (Some(tab), _) if showing_reports => d.child(tab.sanitizers.1.clone()),
+                                (Some(_), Some(output)) => d.child(output),
+                                (Some(tab), None) => {
                                     let view = tab.view.clone();
                                     d.debug_selector(|| "run-console".into()).child(view.clone()).on_mouse_down(
                                         MouseButton::Right,
@@ -3742,7 +3797,7 @@ impl Render for Run {
                                         }),
                                     )
                                 }
-                                None => d.text_color(theme.muted_foreground).child(empty),
+                                (None, _) => d.text_color(theme.muted_foreground).child(empty),
                             })),
                     ),
             )

@@ -130,7 +130,7 @@ impl Repos {
             if repositories.is_some_and(|roots| !roots.iter().any(|r| normalized(r) == normalized(&root.0))) {
                 continue;
             }
-            let repo = self.at_root(&root.0).expect("scope comes from registry");
+            let repo = self.at_root(&root.0).expect("the scope names repositories of this registry");
             let _scope = repo.execution_scope();
             let mut missing_revision = false;
             let mut compare = || -> IdeResult<(String, Vec<WorkingTreeChange>)> {
@@ -191,8 +191,8 @@ impl Repos {
                     }
                     let original = file.path.clone();
                     if file.old_path.is_some() && new_in != old_in {
-                        if old_in {
-                            file.path = file.old_path.take().unwrap();
+                        if let Some(old) = file.old_path.take().filter(|_| old_in) {
+                            file.path = old;
                             file.kind = ChangeKind::Deleted;
                         } else {
                             file.old_path = None;

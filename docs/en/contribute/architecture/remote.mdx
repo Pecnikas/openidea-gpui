@@ -25,12 +25,12 @@ flowchart LR
   S1 --> H["ide-host: Host<br/>projects, LSP, index, git,<br/>terminals, runs, debugger, plugins"]
 ```
 
-| Piece                             | Where                                                                         |
-| --------------------------------- | ----------------------------------------------------------------------------- |
-| Server binary                     | `crates/ide-host/src/bin/server.rs` (`openidea-server`)                       |
-| Persistent daemon and attach      | `crates/ide-host/src/daemon.rs` (`openidea-server --attach` / `--daemon`)     |
-| Protocol and dispatcher           | `crates/ide-host/src/rpc.rs`                                                  |
-| Port relay inside a container     | `crates/ide-host/src/relay.rs` (`openidea-server --connect`)                  |
+| Piece                         | Where                                                                            |
+| ----------------------------- | -------------------------------------------------------------------------------- |
+| Server binary                 | `crates/ide-host/src/bin/server.rs` (`openidea-server`)                          |
+| Persistent daemon and attach  | `crates/ide-host/src/remote/daemon.rs` (`openidea-server --attach` / `--daemon`) |
+| Protocol and dispatcher       | `crates/ide-host/src/rpc.rs`                                                     |
+| Port relay inside a container | `crates/ide-host/src/remote/relay.rs` (`openidea-server --connect`)              |
 
 ## The server
 
@@ -39,7 +39,7 @@ openidea-server --stdio | --attach <project-path> | --mcp-stdio [--project <path
 ```
 
 - `--attach <project-path>` bridges stdin/stdout to a detached daemon on a `0600` Unix socket in a `0700` directory. The socket key is stable across builds. The relay checks the daemon's build before attaching; a different build can replace it only when no window, live workload, or unsaved document remains. Idle or explicit shutdown keeps the socket bound until cleanup is complete.
-- On Windows the daemon listens on a loopback port instead (`crates/ide-host/src/daemon/windows.rs`). The `.sock` file in the user's server home holds the port and a secret; both ends prove they know the secret before anything else is said, and the daemon keeps the file open so that a leftover one is recognised. sshd may end every process of a connection with it, so the daemon breaks away from sshd's job, or is started by WMI when the job doesn't allow that.
+- On Windows the daemon listens on a loopback port instead (`crates/ide-host/src/remote/daemon/windows.rs`). The `.sock` file in the user's server home holds the port and a secret; both ends prove they know the secret before anything else is said, and the daemon keeps the file open so that a leftover one is recognised. sshd may end every process of a connection with it, so the daemon breaks away from sshd's job, or is started by WMI when the job doesn't allow that.
 - `--stdio` serves a single desktop client directly over stdin/stdout and exits on EOF. stdout carries the protocol, so logs go to stderr (filter with `OPENIDEA_LOG`).
 - Its state lives under `OPENIDEA_SERVER_HOME` (default `~/.openidea`), in `config/` and `data/`. Language definitions can be added in `config/languages/`.
 - An SSH exec channel gets a minimal environment, so on every start the server takes the login shell's environment and adds the IDE-managed tools directory to `PATH`.

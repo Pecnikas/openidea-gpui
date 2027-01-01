@@ -78,8 +78,9 @@ impl Before<'_> {
 
     /// Whether the `(` at `open` follows what it calls, unlike one that only groups (`f(a, (b + c))`, `await (x)`).
     fn opens_call(&self, open: usize) -> bool {
-        static CALLED: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"(?:[\p{L}\p{N}_$\])]|[\p{L}\p{N}_][!?]|\?\.|[^\s=-]>)$").unwrap());
+        static CALLED: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"(?:[\p{L}\p{N}_$\])]|[\p{L}\p{N}_][!?]|\?\.|[^\s=-]>)$").expect("a valid pattern")
+        });
         let from = self.text[..open].char_indices().rev().nth(1).map_or(0, |(i, _)| i);
         CALLED.is_match(&self.text[from..open])
     }

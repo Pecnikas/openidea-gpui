@@ -8,12 +8,12 @@ use crate::edit::editor::{DocView, EditorArea};
 use crate::edit::indent::Indent;
 use crate::lang::py::python::{Interpreters, InterpretersEvent};
 use crate::lang::ruby::rubies::{Rubies, RubiesEvent};
+use crate::navigate::quick::Mode;
 use crate::shell::titlebar::{popup_frame, popup_row, popup_rule};
 use crate::shell::workspace::ToolId;
 use crate::shell::workspace::Workspace;
 use crate::ui::icons;
 use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
-use crate::ui::quick::Mode;
 use crate::ui::theme::{self, metrics};
 use crate::vcs::git::GitBar;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -314,7 +314,7 @@ pub struct StatusBar {
     /// Projects the MCP server holds open without a window, and where their menu is open.
     pub background: Vec<ide_host::mcp::McpBackgroundProject>,
     background_menu: Option<Point<Pixels>>,
-    pub(crate) plugins: crate::plugins::status::Items,
+    pub(crate) plugins: crate::plugins::ui::status::Items,
     widths: RefCell<Widths>,
     _subscription: Subscription,
     /// The connection of a remote window.
@@ -630,7 +630,7 @@ impl StatusBar {
     }
 
     /// The items plugins show.
-    pub fn plugin_list(&self) -> &[crate::plugins::status::Item] {
+    pub fn plugin_list(&self) -> &[crate::plugins::ui::status::Item] {
         self.plugins.list()
     }
 
@@ -1520,9 +1520,11 @@ impl StatusBar {
                 }
                 frame(320., cx)
                     .key_context("QuickOpen")
-                    .on_action(cx.listener(|this, _: &crate::ui::quick::QuickUp, _, cx| this.step_schema(-1, cx)))
-                    .on_action(cx.listener(|this, _: &crate::ui::quick::QuickDown, _, cx| this.step_schema(1, cx)))
-                    .on_action(cx.listener(|this, _: &crate::ui::quick::QuickClose, _, cx| this.close(cx)))
+                    .on_action(cx.listener(|this, _: &crate::navigate::quick::QuickUp, _, cx| this.step_schema(-1, cx)))
+                    .on_action(
+                        cx.listener(|this, _: &crate::navigate::quick::QuickDown, _, cx| this.step_schema(1, cx)),
+                    )
+                    .on_action(cx.listener(|this, _: &crate::navigate::quick::QuickClose, _, cx| this.close(cx)))
                     .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("JSON Schema"))
                     .child(div().px(px(8.)).pb(px(4.)).child(Input::new(&self.search)))
                     .children(list)
@@ -1909,7 +1911,7 @@ impl Render for StatusBar {
                     .text_color(p.fg)
                     .child(text)
             }))
-            .children(self.plugin_items(crate::plugins::status::Side::Left, cx))
+            .children(self.plugin_items(crate::plugins::ui::status::Side::Left, cx))
             .child(div().flex_1().min_w_0())
             .children(restricted.then(|| {
                 div().px(px(4.)).flex_none().text_color(p.warning).child(crate::app::locale::text("Restricted mode"))
@@ -1941,7 +1943,7 @@ impl Render for StatusBar {
                         this.workspace.update(cx, |w, cx| w.toggle_mcp_server(cx)).ok();
                     }))
             }))
-            .children(self.plugin_items(crate::plugins::status::Side::Right, cx))
+            .children(self.plugin_items(crate::plugins::ui::status::Side::Right, cx))
             .children(self.plugin_item_menu(cx))
             .children(more)
             .children(shown)

@@ -211,10 +211,7 @@ mod tests {
     /// The resource-update task's init script on a real Gradle, with and without Isolated Projects (#8261).
     #[test]
     fn gradle_resources_update_with_and_without_isolated_projects() {
-        let Some((gradle, version)) = crate::gradle::test_gradle() else {
-            eprintln!("skipped: needs JAVA_HOME and gradle (OPENIDEA_TEST_GRADLE)");
-            return;
-        };
+        let Some((gradle, version)) = crate::gradle::test_gradle() else { return };
         let tmp = tempfile::tempdir().unwrap();
         let base = dunce::canonicalize(tmp.path()).unwrap();
         let builds = crate::gradle::write_test_builds(
