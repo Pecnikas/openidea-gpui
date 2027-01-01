@@ -2,7 +2,7 @@
 //! such as call arguments, parameters, and entries of array and object literals.
 
 use crate::edit::actions::{Out, Sel};
-use crate::edit::literals::{Kind, literal_at};
+use ide_edit::literals::{Kind, literal_at};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;

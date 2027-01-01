@@ -87,11 +87,21 @@ tests = ["ide-host"]
 paths = ["crates/**/*.rs", "testenv/suites/**"]
 tests = ["ide-core:ignored_tests"]
 
+# Looks for test files that no test binary has.
+[[input]]
+paths = ["crates/**/*.rs"]
+tests = ["ide-core:test_modules"]
+
 # Source files that go to the root of the repository and choose from there what to read.
 [[computed]]
 file = "crates/ide-core/tests/ignored_tests.rs"
 target = "ignored_tests"
 reads = ["crates/**/*.rs", "testenv/suites/**"]
+
+[[computed]]
+file = "crates/ide-core/tests/test_modules.rs"
+target = "test_modules"
+reads = ["crates/**/*.rs"]
 
 [[computed]]
 file = "crates/ide-host/tests/**/distribution.rs"
@@ -136,7 +146,7 @@ packages = ["ide-host", "ide-lsp"]
 [jobs.linux-rest]
 except = ["ide-host", "ide-lsp", "ide-gpui"]
 # Selected by nearly every change, and seconds long: not worth a job of half an hour.
-ignore = ["ide-core:ignored_tests"]
+ignore = ["ide-core:ignored_tests", "ide-core:test_modules"]
 
 [jobs.linux-gpui]
 packages = ["ide-gpui"]
