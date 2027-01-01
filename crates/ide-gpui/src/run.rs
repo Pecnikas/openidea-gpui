@@ -77,6 +77,15 @@ pub fn is_config_file(path: &Path) -> bool {
     CONFIG_FILES.is_match(&path.to_string_lossy().replace('\\', "/"))
 }
 
+/// Whether a file that appears or goes at `path` is a program, an example or a benchmark cargo finds by itself.
+fn is_cargo_target(path: &Path) -> bool {
+    let path = path.to_string_lossy().replace('\\', "/");
+    let name = path.strip_suffix("/main.rs").or_else(|| path.strip_suffix(".rs"));
+    let folder = name.and_then(|n| n.rsplit_once('/')).map(|(folder, _)| folder);
+    path.ends_with("/src/main.rs")
+        || folder.is_some_and(|f| ["/src/bin", "/examples", "/benches"].iter().any(|own| f.ends_with(own)))
+}
+
 /// The workspace file or a lock file of a package manager: a package may appear or change its manager.
 fn is_node_workspace_file(path: &Path) -> bool {
     crate::npminstall::watched(path) || path.file_name().is_some_and(|n| n == "pnpm-workspace.yaml")
@@ -466,6 +475,7 @@ impl Run {
                 }
                 let root = this.key.as_ref().map(|k| k.0.as_path());
                 if changed().any(|p| is_config_file(p) || is_node_workspace_file(p))
+                    || created.iter().chain(removed).any(|p| is_cargo_target(p))
                     || root.is_some_and(|root| removes_package(root, &this.configs, removed))
                 {
                     this.schedule_reload(cx);
@@ -4788,6 +4798,8 @@ pub struct ConfigForm {
     /// The Interpreter field's choices of a Python configuration: (path, label).
     pub interpreters: Vec<(String, String)>,
     interpreters_load: Option<Task<()>>,
+    /// The profiles of the project's `.config/nextest.toml`, for a Cargo configuration.
+    nextest_profiles: Vec<String>,
     pub main_classes: mainclass::MainClasses,
 }
 
@@ -4880,6 +4892,7 @@ impl ConfigForm {
             local: x.is_some_and(|x| x.local),
             interpreters: Vec::new(),
             interpreters_load: None,
+            nextest_profiles: Vec::new(),
             main_classes: Default::default(),
             root: None,
             launch_kind: LAUNCH_KINDS[0],
@@ -5094,7 +5107,12 @@ impl ConfigForm {
             self.load_node_interpreters(cx);
         }
         self.detect_package_manager();
-        let shown = |c: Control| matches!(c, Control::Text | Control::Area | Control::NodeInterpreter);
+        let shown = |c: Control| {
+            matches!(c, Control::Text | Control::Area | Control::NodeInterpreter | Control::NextestProfile)
+        };
+        if self.kind == "cargo" {
+            self.nextest_profiles = self.root.as_deref().map(runtypes::nextest_profiles).unwrap_or_default();
+        }
         for field in ty.fields.iter().filter(|f| shown(f.control)) {
             let value = self.params.get(field.key).cloned().unwrap_or_default();
             if field.control == Control::Area {
@@ -5300,6 +5318,11 @@ impl ConfigForm {
         } else if let (true, Some(ty)) = (self.typed, runtypes::type_for(&config.kind)) {
             for field in ty.missing(&config.extras.params) {
                 errors.insert(field.key, format!("{} is required", field.label));
+            }
+            if config.kind == "cargo" {
+                for (key, error) in runtypes::cargo_errors(&config.extras.params) {
+                    errors.insert(key, crate::locale::text(error).to_string());
+                }
             }
             if config.kind == "android" {
                 for (key, error) in runtypes::android_errors(&config.extras.params) {
@@ -5558,10 +5581,16 @@ impl Render for ConfigForm {
                             }))
                             .into_any_element()
                     }
-                    Control::NodeInterpreter => {
+                    Control::NodeInterpreter | Control::NextestProfile => {
                         let current = params.get(key).map_or("", |v| v.trim()).to_owned();
-                        let choices = std::iter::once((String::new(), "Project default".to_owned()))
-                            .chain(self.interpreters.iter().cloned());
+                        let of_nextest = field.control == Control::NextestProfile;
+                        let (none, found) = if of_nextest {
+                            let profiles = self.nextest_profiles.iter().map(|name| (name.clone(), name.clone()));
+                            ("default", profiles.collect())
+                        } else {
+                            ("Project default", self.interpreters.clone())
+                        };
+                        let choices = std::iter::once((String::new(), none.to_owned())).chain(found);
                         div()
                             .flex()
                             .flex_col()
@@ -5583,7 +5612,7 @@ impl Render for ConfigForm {
                                     .children(choices.enumerate().map(|(i, (value, label))| {
                                         let on = value == current;
                                         chip(format!("{id}-{i}"), &label, on)
-                                            .when(i > 0, |d| d.tooltip(theme::tooltip(value.clone())))
+                                            .when(i > 0 && !of_nextest, |d| d.tooltip(theme::tooltip(value.clone())))
                                             .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.set_param(key, &value, window, cx)
                                             }))
@@ -5949,6 +5978,12 @@ mod tests {
             "C:\\p\\Makefile",
         ] {
             assert!(is_config_file(Path::new(path)), "{path}");
+        }
+        for path in ["/p/src/main.rs", "/p/src/bin/a.rs", "/p/examples/a.rs", "C:\\p\\benches\\b\\main.rs"] {
+            assert!(is_cargo_target(Path::new(path)), "{path}");
+        }
+        for path in ["/p/src/lib.rs", "/p/examples/a/part.rs", "/p/examples/data.json", "/p/tests/a.rs"] {
+            assert!(!is_cargo_target(Path::new(path)), "{path}");
         }
         for path in ["/p/src/main.cpp", "/p/CMakeLists.txt.bak", "/p/notCargo.toml", "/p/build/index.json"] {
             assert!(!is_config_file(Path::new(path)), "{path}");
