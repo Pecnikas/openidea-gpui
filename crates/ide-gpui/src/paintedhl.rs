@@ -536,7 +536,7 @@ suspend fun g() { return f(null, 'c') }
                 .chain([Template, PathParameter, InstanceProperty, TypeParameter]);
         for role in roles {
             for (id, min) in
-                [("light", 3.4), ("dark", 4.2), ("dark-hc", 7.), ("solarized-light", 2.5), ("solarized-dark", 2.5)]
+                [("light", 3.4), ("dark", 4.5), ("dark-hc", 7.), ("solarized-light", 2.5), ("solarized-dark", 2.5)]
             {
                 for red_green in [false, true] {
                     let theme = crate::theme::config_of(id, red_green).highlight.expect("highlight").syntax;
