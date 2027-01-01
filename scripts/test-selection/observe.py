@@ -23,6 +23,8 @@ import plan as planner
 ARTIFACT = "test-selection-{}"
 REPOSITORY = f"repos/{os.environ.get('GITHUB_REPOSITORY') or '{owner}/{repo}'}"
 
+ESCAPES = "--allow-escape-sequences"
+
 COLOUR = re.compile(r"\x1b\[[0-9;]*m")
 TIME = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ")
 # Cargo: `Running unittests src/lib.rs (target/debug/build/ide-ai/<hash>/out/ide_ai-<hash>)`.
@@ -76,7 +78,11 @@ def misses(plan, failed):
 
 
 def api(path, binary=False):
-    out = subprocess.run(["gh", "api", path], capture_output=True)
+    command = ["gh", "api", path]
+    out = subprocess.run(command, capture_output=True)
+    # A newer gh refuses a log with colours unless this option is there, which an older one does not know.
+    if out.returncode != 0 and ESCAPES.encode() in out.stderr:
+        out = subprocess.run([*command, ESCAPES], capture_output=True)
     if out.returncode != 0:
         raise OSError(f"gh api {path}: {out.stderr.decode('utf-8', 'replace').strip()}")
     return out.stdout if binary else json.loads(out.stdout)
