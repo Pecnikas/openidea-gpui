@@ -60,8 +60,12 @@ pub enum Role {
     Extension,
     /// An extension property, or what Kotlin makes of a getter: `tasks`, `mainClass`.
     Property,
-    /// A property of the script itself, and any property in Groovy.
+    /// Such a property that can be set: `group`, `version`.
+    Mutable,
+    /// Any property in Groovy.
     Field,
+    /// A static method in Groovy: `JavaLanguageVersion.of`.
+    Static,
     /// The name of an argument: `group = "…"` between the brackets of a call.
     Argument,
 }

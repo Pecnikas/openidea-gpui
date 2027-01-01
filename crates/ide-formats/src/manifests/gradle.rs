@@ -2,6 +2,7 @@
 //! has no grammar here, so a `.gradle` is coloured whole. What a string says by its place, such as the coordinates of a
 //! dependency, is shared with [`super::gradle_kotlin`].
 
+use super::gradle_words::PROJECT_PROPERTIES;
 use super::{Paints, Role, versions};
 use crate::value::Span;
 
@@ -331,6 +332,10 @@ pub(super) fn paint(text: &str, out: &mut Paints) {
                     // The key of a map, or of a call's named arguments.
                     Some(Role::Text)
                 } else if assigns(after) && (member || was_first) || member && path_of_catalog(&text[..at]) {
+                    Some(Role::Field)
+                } else if member && after.starts_with('(') && word.starts_with(char::is_uppercase) {
+                    Some(Role::Static)
+                } else if !member && after.starts_with('.') && PROJECT_PROPERTIES.binary_search(&name).is_ok() {
                     Some(Role::Field)
                 } else {
                     None
