@@ -2,12 +2,14 @@
 //! Compiler, Console, Debugger (Data Views, Stepping) and Run/Debug. The debugger options are read when a
 //! session starts, the console ones when a console opens.
 
-use super::{
-    sdk_picker,
-    toolchain_download::{Manager, option},
-};
+pub mod cmake;
+pub mod run_targets;
+pub(super) mod toolchain_download;
+
+use super::sdk_picker;
 use crate::config::settings::{Opt, PageSpec, Section, groups};
 use ide_sdk::SdkKind;
+use toolchain_download::{Manager, option};
 
 const BUILD_WINDOW_WHEN: &[(&str, &str)] = &[("always", "Always"), ("onError", "Only on errors"), ("never", "Never")];
 

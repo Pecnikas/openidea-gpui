@@ -301,7 +301,8 @@ impl<'t> Reader<'t> {
                     }
                     ahead += 1;
                 }
-                self.at += ahead;
+                // The file may end in the middle of it.
+                self.at = (self.at + ahead).min(self.tokens.len());
                 if self.word(0) == "{" {
                     self.at += 1;
                     self.body(Body::Service, scope, owner);
