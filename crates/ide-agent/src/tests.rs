@@ -912,16 +912,16 @@ impl Handler for FakeAgent {
                     "content": [{"type": "diff", "path": "/p/a.rs", "oldText": "a\n", "newText": "b\n"}]}),
                 );
                 let peer = self.latest();
-                let answer: Value = tokio::runtime::Handle::current()
-                    .block_on(peer.request(
-                        "session/request_permission",
-                        json!({"sessionId": session, "toolCall": {"toolCallId": "t1", "title": "Run cargo test",
+                let answer = tokio::runtime::Handle::current().block_on(peer.request::<_, Value>(
+                    "session/request_permission",
+                    json!({"sessionId": session, "toolCall": {"toolCallId": "t1", "title": "Run cargo test",
                             "kind": "execute", "rawInput": {"command": "cargo test"}},
                             "options": [{"optionId": "yes", "name": "Allow", "kind": "allow_once"},
                                         {"optionId": "no", "name": "Reject", "kind": "reject_once"}]}),
-                        None,
-                    ))
-                    .unwrap();
+                    None,
+                ));
+                // A test that deletes the task closes the connection while the question waits.
+                let Ok(answer) = answer else { return Err((codes::INTERNAL_ERROR, "no answer".into())) };
                 let chosen = answer.pointer("/outcome/optionId").and_then(Value::as_str).unwrap_or("none");
                 self.say(&session, &format!("chose {chosen}"));
                 Ok(json!({"stopReason": "end_turn"}))
