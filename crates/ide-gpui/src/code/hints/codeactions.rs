@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// What the Generate and Refactor items of the text menu keep of the server's actions (`generate.ts`, `catalog.ts`).
+/// What the Generate and Refactor items of the text menu keep of the server's actions.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Only {
     Generate,

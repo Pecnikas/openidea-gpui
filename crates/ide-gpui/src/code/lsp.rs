@@ -208,7 +208,7 @@ pub struct Diag {
     pub range: Range<usize>,
     pub severity: Severity,
     pub message: String,
-    /// Shown at the Typo level (the spelling producer), as the web's `cm-lsp-typo`.
+    /// Shown at the Typo level (the spelling producer).
     pub typo: bool,
     pub unnecessary: bool,
 }
@@ -637,7 +637,6 @@ impl Provider {
         }));
     }
 
-    /// Waits until the host holds exactly the text the request was made on.
     /// Waits until the host holds the text of `len` bytes; `None`: whatever text the editor has by then.
     async fn synced(view: &WeakEntity<DocView>, len: Option<usize>, cx: &mut AsyncApp) -> bool {
         for _ in 0..HOST_TEXT_POLLS {
@@ -650,7 +649,6 @@ impl Provider {
         false
     }
 
-    /// Runs a host call on the text of `len` bytes once the host has it.
     /// Shows `items` as the diagnostics `source` reports for `path`, as if the host had raised them.
     pub fn publish(&self, path: PathBuf, source: &str, items: Vec<ide_core::Diagnostic>, cx: &mut App) {
         let source = source.to_owned();
@@ -679,6 +677,7 @@ impl Provider {
         .detach();
     }
 
+    /// Runs a host call on the text of `len` bytes once the host has it.
     pub fn ask<T, F>(
         &self,
         slot: &Slot,

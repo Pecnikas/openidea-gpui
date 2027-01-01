@@ -31,8 +31,8 @@ fn starts_comment(s: &str, token: &str) -> bool {
     s.starts_with(token) && (token != ".." || s.len() == 2 || s[2..].starts_with([' ', '\t']))
 }
 
-/// cmd-/: comments the lines of the selections, or uncomments when each one is commented. Like the web
-/// default (comment at first column, no space) the token goes in front of the line; a caret then moves a line down.
+/// cmd-/: comments the lines of the selections, or uncomments when each one is commented. The
+/// token goes in front of the line, at the first column and without a space; a caret then moves a line down.
 pub fn toggle_line_comment(t: &str, sels: &[Sel], token: &str) -> Option<Out> {
     let blocks = spans(t, sels);
     let line_list = |b: &Range<usize>| -> Vec<Range<usize>> {

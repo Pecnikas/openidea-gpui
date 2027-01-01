@@ -1,6 +1,5 @@
 //! The Find in Files dialog (Cmd+Shift+F, Replace in Files Cmd+Shift+R): a search panel in a modal
 //! frame that searches while typing; "Open in Find Window" moves the search to the tool window.
-//! Web source: `src/features/search/find/FindInFiles.tsx`.
 
 use crate::backend::Backend;
 use crate::code::lsp::Intel;

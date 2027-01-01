@@ -356,7 +356,7 @@ pub(crate) enum SaveStep {
     Clean,
 }
 
-/// TypeScript and JavaScript: their Optimize Imports removes unused imports first, as the web version does.
+/// TypeScript and JavaScript: their Optimize Imports removes unused imports first.
 pub(crate) fn is_script_language(language: &str) -> bool {
     matches!(language, "typescript" | "typescriptreact" | "javascript" | "javascriptreact")
 }

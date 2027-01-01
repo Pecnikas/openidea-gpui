@@ -196,7 +196,7 @@ pub fn icon(name: &str, size: Pixels, cx: &App) -> AnyElement {
     icon_tinted(name, size, None, cx)
 }
 
-/// The icon name for a file: exact name, name pattern, two-part extension, extension (`fileIconName` of the web version).
+/// The icon name for a file: exact name, name pattern, two-part extension, extension.
 pub fn file_icon_name(file_name: &str) -> &'static str {
     let lower = file_name.to_lowercase();
     let find = |t: &'static [(&'static str, &'static str)], k: &str| {

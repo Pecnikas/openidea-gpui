@@ -69,7 +69,6 @@ pub enum AreaEvent {
     UndoFileMove(u32),
     /// Save As wrote this file.
     Created(PathBuf),
-    /// Rename… on the tab of this agent task.
     /// A command of the task's menu, by its number there.
     AgentTaskCommand(String, usize),
 }
@@ -548,12 +547,12 @@ impl EditorArea {
         self.services.requirements.update(cx, |r, cx| r.project_changed(cx));
     }
 
-    /// Every open document once.
     /// The shortcuts of the empty-editor hints, looked up only while a group has no tab.
     pub fn hints_looked_up(&self) -> bool {
         !self.hint_keys.is_empty()
     }
 
+    /// Every open document once.
     pub fn tabs(&self) -> &[Entity<DocView>] {
         &self.tabs
     }

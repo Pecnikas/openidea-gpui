@@ -1,4 +1,4 @@
-//! Navigate › Test / Test Subject (⇧⌘T) and Create Test, as the web's `gotoTest.ts` and `testNaming.ts`: from a file to its
+//! Navigate › Test / Test Subject (⇧⌘T) and Create Test: from a file to its
 //! tests and back by the naming conventions of each language (`FooTest.kt`, `foo_test.go`, Rust `tests/foo.rs` and the
 //! file's own `#[cfg(test)]` module) and the project's source and test roots. One match opens; several, or none, show a
 //! chooser whose last row creates a test from a template.

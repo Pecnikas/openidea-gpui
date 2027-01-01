@@ -208,7 +208,7 @@ const MONTHS: [&str; 12] = [
 
 const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-/// `SimpleDateFormat`-style subset of the web's `formatDate`, in local time.
+/// The subset of `SimpleDateFormat` patterns templates use, in local time.
 fn format_date(format: &str) -> String {
     format_tm(format, &local_time())
 }
@@ -255,7 +255,7 @@ pub(crate) fn format_tm(format: &str, tm: &libc::tm) -> String {
     .into_owned()
 }
 
-/// What the editor knows at the caret (the web's `templateFunctions`).
+/// What the editor knows at the caret.
 #[derive(Default, Clone)]
 pub struct Env {
     pub path: String,

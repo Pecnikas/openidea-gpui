@@ -44,7 +44,7 @@ pub(super) fn scan(
     None
 }
 
-/// The bracket before or after `caret` and its partner (the one before wins, as in the web editor); `inert(offset)`
+/// The bracket before or after `caret` and its partner (the one before wins); `inert(offset)`
 /// marks the bytes inside strings and comments, which are no brackets.
 pub fn brace_at(text: &gpui_kit::component::input::Rope, caret: usize, inert: &dyn Fn(usize) -> bool) -> Option<Brace> {
     let before = text.chars_at(caret).reversed().next().map(|c| (caret - c.len_utf8(), c));

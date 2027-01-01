@@ -222,7 +222,7 @@ palette! {
 
 impl Global for Palette {}
 
-/// The built-in themes as the web's `BUILTIN_THEMES`: id, label and whether it is dark.
+/// The built-in themes: id, label and whether it is dark.
 pub const BUILTIN_THEMES: [(&str, &str, bool); 5] = [
     ("light", "Islands Light", false),
     ("dark", "Islands Dark", true),
@@ -232,7 +232,7 @@ pub const BUILTIN_THEMES: [(&str, &str, bool); 5] = [
 ];
 
 /// The built-in theme `id` names, or the Islands theme of its kind for an unknown id (a plugin theme
-/// falls back to its base, as on the web).
+/// falls back to its base).
 pub fn builtin(id: &str) -> (&'static str, &'static str, bool) {
     BUILTIN_THEMES.iter().copied().find(|t| t.0 == id).unwrap_or(if id.starts_with("dark") {
         BUILTIN_THEMES[1]
@@ -486,7 +486,7 @@ fn high_contrast() -> Palette {
         identifier_read: h(0x3f4a44),
         identifier_write: h(0x553840),
         search_result: h(0x146a7d),
-        // The editor text keeps its colour on a find match, so the web's bright fill is darkened to stay readable.
+        // The editor text keeps its colour on a find match, so a bright fill would not be readable.
         search_match: h(0x7a6420),
         search_match_current: h(0x9c7f1f),
         fold_placeholder: h(0x33353b),
@@ -564,7 +564,7 @@ impl Palette {
     }
 }
 
-/// WCAG 2.x contrast ratio of two colours (1–21), as the web's `contrast.ts`.
+/// WCAG 2.x contrast ratio of two colours (1–21).
 pub fn contrast(a: Hsla, b: Hsla) -> f32 {
     let lum = |c: Hsla| {
         let c = Rgba::from(c);

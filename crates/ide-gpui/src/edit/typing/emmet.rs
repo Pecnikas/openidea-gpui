@@ -53,9 +53,6 @@ impl Options {
     }
 }
 
-// ---------------------------------------------------------------------------
-// The engine
-
 const MEMORY_LIMIT: usize = 64 << 20;
 /// A call runs on the UI thread: an abbreviation that takes longer is given up.
 const TIME_LIMIT: Duration = Duration::from_millis(400);
@@ -105,9 +102,6 @@ fn call(name: &str, argument: Value) -> Value {
     thread_local!(static ENGINE: Option<Engine> = Engine::new());
     ENGINE.with(|e| e.as_ref().map_or(Value::Null, |e| e.call(name, &argument)))
 }
-
-// ---------------------------------------------------------------------------
-// Where an abbreviation is meant
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Syntax {

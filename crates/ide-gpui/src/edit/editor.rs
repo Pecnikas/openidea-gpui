@@ -129,7 +129,7 @@ pub enum DocEvent {
 
 impl EventEmitter<DocEvent> for DocView {}
 
-/// The banner of a library class (`librarySources.ts`): where it comes from, and Download / Choose Sources.
+/// The banner of a library class: where it comes from, and Download / Choose Sources.
 #[derive(Clone, Default, Debug)]
 pub struct Library {
     pub description: Option<String>,
@@ -140,7 +140,7 @@ pub struct Library {
 }
 
 impl Library {
-    /// The links of the banner, in the web's order: Cancel while a download runs, else Download and Choose.
+    /// The links of the banner: Cancel while a download runs, else Download and Choose.
     pub fn links(&self) -> Vec<&'static str> {
         if self.busy.is_some() {
             return vec!["Cancel"];
@@ -152,7 +152,6 @@ impl Library {
     }
 }
 
-/// The last refactoring that changed this file, while the text is still what it left.
 /// How breakpoints and bookmarks follow edits that come from the host.
 enum Replaced {
     /// Another view of the document moved them already.
@@ -170,6 +169,7 @@ enum Unsent {
     Failed,
 }
 
+/// The last refactoring that changed this file, while the text is still what it left.
 #[derive(Clone, Copy)]
 struct Refactor {
     id: u32,
