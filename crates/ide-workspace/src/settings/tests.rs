@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::settings::jetbrains::{
     JETBRAINS_MARKER, JETBRAINS_MAX_TEXT, expand_user_home, jetbrains_plugins_dir, read_jetbrains_folder,

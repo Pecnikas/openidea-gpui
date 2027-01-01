@@ -1,8 +1,8 @@
 //! The merge editors plugins provide: a choice in Settings › Version Control › Confirmation, and what the Conflicts
 //! dialog runs for a file when one is chosen.
 
+use super::ui::when;
 use super::ui::{self, RunCommand};
-use super::when;
 use crate::backend::Backend;
 use crate::config::settings::Opt;
 use gpui_kit::{App, SharedString};

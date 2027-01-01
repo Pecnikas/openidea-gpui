@@ -31,7 +31,7 @@ pub use remote::{
     repository_root_url,
 };
 use std::ffi::OsString;
-use std::io::{Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 pub use update::{UpdateOptions, UpdateResult};
 

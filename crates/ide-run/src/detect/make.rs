@@ -6,8 +6,6 @@ use std::path::Path;
 
 pub(super) const MAKEFILES: &[&str] = &["Makefile", "makefile", "GNUmakefile"];
 
-// ---------------------------------------------------------------- make / just
-
 pub(crate) fn make_targets(src: &str) -> Vec<String> {
     let mut targets = Vec::new();
     let mut in_define = false;
