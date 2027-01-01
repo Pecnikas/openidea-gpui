@@ -2,6 +2,7 @@
 
 pub mod cli_process;
 pub mod input;
+pub mod locale;
 pub mod output_encoding;
 pub mod output_rate;
 pub mod process;

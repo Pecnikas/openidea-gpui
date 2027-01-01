@@ -43,9 +43,11 @@ fn change(data: &Path, edit: impl FnOnce(&mut Mutes)) {
     let mut mutes = load(data);
     edit(&mut mutes);
     mutes.projects.retain(|_, keys| !keys.is_empty());
-    let write = serde_json::to_vec_pretty(&mutes)
-        .map_err(|e| e.to_string())
-        .and_then(|bytes| ide_vfs::write_atomic(&data.join(FILE), &bytes).map(drop).map_err(|e| e.message));
+    let write = serde_json::to_vec_pretty(&mutes).map_err(|e| e.to_string()).and_then(|bytes| {
+        let file = data.join(FILE);
+        let kept = ide_core::user_file::keep_damaged::<Mutes>(&file);
+        kept.and_then(|_| ide_vfs::write_atomic(&file, &bytes)).map(drop).map_err(|e| e.message)
+    });
     if let Err(e) = write {
         tracing::warn!("muted notifications: {e}");
     }

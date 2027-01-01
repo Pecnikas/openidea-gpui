@@ -7,10 +7,7 @@
 pub(crate) mod external_tunnel;
 pub(crate) mod local_settings;
 pub mod plugin;
-pub(crate) mod route;
 pub mod secrets;
-pub mod tool_connection;
-mod tunnel_approval;
 pub(crate) mod watch;
 
 use ide_core::{IdeError, IdeResult, IpcPath, project_dir};
@@ -863,6 +860,11 @@ impl DataSource {
 struct SourcesFile {
     #[serde(default, rename = "data-source")]
     sources: Vec<DataSource>,
+}
+
+/// What every path that runs SQL answers for a MongoDB data source.
+pub(crate) fn no_statements() -> IdeError {
+    IdeError::invalid("MongoDB data sources can only be browsed: running statements is not supported yet")
 }
 
 /// The project's data sources.

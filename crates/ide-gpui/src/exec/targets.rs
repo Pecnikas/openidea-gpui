@@ -122,7 +122,7 @@ pub fn has_language(path: &Path) -> bool {
         || crate::lang::config::justfile::is_justfile(&name)
         || is_native(path)
         || is_gleam(path)
-        || crate::infra::compose::is_yaml(path)
+        || ide_buildfiles::compose::is_yaml(path)
         || crate::lang::config::terraform::is_terraform(&name)
         || crate::exec::buildtargets::has_targets(&name)
     {
@@ -175,10 +175,10 @@ fn http(text: &str) -> Vec<Target> {
 
 /// Compose Up on `services:` and on each service of a Docker Compose file.
 fn compose(rel: &str, text: &str) -> Vec<Target> {
-    if !crate::infra::compose::is_compose(Path::new(rel), text) {
+    if !ide_buildfiles::compose::is_compose(Path::new(rel), text) {
         return Vec::new();
     }
-    crate::infra::compose::targets(text)
+    ide_buildfiles::compose::targets(text)
         .into_iter()
         .map(|t| Target { row: t.row, kind: Kind::Compose, name: t.service.unwrap_or_default(), path: Vec::new() })
         .collect()
@@ -229,7 +229,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
     if crate::lang::config::justfile::is_justfile(rel) {
         return crate::lang::config::justfile::targets(text);
     }
-    if crate::infra::compose::is_yaml(Path::new(rel)) {
+    if ide_buildfiles::compose::is_yaml(Path::new(rel)) {
         return compose(rel, text);
     }
     if crate::lang::config::terraform::is_terraform(rel) {
@@ -324,7 +324,7 @@ pub fn title(t: &Target) -> String {
         Kind::Bench if t.path.is_empty() => format!("Run benchmarks of '{}'", t.name),
         Kind::Bench => format!("Run benchmark '{}'", t.name),
         Kind::Doctest => format!("Run doctest '{}'", t.name),
-        Kind::Compose => crate::infra::compose::title(Some(t.name.as_str()).filter(|n| !n.is_empty())),
+        Kind::Compose => ide_buildfiles::compose::title(Some(t.name.as_str()).filter(|n| !n.is_empty())),
     }
 }
 
@@ -447,7 +447,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
         return crate::exec::buildtargets::config(target, file, rel);
     }
     if target.kind == Kind::Compose {
-        return crate::infra::compose::config(file, rel, Some(target.name.as_str()).filter(|n| !n.is_empty()));
+        return ide_buildfiles::compose::config(file, rel, Some(target.name.as_str()).filter(|n| !n.is_empty()));
     }
     let dir = file.parent()?;
     if rel.ends_with(".swift") {
@@ -632,10 +632,8 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
         let owner = above.find_map(|dir| Some((dir, root_package(dir)?)));
         let selected = match owner.as_ref().and_then(|(dir, _)| file.strip_prefix(dir).ok()) {
             Some(_) if target.kind == Kind::Doctest => None,
-            Some(own) => {
-                crate::lang::rust::packages::cargotargets::of_file(owner.as_ref()?.0, &slashes(&own.to_string_lossy()))
-                    .or_else(|| by_folder(file, rel, target.kind))
-            }
+            Some(own) => ide_buildfiles::cargotargets::of_file(owner.as_ref()?.0, &slashes(&own.to_string_lossy()))
+                .or_else(|| by_folder(file, rel, target.kind)),
             // No manifest on disk: the folder's name says it.
             None => by_folder(file, rel, target.kind),
         };
