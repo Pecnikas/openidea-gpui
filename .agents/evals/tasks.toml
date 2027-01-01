@@ -3,7 +3,7 @@
 
 [[task]]
 id = "vfs-rename"
-source = "commit ad90a693, no issue"
+source = "a bug fixed without an issue, commit ad90a693"
 fix = "ad90a693"
 package = "ide-vfs"
 target = "vfs"
@@ -17,7 +17,7 @@ a name (readme.md to README.md) on a file system that ignores case must keep wor
 
 [[task]]
 id = "csv-undo"
-source = "follow-up of issue #426, commit 3b97832c"
+source = "a bug fixed without an issue, commit 3b97832c"
 fix = "3b97832c"
 package = "ide-workspace"
 target = "documents"
@@ -28,6 +28,51 @@ Undo after a save loses line breaks. A CSV file has CRLF line ends, and one cell
 Delete the record with that cell, save, undo the deletion, save again: the LF inside the cell is written as CRLF. The
 file should have its original bytes again, also after several rounds of saving and undoing. Lines that were not
 deleted keep the line ends they had at the last save."""
+
+[[task]]
+id = "cmake-install"
+source = "issue #431, commit ab0369b8"
+fix = "ab0369b8"
+package = "ide-run"
+target = "detect"
+files = ["crates/ide-run/tests/detect.rs"]
+tests = [
+    "cmake_installs_the_build_directory_after_building_it",
+    "cmake_names_only_include_context_that_distinguishes_duplicates",
+    "cmake_ignores_malformed_file_api_replies",
+]
+prompt = """
+CMake projects get run configurations for configuring, building and testing, but installing still needs a terminal. Let
+ide-run detect one more, "CMake Install", listed right after "CTest", with the id ending in `:install`. It runs
+`cmake --install <build folder> --config <configuration>` on the same build folder as the others, and builds first, the
+way CTest does. With CMake profiles there is one for each profile; `--config` is left out when the profile has no build
+type. Only the detection in ide-run is wanted, no user interface."""
+
+[[task]]
+id = "nested-projects"
+source = "issue #423, commit 60ecdd59"
+fix = "60ecdd59"
+package = "ide-run"
+target = "import_jetbrains"
+files = ["crates/ide-run/tests/import_jetbrains.rs"]
+tests = [
+    "reads_the_idea_projects_inside_the_opened_folder",
+    "identical_names_in_sibling_projects_keep_their_working_directories",
+    "a_compound_in_each_project_runs_its_own_member_even_when_declared_later",
+]
+prompt = """
+Importing run configurations of JetBrains IDEs reads only the .run and .idea folders of the opened folder. When that is
+a folder of several repositories, the configurations of its children are missed.
+
+Let the import in ide-run also find the projects up to two levels below the opened folder:
+- `$PROJECT_DIR$`, modules and the default working directory belong to the project a configuration comes from; working
+  directories stay relative to the opened folder;
+- two projects may have configurations of the same name: each keeps its own id and folder, a compound runs the members of
+  its own project, and importing again adds nothing;
+- skip hidden folders, dependencies and build output (node_modules, target, generated, Pods, cmake-build-*), and don't
+  follow symbolic links to folders or files;
+- what is read from the opened folder itself stays as it is.
+Only the import in ide-run is wanted, no user interface."""
 
 [[task]]
 id = "yaml-schema"

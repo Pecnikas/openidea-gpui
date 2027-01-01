@@ -154,7 +154,7 @@ def grade(task, folder, log):
     checker = str(REPO / "scripts/check-contribution.pl")
     good_message = message.exists() and sh("perl", checker, "message", str(message), check=False).returncode == 0
     message.unlink(missing_ok=True)
-    git(folder, "add", "-A", "--", ".", ":!target")
+    git(folder, "add", "-A")
     changed = [row.split("\t") for row in git(folder, "diff", "--cached", "--numstat").splitlines()]
     diff = git(folder, "diff", "--cached", "--unified=0", "--", "*.rs", ":!**/tests/**", ":!**/tests.rs")
     added = [line for line in git(folder, "diff", "--cached", "--unified=0").splitlines() if line.startswith("+")]
