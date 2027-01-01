@@ -6387,7 +6387,7 @@ dependencies = [
 
 [[package]]
 name = "ide-buildfiles"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "dunce",
  "ide-build",
