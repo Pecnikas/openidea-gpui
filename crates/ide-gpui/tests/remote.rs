@@ -539,6 +539,36 @@ fn inspections_report_on_a_file_of_the_other_machine(cx: &mut TestAppContext) {
     machine.runtime.shutdown_background();
 }
 
+#[gpui_kit::test]
+fn the_open_file_of_the_other_machine_goes_along_with_a_message(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    open_at(&mut rig, &folder, "note.txt", "text");
+    let agent = rig.ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    let context = agent.update(&mut rig.cx, |a, cx| {
+        a.display.attach_open_file = true;
+        a.open_file_context(cx)
+    });
+    assert_eq!(context.map(|c| c.path.to_path_buf()), Some(folder.join("note.txt")));
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn data_sources_of_the_other_machine_are_offered(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let sources = "<project><component name=\"DataSourceManagerImpl\"><data-source name=\"Shop\" uuid=\"u-1\">\
+                   <driver-ref>postgresql</driver-ref><jdbc-url>jdbc:postgresql://db.test:5432/shop</jdbc-url>\
+                   </data-source></component></project>";
+    let (machine, _, mut rig) = remote(cx, &[(".idea/dataSources.xml", sources)]);
+    let ws = rig.ws.clone();
+    let database = ws.read_with(&rig.cx, |w, _| w.database_panel());
+    database.update(&mut rig.cx, |d, cx| d.offer_idea_sources(cx));
+    rig.until("the data sources", |cx| {
+        ws.read_with(cx, |w, cx| w.overlay().read(cx).log().iter().any(|e| e.text.contains("Shop")))
+    });
+    machine.runtime.shutdown_background();
+}
+
 /// Puts a `wsl.exe` on the `PATH` that runs the commands for the distribution `Test-1.0` on this machine, after a
 /// notice in UTF-16 as the real one prints it. `special` is a shell script that sees the command first.
 fn stand_in_for_wsl(dir: &Path, special: &str) {
