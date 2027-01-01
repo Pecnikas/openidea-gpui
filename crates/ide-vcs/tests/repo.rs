@@ -408,6 +408,32 @@ fn accept_conflict_side_preserves_binary_blob_mode_and_deletion() {
     assert_eq!(fx.git(&["diff", "--name-only", "--diff-filter=U"]), "asset [1].bin\ngone.txt");
 }
 
+/// Something else resolves the conflict between the checkout of a side and its staging: here a hook, in real life a
+/// terminal. What it staged must stay.
+#[cfg(unix)]
+#[test]
+fn accept_conflict_side_keeps_what_was_staged_meanwhile() {
+    let fx = Fixture::new();
+    fx.write("f.txt", "base\n");
+    fx.commit_all("base");
+    fx.git(&["branch", "other"]);
+    fx.write("f.txt", "ours\n");
+    fx.commit_all("ours");
+    fx.git(&["switch", "-q", "other"]);
+    fx.write("f.txt", "theirs\n");
+    fx.commit_all("theirs");
+    fx.git(&["switch", "-q", "main"]);
+    let repo = fx.repo();
+    assert!(repo.merge("other").is_err());
+
+    let hook = ".git/hooks/post-checkout";
+    fx.write(hook, "#!/bin/sh\necho 'merged by hand' > f.txt\ngit add f.txt\n");
+    ide_core::script::make_executable(&fx.path(hook));
+    let error = repo.accept_conflict_side(&[fx.path("f.txt")], ConflictSide::Theirs).unwrap_err();
+    assert!(error.message.contains("the conflict in f.txt changed while resolving it"), "{error}");
+    assert_eq!(fx.git(&["show", ":f.txt"]), "merged by hand");
+}
+
 #[test]
 fn manual_unstash_accepts_current_branch_for_yours_and_stash_for_theirs() {
     for pop in [false, true] {
@@ -2587,9 +2613,9 @@ fn linked_worktree_and_submodule() {
 
 /// Manual benchmark: `OPENIDEA_VCS_BENCH_REPO=/path/to/large/repo cargo test -p ide-vcs --release -- --ignored bench`.
 #[test]
-#[ignore]
+#[ignore = "measurement: set OPENIDEA_VCS_BENCH_REPO to a repository"]
 fn bench_status_on_large_repo() {
-    let Some(path) = std::env::var_os("OPENIDEA_VCS_BENCH_REPO") else { return };
+    let path = std::env::var_os("OPENIDEA_VCS_BENCH_REPO").expect("OPENIDEA_VCS_BENCH_REPO names a repository");
     let repo = Repo::discover(Path::new(&path)).unwrap().unwrap();
     for i in 0..3 {
         let t = Instant::now();
@@ -3717,11 +3743,15 @@ fn status_skips_a_directory_it_cannot_read() {
     std::fs::create_dir(&locked).unwrap();
     std::fs::write(locked.join("inside.txt"), "x").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::read_dir(&locked).is_ok();
     let st = fx.repo().status();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     let st = st.unwrap();
     assert_eq!(status_of(&st, "a.txt").unstaged, Some(ChangeKind::Modified));
     assert_eq!(status_of(&st, "new.txt").unstaged, Some(ChangeKind::Untracked));
+    if readable {
+        ide_core::needs::skipped("not-root", "root reads any folder");
+    }
 }
 
 #[test]
@@ -3732,7 +3762,9 @@ fn a_case_only_directory_rename_keeps_status_and_head_content() {
     std::fs::rename(fx.path("src/financial"), fx.path("src/tmp")).unwrap();
     std::fs::rename(fx.path("src/tmp"), fx.path("src/Financial")).unwrap();
     if !fx.path("src/financial/table/index.vue").exists() {
-        return; // A case-sensitive file system: these are different directories.
+        // These are different directories.
+        ide_core::needs::skipped("case-insensitive-disk", "the temporary folder is on a case-sensitive disk");
+        return;
     }
     fx.git(&["config", "core.ignorecase", "true"]);
     fx.write("src/Financial/table/index.vue", "<template>x</template>\n");

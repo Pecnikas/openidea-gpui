@@ -8,10 +8,11 @@
 
 use crate::process::{own_group, prepare, terminate_tree};
 use crate::{CancellationToken, IdeError, IdeResult};
+use parking_lot::Mutex;
 use std::borrow::Cow;
 use std::io::{Read, Write};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// How long a cancelled or timed-out child's process group gets to exit on `SIGTERM`
@@ -225,7 +226,7 @@ fn read_shared(mut pipe: impl Read + Send + 'static) -> SharedPipe {
         loop {
             match pipe.read(&mut tmp) {
                 Ok(0) | Err(_) => break,
-                Ok(n) => out.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&tmp[..n]),
+                Ok(n) => out.lock().extend_from_slice(&tmp[..n]),
             }
         }
         let _ = tx.send(());
@@ -241,7 +242,7 @@ fn collect_shared(pipe: Option<SharedPipe>, deadline: Instant, decoding: Decodin
     } else {
         let _ = rx.recv_timeout(left);
     }
-    let bytes = buf.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let bytes = buf.lock().clone();
     decoding.decode(&bytes).into_owned()
 }
 

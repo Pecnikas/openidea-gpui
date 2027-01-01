@@ -10,6 +10,9 @@ pub fn custom_tags(tags: &str) -> Vec<&str> {
     tags.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()).collect()
 }
 
+/// For `go env` and `go list` of one package.
+const GO_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The build category of gopls settings uses flat protocol keys (`buildFlags`, `env`).
 /// Keep these in protocol settings so changes do not restart the server process.
 pub fn build_settings(tags: &GoBuildTags) -> Value {
@@ -172,8 +175,8 @@ pub fn prepare_debug_compiler(
     #[cfg(windows)]
     for key in ["PATH", "GOROOT"] {
         if let Some(previous) = env.keys().find(|name| name.eq_ignore_ascii_case(key) && name.as_str() != key).cloned()
+            && let Some(value) = env.remove(&previous)
         {
-            let value = env.remove(&previous).unwrap();
             env.entry(key.into()).or_insert(value);
         }
     }
@@ -197,11 +200,11 @@ pub fn prepare_debug_compiler(
     if !env.contains_key("GOROOT") {
         let mut command = std::process::Command::new(&executable);
         command.args(["env", "GOROOT"]).envs(env.iter()).env("GOTOOLCHAIN", "local");
-        let goroot = crate::exec::query_command(command, std::time::Duration::from_secs(10))
+        let goroot = crate::exec::query_command(command, GO_QUERY_TIMEOUT)
             .ok_or_else(|| ide_core::IdeError::unavailable("Cannot query the selected Go SDK"))?;
         env.insert("GOROOT".into(), goroot);
     }
-    let mut paths = vec![executable.parent().unwrap().to_path_buf()];
+    let mut paths: Vec<_> = executable.parent().map(Path::to_path_buf).into_iter().collect();
     paths.extend(std::env::split_paths(&path));
     let path = std::env::join_paths(paths).map_err(|error| ide_core::IdeError::invalid(error.to_string()))?;
     env.insert("PATH".into(), path.to_string_lossy().into_owned());
@@ -272,7 +275,7 @@ fn resolve_debug_target(
         }
     }
     command.args(&targets);
-    let output = crate::exec::query_command(command, std::time::Duration::from_secs(10)).ok_or_else(|| {
+    let output = crate::exec::query_command(command, GO_QUERY_TIMEOUT).ok_or_else(|| {
         ide_core::IdeError::invalid(format!(
             "Cannot resolve Go debug target: {}. Check its module path and build flags.",
             targets.join(" ")
@@ -386,7 +389,7 @@ mod command_tests {
 
     #[test]
     fn debug_targets_resolve_imports_and_reject_multiple_packages() {
-        if crate::exec::which("go").is_none() {
+        if ide_core::needs::program("go").is_none() {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -439,9 +442,7 @@ mod command_tests {
 
     #[test]
     fn the_selected_go_compiler_precedes_the_existing_path() {
-        let Some(go) = crate::exec::which("go") else {
-            return;
-        };
+        let Some(go) = ide_core::needs::program("go") else { return };
         let mut env = BTreeMap::from([("PATH".into(), "/unrelated".into())]);
         let extra = Some(json!({"__goExecutable":go}).to_string());
         prepare_debug_compiler(&mut env, &extra).unwrap();
@@ -475,7 +476,7 @@ mod command_tests {
 
     #[test]
     fn file_tests_debug_the_real_package_and_keep_sibling_test_helpers() {
-        if crate::exec::which("go").is_none() {
+        if ide_core::needs::program("go").is_none() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -506,7 +507,7 @@ mod command_tests {
 
     #[test]
     fn a_test_file_target_debugs_its_package_without_the_other_files_tests() {
-        if crate::exec::which("go").is_none() {
+        if ide_core::needs::program("go").is_none() {
             return;
         }
         let dir = tempfile::tempdir().unwrap();
