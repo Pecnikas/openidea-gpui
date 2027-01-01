@@ -1,0 +1,29 @@
+[package]
+name = "ide-routes"
+description = "The HTTP endpoints a project declares, read from its sources: Spring, Ktor, Flask, Django, ASP.NET Core, Node.js, Go, Axum and others"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ide-core.workspace = true
+ide-http.workspace = true
+ide-language.workspace = true
+ide-vfs.workspace = true
+rayon.workspace = true
+regex-lite = "0.1"
+regex-syntax.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+specta.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tree-sitter.workspace = true
+tree-sitter-go = "0.25.0"
+tree-sitter-kotlin-ng = "1.1.0"
+tree-sitter-rust = "0.24.2"
+url = "2"
+
+[dev-dependencies]
+dunce.workspace = true
+tempfile.workspace = true
