@@ -3009,26 +3009,6 @@ fn excluded_folders_become_anchored_globs() {
     assert_eq!(globs.len(), s.file_excludes().len() + 1);
 }
 
-/// Prints what this machine has installed.
-#[test]
-#[ignore]
-fn detect_on_this_machine() {
-    for kind in [
-        crate::SdkKind::Python,
-        crate::SdkKind::Node,
-        crate::SdkKind::PackageManager,
-        crate::SdkKind::Rust,
-        crate::SdkKind::Go,
-    ] {
-        let t = std::time::Instant::now();
-        let found = crate::detect(kind, Some(Path::new(env!("CARGO_MANIFEST_DIR"))));
-        eprintln!("{kind:?} ({} ms)", t.elapsed().as_millis());
-        for sdk in found {
-            eprintln!("  {} {:?} [{}] {}", sdk.name, sdk.version, sdk.source, sdk.path.display());
-        }
-    }
-}
-
 #[test]
 fn custom_tool_path_replaces_the_command() {
     let tmp = tempfile::tempdir().unwrap();
