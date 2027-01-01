@@ -15,13 +15,14 @@ use ide_core::{
     WorkspaceEdit,
 };
 use ide_host::ops::java::kotlin_classpath::{KotlinClasspath, kotlin_classpath};
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 gpui_kit::actions!(detekt, [RunDetekt, AddToDetektBaseline]);
@@ -419,7 +420,7 @@ fn exec(bin: &Path, args: &[OsString], cwd: &Path, cancel: &CancellationToken) -
                     if n == 0 {
                         break;
                     }
-                    shared.lock().unwrap().extend_from_slice(&chunk[..n]);
+                    shared.lock().extend_from_slice(&chunk[..n]);
                 }
             }
         });
@@ -453,7 +454,7 @@ fn collect((reader, buffer): Reader) -> Vec<u8> {
     while !reader.is_finished() && std::time::Instant::now() < end {
         std::thread::sleep(Duration::from_millis(10));
     }
-    std::mem::take(&mut *buffer.lock().unwrap())
+    std::mem::take(&mut *buffer.lock())
 }
 
 fn failure(out: &std::process::Output) -> String {
@@ -602,14 +603,14 @@ fn begin(key: &Path) -> (u64, CancellationToken) {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let token = CancellationToken::new();
-    if let Some((_, older)) = RUNS.lock().unwrap().insert(key.to_path_buf(), (number, token.clone())) {
+    if let Some((_, older)) = RUNS.lock().insert(key.to_path_buf(), (number, token.clone())) {
         older.cancel();
     }
     (number, token)
 }
 
 fn end(key: &Path, number: u64) -> bool {
-    let mut runs = RUNS.lock().unwrap();
+    let mut runs = RUNS.lock();
     let newest = runs.get(key).is_some_and(|(n, _)| *n == number);
     if newest {
         runs.remove(key);
@@ -669,9 +670,9 @@ fn publish(
     for f in out.found.iter().filter(|f| matches!(scope, Scope::Project) || Scope::File(f.path.clone()) == *scope) {
         by_file.entry(f.path.clone()).or_default().push(f.clone());
     }
-    let mut all = PUBLISHED.lock().unwrap();
+    let mut all = PUBLISHED.lock();
     let published = all.entry(out.root.clone()).or_default();
-    let mut stamps = STAMPS.lock().unwrap();
+    let mut stamps = STAMPS.lock();
     let affected: BTreeSet<PathBuf> = match scope {
         Scope::File(path) => [path.clone()].into(),
         Scope::Project => published.iter().cloned().chain(by_file.keys().cloned()).collect(),
@@ -694,9 +695,9 @@ fn publish(
             })
             .collect();
         if known.is_empty() {
-            SIGNED.lock().unwrap().remove(&key);
+            SIGNED.lock().remove(&key);
         } else {
-            SIGNED.lock().unwrap().insert(key, known);
+            SIGNED.lock().insert(key, known);
         }
         if found.is_empty() {
             published.remove(&path);
@@ -892,7 +893,7 @@ impl Workspace {
                 Err(message) => this.notify(Level::Error, message, cx),
                 Ok(Some(Summary { shown, skipped, light })) => {
                     // Once for each project: it stays true until its import is done, and can stay true for good.
-                    if light && TOLD_LIGHT.lock().unwrap().insert(root) {
+                    if light && TOLD_LIGHT.lock().insert(root) {
                         this.notify(Level::Info, LIGHT, cx);
                     }
                     if shown > 0 {
@@ -1026,7 +1027,6 @@ fn prepare(
 ) -> Result<Prepared, String> {
     let known = SIGNED
         .lock()
-        .unwrap()
         .get(&(root.to_path_buf(), path.to_path_buf()))
         .and_then(|k| k.iter().find(|k| k.rule == rule && k.range == range).cloned())
         .ok_or("detekt did not report a signature for this finding. Run Detekt again (detekt 1.x writes it).")?;

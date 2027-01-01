@@ -37,7 +37,7 @@ static SOURCE_AT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"^((?:[A-Za-z]:)?[^:()]*?\.(?:c|cc|cpp|cxx|c\+\+|h|hh|hpp|hxx|ipp|tpp|inl|cu|m|mm))(?::(\d+)|\((\d+)\))",
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 
 struct At {
@@ -64,28 +64,30 @@ fn result(path: Vec<String>, status: Status, ms: Option<f64>) -> Event {
 
 // --- GoogleTest ---
 
-static GTEST_RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[ RUN {6}\] (.+)$").unwrap());
+static GTEST_RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[ RUN {6}\] (.+)$").expect("a valid pattern"));
 /// Before a suite's tests; the line after them ends in a time instead. A typed suite's name can hold spaces and commas.
 static GTEST_SUITE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\[-{10}\] \d+ tests? from (.+?)(?:, where .*)?$").unwrap());
+    LazyLock::new(|| Regex::new(r"^\[-{10}\] \d+ tests? from (.+?)(?:, where .*)?$").expect("a valid pattern"));
 /// After a suite's tests, and after what its tear-down printed without a newline.
 static GTEST_SUITE_END: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[-{10}\] \d+ tests? from (.+) \(\d+ ms total\)$").unwrap());
+    LazyLock::new(|| Regex::new(r"\[-{10}\] \d+ tests? from (.+) \(\d+ ms total\)$").expect("a valid pattern"));
 /// Around a suite's tests, and at the end of the run.
-static GTEST_RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[(?:-{10}|={10})\] ").unwrap());
+static GTEST_RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\[(?:-{10}|={10})\] ").expect("a valid pattern"));
 static GTEST_VERDICT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[(?: {7}OK| {2}FAILED | {2}SKIPPED) \] ").unwrap());
-static GTEST_DONE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\[ +(OK|FAILED|SKIPPED) +\] (.+?)(?:, where .*?)?(?: \((\d+) ms\))?$").unwrap());
+    LazyLock::new(|| Regex::new(r"\[(?: {7}OK| {2}FAILED | {2}SKIPPED) \] ").expect("a valid pattern"));
+static GTEST_DONE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\[ +(OK|FAILED|SKIPPED) +\] (.+?)(?:, where .*?)?(?: \((\d+) ms\))?$").expect("a valid pattern")
+});
 static GTEST_PROBLEM: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^:\s*(error: )?(Failure|Skipped|error)\b").unwrap());
+    LazyLock::new(|| Regex::new(r"^:\s*(error: )?(Failure|Skipped|error)\b").expect("a valid pattern"));
 /// What the summary calls a suite that failed outside its tests, and its leaf in the tree.
 const GTEST_SUITE_HOOKS: &str = "SetUpTestSuite or TearDownTestSuite";
-static GTEST_SUITE_FAILED: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(&format!(r"^\[ {{2}}FAILED {{2}}\] (.+): {GTEST_SUITE_HOOKS}$")).unwrap());
+static GTEST_SUITE_FAILED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(r"^\[ {{2}}FAILED {{2}}\] (.+): {GTEST_SUITE_HOOKS}$")).expect("a valid pattern")
+});
 /// `t.cpp:3: Failure`, MSVC's `t.cpp(3): error: …`, or an exception, which has no source line.
 static GTEST_FAILURE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?::\d+|\(\d+\)|\bunknown file): (?:Failure|error)\b").unwrap());
+    LazyLock::new(|| Regex::new(r"(?::\d+|\(\d+\)|\bunknown file): (?:Failure|error)\b").expect("a valid pattern"));
 
 /// `Suite.Name` (`Prefix/Suite.Name/0` for value-parameterized tests) → `[Suite, Name]`.
 fn gtest_path(full: &str) -> Vec<String> {
@@ -353,9 +355,10 @@ impl LineParser for Catch2Parser {
 
 // --- doctest ---
 
-static DOCTEST_RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^={20,}$").unwrap());
-static DOCTEST_DURATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+(?:\.\d+)?) s: (.+)$").unwrap());
-static DOCTEST_ERROR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^:\s*(FATAL )?ERROR:").unwrap());
+static DOCTEST_RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^={20,}$").expect("a valid pattern"));
+static DOCTEST_DURATION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\d+(?:\.\d+)?) s: (.+)$").expect("a valid pattern"));
+static DOCTEST_ERROR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^:\s*(FATAL )?ERROR:").expect("a valid pattern"));
 
 #[derive(Default)]
 struct DoctestBlock {
@@ -456,11 +459,14 @@ impl LineParser for DoctestParser {
 
 // --- CTest ---
 
-static CTEST_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*Start\s+\d+: (.+?)\s*$").unwrap());
+static CTEST_START: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*Start\s+\d+: (.+?)\s*$").expect("a valid pattern"));
 static CTEST_RESULT: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\s*\d+/\d+ Test\s+#\d+: (.+?) \.+\s*(\**)\s*(.+?)\s+(\d+(?:\.\d+)?) sec\s*$").unwrap()
+    Regex::new(r"^\s*\d+/\d+ Test\s+#\d+: (.+?) \.+\s*(\**)\s*(.+?)\s+(\d+(?:\.\d+)?) sec\s*$")
+        .expect("a valid pattern")
 });
-static CTEST_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\d+% tests passed|Total Test time)").unwrap());
+static CTEST_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(\d+% tests passed|Total Test time)").expect("a valid pattern"));
 
 /// CTest's progress lines (`1/3 Test #1: name ....   Passed    0.01 sec`), each test a leaf; with
 /// `--output-on-failure`, the output printed after a failed test goes to that test.
@@ -509,7 +515,7 @@ impl LineParser for CtestParser {
 
 static MESON_RESULT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*\d+/\d+\s+(\S.*?)\s+(OK|FAIL|SKIP|TIMEOUT|ERROR|EXPECTEDFAIL|UNEXPECTEDPASS|INTERRUPT)\s+(\d+(?:\.\d+)?)s\b")
-        .unwrap()
+        .expect("a valid pattern")
 });
 
 /// `meson test`'s result lines (`2/3 hello:fails   FAIL   0.01s   exit status 1`), a leaf per test under its
@@ -571,7 +577,8 @@ pub fn parser(framework: CppFramework) -> Box<dyn LineParser> {
 
 // --- launching ---
 
-static DOCTEST_DURATION_ARG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^--?(dt-)?(d|duration)(=|$)").unwrap());
+static DOCTEST_DURATION_ARG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^--?(dt-)?(d|duration)(=|$)").expect("a valid pattern"));
 
 /// The arguments that make a test executable report what the parser reads.
 pub fn reporting_args(framework: CppFramework, args: &[String]) -> Vec<String> {
@@ -614,8 +621,8 @@ static TEST_DECL: LazyLock<Regex> = LazyLock::new(|| {
     ))
     .unwrap()
 });
-static LITERAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""((?:[^"\\]|\\.)*)""#).unwrap());
-static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(.)").unwrap());
+static LITERAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""((?:[^"\\]|\\.)*)""#).expect("a valid pattern"));
+static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(.)").expect("a valid pattern"));
 
 /// `TEST(Suite, Name)` and the like, and `TEST_CASE("name")`, in `content`; their arguments may be wrapped.
 pub fn declarations(content: &str) -> Vec<Declaration> {
