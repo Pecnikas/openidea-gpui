@@ -156,7 +156,6 @@ fn made_files(root: &Path, last: Stream) -> Vec<(PathBuf, u32)> {
     files
 }
 
-#[cfg(unix)]
 fn has_make_and_cc() -> bool {
     ["make", "cc"].iter().all(|tool| ide_core::needs::program(tool).is_some())
 }

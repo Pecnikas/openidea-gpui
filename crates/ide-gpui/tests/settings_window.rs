@@ -300,7 +300,7 @@ fn the_php_page_shows_the_interpreter_and_writes_the_formatter(cx: &mut TestAppC
     });
     rig.until("the interpreter's version", |cx| {
         cx.update(|window, _| window.refresh());
-        cx.update(|_, cx| ide_gpui::config::settings::pages::php::version_for_test(cx))
+        cx.update(|_, cx| ide_gpui::config::settings::pages::languages::php::version_for_test(cx))
             == Some(Ok(("8.3.7".into(), Some("3.4.1".into()))))
     });
     assert!(rig.cx.debug_bounds("php-version").is_some());
@@ -326,7 +326,7 @@ fn the_dotnet_page_shows_the_sdk_and_pins_a_version(cx: &mut TestAppContext) {
     view.update_in(&mut rig.cx, |v, window, cx| v.search("Installed SDKs", window, cx));
     rig.cx.run_until_parked();
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.selected(cx)).as_deref(), Some("languages.dotnet"));
-    use ide_gpui::config::settings::pages::dotnet;
+    use ide_gpui::config::settings::pages::languages::dotnet;
     let shown = |cx: &mut gpui_kit::VisualTestContext| {
         cx.update(|window, _| window.refresh());
         cx.update(|_, cx| dotnet::shown_for_test(cx))

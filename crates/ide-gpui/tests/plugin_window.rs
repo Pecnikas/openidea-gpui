@@ -212,7 +212,7 @@ fn a_menu_entry_shows_where_it_applies_and_runs_about_the_file(cx: &mut TestAppC
         assert_eq!(labels, wanted, "{file}");
         let there = rig.cx.read(|cx| {
             let facts = ide_gpui::plugins::ui::facts(ws.read(cx).backend(), cx);
-            ide_gpui::plugins::when::holds(Some("editorFocus && workspaceContains:a.txt"), &facts)
+            ide_gpui::plugins::ui::when::holds(Some("editorFocus && workspaceContains:a.txt"), &facts)
         });
         assert!(there);
     }
@@ -338,7 +338,7 @@ fn a_content_tab_hands_its_text_back(cx: &mut TestAppContext) {
     let mut rig = installed(cx, &[]);
     run(&mut rig, "content", None);
     let ws = rig.ws.clone();
-    let key = ide_gpui::plugins::content::tab_key(PLUGIN, "notes");
+    let key = ide_gpui::plugins::view::content::tab_key(PLUGIN, "notes");
     let w = ws.clone();
     rig.until("the tab", |cx| w.read_with(cx, |w, cx| w.plugin_content(&key, cx).is_some()));
     expect(&mut rig, "content");
@@ -1210,7 +1210,7 @@ fn plugin_page(rig: &mut Rig, plugin: &str) -> gpui_kit::Entity<ide_gpui::config
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let mut page = None;
     rig.until("the plugin's page", |cx| {
-        page = cx.update(|_, cx| ide_gpui::plugins::settings::page_id(plugin, None, false, cx));
+        page = cx.update(|_, cx| ide_gpui::plugins::page::settings::page_id(plugin, None, false, cx));
         page.is_some()
     });
     rig.cx.update(|window, cx| ide_gpui::config::settings::open(backend, page.as_deref(), window, cx));
@@ -1219,7 +1219,7 @@ fn plugin_page(rig: &mut Rig, plugin: &str) -> gpui_kit::Entity<ide_gpui::config
 
 fn apply_settings(rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::config::settings::SettingsView>) {
     let draft = view.read_with(&rig.cx, |v, _| v.draft.clone());
-    rig.cx.update(|window, cx| ide_gpui::plugins::settings::apply(&draft, false, window, cx).detach());
+    rig.cx.update(|window, cx| ide_gpui::plugins::page::settings::apply(&draft, false, window, cx).detach());
     rig.cx.run_until_parked();
 }
 
@@ -1736,11 +1736,11 @@ fn a_plugin_opens_settings_at_one_of_its_settings(cx: &mut TestAppContext) {
     let mut rig = with_plugin(cx, &[("a.txt", b"a\n")], dir.to_str().unwrap());
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     rig.until("its page", |cx| {
-        cx.update(|_, cx| ide_gpui::plugins::settings::page_id("long", None, false, cx)).is_some()
+        cx.update(|_, cx| ide_gpui::plugins::page::settings::page_id("long", None, false, cx)).is_some()
     });
     let open = |rig: &mut Rig, page: &str| {
         let shown = rig.cx.update(|window, cx| {
-            ide_gpui::plugins::settings::open_page(&backend, "long", Some(page), false, window, cx)
+            ide_gpui::plugins::page::settings::open_page(&backend, "long", Some(page), false, window, cx)
         });
         assert_eq!(shown, Some(()));
         for _ in 0..4 {
@@ -1878,7 +1878,7 @@ content = "{{name}} {{product}}"
     assert_eq!(std::fs::read_to_string(made.join("blade.txt")).unwrap(), "shop portal");
 }
 
-fn review(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::plugins::change_review::ChangeReview> {
+fn review(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::plugins::view::change_review::ChangeReview> {
     click(rig, "stripe-plugin.change-review.changes");
     let panel = view_panel(rig, "plugin.change-review.changes");
     let p = panel.clone();
@@ -2273,7 +2273,7 @@ command = "confirm"
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let mut page = None;
     rig.until("the page", |cx| {
-        page = cx.update(|_, cx| ide_gpui::plugins::settings::page_id(PLUGIN, Some("ask"), false, cx));
+        page = cx.update(|_, cx| ide_gpui::plugins::page::settings::page_id(PLUGIN, Some("ask"), false, cx));
         page.is_some()
     });
     rig.cx.update(|window, cx| ide_gpui::config::settings::open(backend, page.as_deref(), window, cx));
