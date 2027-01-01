@@ -1,6 +1,7 @@
 //! Making a commit: what goes into it, the checks before it, the questions they raise, and what follows it.
 
 use crate::vcs::git::*;
+use std::sync::{Mutex, PoisonError};
 
 impl Git {
     /// Why Commit is disabled, if it is.
@@ -468,31 +469,31 @@ pub(in crate::vcs::git) struct Commits {
 
 /// Collects what successful commits have to say.
 #[derive(Clone, Default)]
-pub(in crate::vcs::git) struct CommitNotes(Arc<std::sync::Mutex<Vec<ide_vcs::CommitNote>>>);
+pub(in crate::vcs::git) struct CommitNotes(Arc<Mutex<Vec<ide_vcs::CommitNote>>>);
 
 impl CommitNotes {
     pub(in crate::vcs::git) fn channel(&self) -> Channel<ide_vcs::CommitNote> {
         let notes = self.0.clone();
-        Channel::new(move |note| notes.lock().unwrap().push(note))
+        Channel::new(move |note| notes.lock().unwrap_or_else(PoisonError::into_inner).push(note))
     }
 
-    fn texts(&self, text: impl Fn(&ide_vcs::CommitNote) -> Option<&String>) -> String {
-        self.0.lock().unwrap().iter().filter_map(text).map(String::as_str).collect::<Vec<_>>().join("\n")
+    fn texts(&self, text: impl Fn(&ide_vcs::CommitNote) -> Option<String>) -> String {
+        let notes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        notes.iter().filter_map(text).collect::<Vec<_>>().join("\n")
     }
 
     /// What the hooks printed, as plain text.
     pub(in crate::vcs::git) fn printed(&self) -> String {
-        let text = self.texts(|note| match note {
-            ide_vcs::CommitNote::Hooks(text) => Some(text),
+        self.texts(|note| match note {
+            ide_vcs::CommitNote::Hooks(text) => Some(ide_core::output_encoding::strip_ansi(text).trim_end().to_owned()),
             ide_vcs::CommitNote::ChangesNotBack(_) => None,
-        });
-        ide_core::output_encoding::strip_ansi(&text).trim_end().to_owned()
+        })
     }
 
     /// Why local changes put aside for a merge are not back; empty when they are.
     pub(in crate::vcs::git) fn not_back(&self) -> String {
         self.texts(|note| match note {
-            ide_vcs::CommitNote::ChangesNotBack(why) => Some(why),
+            ide_vcs::CommitNote::ChangesNotBack(why) => Some(why.clone()),
             ide_vcs::CommitNote::Hooks(_) => None,
         })
     }

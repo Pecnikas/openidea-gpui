@@ -1,11 +1,12 @@
 //! Passwords, tunnels and testing a connection.
 
+use super::route;
 use super::{DbManager, reject_duck_lake_password};
 use crate::conn::Pool;
 use crate::console::manual_session::Session;
 use crate::engine::snowflake;
 use crate::source::secrets::SecretStore;
-use crate::source::{DataSource, DbAuth, DbDriver, DbSsh, route, secrets};
+use crate::source::{DataSource, DbAuth, DbDriver, DbSsh, secrets};
 use crate::tools;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_ssh::{SshTarget, Tunnel};

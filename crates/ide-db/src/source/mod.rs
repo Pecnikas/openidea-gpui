@@ -7,10 +7,7 @@
 pub(crate) mod external_tunnel;
 pub(crate) mod local_settings;
 pub mod plugin;
-pub(crate) mod route;
 pub mod secrets;
-pub mod tool_connection;
-mod tunnel_approval;
 pub(crate) mod watch;
 
 use ide_core::{IdeError, IdeResult, IpcPath, project_dir};
@@ -865,6 +862,11 @@ struct SourcesFile {
     sources: Vec<DataSource>,
 }
 
+/// What every path that runs SQL answers for a MongoDB data source.
+pub(crate) fn no_statements() -> IdeError {
+    IdeError::invalid("MongoDB data sources can only be browsed: running statements is not supported yet")
+}
+
 /// The project's data sources.
 pub fn load(root: &Path) -> IdeResult<Vec<DataSource>> {
     let mut sources = read(&project_dir::path(root, FILE))?;
@@ -1011,6 +1013,8 @@ fn write(path: &Path, sources: &[DataSource]) -> IdeResult<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.into()),
     };
+    // What does not load is not in `sources`, and would be lost.
+    read(path)?;
     for s in sources {
         if s.id.is_empty() || s.name.trim().is_empty() {
             return Err(IdeError::invalid("every data source needs an id and a name"));
@@ -1081,6 +1085,8 @@ pub fn load_folders(root: &Path) -> IdeResult<Vec<DbSourceFolder>> {
 /// Replaces the project's data source folders after validating ids, parents and memberships.
 pub fn save_folders(root: &Path, folders: &[DbSourceFolder]) -> IdeResult<()> {
     validate_folders(folders)?;
+    // As the data sources: a file that does not load stays.
+    load_folders(root)?;
     let path = project_dir::path(root, FOLDERS_FILE);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -1173,6 +1179,25 @@ mod tests {
             read.len(),
             read.first()
         );
+    }
+
+    #[test]
+    fn saving_over_a_file_that_does_not_load_fails_and_keeps_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = DataSource { id: "a".into(), name: "a".into(), ..Default::default() };
+        // Cut off, and a value of another type.
+        for damaged in ["[[data-source]]\nname = \"shop", "[[data-source]]\nid = 1\n"] {
+            for file in [project_dir::path(tmp.path(), FILE), project_dir::path(tmp.path(), FOLDERS_FILE)] {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, damaged).unwrap();
+            }
+            assert!(save(tmp.path(), std::slice::from_ref(&source)).is_err());
+            assert_eq!(std::fs::read_to_string(project_dir::path(tmp.path(), FILE)).unwrap(), damaged);
+        }
+        let folders = project_dir::path(tmp.path(), FOLDERS_FILE);
+        std::fs::write(&folders, "[[folder]]\nname = \"Work").unwrap();
+        assert!(save_folders(tmp.path(), &[]).is_err());
+        assert_eq!(std::fs::read_to_string(&folders).unwrap(), "[[folder]]\nname = \"Work");
     }
 
     #[test]

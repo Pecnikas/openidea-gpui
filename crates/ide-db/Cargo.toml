@@ -39,6 +39,10 @@ rsa = { version = "0.10", features = ["pkcs1v15", "pkcs5"] }
 zeroize = "1"
 open = "5"
 
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

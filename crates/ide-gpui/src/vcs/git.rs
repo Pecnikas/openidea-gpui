@@ -205,7 +205,7 @@ pub struct Git {
     wakers: Vec<Subscription>,
 }
 
-/// Debounce of the web version's `fsChanged` handler.
+/// How long the files must be quiet before a change on disk reads the status again.
 const FILES_CHANGED_AFTER: Duration = Duration::from_millis(250);
 
 impl Git {
