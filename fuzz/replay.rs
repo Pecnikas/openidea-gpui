@@ -57,24 +57,24 @@ const SMALL_STACK: usize = 1024 * 1024;
 /// when the target has no such byte.
 #[allow(dead_code)]
 pub fn nested(targets: &'static [(&str, Target, u8)]) {
-    let start = |(name, target, formats): &'static (&str, Target, u8)| {
-        let run = || nested_in(name, *target, *formats);
-        std::thread::Builder::new().stack_size(SMALL_STACK).spawn(run).unwrap()
-    };
-    let running: Vec<_> = targets.iter().map(start).collect();
+    let mut running = Vec::new();
+    for (name, target, formats) in targets {
+        let picks: Vec<Vec<u8>> = if *formats == 0 { vec![vec![]] } else { (0..*formats).map(|f| vec![f]).collect() };
+        for pick in picks {
+            let run = move || nested_in(name, *target, &pick);
+            running.push(std::thread::Builder::new().stack_size(SMALL_STACK).spawn(run).unwrap());
+        }
+    }
     running.into_iter().for_each(|thread| thread.join().unwrap());
 }
 
-fn nested_in(name: &str, target: Target, formats: u8) {
-    let picks: Vec<Vec<u8>> = if formats == 0 { vec![vec![]] } else { (0..formats).map(|f| vec![f]).collect() };
-    for pick in picks {
-        for (open, close) in LEVELS {
-            println!("{name}: {pick:?} {open:?}");
-            for levels in DEEP {
-                let opened = [&pick, open.repeat(levels).as_bytes()].concat();
-                target(&opened);
-                target(&[&opened, b"1".as_slice(), close.repeat(levels).as_bytes()].concat());
-            }
+fn nested_in(name: &str, target: Target, pick: &[u8]) {
+    for (open, close) in LEVELS {
+        println!("{name}: {pick:?} {open:?}");
+        for levels in DEEP {
+            let opened = [pick, open.repeat(levels).as_bytes()].concat();
+            target(&opened);
+            target(&[&opened, b"1".as_slice(), close.repeat(levels).as_bytes()].concat());
         }
     }
 }
