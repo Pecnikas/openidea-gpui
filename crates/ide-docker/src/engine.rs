@@ -288,6 +288,21 @@ fn read_body(stream: &mut impl Read, head: &Head) -> IdeResult<Vec<u8>> {
     })
 }
 
+/// Reads `data` as the answer to a request, and as the log of a container that arrives in parts.
+#[cfg(any(test, feature = "fuzzing"))]
+pub(crate) fn fuzz(data: &[u8], tty: bool, part: usize) {
+    let _ = read_response(&mut &data[..]);
+    let mut rest = data;
+    let Ok(head) = read_head(&mut rest) else { return };
+    let mut decoder = LogDecoder::new(&head, tty);
+    for part in rest.chunks(part) {
+        if decoder.done() || decoder.feed(part, &mut |_| {}).is_err() {
+            return;
+        }
+    }
+    decoder.finish(&mut |_| {});
+}
+
 /// Reads one `\n`-terminated line (returned without it).
 fn read_line(stream: &mut impl Read) -> IdeResult<Vec<u8>> {
     let mut line = Vec::new();
