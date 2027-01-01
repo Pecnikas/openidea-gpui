@@ -17,7 +17,7 @@ impl Open {
         let caret = marked.find('|').expect("a caret");
         let text = marked.replacen('|', "", 1);
         let mut rig = rig_with(cx, &[(name, text.as_bytes())]);
-        rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+        rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
         rig.trust();
         let file = dunce::canonicalize(rig.project()).unwrap().join(name);
         rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
@@ -138,7 +138,7 @@ fn markdown_tables(cx: &mut TestAppContext) {
     assert_eq!(now(&mut open), (TABLE.to_owned(), 6), "Tab moves into the next cell");
     open.keys("shift-tab");
     assert_eq!(now(&mut open), (TABLE.to_owned(), 3), "the end of the cell before");
-    open.act_on(ide_gpui::actions::StartNewLine);
+    open.act_on(ide_gpui::edit::actions::StartNewLine);
     assert_eq!(now(&mut open).0.lines().count(), 4, "Start New Line adds a row");
     place(&mut open, 3);
     open.act("Remove column");
@@ -157,7 +157,7 @@ fn copies_a_property(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn smart_keys_in_yaml(cx: &mut TestAppContext) {
     let mut open = Open::new(cx, "a.yaml", "a:\n  - b: 1\n  - c: 2|\n");
-    assert_eq!(open.act_on(ide_gpui::actions::MoveStatementUp), "a:\n  - c: 2|\n  - b: 1\n");
+    assert_eq!(open.act_on(ide_gpui::edit::actions::MoveStatementUp), "a:\n  - c: 2|\n  - b: 1\n");
     open.set("a: 1\n|\n");
     open.rig.cx.write_to_clipboard(ClipboardItem::new_string("spring.mvc.path".into()));
     let pasted = open.act_on(Paste);
@@ -209,8 +209,8 @@ fn a_javadoc_tag_is_closed(cx: &mut TestAppContext) {
 fn a_ruby_statement_stays_in_its_branch(cx: &mut TestAppContext) {
     let text = "begin\n  a\n  b|\nrescue E\n  c\nend\n";
     let mut open = Open::new(cx, "a.rb", text);
-    assert_eq!(open.act_on(ide_gpui::actions::MoveStatementDown), text);
-    assert_eq!(open.act_on(ide_gpui::actions::MoveStatementUp), "begin\n  b|\n  a\nrescue E\n  c\nend\n");
+    assert_eq!(open.act_on(ide_gpui::edit::actions::MoveStatementDown), text);
+    assert_eq!(open.act_on(ide_gpui::edit::actions::MoveStatementUp), "begin\n  b|\n  a\nrescue E\n  c\nend\n");
 }
 
 #[gpui_kit::test]
@@ -219,11 +219,11 @@ fn find_usages_in_file_selects_the_usages(cx: &mut TestAppContext) {
     open.keys("cmd-f7");
     let state = open.state.clone();
     open.rig.until("the usage at the caret", |cx| state.read_with(cx, |s, _| s.selected_range() == (8..11)));
-    open.act_on(ide_gpui::actions::FindNext);
+    open.act_on(ide_gpui::edit::actions::FindNext);
     assert_eq!(open.selected(), (17, "two".into()), "not the word `twos`");
-    open.act_on(ide_gpui::actions::FindNext);
+    open.act_on(ide_gpui::edit::actions::FindNext);
     assert_eq!(open.selected(), (4, "two".into()), "around the end");
-    open.act_on(ide_gpui::actions::FindPrevious);
+    open.act_on(ide_gpui::edit::actions::FindPrevious);
     assert_eq!(open.selected(), (17, "two".into()));
 }
 
@@ -244,7 +244,7 @@ fn end_on_a_blank_line_and_word_moves_follow_their_settings(cx: &mut TestAppCont
 fn humps_are_words_when_the_setting_or_the_action_says_so(cx: &mut TestAppContext) {
     use gpui_kit::base::input::{DeleteToNextWordEnd, DeleteToPreviousWordStart};
     use gpui_kit::component::input::MoveToNextWord;
-    use ide_gpui::actions::{
+    use ide_gpui::edit::actions::{
         CycleCase, DeleteToWordEndInDifferentHumpsMode, NextWordInDifferentHumpsMode,
         PreviousWordInDifferentHumpsModeWithSelection,
     };
@@ -408,14 +408,14 @@ fn an_element_of_a_list_moves_with_the_caret(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn fill_paragraph_wraps_a_comment_at_the_hard_wrap_column(cx: &mut TestAppContext) {
     let mut open = Open::new(cx, "a.rs", "// one two\n// three| four\nfn f() {}\n");
-    assert_eq!(open.act_on(ide_gpui::actions::FillParagraph), "// one two three| four\nfn f() {}\n");
+    assert_eq!(open.act_on(ide_gpui::edit::actions::FillParagraph), "// one two three| four\nfn f() {}\n");
     open.setting("editor.codeStyle.hardWrapAt", 12.into());
-    assert_eq!(open.act_on(ide_gpui::actions::FillParagraph), "// one two\n// three|\n// four\nfn f() {}\n");
+    assert_eq!(open.act_on(ide_gpui::edit::actions::FillParagraph), "// one two\n// three|\n// four\nfn f() {}\n");
 }
 
 #[gpui_kit::test]
 fn the_caret_goes_from_one_emmet_edit_point_to_the_next(cx: &mut TestAppContext) {
-    use ide_gpui::actions::{NextEditPoint, PreviousEditPoint};
+    use ide_gpui::edit::actions::{NextEditPoint, PreviousEditPoint};
     let mut open = Open::new(cx, "a.html", "|<ul class=\"\">\n  <li></li>\n</ul>\n");
     assert_eq!(open.act_on(NextEditPoint), "<ul class=\"|\">\n  <li></li>\n</ul>\n");
     assert_eq!(open.act_on(NextEditPoint), "<ul class=\"\">\n  <li>|</li>\n</ul>\n");
@@ -424,7 +424,7 @@ fn the_caret_goes_from_one_emmet_edit_point_to_the_next(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn unwrap_removes_the_statement_around_the_caret_or_asks_which(cx: &mut TestAppContext) {
-    use ide_gpui::actions::Unwrap;
+    use ide_gpui::edit::actions::Unwrap;
     let mut open = Open::new(cx, "a.js", "if (a) {\n    b|();\n}\n");
     assert_eq!(open.act_on(Unwrap), "b|();\n");
     open.set("for (;;) {\n    if (a) {\n        b|();\n    }\n}\n");
@@ -446,7 +446,7 @@ fn unwrap_removes_the_statement_around_the_caret_or_asks_which(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn complete_current_statement_closes_the_call_and_goes_to_the_next_line(cx: &mut TestAppContext) {
-    use ide_gpui::actions::CompleteStatement;
+    use ide_gpui::edit::actions::CompleteStatement;
     let mut open = Open::new(cx, "a.js", "function f() {\n    g(a, h(|1\n}\n");
     assert_eq!(open.act_on(CompleteStatement), "function f() {\n    g(a, h(1));\n    |\n}\n");
     open.set("if (|a)\n");

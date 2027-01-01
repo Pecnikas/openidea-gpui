@@ -11,7 +11,7 @@ mod common;
 use common::{Rig, rig_prepared};
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use ide_lsp::jdtls::JavaGenerate;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -85,7 +85,7 @@ fn member_chooser_generates_implements_and_overrides_with_jdtls(cx: &mut TestApp
     ];
     let mut rig = rig_prepared(cx, files, false, |_| {});
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let src = rig.project().canonicalize().unwrap().join("src/main/java/shop");
 
     // jdtls answers once it has imported the module: ask until the chooser opens.
@@ -110,7 +110,7 @@ fn member_chooser_generates_implements_and_overrides_with_jdtls(cx: &mut TestApp
     // Cmd+N: the native entries first, jdtls' own generate-everything actions left out.
     let state = point.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-    rig.cx.dispatch_action(ide_gpui::lsp::GenerateCode);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::GenerateCode);
     let s = state.clone();
     wait_for(&mut rig, "the Generate list", Duration::from_secs(60), |r| {
         s.read_with(&r.cx, |s, _| s.code_action_menu_state().open)
