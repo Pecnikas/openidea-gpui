@@ -81,7 +81,7 @@ A test that needs a program, a server or a file the machine may lack asks for it
 
 `OPENIDEA_TEST_HAS=svn,jdk` promises needs: a test that misses one of them fails. `*`, or `OPENIDEA_TEST_NO_SKIP=1`, promises all. The jobs of CI promise what they install.
 
-The integration tests of `ide-host` are a few test binaries, one for each folder of `crates/ide-host/tests/` with a `main.rs`. A new test file goes into the folder of its area, with a `mod` line in that `main.rs`. Run them with `cargo nextest run -p ide-host`: it starts a process for each test, and some of them change environment variables or what a process has one of. For one file: `cargo nextest run -p ide-host --test vcs svn::`.
+The integration tests of `ide-host` are a few test binaries, one for each folder of `crates/ide-host/tests/` with a `main.rs`. A new test file goes into the folder of its area, with a `mod` line in that `main.rs`; the test `test_modules` of `ide-core` fails for a file without one. Run them with `cargo nextest run -p ide-host`: it starts a process for each test, and some of them change environment variables or what a process has one of. For one file: `cargo nextest run -p ide-host --test vcs svn::`.
 
 A test that is too slow or needs too much for a normal run is `#[ignore = "reason"]`d and stands in a list of `testenv/suites`; the test `ignored_tests` of `ide-core` checks both. The reason of a benchmark starts with `measurement: `.
 
