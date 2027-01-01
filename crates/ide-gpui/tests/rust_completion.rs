@@ -83,7 +83,7 @@ fn the_list_imports_types_and_inserts_postfixes_derives_and_macros(cx: &mut Test
     assert!(text.contains("\n    HashMap"), "{text}");
 
     let text = take(&mut rig, &state, body, "value.ma", "match");
-    assert!(text.contains("match value {") && text.contains("Some(") && text.contains("None =>"), "{text}");
+    assert!(text.contains("\n    match value {\n") && !text.contains("value.ma"), "{text}");
 
     let text = take(&mut rig, &state, Position::new(0, 9), "Deb", "Debug");
     assert!(text.starts_with("#[derive(Debug)]\n"), "{text}");
