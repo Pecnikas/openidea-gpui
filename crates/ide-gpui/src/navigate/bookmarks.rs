@@ -192,10 +192,12 @@ fn file(data: &Path, root: &Path) -> PathBuf {
 }
 
 fn write((file, bytes): (PathBuf, Vec<u8>)) {
-    let written =
-        std::fs::create_dir_all(file.parent().unwrap_or(Path::new("."))).and_then(|_| std::fs::write(&file, bytes));
+    let written = ide_core::user_file::keep_damaged::<Stored>(&file).and_then(|_| {
+        std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))?;
+        Ok(std::fs::write(&file, bytes)?)
+    });
     if let Err(e) = written {
-        tracing::warn!("bookmarks {}: {e}", file.display());
+        tracing::warn!("bookmarks {}: {}", file.display(), e.message);
     }
 }
 
@@ -1459,6 +1461,17 @@ impl Render for BookmarksPanel {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_damaged_file_is_kept_beside_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("p.json");
+        std::fs::write(&file, "{\"items\": [").unwrap();
+        let stored = serde_json::to_vec(&Stored::default()).unwrap();
+        write((file.clone(), stored.clone()));
+        assert_eq!(std::fs::read(&file).unwrap(), stored);
+        assert_eq!(std::fs::read_to_string(dir.path().join("p.json.damaged")).unwrap(), "{\"items\": [");
+    }
 
     fn lines(list: &[Bookmark]) -> Vec<(u32, Option<char>)> {
         list.iter().map(|b| (b.line, b.mnemonic)).collect()

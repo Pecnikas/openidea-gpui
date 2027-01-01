@@ -151,12 +151,8 @@ impl Git {
         }
         if let Some(root) = self.key.as_deref() {
             let file = super::keyed_file(&self.backend, root, "branch-favorites");
-            let saved = file
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&file, serde_json::to_vec(&list).unwrap_or_default()));
-            if let Err(e) = saved {
-                tracing::warn!("branch favorites {}: {e}", file.display());
+            if let Err(e) = super::commit::lists::save_json(&file, &list) {
+                tracing::warn!("branch favorites {}: {}", file.display(), e.message);
             }
         }
         self.favorites = Some(list);
