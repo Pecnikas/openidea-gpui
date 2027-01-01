@@ -1,6 +1,6 @@
-//! The editor session of a project (the web's `editorSession`): open tabs per group, the split layout, the
-//! active group, caret and scroll per file and the tool windows shown. One JSON file per project root in
-//! the app's data directory; a file that is damaged, from another version or points outside the project is ignored.
+//! The editor session of a project: open tabs per group, the split layout, the active group, caret and scroll per file
+//! and the tool windows shown. One JSON file per project root in the app's data directory; a file that is damaged, from
+//! another version or points outside the project is ignored.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
