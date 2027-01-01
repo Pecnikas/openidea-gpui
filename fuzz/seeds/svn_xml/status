@@ -1,0 +1,2 @@
+<?xml version="1.0"?>
+<status><target path="."><entry path="a &amp; b.txt"><wc-status item="modified" revision="3" props="none"><commit revision="2"><author>me</author><date>2024-01-02T03:04:05.000000Z</date></commit><lock><owner>o</owner><comment>c</comment><created>2024-01-02T03:04:05Z</created></lock></wc-status></entry><against revision="5"/></target><changelist name="x"><entry path="b"><wc-status item="added" props="normal"/></entry></changelist></status>
