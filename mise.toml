@@ -33,6 +33,7 @@ run = [
 [tasks."check:windows"]
 description = "Type-check the workspace and its tests for Windows from Linux or macOS (needs mingw-w64)"
 run = "scripts/check-windows.sh"
+
 [tasks.coverage]
 description = "List the lines and functions of a crate that its tests do not run: mise run coverage ide-vfs"
 tools = { "cargo:cargo-llvm-cov" = "0.9.4" }
