@@ -189,3 +189,25 @@ fn unfinished_text_does_not_panic() {
         });
     }
 }
+
+/// Of two stages with one name Compose builds the last; a `build` that services share is changed once.
+#[test]
+fn only_the_stage_that_compose_builds_takes_its_targets_along() {
+    let (dir, files) = project();
+    let compose = "services:\n  a:\n    build: &b\n      context: .\n      target: Build\n  b:\n    build: *b\n";
+    std::fs::write(dir.path().join("compose.yaml"), compose).unwrap();
+    let text = "FROM a:1 AS build\nFROM b:1 AS build\n";
+    let path = dir.path().join("Dockerfile");
+    let found = || vec![dir.path().join("compose.yaml")];
+    let project = Project { files: &files, path: "Dockerfile", contexts: &[] };
+    let context = Context { project: Some(project), files: &|_| found(), ..Context::NONE };
+    let file = File { format: Format::Dockerfile, path: &path, text };
+    let renamed = |offset: usize, name: &str| {
+        let changes = ide_formats::renamed(file, offset, name, &context).into_iter();
+        changes.map(|c| (c.target.file.is_some(), c.target.span)).collect::<Vec<_>>()
+    };
+    let target = compose.find("Build").unwrap();
+    assert_eq!(renamed(13, "first"), [(false, 12..17)]);
+    assert_eq!(renamed(31, "last"), [(false, 30..35), (true, target..target + 5)]);
+    assert_eq!(renamed(31, "not one"), []);
+}
