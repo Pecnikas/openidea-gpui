@@ -1534,13 +1534,15 @@ pub(crate) fn has_war_plugin(script: &str) -> bool {
 /// version as (major, minor); `None` without it or without `JAVA_HOME`.
 #[cfg(test)]
 pub(crate) fn test_gradle() -> Option<(PathBuf, (u32, u32))> {
-    std::env::var_os("JAVA_HOME")?;
-    let gradle = std::env::var_os("OPENIDEA_TEST_GRADLE")
-        .map(PathBuf::from)
-        .or_else(|| ide_core::process::find_executable("gradle", &ide_core::tool_path::search_path()))?;
-    let out = std::process::Command::new(&gradle).arg("--version").output().ok()?;
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    let version = text.lines().find_map(|l| l.strip_prefix("Gradle "))?.trim().to_owned();
+    use ide_core::needs;
+    needs::java_home()?;
+    let gradle = std::env::var_os("OPENIDEA_TEST_GRADLE").map(PathBuf::from).or_else(|| needs::program("gradle"))?;
+    let out = std::process::Command::new(&gradle).arg("--version").output().ok();
+    let text = out.map(|out| String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default();
+    let Some(version) = text.lines().find_map(|l| l.strip_prefix("Gradle ")).map(|v| v.trim().to_owned()) else {
+        needs::skipped("gradle", &format!("{} --version names no version", gradle.display()));
+        return None;
+    };
     let mut parts = version.split('.').map(|p| p.parse::<u32>().unwrap_or(0));
     Some((gradle.clone(), (parts.next()?, parts.next().unwrap_or(0))))
 }

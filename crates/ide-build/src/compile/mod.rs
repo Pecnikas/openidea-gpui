@@ -2187,9 +2187,7 @@ mod tests {
 
     #[test]
     fn go_workspace_build_commands_compile_members_with_local_dependencies() {
-        let Some(go) = ide_core::process::find_executable("go", &ide_core::tool_path::search_path()) else {
-            return;
-        };
+        let Some(go) = ide_core::needs::program("go") else { return };
         let tmp = tempfile::tempdir().unwrap();
         let root = &tmp.path().join("workspace");
         write(root, "go.work", "go 1.22\nuse (\n ./app\n ./lib\n ../external\n)\n");
@@ -2502,9 +2500,7 @@ mod tests {
 
     #[test]
     fn errors_of_a_recursive_make_point_into_the_folder_it_entered() {
-        let search = ide_core::tool_path::search_path();
-        let found = |tool| ide_core::process::find_executable(tool, &search).is_some();
-        if !found("make") || !found("cc") {
+        if !has_make_and_cc() {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -2554,8 +2550,7 @@ mod tests {
 
     #[cfg(unix)]
     fn has_make_and_cc() -> bool {
-        let search = ide_core::tool_path::search_path();
-        ["make", "cc"].iter().all(|tool| ide_core::process::find_executable(tool, &search).is_some())
+        ["make", "cc"].iter().all(|tool| ide_core::needs::program(tool).is_some())
     }
 
     #[cfg(unix)]
@@ -3302,10 +3297,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn runs_a_failing_build_and_reports_messages() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("p");
         write(&root, "main.go", "package main\n");
@@ -4210,8 +4203,7 @@ mod tests {
     #[test]
     #[ignore = "needs the .NET SDK"]
     fn dotnet_format_reports_and_rewrites_with_the_real_sdk() {
-        let found = std::process::Command::new("dotnet").arg("--version").output().is_ok_and(|o| o.status.success());
-        if !found {
+        if !ide_core::needs::works("dotnet", "dotnet", &["--version"]) {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -4268,8 +4260,7 @@ mod tests {
     #[test]
     #[ignore = "needs the .NET SDK"]
     fn dotnet_publish_publishes_fails_and_cancels_with_the_real_sdk() {
-        let found = std::process::Command::new("dotnet").arg("--version").output().is_ok_and(|o| o.status.success());
-        if !found {
+        if !ide_core::needs::works("dotnet", "dotnet", &["--version"]) {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -4302,8 +4293,7 @@ mod tests {
         assert!(failed.messages.iter().any(|m| m.path.as_ref().is_some_and(|p| p.ends_with("Program.cs"))));
     }
 
-    /// `t4` (dotnet-t4): the `T4` variable, else `PATH`, else `~/.dotnet/tools`. With `CI` set a missing
-    /// tool fails the test; elsewhere the test skips.
+    /// `t4` (dotnet-t4): the `T4` variable, else `PATH`, else `~/.dotnet/tools`.
     fn t4_program() -> Option<PathBuf> {
         let exe = if cfg!(windows) { "t4.exe" } else { "t4" };
         let found = std::env::var_os("T4")
@@ -4323,7 +4313,9 @@ mod tests {
                     .filter(|o| o.status.success())
                     .map(|_| "t4".into())
             });
-        assert!(found.is_some() || std::env::var_os("CI").is_none(), "CI needs dotnet-t4 installed");
+        if found.is_none() {
+            ide_core::needs::skipped("t4", "dotnet-t4 is not installed");
+        }
         found
     }
 

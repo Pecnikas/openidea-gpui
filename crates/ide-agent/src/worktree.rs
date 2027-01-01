@@ -3153,7 +3153,7 @@ mod tests {
         let (_tmp, repo, created) = accept_repo();
         std::fs::write(repo.join("A.txt"), "mine\n").unwrap();
         if std::fs::read_to_string(repo.join("a.txt")).unwrap() == "mine\n" {
-            eprintln!("this disk doesn't tell a.txt from A.txt; nothing to check");
+            ide_core::needs::skipped("case-sensitive-disk", "this disk doesn't tell a.txt from A.txt");
             return;
         }
         git(&created.path, &["mv", "a.txt", "A.txt"]);
@@ -3173,7 +3173,7 @@ mod tests {
         std::fs::write(repo.join("new.txt"), "mine\n").unwrap();
         std::fs::set_permissions(repo.join("new.txt"), std::fs::Permissions::from_mode(0o200)).unwrap();
         if std::fs::read(repo.join("new.txt")).is_ok() {
-            eprintln!("running as a user that reads any file; nothing to check");
+            ide_core::needs::skipped("not-root", "root reads any file");
             return;
         }
         let changes = listed(&created.path, &created.base_commit);
@@ -3188,7 +3188,7 @@ mod tests {
     fn accept_does_not_write_into_the_checkouts_git_folder_through_its_short_name() {
         let (_tmp, repo, created) = accept_repo();
         if !repo.join("GIT~1").join("HEAD").is_file() {
-            eprintln!("8.3 short names are disabled on this volume; nothing to check");
+            ide_core::needs::skipped("short-names", "8.3 short names are disabled on this volume");
             return;
         }
         // Written in the worktree under the name the checkout's `.git` folder also has.
@@ -3538,10 +3538,9 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let root = dunce::canonicalize(tmp.path()).unwrap();
             std::fs::create_dir(root.join("zdir")).unwrap();
-            // Making links needs a privilege some machines don't give; CI has it, and a skip there
-            // would pass without proving anything.
+            // Making links needs a privilege some machines don't give.
             if let Err(e) = std::os::windows::fs::symlink_dir("zdir", root.join("alink")) {
-                assert!(std::env::var_os("CI").is_none(), "CI can't make links, so this test proves nothing: {e}");
+                ide_core::needs::skipped("links", &format!("this user may not make links: {e}"));
                 return;
             }
             let copy = root.join("copy");
@@ -3652,7 +3651,7 @@ mod tests {
             std::fs::create_dir_all(&repo).unwrap();
             std::fs::create_dir_all(outside.join("deep")).unwrap();
             if !junction(&outside, &repo.join("sub")) {
-                assert!(std::env::var_os("CI").is_none(), "CI could not create the junction");
+                ide_core::needs::skipped("links", "no junction could be made");
                 return;
             }
 
@@ -3688,7 +3687,8 @@ mod tests {
             std::fs::create_dir_all(&outside).unwrap();
             std::fs::write(outside.join("f.txt"), "outside").unwrap();
             let leaf = repo.join("f.txt");
-            if std::os::windows::fs::symlink_file(outside.join("f.txt"), &leaf).is_err() {
+            if let Err(e) = std::os::windows::fs::symlink_file(outside.join("f.txt"), &leaf) {
+                ide_core::needs::skipped("links", &format!("this user may not make links: {e}"));
                 return;
             }
 

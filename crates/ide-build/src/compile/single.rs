@@ -1744,10 +1744,7 @@ done
     /// (`OPENIDEA_TEST_GRADLE`, else `gradle` on the search path).
     #[test]
     fn gradle_single_file_classpath_keeps_isolated_projects() {
-        let Some((gradle, _)) = crate::gradle::test_gradle() else {
-            eprintln!("skipped: needs JAVA_HOME and gradle (OPENIDEA_TEST_GRADLE)");
-            return;
-        };
+        let Some((gradle, _)) = crate::gradle::test_gradle() else { return };
         const ISOLATED: &str = "org.gradle.daemon=false\norg.gradle.configuration-cache=true\norg.gradle.isolated-projects=true\norg.gradle.unsafe.isolated-projects=true\n";
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
@@ -1851,10 +1848,7 @@ afterEvaluate { tasks.register('openideaCompileCp') { dependsOn 'sideEffect' } }
     /// With Isolated Projects, a classpath probed while the repository was down must not be reused once
     /// it is back: `main` resolves it again on every probe. Needs `JAVA_HOME` and Gradle.
     fn probe_after_a_repository_outage(lenient: bool) {
-        let Some((gradle, _)) = crate::gradle::test_gradle() else {
-            eprintln!("skipped: needs JAVA_HOME and gradle (OPENIDEA_TEST_GRADLE)");
-            return;
-        };
+        let Some((gradle, _)) = crate::gradle::test_gradle() else { return };
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
         let root = root_buf.as_path();

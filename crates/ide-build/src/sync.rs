@@ -2440,13 +2440,8 @@ printf '%s\n' '[INFO] --- dependency:3.8.1:tree (default-cli) @ a ---' '[INFO] g
     /// Needs sbt (`OPENIDEA_TEST_SBT`, else `sbt` on the search path) and a JDK.
     #[test]
     fn sbt_sync_reports_projects_the_root_does_not_aggregate() {
-        let sbt = std::env::var_os("OPENIDEA_TEST_SBT")
-            .map(PathBuf::from)
-            .or_else(|| ide_core::process::find_executable("sbt", &ide_core::tool_path::search_path()));
-        let Some(sbt) = sbt else {
-            eprintln!("skipped: needs sbt (OPENIDEA_TEST_SBT)");
-            return;
-        };
+        let sbt = std::env::var_os("OPENIDEA_TEST_SBT").map(PathBuf::from).or_else(|| ide_core::needs::program("sbt"));
+        let Some(sbt) = sbt else { return };
         let temp = tempfile::tempdir().unwrap();
         // Unix permits a quote in the path; on Windows, the temp path exercises backslash escaping.
         let root = dunce::canonicalize(temp.path()).unwrap();
@@ -2500,10 +2495,7 @@ printf '%s\n' '[INFO] --- dependency:3.8.1:tree (default-cli) @ a ---' '[INFO] g
     /// Needs `JAVA_HOME` and Gradle (`OPENIDEA_TEST_GRADLE`, else `gradle` on the search path).
     #[test]
     fn gradle_sync_keeps_isolated_projects_and_reports_the_same_build() {
-        let Some((gradle, _)) = gradle::test_gradle() else {
-            eprintln!("skipped: needs JAVA_HOME and gradle (OPENIDEA_TEST_GRADLE)");
-            return;
-        };
+        let Some((gradle, _)) = gradle::test_gradle() else { return };
         let temp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(temp.path()).unwrap();
         let files = [

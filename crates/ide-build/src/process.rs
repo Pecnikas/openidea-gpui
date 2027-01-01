@@ -381,10 +381,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn a_model_line_over_one_mebibyte_is_kept_whole_for_the_parsers() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         // A Gradle MODEL_LINE JSON line longer than the bounded pump's 1 MiB line cap,
         // surrounded by ordinary output.
@@ -410,10 +408,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn a_successful_report_over_the_text_cap_is_retained_in_full() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         let args = ["-c".into(), r"awk 'BEGIN{for(i=1;i<=6000000;i++)print i}'".into()];
         let mut fed = 0usize;
@@ -430,10 +426,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn runs_and_cancels_processes() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         let cancel = CancellationToken::new();
         let mut lines = Vec::new();
@@ -458,10 +452,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn a_process_left_holding_the_pipes_does_not_hold_the_run() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         // The background child inherits stdout and stderr, as a Gradle daemon can on Windows.
         let script = "echo built; (sleep 30) & echo done >&2";
@@ -483,10 +475,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn cancel_kills_grandchildren() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         let cancel = CancellationToken::new();
         let marker = tmp.path().join("survived");
@@ -504,10 +494,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn output_past_the_text_cap_keeps_head_and_tail_and_drains() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         // Numbered lines 1..=6,000,000 ≈ 45 MB: past the 32 MiB retained cap.
         let args = ["-c".into(), r"awk 'BEGIN{for(i=1;i<=6000000;i++)print i}'".into()];
@@ -537,10 +525,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn a_newline_free_run_longer_than_the_line_cap_arrives_as_split_lines() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         // 2.5 MiB of `x` without a single newline.
         let args = ["-c".into(), "head -c 2621440 /dev/zero | tr '\\0' x".into()];
@@ -558,10 +544,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn a_line_split_never_cuts_a_multibyte_character() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         // `x` up to one byte before the 1 MiB cap, then `é` (two bytes) straddling it, then more `x`.
         let script =
@@ -586,10 +570,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn output_just_past_the_head_cap_loses_nothing() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         // 4-byte `pad` lines up to just past the 16 MiB head cap, then the real last line:
         // the overflow fits the tail whole, so nothing is dropped and nothing is marked.
@@ -702,10 +684,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn a_slow_on_line_still_sees_every_line_in_order_and_the_exit_status() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         let args = ["-c".into(), "awk 'BEGIN{for(i=1;i<=300000;i++)print i}'; exit 4".into()];
         for bounded in [false, true] {

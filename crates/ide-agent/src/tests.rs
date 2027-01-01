@@ -4876,9 +4876,9 @@ async fn cancelling_resolves_the_open_permission_and_delete_forgets_the_task() {
 /// Drives the real Claude Code adapter (needs `npx`, network and a signed-in `claude`):
 /// `OPENIDEA_AGENT_E2E=1 cargo test -p ide-agent real_claude -- --ignored --nocapture`.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore]
+#[ignore = "needs npx, the network and a signed-in claude"]
 async fn real_claude_task_in_a_worktree() {
-    if std::env::var_os("OPENIDEA_AGENT_E2E").is_none() {
+    if ide_core::needs::variable("OPENIDEA_AGENT_E2E", "claude").is_none() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

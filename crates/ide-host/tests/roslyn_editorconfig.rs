@@ -20,7 +20,7 @@ const NAME: Range = Range { start: Pos { line: 5, col: 18 }, end: Pos { line: 5,
 const LINE: Range = Range { start: Pos { line: 5, col: 0 }, end: Pos { line: 5, col: 56 } };
 
 fn has_dotnet() -> bool {
-    Command::new("dotnet").arg("--version").output().is_ok_and(|o| o.status.success())
+    ide_core::needs::works("dotnet", "dotnet", &["--version"])
 }
 
 fn write(path: &Path, text: &str) {
