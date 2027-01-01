@@ -36,5 +36,6 @@ windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32
 windows-sys = { version = "0.61", features = ["Win32_System_IO", "Win32_System_Ioctl"] }
 
 [dev-dependencies]
+ide-core = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "net"] }
 wat = "1.258"

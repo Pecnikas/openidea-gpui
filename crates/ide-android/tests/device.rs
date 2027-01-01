@@ -20,7 +20,7 @@ fn serial() -> Option<String> {
 }
 
 #[test]
-#[ignore]
+#[ignore = "needs adb"]
 fn finds_the_adb_executable() {
     let adb = adb_executable().expect("adb (set ANDROID_HOME or OPENIDEA_ADB)");
     println!("adb: {}", adb.display());
@@ -28,7 +28,7 @@ fn finds_the_adb_executable() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "needs a connected Android device"]
 fn lists_connected_devices() {
     let devices = devices().expect("adb devices");
     for device in &devices {
@@ -38,7 +38,7 @@ fn lists_connected_devices() {
 }
 
 #[test]
-#[ignore]
+#[ignore = "needs a connected Android device"]
 fn streams_batches_and_stops_on_cancel() {
     let serial = serial().expect("a single connected device, or OPENIDEA_ADB_DEVICE");
     let cancel = CancellationToken::new();
