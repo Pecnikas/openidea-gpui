@@ -179,6 +179,10 @@ def move(repo, tests, crate, area, name):
     for folder in set(re.findall(r'#\[path = "([^"/]+)/[^"]+"\]', text)) - {"common"}:
         if (tests / folder).is_dir() and not (tests / folder / "main.rs").exists():
             subprocess.run(["git", "-C", repo, "mv", tests / folder, tests / area / folder], check=True)
+            # The file above them was the root of the crate.
+            for module in (tests / area / folder).glob("*.rs"):
+                source = module.read_text()
+                module.write_text(re.sub(r"\bcrate::(?!common\b)", "super::", source))
     # Paths of source files are relative to the file they stand in.
     def deeper(m):
         target = m[2]
