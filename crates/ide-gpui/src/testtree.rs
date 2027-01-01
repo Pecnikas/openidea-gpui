@@ -113,7 +113,10 @@ impl Results {
         }
         let i = self.nodes.len();
         self.nodes.push(Node {
-            name: path.last().cloned().unwrap_or_default(),
+            name: match path.last() {
+                Some(case) if case.starts_with('[') && path[0].ends_with(".py") => py_case_name(case),
+                name => name.cloned().unwrap_or_default(),
+            },
             path: path.to_vec(),
             ..Node::default()
         });
@@ -672,8 +675,11 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         "ruby" | "rake" | "rspec" => return Some(Framework::Ruby),
         // Builds, installs and starts an app: Gradle runs no tests there.
         "android" => return None,
-        "python" if !cmd.contains("-m unittest") && !cmd.contains("-m doctest") && !cmd.contains("manage.py test") => {
-            return Some(Framework::Pytest);
+        // A script or a module is a program; what follows a script are its own arguments.
+        "python" if !cmd.contains("manage.py test") => {
+            let mut own = config.args.iter().take_while(|a| !a.ends_with(".py"));
+            let pytest = config.is_test || is_pytest(&config.command) || own.any(|a| is_pytest(a));
+            return pytest.then_some(Framework::Pytest);
         }
         _ => {}
     }
@@ -1059,14 +1065,14 @@ static PY_VERBOSE: LazyLock<Regex> =
 /// With `-s`, what the test printed may come before the word: that line isn't read.
 static PY_VERBOSE_SUBTEST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"^(\S+\.py::[^\[\s]+(?:\[.*?\])?){INHERITED}\s+(?:SUBFAILED{SUBTEST}(?:\s+(?:\[[\s\d/]+%?\]|[\d.]+[a-z]+))?\s*$|SUB(?:PASSED|SKIPPED|XFAIL)[\[(]|{SUBTEST} SUB(PASS|FAIL|SKIP|XFAIL|XPASS)(?:\s|$))"
+        r"^((?:[A-Za-z]:)?[^\s:][^:]*?\.py::[^\[\s]+(?:\[.*?\])?){INHERITED}\s+(?:SUBFAILED{SUBTEST}(?:\s+(?:\[[\s\d/]+%?\]|[\d.]+[a-z]+))?\s*$|SUB(?:PASSED|SKIPPED|XFAIL)[\[(]|{SUBTEST} SUB(PASS|FAIL|SKIP|XFAIL|XPASS)(?:\s|$))"
     ))
     .unwrap()
 });
 /// xdist and the short summary put the id last: `SUBFAILED[msg] (i=1) test_x.py::test_y - msg`.
 static PY_FAILED_SUBTEST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"^(\[gw\d+\]\s+(?:\[\s*\d+%\]\s+)?)?(?:SUBFAILED{SUBTEST}|{SUBTEST} SUBFAIL) (\S+\.py::.+?){INHERITED}(?:\s+-\s+.*)?\s*$"
+        r"^(\[gw\d+\]\s+(?:\[\s*\d+%\]\s+)?)?(?:SUBFAILED{SUBTEST}|{SUBTEST} SUBFAIL) ((?:[A-Za-z]:)?[^\s:(\[][^:]*?\.py::.+?){INHERITED}(?:\s+-\s+.*)?\s*$"
     ))
     .unwrap()
 });
@@ -1081,7 +1087,8 @@ static PY_PREFIX: LazyLock<Regex> = LazyLock::new(|| {
 static PY_PROGRESS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(\S+\.py) ([.FEsxXRu,yY-]+)\s*(?:\[\s*\d+%\])?$").unwrap());
 static PY_SECTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^_{3,} (.+?) _{3,}$").unwrap());
-static PY_LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\S+\.py):(\d+): ").unwrap());
+static PY_LOCATION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^((?:[A-Za-z]:)?[^\s:>][^:]*?\.py):(\d+): ").unwrap());
 static PY_SUMMARY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^=+ (.*\b(?:passed|failed|error|errors|skipped|deselected|xfailed|xpassed|no tests ran)\b.*?) =+$")
         .unwrap()
@@ -1109,6 +1116,55 @@ fn py_split(nodeid: &str) -> Vec<String> {
         parts.push(nodeid[o..].to_owned());
     }
     parts
+}
+
+/// pytest's arguments without the files and folders to collect: the tests named next to them would not narrow those.
+fn pytest_options(args: &[String]) -> Vec<String> {
+    // Options without a value, after which an argument is a path.
+    const SWITCHES: &str = "-v -vv -vvv -q -qq -s -x -l -h --verbose --quiet --exitfirst --showlocals --lf --last-failed \
+        --ff --failed-first --nf --new-first --sw --stepwise --pdb --trace --pyargs --no-header \
+        --no-summary --strict --strict-markers --strict-config --no-cov --cache-clear \
+        --disable-warnings --runxfail --setup-show";
+    let start = args.iter().position(|a| is_pytest(a)).map_or(0, |i| i + 1);
+    let mut out = args[..start].to_vec();
+    for (i, arg) in args.iter().enumerate().skip(start) {
+        let value = i > start && args[i - 1].starts_with('-') && !args[i - 1].contains('=');
+        let named =
+            arg.contains(".py::") || arg.ends_with(".py") || matches!(arg.trim_end_matches('/'), "test" | "tests");
+        let path = !arg.starts_with('-') && (named || !value || SWITCHES.split(' ').any(|s| s == args[i - 1]));
+        if !path {
+            out.push(arg.clone());
+        }
+    }
+    out
+}
+
+fn is_pytest(arg: &str) -> bool {
+    matches!(arg.rsplit(['/', '\\']).next(), Some("pytest" | "pytest.exe" | "py.test"))
+}
+
+/// What the tree calls a case: pytest writes `имя` in a node id as `\u0438\u043c\u044f`.
+fn py_case_name(id: &str) -> String {
+    let mut out = String::new();
+    let mut rest = id;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        let digits = match rest.as_bytes().get(at + 1) {
+            Some(b'x') => 2,
+            Some(b'u') => 4,
+            Some(b'U') => 8,
+            _ => 0,
+        };
+        let code = rest.get(at + 2..at + 2 + digits).filter(|d| !d.is_empty());
+        let letter = code.and_then(|d| u32::from_str_radix(d, 16).ok()).and_then(char::from_u32);
+        let (text, used) = match letter.filter(|c| !c.is_control()) {
+            Some(c) => (c.to_string(), 2 + digits),
+            None => ("\\".to_owned(), 1),
+        };
+        out.push_str(&text);
+        rest = &rest[at + used..];
+    }
+    out + rest
 }
 
 /// The pytest node id of a test path: a case's `[id]` follows its test without `::`.
@@ -1299,7 +1355,8 @@ impl LineParser for PytestParser {
             // A line in what a passing test printed isn't where it failed.
             if !self.located
                 && !self.passes
-                && let Some(l) = PY_LOCATION.captures(line)
+                // `E   other.py:3: …` is the text of an error.
+                && let Some(l) = PY_LOCATION.captures(line).filter(|_| !line.starts_with("E  "))
             {
                 self.located = true;
                 found.push(Event::Location { path, target: target(&l[1], &l[2], None, false) });
@@ -2170,12 +2227,7 @@ fn rerun_failed_once(
         Framework::Go => go_args(&config.args, &failed)?,
         Framework::Pytest => {
             let ids = unique(failed.iter().map(|p| pytest_node_id(p)));
-            let kept = drop_flag(&config.args, &["-k"]).into_iter().filter(|a| {
-                !a.contains(".py::")
-                    && !a.ends_with(".py")
-                    && !matches!(a.as_str(), "test" | "tests" | "test/" | "tests/")
-            });
-            kept.chain(ids).collect()
+            pytest_options(&drop_flag(&config.args, &["-k"])).into_iter().chain(ids).collect()
         }
         Framework::Jvm => {
             let (args, env) = jvm_args(config, &failed, kotest)?;
@@ -4736,6 +4788,31 @@ test_a.py::test_skip PASSED                                              [100%]
     }
 
     #[test]
+    fn a_pytest_failure_in_a_folder_with_a_space_has_its_line() {
+        let c = cfg("pytest", "pytest", &[]);
+        let r = parse(
+            &c,
+            "мои тесты/test_a.py::test_b FAILED [ 50%]\nмои тесты/test_a.py::test_c SUBFAILED[a b] (i=1) [100%]\n=== FAILURES ===\n___ test_b ___\n\nE   x.py:1: not here\n\nмои тесты/test_a.py:4: Error\n=== short test summary info ===\nFAILED мои тесты/test_a.py::test_b - boom\nSUBFAILED[a b] (i=1) мои тесты/test_a.py::test_c - boom\n=== 2 failed in 0.01s ===\n",
+        );
+        let i = at(&r, &["мои тесты/test_a.py", "test_b"]).unwrap();
+        let place = r.get(i).unwrap().location.clone().unwrap();
+        assert_eq!((place.path.as_str(), place.line), ("мои тесты/test_a.py", Some(4)));
+        assert_eq!(own(&r, &["мои тесты/test_a.py", "test_c"]), Some(Status::Failed));
+        assert_eq!(r.roots.len(), 1);
+    }
+
+    #[test]
+    fn pytest_cases_are_shown_as_written_and_rerun_by_their_id() {
+        let id = r"tests/test_a.py::test_user[\u0438\u043c\u044f \n \xe9]";
+        let c = cfg("pytest", "python", &["-m", "pytest", "tests/unit", "-n", "4", "-x", "other/dir", "--ds", "a.b"]);
+        let r = parse(&c, &format!("{id} FAILED [100%]\n=== 1 failed in 0.01s ===\n"));
+        let i = at(&r, &["tests/test_a.py", "test_user", r"[\u0438\u043c\u044f \n \xe9]"]).unwrap();
+        assert_eq!(r.get(i).unwrap().name, r"[имя \n é]");
+        // A folder among the arguments would run everything in it again.
+        assert_eq!(rerun_args(&c, &r), ["-m", "pytest", "-n", "4", "-x", "--ds", "a.b", id]);
+    }
+
+    #[test]
     fn a_surefire_failure_is_not_added_to_the_test_before_it() {
         for next in [
             "[ERROR] com.acme.OrderTest.add(int)[1] -- Time elapsed: 0.01 s <<< FAILURE!",
@@ -4981,6 +5058,12 @@ test_a.py::test_skip PASSED                                              [100%]
         assert_eq!(f("go", "go", &["run", "./cmd/app"]), None);
         assert_eq!(f("go", "go", &["mod", "tidy"]), None);
         assert_eq!(f("", "python", &["-m", "pytest"]), Some(Framework::Pytest));
+        assert_eq!(f("python", "uv", &["run", "pytest", "-x"]), Some(Framework::Pytest));
+        assert_eq!(f("python", ".venv/bin/python", &["-X", "dev", "-m", "pytest"]), Some(Framework::Pytest));
+        // A program has no tests to show, whatever it is given.
+        assert_eq!(f("python", "python3", &["/home/me/loop.py", "pytest"]), None);
+        assert_eq!(f("python", "python3", &["-m", "app"]), None);
+        assert_eq!(f("python", "python3", &["-c", "import sys; sys.exit(0)"]), None);
         assert_eq!(f("", "./gradlew", &["test"]), Some(Framework::Jvm));
         assert_eq!(f("", "npx", &["vitest"]), Some(Framework::Js));
         assert_eq!(f("", "make", &["test"]), None);

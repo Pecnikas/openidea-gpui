@@ -23,7 +23,7 @@ const UNAFFECTED: &[&str] = &[
 const REMOVE: &str = "Remove decorator";
 
 /// The expression after `@`.
-fn expression(decorator: Node) -> Option<Node> {
+pub(super) fn expression(decorator: Node) -> Option<Node> {
     children(decorator).into_iter().find(Node::is_named)
 }
 

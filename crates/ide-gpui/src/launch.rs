@@ -345,6 +345,17 @@ fn runner_options_end(args: &[String]) -> usize {
     i.min(args.len())
 }
 
+/// The module `python -m` runs for a console script: most are called as their package is.
+fn script_module(name: &str) -> &str {
+    match name {
+        "django-admin" => "django",
+        "torchrun" => "torch.distributed.run",
+        "accelerate" => "accelerate.commands.accelerate_cli",
+        "py.test" => "pytest",
+        _ => name,
+    }
+}
+
 fn debugpy_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
     let mut out = base(rc, "debugpy", cwd);
     let mut extra = Map::new();
@@ -396,7 +407,7 @@ fn debugpy_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
         }
     }
     if let Some(tool) = tool {
-        extra.insert("module".into(), json!(if tool == "django-admin" { "django" } else { &tool }));
+        extra.insert("module".into(), json!(script_module(&tool)));
         out.args = args;
     } else if extra.contains_key("code") {
         out.args = args;
@@ -1367,6 +1378,9 @@ mod tests {
         assert_eq!((&extra(&pytest)["module"], &extra(&pytest)["python"]), (&json!("pytest"), &json!(python)));
         assert_eq!(pytest.args, ["-x"]);
 
+        let train = launch(&rc("python", ".venv/bin/torchrun", &["--nproc-per-node=2", "train.py"], Some("debugpy")));
+        assert_eq!(extra(&train)["module"], json!("torch.distributed.run"));
+        assert_eq!(train.args, ["--nproc-per-node=2", "train.py"]);
         let global = launch(&rc("pytest", "pytest", &[], Some("debugpy")));
         assert_eq!(extra(&global)["python"], json!(system_python()));
     }

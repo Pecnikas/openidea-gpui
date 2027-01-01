@@ -2515,7 +2515,8 @@ mod windows_busy {
         let (info, rx) = spawn(&manager, &comspec, false);
         pump(&manager, info.id, &rx, "", Duration::from_millis(500));
         assert!(!manager.is_busy(info.id).unwrap());
-        manager.write(info.id, "ping -n 20 127.0.0.1\r").unwrap();
+        // By its path: `cargo test` adds a folder per native library to PATH, and cmd reads none longer than 8191.
+        manager.write(info.id, "%SystemRoot%\\System32\\ping.exe -n 20 127.0.0.1\r").unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);
         while !manager.is_busy(info.id).unwrap() {
             assert!(Instant::now() < deadline, "cmd never reported the running ping");

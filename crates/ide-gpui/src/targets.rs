@@ -29,6 +29,8 @@ pub enum Kind {
     Just,
     /// The first block of a Terraform or OpenTofu file; `name` is the command to run in its folder.
     Terraform,
+    /// What a build file declares (`buildtargets`): a binary, a command, a task.
+    Entry,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1125,6 +1127,7 @@ pub fn has_language(path: &Path) -> bool {
         || is_gleam(path)
         || crate::compose::is_yaml(path)
         || crate::terraform::is_terraform(&name)
+        || crate::buildtargets::has_targets(&name)
     {
         return true;
     }
@@ -1255,6 +1258,9 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
     if crate::terraform::is_terraform(rel) {
         return crate::terraform::targets(text);
     }
+    if crate::buildtargets::has_targets(rel) {
+        return crate::buildtargets::targets(rel, text);
+    }
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel, false),
         Some("go") => go(text, rel),
@@ -1296,7 +1302,6 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
             found.sort_by_key(|t| t.row);
             found
         }
-        Some("kts") if rel.ends_with(".gradle.kts") => Vec::new(),
         // A `main` in a script is no entry point: the script itself runs.
         Some("kts") => {
             let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
@@ -1334,7 +1339,7 @@ pub fn title(t: &Target) -> String {
         Kind::Main => "Run 'main'".into(),
         Kind::Generate => "Run 'go generate'".into(),
         Kind::Suite => format!("Run tests of '{}'", t.name),
-        Kind::Test | Kind::Http | Kind::Script | Kind::Make | Kind::Just | Kind::Terraform => {
+        Kind::Test | Kind::Http | Kind::Script | Kind::Make | Kind::Just | Kind::Terraform | Kind::Entry => {
             format!("Run '{}'", t.name)
         }
         Kind::Bench if t.path.is_empty() => format!("Run benchmarks of '{}'", t.name),
@@ -1354,9 +1359,10 @@ pub fn script(rel: &str) -> Option<Target> {
         .then(|| Target { row: 0, kind: Kind::Main, name: name.to_owned(), path: Vec::new() })
 }
 
-/// [`script`] for a file whose text is `text`: a `.tsx` file runs as a script only when it has no JSX.
+/// [`script`] for a file whose text is `text`: a `.tsx` file runs as a script only when it has no JSX. A Python file
+/// runs too, or its tests do (see [`crate::python::whole_file`]).
 pub fn script_in(rel: &str, text: &str) -> Option<Target> {
-    script(rel).filter(|_| !rel.ends_with(".tsx") || !has_jsx(text))
+    script(rel).or_else(|| crate::python::whole_file(rel, text)).filter(|_| !rel.ends_with(".tsx") || !has_jsx(text))
 }
 
 /// Whether `text` has a JSX element: a closing tag (`</div`, `</>`), a self-closing one (`/>`) or a fragment (`<>`).
@@ -1880,7 +1886,7 @@ pub fn can_debug(t: &Target, config: &RunConfig) -> bool {
 /// The command line that starts the nearest wrapper script (`gradlew`, `mvnw`) at or above `file` inside
 /// `project`, from the run directory `cwd`: a POSIX relative path, so a run on another system and a saved
 /// `run.toml` stay portable (`ide-run` maps it to `gradlew.bat` on Windows).
-fn nearest_wrapper(file: &Path, project: &Path, cwd: &Path, name: &'static str) -> Option<String> {
+pub(crate) fn nearest_wrapper(file: &Path, project: &Path, cwd: &Path, name: &'static str) -> Option<String> {
     let script = ide_core::process::wrapper_file(name, cfg!(windows));
     let dir = file.ancestors().take_while(|d| d.starts_with(project)).find(|d| d.join(script).is_file())?;
     Some(match cwd.strip_prefix(dir) {
@@ -2380,6 +2386,9 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
     if target.kind == Kind::Terraform {
         return crate::terraform::config(target, file, rel);
     }
+    if target.kind == Kind::Entry {
+        return crate::buildtargets::config(target, file, rel);
+    }
     if target.kind == Kind::Compose {
         return crate::compose::config(file, rel, Some(target.name.as_str()).filter(|n| !n.is_empty()));
     }
@@ -2414,7 +2423,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     true,
                     None,
                 ),
-                Kind::Http | Kind::Compose | Kind::Script | Kind::Make | Kind::Just | Kind::Terraform => {
+                Kind::Http | Kind::Compose | Kind::Script | Kind::Make | Kind::Just | Kind::Terraform | Kind::Entry => {
                     return None;
                 }
                 Kind::Bench => {

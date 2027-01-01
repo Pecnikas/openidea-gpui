@@ -325,14 +325,17 @@ mod tests {
 
     #[test]
     fn the_runs_of_line_formats_cover_the_text() {
-        let formats: [(Split, &str); 7] = [
-            (crate::linehl::go_mod, "module a.b/c\n\nrequire (\n\ta.b/d v1.2.3 // indirect\n)\n"),
+        let formats: [(Split, &str); 10] = [
             (crate::linehl::textproto, "# c\npet {\n  name: \"é\" kind: DOG\n}\n"),
             (crate::linehl::asciidoc, "= Title\n\n* a *b* `c` é\n\n----\nx\n----\n"),
             (crate::linehl::gherkin, "@a\nFeature: b\n  Scenario: c\n    Given \"d\" is <e>\n      | f | g |\n"),
             (crate::linehl::hocon, "# é\na.b = ${?C} \"d\"\r\ne = [1, \"\"\"f\ng\"\"\"]\n"),
             (crate::linehl::systemd, "[Unit]\r\n# é\nAfter=a.service \\\n b%i\n"),
             (crate::linehl::nginx, "http { # é\n  gzip on;\r\n  root \"/$a\";\n}\n"),
+            (crate::linehl::dotenv, "# é\r\nexport A=\"${B:-c}\"\n"),
+            (crate::linehl::codeowners, "^[é][2] @a\r\n!/b/*.c\n"),
+            (crate::linehl::ignore, "# é\r\n!/b/**/*.c\n"),
+            (crate::linehl::requirements, "a[b]>=1 # é\r\n-r c.txt\n"),
         ];
         for (split, text) in formats {
             let (masked, actions, tokens) = split(text);

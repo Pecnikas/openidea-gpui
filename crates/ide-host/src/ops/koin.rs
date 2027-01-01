@@ -124,6 +124,17 @@ fn scan(syntax: &Syntax, roots: &[(PathBuf, Vec<String>)], known: &[Arc<File>]) 
     found
 }
 
+/// The files with those of `unsaved` as they are in the editor.
+fn as_open(syntax: &Syntax, files: &[Arc<File>], unsaved: Vec<(PathBuf, String)>) -> Vec<Arc<File>> {
+    let mut files = files.to_vec();
+    for (path, text) in unsaved {
+        if let Some(file) = files.iter_mut().find(|f| f.path == path) {
+            *file = Arc::new(File { test: file.test, ..File::of(syntax, &path, &path, &text) });
+        }
+    }
+    files
+}
+
 /// The files and where the names of their top levels are.
 struct Index<'a> {
     syntax: &'a Syntax,
@@ -375,6 +386,8 @@ pub async fn koin_related(
                 files
             }
         };
+        let unsaved = project.documents.unsaved_texts(|p| p.extension().is_some_and(|e| e == "kt"));
+        let files = as_open(&syntax, &files, unsaved);
         let text = text.replace("\r\n", "\n");
         let caret = ide_text::Document::new(&text).pos_to_byte(at);
         let roots = std::iter::once(root).chain(project.content_roots());

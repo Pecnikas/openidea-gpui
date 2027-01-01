@@ -9461,61 +9461,71 @@ async fn imported_session_caches_context_usage_and_legacy_tasks_stay_offline_unt
 
 #[tokio::test(flavor = "multi_thread")]
 async fn changing_idle_release_live_reschedules_or_cancels_idle_agents() {
-    let live =
-        |mgr: &AgentManager, id: &str| mgr.task(id).unwrap().live.lock().as_ref().is_some_and(|l| !l.peer.is_closed());
-    let new = |msg: &str| NewAgentTask {
-        project_root: None,
-        prompt: text(msg),
-        provider: "claude".into(),
-        config: Vec::new(),
-        isolation: Isolation::Local,
-        base: None,
-        ..Default::default()
-    };
+    use std::time::Instant;
+
+    fn live(task: &Task) -> bool {
+        task.live.lock().as_ref().is_some_and(|l| !l.peer.is_closed())
+    }
+    /// Waits until `done`, for longer than any runner stalls.
+    async fn wait(what: &str, done: impl Fn() -> bool) {
+        let started = Instant::now();
+        while !done() {
+            assert!(started.elapsed() < Duration::from_secs(30), "{what}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    /// A task whose turn is over. It is `Ready` before it is saved, and idle only after.
+    async fn finished(mgr: &AgentManager, prompt: &str) -> Arc<Task> {
+        let new = NewAgentTask { prompt: text(prompt), provider: "claude".into(), ..Default::default() };
+        let task = mgr.create(new).await.unwrap();
+        wait_for(mgr, &task.id, AgentStatus::Ready).await;
+        let task = mgr.task(&task.id).unwrap();
+        wait("the end of the turn schedules the release", || task.idle_epoch.load(Ordering::Acquire) > 0).await;
+        task
+    }
+    /// Starts the idle time again as the end of a turn does, now that the test is ready to change the delay.
+    fn idle(mgr: &AgentManager, task: &Arc<Task>, delay: Duration) -> Instant {
+        let started = Instant::now();
+        mgr.set_idle_release_hook(Arc::new(move || Some(delay)));
+        task.release_when_idle();
+        started
+    }
+    let ms = Duration::from_millis;
 
     // 1. Disabling while a short timer is pending cancels release; re-enabling releases it.
     let tmp = tempfile::tempdir().unwrap();
-    let agent = Arc::new(FakeAgent::default());
-    let mgr = manager(tmp.path(), agent.clone());
-    mgr.set_idle_release(Duration::from_millis(450));
-    let task = mgr.create(new("again")).await.unwrap();
-    wait_for(&mgr, &task.id, AgentStatus::Ready).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    let mgr = manager(tmp.path(), Arc::default());
+    let task = finished(&mgr, "again").await;
+    idle(&mgr, &task, ms(700));
     mgr.set_idle_release_hook(Arc::new(|| None));
     mgr.notify_idle_release_changed();
-    tokio::time::sleep(Duration::from_millis(550)).await;
-    assert!(live(&mgr, &task.id), "disabling while idle cancels the pending release");
-    mgr.set_idle_release(Duration::from_millis(200));
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(!live(&mgr, &task.id), "re-enabling releases an agent already idle past the new delay");
+    tokio::time::sleep(ms(850)).await;
+    assert!(live(&task), "disabling while idle cancels the pending release");
+    // Already idle for longer than the new delay, which itself is longer than `wait` waits.
+    task.state.lock().idle_since = Some(Instant::now().checked_sub(Duration::from_secs(60)).unwrap());
+    mgr.set_idle_release(Duration::from_secs(50));
+    wait("re-enabling releases an agent already idle past the new delay", || !live(&task)).await;
     mgr.shutdown();
 
     // 2. Extending a pending timeout keeps the agent alive past the old delay, then releases it.
     let tmp = tempfile::tempdir().unwrap();
-    let agent = Arc::new(FakeAgent::default());
-    let mgr = manager(tmp.path(), agent.clone());
-    mgr.set_idle_release(Duration::from_millis(450));
-    let task = mgr.create(new("again")).await.unwrap();
-    wait_for(&mgr, &task.id, AgentStatus::Ready).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    mgr.set_idle_release(Duration::from_millis(1000));
-    tokio::time::sleep(Duration::from_millis(550)).await;
-    assert!(live(&mgr, &task.id), "extending the timeout keeps the agent alive past the old 450ms delay");
-    tokio::time::sleep(Duration::from_millis(650)).await;
-    assert!(!live(&mgr, &task.id), "agent is released once the extended delay elapses");
+    let mgr = manager(tmp.path(), Arc::default());
+    let task = finished(&mgr, "again").await;
+    let started = idle(&mgr, &task, ms(700));
+    mgr.set_idle_release(ms(1400));
+    wait("agent is released once the extended delay elapses", || !live(&task)).await;
+    let alive = started.elapsed();
+    assert!(alive >= ms(1400), "extending the timeout keeps the agent alive past the old 700ms delay, was {alive:?}");
     mgr.shutdown();
 
     // 3. Shortening a long timeout releases promptly once the shorter delay has elapsed.
     let tmp = tempfile::tempdir().unwrap();
-    let agent = Arc::new(FakeAgent::default());
-    let mgr = manager(tmp.path(), agent.clone());
-    mgr.set_idle_release(Duration::from_secs(60));
-    let task = mgr.create(new("again")).await.unwrap();
-    wait_for(&mgr, &task.id, AgentStatus::Ready).await;
-    tokio::time::sleep(Duration::from_millis(250)).await;
-    mgr.set_idle_release(Duration::from_millis(150));
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(!live(&mgr, &task.id), "shortening releases an agent that already exceeded the shorter delay");
+    let mgr = manager(tmp.path(), Arc::default());
+    let task = finished(&mgr, "again").await;
+    idle(&mgr, &task, Duration::from_secs(600));
+    task.state.lock().idle_since = Some(Instant::now().checked_sub(Duration::from_secs(60)).unwrap());
+    mgr.set_idle_release(Duration::from_secs(50));
+    wait("shortening releases an agent that already exceeded the shorter delay", || !live(&task)).await;
     mgr.shutdown();
 
     // 4. Turning idle release on while background tasks are running still waits for them to finish.
@@ -9523,46 +9533,43 @@ async fn changing_idle_release_live_reschedules_or_cancels_idle_agents() {
     let agent = Arc::new(FakeAgent::default());
     let mgr = manager(tmp.path(), agent.clone());
     mgr.set_idle_release_hook(Arc::new(|| None));
-    let task = mgr.create(new("background")).await.unwrap();
-    wait_for(&mgr, &task.id, AgentStatus::Ready).await;
-    tokio::time::sleep(Duration::from_millis(250)).await;
-    mgr.set_idle_release(Duration::from_millis(400));
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(live(&mgr, &task.id), "must not release while background tasks are still running");
+    let task = finished(&mgr, "background").await;
+    mgr.set_idle_release(ms(400));
+    tokio::time::sleep(ms(500)).await;
+    assert!(live(&task), "must not release while background tasks are still running");
+    let started = Instant::now();
     agent.update("s1", json!({"sessionUpdate": BACKGROUND_TASKS_UPDATE, "tasks": []}));
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    assert!(live(&mgr, &task.id), "full delay starts once the last background task finishes");
-    tokio::time::sleep(Duration::from_millis(450)).await;
-    assert!(!live(&mgr, &task.id), "agent is released after the full post-background delay");
+    wait("agent is released after the full post-background delay", || !live(&task)).await;
+    let alive = started.elapsed();
+    assert!(alive >= ms(400), "full delay starts once the last background task finishes, was {alive:?}");
     mgr.shutdown();
 
     // 5. External hook change (e.g. disk settings updated without notify_idle_release_changed) is still honoured on wakeup.
     let tmp = tempfile::tempdir().unwrap();
-    let agent = Arc::new(FakeAgent::default());
-    let mgr = manager(tmp.path(), agent.clone());
-    let delay_ms = Arc::new(AtomicU64::new(450));
+    let mgr = manager(tmp.path(), Arc::default());
+    let task = finished(&mgr, "again").await;
+    let reads = Arc::new(AtomicU64::new(0));
     {
-        let delay_ms = delay_ms.clone();
-        mgr.set_idle_release_hook(Arc::new(move || {
-            let ms = delay_ms.load(Ordering::Relaxed);
-            (ms > 0).then(|| Duration::from_millis(ms))
+        // Extended before the first wakeup reads it, and disabled before the second.
+        let reads = reads.clone();
+        mgr.set_idle_release_hook(Arc::new(move || match reads.fetch_add(1, Ordering::AcqRel) {
+            0 => Some(ms(100)),
+            1 => Some(ms(2000)),
+            _ => None,
         }));
     }
-    let task = mgr.create(new("again")).await.unwrap();
-    wait_for(&mgr, &task.id, AgentStatus::Ready).await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    delay_ms.store(1000, Ordering::Relaxed);
-    tokio::time::sleep(Duration::from_millis(550)).await;
-    assert!(live(&mgr, &task.id), "external timeout increase keeps agent alive past old 450ms deadline");
-    delay_ms.store(0, Ordering::Relaxed);
-    tokio::time::sleep(Duration::from_millis(650)).await;
-    assert!(live(&mgr, &task.id), "external disable to 0 prevents release on wakeup");
+    let started = Instant::now();
+    task.release_when_idle();
+    wait("external timeout increase keeps agent alive past old 100ms deadline", || reads.load(Ordering::Acquire) == 3)
+        .await;
+    assert!(started.elapsed() >= ms(2000), "the second wakeup follows the extended delay");
+    tokio::time::sleep(ms(200)).await;
+    assert!(live(&task), "external disable to 0 prevents release on wakeup");
     mgr.shutdown();
 
     // 6. notify_idle_release_changed evaluates the hook once across multiple live tasks and zero times when none are live.
     let tmp = tempfile::tempdir().unwrap();
-    let agent = Arc::new(FakeAgent::default());
-    let mgr = manager(tmp.path(), agent.clone());
+    let mgr = manager(tmp.path(), Arc::default());
     let reads = Arc::new(AtomicU64::new(0));
     {
         let reads = reads.clone();
@@ -9571,10 +9578,8 @@ async fn changing_idle_release_live_reschedules_or_cancels_idle_agents() {
             None
         }));
     }
-    let t1 = mgr.create(new("again")).await.unwrap();
-    let t2 = mgr.create(new("again")).await.unwrap();
-    wait_for(&mgr, &t1.id, AgentStatus::Ready).await;
-    wait_for(&mgr, &t2.id, AgentStatus::Ready).await;
+    let t1 = finished(&mgr, "again").await;
+    let t2 = finished(&mgr, "again").await;
     reads.store(0, Ordering::Relaxed);
     mgr.notify_idle_release_changed();
     assert_eq!(reads.load(Ordering::Relaxed), 1, "single hook evaluation across multiple live tasks");
@@ -9587,23 +9592,19 @@ async fn changing_idle_release_live_reschedules_or_cancels_idle_agents() {
 
     // 7. notify_idle_release_changed during transient busy (e.g. checkout_branch BusyGuard) preserves the pending timer.
     let tmp = tempfile::tempdir().unwrap();
-    let agent = Arc::new(FakeAgent::default());
-    let mgr = manager(tmp.path(), agent.clone());
-    mgr.set_idle_release(Duration::from_millis(350));
-    let task = mgr.create(new("again")).await.unwrap();
-    wait_for(&mgr, &task.id, AgentStatus::Ready).await;
-    let handle = mgr.task(&task.id).unwrap();
-    handle.state.lock().busy = true;
-    mgr.set_idle_release(Duration::from_millis(250));
-    handle.state.lock().busy = false;
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    assert!(!live(&mgr, &task.id), "existing timer survives transient busy and releases after delay");
+    let mgr = manager(tmp.path(), Arc::default());
+    let task = finished(&mgr, "again").await;
+    idle(&mgr, &task, ms(700));
+    task.state.lock().busy = true;
+    mgr.set_idle_release(ms(250));
+    task.state.lock().busy = false;
+    wait("existing timer survives transient busy and releases after delay", || !live(&task)).await;
     mgr.shutdown();
 
     // 8. Disabling idle release while a timer wakeup is inside idle_release_delay() does not kill the live session.
     let tmp = tempfile::tempdir().unwrap();
-    let agent = Arc::new(FakeAgent::default());
-    let mgr = manager(tmp.path(), agent.clone());
+    let mgr = manager(tmp.path(), Arc::default());
+    let task = finished(&mgr, "again").await;
     let (entered_tx, entered_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let release_rx = Arc::new(Mutex::new(release_rx));
@@ -9624,15 +9625,14 @@ async fn changing_idle_release_live_reschedules_or_cancels_idle_agents() {
             Some(Duration::from_millis(150))
         }));
     }
-    let task = mgr.create(new("again")).await.unwrap();
-    wait_for(&mgr, &task.id, AgentStatus::Ready).await;
-    entered_rx.recv_timeout(Duration::from_secs(5)).expect("wakeup hook entered");
+    task.release_when_idle();
+    entered_rx.recv_timeout(Duration::from_secs(30)).expect("wakeup hook entered");
     // While the wakeup timer is blocked inside the hook with stale 150ms, disable idle release.
     mgr.set_idle_release_hook(Arc::new(|| None));
     mgr.notify_idle_release_changed();
     let _ = release_tx.send(());
     tokio::time::sleep(Duration::from_millis(250)).await;
-    assert!(live(&mgr, &task.id), "stale timer returning from hook after disable must not kill the session");
+    assert!(live(&task), "stale timer returning from hook after disable must not kill the session");
     mgr.shutdown();
 }
 
