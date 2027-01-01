@@ -8,12 +8,12 @@ use crate::edit::editor::{DocView, EditorArea};
 use crate::edit::indent::Indent;
 use crate::lang::py::python::{Interpreters, InterpretersEvent};
 use crate::lang::ruby::rubies::{Rubies, RubiesEvent};
+use crate::navigate::quick::Mode;
 use crate::shell::titlebar::{popup_frame, popup_row, popup_rule};
 use crate::shell::workspace::ToolId;
 use crate::shell::workspace::Workspace;
 use crate::ui::icons;
 use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
-use crate::ui::quick::Mode;
 use crate::ui::theme::{self, metrics};
 use crate::vcs::git::GitBar;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -1520,9 +1520,11 @@ impl StatusBar {
                 }
                 frame(320., cx)
                     .key_context("QuickOpen")
-                    .on_action(cx.listener(|this, _: &crate::ui::quick::QuickUp, _, cx| this.step_schema(-1, cx)))
-                    .on_action(cx.listener(|this, _: &crate::ui::quick::QuickDown, _, cx| this.step_schema(1, cx)))
-                    .on_action(cx.listener(|this, _: &crate::ui::quick::QuickClose, _, cx| this.close(cx)))
+                    .on_action(cx.listener(|this, _: &crate::navigate::quick::QuickUp, _, cx| this.step_schema(-1, cx)))
+                    .on_action(
+                        cx.listener(|this, _: &crate::navigate::quick::QuickDown, _, cx| this.step_schema(1, cx)),
+                    )
+                    .on_action(cx.listener(|this, _: &crate::navigate::quick::QuickClose, _, cx| this.close(cx)))
                     .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("JSON Schema"))
                     .child(div().px(px(8.)).pb(px(4.)).child(Input::new(&self.search)))
                     .children(list)

@@ -4,9 +4,9 @@
 
 use crate::app::locale::{message, messages, text};
 use crate::lang::jvm::jvmmodules::{self, JvmModule};
+use crate::navigate::quick::{Item, ItemRun};
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::prompt::Level;
-use crate::ui::quick::{Item, ItemRun};
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult};
 use ide_host::ops;

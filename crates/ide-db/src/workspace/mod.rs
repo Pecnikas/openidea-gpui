@@ -289,9 +289,9 @@ async fn join(
             " INNER JOIN {} r{right_relation} ON r{left_relation}.c{li}=r{right_relation}.c{ri}",
             right.scan(&paths[right_relation]),
         )
-        .unwrap();
+        .expect("writing to a string");
     }
-    write!(query, " LIMIT {}", MAX_RESULT_ROWS + 1).unwrap();
+    write!(query, " LIMIT {}", MAX_RESULT_ROWS + 1).expect("writing to a string");
     for setting in [
         "SET threads=1",
         "SET memory_limit='96MiB'",
