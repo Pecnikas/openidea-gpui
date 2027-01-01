@@ -13,13 +13,6 @@ use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
 
-fn which(name: &str) -> Option<PathBuf> {
-    let names = [name.to_owned(), format!("{name}.exe")];
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
-        .find(|p| p.is_file())
-}
-
 /// Whether svn is installed; says so where the test has to skip itself.
 fn have_svn() -> bool {
     ["svn", "svnadmin"].iter().all(|t| ide_core::needs::on_path(t).is_some())

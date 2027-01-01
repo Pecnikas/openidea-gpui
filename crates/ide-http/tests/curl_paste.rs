@@ -5,7 +5,6 @@ use ide_core::CancellationToken;
 use ide_http::RunInput;
 use ide_http::curl::from_curl;
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
