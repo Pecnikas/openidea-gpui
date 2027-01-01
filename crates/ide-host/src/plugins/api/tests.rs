@@ -2189,10 +2189,6 @@ mod commit_draft_tests {
     use std::path::{Path, PathBuf};
     use std::process::Command;
 
-    fn have(tool: &str) -> bool {
-        Command::new(tool).arg("--version").output().is_ok_and(|out| out.status.success())
-    }
-
     fn git(dir: &Path, args: &[&str]) {
         let out = Command::new("git")
             .current_dir(dir)
@@ -2217,7 +2213,7 @@ mod commit_draft_tests {
 
     impl SvnFixture {
         fn new() -> Option<Self> {
-            if !have("svn") || !have("svnadmin") {
+            if ide_core::needs::on_path("svn").is_none() || ide_core::needs::on_path("svnadmin").is_none() {
                 return None;
             }
             let tmp = tempfile::tempdir().unwrap();

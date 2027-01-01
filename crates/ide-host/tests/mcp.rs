@@ -1795,9 +1795,7 @@ async fn execute_reports_output_exit_code_and_requires_confirmation() {
 /// that the run uses the test classpath, and a rerun of its tab would keep the old classes.
 #[tokio::test(flavor = "multi_thread")]
 async fn execute_hands_a_java_launch_to_the_window_unresolved() {
-    let has_jdk = std::env::var_os("JAVA_HOME").is_some_and(|h| Path::new(&h).join("bin").is_dir());
-    if !has_jdk || ide_core::process::find_executable("mvn", &ide_core::tool_path::search_path()).is_none() {
-        eprintln!("skipped: needs JAVA_HOME and mvn");
+    if ide_core::needs::java_home().is_none() || ide_core::needs::program("mvn").is_none() {
         return;
     }
     let h = Harness::new();
@@ -1890,8 +1888,7 @@ async fn a_project_without_a_window_runs_a_configuration_on_its_own() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_python_file_runs_itself_and_not_the_entry_point_of_the_project() {
     let python = if cfg!(windows) { "python" } else { "python3" };
-    if !std::process::Command::new(python).arg("--version").output().is_ok_and(|o| o.status.success()) {
-        eprintln!("{python} is not installed; skipping");
+    if !ide_core::needs::works("python3", python, &["--version"]) {
         return;
     }
     let h = Harness::new();
@@ -4553,11 +4550,11 @@ async fn dev_container_tools_work_on_the_containers_of_the_project_only() {
     .unwrap();
     let docker = ide_docker::docker_executable();
     let Some(docker) = docker.filter(|_| ready) else {
-        eprintln!("skipped: no local Docker daemon is ready");
+        ide_core::needs::skipped("docker", "no local Docker daemon is ready");
         return;
     };
     if docker_output(&docker, &["image", "inspect", "--format", "{{.Id}}", "alpine:latest"]).is_none() {
-        eprintln!("skipped: the image alpine:latest is not present locally (it is not pulled here)");
+        ide_core::needs::skipped("docker-alpine", "the image alpine:latest is not present (it is not pulled here)");
         return;
     }
     let h = Harness::new();

@@ -520,7 +520,10 @@ pub fn owner_at(text: &str, at: usize) -> Option<Span> {
     if line.trim_start().starts_with('#') || pattern_end(line.trim_start()) == line.trim_start().len() {
         return None;
     }
-    let from = line.rfind(char::is_whitespace)? + 1;
+    let from = line.trim_end_matches(|c: char| !c.is_whitespace()).len();
+    if from == 0 {
+        return None;
+    }
     let rest = &text[at..];
     Some(start + from..at + rest.find(char::is_whitespace).unwrap_or(rest.len()))
 }
@@ -593,6 +596,12 @@ mod tests {
         // Two headings of one name are one section.
         let again = "[Docs]\n/docs/ @a\n[B]\n/b/ @b\n^[docs][2]\n* @c\n";
         assert_eq!(problems(OWNERS, again), [(2, "overridden-owners")]);
+    }
+
+    #[test]
+    fn an_owner_starts_after_any_blank() {
+        let text = "* @a\u{3000}@b";
+        assert_eq!(owner_at(text, text.len()).map(|at| &text[at]), Some("@b"));
     }
 
     #[test]

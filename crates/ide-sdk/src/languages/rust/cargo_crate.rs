@@ -544,7 +544,7 @@ mod tests {
         assert_eq!(deep.rejection, None);
         assert_eq!(deep.covered_by, None, "`*` stops at a slash");
         assert_eq!(deep.manifest_preview.len(), 2, "{:?}", deep.manifest_preview);
-        let Some(cargo) = cargo() else { return };
+        let Some(cargo) = ide_core::needs::program("cargo") else { return };
         let before = manifest(dir.path());
         let made = create_of(&cargo, dir.path(), &dir.path().join("crates/b"), "b", LIB).unwrap();
         assert_eq!(made.entry, dir.path().join("crates/b/src/lib.rs"));
@@ -554,7 +554,7 @@ mod tests {
 
     #[test]
     fn a_glob_spelled_differently_leaves_the_manifest_as_previewed() {
-        let Some(cargo) = cargo() else { return };
+        let Some(cargo) = ide_core::needs::program("cargo") else { return };
         let comments = "# top\n[workspace]\nmembers = [\n    \"./crates/*\", # keep\n    # tail\n]\nresolver = \"2\"\n";
         for text in [
             "[workspace]\nmembers = [\"./crates/*\"]\n",
@@ -601,7 +601,7 @@ mod tests {
         );
         let deep = workspace("[workspace]\nmembers = [\"crates/**\"]\n", &[]);
         assert!(rejected(deep.path(), "crates/foo", "foo").contains("crates/foo/src would match `crates/**`"));
-        let Some(cargo) = cargo() else { return };
+        let Some(cargo) = ide_core::needs::program("cargo") else { return };
         let made = workspace("[workspace]\nmembers = [\"crates/*/*\"]\n", &[("crates/net/http", "http")]);
         let new = Command::new(&cargo)
             .args(["new", "--vcs", "none", "--lib", "--name", "foo", "crates/foo"])
@@ -756,7 +756,7 @@ mod tests {
 
     #[test]
     fn the_added_entry_is_where_and_how_cargo_puts_it() {
-        let Some(cargo) = cargo() else { return };
+        let Some(cargo) = ide_core::needs::program("cargo") else { return };
         let cases = [
             "[workspace]\nmembers = [\"a\", \"e\"]\n",
             "[workspace]\nmembers = [\"c\", \"e\"]\n",

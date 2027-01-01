@@ -5,11 +5,14 @@
 //! the host's business (`ide-host`'s `gitlab` module). Every call is async and cancel-safe:
 //! dropping the future abandons the request.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod account;
 mod api;
 mod client;
 mod links;
 #[cfg(feature = "mock")]
+#[allow(clippy::unwrap_used)]
 pub mod mock;
 mod model;
 pub mod oauth;

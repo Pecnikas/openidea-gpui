@@ -714,10 +714,12 @@ mod tests {
             let java = ide_core::process::find_executable("java", &std::env::var_os("PATH").unwrap_or_default())?;
             dunce::canonicalize(java).ok()?.parent()?.parent().map(Path::to_path_buf)
         }) else {
+            ide_core::needs::skipped("jdk", "no java on PATH and no JAVA_HOME");
             return;
         };
         let bin = |t: &str| home.join("bin").join(if cfg!(windows) { format!("{t}.exe") } else { t.to_owned() });
         if !bin("javac").is_file() {
+            ide_core::needs::skipped("jdk", &format!("{} has no javac", home.display()));
             return;
         }
         let dir = tempfile::tempdir().unwrap();
