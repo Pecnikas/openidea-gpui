@@ -202,7 +202,7 @@ pub fn targets(text: &str, rel: &str) -> Vec<Target> {
 /// over `Module.Type/test()`, from the start of the module's name to the end of the last name.
 pub fn filter(module: &str, path: &[String]) -> String {
     let parts: Vec<String> = path.iter().map(|p| regex::escape(p.trim_end_matches("()"))).collect();
-    format!(r"(?:^|[^\w.]){}\.{}(?:[^\w]|$)", regex::escape(module), parts.join("/"))
+    format!(r"{FILTER_START}{}\.{}(?:[^\w]|$)", regex::escape(module), parts.join("/"))
 }
 
 /// Gutter targets omit the labels Swift Testing includes in test IDs. Keep them in the tree and in
@@ -358,6 +358,9 @@ pub fn package_command(operation: PackageOperation, manifest: &Path) -> Option<R
 }
 
 /// The test library a `swift test` configuration debugs (`xctest` or `swift-testing`), and the XCTest selection.
+/// What [`filter`] starts with, before the module.
+const FILTER_START: &str = r"(?:^|[^\w.])";
+
 const TEST_LIBRARY: &str = "swiftTestLibrary";
 const XCTEST: &str = "swiftXCTest";
 /// Marks a `swift test` configuration whose test build was added for Debug.
@@ -429,11 +432,22 @@ fn filters(args: &[String]) -> Vec<String> {
     out
 }
 
+/// The module of the test target a `swift test` configuration selects from, as its XCTest selection or the gutter's
+/// filter names it.
+fn test_module(rc: &RunConfig) -> Option<String> {
+    let selection = match rc.extras.params.get(XCTEST) {
+        Some(selection) => selection.clone(),
+        None => filters(&rc.args).into_iter().next()?.strip_prefix(FILTER_START)?.replace('\\', ""),
+    };
+    selection.split_once('.').map(|(module, _)| module.to_owned()).filter(|m| !m.is_empty())
+}
+
 /// Where the test bundle goes in a macOS launch: the host puts the bundle `swift build --show-bin-path` names there.
 const BUNDLE_ARG: &str = "${swiftpm.product}";
 
 /// The launch that debugs the tests of a `swift test` configuration in `cwd` (its package folder): the test
-/// executable (Linux, Windows) or bundle (macOS) `<Package>PackageTests.xctest`, where the host finds it with
+/// executable (Linux, Windows) or bundle (macOS), `<Package>PackageTests.xctest` or, built by `swiftbuild`, the test
+/// target's own (`ide_dap::swiftpm` takes the one that is there), where the host finds it with
 /// `swift build --show-bin-path` and the configuration's build options, given an XCTest selection or Swift Testing's
 /// options. macOS: the bundle is loaded by `xcrun xctest` (XCTest) or `swiftpm-testing-helper` (Swift Testing).
 pub fn test_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> Result<ide_dap::LaunchConfig, String> {
@@ -466,9 +480,11 @@ fn test_launch_on(rc: &RunConfig, cwd: &str, adapter: &str, macos: bool) -> Resu
         extra["env"] = serde_json::json!(env);
     }
     let program = if macos {
+        extra["swiftpm"] = serde_json::json!({ "product": bundle, "buildArgs": build, "argument": BUNDLE_ARG });
         // As `swift test`: xctest loads the bundle, the Swift Testing helper dlopens the binary inside it.
-        let product = if swift_testing { format!("{bundle}/Contents/MacOS/{name}PackageTests") } else { bundle };
-        extra["swiftpm"] = serde_json::json!({ "product": product, "buildArgs": build, "argument": BUNDLE_ARG });
+        if swift_testing {
+            extra["swiftpm"]["testBinary"] = true.into();
+        }
         if swift_testing {
             args.splice(0..0, ["--test-bundle-path".to_owned(), BUNDLE_ARG.to_owned()]);
             // /usr/bin/swift is a shim; the helper sits beside the selected toolchain.
@@ -488,6 +504,9 @@ fn test_launch_on(rc: &RunConfig, cwd: &str, adapter: &str, macos: bool) -> Resu
         extra["swiftpm"] = serde_json::json!({ "product": bundle, "buildArgs": build });
         format!("{cwd}/.build/debug/{bundle}")
     };
+    if let Some(module) = test_module(rc) {
+        extra["swiftpm"]["testModule"] = module.into();
+    }
     Ok(ide_dap::LaunchConfig {
         name: rc.name.clone(),
         adapter: adapter.to_owned(),
@@ -791,7 +810,12 @@ func launch() {}"#;
             assert_eq!(l.args[..2], ["-XCTest", "TallyTests.TallyXCTests/testTotalAddsPrices"]);
         } else {
             assert_eq!(l.args, ["TallyTests.TallyXCTests/testTotalAddsPrices"]);
-            assert_eq!(extra["swiftpm"], serde_json::json!({ "product": "TallyPackageTests.xctest", "buildArgs": [] }));
+            assert_eq!(
+                extra["swiftpm"],
+                serde_json::json!({
+                    "product": "TallyPackageTests.xctest", "buildArgs": [], "testModule": "TallyTests",
+                })
+            );
         }
         let st = config_of("Tests/TallyTests/TallySwiftTests.swift", "addsPrices");
         let l = test_launch(&st, &cwd, "lldb-dap").unwrap();
@@ -827,6 +851,7 @@ func launch() {}"#;
             "product": "TallyPackageTests.xctest",
             "buildArgs": ["--scratch-path", "/tmp/swift-build", "--configuration=release"],
             "argument": BUNDLE_ARG,
+            "testModule": "TallyTests",
         });
         let xc = config_of("Tests/TallyTests/TallyXCTests.swift", "testTotalAddsPrices");
         let l = test_launch_on(&xc, &cwd, "lldb-dap", true).unwrap();
@@ -840,7 +865,7 @@ func launch() {}"#;
         // The helper dlopens what follows --test-bundle-path: the bundle's binary, not the bundle.
         let binary = "TallyPackageTests.xctest/Contents/MacOS/TallyPackageTests";
         let mut helper = swiftpm.clone();
-        helper["product"] = binary.into();
+        helper["testBinary"] = true.into();
         assert_eq!(extra["swiftpm"], helper);
         // The host puts the binary where the build options put it.
         let mut arguments = serde_json::json!({ "args": l.args });
