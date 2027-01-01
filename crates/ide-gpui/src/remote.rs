@@ -58,6 +58,7 @@ fn open_window(start: Option<Target>, cx: &mut App) -> Option<(AnyWindowHandle, 
     let height = px(if start.is_some() { 220. } else { 500. });
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(560.), height), cx))),
+        app_id: crate::titlebar::app_id(),
         ..Default::default()
     };
     gpui_kit::open_window(options, cx, |window, cx| {

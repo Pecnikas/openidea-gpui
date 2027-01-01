@@ -538,7 +538,7 @@ pub fn fixes(file: File<'_>, context: &Context<'_>) -> Vec<Fix> {
     match file.format {
         Format::Dockerfile => docker::fixes(file.text, context),
         Format::Dockerignore => docker::ignore_fixes(file.text, context),
-        Format::Ignore | Format::CodeOwners => rules::fixes(file.format, file.text),
+        Format::Ignore | Format::CodeOwners => rules::fixes(file.format, file.text, context),
         format => format.support().map(|s| s.fixes(file, context)).unwrap_or_default(),
     }
 }

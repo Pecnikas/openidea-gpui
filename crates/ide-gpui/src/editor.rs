@@ -531,7 +531,7 @@ impl DocView {
                 .default_value(info.text.clone());
             if !plain {
                 state = state.language(grammar);
-                if let Some(factory) = crate::templatehl::factory(&language) {
+                if let Some(factory) = crate::templatehl::factory_of(&language, &info.path) {
                     state.set_highlighter_factory(factory, cx);
                 }
             }

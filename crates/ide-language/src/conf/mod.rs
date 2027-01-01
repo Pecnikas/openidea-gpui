@@ -1,10 +1,14 @@
-//! Server and application configuration read by our own parsers: HOCON, nginx and systemd units.
+//! Server and application configuration read by our own parsers: HOCON, nginx and systemd units. [`lines`] colours the
+//! files with one rule or value per line.
 //!
 //! Everything here is a pure function of texts. Offsets are bytes of the text a result belongs to;
 //! [`TextIndex`] turns them into the 0-based line / UTF-16 column positions used outside this crate.
 
 pub mod detect;
 pub mod hocon;
+pub mod lines;
+#[cfg(test)]
+mod lines_tests;
 pub mod nginx;
 pub mod systemd;
 #[cfg(test)]
