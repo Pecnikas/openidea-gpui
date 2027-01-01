@@ -1,6 +1,6 @@
-//! Export as Markdown… (`exportMarkdown.ts`): a task's conversation as a Markdown file: its title, agent, model and
-//! branch, the prompts and attachments, the agent's replies, answered questions, errors, and a line per tool call.
-//! Thoughts, notices, plans and tool output are left out.
+//! Export as Markdown…: a task's conversation as a Markdown file: its title, agent, model and branch, the prompts and
+//! attachments, the agent's replies, answered questions, errors, and a line per tool call. Thoughts, notices, plans and
+//! tool output are left out.
 
 use crate::ai::agent::AgentPanel;
 use crate::ai::agent::tasks::organize;
@@ -138,7 +138,9 @@ fn tool_line(cwd: &str, entry: &AgentEntry) -> Option<String> {
     }
     let text = truncated(single_line(&short(cwd, if title.trim().is_empty() { kind } else { title })));
     let shown: Vec<_> = locations.iter().map(|l| location(cwd, &l.0.to_string_lossy())).collect();
-    let named = shown.iter().any(|l| text.contains(l.as_str()) || text.contains(l.rsplit(['/', '\\']).next().unwrap()));
+    let names =
+        |l: &String| text.contains(l.as_str()) || l.rsplit(['/', '\\']).next().is_some_and(|n| text.contains(n));
+    let named = shown.iter().any(names);
     Some(match shown.first() {
         Some(first) if !named => {
             let more = if shown.len() > 1 { format!(" (+{} more)", shown.len() - 1) } else { String::new() };
