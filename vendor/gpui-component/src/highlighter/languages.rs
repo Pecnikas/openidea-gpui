@@ -438,7 +438,7 @@ impl Language {
                 tree_sitter_javascript::LANGUAGE,
                 include_str!("languages/javascript/highlights.scm"),
                 include_str!("languages/javascript/injections.scm"),
-                tree_sitter_javascript::LOCALS_QUERY,
+                "", // OpenIDEA: its locals query captured every identifier first, so none had a colour
             ),
             #[cfg(feature = "tree-sitter-jsdoc")]
             Self::JsDoc => (
@@ -645,6 +645,11 @@ fn declarations_and_calls<'a>(language: &str, query: &'a str) -> std::borrow::Co
             ("  \"and\"\n  \"in\"\n  \"is\"\n  \"not\"\n  \"or\"\n  \"is not\"\n  \"not in\"\n] @operator", "] @operator\n\n[\n  \"and\"\n  \"in\"\n  \"is\"\n  \"not\"\n  \"or\"\n  \"is not\"\n  \"not in\"\n] @keyword"),
             ("(call\n  function: (attribute attribute: (identifier) @function.method))", "(call\n  function: (attribute attribute: (identifier) @function.call))"),
             ("(call\n  function: (identifier) @function)", "(call\n  function: (identifier) @function.call)"),
+        ],
+        // OpenIDEA: the sign of a colour is a part of it.
+        "css" => &[
+            ("  \"#\"\n  \",\"", "  \",\""),
+            ("(color_value) @string.special", "(color_value) @string.special\n(color_value \"#\" @string.special)"),
         ],
         // OpenIDEA: commands, their options and variables are plain text, as in IDEA.
         "bash" => &[
