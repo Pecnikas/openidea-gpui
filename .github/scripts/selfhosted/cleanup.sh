@@ -32,7 +32,7 @@ if [ -d "$CI_TARGET" ]; then
     rm -rf "${CI_TARGET:?}"/debug/incremental
     if over; then
       echo "delete what no build used for three days"
-      find "$CI_TARGET/debug/deps" -type f -atime +3 -mtime +3 -delete 2>/dev/null || true
+      find "$CI_TARGET/debug" -type f -atime +3 -mtime +3 -delete 2>/dev/null || true
       if over; then
         echo "::warning::the build folder is emptied"
         empty "$CI_TARGET"
