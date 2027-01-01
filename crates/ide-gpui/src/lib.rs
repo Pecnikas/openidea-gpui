@@ -13,6 +13,7 @@ pub mod bpdialog;
 pub mod branchcompare;
 pub mod breakpoints;
 pub mod build;
+pub mod buildtargets;
 pub mod bundler;
 pub mod bytecode;
 mod calculator;
