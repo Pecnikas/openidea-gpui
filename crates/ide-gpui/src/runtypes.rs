@@ -21,6 +21,8 @@ pub enum Control {
     Interpreter,
     /// The Node interpreter: Project default (empty), a detected install, or the path typed in the field.
     NodeInterpreter,
+    /// A profile of cargo-nextest: the default one (empty), one of the project's, or the name typed in the field.
+    NextestProfile,
 }
 
 pub struct Field {
@@ -1205,11 +1207,34 @@ const CARGO_TARGETS: &[(&str, &str)] = &[
     ("doc", "Doctests (--doc)"),
 ];
 const CARGO_PROFILES: &[(&str, &str)] = &[("dev", "dev"), ("release", "release")];
+/// The options of `cargo nextest run` with a field of their own, in the order the command line has them.
+const NEXTEST_OPTIONS: [(&str, &str); 3] =
+    [("nextestProfile", "--profile"), ("retries", "--retries"), ("filterset", "-E")];
 const BACKTRACES: &[(&str, &str)] =
     &[("", "As in the environment"), ("0", "Off (0)"), ("1", "On (1)"), ("full", "Full")];
 
 fn named_target(q: &Params) -> bool {
     matches!(p(q, "targetKind"), "bin" | "example" | "test" | "bench")
+}
+
+fn is_nextest(q: &Params) -> bool {
+    p(q, "command") == "nextest"
+}
+
+/// The profiles of cargo-nextest that the project at `root` adds to the default one, as `.config/nextest.toml`
+/// lists them.
+pub fn nextest_profiles(root: &std::path::Path) -> Vec<String> {
+    let text = std::fs::read_to_string(root.join(".config/nextest.toml")).unwrap_or_default();
+    let Ok(config) = text.parse::<toml::Table>() else { return Vec::new() };
+    let profiles = config.get("profile").and_then(toml::Value::as_table);
+    profiles.into_iter().flat_map(|p| p.keys()).filter(|name| *name != "default").cloned().collect()
+}
+
+/// The fields of a Cargo configuration whose text its command would refuse.
+pub fn cargo_errors(q: &Params) -> Vec<(&'static str, &'static str)> {
+    let retries = p(q, "retries").trim();
+    let wrong = is_nextest(q) && !retries.is_empty() && retries.parse::<u32>().is_err();
+    if wrong { vec![("retries", "Retries must be a number")] } else { Vec::new() }
 }
 
 /// Features as cargo takes them: one comma-separated list.
@@ -1218,7 +1243,8 @@ fn feature_list(text: &str) -> String {
 }
 
 /// A typed Cargo configuration (RustRover's Cargo command form): `cargo [+toolchain] <command> [-p pkg]
-/// [--bin x] [--features a,b] [--all-features] [--no-default-features] [--release] [args] [-- program args]`.
+/// [--bin x] [--features a,b] [--all-features] [--no-default-features] [--release] [args] [-- program args]`, with
+/// nextest's profile, retries and filter before the other arguments.
 static CARGO: Type = Type {
     id: "cargo",
     label: "Cargo",
@@ -1233,6 +1259,9 @@ static CARGO: Type = Type {
         check("allFeatures", "All features"),
         check("noDefaultFeatures", "No default features"),
         sel("profile", "Profile", CARGO_PROFILES),
+        only(Field { control: Control::NextestProfile, ..f("nextestProfile", "Nextest profile") }, is_nextest),
+        only(f("retries", "Retries"), is_nextest),
+        only(f("filterset", "Test filter (-E)"), is_nextest),
         f("toolchain", "Toolchain (+toolchain)"),
         f("arguments", "Cargo arguments"),
         f("programArgs", "Program arguments (after --)"),
@@ -1272,6 +1301,15 @@ static CARGO: Type = Type {
         if p(q, "profile") == "release" {
             args.push("--release".into());
         }
+        if is_nextest(q) {
+            // `--profile` is nextest's own here: retries, timeouts and the like.
+            for (key, option) in NEXTEST_OPTIONS {
+                let value = p(q, key).trim();
+                if !value.is_empty() {
+                    args.extend([option.to_owned(), value.to_owned()]);
+                }
+            }
+        }
         args.extend(words(q, "arguments"));
         let program = words(q, "programArgs");
         if !program.is_empty() {
@@ -1302,9 +1340,18 @@ static CARGO: Type = Type {
         };
         q.insert("command".into(), command.into());
         let mut extra = Vec::new();
+        let mut nextest = if command == "nextest" { &NEXTEST_OPTIONS[..] } else { &[] };
         while let Some(a) = rest.next() {
+            // In the form's order only: another one is kept as it is written, in the arguments.
+            let option = nextest.iter().position(|(_, option)| a == option).filter(|_| extra.is_empty());
             let mut value = |key: &str, q: &mut Params| rest.next().map(|v| q.insert(key.into(), v.clone())).is_some();
             let known = match a.as_str() {
+                _ if option.is_some() => {
+                    let at = option.unwrap_or_default();
+                    let key = nextest[at].0;
+                    nextest = &nextest[at + 1..];
+                    value(key, &mut q)
+                }
                 "-p" | "--package" if !q.contains_key("package") => value("package", &mut q),
                 "--bin" | "--example" | "--test" | "--bench" if !q.contains_key("targetKind") => {
                     q.insert("targetKind".into(), a[2..].to_owned());
@@ -3170,6 +3217,51 @@ mod tests {
         assert!(nextest.is_test);
         assert_eq!(p(&CARGO.form_params(&nextest).unwrap(), "command"), "nextest");
         assert!(CARGO.form_params(&config("cargo", "cargo", &["install", "x"])).is_none());
+    }
+
+    #[test]
+    fn the_cargo_form_has_nextests_own_profile_retries_and_filter() {
+        let q = |pairs: &[(&str, &str)]| -> Params {
+            pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
+        };
+        let filter = "test(parse) & !package(slow)";
+        let chosen = [("nextestProfile", "ci"), ("retries", "2"), ("filterset", filter), ("arguments", "--no-capture")];
+        let mut fields = q(&chosen);
+        fields.extend(q(&[("command", "nextest"), ("profile", "release")]));
+        let made = CARGO.apply(config("cargo", "cargo", &[]), fields.clone());
+        let line = ["nextest", "run", "--release", "--profile", "ci", "--retries", "2", "-E", filter, "--no-capture"];
+        assert_eq!(made.args, line);
+        let back = CARGO.form_params(&RunConfig { extras: Default::default(), ..made.clone() }).unwrap();
+        assert!(chosen.iter().all(|(k, v)| p(&back, k) == *v), "{back:?}");
+        // Only nextest has them.
+        fields.insert("command".into(), "test".into());
+        assert_eq!(CARGO.apply(made, fields.clone()).args, ["test", "--release", "--no-capture"]);
+        assert!(cargo_errors(&q(&[("command", "nextest"), ("retries", "two")])).len() == 1);
+        assert!(cargo_errors(&q(&[("command", "test"), ("retries", "two")])).is_empty());
+        // A line in another order, or with an option twice, stays what it is.
+        for args in [
+            &["nextest", "run", "--locked", "--retries", "2", "--profile", "ci"][..],
+            &["nextest", "run", "-E", "test(a)", "-E", "test(b)"],
+            &["nextest", "run", "--retries", "2", "--profile", "ci"],
+            &["test", "--profile", "ci"],
+        ] {
+            let c = config("cargo", "cargo", args);
+            let params = CARGO.form_params(&c).unwrap_or_else(|| panic!("{args:?}"));
+            assert_eq!(CARGO.apply(c.clone(), params).args, c.args);
+        }
+    }
+
+    #[test]
+    fn the_profiles_of_nextest_come_from_its_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(nextest_profiles(dir.path()).is_empty());
+        std::fs::create_dir(dir.path().join(".config")).unwrap();
+        let text = "nextest-version = \"0.9\"\n[profile.default]\nretries = 1\n[profile.ci]\nretries = 3\n\
+                    [profile.ci.junit]\npath = \"junit.xml\"\n[profile.\"slow tests\"]\n";
+        std::fs::write(dir.path().join(".config/nextest.toml"), text).unwrap();
+        assert_eq!(nextest_profiles(dir.path()), ["ci", "slow tests"]);
+        std::fs::write(dir.path().join(".config/nextest.toml"), "[profile").unwrap();
+        assert!(nextest_profiles(dir.path()).is_empty());
     }
 
     #[test]

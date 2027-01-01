@@ -814,6 +814,12 @@ impl CodeActionProvider for Fixes {
                             range,
                             version,
                         ));
+                        let project = host.project(&w)?;
+                        let read = |path: &std::path::Path| project.text_of(path).ok();
+                        let levels = crate::rustlint::levels(&snap.path, &snap.text, &rust_problems, range, &read);
+                        // The pages stay last.
+                        let pages = own.iter().position(|a| crate::rustlint::opens(a).is_some()).unwrap_or(own.len());
+                        own.splice(pages..pages, levels);
                     }
                     own
                 }

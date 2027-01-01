@@ -11,8 +11,7 @@ use std::collections::BTreeMap;
 const SOURCE: &str = include_str!("fixtures/rust_roles.rs");
 
 /// What takes the declarations, line by line: links in documentation and the variables of its examples, imported
-/// traits, type and constant parameters where they are used, a variable that
-/// holds a closure where it is called, and a static where it is used.
+/// traits, a variable that holds a closure where it is called, and a static where it is used.
 const ONLY_THE_SERVER_KNOWS: &[(usize, &str)] = &[
     (1, "[`Shape`]"),
     (1, "[Vec]"),
@@ -21,10 +20,6 @@ const ONLY_THE_SERVER_KNOWS: &[(usize, &str)] = &[
     (7, "[`Shape::area`]"),
     (12, "s"),
     (12, "="),
-    (19, "T"),
-    (19, "N"),
-    (37, "T"),
-    (37, "N"),
     (86, "add(sum,"),
     (87, "COUNTER"),
 ];

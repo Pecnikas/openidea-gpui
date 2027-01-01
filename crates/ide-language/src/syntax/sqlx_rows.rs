@@ -1,5 +1,6 @@
 //! sqlx's `FromRow` in Rust files: the structs a row is read into, and the queries that name one.
 
+use super::diesel::attributes;
 use super::{LanguageId, Syntax};
 use std::ops::Range;
 use tree_sitter::Node;
@@ -44,13 +45,6 @@ fn has_word(attribute: &str, word: &str) -> bool {
     attribute.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == word)
 }
 
-fn attributes<'t>(item: Node<'t>, text: &'t str) -> impl Iterator<Item = &'t str> {
-    std::iter::successors(item.prev_named_sibling(), |n| n.prev_named_sibling())
-        .take_while(|n| matches!(n.kind(), "attribute_item" | "line_comment" | "block_comment"))
-        .filter(|n| n.kind() == "attribute_item")
-        .map(|n| &text[n.byte_range()])
-}
-
 /// A field's name under sqlx's `rename_all`.
 fn renamed(name: &str, case: Option<&str>) -> Option<String> {
     let capital = |w: &str| w[..1].to_uppercase() + &w[1..];
@@ -68,11 +62,12 @@ fn renamed(name: &str, case: Option<&str>) -> Option<String> {
 }
 
 fn structure(item: Node, text: &str) -> Option<SqlxStruct> {
-    if !attributes(item, text).any(|a| a.starts_with("#[derive(") && has_word(a, "FromRow")) {
+    let above = attributes(item, text);
+    if !above.iter().any(|a| a.starts_with("#[derive(") && has_word(a, "FromRow")) {
         return None;
     }
-    let is_sqlx = |a: &&str| a.starts_with("#[sqlx(");
-    let all: Vec<&str> = attributes(item, text).filter(is_sqlx).collect();
+    let is_sqlx = |a: &&String| a.starts_with("#[sqlx(");
+    let all: Vec<&String> = above.iter().filter(is_sqlx).collect();
     // Every field may be missing.
     if all.iter().any(|a| has_word(a, "default")) {
         return None;
@@ -83,7 +78,8 @@ fn structure(item: Node, text: &str) -> Option<SqlxStruct> {
     let mut cursor = body.walk();
     let mut columns = Vec::new();
     for field in body.named_children(&mut cursor).filter(|f| f.kind() == "field_declaration") {
-        let own: Vec<&str> = attributes(field, text).filter(is_sqlx).collect();
+        let own = attributes(field, text);
+        let own: Vec<&String> = own.iter().filter(is_sqlx).collect();
         // The columns of a flattened struct are its own.
         if own.iter().any(|a| ["default", "skip", "flatten"].iter().any(|w| has_word(a, w))) {
             continue;

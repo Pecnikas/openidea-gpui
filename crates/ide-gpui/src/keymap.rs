@@ -1000,6 +1000,8 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::viewopts::ToggleInlayHints>("View", "editor.toggleInlayHints", "Toggle Inlay Hints Globally"),
         a::<StartNewLine>("Code", "code.startNewLine", "Start New Line"),
         a::<PasteFromHistory>("Code", "code.pasteFromHistory", "Paste from History\u{2026}"),
+        a::<crate::cargoexpand::ExpandMacrosInFile>("Code", "rust.expandFile", "Expand Macros in File"),
+        a::<crate::cargoexpand::ExpandMacrosInModule>("Code", "rust.expandModule", "Expand Macros in Module"),
         a::<crate::jsonstructs::PasteJsonAsStructs>("Code", "rust.pasteJsonAsStructs", "Paste JSON as Structs"),
         a::<crate::gojson::JsonToGoStruct>("Code", "go.jsonToStruct", "JSON to Go Struct\u{2026}"),
         a::<crate::jsonkotlin::JsonToKotlinDataClass>(

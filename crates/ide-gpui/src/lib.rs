@@ -21,6 +21,7 @@ pub mod caretmove;
 pub mod carets;
 pub mod cargo;
 pub mod cargocheck;
+pub mod cargoexpand;
 pub mod cargofeatures;
 pub mod cargotargets;
 pub mod catalog;

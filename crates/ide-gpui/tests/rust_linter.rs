@@ -125,6 +125,68 @@ fn clippy_chosen_with_extra_arguments_reports_its_lint_on_save_and_alt_enter_app
     rig.until("the fixed text", |cx| view.read_with(cx, |v, cx| v.text(cx)).contains("if v.is_empty() {"));
 }
 
+/// The level goes into `Cargo.toml` with its comments, and Clippy follows it in the next check.
+#[gpui_kit::test]
+fn a_lint_is_allowed_in_the_manifest_with_alt_enter(cx: &mut TestAppContext) {
+    let clippy = std::process::Command::new("cargo").args(["clippy", "--version"]).output();
+    if !on_path("rust-analyzer") || !clippy.is_ok_and(|o| o.status.success()) {
+        return common::skipped("rust-analyzer or cargo clippy is not installed");
+    }
+    let manifest = [MANIFEST, b"\n[lints.clippy]\n# All of them.\nall = \"warn\"\n"].concat();
+    let mut rig = common::rig_prepared(cx, &[("Cargo.toml", &manifest), ("src/main.rs", MAIN)], false, |project| {
+        let config = project.parent().unwrap().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("settings.toml"), "[languages.rust]\ncheckCommand = \"clippy\"\n").unwrap();
+    });
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let path = real(&rig.project()).join("src/main.rs");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let reported = |cx: &mut VisualTestContext| {
+        let all = intel.read_with(cx, |i, _| i.diagnostics_for(&path));
+        all.iter().any(|d| d.message.contains("length comparison"))
+    };
+    let mut saved = std::time::Instant::now() - Duration::from_secs(60);
+    let mut check = |rig: &mut common::Rig, what: &str, wanted: bool| {
+        rig.until(what, |cx| {
+            settle(cx);
+            if saved.elapsed() > Duration::from_secs(10) {
+                view.update(cx, |v, cx| v.save(cx));
+                saved = std::time::Instant::now();
+            }
+            reported(cx) == wanted
+        });
+    };
+    check(&mut rig, "the clippy lint", true);
+
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_cursor_position(Position::new(2, 8), window, cx);
+    });
+    rig.cx.simulate_keystrokes("alt-enter");
+    let title = "Set 'clippy::len_zero' to 'allow' in Cargo.toml for package 'lint'";
+    let row = |cx: &mut VisualTestContext| {
+        state.read_with(cx, |s, _| {
+            let menu = s.code_action_menu_state();
+            menu.open.then(|| menu.items.iter().position(|i| i.action.title == title)).flatten()
+        })
+    };
+    rig.until("the action", |cx| row(cx).is_some());
+    for _ in 0..row(&mut rig.cx).unwrap() {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+    let file = rig.project().join("Cargo.toml");
+    let expected = [&manifest[..], b"len_zero = { level = \"allow\", priority = 1 }\n"].concat();
+    rig.until("the manifest", |_| std::fs::read(&file).is_ok_and(|now| now == expected));
+    check(&mut rig, "a check without the lint", false);
+}
+
 /// Run external linter on the fly: the edit is never saved by the test, only the idle save (a second of the test
 /// clock after the last edit) makes the external tool report on the typed text.
 fn on_the_fly(cx: &mut TestAppContext, command: &str, typed: &str, message: &str) {
