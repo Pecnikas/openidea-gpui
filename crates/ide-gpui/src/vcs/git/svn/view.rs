@@ -1,6 +1,5 @@
-//! The Subversion windows (`svnIncoming.tsx`, `svnWorkingCopies.tsx`, `svnBrowser.tsx`): Incoming Changes, the
-//! revisions on the server after the ones checked out; Working Copies, what each checkout is; and the browser of a
-//! repository, with the history and the text of what is selected.
+//! The Subversion windows: Incoming Changes, the revisions on the server after the ones checked out; Working Copies,
+//! what each checkout is; and the browser of a repository, with the history and the text of what is selected.
 
 use crate::app::locale;
 use crate::shell::workspace::Workspace;
@@ -63,9 +62,6 @@ fn stepped(key: &str, at: Option<usize>, n: usize) -> Option<usize> {
     };
     (to < n).then_some(to)
 }
-
-// ---------------------------------------------------------------------------
-// Incoming Changes
 
 /// The files of revision `r`, each with the repository path its left side is read at (`None`: it had none). A file
 /// added as a copy of one the revision deleted is a move: its left side is the old path and the deletion is no row of
@@ -399,9 +395,6 @@ impl Render for Incoming {
             .children(self.error.clone().map(|e| div().text_color(p.danger).child(e)))
     }
 }
-
-// ---------------------------------------------------------------------------
-// Working Copies
 
 pub struct WorkingCopies {
     git: Entity<Git>,
@@ -751,9 +744,6 @@ impl Render for WorkingCopies {
             .children(self.error.clone().map(|e| div().text_color(p.danger).child(e)))
     }
 }
-
-// ---------------------------------------------------------------------------
-// Repository browser
 
 /// `url` without the slashes at its end, unless they are part of its scheme.
 fn normal_url(url: &str) -> String {

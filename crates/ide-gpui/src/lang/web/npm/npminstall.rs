@@ -4,9 +4,10 @@
 //! workspace's root.
 
 use ide_run::RunConfig;
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::SystemTime;
 
 const LOCKS: [&str; 6] =
@@ -234,12 +235,12 @@ static IGNORED: LazyLock<Mutex<HashSet<(PathBuf, String)>>> = LazyLock::new(Defa
 /// Whether `pending` is to be shown now; marks it shown.
 pub fn take_new(pending: &Pending) -> bool {
     let key = (pending.root.clone(), pending.state.clone());
-    !IGNORED.lock().unwrap().contains(&key) && SHOWN.lock().unwrap().insert(key)
+    !IGNORED.lock().contains(&key) && SHOWN.lock().insert(key)
 }
 
 /// Ignore: this state of the root is not offered again.
 pub fn ignore(pending: &Pending) {
-    IGNORED.lock().unwrap().insert((pending.root.clone(), pending.state.clone()));
+    IGNORED.lock().insert((pending.root.clone(), pending.state.clone()));
 }
 
 #[cfg(test)]

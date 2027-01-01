@@ -1,5 +1,4 @@
-//! Editor › General, Code Completion, Font, Color Scheme, Inlay Hints and Natural Languages › Spelling
-//! (web: `pages/editor/general.tsx`, `font.tsx`, `colorScheme.tsx`, `InlayHintsPanel.tsx`, `spelling.tsx`).
+//! Editor › General, Code Completion, Font, Color Scheme, Inlay Hints and Natural Languages › Spelling.
 
 pub(in crate::config::settings) mod code_style;
 pub mod emmet;

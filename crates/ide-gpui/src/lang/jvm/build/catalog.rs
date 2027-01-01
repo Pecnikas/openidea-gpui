@@ -156,10 +156,11 @@ pub fn declared_catalogs(settings: &str) -> Vec<Declared> {
             |\bval\s+(\w+)\s*(?::\s*[\w.]+(?:<[\w.]+>)?\s*)?\bby\s+(?:versionCatalogs\s*\.\s*)?
                 (?:creating|registering|getting|existing)\s*\{"#,
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
     static FROM: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\bfrom(?:\s*\(\s*|\s+)(files(?:\s*\(\s*|\s+))?(?:"([^"\n]*)"|'([^'\n]*)')"#).unwrap()
+        Regex::new(r#"\bfrom(?:\s*\(\s*|\s+)(files(?:\s*\(\s*|\s+))?(?:"([^"\n]*)"|'([^'\n]*)')"#)
+            .expect("a valid pattern")
     });
     let mut out = Vec::new();
     for head in HEAD.captures_iter(settings) {
@@ -167,7 +168,7 @@ pub fn declared_catalogs(settings: &str) -> Vec<Declared> {
         let name = name.as_str().to_owned();
         let from = match head.name("chained") {
             // The argument itself: a computed one must not take the next catalog's.
-            Some(chained) => FROM.captures(&settings[chained.start()..]).filter(|m| m.get(0).unwrap().start() == 0),
+            Some(chained) => FROM.captures(&settings[chained.start()..]).filter(|m| m.get_match().start() == 0),
             None => {
                 let body = &settings[head.get(0).map_or(0, |m| m.end())..];
                 FROM.captures(&body[..body.find('}').unwrap_or(body.len())])

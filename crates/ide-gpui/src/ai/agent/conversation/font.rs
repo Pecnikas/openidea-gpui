@@ -1,4 +1,4 @@
-//! The text size and fonts of a conversation (`fontZoom.ts`): the chat font settings, and a zoom of the panel's own.
+//! The text size and fonts of a conversation: the chat font settings, and a zoom of the panel's own.
 
 use crate::ai::agent::AgentPanel;
 use crate::shell::viewopts::{DecreaseFontSize, IncreaseFontSize, ResetFontSize, stepped};
