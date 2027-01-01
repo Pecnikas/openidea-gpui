@@ -5,9 +5,9 @@
 
 use crate::edit::editor::DocView;
 use crate::lang::markup::mdstyle::Style;
+use crate::navigate::quick::Item;
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::Level;
-use crate::ui::quick::Item;
 use gpui_kit::base::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::input::Enter;
 use gpui_kit::base::input::{

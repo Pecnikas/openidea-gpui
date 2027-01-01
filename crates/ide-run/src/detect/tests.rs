@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::detect::game_engines::unreal_configs;
 use crate::detect::node::detect_node;

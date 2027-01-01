@@ -889,7 +889,8 @@ impl CodeActionProvider for Fixes {
                 Err(e) => return Err(e),
             };
             if let Some(only) = only {
-                actions.retain(|a| only.keeps(a) && !(native && crate::ui::memberchooser::replaced(&a.title)));
+                actions
+                    .retain(|a| only.keeps(a) && !(native && crate::code::refactor::memberchooser::replaced(&a.title)));
             }
             if only.is_some() {
                 *provider.refusal.borrow_mut() = actions.iter().find_map(|a| a.disabled_reason.clone());
@@ -921,7 +922,7 @@ impl CodeActionProvider for Fixes {
                 diagnostics: Some(judged_by(a.diagnostics.iter().map(|d| d.severity), line_error)),
                 ..Default::default()
             });
-            let first = if native { crate::ui::memberchooser::generate_entries() } else { Vec::new() };
+            let first = if native { crate::code::refactor::memberchooser::generate_entries() } else { Vec::new() };
             let plan = planned.lock().take();
             let first = first
                 .into_iter()
@@ -948,7 +949,7 @@ impl CodeActionProvider for Fixes {
             });
             return Task::ready(Ok(()));
         }
-        if let Some(what) = crate::ui::memberchooser::entry(&action) {
+        if let Some(what) = crate::code::refactor::memberchooser::entry(&action) {
             // The kit calls this inside `state.update`: the chooser opens once that is over.
             let view = self.provider.view();
             window.defer(cx, move |window, cx| {
@@ -1692,7 +1693,7 @@ pub fn goto_items(found: &[ide_core::Location]) -> Vec<(String, std::path::PathB
 }
 
 /// The usages as chooser rows: the text of the line, then file and line; the files are read once each.
-pub fn usage_items(host: &ide_host::Host, found: &[ide_core::Location]) -> Vec<crate::ui::quick::Item> {
+pub fn usage_items(host: &ide_host::Host, found: &[ide_core::Location]) -> Vec<crate::navigate::quick::Item> {
     let mut files: std::collections::HashMap<std::path::PathBuf, Vec<String>> = Default::default();
     found
         .iter()
@@ -1706,7 +1707,7 @@ pub fn usage_items(host: &ide_host::Host, found: &[ide_core::Location]) -> Vec<c
             });
             let label = lines.get(l.range.start.line as usize).map_or(String::new(), |t| t.trim().to_owned());
             let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            crate::ui::quick::Item {
+            crate::navigate::quick::Item {
                 label,
                 detail: format!("{name}:{}", l.range.start.line + 1),
                 path,

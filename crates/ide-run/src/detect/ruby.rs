@@ -5,8 +5,6 @@ use crate::RunConfig;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------------- ruby
-
 /// Tasks a Rakefile defines statically: `task :name`, `task "name" => deps`,
 /// `task name: [...]`, qualified by enclosing `namespace` blocks. `desc` lines are
 /// skipped; a `Rake::TestTask` contributes `test`. `load`/`import`ed files are not followed.
