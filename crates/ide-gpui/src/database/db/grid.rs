@@ -242,6 +242,11 @@ impl Grid {
         self.scroll.set_offset(offset);
     }
 
+    /// The family the columns were last measured in, which is the one the cells are drawn in.
+    pub fn font_family(&self) -> Option<&SharedString> {
+        self.measured.as_ref().map(|(family, _)| family)
+    }
+
     /// Where the cells are on screen.
     pub fn view(&self) -> Bounds<Pixels> {
         self.scroll.bounds()
