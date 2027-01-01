@@ -22,10 +22,12 @@ pub(super) fn before_canonicalize(path: &Path) {
     });
 }
 
+#[cfg(unix)]
 fn set_before_canonicalize(hook: impl FnMut(&Path) + 'static) {
     BEFORE_CANONICALIZE.with(|slot| *slot.borrow_mut() = Some(Box::new(hook)));
 }
 
+#[cfg(unix)]
 fn clear_before_canonicalize() {
     BEFORE_CANONICALIZE.with(|slot| *slot.borrow_mut() = None);
 }

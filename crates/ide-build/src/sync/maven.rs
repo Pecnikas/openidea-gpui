@@ -1,15 +1,14 @@
 //! Syncing Maven projects.
 
 use super::{SyncOptions, SyncProgress, command_line, read_cache, run, write_cache};
-use crate::maven::MavenModel;
 use crate::maven::model::{MavenDependency, MavenPlugin};
+use crate::maven::{MavenModel, MissingPom};
 use crate::sync::errors::{error_summary, truncation_note};
 use crate::sync::gradle::{hash_contents, installed_settings};
 use crate::{maven, process};
 use ide_core::maven_config::MavenConfig;
 use ide_core::{CancellationToken, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -21,17 +20,6 @@ pub(super) struct CachedMavenProject {
     pub(super) plugins: Vec<MavenPlugin>,
     /// Effective direct dependencies, with transitive ones when `dependency:tree` ran.
     pub(super) dependencies: Vec<MavenDependency>,
-}
-
-/// A dependency of a Maven project whose POM Maven found nowhere. Maven only warns about it and
-/// goes on without the dependency's own dependencies.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct MissingPom {
-    /// `groupId:artifactId:version`.
-    pub dependency: String,
-    /// Names of the projects that use it.
-    pub modules: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

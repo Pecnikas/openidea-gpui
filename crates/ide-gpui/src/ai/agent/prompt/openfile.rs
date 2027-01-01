@@ -1,5 +1,5 @@
-//! The file open in the editor, as a chip in the composer (`composerContext.ts`): with the "Attach Open File" setting its
-//! path goes along with the message, never its text.
+//! The file open in the editor, as a chip in the composer: with the "Attach Open File" setting its path goes along with
+//! the message, never its text.
 
 use crate::ai::agent::AgentPanel;
 use crate::edit::editor::EditorArea;

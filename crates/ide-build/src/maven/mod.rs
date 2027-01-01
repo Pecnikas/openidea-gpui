@@ -108,7 +108,7 @@ pub struct MavenModel {
     /// dependencies are unknown.
     #[serde(default)]
     #[specta(optional)]
-    pub missing_poms: Vec<crate::sync::MissingPom>,
+    pub missing_poms: Vec<MissingPom>,
     /// By project POM, the parent POMs Maven reads through `relativePath` above it, each with
     /// the project POM it is, if it is one.
     #[serde(skip)]
@@ -216,4 +216,15 @@ impl MavenModel {
         }
         self.parent_files = files.into_iter().collect();
     }
+}
+
+/// A dependency of a Maven project whose POM Maven found nowhere. Maven only warns about it and
+/// goes on without the dependency's own dependencies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingPom {
+    /// `groupId:artifactId:version`.
+    pub dependency: String,
+    /// Names of the projects that use it.
+    pub modules: Vec<String>,
 }

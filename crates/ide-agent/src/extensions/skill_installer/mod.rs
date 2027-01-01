@@ -16,6 +16,7 @@ mod tests;
 pub(super) mod write;
 
 use crate::model::McpScope;
+pub use crate::model::{RemoteSkillFile, SkillScanWarning, SkillScanWarningKind};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use scan::fetch_and_scan_bundle;
 pub(super) use scan::{FetchedSubtree, fetch_and_scan_subtree, scan_local_subtree};
@@ -69,33 +70,6 @@ pub struct RemoteSkillBrowseResult {
     pub tree_sha: String,
     pub truncated: bool,
     pub skills: Vec<RemoteSkillCandidate>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteSkillFile {
-    /// Path relative to the skill folder (e.g. `"SKILL.md"`, `"scripts/check.sh"`).
-    pub path: String,
-    pub size: u64,
-    pub executable: bool,
-    pub symlink: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum SkillScanWarningKind {
-    HiddenUnicode,
-    OutOfRootSymlink,
-    ExecutableScript,
-    AllowedToolsShell,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct SkillScanWarning {
-    pub kind: SkillScanWarningKind,
-    pub file: String,
-    pub message: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
