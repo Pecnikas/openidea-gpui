@@ -81,6 +81,21 @@ fn a_variable_the_call_site_sets_is_kept_whatever_its_case_on_windows() {
     assert_eq!(get("path").is_none(), cfg!(windows));
 }
 
+/// Asks only the guard: a mistake in it must not end this process or the user's others.
+#[test]
+fn only_ids_of_other_programs_are_signalled() {
+    for pid in [0, 1, -1, i64::from(i32::MIN), i64::from(i32::MAX) + 1, i64::from(u32::MAX), i64::MAX] {
+        assert_eq!(signal_target(pid), None, "{pid}");
+    }
+    assert_eq!(signal_target(std::process::id().into()), None);
+    #[cfg(unix)]
+    assert_eq!(signal_target(unsafe { libc::getpgrp() }.into()), None);
+    let child = if std::process::id() == 4242 { 4243 } else { 4242 };
+    #[cfg(unix)]
+    let child = if unsafe { libc::getpgrp() } == child { child + 2 } else { child };
+    assert_eq!(signal_target(child.into()), Some(child));
+}
+
 #[test]
 fn process_alive_tells_live_from_dead_pids() {
     assert!(process_alive(std::process::id()));

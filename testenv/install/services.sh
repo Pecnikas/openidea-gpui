@@ -44,13 +44,10 @@ download() {
   echo "$2  $3" | sha256sum -c --quiet
 }
 
-# jar <path in Maven Central> <sha256> <name>: waits out the 429 that it answers a busy address.
+# jar <path in Maven Central> <sha256> <name>: Google's mirror has what Maven Central refuses a busy address (429).
 jar() {
-  for _ in $(seq 10); do
-    download "https://repo1.maven.org/maven2/$1" "$2" "/opt/jdbc/$3.jar" && return
-    sleep 20
-  done
-  return 1
+  download "https://repo1.maven.org/maven2/$1" "$2" "/opt/jdbc/$3.jar" ||
+    download "https://maven-central.storage-download.googleapis.com/maven2/$1" "$2" "/opt/jdbc/$3.jar"
 }
 mkdir -p /opt/jdbc
 jar "org/duckdb/duckdb_jdbc/$DUCKDB_JDBC/duckdb_jdbc-$DUCKDB_JDBC.jar" "$DUCKDB_JDBC_SHA256" duckdb
@@ -60,9 +57,11 @@ jar "com/clickhouse/clickhouse-jdbc/$CLICKHOUSE_JDBC/clickhouse-jdbc-$CLICKHOUSE
   "$CLICKHOUSE_JDBC_SHA256" clickhouse
 jar "org/slf4j/slf4j-api/$SLF4J/slf4j-api-$SLF4J.jar" "$SLF4J_SHA256" slf4j-api
 
+# The dump test of PostgreSQL needs the client of compose.yml's major version; PgBouncer runs there too.
 # dbus-x11 stands for the session bus, which systemd would bring otherwise.
 apt_install "openjdk-$JAVA-jdk-headless" python3-pip openssh-server podman uidmap \
-  libcap2-bin gnome-keyring dbus-x11 libsecret-tools
+  libcap2-bin gnome-keyring dbus-x11 libsecret-tools \
+  postgresql-client-16 mysql-client-8.0 pgbouncer
 
 # Docker's CLI stays out of the usual folders: the Podman test needs a PATH without it.
 mkdir -p /opt/docker/bin /usr/local/lib/docker/cli-plugins
