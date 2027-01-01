@@ -1014,7 +1014,10 @@ impl CodeActionProvider for Fixes {
                         wanted = ide_host::ops::lsp::lsp_resolve_code_action(&host, &w, doc, wanted).await?;
                         // jdtls answers a refactoring it refuses with no edit and no reason.
                         if does_nothing(&wanted) && wanted.disabled_reason.is_none() {
-                            return Err(ide_core::IdeError::invalid(crate::locale::text("nothing to change")));
+                            let why = crate::locale::text(
+                                "the language server did not do the refactoring and gave no reason",
+                            );
+                            return Err(ide_core::IdeError::invalid(why));
                         }
                     }
                     ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, wanted).await
