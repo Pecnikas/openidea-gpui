@@ -8,18 +8,20 @@ pub fn is_jvm(language: &str) -> bool {
     matches!(language, "java" | "kotlin" | "groovy" | "scala")
 }
 
-static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+([\w$.]+)").unwrap());
+static PACKAGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+([\w$.]+)").expect("a valid pattern"));
 /// An import's clauses; Scala's `{…}` selectors may span lines.
 static IMPORT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^[ \t]*import[ \t]+((?:[^\n;{]|\{[^{}]*\})+)").unwrap());
-static CLAUSES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:[^,{]|\{[^{}]*\})+").unwrap());
+    LazyLock::new(|| Regex::new(r"(?m)^[ \t]*import[ \t]+((?:[^\n;{]|\{[^{}]*\})+)").expect("a valid pattern"));
+static CLAUSES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:[^,{]|\{[^{}]*\})+").expect("a valid pattern"));
 /// Strings are matched too, so that `"libs/*.jar"` does not open a comment.
 static COMMENT_OR_STRING: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#""(?:[^"\\\n]|\\.)*"|//[^\n]*|(?s:/\*.*?\*/)"#).unwrap());
+    LazyLock::new(|| Regex::new(r#""(?:[^"\\\n]|\\.)*"|//[^\n]*|(?s:/\*.*?\*/)"#).expect("a valid pattern"));
 /// `a.b.C`, `a.b.C as D`, `a.b.*`, `a.b._` or `a.b.{…}`.
 static CLAUSE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([\w$.]+?)(?:\.([*_])|\.\{([^}]*)\}|\s+as\s+([\w$]+))?$").unwrap());
-static SELECTOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([\w$]+)(?:\s*(?:=>|\bas\b)\s*([\w$]+))?$").unwrap());
+    LazyLock::new(|| Regex::new(r"^([\w$.]+?)(?:\.([*_])|\.\{([^}]*)\}|\s+as\s+([\w$]+))?$").expect("a valid pattern"));
+static SELECTOR: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([\w$]+)(?:\s*(?:=>|\bas\b)\s*([\w$]+))?$").expect("a valid pattern"));
 
 /// The package a JVM source file declares, or "" (the default package).
 pub fn package_of(text: &str) -> &str {
@@ -146,7 +148,8 @@ pub fn matching(text: &str, name: &str, qualified: &[Option<String>], imported: 
 
 /// The variable before a `.` at the end of the text: `service.`, `this.service.`, `service?.`.
 static RECEIVER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[^\p{L}\p{N}_$.\s]|\bthis\s*\.)\s*([\p{L}_$][\p{L}\p{N}_$]*)\s*(?:\?|!!)?\.\s*$").unwrap()
+    Regex::new(r"(?:^|[^\p{L}\p{N}_$.\s]|\bthis\s*\.)\s*([\p{L}_$][\p{L}\p{N}_$]*)\s*(?:\?|!!)?\.\s*$")
+        .expect("a valid pattern")
 });
 /// Words that stand where a type would: `return service;`.
 const NOT_TYPES: [&str; 17] = [

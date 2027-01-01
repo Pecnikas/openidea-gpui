@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 
 macro_rules! patterns {
     ($($name:ident = $re:expr;)*) => {
-        $(static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).unwrap());)*
+        $(static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).expect("a valid pattern"));)*
     };
 }
 use patterns;
@@ -218,7 +218,7 @@ fn read(text: &str) -> Vec<(Target, Select)> {
             suite_indent = indent(line);
             pending = false;
             let head = &mask[heading..from.max(offset).min(mask.len())];
-            let base = BASE.captures(head).map_or("", |c| c.get(1).unwrap().as_str());
+            let base = BASE.captures(head).and_then(|c| c.get(1)).map_or("", |m| m.as_str());
             let imported = |of: &str| imports.lines().any(|l| l.starts_with(of));
             let framework = if base.starts_with("munit.") || base == "FunSuite" && imported("import munit.") {
                 Some(Framework::Munit)

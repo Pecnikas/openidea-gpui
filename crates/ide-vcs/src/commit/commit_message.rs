@@ -2,6 +2,7 @@ use super::ops;
 use crate::api::Repo;
 use crate::cli;
 use crate::log::cherry_pick_plan;
+use crate::model::commit::{CommitApplyKind, CommitApplySource};
 use ide_core::workflow_settings::EmptyCherryPickAction;
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath};
 use notify::event::{MetadataKind, ModifyKind};
@@ -31,26 +32,6 @@ pub struct CommitMessages {
     pub prepared: Option<String>,
     #[serde(default)]
     pub pending_apply: Option<PendingCommitApply>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, Type)]
-#[serde(rename_all = "kebab-case")]
-pub enum CommitApplyKind {
-    #[default]
-    CherryPick,
-    Revert,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct CommitApplySource {
-    #[serde(default)]
-    pub kind: CommitApplyKind,
-    pub repo: IpcPath,
-    pub commit: String,
-    pub base: String,
-    pub author: Option<String>,
-    pub author_date: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
