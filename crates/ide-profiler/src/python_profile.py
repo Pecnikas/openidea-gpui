@@ -147,8 +147,8 @@ def yappi_profiler(out):
         return ("~", 0, name)
 
     def write(stats, name):
-        """Saves `stats` as cProfile's pstats: yappi writes (total calls, primitive calls) where
-        cProfile has (primitive, total), and names built-ins by module."""
+        """Saves `stats` as cProfile's pstats, whose calls are (primitive, total): yappi before 1.7.8 writes
+        them the other way round. There are never fewer calls in total. yappi also names built-ins by module."""
         path = os.path.join(out, name)
         stats.save(path, type="pstat")
         with open(path, "rb") as f:
@@ -158,7 +158,7 @@ def yappi_profiler(out):
             if k[0] == launcher:
                 continue
             callers = {key(c): v for c, v in callers.items() if c[0] != launcher}
-            fixed[key(k)] = (b, a, tt, ct, callers)
+            fixed[key(k)] = (min(a, b), max(a, b), tt, ct, callers)
         with open(path, "wb") as f:
             marshal.dump(fixed, f)
 
