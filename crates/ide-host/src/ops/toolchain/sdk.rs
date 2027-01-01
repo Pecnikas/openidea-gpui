@@ -157,13 +157,13 @@ pub async fn sdk_python_project_interpreters(host: &Host, window: &str) -> IdeRe
                         let Some(sdk) = ide_sdk::python_interpreter_sdk(&python, Some(root)) else { continue };
                         results
                             .lock()
-                            .unwrap()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .push((index, ProjectInterpreter { project: root.as_path().into(), sdk }));
                     }
                 });
             }
         });
-        let mut found = results.into_inner().unwrap();
+        let mut found = results.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner);
         found.sort_by_key(|(index, _)| *index);
         found.into_iter().map(|(_, interpreter)| interpreter).collect()
     })

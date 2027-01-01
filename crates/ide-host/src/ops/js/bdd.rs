@@ -122,7 +122,7 @@ pub(crate) fn sources_for(
             Some((_, matcher)) => matcher,
             None => {
                 matchers.push((root.clone(), ide_vfs::ExcludeMatcher::new(&excludes_of(root))));
-                &matchers.last().unwrap().1
+                &matchers.last().expect("just pushed").1
             }
         };
         let Ok(rel) = path.strip_prefix(root) else { continue };

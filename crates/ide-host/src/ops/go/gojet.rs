@@ -60,12 +60,17 @@ fn generated_at(file: &Path) -> Option<Generated> {
 
 /// The command line flags a generator declares with `flag` or `pflag`.
 fn flags(text: &str) -> Vec<String> {
-    static DECLARED: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\bp?flag\.\w+\(\s*(?:&[\w.]+\s*,\s*)?(?:"([^"]+)"|(\w+))\s*,"#).unwrap());
-    static CONSTANT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?m)\b(\w+)\s*(?:string\s*)?=\s*"([^"]*)""#).unwrap());
-    let constants: HashMap<&str, &str> =
-        CONSTANT.captures_iter(text).map(|c| (c.get(1).unwrap().as_str(), c.get(2).unwrap().as_str())).collect();
+    static DECLARED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"\bp?flag\.\w+\(\s*(?:&[\w.]+\s*,\s*)?(?:"([^"]+)"|(\w+))\s*,"#)
+            .expect("the pattern is a constant")
+    });
+    static CONSTANT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?m)\b(\w+)\s*(?:string\s*)?=\s*"([^"]*)""#).expect("the pattern is a constant")
+    });
+    let constants: HashMap<&str, &str> = CONSTANT
+        .captures_iter(text)
+        .map(|c| (c.get(1).expect("not optional").as_str(), c.get(2).expect("not optional").as_str()))
+        .collect();
     let name = |c: regex_lite::Captures<'_>| match (c.get(1), c.get(2)) {
         (Some(literal), _) => Some(literal.as_str().to_owned()),
         (_, Some(constant)) => constants.get(constant.as_str()).map(|v| (*v).to_owned()),
