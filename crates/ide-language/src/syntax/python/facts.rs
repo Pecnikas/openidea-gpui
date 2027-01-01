@@ -1,6 +1,6 @@
 //! Python class facts the inheritance inspections need: base names as written, parameter
 //! lists, decorator semantics and what a method body does. They come from the syntax tree in
-//! one pass, so the frontend reasons about the inheritance graph without parsing source text.
+//! one pass, so the caller reasons about the inheritance graph without parsing source text.
 //!
 //! Deliberately small: a fact exists here only when a check can decide it without guessing.
 
