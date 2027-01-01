@@ -1010,13 +1010,14 @@ mod tests {
     }
 
     #[test]
-    fn jsonl_is_highlighting_only() {
+    fn json_lines_need_no_server() {
         let reg = reg();
         let jsonl = reg.get(&LanguageId::new("jsonl")).unwrap();
         assert_eq!(jsonl.ui_mode.as_deref(), Some("JSON"));
         assert_eq!(jsonl.tree_sitter.as_deref(), Some("json"));
         assert!(jsonl.language_servers.is_empty(), "JSONL must not start the strict JSON server");
-        for path in ["events.jsonl", "logs/rollout.ndjson", "trace.JSONL"] {
+        for path in ["events.jsonl", "logs/rollout.ndjson", "trace.JSONL", "a.ldjson", "a.jsonlines", "places.geojsonl"]
+        {
             assert_eq!(detect(&reg, path), "jsonl", "{path}");
         }
         // Plain JSON files still keep validation and their schemas.
@@ -1024,6 +1025,7 @@ mod tests {
         assert!(!json.language_servers.is_empty());
         assert!(json.language_servers.iter().any(|s| s.name == "vscode-json-language-server"));
         assert_eq!(detect(&reg, "package.json"), "json");
+        assert_eq!(detect(&reg, "places.geojson"), "json");
         assert_eq!(detect(&reg, "Assets/Core/Game.asmdef"), "jsonc");
     }
 
