@@ -114,7 +114,7 @@ fn marker(text: &str, base: usize, out: &mut Paints) {
             c if c.is_alphabetic() => {
                 let len = word(rest);
                 let joins = matches!(&rest[..len], "and" | "or" | "in" | "not");
-                (len, if joins { Role::Keyword } else { Role::Marker })
+                (len, if joins { Role::Distribution } else { Role::Marker })
             }
             c => {
                 at += c.len_utf8();
@@ -130,7 +130,7 @@ fn marker(text: &str, base: usize, out: &mut Paints) {
 pub(super) fn requirement(text: &str, base: usize, out: &mut Paints) {
     let mut at = text.len() - text.trim_start().len();
     let name = word(&text[at..]);
-    out.push((base + at..base + at + name, Role::Package));
+    out.push((base + at..base + at + name, Role::Distribution));
     at += name;
     let space = |at: usize| at + text[at..].len() - text[at..].trim_start().len();
     at = space(at);
@@ -158,7 +158,11 @@ pub(super) fn requirement(text: &str, base: usize, out: &mut Paints) {
         at = space(end);
     } else {
         let end = text[at..].find(';').map_or(text.len(), |end| at + end);
+        let from = out.len();
         range(&text[at..end], base + at, out);
+        for (_, role) in out[from..].iter_mut().filter(|(_, role)| *role == Role::Version) {
+            *role = Role::Release;
+        }
         at = end;
     }
     if text[at..].starts_with(';') {
@@ -180,17 +184,9 @@ fn of_dependency(path: &[String]) -> Option<&[String]> {
     path.get(from..)
 }
 
-/// The key that names a package, as in `package.json`: `serde = "1"`, `[dependencies.serde]`.
-fn name(at: &At<'_>, rest: &[String], out: &mut Paints) {
-    if at.kind == Kind::Key && rest.len() == 1 {
-        out.push((at.span.clone(), Role::Package));
-    }
-}
-
 pub(super) fn cargo(text: &str, at: &At<'_>, out: &mut Paints) {
     let (value, start) = (&text[at.span.clone()], at.span.start);
     if let Some(rest) = of_dependency(at.path) {
-        name(at, rest, out);
         if at.kind != Kind::String {
             return;
         }
@@ -260,9 +256,6 @@ pub(super) fn pyproject(text: &str, at: &At<'_>, out: &mut Paints) {
     let mut rest = None;
     for way in POETRY.iter().filter(|way| at.within(way)) {
         rest = at.path.get(way.len()..);
-    }
-    if let Some(rest) = rest {
-        name(at, rest, out);
     }
     if at.kind != Kind::String {
         return;

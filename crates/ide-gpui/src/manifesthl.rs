@@ -33,26 +33,26 @@ pub fn factory(language: &str, path: &Path) -> Option<InputHighlighterFactory> {
     }))
 }
 
-/// The syntax colour of a role. A name has the colour of a key, since it is the key of a table in most of these files;
-/// a command looks as it does in a shell script.
+/// The syntax colour of a role: those of IntelliJ IDEA where it has one. A command looks as it does in a shell script.
 fn name_of(role: Role) -> &'static str {
     match role {
-        Role::Package | Role::Variable | Role::Property => "property",
-        Role::Marker => "variable",
-        Role::Text | Role::Source => "string",
+        // The colour of a property, also in TOML, whose keys have their own.
+        Role::Package | Role::Flag => "constant",
+        Role::Variable | Role::Field => "property",
+        Role::Marker | Role::Extra => "variable",
+        Role::Text | Role::Source | Role::Release => "string",
         Role::Version => "number",
         Role::Range => "operator",
         Role::Muted => "hint",
-        Role::Keyword => "keyword",
+        Role::Keyword | Role::Distribution => "keyword",
         Role::Separator => "punctuation.delimiter",
         Role::Comment => "comment",
+        Role::Annotation => "attribute",
         Role::Program => "function",
-        // As the words of Ktor and Koin. None of the three kinds of dependencies looks like a keyword.
-        Role::Block => "dsl.structure",
-        Role::Call | Role::Scope => "dsl.call",
-        Role::ScopeApi => "dsl.entry",
-        Role::ScopeTest => "dsl.name",
-        Role::Flag | Role::Extra => "constant",
+        Role::Marked => "dsl.style4",
+        Role::Extension => "function.extension",
+        Role::Property => "property.extension",
+        Role::Argument => "variable.argument",
     }
 }
 
@@ -227,23 +227,33 @@ mod tests {
         assert!(factory("json", Path::new("a.json")).is_none());
     }
 
-    /// The kinds of dependencies are told apart, and none is taken for a keyword.
+    /// The colours of IntelliJ IDEA's Islands schemes.
     #[test]
-    fn scopes_of_dependencies_have_their_own_colours() {
-        for id in ["light", "dark", "dark-hc", "solarized-light", "solarized-dark"] {
+    fn gradle_scripts_have_the_colours_of_idea() {
+        for (id, marked, extension, property, argument) in
+            [("dark", 0xb3ae60, 0x57aaf7, 0xc77dbb, 0x56c1d6), ("light", 0x800000, 0x00627a, 0x871094, 0x4a86e8)]
+        {
             let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
-            let colour = |role| theme.style(name_of(role)).and_then(|s| s.color).expect("a colour");
-            let all = [Role::Scope, Role::ScopeApi, Role::ScopeTest, Role::Block, Role::Keyword].map(colour);
-            for (n, one) in all.iter().enumerate() {
-                assert!(!all[..n].contains(one), "{n} in {id}");
+            for (role, colour, italic) in [
+                (Role::Marked, marked, false),
+                (Role::Extension, extension, true),
+                (Role::Property, property, true),
+                (Role::Field, property, false),
+                (Role::Argument, argument, false),
+            ] {
+                let style = theme.style_in("kotlin", name_of(role)).expect("a style");
+                assert_eq!(style.color, Some(gpui_kit::rgb(colour).into()), "{role:?} in {id}");
+                assert_eq!(style.font_style == Some(gpui_kit::FontStyle::Italic), italic, "{role:?} in {id}");
             }
+            let key = theme.style_in("toml", "property").and_then(|s| s.color);
+            assert_eq!(key, theme.style("keyword").and_then(|s| s.color), "keys of TOML in {id}");
         }
     }
 
     #[test]
     fn scripts_keep_their_colours_when_a_server_answers() {
         let painter = painter("kotlin", Path::new("a/build.gradle.kts")).unwrap();
-        assert_eq!(painter("plugins { application }"), [(0..7, "dsl.structure"), (10..21, "property")]);
+        assert_eq!(painter("plugins { application }"), [(0..7, "dsl.style4"), (10..21, "property.extension")]);
         assert!(super::painter("kotlin", Path::new("A.kt")).is_none());
         assert!(super::painter("groovy", Path::new("build.gradle")).is_none(), "no server colours it");
     }
@@ -252,8 +262,28 @@ mod tests {
     fn every_role_has_a_colour_in_every_scheme() {
         use Role::*;
         let roles = [
-            Package, Text, Version, Range, Extra, Source, Muted, Keyword, Separator, Comment, Variable, Marker,
-            Program, Flag, Block, Call, Property, Scope, ScopeApi, ScopeTest,
+            Package,
+            Text,
+            Version,
+            Range,
+            Extra,
+            Source,
+            Distribution,
+            Release,
+            Annotation,
+            Muted,
+            Keyword,
+            Separator,
+            Comment,
+            Variable,
+            Marker,
+            Program,
+            Flag,
+            Marked,
+            Extension,
+            Property,
+            Field,
+            Argument,
         ];
         for id in ["light", "dark", "dark-hc", "solarized-light", "solarized-dark"] {
             let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;

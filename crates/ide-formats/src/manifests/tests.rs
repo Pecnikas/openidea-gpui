@@ -225,25 +225,18 @@ fn cargo_dependencies_and_features() {
         "Package serde",
         "Package tokio",
         "Separator ?/",
-        "Package serde",
         "Version 1.0",
-        "Package anyhow",
         "Range =",
         "Version 1.0.5",
-        "Package core",
         "Source ../core",
         "Package my-core",
-        "Package log",
-        "Package tokio",
         "Range >=",
         "Version 1",
         "Separator ,",
         "Range <",
         "Version 2",
         "Source https://a.b/c",
-        "Package nix",
         "Version 0.27",
-        "Package rand",
         "Version 0.8",
         "Source crates/*",
     ];
@@ -255,33 +248,30 @@ fn cargo_dependencies_and_features() {
 fn a_string_or_list_that_is_not_closed_ends_where_the_next_thing_starts() {
     let text =
         "[dependencies]\na = \"1.0\nb = \"2.0\"\n[workspace]\nmembers = [\n  \"x\",\n[package]\nversion = \"3.0\"\n";
-    assert_eq!(
-        parts(Manifest::Cargo, text),
-        ["Package a", "Version 1.0", "Package b", "Version 2.0", "Source x", "Version 3.0"]
-    );
+    assert_eq!(parts(Manifest::Cargo, text), ["Version 1.0", "Version 2.0", "Source x", "Version 3.0"]);
     let list = "[project]\ndependencies = [\n  \"a>1\",\nversion = \"2\"\n";
-    assert_eq!(parts(Manifest::Pyproject, list), ["Package a", "Range >", "Version 1", "Version 2"]);
+    assert_eq!(parts(Manifest::Pyproject, list), ["Distribution a", "Range >", "Release 1", "Version 2"]);
 }
 
 #[test]
 fn python_requirements_inside_toml() {
     let line = "uvicorn[standard, x]>=0.30,!=0.31; python_version < '3.12' and extra == 'тест'";
     let same = [
-        "Package uvicorn",
+        "Distribution uvicorn",
         "Separator [",
         "Extra standard",
         "Separator ,",
         "Extra x",
         "Separator ]",
         "Range >=",
-        "Version 0.30",
+        "Release 0.30",
         "Separator ,",
         "Range !=",
-        "Version 0.31",
+        "Release 0.31",
         "Separator ;",
         "Marker python_version",
         "Range <",
-        "Keyword and",
+        "Distribution and",
         "Marker extra",
         "Range ==",
     ];
@@ -300,13 +290,10 @@ fn pyproject_entry_points_and_tools() {
         "Version 3.11",
         "Separator :",
         "Program main",
-        "Package python",
         "Range ^",
         "Version 3.11",
-        "Package web",
         "Range ~",
         "Version 1",
-        "Package lib",
         "Source ../lib",
         "Source https://a.b/c",
     ];
@@ -345,44 +332,50 @@ fn a_catalog_splits_its_coordinates() {
 fn gradle_kotlin_dependencies_and_plugins() {
     let text = "plugins {\n    kotlin(\"jvm\") version \"2.1.0\"\n    id(\"org.x\") version \"1.2\" apply false\n    alias(libs.plugins.y)\n    application // й\n    `maven-publish`\n}\n\nversion = \"0.1\"\nval junitVersion = \"5.11\" // й\n\nrepositories { maven(\"https://a.b/c\") }\n\n// implementation(\"no:no:1\")\ndependencies {\n    implementation(\"com.x:core:1.0\")\n    api(project(\":lib\"))\n    testImplementation(platform(\"org.junit:bom:$junit\"))\n    ksp(libs.ktor)\n    debugRuntimeOnly(\"a.b:c\") { because(\"a:b:c\") }\n}\n\nval url = \"a:b:c\"\n";
     let expected = [
-        "Block plugins",
-        "Call kotlin",
+        "Marked plugins",
+        "Extension kotlin",
         "Package jvm",
-        "Call version",
+        "Extension version",
         "Version 2.1.0",
-        "Call id",
+        "Marked id",
         "Package org.x",
-        "Call version",
+        "Extension version",
         "Version 1.2",
-        "Call apply",
-        "Call alias",
-        "Package application",
-        "Package `maven-publish`",
+        "Extension apply",
+        "Marked alias",
+        "Property libs",
+        "Property plugins",
+        "Property y",
+        "Property application",
+        "Property `maven-publish`",
         "Property version",
         "Version 0.1",
+        "Field junitVersion",
         "Version 5.11",
-        "Block repositories",
-        "Call maven",
+        "Extension repositories",
+        "Extension maven",
         "Source https://a.b/c",
-        "Block dependencies",
-        "Scope implementation",
+        "Extension dependencies",
+        "Extension implementation",
         "Separator :",
         "Package core",
         "Separator :",
         "Version 1.0",
-        "ScopeApi api",
-        "Call project",
+        "Extension api",
+        "Extension project",
         "Source :lib",
-        "ScopeTest testImplementation",
-        "Call platform",
+        "Extension testImplementation",
         "Separator :",
         "Package bom",
         "Separator :",
-        "Scope ksp",
-        "Scope debugRuntimeOnly",
+        "Property $junit",
+        "Extension ksp",
+        "Property libs",
+        "Property ktor",
+        "Extension debugRuntimeOnly",
         "Separator :",
         "Package c",
-        "Call because",
+        "Field url",
     ];
     assert_eq!(parts(Manifest::GradleKotlin, text), expected);
     survives(Manifest::GradleKotlin, text);
@@ -392,35 +385,28 @@ fn gradle_kotlin_dependencies_and_plugins() {
 fn gradle_tasks_source_sets_and_publications() {
     let text = "java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }\nkotlin {\n    jvmToolchain(21)\n    sourceSets {\n        val commonMain by getting {\n            dependencies { implementation(\"a.b:c:1\") }\n        }\n        named(\"jvmMain\") { }\n    }\n    compilerOptions { jvmTarget = \"17\" }\n}\nfun helper(a: Int) = if (a > 1) listOf<String>() else Regex(\"a:b\")\ntasks.register<Copy>(\"отчёт\") { dependsOn(\"build\") }\ntasks.withType<Test> { useJUnitPlatform() }\npublishing { publications { create<MavenPublication>(\"maven\") { artifactId = \"core\" } } }\n";
     let expected = [
-        "Block java",
-        "Block toolchain",
+        "Extension java",
         "Property languageVersion",
-        "Call of",
-        "Block kotlin",
-        "Call jvmToolchain",
-        "Block sourceSets",
-        "Block getting",
-        "Block dependencies",
-        "Scope implementation",
+        "Extension kotlin",
+        "Marked jvmToolchain",
+        "Extension getting",
+        "Extension implementation",
         "Separator :",
         "Package c",
         "Separator :",
         "Version 1",
-        "Call named",
         "Package jvmMain",
-        "Block compilerOptions",
         "Property jvmTarget",
         "Version 17",
-        "Call listOf",
-        "Call register",
+        "Extension listOf",
+        "Property tasks",
+        "Extension register",
         "Package отчёт",
-        "Call dependsOn",
         "Package build",
-        "Block withType",
-        "Call useJUnitPlatform",
-        "Block publishing",
-        "Block publications",
-        "Call create",
+        "Property tasks",
+        "Extension withType",
+        "Extension publishing",
+        "Extension create",
         "Package maven",
         "Property artifactId",
         "Package core",
@@ -429,31 +415,84 @@ fn gradle_tasks_source_sets_and_publications() {
     survives(Manifest::GradleKotlin, text);
 }
 
+/// What IDEA tells apart by what a name resolves to, here by the block it is in.
+#[test]
+fn gradle_words_mean_what_their_place_says() {
+    let role = |text: &str, word: &str| {
+        let at = text.find(word).unwrap();
+        let found = Manifest::GradleKotlin.paints(text).into_iter().find(|(span, _)| span.contains(&at));
+        found.map(|(_, role)| role)
+    };
+    use Role::{Argument, Extension, Field, Marked, Property};
+    for (text, word, expected) in [
+        // A method goes before an extension of its name, unless it can't be called so.
+        ("repositories { mavenCentral() }", "mavenCentral", None),
+        ("repositories { maven { } }", "maven", None),
+        ("repositories { maven(\"https://a.b\") }", "maven", Some(Extension)),
+        ("pluginManagement { repositories { } }", "repositories", None),
+        ("subprojects { repositories { } }", "repositories", Some(Extension)),
+        ("tasks.register(\"a\") { }", "register", None),
+        ("tasks.register<Copy>(\"a\") { }", "register", Some(Extension)),
+        ("project(\":a\")", "project", None),
+        ("dependencies { api(project(\":a\")) }", "project", Some(Extension)),
+        ("dependencies { api(platform(\"a:b:1\")) }", "platform", None),
+        ("dependencies { api(files(\"a.jar\")) }", "files", None),
+        // A block of a plugin is an accessor, one of Gradle's containers a property.
+        ("application { }", "application", Some(Extension)),
+        ("publishing { publications { } }", "publications", None),
+        ("tasks { }", "tasks", Some(Property)),
+        ("configurations { }", "configurations", Some(Property)),
+        ("application {\n    mainClass = \"a.B\"\n}", "mainClass", Some(Property)),
+        ("apply(plugin = \"java\")", "plugin", Some(Argument)),
+        ("apply(plugin = \"java\")", "apply", Some(Extension)),
+        // The script's own names are its fields, those inside a block are plain.
+        ("val a = 1\nprintln(a)", "a)", Some(Field)),
+        ("tasks { val own = 1\n println(own) }", "own)", None),
+        ("fun run(own: String) { println(own) }", "own)", None),
+        ("listOf(1).forEach { own -> println(own) }", "own)", None),
+        ("tasks { val group = 1 }\ngroup = \"a\"", "group = \"a", Some(Property)),
+        ("import a.b.group\n", "group", None),
+        ("buildscript { dependencies { classpath(\"a:b:1\") } }", "buildscript", Some(Marked)),
+        ("buildscript { dependencies { classpath(\"a:b:1\") } }", "classpath", Some(Extension)),
+    ] {
+        assert_eq!(role(text, word), expected, "{word} in {text}");
+        survives(Manifest::GradleKotlin, text);
+    }
+}
+
+#[test]
+fn the_words_of_gradle_are_sorted() {
+    use super::gradle_words::*;
+    let all = [
+        SCRIPT,
+        PLUGINS,
+        KOTLIN,
+        EXTENSIONS,
+        MEMBERS_WITH_BLOCK,
+        MEMBERS_WITH_VALUE,
+        PROJECT_WITH_BLOCK,
+        PROJECT_WITH_VALUE,
+        PROJECT_PROPERTIES,
+        DEPENDENCIES,
+        LIBRARY,
+    ];
+    assert!(all.iter().all(|words| words.is_sorted()), "they are looked up by halves");
+}
+
 #[test]
 fn gradle_settings_with_a_catalog() {
     let text = "pluginManagement { repositories { gradlePluginPortal() } }\ndependencyResolutionManagement {\n    versionCatalogs {\n        create(\"libs\") {\n            version(\"ktor\", \"3.0\")\n            library(\"core\", \"io.ktor:core:3.0\")\n            library(\"cio\", \"io.ktor\", \"cio\").versionRef(\"ktor\")\n        }\n    }\n}\ninclude(\":core\", \":app\")\n";
     let expected = [
-        "Block pluginManagement",
-        "Block repositories",
-        "Call gradlePluginPortal",
-        "Block dependencyResolutionManagement",
-        "Block versionCatalogs",
-        "Call create",
         "Package libs",
-        "Call version",
         "Package ktor",
         "Version 3.0",
-        "Call library",
         "Package core",
         "Separator :",
         "Package core",
         "Separator :",
         "Version 3.0",
-        "Call library",
         "Package cio",
         "Package cio",
-        "Call versionRef",
-        "Call include",
         "Source :core",
         "Source :app",
     ];
@@ -465,36 +504,23 @@ fn gradle_settings_with_a_catalog() {
 fn a_groovy_script_is_coloured_whole() {
     let text = "plugins {\n    id 'java'\n    id \"org.x\" version '1.2'\n}\n/* й */\ndef v = '3'\next.y = 5\ndependencies {\n    implementation \"com.x:core:${v}\"\n    implementation libs.ktor.client\n    testImplementation group: 'org.j', name: 'junit', version: '4.13'\n    api project(':lib')\n}\ntasks.register('hi') { doLast { println 'a:b:c' } }\n";
     let expected = [
-        "Block plugins",
-        "Call id",
         "Package java",
-        "Call id",
         "Package org.x",
-        "Call version",
         "Version 1.2",
         "Comment /* й */",
         "Keyword def",
-        "Property y",
+        "Field y",
         "Version 5",
-        "Block dependencies",
-        "Scope implementation",
         "Separator :",
         "Package core",
         "Separator :",
         "Variable ${v}",
-        "Scope implementation",
-        "Package ktor",
-        "Package client",
-        "ScopeTest testImplementation",
+        "Field ktor",
+        "Field client",
         "Package junit",
         "Version 4.13",
-        "ScopeApi api",
-        "Call project",
         "Source :lib",
-        "Call register",
         "Package hi",
-        "Block doLast",
-        "Call println",
     ];
     assert_eq!(parts(Manifest::GradleGroovy, text), expected);
     survives(Manifest::GradleGroovy, text);
