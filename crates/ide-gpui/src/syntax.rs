@@ -35,7 +35,12 @@ pub fn register_grammars() {
             applies: ide_language::has_string_tokens,
             find: |language, root, text| {
                 let found = ide_language::comment_injections(language, root, text).into_iter();
-                found.map(|(name, ranges)| (name.into(), ranges)).collect()
+                let mut found: Vec<_> = found.map(|(name, ranges)| (name.into(), ranges)).collect();
+                if language == "rust" {
+                    let examples = ide_language::rust_doc_code(root, text).into_iter();
+                    found.extend(examples.map(|lines| ("rust".into(), lines)));
+                }
+                found
             },
             spans: |language, root, text| {
                 let found = ide_language::string_tokens(language, root, text).into_iter();
@@ -174,6 +179,96 @@ mod tests {
             ("Clubs", 600.),
         ] {
             assert_eq!(weight(word), Some(expected), "{word}");
+        }
+    }
+
+    /// Every role has the name the server's tokens get later, so that nothing blinks.
+    #[test]
+    fn rust_roles_have_their_names_without_a_server() {
+        struct Roles;
+        const ROLES: &[&str] = &[
+            "keyword",
+            "type",
+            "type.trait",
+            "type.enum",
+            "type.parameter",
+            "type.namespace",
+            "type.builtin",
+            "constant",
+            "constant.static",
+            "constant.variant",
+            "constant.builtin",
+            "number",
+            "string",
+            "string.escape",
+            "attribute.lifetime",
+            "function.macro",
+            "function.call",
+            "function.method",
+            "property",
+            "attribute",
+            "comment.doc",
+            "variable",
+        ];
+        impl HighlightStyleResolver for Roles {
+            fn style(&self, name: &str) -> Option<HighlightStyle> {
+                let weight = ROLES.iter().position(|r| *r == name)? as f32;
+                Some(HighlightStyle { font_weight: Some(gpui_kit::FontWeight(weight)), ..Default::default() })
+            }
+        }
+        register_grammars();
+        let text = "/// ```\n/// let doc = 1;\n/// ```\nimpl<'a, T: Clone> fmt::Show for Page<'a, T> where T: Bound + Sized {\n  \
+                    const SIZE: usize = 0xFF_u32;\n  fn go(x: &dyn Any) -> impl Iterator<Item = Self> {\n    \
+                    'outer: loop { break 'outer; }\n    let text = \"a\\n{kept}\";\n    std::mem::take(x)?;\n    \
+                    println!(\"{name:?} \\t\", b);\n    tokio::select!(c);\n    Kind::Round; Some(Self::SIZE); u32::MAX; Self::Flat;\n  }\n}\n\
+                    static LIMIT: u8 = b'x';\nenum Kind { Flat }\nmod inner {}\n#[derive(Debug, Parser)]\nstruct S;\n";
+        let mut highlighter = SyntaxHighlighter::new("rust");
+        highlighter.update(None, &Rope::from_str(text), None);
+        let styles = highlighter.styles(&(0..text.len()), &Roles);
+        let role = |at: usize| {
+            let style = styles.iter().find(|(r, _)| r.contains(&at)).and_then(|(_, s)| s.font_weight);
+            style.map(|w| ROLES[w.0 as usize])
+        };
+        for (context, word, expected) in [
+            ("let doc", "let", "keyword"),
+            ("impl<'a", "'", "attribute.lifetime"),
+            ("T: Clone", "T", "type.parameter"),
+            ("derive(Debug", "Debug", "type.trait"),
+            ("Parser)", "Parser", "function.macro"),
+            ("T: Clone", "Clone", "type.trait"),
+            ("fmt::Show", "fmt", "type.namespace"),
+            ("fmt::Show", "Show", "type.trait"),
+            ("Bound + Sized", "Sized", "type.trait"),
+            ("SIZE: usize", "SIZE", "constant"),
+            ("0xFF_u32", "0xFF_u32", "number"),
+            ("dyn Any", "Any", "type.trait"),
+            ("impl Iterator", "Iterator", "type.trait"),
+            ("= Self>", "Self", "keyword"),
+            ("'outer: loop", "'outer", "attribute.lifetime"),
+            ("break 'outer", "outer", "attribute.lifetime"),
+            ("\\n{kept}", "\\n", "string.escape"),
+            ("\\n{kept}", "{kept}", "string"),
+            ("std::mem::take", "mem", "type.namespace"),
+            ("take(x)?", "?", "keyword"),
+            ("{name:?}", "{", "string.escape"),
+            ("{name:?}", "name", "variable"),
+            ("{name:?}", ":?}", "string.escape"),
+            ("\\t\"", "\\t", "string.escape"),
+            ("select!", "select", "function.macro"),
+            ("Kind::Round", "Round", "constant.variant"),
+            ("Some(Self", "Some", "constant.variant"),
+            ("Self::SIZE", "Self", "keyword"),
+            ("Self::Flat", "Self", "keyword"),
+            ("Self::Flat", "Flat", "constant.variant"),
+            ("u32::MAX", "u32", "type.builtin"),
+            ("static LIMIT", "LIMIT", "constant.static"),
+            ("b'x'", "b'x'", "string"),
+            ("enum Kind", "Kind", "type.enum"),
+            ("{ Flat", "Flat", "constant.variant"),
+            ("mod inner", "inner", "type.namespace"),
+        ] {
+            let at = text.find(context).unwrap() + context.find(word).unwrap();
+            assert_eq!(role(at), Some(expected), "{word} of {context}");
         }
     }
 

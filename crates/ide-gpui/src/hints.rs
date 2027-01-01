@@ -69,7 +69,7 @@ const HOVER_DELAY: Duration = Duration::from_millis(500);
 const BULB_DELAY: Duration = Duration::from_millis(500);
 const SIGNATURE_DELAY: Duration = Duration::from_millis(120);
 
-pub(crate) const TOKEN_TYPES: [&str; 36] = [
+pub(crate) const TOKEN_TYPES: [&str; 38] = [
     "keyword",
     "comment",
     "string",
@@ -108,6 +108,8 @@ pub(crate) const TOKEN_TYPES: [&str; 36] = [
     "function.call.trait",
     "attribute",
     "attribute.lifetime",
+    "string.escape",
+    "variable.mutable",
 ];
 
 /// What the highlighting knows of a file besides the server's tokens.
@@ -180,17 +182,28 @@ fn refined(t: &Token<'_>, file: &FileKind) -> Option<&'static str> {
         ("rust", "macro") => "function.call.macro",
         ("rust", "derive") if is("defaultLibrary") => "type.trait",
         ("rust", "derive") => "function.call.macro",
-        ("rust", "selfKeyword" | "selfParameter") => "variable.self",
+        // The names and operators of an attribute have one colour, its derives their own.
+        ("rust", "keyword" | "operator" | "decorator" | "namespace") if is("attribute") => "attribute",
+        ("rust", "selfParameter") => "variable.self",
+        ("rust", "selfTypeKeyword") => "keyword",
         ("rust", "enumMember") => "constant.variant",
         ("rust", "interface") => "type.trait",
         ("rust", "namespace") => "type.namespace",
+        ("rust", "typeAlias" | "union") => "type",
         ("rust", "builtinType") => "type.builtin",
         ("rust", "const" | "constParameter") => "constant",
         ("rust", "static") => "constant.static",
-        ("rust", "lifetime") => "attribute.lifetime",
+        ("rust", "lifetime" | "label") => "attribute.lifetime",
         ("rust", "attribute" | "attributeBracket" | "builtinAttribute" | "deriveHelper") => "attribute",
         ("rust", "comment") if is("documentation") => "comment.doc",
         ("rust", "function" | "method") if is("trait") && !is("declaration") => "function.call.trait",
+        ("rust", "formatSpecifier" | "escapeSequence") => "string.escape",
+        // `b'a'`, which is a number to the server.
+        ("rust", "number") if t.word.starts_with("b'") => "string",
+        ("rust", "operator") if t.word == "?" => "keyword",
+        ("rust", "variable" | "parameter") if is("mutable") => "variable.mutable",
+        // The code of a documentation example keeps nothing of the comment's colour.
+        ("rust", "generic" | "punctuation") if is("injected") && !t.word.trim().is_empty() => "variable",
         _ => return None,
     })
 }
@@ -199,6 +212,10 @@ fn refined(t: &Token<'_>, file: &FileKind) -> Option<&'static str> {
 pub(crate) fn token_name(t: &Token<'_>, file: &FileKind) -> Option<usize> {
     // gopls names every line of a string, which would cover the colours of the language in it.
     if file.grammar == "go" && t.kind == "string" {
+        return None;
+    }
+    // The grammar tells the value `self` from the module, and `macro_rules!` from the `!` of a call.
+    if file.grammar == "rust" && (t.kind == "selfKeyword" || (t.kind == "macro" && t.word == "!")) {
         return None;
     }
     let declaration = (t.modifiers)("declaration") || (t.modifiers)("definition");
