@@ -163,8 +163,6 @@ impl EditorArea {
         self.open_in(path, pos, group, OpenMode::Focus, window, cx);
     }
 
-    /// Shows `path` in group `gid`: its existing tab when the file is open (in the active group, else where it is),
-    /// else a new one. `restore` opens belong to a session restore.
     /// The caret moves in the view the group shows: the second view of the file when it has one.
     fn goto_in(
         &mut self,
@@ -182,6 +180,8 @@ impl EditorArea {
         });
     }
 
+    /// Shows `path` in group `gid`: its existing tab when the file is open (in the active group, else where it is),
+    /// else a new one. `restore` opens belong to a session restore.
     pub(super) fn open_in(
         &mut self,
         path: PathBuf,

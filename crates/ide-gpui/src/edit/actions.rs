@@ -1,4 +1,4 @@
-//! Editing commands of the web editor (`editor/core/cm/editing.ts`, `comments.ts`) as pure functions
+//! Editing commands as pure functions
 //! over the text and the selections. `apply` puts a result into the editor as one undo step.
 //!
 //! Every function takes any number of selections (the active one first); the vendored kit exposes them all.
@@ -183,7 +183,7 @@ pub fn delete_lines(t: &str, sels: &[Sel]) -> Option<Out> {
     (!edits.is_empty()).then_some(Out { edits, sels: carets })
 }
 
-/// Backspace inside the leading spaces of a line goes back to the previous indent stop, as in the web editor.
+/// Backspace inside the leading spaces of a line goes back to the previous indent stop.
 pub fn unindent_back(t: &str, sels: &[Sel], width: usize) -> Option<Out> {
     let (mut edits, mut carets, mut removed) = (Vec::new(), Vec::new(), 0usize);
     for s in sels {
@@ -266,7 +266,7 @@ fn bracket_delta(line: &str) -> i32 {
 
 /// The statement that starts on the line of `at`: the line plus every line until its brackets close
 /// (and a `}`/`)` line that continues with `else`, `catch` and the like stays with it).
-/// shortcut: brackets and indentation instead of the syntax tree the web uses.
+/// shortcut: brackets and indentation instead of the syntax tree.
 fn statement(lines: &[Range<usize>], t: &str, i: usize) -> Range<usize> {
     let (mut depth, mut j) = (0, i);
     loop {
@@ -465,7 +465,7 @@ pub fn join_lines(t: &str, sels: &[Sel], language: &str) -> Option<Out> {
 }
 
 /// cmd-shift-U: the selections (the word at a caret, which gets selected) go to lower case when any has an upper case letter,
-/// else to upper case, as the web editor does.
+/// else to upper case.
 pub fn toggle_case(t: &str, sels: &[Sel]) -> Option<Out> {
     let sels = sorted(sels);
     let word = |c: char| c.is_alphanumeric() || c == '_';
@@ -631,7 +631,7 @@ pub fn tab_out(before: Option<char>, after: Option<char>) -> Option<usize> {
     pair.then_some(after.len_utf8())
 }
 
-/// A file opens with its import block folded (the web editor does the same). A run of single-line imports is no
+/// A file opens with its import block folded. A run of single-line imports is no
 /// syntax node, so it becomes a fold candidate here.
 pub fn fold_imports(state: &mut EditorState, cx: &mut Context<EditorState>) {
     let text = state.text().to_string();
@@ -969,6 +969,7 @@ impl DocView {
     }
 }
 
+/// The handlers of the editing commands, on the view that holds the editor.
 pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     let root = attach_source_actions(root, cx);
     root.capture_action(cx.listener(|this, _: &gpui_kit::base::input::Backspace, w, cx| {

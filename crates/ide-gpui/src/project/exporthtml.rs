@@ -1,4 +1,4 @@
-//! File › Export to HTML… (`features/export-html` of the web): the file in the editor or its selection as one page in
+//! File › Export to HTML…: the file in the editor or its selection as one page in
 //! the editor's colours that needs no other files, with the file's line numbers if asked.
 
 use crate::edit::editor::DocView;

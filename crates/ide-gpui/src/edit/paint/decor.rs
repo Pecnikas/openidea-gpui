@@ -946,7 +946,7 @@ fn outline_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>)
     view.decor.put(Slot::Outline, task);
 }
 
-/// Down arrow candidates (web `implementationGutter.ts`): types that can have subtypes and the methods of
+/// Down arrow candidates: types that can have subtypes and the methods of
 /// such types, which a subtype may override. The language server decides which of them have any.
 fn wants_implementations(kind: ide_core::SymbolKind, parent: Option<ide_core::SymbolKind>) -> bool {
     use ide_core::SymbolKind::{Class, Interface, Method, Trait};
@@ -1260,7 +1260,7 @@ pub(crate) fn suspend_calls(view: &mut DocView, cx: &mut Context<DocView>) {
     }
 }
 
-/// Python stub markers (web `pythonStubs.ts`): the declarations of a module that its stub declares too, and
+/// Python stub markers: the declarations of a module that its stub declares too, and
 /// the other way round in the stub; the host finds the counterpart file and matches the declarations.
 fn stubs_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     let python = view.path.extension().is_some_and(|e| e == "py" || e == "pyi");
@@ -1325,8 +1325,6 @@ impl Decor {
         self.tasks[Slot::Implemented as usize] = None;
     }
 }
-
-// --- change bars and their marks on the error stripe ---
 
 /// The colours a language server finds on text that is no colour itself (Tailwind classes): swatches before that text.
 fn server_colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
@@ -1561,7 +1559,7 @@ fn apply_hunks(view: &mut DocView, hunks: Vec<LineHunk>, cx: &mut Context<DocVie
     show_popup(view, view.decor.popup.filter(|i| *i < view.decor.hunks.len()), cx);
 }
 
-/// The marks of the diagnostics on the error stripe; typos have none (as the web) but a green wave under the text.
+/// The marks of the diagnostics on the error stripe; typos have none but a green wave under the text.
 pub fn stripe(view: &mut DocView, cx: &mut Context<DocView>) {
     let p = *theme::palette(cx);
     let marks = view
@@ -1615,8 +1613,6 @@ pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
         doc_tags_later(view, Duration::ZERO, cx);
     }
 }
-
-// --- gutter clicks ---
 
 /// A click on the icon column: a play icon runs its target, an inheritance icon goes to its implementations.
 pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<DocView>) -> bool {
