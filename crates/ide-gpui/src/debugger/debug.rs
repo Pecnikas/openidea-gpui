@@ -97,11 +97,15 @@ async fn stop_and_wait(host: &ide_host::Host, window: &str, ids: &[DebugSessionI
         if tokio::time::Instant::now() >= end {
             return Err(IdeError::unavailable("the previous session did not stop in time"));
         }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(ENDED_POLL).await;
     }
     Ok(())
 }
 
+/// The time between two looks at whether a session or a process has ended.
+const ENDED_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+/// How long a program that blocks the build gets to end before it is killed.
+const DEBUGGEE_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
 const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// How long the program of an ended session may take to exit before a new session of it kills it, as long as after a
@@ -920,8 +924,6 @@ impl Debugger {
         self.intel.update(cx, |i, cx| i.show(ToolId::Debug, cx));
     }
 
-    // --- events -------------------------------------------------------------------------------
-
     #[doc(hidden)]
     pub fn deliver(&mut self, id: DebugSessionId, event: &ide_core::event::DebugEvent, cx: &mut Context<Self>) {
         self.on_event(id, event, cx)
@@ -1061,8 +1063,6 @@ impl Debugger {
         })
         .detach();
     }
-
-    // --- stop: frames, scopes, variables ----------------------------------------------------
 
     fn fetch_stack(&mut self, id: DebugSessionId, thread: i64, cx: &mut Context<Self>) {
         let epoch = self.session_mut(id).epoch;
@@ -1381,14 +1381,12 @@ impl Debugger {
         cx.notify();
     }
 
-    // --- evaluate and watches ---------------------------------------------------------------
-
     fn frame_id(&self) -> Option<i64> {
         self.current().and_then(|s| s.frame()).map(|f| f.id)
     }
 
-    /// The context of an evaluation that is not typed into the console: GDB reads `repl` input as a CLI command, so
-    /// its watches, Evaluate Expression and hovers ask in `watch` (web: `DebugToolWindow`, `Overlays`).
+    /// The context of an evaluation that is not typed into the console: GDB reads `repl` input as a CLI command, so its
+    /// watches, Evaluate Expression and hovers ask in `watch`.
     fn eval_context(&self, id: DebugSessionId) -> Option<String> {
         self.sessions.iter().find(|s| s.id == id).filter(|s| s.adapter == "gdb").map(|_| "watch".to_owned())
     }
@@ -1704,8 +1702,6 @@ impl Debugger {
         }
         self.active.and_then(|id| ops::debug::debug_capabilities(&self.backend.host, id).ok()).unwrap_or_default()
     }
-
-    // --- Memory and Disassembly ------------------------------------------------------------
 
     /// The Debug window shows `tab`: Memory and Disassembly are read for the stop when they show.
     pub fn tab_shown(&mut self, tab: DebugTab, cx: &mut Context<Self>) {

@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The command line of a .NET project's params (`dotnetCommand` in `dotnetTypes.ts`).
+/// The command line of a .NET project's params.
 fn dotnet_line(q: &Params) -> Line {
     let executable = p(q, "executable");
     let mut args: Vec<String> = Vec::new();

@@ -5,7 +5,7 @@
 
 use crate::code::lsp;
 use crate::debugger::breakpoints::RowEdit;
-use crate::edit::editor::DocView;
+use crate::edit::editor::{DocView, HOST_TEXT_POLL};
 use crate::edit::paint::outline::{self, Outline};
 use crate::exec::targets::{self, Target};
 use crate::ui::theme;
@@ -46,6 +46,8 @@ const IMPLEMENTED_AFTER: Duration = Duration::from_millis(500);
 /// How often a server that found no implementations is asked again when it has news.
 const ASKED_AGAIN: u8 = 3;
 const STUBS_AFTER_EDIT: Duration = Duration::from_millis(500);
+/// Places of a file that one pass asks the server about.
+const MAX_ASKED: usize = 100;
 const BRACKET_SCAN: usize = 20_000;
 const SELECTION_MATCHES: usize = 500;
 
@@ -545,7 +547,7 @@ where
         loop {
             match this.read_with(cx, |v, _| v.sync_state(len)) {
                 Ok(Some(true)) => break,
-                Ok(Some(false)) => cx.background_executor().timer(Duration::from_millis(10)).await,
+                Ok(Some(false)) => cx.background_executor().timer(HOST_TEXT_POLL).await,
                 _ => return,
             }
         }
@@ -946,7 +948,7 @@ fn outline_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>)
     view.decor.put(Slot::Outline, task);
 }
 
-/// Down arrow candidates (web `implementationGutter.ts`): types that can have subtypes and the methods of
+/// Down arrow candidates: types that can have subtypes and the methods of
 /// such types, which a subtype may override. The language server decides which of them have any.
 fn wants_implementations(kind: ide_core::SymbolKind, parent: Option<ide_core::SymbolKind>) -> bool {
     use ide_core::SymbolKind::{Class, Interface, Method, Trait};
@@ -959,7 +961,7 @@ fn implemented_positions(view: &DocView) -> Vec<Pos> {
     (0..outline.len())
         .filter(|&i| wants_implementations(outline.node(i).kind, outline.parent_kind(i)))
         .map(|i| Pos::new(outline.node(i).at.0, outline.node(i).at.1))
-        .take(100)
+        .take(MAX_ASKED)
         .collect()
 }
 
@@ -967,7 +969,7 @@ fn implemented_positions(view: &DocView) -> Vec<Pos> {
 /// module's other source sets, and an `actual` points up to its `expect`, matched by package and name.
 fn paired_later(view: &mut DocView, cx: &mut Context<DocView>) {
     let path = view.path.clone();
-    if path.extension().is_none_or(|e| e != "kt") || crate::lang::jvm::kotlin::kmp::source_set(&path).is_none() {
+    if path.extension().is_none_or(|e| e != "kt") || ide_buildfiles::kmp::source_set(&path).is_none() {
         return;
     }
     let task = fetch(
@@ -982,7 +984,7 @@ fn paired_later(view: &mut DocView, cx: &mut Context<DocView>) {
                     if !text.contains(here) {
                         continue;
                     }
-                    for (row, places) in crate::lang::jvm::kotlin::kmp::counterparts(&path, &text, here, there) {
+                    for (row, places) in ide_buildfiles::kmp::counterparts(&path, &text, here, there) {
                         let kind =
                             if here == "expect" { MarkKind::Implemented(places) } else { MarkKind::Overrides(places) };
                         marks.push(Mark { row, kind });
@@ -1081,7 +1083,7 @@ fn impl_queries(outline: &Outline) -> Vec<(u32, Pos, bool)> {
             out.push((at.0, Pos::new(at.0, at.1), true));
         }
     }
-    out.truncate(100);
+    out.truncate(MAX_ASKED);
     out
 }
 
@@ -1178,7 +1180,7 @@ fn recursive_later(view: &mut DocView, cx: &mut Context<DocView>) {
                 Ok(syntax.java_recursive_calls(&ide_core::LanguageId::new("java"), &text))
             })
             .await?;
-            calls.truncate(100);
+            calls.truncate(MAX_ASKED);
             if calls.is_empty() {
                 return Ok(Vec::new());
             }
@@ -1260,7 +1262,7 @@ pub(crate) fn suspend_calls(view: &mut DocView, cx: &mut Context<DocView>) {
     }
 }
 
-/// Python stub markers (web `pythonStubs.ts`): the declarations of a module that its stub declares too, and
+/// Python stub markers: the declarations of a module that its stub declares too, and
 /// the other way round in the stub; the host finds the counterpart file and matches the declarations.
 fn stubs_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     let python = view.path.extension().is_some_and(|e| e == "py" || e == "pyi");
@@ -1325,8 +1327,6 @@ impl Decor {
         self.tasks[Slot::Implemented as usize] = None;
     }
 }
-
-// --- change bars and their marks on the error stripe ---
 
 /// The colours a language server finds on text that is no colour itself (Tailwind classes): swatches before that text.
 fn server_colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
@@ -1561,7 +1561,7 @@ fn apply_hunks(view: &mut DocView, hunks: Vec<LineHunk>, cx: &mut Context<DocVie
     show_popup(view, view.decor.popup.filter(|i| *i < view.decor.hunks.len()), cx);
 }
 
-/// The marks of the diagnostics on the error stripe; typos have none (as the web) but a green wave under the text.
+/// The marks of the diagnostics on the error stripe; typos have none but a green wave under the text.
 pub fn stripe(view: &mut DocView, cx: &mut Context<DocView>) {
     let p = *theme::palette(cx);
     let marks = view
@@ -1615,8 +1615,6 @@ pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
         doc_tags_later(view, Duration::ZERO, cx);
     }
 }
-
-// --- gutter clicks ---
 
 /// A click on the icon column: a play icon runs its target, an inheritance icon goes to its implementations.
 pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<DocView>) -> bool {

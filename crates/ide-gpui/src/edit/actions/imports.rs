@@ -15,7 +15,7 @@ pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut
     .then(|| view.intel.read(cx).diagnostics_for(&view.path));
     view.ask(
         move |host, w, _, doc, _| async move {
-            // TypeScript and JavaScript: unused imports go first, as the web version does.
+            // TypeScript and JavaScript: unused imports go first.
             let removed =
                 script && apply_source_actions(&host, &w, doc, &["source.removeUnusedImports"], false).await? > 0;
             let at = ide_core::Pos::new(0, 0);
@@ -152,7 +152,6 @@ pub async fn apply_source_actions(
     Ok(done.len())
 }
 
-/// The handlers of the editing commands, on the view that holds the editor.
 /// Remove Unused Imports, Add Missing Imports and the Fix All actions: the file's source actions of that kind.
 pub(super) fn attach_source_actions(root: Div, cx: &mut Context<DocView>) -> Div {
     root.on_action(cx.listener(|this, _: &RemoveUnusedImports, w, cx| {

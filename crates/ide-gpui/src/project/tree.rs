@@ -3,6 +3,7 @@
 use crate::backend::{Backend, BackendEvent};
 use crate::edit::editor::{AreaEvent, EditorArea};
 use crate::plugins::ui::{MenuEntry, RunCommand};
+use crate::project::homepath::home_relative;
 use crate::ui::ctxpop::{self, Row as MenuRow};
 use crate::ui::icons;
 use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
@@ -250,14 +251,6 @@ impl Default for Options {
 /// of the view: while nothing nests, nobody chose them.
 fn rules_of(nesting: bool, saved: Option<nesting::Rules>) -> nesting::Rules {
     saved.filter(|rules| nesting || !nesting::former_defaults(rules)).unwrap_or_else(nesting::defaults)
-}
-
-/// A path with the home folder as `~`.
-fn tilde(path: &Path) -> String {
-    match dirs::home_dir().and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
 }
 
 /// `2026/11/11 22:43, 1.5 KB` in the local zone: what File Details shows beside a file (no modification time: the size only).
@@ -563,7 +556,7 @@ pub struct Tree {
     panes: panes::Panes,
     solution: solution::Pane,
     /// Set while a Unity project is open.
-    unity: Option<crate::lang::dotnet::unitytree::Marks>,
+    unity: Option<ide_buildfiles::unitytree::Marks>,
     unity_meta_warnings: bool,
     sort: Sort,
     folders_first: bool,
@@ -589,8 +582,8 @@ pub struct Tree {
     svn_roots: Vec<PathBuf>,
     roots: Vec<SourceFolder>,
     extras: Vec<Extra>,
-    /// The library roots of the External Libraries node, read when the project opens.
-    /// The library roots with whether each is a folder (a jar is not).
+    /// The library roots of the External Libraries node, read when the project opens, with whether each is a folder (a
+    /// jar is not).
     libs: Option<Vec<(PathBuf, bool)>>,
     /// The same libraries with links resolved, which nothing is written to (`LibraryRoots`).
     library_roots: LibraryRoots,
@@ -868,7 +861,7 @@ impl Tree {
     pub fn root_label(&self) -> Option<(String, String)> {
         let root = self.root.as_deref()?;
         let name = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
-        Some((name, tilde(root)))
+        Some((name, home_relative(root)))
     }
 
     /// Reads the library roots from `caches` instead of the environment, when External Libraries opens.
@@ -1362,7 +1355,7 @@ impl Tree {
                 dimmed: false,
                 kind: icons::FolderKind::Plain,
                 new: false,
-                detail: extra.module.then(|| tilde(&extra.path)),
+                detail: extra.module.then(|| home_relative(&extra.path)),
             });
             if self.expanded.contains(&extra.path) {
                 self.walk(&extra.path, 1, &mut rows);

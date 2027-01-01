@@ -59,18 +59,18 @@ pub struct DocumentInfo {
     /// provides, e.g. `jdt://…`); `path` then holds the same URI.
     #[specta(optional)]
     pub uri: Option<String>,
-    /// CodeMirror mode replacing the language's own one (an Angular project's
+    /// Editor mode replacing the language's own one (an Angular project's
     /// HTML templates).
     #[specta(optional)]
     pub ui_mode: Option<String>,
 }
 
-/// The language and CodeMirror mode a file is shown with, like `DocumentInfo`.
+/// The language and editor mode a file is shown with, like `DocumentInfo`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentLanguage {
     pub language: LanguageId,
-    /// CodeMirror mode replacing the language's own one (`DocumentInfo::ui_mode`).
+    /// Editor mode replacing the language's own one (`DocumentInfo::ui_mode`).
     #[specta(optional)]
     pub ui_mode: Option<String>,
 }
@@ -95,7 +95,7 @@ pub struct TextSnapshot {
 /// Language of a file from its path and its text, or the beginning of it: at least the first line (hashbangs).
 pub type DetectLanguage = dyn Fn(&Path, Option<&str>) -> LanguageId + Send + Sync;
 
-/// CodeMirror mode of a file replacing its language's own one; `None` keeps it.
+/// Editor mode of a file replacing its language's own one; `None` keeps it.
 pub type DetectUiMode = dyn Fn(&Path, &LanguageId) -> Option<String> + Send + Sync;
 
 struct DocumentPatch<'a> {
@@ -228,7 +228,7 @@ impl Documents {
         }
     }
 
-    /// Detects per-file CodeMirror modes (framework templates) besides languages.
+    /// Detects per-file editor modes (framework templates) besides languages.
     pub fn with_ui_mode_detection(mut self, detect_ui_mode: Box<DetectUiMode>) -> Self {
         self.detect_ui_mode = detect_ui_mode;
         self

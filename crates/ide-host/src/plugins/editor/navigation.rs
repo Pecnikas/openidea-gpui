@@ -636,7 +636,7 @@ impl PluginHost {
                 return Err(IdeError::cancelled());
             }
             // Keep a bounded number of project graphs, including closed windows
-            // whose frontend did not get an opportunity to dispose its state.
+            // that did not get an opportunity to dispose their state.
             if index.projects.len() >= 16 && !index.projects.contains_key(&project_key) {
                 return Err(IdeError::unavailable("navigation project limit reached"));
             }

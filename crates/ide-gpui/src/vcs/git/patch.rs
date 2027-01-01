@@ -1,6 +1,5 @@
-//! Patches (`ApplyPatch.tsx` and the patch actions of `vcs/actions.tsx`): Apply Patch from a file or the clipboard
-//! with a preview of its files and the hunks that do not apply, Create Patch from Local Changes, and a shelf
-//! exported as a patch or imported from one.
+//! Patches: Apply Patch from a file or the clipboard with a preview of its files and the hunks that do not apply,
+//! Create Patch from Local Changes, and a shelf exported as a patch or imported from one.
 
 use super::Git;
 use crate::ui::prompt::{Choice, Level, Prompt};
@@ -873,7 +872,7 @@ impl Render for ApplyPatchDialog {
                     .bg(p.island)
                     .border_1()
                     .border_color(p.border)
-                    .font_family(theme::CODE_FONT)
+                    .font_family(theme::code_family())
                     .text_size(metrics::fs_small())
                     .children(self.failing.iter().map(|f| {
                         div()

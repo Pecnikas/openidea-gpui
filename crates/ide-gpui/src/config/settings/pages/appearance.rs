@@ -1,5 +1,5 @@
-//! Appearance & Behavior (web: `pages/behavior.tsx`): theme, UI font, zoom, compact mode, main
-//! toolbar and status bar; System Settings › Local History.
+//! Appearance & Behavior: theme, UI font, zoom, compact mode, main toolbar and status bar; System Settings › Local
+//! History.
 
 use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};

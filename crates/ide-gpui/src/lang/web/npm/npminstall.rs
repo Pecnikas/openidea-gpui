@@ -1,4 +1,4 @@
-//! Run 'npm install' (web `features/run/npmInstall.ts`): a notification when a package's dependencies are not
+//! Run 'npm install': a notification when a package's dependencies are not
 //! installed or changed since the last install, with Install (the folder's package manager, in the Run window) and
 //! Ignore (until the dependencies change again). One per install root: a workspace member installs from its
 //! workspace's root.

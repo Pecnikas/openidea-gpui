@@ -9,7 +9,7 @@ use std::path::Path;
 
 impl SettingsStore {
     /// File › Manage IDE Settings › Export Settings…: the global layer plus
-    /// frontend-held IDE state (`storage`: keymaps' companions such as live
+    /// IDE state that the client holds (`storage`: keymaps' companions such as live
     /// templates, macros) as one JSON file.
     pub fn export_bundle(&self, path: &Path, storage: BTreeMap<String, String>) -> IdeResult<()> {
         let settings = match std::fs::read_to_string(&self.global_file) {

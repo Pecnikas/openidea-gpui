@@ -1,4 +1,4 @@
-//! The editor area as a tree of tab groups (the web's panes): a leaf is a group id, a split lays its children out in a row or a column.
+//! The editor area as a tree of tab groups: a leaf is a group id, a split lays its children out in a row or a column.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {

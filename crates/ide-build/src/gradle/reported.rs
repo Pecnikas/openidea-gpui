@@ -52,7 +52,7 @@ pub struct ReportedProject {
     pub kotlin: Option<KotlinProject>,
     /// The Android Gradle plugin's model, for Android modules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub android: Option<crate::android::ReportedAndroid>,
+    pub android: Option<crate::gradle::reported_android::ReportedAndroid>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

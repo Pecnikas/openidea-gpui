@@ -1,5 +1,4 @@
-//! The indent of a file: `.editorconfig`, then what the file already uses, then Code Style
-//! (web `effectiveIndent`, editor/core/cm/setup.ts).
+//! The indent of a file: `.editorconfig`, then what the file already uses, then Code Style.
 
 use ide_core::settings::Settings;
 use ide_workspace::editorconfig::{EditorConfigProps, IndentStyle};
