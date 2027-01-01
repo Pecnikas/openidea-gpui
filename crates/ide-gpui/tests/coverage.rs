@@ -375,3 +375,48 @@ fn the_toolbar_filters_hide_covered_and_unmodified_files(cx: &mut TestAppContext
     click(&mut rig, "coverage-only-modified");
     assert_eq!(names(&rig), ["half.rs", "old.rs"]);
 }
+
+#[gpui_kit::test]
+fn the_selected_results_tab_stays_in_view(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+    let mut rig = rig_with(cx, &[("one.rb", b"x = 1\n")]);
+    rig.trust();
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.coverage());
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Coverage, cx)));
+    let suite = ide_coverage::CoverageSuite {
+        runner: "t".into(),
+        has_branches: false,
+        files: vec![covered(rig.project().join("one.rb"), 2)],
+        tests: Vec::new(),
+    };
+    let in_view = |rig: &mut Rig, tab: &'static str| {
+        rig.cx.run_until_parked();
+        let strip = rig.cx.debug_bounds("coverage-tabs").expect("the tab strip");
+        let bounds = rig.cx.debug_bounds(tab).unwrap_or_else(|| panic!("no {tab}"));
+        // A tab wider than the strip shows from its start.
+        let end = bounds.right().min(bounds.left() + strip.size.width);
+        assert!(
+            bounds.left() >= strip.left() - px(1.) && end <= strip.right() + px(1.),
+            "{tab} at {bounds:?} is not in view in {strip:?}"
+        );
+    };
+    for width in [1400., 800.] {
+        rig.cx.simulate_resize(size(px(width), px(700.)));
+        for name in ["rake test", "CalculatorTest#test_adds", "test"] {
+            panel.update(&mut rig.cx, |p, cx| p.add_suite(name.into(), suite.clone(), cx));
+        }
+        let ids: Vec<u64> = panel.read_with(&rig.cx, |p, _| p.suites().iter().map(|s| s.id).collect());
+        let tab = |n: usize| -> &'static str { format!("coverage-suite-{}", ids[n]).leak() };
+        in_view(&mut rig, tab(2));
+        panel.update(&mut rig.cx, |p, cx| p.select_suite(ids[0], cx));
+        in_view(&mut rig, tab(0));
+        panel.update(&mut rig.cx, |p, cx| p.select_suite(ids[1], cx));
+        in_view(&mut rig, tab(1));
+        // Closing the selected result selects its neighbour.
+        panel.update(&mut rig.cx, |p, cx| p.close_suite(ids[1], cx));
+        in_view(&mut rig, tab(2));
+        for id in [ids[0], ids[2]] {
+            panel.update(&mut rig.cx, |p, cx| p.close_suite(id, cx));
+        }
+    }
+}
