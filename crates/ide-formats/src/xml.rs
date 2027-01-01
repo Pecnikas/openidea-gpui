@@ -589,7 +589,7 @@ pub fn complete(text: &str, offset: usize, context: &Context<'_>) -> Vec<Item> {
                 return values.map(|v| item(v, ItemKind::Value, escaped(&v.name), &span)).collect();
             }
             // A name, not the place after a value.
-            let start = text[..offset].rfind(|c| !is_name(c)).map_or(0, |i| i + 1);
+            let start = text[..offset].trim_end_matches(is_name).len();
             if text[..start].ends_with(['"', '\'', '=']) {
                 return Vec::new();
             }
