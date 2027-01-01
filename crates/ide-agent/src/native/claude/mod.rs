@@ -31,8 +31,8 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWriteExt, BufReader};
 use tokio::sync::{mpsc, oneshot};
 use translate::{Translator, Update};
 
-use crate::SESSION_STATE_UPDATE;
-use crate::provider::ProviderSpec;
+use crate::acp::openidea::SESSION_STATE_UPDATE;
+use crate::providers::provider::ProviderSpec;
 use crate::security;
 
 /// How long the CLI gets to answer a control request.
@@ -479,7 +479,11 @@ impl Shim {
     /// Tells the client that the CLI took (or dropped) the steer it sent as `id`.
     fn notify_steer(&self, session: &str, taken: bool, id: &str) {
         let Some(client) = self.client.get() else { return };
-        let method = if taken { crate::STEER_TAKEN_NOTIFICATION } else { crate::STEER_DROPPED_NOTIFICATION };
+        let method = if taken {
+            crate::acp::openidea::STEER_TAKEN_NOTIFICATION
+        } else {
+            crate::acp::openidea::STEER_DROPPED_NOTIFICATION
+        };
         let _ = client.notify(method, json!({ "sessionId": session, "id": id }));
     }
 
@@ -709,7 +713,7 @@ impl Shim {
                 // starts; only a canonical UUID is accepted.
                 let requested = params.pointer("/_meta/openidea/forkSessionId").and_then(Value::as_str);
                 if let Some(target) = requested
-                    && !crate::canonical_uuid(target)
+                    && !crate::manager::fork::canonical_uuid(target)
                 {
                     return Err(invalid("A fork session id must be a canonical UUID"));
                 }
@@ -775,7 +779,7 @@ impl Shim {
                     Some(Value::String(s)) => s.clone(),
                     _ => return Err(invalid("no value")),
                 };
-                let unlisted_model = crate::config::asks_for_unlisted_model(&params);
+                let unlisted_model = crate::task::config::asks_for_unlisted_model(&params);
                 rt.block_on(session.set(&option, &value, unlisted_model)).map_err(internal)?;
                 Ok(match method {
                     "session/set_mode" => json!({}),
@@ -2030,7 +2034,7 @@ fn user_message(prompt: &Value, uuid: &str, steer: bool) -> Value {
                         "type": "document",
                         "source": { "type": "base64", "media_type": "application/pdf", "data": blob },
                     });
-                    let decoded = crate::images::uri_path(uri);
+                    let decoded = crate::conversation::images::uri_path(uri);
                     if let Some(title) =
                         Path::new(&decoded).file_name().and_then(|n| n.to_str()).filter(|t| !t.is_empty())
                     {
