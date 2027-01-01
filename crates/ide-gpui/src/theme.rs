@@ -1188,6 +1188,23 @@ fn dsl(id: &str, red_green: bool) -> [(&'static str, u32); 5] {
     ]
 }
 
+/// What IntelliJ IDEA tells apart in Kotlin by resolving names: a call with a DSL marker (`DslStyleUtils`, its style 4 is
+/// Gradle's), an extension function, an extension property, and the name of an argument.
+fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::Value); 4] {
+    let (marked, extension, argument) = match id {
+        // CUSTOM_KEYWORD4_ATTRIBUTES, DEFAULT_STATIC_METHOD and KOTLIN_NAMED_ARGUMENT of Islands.
+        "dark" if !red_green => (0xb3ae60, 0x57aaf7, 0x56c1d6),
+        "light" if !red_green => (0x800000, 0x00627a, 0x4a86e8),
+        _ => (s.attribute, s.function, s.number),
+    };
+    [
+        ("dsl.style4", style(h(marked))),
+        ("function.extension", italic(h(extension))),
+        ("property.extension", italic(h(s.property))),
+        ("variable.argument", style(h(argument))),
+    ]
+}
+
 /// The colour of Java's and Kotlin's type parameters; `None` keeps the type colour.
 fn type_parameter(id: &str) -> Option<u32> {
     match id {
@@ -1269,6 +1286,12 @@ fn language_styles(id: &str, red_green: bool) -> LanguageStyles {
         java.insert(reassigned.into(), serde_json::json!({ "underline": true }));
     }
     let mut out = LanguageStyles::new();
+    // Keys and the names of tables, as the TOML plugin of IntelliJ IDEA has them.
+    let keyword = style(h(scheme(id, red_green).keyword));
+    let mut toml = LanguageStyles::new();
+    toml.insert("property".into(), keyword.clone());
+    toml.insert("type".into(), keyword);
+    out.insert("toml".into(), toml.into());
     out.insert("java".into(), java.into());
     out.insert("kotlin".into(), kotlin.into());
     if !red_green && matches!(id, "dark" | "light") {
@@ -1339,6 +1362,9 @@ fn syntax(id: &str, red_green: bool) -> serde_json::Value {
     }
     for (name, color) in dsl(id, red_green) {
         syntax[name] = style(h(color));
+    }
+    for (name, style) in resolved(id, &s, red_green) {
+        syntax[name] = style;
     }
     if id == "light" {
         syntax["comment.doc.tag"]["underline"] = true.into();
@@ -1531,7 +1557,11 @@ const SYNTAX_TOKENS: &[(&str, &[&str])] = &[
 ];
 
 /// The syntax colours the words of a DSL take in a theme file that has none for them.
-const DSL_LIKE: [(&str, &str); 5] = [
+const DSL_LIKE: [(&str, &str); 9] = [
+    ("dsl.style4", "attribute"),
+    ("function.extension", "function"),
+    ("property.extension", "property"),
+    ("variable.argument", "variable.parameter"),
     ("dsl.structure", "function"),
     ("dsl.entry", "function"),
     ("dsl.call", "function"),
