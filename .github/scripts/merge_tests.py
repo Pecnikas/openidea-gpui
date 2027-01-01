@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Moves the integration tests of ide-gpui and ide-host into one test binary for each area.
 
-usage: merge_tests.py <repository> [--dry-run]
+usage: merge_tests.py <repository> [ide-gpui | ide-host] [--dry-run]
 
 tests/<name>.rs becomes the module tests/<area>/<name>.rs of the binary tests/<area>/main.rs. Run it again after a
 merge of the base branch: files that are in an area already stay there. A file without an area is an error.
@@ -106,8 +106,11 @@ REEXEC = {
 
 def main():
     repo, dry = Path(sys.argv[1]).resolve(), "--dry-run" in sys.argv
+    only = [a for a in sys.argv[2:] if a in AREAS]
     problems, moves = [], {}
     for crate, areas in AREAS.items():
+        if only and crate not in only:
+            continue
         tests = repo / "crates" / crate / "tests"
         area_of = {}
         for area, names in areas.items():
@@ -133,10 +136,11 @@ def main():
     if dry:
         return
     assert set(SOURCES) == {a for a in AREAS["ide-gpui"] if a}
-    (repo / "crates/ide-gpui/tests/areas.txt").write_text(
-        "# <test binary> <folders of src/ it tests>. A folder inside another one's belongs to the longer path.\n"
-        + "".join(f"{area} {folders}\n" for area, folders in SOURCES.items())
-    )
+    if not only or "ide-gpui" in only:
+        (repo / "crates/ide-gpui/tests/areas.txt").write_text(
+            "# <test binary> <folders of src/ it tests>. A folder inside another one's belongs to the longer path.\n"
+            + "".join(f"{area} {folders}\n" for area, folders in SOURCES.items())
+        )
     for (crate, area), names in moves.items():
         tests = repo / "crates" / crate / "tests"
         (tests / area).mkdir(exist_ok=True)
