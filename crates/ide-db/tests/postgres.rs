@@ -168,9 +168,23 @@ async fn pooler_cancellation(db: &DbManager, c: &CancellationToken) -> IdeResult
     assert!(observed, "the slow statement reached PostgreSQL before cancellation");
     assert_eq!(outcome.unwrap_err().kind, ide_core::error::ErrorKind::Cancelled);
     assert_eq!(db.execute("ro", mode, 1, c).await?.rows, [[Some("on".into())]]);
-    let active = writable.rows("SELECT count(*) FROM pg_stat_activity WHERE state <> 'idle' AND query = 'SELECT pg_sleep(10) AS oi_pooler_cancel'", 1).await?;
-    assert_eq!(active, [[Some("0".into())]]);
+    let running = "SELECT count(*) FROM pg_stat_activity WHERE state <> 'idle' AND query = 'SELECT pg_sleep(10) AS oi_pooler_cancel'";
+    assert_eq!(count_falls_to_zero(&writable, running).await?, "0");
     Ok(())
+}
+
+/// What `count` reads once it is 0, or after two seconds: the server stops a cancelled statement a moment after it
+/// has answered the cancel.
+async fn count_falls_to_zero(pool: &ide_db::Pool, count: &str) -> IdeResult<String> {
+    let mut left = String::new();
+    for _ in 0..40 {
+        left = pool.rows(count, 1).await?[0][0].clone().unwrap_or_default();
+        if left == "0" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Ok(left)
 }
 
 async fn manager(tmp: &tempfile::TempDir) -> Option<DbManager> {
@@ -400,9 +414,10 @@ grant select ("code") on "{schema}"."orders" to "{role}";
     Ok(())
 }
 
-async fn create_schemas(db: &DbManager) {
+/// Two schemas with a table of the same name. The tests share one server, so each has names of its own.
+async fn create_schemas(db: &DbManager, [a, b]: [&str; 2]) {
     let c = CancellationToken::new();
-    for (schema, tag) in [("oi_a", "from a"), ("oi_b", "from b")] {
+    for (schema, tag) in [(a, "from a"), (b, "from b")] {
         for stmt in [
             format!("DROP SCHEMA IF EXISTS \"{schema}\" CASCADE"),
             format!("CREATE SCHEMA \"{schema}\""),
@@ -468,7 +483,7 @@ async fn the_configured_time_zone_holds_on_every_connection() -> IdeResult<()> {
 async fn active_schema_context_drives_the_executing_connection() -> IdeResult<()> {
     let tmp = tempfile::tempdir().unwrap();
     let Some(db) = manager(&tmp).await else { return Ok(()) };
-    create_schemas(&db).await;
+    create_schemas(&db, ["oi_a", "oi_b"]).await;
     let c = CancellationToken::new();
 
     // The connection default stays untouched before any console picks a schema.
@@ -747,10 +762,10 @@ async fn dumps_and_restores_with_the_client_tools() -> IdeResult<()> {
         ide_core::needs::skipped("postgres-client", &why);
         return Ok(());
     }
-    create_schemas(&db).await;
+    create_schemas(&db, ["oi_dump_a", "oi_dump_b"]).await;
     let c = CancellationToken::new();
     db.execute("p", "DROP DATABASE IF EXISTS oi_restore", 1, &c).await?;
-    db.execute("p", "CREATE DATABASE oi_restore", 1, &c).await?;
+    db.execute("p", "CREATE DATABASE oi_restore TEMPLATE template0", 1, &c).await?;
     let file = |name: &str| tmp.path().join(name).to_string_lossy().into_owned();
 
     let dump = |format, file: String, schema: &str| DbToolJob::PgDump {
@@ -771,7 +786,7 @@ async fn dumps_and_restores_with_the_client_tools() -> IdeResult<()> {
         },
     };
     let archive = file("a.dump");
-    run_tool(&db, "p", dump(DbDumpFormat::Custom, archive.clone(), "oi_a")).await?;
+    run_tool(&db, "p", dump(DbDumpFormat::Custom, archive.clone(), "oi_dump_a")).await?;
     let restore = DbPgRestoreOptions {
         content: DbDumpContent::All,
         schemas: vec![],
@@ -787,11 +802,12 @@ async fn dumps_and_restores_with_the_client_tools() -> IdeResult<()> {
     run_tool(&db, "p:oi_restore", DbToolJob::PgRestore { file: archive, options: restore }).await?;
 
     let script = file("b.sql");
-    run_tool(&db, "p", dump(DbDumpFormat::Plain, script.clone(), "oi_b")).await?;
+    run_tool(&db, "p", dump(DbDumpFormat::Plain, script.clone(), "oi_dump_b")).await?;
     let psql = DbPsqlOptions { single_transaction: true, stop_on_error: true };
     run_tool(&db, "p:oi_restore", DbToolJob::Psql { file: script, options: psql }).await?;
 
-    let r = db.execute("p:oi_restore", "SELECT a.tag || ', ' || b.tag FROM oi_a.items a, oi_b.items b", 1, &c).await?;
+    let joined = "SELECT a.tag || ', ' || b.tag FROM oi_dump_a.items a, oi_dump_b.items b";
+    let r = db.execute("p:oi_restore", joined, 1, &c).await?;
     assert_eq!(r.rows[0][0].as_deref(), Some("from a, from b"));
     db.disconnect("p:oi_restore").await;
     db.execute("p", "DROP DATABASE oi_restore", 1, &c).await?;
@@ -949,8 +965,11 @@ async fn cancelling_with_every_pool_slot_held_returns_promptly() -> IdeResult<()
     let cancel_at = cancel_at.expect("the slow statement reached PostgreSQL before cancellation");
     assert!(cancel_at.elapsed() < Duration::from_secs(4), "cancel waited {:?} for a pool slot", cancel_at.elapsed());
     assert_eq!(outcome.unwrap_err().kind, ErrorKind::Cancelled);
-    let active = monitor.rows(&activity, 1).await?;
-    assert_eq!(active, [[Some("0".into())]]);
+    assert_eq!(
+        count_falls_to_zero(&monitor, &activity).await?,
+        "0",
+        "the cancelled statement still runs on the server"
+    );
     Ok(())
 }
 

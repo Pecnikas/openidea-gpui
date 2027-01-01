@@ -414,6 +414,9 @@ impl SessionOwner {
 const INIT_TIMEOUT: Duration = Duration::from_secs(20);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long Godot may refuse the variables of a frame before its refusal is taken as the answer.
+const GODOT_FRAME_TIMEOUT: Duration = Duration::from_secs(2);
+const GODOT_FRAME_POLL: Duration = Duration::from_millis(50);
 /// Redefining many classes in a large JVM can take a while.
 const HOT_SWAP_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -1037,9 +1040,23 @@ fn memory_reference(v: &Value) -> Option<String> {
     v.get("memoryReference").and_then(Value::as_str).filter(|r| !r.is_empty()).map(str::to_owned)
 }
 
+/// `variables` as the adapter answers it. Godot answers `scopes` at once but refuses their variables until the game
+/// has sent the frame to the editor, a moment later, and says nothing when it has.
+async fn request_variables(session: &Session, reference: i64) -> Result<Value, DapError> {
+    let deadline = tokio::time::Instant::now() + GODOT_FRAME_TIMEOUT;
+    loop {
+        let args = json!({ "variablesReference": reference });
+        let answer = session.conn.request_timeout("variables", args, REQUEST_TIMEOUT).await;
+        let refused = session.adapter == "godot" && matches!(answer, Err(DapError::Failed { .. }));
+        if !refused || tokio::time::Instant::now() >= deadline {
+            return answer;
+        }
+        tokio::time::sleep(GODOT_FRAME_POLL).await;
+    }
+}
+
 async fn session_variables(session: &Session, reference: i64) -> IdeResult<Vec<Variable>> {
-    let body =
-        session.conn.request_timeout("variables", json!({ "variablesReference": reference }), REQUEST_TIMEOUT).await?;
+    let body = request_variables(session, reference).await?;
     Ok(body
         .get("variables")
         .and_then(Value::as_array)

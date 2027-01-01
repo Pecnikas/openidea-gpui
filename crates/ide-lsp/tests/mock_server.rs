@@ -10234,6 +10234,29 @@ async fn formatting_provider_selection_tracks_dynamic_registration() {
     assert!(!h.mgr.can_format(doc).await.unwrap());
 }
 
+/// 0.7 of the MDX server answers for Markdown only: without TypeScript it has no signature help.
+#[tokio::test]
+async fn an_mdx_server_without_typescript_offers_the_one_with_it() {
+    for typescript in [false, true] {
+        let mut caps = incremental_caps();
+        if typescript {
+            caps["signatureHelpProvider"] = json!({ "triggerCharacters": ["("] });
+        }
+        let h = harness_for("mdx", "mdx", &[("mdx-language-server", caps)], &[]);
+        h.open("page.mdx", "# Title");
+        h.wait_status("mdx-language-server", ServerStatus::Ready).await;
+        let id = h.mgr.servers()[0].id;
+        h.mgr.restart(id).await.unwrap();
+        h.wait_status("mdx-language-server", ServerStatus::Ready).await;
+        h.mgr.shutdown_all().await;
+        let events = h.events.lock();
+        let offered = events.iter().filter(|e| {
+            matches!(e, IdeEvent::LanguageServerWarning { install_tool, .. } if install_tool == "mdx-language-server")
+        });
+        assert_eq!(offered.count(), usize::from(!typescript), "once, not after each start");
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn apple_clangd_warns_for_tidy_config_once_across_languages_and_restarts() {
