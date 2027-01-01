@@ -546,7 +546,7 @@ mod tests {
         assert!(create_file(&ec, &r.join("new.txt")).is_err(), "never truncates");
     }
 
-    /// The labels of `ENCODING_CHOICES` in `src/platform/editorSettings.ts`, copied by hand.
+    /// The encodings that the editor offers, copied by hand.
     #[test]
     fn charset_maps_the_listed_encodings() {
         let tmp = tempfile::tempdir().unwrap();

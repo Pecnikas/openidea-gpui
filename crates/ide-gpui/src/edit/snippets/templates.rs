@@ -6,6 +6,7 @@ pub use crate::edit::snippets::postfixscan::{Target, c_family, is_compound, post
 pub use crate::edit::snippets::varname::suggest_variable_name;
 use gpui_kit::actions;
 use ide_edit::snippet::{self, Snippet};
+use ide_host::ops::settings_sync::{LIVE_TEMPLATE_OPTIONS, LIVE_TEMPLATES, POSTFIX_TEMPLATES};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -325,7 +326,7 @@ pub struct User {
     pub postfix: Options,
 }
 
-const FILES: [&str; 3] = ["live-templates.json", "live-template-options.json", "postfix-templates.json"];
+const FILES: [&str; 3] = [LIVE_TEMPLATES, LIVE_TEMPLATE_OPTIONS, POSTFIX_TEMPLATES];
 
 impl User {
     /// `live-templates.json` (`{templates, deleted}`), `live-template-options.json` (`{expandWithTab, showInCompletion}`)

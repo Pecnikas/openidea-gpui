@@ -244,7 +244,7 @@ pub fn add_to_vm_args_text(vm_args: &str, options: &[String]) -> String {
     out
 }
 
-/// As the frontend's `joinJavaArgs` writes one argument.
+/// One argument as java-debug's `vmArgs` text takes it.
 fn quote(arg: &str) -> String {
     if !arg.is_empty() && !arg.contains(|c: char| c.is_whitespace() || c == '"') {
         return arg.to_owned();
@@ -438,7 +438,7 @@ mod tests {
         let option = format!("-javaagent:{}=trace sql", jar.path.display());
         assert_eq!(options, std::slice::from_ref(&option));
 
-        // java-debug: one line, quoted like the frontend quotes VM options with spaces.
+        // java-debug: one line, options with spaces quoted.
         let text = add_to_vm_args_text("-Xmx1g -Dspring.output.ansi.enabled=always", &options);
         assert!(text.starts_with("-Xmx1g -Dspring.output.ansi.enabled=always \"-javaagent:"), "{text}");
         assert_eq!(split_text(&text), strings(&["-Xmx1g", "-Dspring.output.ansi.enabled=always", &option]));
