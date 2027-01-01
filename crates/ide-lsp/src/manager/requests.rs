@@ -70,6 +70,7 @@ impl LspManager {
             language: d.language.clone(),
             text: d.text.clone(),
             servers,
+            opened: d.opened,
             changed: d.changed,
         })
     }

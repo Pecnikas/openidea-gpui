@@ -190,9 +190,9 @@ async fn debug_of_gradle_run_with_kotlin_and_java_breakpoints() {
     let (code, log) = run_to_end(&host, test.clone(), &events).await;
     assert_eq!(code, Some(0), "{log}");
     let (feed, _wake) = ide_gpui::testing::testtree::Shared::new(&test);
-    feed.lock().unwrap().push(&log);
-    feed.lock().unwrap().finish(code);
-    println!("test tree from the log: {:?}", feed.lock().unwrap().results.counts());
+    feed.lock().push(&log);
+    feed.lock().finish(code);
+    println!("test tree from the log: {:?}", feed.lock().results.counts());
     let modules = ide_gpui::testing::testtree::gradle_test_modules(&test, "");
     let since_ms = since.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64 - 2000.0;
     let mut cases = Vec::new();
@@ -200,8 +200,8 @@ async fn debug_of_gradle_run_with_kotlin_and_java_breakpoints() {
         cases.extend(ops::run::run_test_reports(&host, WINDOW, Some(module.into()), since_ms, None).await.unwrap());
     }
     println!("XML reports of {modules:?}: {} cases", cases.len());
-    feed.lock().unwrap().add_reports(cases);
-    let counts = feed.lock().unwrap().results.counts();
+    feed.lock().add_reports(cases);
+    let counts = feed.lock().results.counts();
     println!("test tree after the reports: {counts:?}");
     assert_eq!((counts.passed, counts.failed), (3, 0));
 
@@ -233,7 +233,7 @@ async fn debug_of_gradle_run_with_kotlin_and_java_breakpoints() {
             break;
         }
         assert!(started.elapsed() < Duration::from_secs(600), "servers not ready: {k:?} {j:?}");
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
 
     tokio::time::sleep(Duration::from_secs(
@@ -401,7 +401,7 @@ async fn java_usages_and_super_method_as_the_editor_asks() {
         if goto(&host, &root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     let configs = ops::run::run_configs(&host, WINDOW).await.unwrap();
     let build =
@@ -432,7 +432,7 @@ async fn java_usages_and_super_method_as_the_editor_asks() {
         {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     assert!(usages.iter().any(|u| u.ends_with("Bootstrap.kt:6")), "{usages:?}");
     assert!(supers.iter().any(|s| s.contains("PaymentGateway.kt")), "{supers:?}");

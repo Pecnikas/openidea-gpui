@@ -123,7 +123,7 @@ impl Repo {
 
         // Let Git rewrite both values, holding its normal config lock until both edits succeed.
         let mut original = std::fs::File::open(&config)?;
-        let mut staged = tempfile::NamedTempFile::new_in(config.parent().expect("repository config directory"))?;
+        let mut staged = tempfile::NamedTempFile::new_in(config.parent().expect("config was joined to a folder"))?;
         io::copy(&mut original, &mut staged)?;
         let enabled = edit.enabled.map(|enabled| if enabled { "true" } else { "false" });
         for (name, value) in [

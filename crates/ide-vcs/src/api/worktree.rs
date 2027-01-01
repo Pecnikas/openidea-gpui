@@ -210,7 +210,6 @@ impl Repo {
         write::diff_text(self, path, staged, encoding)
     }
 
-    // ---- writes (git CLI) ----
     pub fn stage(&self, paths: &[PathBuf]) -> IdeResult<()> {
         let _scope = self.execution_scope();
         write::stage(self, paths)

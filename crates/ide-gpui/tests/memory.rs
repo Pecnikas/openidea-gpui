@@ -313,7 +313,7 @@ fn real_dump(project: &Path, classes: &Path) -> (Jvm, JvmThreadsResult) {
 #[gpui_kit::test]
 fn thread_dump_of_a_real_jvm_lists_every_thread_with_its_stack(cx: &mut TestAppContext) {
     if !has("javac") || !has("java") {
-        eprintln!("no JDK on the PATH: skipped");
+        common::skipped("jdk", "no JDK on the PATH");
         return;
     }
     let mut rig = rig(cx);

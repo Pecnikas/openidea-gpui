@@ -2,10 +2,10 @@
 //! that have no `actual` yet are listed in the edit preview, each as the source set a stub would go to. Applying writes
 //! the stubs (new files, or appended to the file of the same name) as one workspace edit that Undo takes back whole.
 
+use crate::code::refactor::editpreview::{self, Handlers, Row, Spec};
 use crate::edit::editor::DocView;
 use crate::lang::jvm::kotlin::kmp::{self, Dest, Landing};
 use crate::shell::workspace::Workspace;
-use crate::ui::editpreview::{self, Handlers, Row, Spec};
 use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::{FileEdit, IdeError, LanguageId, Pos, Range, TextEdit, WorkspaceEdit};

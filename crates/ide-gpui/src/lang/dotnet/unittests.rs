@@ -18,7 +18,6 @@ use ide_run::dotnet_tests::{DiscoveredTest, DotnetTestDiscovery};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::PoisonError;
 
 actions!(
     unittests,
@@ -540,7 +539,7 @@ impl UnitTestsPanel {
         if !self.loaded {
             return;
         }
-        self.tests.apply_run(&ended.config, &ended.feed.lock().unwrap_or_else(PoisonError::into_inner).results);
+        self.tests.apply_run(&ended.config, &ended.feed.lock().results);
         cx.notify();
         // The run built its project: tests added since are listed from the new assembly.
         if self.listing.is_none() {
