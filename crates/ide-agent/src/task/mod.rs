@@ -1,5 +1,6 @@
 //! One agent conversation: its process, session, turns and saved file.
 
+pub(crate) mod attribution;
 pub(crate) mod background;
 pub(crate) mod cancel;
 pub(crate) mod client;

@@ -145,10 +145,13 @@ impl Manager {
     }
 }
 
+/// How long a toolchain manager may take, which includes the download.
+const INSTALL_LIMIT: Duration = Duration::from_secs(15 * 60);
+
 async fn run(cmd: std::process::Command) -> IdeResult<String> {
     let mut cmd = tokio::process::Command::from(cmd);
     cmd.kill_on_drop(true);
-    let output = tokio::time::timeout(Duration::from_secs(900), cmd.output())
+    let output = tokio::time::timeout(INSTALL_LIMIT, cmd.output())
         .await
         .map_err(|_| IdeError::unavailable("Toolchain download timed out."))??;
     if !output.status.success() {
