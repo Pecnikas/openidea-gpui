@@ -125,7 +125,7 @@ fn until_remote(rig: &mut common::Rig, path: &str, want: &str) {
 #[gpui_kit::test]
 fn upload_sync_and_a_wrong_password_against_a_real_sftp_server(cx: &mut TestAppContext) {
     let Some((_container, port)) = sftp() else {
-        eprintln!("skipped: no Docker daemon");
+        common::skipped("docker", "no Docker daemon, or its image did not start");
         return;
     };
     let mut rig = rig_with(cx, &[("index.html", b"<h1>hi</h1>\n"), ("css/site.css", b"body {}\n")]);

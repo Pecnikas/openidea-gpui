@@ -103,7 +103,7 @@ fn pos_of(text: &str, needle: &str, offset: u32) -> Pos {
 #[gpui_kit::test]
 #[ignore = "needs gopls"]
 fn gopls_generators_insert_methods_fields_tags_and_tests(cx: &mut TestAppContext) {
-    let Some(gopls) = gopls_dir() else { return eprintln!("skipped: no gopls") };
+    let Some(gopls) = gopls_dir() else { return common::skipped("gopls", "gopls is not installed") };
     let mut rig =
         rig_prepared(cx, &[("go.mod", b"module demo\n\ngo 1.21\n"), ("main.go", MAIN.as_bytes())], false, |_| {
             let path = std::env::var_os("PATH").unwrap_or_default();

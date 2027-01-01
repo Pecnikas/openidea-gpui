@@ -169,7 +169,7 @@ fn dirty_editor(cx: &mut TestAppContext) {
 
 fn debug_session(cx: &mut TestAppContext, stopped: bool) -> bool {
     if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
-        println!("SKIPPED: lldb-dap is not installed on this machine");
+        common::skipped("lldb-dap", "lldb-dap is not installed on this machine");
         return false;
     }
     let mut rig = rig(cx);

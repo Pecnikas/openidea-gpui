@@ -87,14 +87,14 @@ fn run_index_ts_of_the_fixture() {
         assert!(start.elapsed() < std::time::Duration::from_secs(30), "node --version did not answer");
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    let Some(version) = version else { return eprintln!("no Node.js: skipped") };
+    let Some(version) = version else { return common::skipped("node", "node is not installed") };
     let runtime = ide_gpui::targets::node_type_stripping(&version);
     // The script relative to the working directory, with the platform's separator.
     let script = std::path::Path::new("src").join("index.ts").display().to_string();
     let expected = match runtime {
         Some(TsRuntime::Node) => vec![script.as_str()],
         Some(TsRuntime::NodeFlag) => vec!["--experimental-strip-types", script.as_str()],
-        _ => return eprintln!("Node.js {version} cannot strip types: skipped"),
+        _ => return common::skipped("node-22.6", &format!("Node.js {version} cannot strip types")),
     };
     let target = ide_gpui::targets::script("src/index.ts").unwrap();
     let config = ide_gpui::targets::config(&target, &file, "src/index.ts").unwrap();

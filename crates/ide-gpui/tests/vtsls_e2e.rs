@@ -598,7 +598,7 @@ fn choosing_a_typescript_version_restarts_vtsls_on_it(cx: &mut TestAppContext) {
     };
     let bundled = version(&bin.join("../lib/node_modules/@vtsls/language-server/node_modules/typescript"));
     let Some(wanted) = version(&lib.join("..")).filter(|v| Some(v) != bundled.as_ref()) else {
-        eprintln!("no second TypeScript next to vtsls: skipped");
+        common::skipped("typescript", "no second TypeScript next to vtsls");
         return;
     };
     let doc = view.read_with(&rig.cx, |v, _| v.doc);

@@ -36,7 +36,7 @@ fn expanded(rig: &mut Rig, action: &dyn Action, name: &str) -> (String, bool) {
 fn a_file_and_a_module_open_expanded(cx: &mut TestAppContext) {
     let found = std::process::Command::new("cargo").args(["expand", "--version"]).output();
     if !found.is_ok_and(|o| o.status.success()) {
-        return common::skipped("cargo-expand is not installed");
+        return common::skipped("cargo-expand", "cargo-expand is not installed");
     }
     let manifest: &[u8] = b"[package]\nname = \"my-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
     let files: [(&str, &[u8]); 3] =

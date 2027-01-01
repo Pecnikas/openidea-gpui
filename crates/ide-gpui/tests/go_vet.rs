@@ -43,7 +43,7 @@ fn headings(rig: &Rig, panel: &Entity<Panel>) -> Vec<String> {
 #[gpui_kit::test]
 fn the_action_groups_findings_by_module_and_a_rerun_replaces_only_its_results(cx: &mut TestAppContext) {
     if !go_available() {
-        return common::skipped("no go");
+        return common::skipped("go", "no go");
     }
     let files: [(&str, &[u8]); 6] = [
         ("go.work", b"go 1.22\n\nuse (\n\t./a\n\t./b\n)\n"),

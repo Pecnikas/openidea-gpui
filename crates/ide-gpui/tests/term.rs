@@ -984,7 +984,7 @@ fn inline_images_follow_the_grid_and_release_on_reflow_and_reset(cx: &mut TestAp
 fn applying_a_terminal_shell_starts_the_next_tab_without_replacing_the_running_one(cx: &mut TestAppContext) {
     use ide_gpui::settings::{Draft, PageScope};
     if !std::path::Path::new("/bin/bash").is_file() {
-        return;
+        return common::skipped("bash", "there is no /bin/bash");
     }
     let mut rig = rig(cx);
     let apply_shell = |rig: &mut Rig, shell: &str| {

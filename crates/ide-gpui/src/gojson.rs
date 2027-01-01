@@ -802,7 +802,7 @@ mod tests {
     use std::process::{Command, Output};
 
     fn have(tool: &str) -> bool {
-        Command::new(tool).arg("-h").output().is_ok()
+        ide_core::needs::on_path(tool).is_some()
     }
 
     fn go(dir: &Path, args: &[&str]) -> Output {

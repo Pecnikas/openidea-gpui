@@ -48,10 +48,8 @@ fn words(colour: impl Fn(usize) -> Option<Hsla>) -> Vec<(usize, usize, String)> 
 
 #[gpui_kit::test]
 fn nothing_changes_its_colour_when_rust_analyzer_answers(cx: &mut TestAppContext) {
-    let on_path = std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("rust-analyzer").is_file()));
-    if !on_path {
-        return common::skipped("rust-analyzer is not on PATH");
+    if ide_core::needs::on_path("rust-analyzer").is_none() {
+        return;
     }
     let manifest: &[u8] =
         b"[package]\nname = \"roles\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[features]\nextra = []\n[workspace]\n";
