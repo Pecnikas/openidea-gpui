@@ -149,7 +149,7 @@ fn gradle_plan(root: &Path, config: &RunConfig, out: &Path, mode: ProfileMode) -
     let mut java = RunConfig { kind: "application".into(), command: "java".into(), args: Vec::new(), ..config.clone() };
     // The options the JVMs have anyway, the IDE's own when the configuration sets none: only what the profiler adds
     // goes into `jvmArgs`, so an inherited agent is not loaded twice.
-    let before = java.env.remove("JAVA_TOOL_OPTIONS").or_else(|| std::env::var("JAVA_TOOL_OPTIONS").ok());
+    let before = java.env.get("JAVA_TOOL_OPTIONS").cloned().or_else(|| std::env::var("JAVA_TOOL_OPTIONS").ok());
     let plan = ide_profiler::prepare(root, &java, out, mode, "");
     let ProfilePrepared::Ready { profiler, launch, spec } = plan else { return Ok(plan) };
     if matches!(spec, ProfileSpec::Jfr { .. }) {
@@ -1393,6 +1393,17 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_gradle_jvms_get_the_agent_alone() {
+        // The options of the IDE's own process stay out: the configuration replaces them.
+        const IDE_OPTIONS: &str = "-Dstarted.with.the.ide=true";
+        if std::env::var("JAVA_TOOL_OPTIONS").as_deref() != Ok(IDE_OPTIONS) {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "profiler::tests::the_gradle_jvms_get_the_agent_alone"])
+                .env("JAVA_TOOL_OPTIONS", IDE_OPTIONS)
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&out.stdout);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        }
         let dir = tempfile::tempdir().unwrap();
         let lib = dir.path().join("ap/lib");
         std::fs::create_dir_all(&lib).unwrap();
