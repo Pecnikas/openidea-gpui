@@ -120,6 +120,7 @@ jobs:
         with:
           cache-key: ci-linux-gpui
           save-cache: "false"
+          compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       - name: Restore the Maven repository
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -175,6 +176,7 @@ jobs:
         with:
           cache-key: ci-linux
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       # Saved by the job below.
       - name: Restore the Maven repository
@@ -211,6 +213,7 @@ jobs:
         with:
           cache-key: ci-linux-rest
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       # Main keeps the repository for the next runs.
       - name: Restore the Maven repository
@@ -265,6 +268,7 @@ jobs:
         with:
           cache-key: ci-linux-gpui
           save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == '1/2' }}
+          compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       - name: rust-analyzer
         run: rustup component add rust-analyzer rust-src
@@ -295,6 +299,7 @@ jobs:
         with:
           cache-key: ci-linux-app
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          compiler-cache: "true"
       - name: Check
         run: cargo check --locked -p ide-gpui -p ide-host --bins
 
@@ -310,6 +315,7 @@ jobs:
         with:
           cache-key: ci-macos
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          compiler-cache: "true"
       # In this checkout's config and not in the environment, which the programs the debug tests build would
       # inherit: lldb needs their debug info.
       - name: Keep the dev profile to this checkout
