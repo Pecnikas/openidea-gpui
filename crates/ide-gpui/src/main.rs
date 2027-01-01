@@ -5,6 +5,7 @@
 use futures::StreamExt as _;
 #[cfg(unix)]
 use ide_gpui::app::instance::{self, Claim};
+use ide_gpui::app::log;
 #[cfg(unix)]
 use ide_gpui::backend::Core;
 use ide_gpui::backend::{Backend, Dirs, IDENTITY};
@@ -57,7 +58,8 @@ fn main() {
         let data = Dirs::from_env().data;
         std::process::exit(ide_mcp::stdio::run(&ide_mcp::discovery_path(&data), project));
     }
-    tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).init();
+    log::init();
+    let _flush = log::FlushAtEnd;
     ide_gpui::app::startup::begin();
     // A Finder launch has no shell PATH. Both calls change the environment, so they run before any thread starts.
     #[cfg(unix)]
@@ -65,6 +67,7 @@ fn main() {
     ide_core::process::raise_open_file_limit();
     ide_gpui::lang::jvm::build::daemons::mark_process();
     let dirs = Dirs::from_env();
+    log::open(&dirs.data);
     let args = match ide_gpui::shell::entry::commands::arguments(std::env::args_os().skip(1).map(PathBuf::from)) {
         Ok(args) => args,
         Err(e) => {
@@ -95,6 +98,7 @@ fn main() {
         refresh();
     }
     // Only now may another thread start: the PATH changes above assume there is none.
+    log::start_writer();
     #[cfg(unix)]
     let core = Arc::new(OnceLock::<Arc<Core>>::new());
     #[cfg(unix)]

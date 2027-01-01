@@ -6,6 +6,7 @@
 mod process_numbers;
 
 use ide_core::process::kill_tree;
+use ide_core::redact::PROGRAM_OUTPUT;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
@@ -199,7 +200,8 @@ fn run_with_env_capture(
     mut on_line: impl FnMut(Stream, &str),
 ) -> IdeResult<Output> {
     let RunOptions { clear_env, bounded } = options;
-    tracing::info!("build: {program} {} (in {})", args.join(" "), cwd.display());
+    tracing::info!("build: {program} (in {})", cwd.display());
+    tracing::info!(target: PROGRAM_OUTPUT, "build: {program} {}", args.join(" "));
     // Output is read as UTF-8: JVMs on Windows are told to write it (see `ide_core::output_encoding`).
     let encoding =
         ide_core::output_encoding::fix(program, args, env, |k| std::env::var(k).ok(), "UTF-8", cfg!(windows));

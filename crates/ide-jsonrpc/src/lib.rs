@@ -12,6 +12,7 @@ pub mod output;
 
 pub mod framing {
     use crate::output::trim_line_end as trim_line;
+    use ide_core::redact::PROGRAM_OUTPUT;
     use std::io::{Error, ErrorKind};
     use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite};
 
@@ -27,7 +28,7 @@ pub mod framing {
     /// ignored, and both `\r\n` and bare `\n` line endings are accepted.
     pub async fn read_message<R: AsyncBufRead + Unpin>(reader: &mut R) -> std::io::Result<Option<Vec<u8>>> {
         read_message_or_noise(reader, &mut |line| {
-            tracing::warn!("jsonrpc: ignoring output outside the protocol: {}", crate::output::decode(line));
+            tracing::warn!(target: PROGRAM_OUTPUT, "jsonrpc: ignoring output outside the protocol: {}", crate::output::decode(line));
         })
         .await
     }
@@ -173,6 +174,7 @@ pub mod framing {
     }
 }
 
+use ide_core::redact::PROGRAM_OUTPUT;
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -911,7 +913,7 @@ impl Peer {
                     if seen_message.load(Ordering::Relaxed) {
                         tracing::debug!("jsonrpc: output outside the protocol: {text}");
                     } else {
-                        tracing::warn!("jsonrpc: output before the first message: {text}");
+                        tracing::warn!(target: PROGRAM_OUTPUT, "jsonrpc: output before the first message: {text}");
                     }
                     if let Some(f) = &on_noise {
                         f(text);
@@ -1205,7 +1207,7 @@ fn dispatch(inner: &Arc<Inner>, handler: &dyn Handler, notif_tx: &std::sync::mps
             let Some(id) = id.as_ref().and_then(parse_id) else {
                 if let Some(err) = obj.get("error") {
                     if inner.trace_payloads {
-                        tracing::warn!("jsonrpc: error response without id: {err}");
+                        tracing::warn!(target: PROGRAM_OUTPUT, "jsonrpc: error response without id: {err}");
                     } else {
                         tracing::warn!("jsonrpc: error response without id");
                     }
