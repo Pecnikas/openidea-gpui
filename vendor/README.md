@@ -18,6 +18,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/highlighter/highlighter.rs` | `InjectionFinder::spans`: parts the application colours itself, moved along with edits | pieces of SQL joined with `+` in Go have no keywords in the SQL grammar |
 | `src/highlighter/highlighter.rs` | an injected language that is not found under its name is looked for in lower case | the text of `<<SQL` in Perl, and a Markdown fence with "SQL" |
 | `src/highlighter/languages.rs`, `languages/java/injections.scm` | Java has an injections query | SQL in MyBatis, Spring Data and JPA query annotations is highlighted |
+| `src/highlighter/{mod,input_adapter}.rs` | `input_highlighter_factory` is public, and `SyntaxNode` (`src/input/mod.rs`) | dependency files lay their own colours over the grammar's and keep its folding and syntax tree |
 | `src/highlighter/registry.rs` | `ThemeStyle.background` | the markup of documentation comments has a background in Islands Light |
 | `src/highlighter/languages.rs` | tsx uses the patched typescript query and the javascript injections; lua and scala have no locals query, scala 0.26.3 like `ide-language` (two versions exported `tree_sitter_scala`), scala method calls are `function.call` | tsx methods and calls had no function colour; a Lua function declaration was coloured as a local definition |
 | `src/highlighter/registry.rs`, `src/input/input.rs` | `HighlightThemeStyle::editor_gutter_border` (`editor.gutter.border`) | gutter border (B8) |

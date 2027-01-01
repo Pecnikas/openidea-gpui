@@ -31,7 +31,7 @@ pub use gpui_base::input::{
     DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd, DeleteToPreviousWordStart,
     DisplayMap, DisplayPoint, DocumentColorProvider, DocumentRangeSemanticTokensProvider,
     EditorState, Enter, Escape, FoldRange, GoToDefinition, GutterColumn, GutterDecoration,
-    GutterDecorationCollection, HighlightStyleResolver, HoverPopoverState, HoverProvider, Indent,
+    GutterDecorationCollection, HighlightStyleResolver, HoverPopoverState, HoverProvider, Indent, SyntaxNode,
     IndentInline, InlayHint, InputEdit, InputEditsEvent, InputEvent, InputHighlighter,
     InputHighlighterFactory, InputHit, InputHitArea, InputState, LineDecoration,
     LineDecorationCollection, LineDecorationProvider, Lsp, MaskPattern, MoveDown, MoveEnd,

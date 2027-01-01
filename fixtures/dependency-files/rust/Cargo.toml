@@ -1,0 +1,43 @@
+[package]
+name = "fixture-orders"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.85"
+
+[[bin]]
+name = "orders"
+path = "src/main.rs"
+
+[features]
+default = ["json"]
+json = ["dep:serde_json", "serde/derive"]
+tracing = ["dep:tracing", "tokio?/tracing"]
+
+[dependencies]
+anyhow = "1.0"
+serde = { version = "^1.0.200", default-features = false }
+serde_json = { version = "1", optional = true }
+tracing = { version = ">=0.1.40, <0.2", optional = true }
+fixture-money = { path = "money" }
+fast-float = { git = "https://example.com/fast-float", branch = "main" }
+
+[dependencies.tokio]
+version = "1.40"
+optional = true
+features = ["rt-multi-thread", "macros"]
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = "0.59"
+
+[dev-dependencies]
+proptest = "=1.5.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+[workspace]
+members = ["money"]
+
+[workspace.dependencies]
+log = "0.4"

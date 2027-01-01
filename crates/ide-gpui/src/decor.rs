@@ -811,7 +811,12 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
                 };
                 Some((m.row, state?))
             }
-            MarkKind::Run(t) if matches!(t.kind, targets::Kind::Script | targets::Kind::Make | targets::Kind::Just) => {
+            MarkKind::Run(t)
+                if matches!(
+                    t.kind,
+                    targets::Kind::Script | targets::Kind::Make | targets::Kind::Just | targets::Kind::Entry
+                ) =>
+            {
                 let config = targets::config(t, &view.path, &view.rel_path().to_string_lossy())?;
                 Some((m.row, run.config_state(&config.id)?))
             }

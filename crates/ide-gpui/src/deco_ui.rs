@@ -417,8 +417,9 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
     };
     let mut goals = crate::makefile::other_goals(&target);
     goals.extend(crate::terraform::commands(&target));
-    // Terraform's commands are listed in their usual order, the target's own among them.
-    let listed = target.kind == crate::targets::Kind::Terraform;
+    goals.extend(crate::buildtargets::commands(&target));
+    // Terraform's and Vite's commands are listed in their usual order, the target's own among them.
+    let listed = target.kind == crate::targets::Kind::Terraform || crate::buildtargets::is_listed(&target);
     let mut rows = Vec::new();
     for c in native.iter().flat_map(|n| n.native.iter()) {
         rows.push(item(format!("run-native-{}", c.id), format!("Run '{}'", c.name), DocEvent::Run, c.clone()));
