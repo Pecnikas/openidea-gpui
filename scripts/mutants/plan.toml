@@ -55,7 +55,7 @@ glob = "**/macos.rs"
 reason = "not built on Linux: would count as missed"
 
 [left_out]
-ide-gpui = "86,000 mutants, and a build of its tests takes over 8 GB and minutes"
+ide-gpui = "84,000 mutants, and a build of its tests takes over 8 GB and minutes"
 ide-command = "macros that only its doctests check, which nextest does not run"
 ide-jvm-inspect = "its tests are in ide-dap"
 

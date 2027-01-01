@@ -15,6 +15,10 @@ repo=$(git -C "$here" rev-parse --show-toplevel)
 cd "$repo"
 prefix=openidea-mutants
 
+if [ -n "$(docker ps -q --filter "name=^$prefix-")" ]; then
+  echo "another run is at work; two would share the volumes" >&2
+  exit 1
+fi
 if [ "${1:-}" = --clean ]; then
   docker volume ls -q --filter "name=^$prefix-" | while read -r volume; do docker volume rm "$volume"; done
   exit
@@ -77,9 +81,9 @@ END
 
 # A full machine ends the whole run, so every container has a limit.
 box=("${safe[@]}" --pids-limit 4096 --memory "$((memory * 9 / 10))g" -v "$prefix-cargo:/cargo:ro" -v "$out:/input:ro")
-docker run --rm "${box[@]}" -v "$prefix-work-0:/work" "$image" build --threads "$cpus"
+docker run --rm --name "$prefix-build-$$" "${box[@]}" -v "$prefix-work-0:/work" "$image" build --threads "$cpus"
 for ((i = 1; i < workers; i++)); do
-  docker run --rm "${safe[@]}" -v "$prefix-work-0:/from:ro" -v "$prefix-work-$i:/work" "$image" copy
+  docker run --rm --name "$prefix-copy-$$" "${safe[@]}" -v "$prefix-work-0:/from:ro" -v "$prefix-work-$i:/work" "$image" copy
 done
 
 names=()

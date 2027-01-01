@@ -48,6 +48,18 @@ Read a survivor before you write a test for it:
 
 A test that skips itself because a program is missing catches nothing, and the image has only git, Subversion and Python. Integration tests that are not in the plan do not count either. Look there before you call a survivor a gap.
 
+## How long it takes
+
+Measured with four workers on 4 CPUs and 15 GB, after the first build:
+
+| Crate | Mutants | Seconds for one mutant, in one worker | Why |
+| --- | --: | --: | --- |
+| `ide-text` | 388 | 4 | 30 tests, 1 s; the whole crate takes 8 minutes |
+| `ide-vcs` | 5,534 | 22 caught, 110 missed | the tests start git, and survivors are judged by 324 more of them |
+| `ide-language` | 26,728 | 57 | over 1,000 tests, a process each |
+
+The workspace has about 242,000 mutants, half of them in `ide-gpui` and `ide-host`: all of it is out of reach, which is why the big crates have a sample.
+
 ## Too many tests?
 
 `--matrix` runs all tests for every mutant and writes `matrix.md`: tests that catch nothing, tests that catch only what others catch, tests with the same catches, and how many tests would be enough. These are places to look at, not a list to delete: the operators are few, a sample misses most faults, and a test for a bug that was once reported keeps its worth when it catches no mutant of its own.
