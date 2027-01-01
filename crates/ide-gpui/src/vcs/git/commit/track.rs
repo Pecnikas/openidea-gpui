@@ -1,8 +1,8 @@
 //! Version Control › Confirmation: files the user created or deleted in the IDE are added to Git or have their
 //! deletion staged, asked first or silently, as the settings say.
 
-use super::Git;
 use crate::ui::prompt::{Choice, Prompt};
+use crate::vcs::git::Git;
 use gpui_kit::*;
 use ide_host::ops;
 use ide_vcs::{ChangeKind, VcsKind};
@@ -184,7 +184,7 @@ async fn still_wanted(
 
 /// Created or deleted files waiting for their question or staging, with the project they belong to.
 #[derive(Clone)]
-pub(super) struct Request {
+pub(in crate::vcs::git) struct Request {
     created: bool,
     subversion: bool,
     ask: bool,

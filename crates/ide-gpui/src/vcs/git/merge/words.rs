@@ -1,6 +1,6 @@
 //! Resolve Simple Conflicts: a conflict whose sides changed different words resolves to both changes.
 
-use super::merge::Block;
+use super::Block;
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 use std::ops::Range;
 
@@ -89,7 +89,7 @@ pub fn resolve(text: &str, blocks: &[Block]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::merge::parse;
+    use super::super::parse;
     use super::*;
 
     fn block(base: &str, ours: &str, theirs: &str) -> Block {

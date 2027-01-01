@@ -3,7 +3,7 @@
 
 use crate::app::locale::text as tr;
 use crate::config::settings::{Draft, Opt, PageScope};
-use crate::vcs::git::commitmsg::{model_value, provider_of, provider_value};
+use crate::vcs::git::commit::generate::{model_value, provider_of, provider_value};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};

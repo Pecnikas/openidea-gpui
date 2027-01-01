@@ -5,56 +5,38 @@
 //! only from an explicit call and never force.
 
 mod branchmenu;
-pub(crate) mod checks;
 pub(crate) mod commit;
-mod commithunk;
-pub mod commitmsg;
-mod graph;
-mod history;
-mod javaimports;
-mod log;
+pub(super) mod log;
 mod merge;
-mod mergesync;
-mod mergewords;
-mod message;
 mod mutate;
 mod panel;
 mod patch;
-mod people;
-mod rebaseplan;
 mod remotes;
-mod revtree;
-mod rewrite;
 mod share;
-mod shelf;
-mod stash;
 mod submodules;
 pub mod svn;
-pub mod svnbranches;
-pub mod svnview;
 mod sync;
-mod track;
 mod worktrees;
 
 pub use branchmenu::rows as branch_menu_rows;
-pub use checks::{Check, Sender as ChecksSender};
+pub use commit::hunk::{ShownHunk, lines_of};
+pub use commit::shelf::ShelfPanel;
+pub use commit::stash::StashPanel;
 pub use commit::{
     CommitAndPush, CommitChanges, CommitPanel, CommitTab, CompleteMessage, ReformatMessage, ShowHistory, ToggleAmend,
     TreeRow, build as build_tree,
 };
-pub use commithunk::{ShownHunk, lines_of};
-pub use graph::{GraphRow, RefKind, lane_color};
-pub use history::{HistoryRow, HistoryTab};
+pub use log::checks::{Check, Sender as ChecksSender};
+pub use log::graph::{GraphRow, RefKind, lane_color};
+pub use log::history::{HistoryRow, HistoryTab};
+pub use log::rebaseplan::{PlanRow, RebasePlanDialog, action_name, autosquash};
+pub use log::revtree::RevisionBrowser;
 pub use log::{CopyFiles, LogPanel};
 pub use merge::{ApplyMerge, Comparison, ConflictsDialog, How};
 pub use panel::{ExtraAction, GitBar};
 pub use patch::{ApplyPatchDialog, open_apply_patch};
-pub use rebaseplan::{PlanRow, RebasePlanDialog, action_name, autosquash};
 pub use remotes::{Editing as RemoteEditing, RemotesDialog, open_remotes, remote_problem};
-pub use revtree::RevisionBrowser;
 pub use share::{ShareDialog, ShareEvent, ShareForm, open_share};
-pub use shelf::ShelfPanel;
-pub use stash::StashPanel;
 pub use submodules::RootBranch;
 pub use sync::{Mode as SyncMode, SyncDialog};
 pub use worktrees::{
@@ -64,6 +46,7 @@ pub use worktrees::{
 use crate::backend::{Backend, BackendEvent};
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::{Choice, Level, Prompt};
+use commit::track;
 use futures::StreamExt as _;
 use gpui_kit::component::diff::{DiffFile, DiffLinePosition, DiffMode, DiffSide, DiffState};
 use gpui_kit::*;
@@ -76,6 +59,7 @@ use ide_vcs::{
     Branch, BranchInfo, ChangeKind, ChangelistState, CheckoutOutcome, Commit, CommitOptions, FileStatus, LineHunk,
     LogQuery, PushSelection, PushTags, ShelvedChangeList, Stash,
 };
+use log::{graph, people};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;

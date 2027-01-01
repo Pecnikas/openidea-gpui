@@ -1,10 +1,15 @@
 //! The Git tool window at the bottom, as the web log: branches tree, commit list with its graph, filter bar,
 //! details of the selected commit, and the diff of the shown commit or file.
 
+pub(crate) mod checks;
+pub(super) mod graph;
+pub(super) mod history;
+pub(super) mod people;
+pub(super) mod rebaseplan;
+pub(super) mod revtree;
+pub(super) mod rewrite;
+
 use super::ChecksSender;
-use super::checks;
-use super::graph::{self, RefKind};
-use super::revtree::RevisionBrowser;
 use super::{Git, GitEvent, LogFilter, RepoState, date, day_range, range_label};
 use crate::plugins::ui;
 use crate::shell::workspace::Workspace;
@@ -19,8 +24,10 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use graph::RefKind;
 use ide_host::ops::vcs::commands as vcs;
 use ide_vcs::{Branch, ChangeKind, LogOrder};
+use revtree::RevisionBrowser;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
