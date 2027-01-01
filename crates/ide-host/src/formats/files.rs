@@ -32,6 +32,20 @@ impl ProjectFiles {
     }
 }
 
+/// The text of a file that the answers about another one point into: as it is in an editor, else `on_disk` as an
+/// editor would show it, without a BOM and with `\n` line ends. Positions count in that text.
+pub(super) fn read_with(
+    documents: &Documents,
+    path: &Path,
+    on_disk: impl FnOnce() -> Option<String>,
+) -> Option<String> {
+    documents.text_of(path).or_else(|| {
+        let text = on_disk()?;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+        Some(ide_text::normalize_line_endings(text).into_owned())
+    })
+}
+
 impl Files for ProjectFiles {
     fn entry(&self, path: &str) -> Option<Entry> {
         self.disk.entry(path)
@@ -42,7 +56,7 @@ impl Files for ProjectFiles {
     }
 
     fn read(&self, path: &str) -> Option<String> {
-        self.documents.text_of(&self.path(path)).or_else(|| self.disk.read(path))
+        read_with(&self.documents, &self.path(path), || self.disk.read(path))
     }
 
     fn generated(&self, path: &str) -> bool {

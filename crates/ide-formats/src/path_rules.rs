@@ -2,7 +2,8 @@
 //! which files a rule takes. Pure functions; the files come from the caller.
 
 use ide_docker::dockerignore::Glob;
-use std::collections::BTreeSet;
+use ide_language::conf::lines::{heading, pattern_end};
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
 pub type Span = Range<usize>;
@@ -11,8 +12,29 @@ pub type Span = Range<usize>;
 pub enum Kind {
     /// The rules of Git, which most ignore files share.
     Ignore,
-    /// GitHub's and GitLab's `CODEOWNERS`.
-    Owners,
+    /// `CODEOWNERS`.
+    Owners(Host),
+}
+
+/// Who reads a `CODEOWNERS`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Host {
+    /// A path with `!` is a mistake.
+    GitHub,
+    /// A path with `!` needs no owners of its section, whatever the other rules of the section say.
+    GitLab,
+    /// Nothing tells: a path with `!` is neither reported nor trusted to do anything.
+    Unknown,
+}
+
+/// What the text of a `CODEOWNERS` tells of its reader: only GitLab has sections and roles (`@@maintainer`).
+pub fn host(text: &str) -> Host {
+    let gitlab = text.trim_start_matches('\u{feff}').lines().map(str::trim_start).any(|line| {
+        let role = |word: &str| word.strip_prefix("@@").is_some_and(|r| r.starts_with(char::is_alphabetic));
+        let mut words = line.split_whitespace().take_while(|w| !w.starts_with('#'));
+        heading(line).is_some() || words.any(role)
+    });
+    if gitlab { Host::GitLab } else { Host::Unknown }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -45,7 +67,8 @@ pub struct Rule {
     /// The GitLab section it is in.
     section: usize,
     glob: Pattern,
-    /// `folder/*` of `CODEOWNERS`, which leaves out what is in the folders below.
+    /// Takes only what it matches itself, not what is in a folder it matches: `folder/*` of `CODEOWNERS`, and
+    /// `!folder/` of an ignore file, which brings back the folder and leaves what is in it to the other rules.
     direct: bool,
 }
 
@@ -109,6 +132,9 @@ fn problem(at: Span, severity: Severity, code: &'static str, message: impl Into<
 pub fn parse(kind: Kind, text: &str) -> Rules {
     let mut out = Rules { kind, rules: Vec::new(), errors: Vec::new() };
     let (mut offset, mut section) = (0, 0);
+    // Sections of one name are one section, in any case of letters.
+    let mut sections: HashMap<String, usize> = HashMap::new();
+    let mut count = 0;
     for (number, raw) in text.split_inclusive('\n').enumerate() {
         let start = offset;
         offset += raw.len();
@@ -118,14 +144,18 @@ pub fn parse(kind: Kind, text: &str) -> Rules {
         if line.trim().is_empty() || line.starts_with('#') {
             continue;
         }
-        if kind == Kind::Owners {
+        if let Kind::Owners(_) = kind {
             let lead = line.len() - line.trim_start().len();
             let body = &line[lead..];
             if body.starts_with('#') {
                 continue;
             }
             if body.starts_with('[') || body.starts_with("^[") {
-                section += 1;
+                count += 1;
+                section = match heading(body) {
+                    Some(h) => *sections.entry(h.name.trim().to_lowercase()).or_insert(count),
+                    None => count,
+                };
                 continue;
             }
             out.owners_line(body, start + lead, number, section);
@@ -134,18 +164,6 @@ pub fn parse(kind: Kind, text: &str) -> Rules {
         }
     }
     out
-}
-
-/// The end of the pattern at the start of `s`: the first blank that is not escaped.
-fn pattern_end(s: &str) -> usize {
-    let mut escaped = false;
-    for (i, c) in s.char_indices() {
-        if !escaped && c.is_whitespace() {
-            return i;
-        }
-        escaped = c == '\\' && !escaped;
-    }
-    s.len()
 }
 
 impl Rules {
@@ -159,8 +177,8 @@ impl Rules {
             ));
             return None;
         };
-        let direct = self.kind == Kind::Owners && pattern.ends_with("/*");
         let negated = pattern.starts_with('!');
+        let direct = if self.kind == Kind::Ignore { negated } else { pattern.ends_with("/*") };
         self.rules.push(Rule {
             at,
             pattern: pattern.to_owned(),
@@ -231,13 +249,16 @@ impl Rules {
         let end = pattern_end(body);
         let pattern = &body[..end];
         let at = start..start + end;
-        if pattern.starts_with('!') {
-            let message =
-                "`!` does not work in CODEOWNERS. To leave files without an owner, repeat the path without one";
+        if pattern.starts_with('!') && self.kind == Kind::Owners(Host::GitHub) {
+            let message = "`!` does not work in CODEOWNERS on GitHub. To leave files without an owner, repeat the \
+                           path without one";
             self.errors.push(problem(at, Severity::Error, "owners-negation", message));
             return;
         }
         let Some(rule) = self.push(pattern, at, number, section) else { return };
+        if rule.negated {
+            return;
+        }
         let mut wrong = Vec::new();
         let mut from = end;
         for word in body[end..].split_whitespace() {
@@ -265,7 +286,7 @@ impl Rules {
         for (i, rule) in self.rules.iter().enumerate() {
             found.extend(match self.kind {
                 Kind::Ignore => self.useless_ignore(i, rule),
-                Kind::Owners => self.overridden_owners(i, rule),
+                Kind::Owners(_) => self.overridden_owners(i, rule),
             });
         }
         found.sort_by_key(|p| p.at.start);
@@ -319,10 +340,21 @@ impl Rules {
     }
 
     fn overridden_owners(&self, i: usize, rule: &Rule) -> Option<Problem> {
+        if rule.negated {
+            return None;
+        }
         let own = rule.samples();
+        if let Some(by) = self.exclusions(rule).find(|r| r.covers(rule, own.as_deref())) {
+            let message = format!(
+                "`{}` on line {} excludes the same files from the section: these owners are never asked",
+                by.pattern,
+                by.line + 1
+            );
+            return Some(problem(rule.at.clone(), Severity::Warning, "overridden-owners", message));
+        }
         let later = self.rules[i + 1..]
             .iter()
-            .filter(|r| r.section == rule.section)
+            .filter(|r| r.section == rule.section && !r.negated)
             .find(|r| r.covers(rule, own.as_deref()))?;
         let message = format!(
             "`{}` on line {} takes the same files, and the last match counts: these owners are never asked",
@@ -330,6 +362,22 @@ impl Rules {
             later.line + 1
         );
         Some(problem(rule.at.clone(), Severity::Warning, "overridden-owners", message))
+    }
+
+    /// The `!` rules of GitLab that hold for `rule`: all of its section, as no later rule takes a file back.
+    fn exclusions<'a>(&'a self, rule: &'a Rule) -> impl Iterator<Item = &'a Rule> + Clone {
+        let any = self.kind == Kind::Owners(Host::GitLab) && !rule.negated;
+        self.rules.iter().filter(move |r| any && r.negated && r.section == rule.section)
+    }
+
+    /// Whether `rule` has files left out by the `!` rules of its section.
+    pub fn has_exclusions(&self, rule: &Rule) -> bool {
+        self.exclusions(rule).next().is_some()
+    }
+
+    /// Whether `rule` takes the file `path`, and no `!` rule of its section leaves the file out.
+    pub fn takes(&self, rule: &Rule, path: &str) -> bool {
+        rule.takes(path) && !self.exclusions(rule).any(|r| r.takes(path))
     }
 
     /// The rules that match none of `files`, sorted paths from the folder the rules apply to. Stops when `cancelled`.
@@ -378,8 +426,7 @@ impl Rule {
     }
 
     fn matches(&self, path: &str, folder: bool) -> bool {
-        // `!folder/` brings back the folder, and leaves what is in it to the other rules.
-        if self.direct || self.negated { self.glob.matches(path, folder) } else { self.glob.covers(path, folder) }
+        if self.direct { self.glob.matches(path, folder) } else { self.glob.covers(path, folder) }
     }
 
     fn body(&self) -> &str {
@@ -452,7 +499,7 @@ impl Rule {
 pub fn path_at(kind: Kind, text: &str, at: usize) -> Option<(String, Span)> {
     let start = text.get(..at)?.rfind('\n').map_or(0, |i| i + 1);
     let line = &text[start..at];
-    if line.trim_start().starts_with('#') || (kind == Kind::Owners && pattern_end(line) < line.len()) {
+    if line.trim_start().starts_with('#') || (kind != Kind::Ignore && pattern_end(line) < line.len()) {
         return None;
     }
     let path = line.trim_start().strip_prefix('!').unwrap_or(line.trim_start());
@@ -481,6 +528,8 @@ pub fn owner_at(text: &str, at: usize) -> Option<Span> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const OWNERS: Kind = Kind::Owners(Host::Unknown);
 
     fn problems(kind: Kind, text: &str) -> Vec<(usize, &'static str)> {
         let line = |at: usize| text[..at].matches('\n').count() + 1;
@@ -531,30 +580,77 @@ mod tests {
 
     #[test]
     fn owners() {
-        let text = "* @all\n/docs/ @docs a@b.c # note\n\n[Backend] @back\n/api/ @org/api\nsrc/ @\n!x @y\n/x nobody\n";
-        assert_eq!(problems(Kind::Owners, text), [(6, "owner"), (7, "owners-negation"), (8, "owner")]);
-        let rules = parse(Kind::Owners, text);
+        let text = "* @all\n/docs/ @docs a@b.c # note\n\n[Backend] @back\n/api/ @org/api\nsrc/ @\n/x nobody\n";
+        assert_eq!(problems(OWNERS, text), [(6, "owner"), (7, "owner")]);
+        let rules = parse(OWNERS, text);
         assert_eq!(rules.owners().into_iter().collect::<Vec<_>>(), ["@all", "@docs", "@org/api", "a@b.c"]);
         assert_eq!(
-            problems(Kind::Owners, "/docs/ @a\n*.md @b\n* @c\n"),
+            problems(OWNERS, "/docs/ @a\n*.md @b\n* @c\n"),
             [(1, "overridden-owners"), (2, "overridden-owners")]
         );
         // Another section asks its own owners.
-        assert_eq!(problems(Kind::Owners, "[A]\n/docs/ @a\n[B]\n* @c\n"), []);
+        assert_eq!(problems(OWNERS, "[A]\n/docs/ @a\n[B]\n* @c\n"), []);
+        // Two headings of one name are one section.
+        let again = "[Docs]\n/docs/ @a\n[B]\n/b/ @b\n^[docs][2]\n* @c\n";
+        assert_eq!(problems(OWNERS, again), [(2, "overridden-owners")]);
+    }
+
+    #[test]
+    fn the_reader_of_owners_is_told_by_their_syntax() {
+        for text in ["[Docs]\n* @a\n", "\u{feff}^[Тесты]\r\n", "[Docs][2] @a", "* @a @@maintainer\n"] {
+            assert_eq!(host(text), Host::GitLab, "{text:?}");
+        }
+        for text in ["", "* @a\n!/x/\n", "[ab]*.rb @a\n", "# [Docs]\n* @a # @@maintainer\n", "* @@\n"] {
+            assert_eq!(host(text), Host::Unknown, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn exclusions_are_wrong_on_github_only() {
+        let text = "* @all\n!/generated/\n";
+        assert_eq!(problems(Kind::Owners(Host::GitHub), text), [(2, "owners-negation")]);
+        assert_eq!(problems(Kind::Owners(Host::GitLab), text), []);
+        assert_eq!(problems(Kind::Owners(Host::Unknown), text), []);
+    }
+
+    /// The examples of GitLab's documentation.
+    #[test]
+    fn exclusions_hold_for_their_section() {
+        let gitlab = |text: &str| problems(Kind::Owners(Host::GitLab), text);
+        // An excluded file cannot be taken back, whichever rule comes first.
+        assert_eq!(
+            gitlab("[Ruby]\n*.rb @ruby-team\n!/config/**/*.rb\n/config/routes.rb @ops\n"),
+            [(4, "overridden-owners")]
+        );
+        assert_eq!(gitlab("* @a\n!*.rb\n/special/*.rb @b\n"), [(3, "overridden-owners")]);
+        assert_eq!(gitlab("/gen/api/ @a\n!/gen/\n"), [(1, "overridden-owners")]);
+        assert_eq!(gitlab("[Ruby]\n*.rb @a\n!/config/**/*.rb\n\n[Config]\n/config/ @ops\n"), []);
+        let message = &parse(Kind::Owners(Host::GitLab), "/gen/ @a\n!/gen/\n").problems()[0].message;
+        assert_eq!(
+            message,
+            "`!/gen/` on line 2 excludes the same files from the section: these owners are never asked"
+        );
+        // While the reader is not known, `!` is not taken to work.
+        assert_eq!(problems(OWNERS, "/gen/api/ @a\n!/gen/\n"), []);
+
+        let rules = parse(Kind::Owners(Host::GitLab), "[A]\n/src/ @a\n!/src/gen/\n[B]\n/src/ @b\n");
+        let [first, _, second] = &rules.rules[..] else { panic!("three rules") };
+        assert!(rules.takes(first, "src/main.rs") && !rules.takes(first, "src/gen/x/a.rs"));
+        assert!(rules.takes(second, "src/gen/x/a.rs"));
     }
 
     #[test]
     fn unmatched_rules() {
         let files: Vec<String> = ["docs/a.md", "docs/x/b.md", "src/main.rs"].map(String::from).into();
         let none = |text: &str| -> Vec<String> {
-            let rules = parse(Kind::Owners, text);
+            let rules = parse(OWNERS, text);
             rules.unmatched(&files, &|| false).into_iter().map(|r| r.pattern.clone()).collect()
         };
         assert_eq!(
             none("* @a\n/docs/ @a\n/doc/ @a\nx/ @a\n*.py @a\n/src/*.rs @a\n/src/*.md @a\nmain.rs @a\n"),
             ["/doc/", "*.py", "/src/*.md"]
         );
-        let direct = parse(Kind::Owners, "docs/* @a");
+        let direct = parse(OWNERS, "docs/* @a");
         assert!(direct.rules[0].takes("docs/a.md") && !direct.rules[0].takes("docs/x/b.md"));
     }
 
@@ -638,7 +734,7 @@ mod tests {
         assert_eq!(path_at(Kind::Ignore, "a\n!/src/ma", 10), Some(("src".into(), 8..10)));
         assert_eq!(path_at(Kind::Ignore, "do", 2), Some((".".into(), 0..2)));
         assert_eq!(path_at(Kind::Ignore, "*/a", 3), None);
-        assert_eq!(path_at(Kind::Owners, "/a @b", 5), None);
+        assert_eq!(path_at(OWNERS, "/a @b", 5), None);
         assert_eq!(owner_at("/a @b", 5), Some(3..5));
         assert_eq!(owner_at("/a", 2), None);
     }

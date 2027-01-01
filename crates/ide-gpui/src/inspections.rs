@@ -3,11 +3,10 @@
 //! check the IDE runs itself. The profile in effect drops disabled inspections and remaps severities
 //! before the editor and the Problems view show them.
 
-use ide_core::settings::{InspectionLevel, InspectionOverride, Settings};
-use ide_core::{Diagnostic, Severity};
-use std::collections::BTreeMap;
+use ide_core::Diagnostic;
+use ide_core::settings::{InspectionLevel, Settings};
 
-pub type Profile = BTreeMap<String, InspectionOverride>;
+pub use ide_host::inspections::{Profile, severity};
 
 /// A check the IDE runs itself: id, the producer its diagnostics arrive under, name, group, the
 /// level when the profile sets none, whether it is on when the profile does not say.
@@ -106,6 +105,48 @@ pub const BUILTINS: &[Builtin] = &[
         crate::workflowneeds::CYCLIC,
         "Cyclic job dependency",
         "GitHub Actions",
+        Some(InspectionLevel::Error),
+    ),
+    builtin(
+        "builtin:github-workflow-missing-uses",
+        ide_formats::ci::github::MISSING_USES,
+        "Missing local action or workflow",
+        "GitHub Actions",
+        Some(InspectionLevel::Error),
+    ),
+    builtin(
+        "builtin:github-workflow-undefined-property",
+        ide_formats::ci::github::UNDEFINED_PROPERTY,
+        "Undefined context property",
+        "GitHub Actions",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:gitlab-ci-undefined-stage",
+        ide_formats::ci::gitlab::UNDEFINED_STAGE,
+        "Undefined stage",
+        "GitLab CI",
+        Some(InspectionLevel::Error),
+    ),
+    builtin(
+        "builtin:gitlab-ci-undefined-job",
+        ide_formats::ci::gitlab::UNDEFINED_JOB,
+        "Undefined job",
+        "GitLab CI",
+        Some(InspectionLevel::Error),
+    ),
+    builtin(
+        "builtin:gitlab-ci-undefined-reference",
+        ide_formats::ci::gitlab::UNDEFINED_REFERENCE,
+        "Unresolved '!reference'",
+        "GitLab CI",
+        Some(InspectionLevel::Error),
+    ),
+    builtin(
+        "builtin:gitlab-ci-cyclic-jobs",
+        ide_formats::ci::gitlab::CYCLIC,
+        "Cyclic job dependency",
+        "GitLab CI",
         Some(InspectionLevel::Error),
     ),
     builtin(
@@ -882,16 +923,6 @@ pub fn option(profile: &Profile, producer: &str, key: &str) -> bool {
     own.unwrap_or_else(|| builtin.options.iter().any(|(k, _, on)| *k == key && *on))
 }
 
-/// The editor severity a highlighting level is shown with.
-pub fn severity(level: InspectionLevel) -> Severity {
-    match level {
-        InspectionLevel::Error => Severity::Error,
-        InspectionLevel::Warning | InspectionLevel::ServerProblem => Severity::Warning,
-        InspectionLevel::WeakWarning | InspectionLevel::Typo => Severity::Info,
-        InspectionLevel::None => Severity::Hint,
-    }
-}
-
 /// The overrides of the profile in effect.
 pub fn profile_of(settings: &Settings) -> Profile {
     settings.inspections.active().clone()
@@ -906,25 +937,21 @@ pub fn is_on(profile: &Profile, producer: &str) -> bool {
 }
 
 pub fn apply(profile: &Profile, producer: &str, items: &[Diagnostic]) -> Vec<Diagnostic> {
-    let base = producer_id(producer);
-    let own = profile.get(&base);
     if !is_on(profile, producer) {
         return Vec::new();
     }
-    let fallback = by_producer(producer).and_then(|b| b.level);
-    items
-        .iter()
-        .filter_map(|d| {
-            let code = d.code.as_ref().and_then(|c| profile.get(&format!("{base}:{c}")));
-            if code.and_then(|c| c.enabled) == Some(false) {
-                return None;
-            }
-            let level = code.and_then(|c| c.severity).or(own.and_then(|o| o.severity)).or(fallback);
-            let mut d = d.clone();
-            if let Some(level) = level {
-                d.severity = severity(level);
-            }
-            Some(d)
-        })
-        .collect()
+    ide_host::inspections::apply(profile, &producer_id(producer), default_level(producer), items.iter().cloned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_host_knows_its_inspections_as_they_are_listed_here() {
+        for (producer, id, level) in ide_host::formats::INSPECTIONS {
+            let listed = by_producer(producer).unwrap();
+            assert_eq!((listed.id, listed.level, listed.enabled), (id, Some(level), true));
+        }
+    }
 }

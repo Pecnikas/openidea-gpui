@@ -1,5 +1,5 @@
 //! `package.json` dependency versions and npm registry metadata.
-use super::ManifestDependency;
+use super::{DependencyUpdate, ManifestDependency};
 
 /// Top-level objects whose string values are version ranges.
 const SECTIONS: [&str; 4] = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies"];
@@ -31,6 +31,34 @@ enum Frame {
 /// being edited (an unclosed string ends at the line end). Aliases (`npm:`), paths, URLs
 /// and workspace protocols are not versions.
 pub fn dependency_at(text: &str, offset: u32) -> Option<ManifestDependency> {
+    dependencies(text).into_iter().find(|d| d.from <= offset && offset <= d.to)
+}
+
+/// A requirement that leaves out the newest of `versions`, with the newer one written the same way. Ranges of more
+/// than one part, tags and `1.x` are left alone: what they should become is not for the IDE to say.
+pub fn update(requirement: &str, versions: &[String]) -> Option<DependencyUpdate> {
+    let written = requirement.trim();
+    let digits = written.trim_start_matches(['^', '~', '=', 'v']).trim_start();
+    let parts = digits.split('.').count();
+    if parts > 3 || digits.contains([' ', '|', ',', '*', 'x', 'X', '<', '>']) {
+        return None;
+    }
+    let operator = &written[..written.len() - digits.len()];
+    // A full version is that one only, a part of one is a range.
+    let meant = match (operator.trim_end_matches(['v', ' ']), parts) {
+        ("", 1) => "^",
+        ("", 2) => "~",
+        ("", _) => "=",
+        (own, _) => own,
+    };
+    let found = super::cargo::update(&format!("{meant}{digits}"), versions)?;
+    let newer = found.replacement.trim_start_matches(['^', '~', '=']).trim_start();
+    Some(DependencyUpdate { replacement: format!("{operator}{newer}"), latest: found.latest })
+}
+
+/// The version strings of the dependency sections, in the order of the file.
+pub fn dependencies(text: &str) -> Vec<ManifestDependency> {
+    let mut out = Vec::new();
     // Each container with the key it is the value of.
     let mut stack: Vec<(Frame, Option<String>)> = Vec::new();
     let mut pos = 0u32;
@@ -92,12 +120,10 @@ pub fn dependency_at(text: &str, offset: u32) -> Option<ManifestDependency> {
                 match stack.last_mut() {
                     Some((Frame::Object { key, value }, _)) if *value => {
                         if in_section
-                            && from <= offset
-                            && offset <= to
                             && let Some(package) = key.as_deref().filter(|k| package_name(k))
                             && !content.contains([':', '/'])
                         {
-                            return Some(ManifestDependency {
+                            out.push(ManifestDependency {
                                 package: package.to_owned(),
                                 requirement: content,
                                 from,
@@ -113,7 +139,23 @@ pub fn dependency_at(text: &str, offset: u32) -> Option<ManifestDependency> {
             _ => {}
         }
     }
-    None
+    out
+}
+
+/// Whether `package` comes from registry.npmjs.org by these `.npmrc` texts: neither it nor its scope has another
+/// registry, whose packages are nobody else's business.
+pub fn is_public(package: &str, npmrc: &[String]) -> bool {
+    let scope = package.strip_prefix('@').and_then(|rest| rest.split('/').next());
+    let mut settings = npmrc.iter().flat_map(|text| text.lines()).filter_map(|line| line.split_once('='));
+    settings.all(|(key, url)| {
+        let own = match key.trim().strip_suffix("registry") {
+            Some("") => true,
+            Some(of) => of.strip_suffix(':').and_then(|s| s.strip_prefix('@')).is_some_and(|s| Some(s) == scope),
+            None => false,
+        };
+        let host = url.trim().trim_matches(['"', '\'']).trim_start_matches("https://").split('/').next();
+        !own || host == Some("registry.npmjs.org")
+    })
 }
 
 /// Registry URL path of a package (`@scope/name` → `@scope%2fname`).
@@ -146,6 +188,49 @@ mod tests {
     fn at(text: &str) -> Option<ManifestDependency> {
         let offset = text.split_once('|').unwrap().0.encode_utf16().count() as u32;
         dependency_at(&text.replace('|', ""), offset)
+    }
+
+    #[test]
+    fn a_newer_version_is_written_as_the_old_one() {
+        let versions = ["19.1.0", "19.0.0", "18.3.1"].map(String::from);
+        for (requirement, expected) in [
+            ("^18.2.0", Some("^19.1.0")),
+            ("~19.0.0", Some("~19.1.0")),
+            ("18.2.0", Some("19.1.0")),
+            ("v18.2.0", Some("v19.1.0")),
+            ("18", Some("19")),
+            ("18.2", Some("19.1")),
+            ("^19.0.0", None),
+            ("19", None),
+            ("19.1.0", None),
+            ("^20.0.0", None),
+            (">=18", None),
+            ("18.x", None),
+            ("*", None),
+            ("", None),
+            ("latest", None),
+            ("^17 || ^18", None),
+        ] {
+            assert_eq!(update(requirement, &versions).map(|u| u.replacement).as_deref(), expected, "{requirement}");
+        }
+    }
+
+    #[test]
+    fn packages_of_another_registry_are_not_public() {
+        let npmrc = |text: &str| [text.to_owned()];
+        assert!(is_public("react", &[]) && is_public("@a/b", &npmrc("registry=https://registry.npmjs.org/\r\n")));
+        assert!(!is_public("react", &npmrc("registry = https://npm.example.com/")));
+        let scoped = npmrc("@acme:registry=https://npm.example.com/\n//npm.example.com/:_authToken=x\n");
+        assert!(!is_public("@acme/ui", &scoped) && is_public("react", &scoped) && is_public("@other/ui", &scoped));
+    }
+
+    #[test]
+    fn every_dependency_is_found_with_windows_line_ends() {
+        let text = "{\r\n  \"description\": \"магазин 😀\",\r\n  \"dependencies\": {\r\n    \"a\": \"^1.0.0\",\r\n    \"b\": \"file:../b\",\r\n    \"c\": \"2";
+        let found = dependencies(text);
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let written = |d: &ManifestDependency| String::from_utf16(&units[d.from as usize..d.to as usize]).unwrap();
+        assert_eq!(found.iter().map(written).collect::<Vec<_>>(), ["^1.0.0", "2"]);
     }
 
     #[test]

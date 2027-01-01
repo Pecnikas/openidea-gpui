@@ -188,6 +188,8 @@ OpenIDEA detects run configurations when the project opens:
 
 In `package.json`, the gutter shows run icons on each `scripts` entry to run or debug it.
 
+The command of a script is coloured as in a shell: programs, options, variables and `&&`. A script that another one runs is a link to it: `npm run x`, `pnpm x`, `yarn x`, `bun run x`, `node --run x`, and the names and patterns of `npm-run-all`, `run-s`, `run-p` and `concurrently`. Go to Declaration, Find Usages and completion work on these names, `build` in `prebuild` and `postbuild` leads to the script they run around, and hovering a name shows its command. A name without a script is a warning. After `yarn` and `pnpm` it can also be a program of a dependency, so it is checked only once `node_modules` is installed. Calls that go to another package (`-w`, `--filter`, `--prefix`) are not checked.
+
 **Run Context Configuration** (`⌃⇧R` / `Ctrl+Shift+F10`) on a source file:
 
 - A test file (`*.test.*`, `*.spec.*`, or anything under `__tests__/`) runs through the closest test script with the file added. The gutter icons on `test`, `it` and `describe` blocks run one test or suite by adding `-t <name>`.

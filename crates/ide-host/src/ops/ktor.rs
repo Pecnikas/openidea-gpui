@@ -58,6 +58,13 @@ fn with_text(sources: &[RouteSource], path: &Path, text: &str) -> Vec<RouteSourc
     others.chain([RouteSource { path: path.to_path_buf().into(), text: text.to_owned() }]).collect()
 }
 
+/// The sources with the text of those that were changed and not saved.
+fn as_open(project: &Project, sources: &[RouteSource]) -> Vec<RouteSource> {
+    let unsaved: HashMap<_, _> = project.documents.unsaved_texts(kotlin_or_java).into_iter().collect();
+    let text = |s: &RouteSource| unsaved.get(&s.path.0).unwrap_or(&s.text).clone();
+    sources.iter().map(|s| RouteSource { path: s.path.clone(), text: text(s) }).collect()
+}
+
 /// Where the string at `pos` leads; none when it is nothing of these and the usual request has to answer.
 pub(crate) async fn definition(host: &Host, window: &str, doc: DocId, pos: Pos) -> Option<Vec<Location>> {
     let project = host.project(window).ok()?;
@@ -101,12 +108,12 @@ async fn in_code(
     let code = routes::code(host, window).await?;
     let endpoints = routes::project_endpoints(host, window).await?;
     host.blocking(move || {
-        let kotlin = with_text(&code.kotlin, &path, &text);
+        let kotlin = with_text(&as_open(&project, &code.kotlin), &path, &text);
         if let Some(key) = routes::config::key_at(&kotlin, &path, offset) {
             let found = places_from(&project, &code, &path, &render_path(&key));
             return Ok(found.into_iter().map(|(_, p)| Location::file(p.path, p.range)).collect());
         }
-        let jvm = with_text(&code.jvm, &path, &text);
+        let jvm = with_text(&as_open(&project, &code.jvm), &path, &text);
         let found = routes::reach::targets(&kotlin, &jvm, &endpoints, &path, offset);
         Ok(found.into_iter().map(|(path, range)| Location::file(path, range)).collect())
     })
@@ -121,9 +128,9 @@ async fn module_function(
     path: PathBuf,
     pos: Pos,
 ) -> IdeResult<Vec<Location>> {
-    let conf = path.clone();
+    let (conf, own) = (path.clone(), project.clone());
     let named = move || {
-        let layers = Layers::load(&conf, &Files(&project), &|| false);
+        let layers = Layers::load(&conf, &Files(&own), &|| false);
         let own = layers.places(MODULES).into_iter().filter(|p| p.path == conf).flat_map(|p| p.elements);
         let at = own.into_iter().find(|e| e.range.start <= pos && pos <= e.range.end);
         Ok(at.and_then(|e| e.text))
@@ -131,7 +138,7 @@ async fn module_function(
     let Some(name) = host.blocking(named).await? else { return Ok(Vec::new()) };
     let code = routes::code(host, window).await?;
     host.blocking(move || {
-        let found = routes::config::module_function(&code.kotlin, &name, &routes::module_of(&path));
+        let found = routes::config::module_function(&as_open(&project, &code.kotlin), &name, &routes::module_of(&path));
         Ok(found.into_iter().map(|(path, range)| Location::file(path, range)).collect())
     })
     .await
@@ -162,7 +169,7 @@ pub(crate) async fn config_uses(host: &Host, window: &str, doc: DocId, pos: Pos)
                     found.iter().any(|(_, p)| p.path == path)
                 })
             };
-            let uses = routes::config::uses(&code.kotlin, &key);
+            let uses = routes::config::uses(&as_open(&project, &code.kotlin), &key);
             Ok(uses.into_iter().filter(|u| reads(&u.path)).map(|u| Location::file(u.path, u.range)).collect())
         });
         uses.await.ok()

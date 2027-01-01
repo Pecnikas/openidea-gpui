@@ -2,6 +2,7 @@
 //! server knows only as text: contexts, their properties from the file itself, and functions; and where the file itself
 //! declares what a name in them stands for.
 
+use ide_formats::ci::github::PROPERTIES;
 use regex::Regex;
 use std::ops::Range;
 use std::path::Path;
@@ -35,21 +36,6 @@ pub struct Completion {
     pub range: Range<usize>,
     pub items: Vec<Item>,
 }
-
-/// The properties GitHub defines itself, by the path of the object that has them.
-const PROPERTIES: [(&str, &str); 5] = [
-    (
-        "github",
-        "action action_path action_ref action_repository action_status actor actor_id api_url base_ref env event \
-         event_name event_path graphql_url head_ref job path ref ref_name ref_protected ref_type repository \
-         repository_id repository_owner repository_owner_id repositoryUrl retention_days run_attempt run_id run_number \
-         secret_source server_url sha token triggering_actor workflow workflow_ref workflow_sha workspace",
-    ),
-    ("job", "check_run_id container services status workflow_file_path workflow_ref workflow_repository workflow_sha"),
-    ("job.container", "id network"),
-    ("runner", "arch debug environment name os temp tool_cache"),
-    ("strategy", "fail-fast job-index job-total max-parallel"),
-];
 
 /// The contexts of the values under a key path, the first match first, from "Context availability" in GitHub's
 /// documentation.

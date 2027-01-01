@@ -498,3 +498,97 @@ async fn edits_and_checks_do_not_block_each_other() {
     });
     tokio::time::timeout(Duration::from_secs(60), edits).await.expect("a deadlock").unwrap();
 }
+
+const MAPPED: &str = "[[jsonSchemas]]\nname = \"Event\"\nschema = \"event.json\"\nfiles = [\"*.jsonl\"]\n";
+const EVENT: &str = r#"{"properties": {"id": {"type": "integer", "description": "Its number"}}, "required": ["id"]}"#;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn records_are_checked_line_by_line() {
+    let text = "\u{feff}{\"имя\": \"Ж\", \"n\": 1}\r\n\r\n{\"имя\": \"Ж\" \"n\": 2}\r\n{\"n\": 3";
+    let f = Fixture::new(&[("log.ndjson", text), ("log.jsonl", "{}\n{\"id\": \"x\"}\n"), ("event.json", EVENT)]);
+    let doc = f.show("log.ndjson").await;
+    f.problems("log.ndjson", &["Expected comma.", "The last record is not complete yet."]).await;
+    let at = f.events.lock().last().unwrap().1[0].range;
+    assert_eq!((at.start, at.end), (Pos::new(2, 10), Pos::new(2, 11)));
+    // Keys of the other records, and an edit that settles one line.
+    edit(&f.host.project("main").unwrap(), doc, "{\"имя\": \"Ж\", \"n\": 1}\n{\"\"}\n");
+    f.problems("log.ndjson", &["Colon expected."]).await;
+    assert_eq!(f.completion(doc, 1, 2).await, ["имя", "n"]);
+    let hover = ops::lsp::lsp_hover(&f.host, "main", RequestId::next(), doc, Pos::new(0, 0)).await.unwrap().unwrap();
+    assert_eq!(hover.contents.value, "```json\n{\n  \"имя\": \"Ж\",\n  \"n\": 1\n}\n```");
+    // A file that no mapping names has no schema.
+    f.show("log.jsonl").await;
+    f.problems("log.jsonl", &[]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mapped_schema_describes_every_record() {
+    let text = "{\"id\": 1}\n{\"id\": \"x\"}\n\n{}\n";
+    let f = Fixture::new(&[("log.jsonl", text), ("event.json", EVENT), (".openidea/settings.toml", MAPPED)]);
+    let doc = f.show("log.jsonl").await;
+    f.problems("log.jsonl", &["Incorrect type. Expected \"integer\".", "Missing property \"id\"."]).await;
+    let schemas = ops::yaml::schemas(&f.host, "main", doc, false).await.unwrap().unwrap();
+    assert_eq!(schemas.iter().map(|s| s.label()).collect::<Vec<_>>(), ["Event"]);
+    let project = f.host.project("main").unwrap();
+    edit(&project, doc, "{\"id\": 1}\n{\"id\": 2}\n\n{|}\n".replace('|', "").as_str());
+    f.problems("log.jsonl", &["Missing property \"id\"."]).await;
+    assert_eq!(f.completion(doc, 3, 1).await, ["id"]);
+    // The schema changed: lines nobody touched are wrong now.
+    let schema = f.root.join("event.json");
+    std::fs::write(&schema, EVENT.replace("integer", "string")).unwrap();
+    let later = std::time::SystemTime::now() + Duration::from_secs(5);
+    std::fs::File::options().write(true).open(&schema).unwrap().set_modified(later).unwrap();
+    edit(&project, doc, "{\"id\": 1}\n{\"id\": 2}\n\n{\"id\": \"a\"}\n");
+    let wrong = "Incorrect type. Expected \"string\".";
+    f.problems("log.jsonl", &[wrong, wrong]).await;
+}
+
+/// A log is written by another program while it is open, also one too large to be edited.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_growing_log_of_any_size_is_checked() {
+    use std::io::Write;
+    for (name, megabytes) in [("small.jsonl", 0), ("large.jsonl", 6), ("huge.jsonl", 51)] {
+        let f = Fixture::new(&[("README.md", "")]);
+        let path = f.root.join(name);
+        std::fs::write(&path, format!("{{\"a\": \"{}\"}}\n{{\"a\": 1,}}\n", "x".repeat(megabytes << 20))).unwrap();
+        let doc = f.show(name).await;
+        f.problems(name, &["Trailing comma."]).await;
+        let project = f.host.project("main").unwrap();
+        let grow = |more: &str| {
+            std::fs::File::options().append(true).open(&path).unwrap().write_all(more.as_bytes()).unwrap();
+            project.documents.on_disk_changed(std::slice::from_ref(&path));
+        };
+        grow("{\"msg\": \"нача");
+        f.problems(name, &["Trailing comma.", "The last record is not complete yet."]).await;
+        grow("ло\"}\n");
+        f.problems(name, &["Trailing comma."]).await;
+        grow("{\"msg\": }\n");
+        f.problems(name, &["Trailing comma.", "Value expected."]).await;
+        let line = f.events.lock().last().unwrap().1[1].range.start.line;
+        assert_eq!(line, 3, "{name}");
+        ops::doc::doc_close(&f.host, "main", doc).await.unwrap();
+        f.problems(name, &[]).await;
+        assert_eq!(f.state().documents, 0, "{name}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_record_is_formatted_on_its_line() {
+    let f = Fixture::new(&[("a.jsonl", "{\"a\" :  1}  \n{\"b\": }\n"), ("b.jsonl", "{\"a\": 1}\n{\"a\":1}\n")]);
+    let options = || ide_lsp::types::FormatOptions { tab_size: 2, insert_spaces: true, on_save: false, tool: None };
+    let doc = f.show("a.jsonl").await;
+    let edits = ops::lsp::lsp_format(&f.host, "main", doc, None, options()).await.unwrap();
+    assert!(
+        !edits.is_empty() && edits.iter().all(|e| e.range.end.line == 0 && !e.new_text.contains('\n')),
+        "{edits:?}"
+    );
+    let tidy = f.show("b.jsonl").await;
+    assert_eq!(ops::lsp::lsp_format(&f.host, "main", tidy, None, options()).await.unwrap(), []);
+    let outline = ops::doc::commands::doc_outline(&f.host, "main", tidy).await.unwrap();
+    assert_eq!(outline.iter().map(|i| i.name.as_str()).collect::<Vec<_>>(), ["1", "2"]);
+    assert!(ops::doc::commands::doc_folding(&f.host, "main", tidy).await.unwrap().is_empty());
+    // Of a longer file the first records are listed, not the keys of them all.
+    std::fs::write(f.root.join("c.jsonl"), "{\"a\": {\"b\": 1}}\n".repeat(260_000)).unwrap();
+    let long = f.show("c.jsonl").await;
+    assert_eq!(ops::doc::commands::doc_outline(&f.host, "main", long).await.unwrap().len(), 501);
+}

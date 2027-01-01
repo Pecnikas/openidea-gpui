@@ -22,7 +22,7 @@ use super::{
     highlighter::{INJECTION_PARSE_TIMEOUT, parse_input_bytes},
 };
 
-pub(crate) fn input_highlighter_factory() -> InputHighlighterFactory {
+pub fn input_highlighter_factory() -> InputHighlighterFactory {
     Rc::new(|language| {
         LanguageRegistry::singleton()
             .has_parser(language)

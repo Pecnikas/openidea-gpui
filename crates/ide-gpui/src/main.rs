@@ -96,6 +96,9 @@ fn main() {
     #[cfg(windows)]
     attached.detach();
     gpui_kit::application().with_assets(ide_gpui::icons::Assets).run(move |cx| {
+        // Before the first window: the taskbar groups all windows, and a pinned button, by this id.
+        #[cfg(windows)]
+        cx.set_app_identity(IDENTITY, "OpenIDEA GPUI");
         gpui_kit::init(cx);
         if let Err(e) = Backend::init(cx, dirs) {
             eprintln!("cannot start the backend: {e}");

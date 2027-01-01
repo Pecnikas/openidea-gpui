@@ -357,7 +357,7 @@ pub async fn web_sass_members(host: &Host, window: &str, doc: DocId) -> IdeResul
         if text.is_empty() {
             return Ok(Vec::new());
         }
-        let read = |path: &Path| project.documents.text_of(path).or_else(|| std::fs::read_to_string(path).ok());
+        let read = |path: &Path| super::string_keys::text_of(&project, path);
         let found = sass_members::visible(&text, &snap.path, indented, Some(&project.root), &read);
         // Members of one file come in a row, and its text turns each byte range into a position.
         let mut current: Option<(PathBuf, ide_text::Document)> = None;
