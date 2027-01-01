@@ -354,3 +354,23 @@ async fn a_file_too_long_to_be_checked_says_so() {
     let found = f.json("get_file_problems", json!({"filePath": "big.json"})).await;
     assert_eq!(found["tooLarge"], true, "{found}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn json_lines_are_checked_line_by_line_at_any_size() {
+    let good = "{\"a\": 1}\n";
+    // Longer than what is checked of other files, and than what an editor takes for small.
+    let big = format!("{}{{\"a\": }}\n{good}", good.repeat(3 << 20));
+    let many = "{\"a\": }\n".repeat(1500);
+    let f =
+        Fixture::new(&[("a.jsonl", "{\"a\": 1}\n{\"a\" 1}\n[1,\n{}\n"), ("big.jsonl", &big), ("many.ndjson", &many)]);
+    let problems = f.problems("a.jsonl").await;
+    assert_eq!(lines(&problems), [2, 3], "{problems:?}");
+    assert_eq!(problems[0]["lineContent"], "{\"a\" 1}");
+    assert_eq!(brief(&problems), f.shown("a.jsonl").await);
+    assert_eq!(lines(&f.problems("big.jsonl").await), [(3 << 20) + 1]);
+    let checked = f.json("check_files", json!({"filePaths": ["many.ndjson"]})).await["files"][0].clone();
+    assert_eq!(checked["status"], "checkedByIde");
+    assert_eq!(checked["checkedLines"], 1000, "said also when only errors are asked for");
+    let found = f.json("get_file_problems", json!({"filePath": "many.ndjson"})).await;
+    assert_eq!(found["checkedLines"], 1000);
+}

@@ -1,7 +1,7 @@
 //! `check_files`: fresh diagnostics from the language servers and the IDE's own checks right after an
 //! edit, and why a file could not be checked (no server for it, not installed, crashed, misconfigured…).
 
-use super::editors::problem;
+use super::editors::problems;
 use crate::formats::Check;
 use crate::mcp::run::timeout;
 use crate::mcp::tool::{Call, Output, Param, ParamType, Tool};
@@ -31,7 +31,8 @@ server: the IDE checks them itself, by the inspection profile.
 Per file, `status` says what the problems are worth:
 - checked: every server answered; `problems` is complete (empty means no problems).
 - checkedByIde: the IDE checked the whole file itself, no server is needed. With `missingSchema`, the JSON Schema at \
-that address could not be loaded, and only the rest was checked. Some inspections run only in the editor (Maven \
+that address could not be loaded, and only the rest was checked. With `checkedLines`, only so many lines of a JSON \
+Lines file were, as it is very long or has too many problems. Some inspections run only in the editor (Maven \
 models, EditorConfig values, tables of contents): get_file_problems has those of an open file.
 - tooLarge: the IDE checks files of this kind itself, but not one this long: nothing was checked.
 - incomplete: some server or the IDE's own check was still analysing when the wait ended, or could not check; call \
@@ -109,13 +110,8 @@ async fn check_one(call: &Call, path: PathBuf, limit: Duration, errors_only: boo
                 })
                 .collect();
             out["status"] = file_status(&check).into();
-            out["problems"] = check
-                .diagnostics
-                .iter()
-                .filter(|d| !errors_only || d.severity == Severity::Error)
-                .map(|d| problem(d.clone(), &text))
-                .collect::<Vec<_>>()
-                .into();
+            let wanted = check.diagnostics.iter().filter(|d| !errors_only || d.severity == Severity::Error);
+            out["problems"] = problems(wanted.cloned(), &text).into();
             if let Some(own) = own {
                 report_own(&mut out, own, &check, errors_only);
             }
@@ -135,14 +131,17 @@ async fn check_one(call: &Call, path: PathBuf, limit: Duration, errors_only: boo
 /// Adds what the IDE's own check says to `out`, which has the answers of `servers`.
 fn report_own(out: &mut Value, own: Check, servers: &DocumentCheck, errors_only: bool) {
     out["status"] = own_status(&own, servers).into();
+    if let Some(lines) = own.checked_lines {
+        out["checkedLines"] = lines.into();
+    }
     if let Some(url) = own.missing_schema {
         out["missingSchema"] = url.into();
     }
     let wanted = own.problems.into_iter().filter(|d| !errors_only || d.severity == Severity::Error);
-    let found = wanted.map(|d| problem(d, &own.text));
+    let found = problems(wanted, &own.text);
     match out["problems"].as_array_mut() {
         Some(problems) => problems.extend(found),
-        None => out["problems"] = found.collect::<Vec<_>>().into(),
+        None => out["problems"] = found.into(),
     }
 }
 

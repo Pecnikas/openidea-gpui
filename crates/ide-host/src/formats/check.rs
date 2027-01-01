@@ -3,7 +3,7 @@
 use super::{Formats, MAX_BYTES, Snapshot, ci, diagnostic, markdown, needs};
 use crate::inspections::{Profile, apply};
 use ide_core::settings::InspectionLevel;
-use ide_core::{CancellationToken, Diagnostic};
+use ide_core::{CancellationToken, Diagnostic, LanguageId};
 use ide_formats::Format;
 use ide_formats::ci::{Problem, github, gitlab};
 use ide_formats::value::Node;
@@ -39,6 +39,8 @@ pub struct Check {
     pub finished: bool,
     /// The file is longer than what is checked.
     pub too_large: bool,
+    /// The lines before the place where the check stopped, in a JSON Lines file with too much to report or to read.
+    pub checked_lines: Option<u32>,
     /// Whether the format of the file is checked, and not only the names in a CI pipeline next to a server.
     pub whole: bool,
     /// The schema that describes the file and could not be loaded: nothing was checked against it.
@@ -94,20 +96,27 @@ impl Formats {
         if path.to_str().is_some_and(ide_core::is_virtual_uri) {
             return None;
         }
+        // Of JSON Lines as much is read as the check takes.
+        let any_size = |language: &LanguageId| Format::of(language.as_str(), path) == Some(Format::JsonLines);
         let (text, language) = match self.documents.by_path(path) {
             Some(doc) => {
                 let of = self.documents.text_snapshot(doc).ok()?;
-                ((!of.large && of.text.len() <= MAX_BYTES).then_some(of.text), of.language)
-            }
-            None if !std::fs::metadata(path).is_ok_and(|m| m.is_file()) => return None,
-            None if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_BYTES as u64) => {
-                (None, self.documents.language_of(path, None).language)
+                let fits = !of.large && of.text.len() <= MAX_BYTES || any_size(&of.language);
+                (fits.then_some(of.text), of.language)
             }
             None => {
-                let loaded = self.documents.load_file(path).ok().filter(|l| !l.binary)?;
-                let text = ide_text::normalize_line_endings(&loaded.text).into_owned();
-                let language = self.documents.language_of(path, Some(&text)).language;
-                ((!loaded.too_large && !loaded.large).then_some(text), language)
+                let size = std::fs::metadata(path).ok().filter(|m| m.is_file())?.len();
+                let named = self.documents.language_of(path, None).language;
+                let fits = size <= MAX_BYTES as u64 || any_size(&named);
+                match fits.then(|| self.documents.load_file(path)) {
+                    Some(Ok(loaded)) if loaded.binary => return None,
+                    Some(Ok(loaded)) => {
+                        let text = ide_text::normalize_line_endings(&loaded.text).into_owned();
+                        let language = self.documents.language_of(path, Some(&text)).language;
+                        ((!loaded.large || any_size(&language)).then_some(text), language)
+                    }
+                    _ => (None, named),
+                }
             }
         };
         let format = self.serves(path, &language);
@@ -129,7 +138,16 @@ impl Formats {
         let whole = format.is_some();
         let Some(text) = text else {
             let (problems, missing_schema, text) = Default::default();
-            return Some(Check { problems, finished: false, too_large: true, whole, missing_schema, text, format });
+            return Some(Check {
+                problems,
+                finished: false,
+                too_large: true,
+                checked_lines: None,
+                whole,
+                missing_schema,
+                text,
+                format,
+            });
         };
         let of = text.clone();
         let stop = cancel.child_token();
@@ -157,9 +175,11 @@ impl Formats {
         };
         let finished = done.is_some();
         let (problems, missing_schema) = done.unwrap_or_default();
+        let stopped = problems.iter().find(|d| d.code.as_deref() == Some("not-checked"));
+        let checked_lines = stopped.map(|d| d.range.start.line);
         let profile = self.settings.read_effective(|s| s.inspections.active().clone());
         let problems = inspected(&profile, problems);
-        Some(Check { problems, finished, too_large: false, whole, missing_schema, text, format })
+        Some(Check { problems, finished, too_large: false, checked_lines, whole, missing_schema, text, format })
     }
 
     /// The names of a CI pipeline that stand for nothing; the window looks for them with the same functions.
