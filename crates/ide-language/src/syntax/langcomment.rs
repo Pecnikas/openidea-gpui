@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use tree_sitter::Node;
 
+mod declared;
 mod gosql;
 mod gostrings;
 mod rustgenerics;
@@ -643,6 +644,7 @@ pub fn sql_tokens(language: &str, root: Node, text: &str) -> Vec<(Range<usize>, 
     found
 }
 
+pub use declared::{Declared, declared_names};
 pub use rustgenerics::{Generic, rust_generics};
 pub use ruststrings::rust_doc_code;
 
