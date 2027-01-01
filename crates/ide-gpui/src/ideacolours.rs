@@ -71,6 +71,9 @@ fn differences(language: &str, table: &str) -> Vec<String> {
         if note.starts_with("not ours:") {
             continue;
         }
+        // What the editor has instead of IDEA's colours, by decision of the project's owner.
+        let (note, own) = note.split_once(" => ").map_or((note, None), |(note, own)| (note, own.split_once(" / ")));
+        let (dark, light) = own.unwrap_or((dark, light));
         let text = std::fs::read_to_string(fixtures.join(file)).unwrap().replace("\r\n", "\n");
         let at = text.find(line).unwrap_or_else(|| panic!("{file}: {line}")) + line.find(word).unwrap();
         for (is_dark, want) in [(true, dark), (false, light)] {
@@ -89,6 +92,10 @@ fn differences(language: &str, table: &str) -> Vec<String> {
                     found.map(|(_, style)| style)
                 }
             };
+            if let Some(color) = own.and_then(|_| style?.color) {
+                let island = theme::Palette::of(is_dark).island;
+                assert!(theme::contrast(color, island) >= 4.5, "{file}: {word}");
+            }
             let (have, want) = (shown(style, &plain), wanted(want, &plain));
             if have != want {
                 let name = if is_dark { "dark" } else { "light" };
@@ -97,6 +104,49 @@ fn differences(language: &str, table: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// The colour of `word` in a text of `language` in Islands Dark.
+fn dark(language: &str, text: &str, word: &str) -> String {
+    crate::syntax::register_grammars();
+    let theme = theme::config(true).highlight.unwrap();
+    let at = text.find(word).unwrap();
+    let found = styles(language, text, &theme).into_iter().find(|(r, _)| r.contains(&at));
+    shown(found.map(|(_, style)| style), "#bcbec4")
+}
+
+#[test]
+fn a_script_in_html_has_the_colours_of_its_language() {
+    let text = "<p></p><script>document.getElementById(\"app\"); list.hidden = false;</script>\n";
+    for (word, color) in [
+        ("<p", "#d5b778"),
+        ("(\"app", "#bcbec4"),
+        ("; list", "#bcbec4"),
+        (".hidden", "#bcbec4"),
+        ("hidden", "#c77dbb"),
+        ("false", "#cf8e6d"),
+        ("getElementById", "#56a8f5"),
+        ("document", "#c77dba italic"),
+    ] {
+        assert_eq!(dark("html", text, word), color, "{word}");
+    }
+}
+
+#[test]
+fn names_have_one_colour_where_they_are_declared_and_used() {
+    let java = "class Cart<T extends Line> { static final int MAX_LINES = 1; T first; int f() { return MAX_LINES; } }";
+    for (word, color) in [
+        ("T extends", "#16baac"),
+        ("T first", "#16baac"),
+        ("MAX_LINES =", "#c77dbb italic"),
+        ("MAX_LINES;", "#c77dbb italic"),
+    ] {
+        assert_eq!(dark("java", java, word), color, "{word}");
+    }
+    let go = "package a\n\nconst maxOrders = 1\n\nfunc f() int { return maxOrders }\n";
+    for word in ["maxOrders =", "maxOrders }"] {
+        assert_eq!(dark("go", go, word), "#c77dbb italic", "{word}");
+    }
 }
 
 macro_rules! tables {

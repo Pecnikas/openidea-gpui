@@ -1,6 +1,7 @@
 # go in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
 # file	line	word	IDEA key	Islands Dark	Islands Light	note
 go-app/internal/store/store.go	package store	package	DEFAULT_KEYWORD	#cf8e6d	#0033b3	
+go-app/internal/store/queries.go	const bookColumns = 	bookColumns	GO_PACKAGE_LOCAL_CONSTANT	?	#871094	
 go-app/internal/store/store.go	errors.New("note not found")	"note	DEFAULT_STRING	#6aab73	#067d17	
 go-app/internal/store/store.go	func New() *Store {	func	DEFAULT_KEYWORD	#cf8e6d	#0033b3	
 go-app/internal/store/store.go	func New() *Store {	Store	GO_TYPE_REFERENCE	?	#336ecc	
