@@ -1,0 +1,95 @@
+name: Measure
+on:
+  push:
+    branches: [check/ci-cache]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_STRIP: debuginfo
+jobs:
+  seed:
+    strategy:
+      fail-fast: false
+      matrix:
+        sccache: ["", "1"]
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps: &steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Edit
+        if: matrix.edit != ''
+        run: |
+          echo '// changed' >> crates/${{ matrix.edit }}/src/lib.rs
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: measure${{ matrix.sccache }}
+          save-cache: ${{ github.job == 'seed' }}
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        if: matrix.sccache != ''
+        with:
+          script: |
+            for (const n of ['ACTIONS_RESULTS_URL', 'ACTIONS_RUNTIME_TOKEN', 'ACTIONS_CACHE_SERVICE_V2', 'ACTIONS_CACHE_URL'])
+              core.exportVariable(n, process.env[n] || '');
+      - name: sccache
+        if: matrix.sccache != ''
+        run: |
+          a=x86_64-unknown-linux-musl; [ "$RUNNER_OS" = Linux ] || a=aarch64-apple-darwin
+          curl -fsSL https://github.com/mozilla/sccache/releases/download/v0.23.0/sccache-v0.23.0-$a.tar.gz | tar xz -C "$RUNNER_TEMP"
+          echo "RUSTC_WRAPPER=$RUNNER_TEMP/sccache-v0.23.0-$a/sccache" >> "$GITHUB_ENV"
+          echo "SCCACHE_GHA_ENABLED=on" >> "$GITHUB_ENV"
+          echo "SCCACHE_GHA_VERSION=m1" >> "$GITHUB_ENV"
+      - name: Build
+        run: |
+          start=$(date +%s)
+          cargo test --locked --no-run -p ide-gpui --test ${{ matrix.target || 'everything' }} --timings 2>&1 | tee log
+          echo "MEASURE ${{ runner.os }} sccache='${{ matrix.sccache }}' edit='${{ matrix.edit }}' build $(($(date +%s) - start)) s, $(grep -c Compiling log) crates"
+          ! [ -n "$RUSTC_WRAPPER" ] || $RUSTC_WRAPPER --show-stats
+          .github/timings.sh
+  warm:
+    needs: seed
+    strategy:
+      fail-fast: false
+      matrix:
+        sccache: ["", "1"]
+        os: [ubuntu-24.04, macos-15]
+        edit: ["", ide-gpui, ide-host, ide-core]
+        exclude:
+          - { sccache: "", edit: ide-gpui }
+          - { sccache: "", edit: ide-host }
+          - { sccache: "", edit: ide-core }
+          - { os: macos-15, edit: ide-gpui }
+          - { os: macos-15, edit: ide-host }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps: *steps
+  opt:
+    needs: seed
+    strategy:
+      fail-fast: false
+      matrix:
+        opt: [2, 1, 0]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: measure
+          save-cache: "false"
+      - name: Build and run
+        run: |
+          for p in gpui-base gpui-component gpui-pre; do printf '[profile.dev.package.%s]\nopt-level = %s\n' $p ${{ matrix.opt }} >> .cargo/config.toml; done
+          start=$(date +%s)
+          cargo test --locked --no-run -p ide-gpui --test everything --timings 2>&1 | tail -3
+          echo "MEASURE opt=${{ matrix.opt }} build $(($(date +%s) - start)) s"
+          .github/timings.sh
+          start=$(date +%s)
+          xvfb-run --auto-servernum cargo test --locked -p ide-gpui --test everything no_project 2>&1 | tail -5
+          echo "MEASURE opt=${{ matrix.opt }} no_project $(($(date +%s) - start)) s"
+          t=(--test editor --test commit --test settings --test project_tree --test terminal --test database)
+          for f in "${t[@]}"; do [ "$f" = --test ] || [ -f crates/ide-gpui/tests/$f.rs ] || t=("${t[@]/$f/keymap_contexts}"); done
+          xvfb-run --auto-servernum cargo test --locked --no-fail-fast -p ide-gpui "${t[@]}" 2>&1 | grep -E '^test result|Running' || true
