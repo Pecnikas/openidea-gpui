@@ -23,7 +23,7 @@ async fn value(db: &DbManager, console: ConsoleId<'_>, sql: &str) -> IdeResult<S
 }
 
 #[tokio::test]
-#[ignore = "requires a disposable local PostgreSQL fixture with OPENIDEA_PG_CONSOLE_PORT and console_fixture db/user"]
+#[ignore = "requires a disposable local PostgreSQL fixture with OPENIDEA_PG_CONSOLE_PORT and console_sessions db/user"]
 async fn console_sessions_keep_transactions_settings_and_temporary_tables() -> IdeResult<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
@@ -35,8 +35,9 @@ async fn console_sessions_keep_transactions_settings_and_temporary_tables() -> I
         driver: DbDriver::Postgres,
         host: "127.0.0.1".into(),
         port: Some(std::env::var("OPENIDEA_PG_CONSOLE_PORT").expect("disposable fixture port").parse().unwrap()),
-        user: "console_fixture".into(),
-        database: "console_fixture".into(),
+        // Not the one of the other console tests: this one counts its role's open transactions.
+        user: "console_sessions".into(),
+        database: "console_sessions".into(),
         ..Default::default()
     }])
     .await?;

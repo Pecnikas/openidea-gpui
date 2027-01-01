@@ -3,10 +3,11 @@
 
 use super::npm::{find_command, package_dir};
 use crate::libraries::{Stamp, package_dependencies, stamp};
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 pub(crate) const SERVER: &str = "vue-language-server";
@@ -147,7 +148,7 @@ pub(crate) fn cli_paths(root: &Path, node: Option<&Path>) -> Paths {
     inputs.extend(config.iter().cloned());
     inputs.extend(node.map(Path::to_path_buf));
     let now = stamp(&inputs);
-    if let Some((then, paths)) = CLI_PATHS.lock().unwrap_or_else(|e| e.into_inner()).get(root)
+    if let Some((then, paths)) = CLI_PATHS.lock().get(root)
         && *then == now
     {
         return paths.clone();
@@ -158,7 +159,7 @@ pub(crate) fn cli_paths(root: &Path, node: Option<&Path>) -> Paths {
         .filter(|aliases| !aliases.is_empty())
         .unwrap_or_else(|| vec![("@".into(), root.join("src").to_string_lossy().into_owned())]);
     let paths = alias_paths(&aliases);
-    CLI_PATHS.lock().unwrap_or_else(|e| e.into_inner()).insert(root.to_path_buf(), (now, paths.clone()));
+    CLI_PATHS.lock().insert(root.to_path_buf(), (now, paths.clone()));
     paths
 }
 

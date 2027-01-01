@@ -190,11 +190,12 @@ fn jooq_call<'t, 'a>(argument: Node<'t>, text: &'a str) -> Option<(Node<'t>, &'a
 
 /// Reads a table class of jOOQ's code generator; `None` for any other source.
 pub fn jooq_table(source: &str) -> Option<JooqTable> {
-    static TABLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\bthis\(\s*DSL\.name\(\s*"([^"\\]+)""#).unwrap());
+    static TABLE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\bthis\(\s*DSL\.name\(\s*"([^"\\]+)""#).expect("a valid pattern"));
     static COLUMN: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"=\s*createField\(\s*DSL\.name\(\s*"([^"\\]+)""#).unwrap());
+        LazyLock::new(|| Regex::new(r#"=\s*createField\(\s*DSL\.name\(\s*"([^"\\]+)""#).expect("a valid pattern"));
     static SCHEMA: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\bgetSchema\(\)[^}]*?\b[A-Z]\w*\.([A-Z][A-Z0-9_]*)\b").unwrap());
+        LazyLock::new(|| Regex::new(r"\bgetSchema\(\)[^}]*?\b[A-Z]\w*\.([A-Z][A-Z0-9_]*)\b").expect("a valid pattern"));
     let name = TABLE.captures(source)?[1].to_owned();
     let columns = COLUMN.captures_iter(source).filter_map(|c| {
         let before = &source[..c.get(0)?.start()];
