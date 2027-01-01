@@ -240,7 +240,7 @@ pub struct AppearanceSettings {
     /// A lone Alt press focuses or opens the main menu (IDEA `ide.windows.main.menu.focus.on.alt`).
     pub main_menu_alt: bool,
     /// Settings open in a native window of their own (IDEA parity); off opens them
-    /// as a dialog inside the project window, which needs no new webview.
+    /// as a dialog inside the project window.
     pub settings_in_separate_window: bool,
     /// `subpixel` | `greyscale` | `none`
     pub ide_antialiasing: String,
