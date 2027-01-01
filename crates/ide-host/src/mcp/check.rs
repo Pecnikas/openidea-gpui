@@ -1,7 +1,8 @@
-//! `check_files`: fresh diagnostics from the language servers right after an edit, and why a
-//! file could not be checked (no server for it, not installed, crashed, misconfigured…).
+//! `check_files`: fresh diagnostics from the language servers and the IDE's own checks right after an
+//! edit, and why a file could not be checked (no server for it, not installed, crashed, misconfigured…).
 
 use super::editors::problem;
+use crate::formats::Check;
 use crate::mcp::run::timeout;
 use crate::mcp::tool::{Call, Output, Param, ParamType, Tool};
 use ide_core::{IdeError, IdeResult, Severity};
@@ -17,20 +18,27 @@ pub fn check_files() -> Tool {
     Tool::new(
         "check_files",
         &format!(
-            "Checks files with the language servers now and returns their problems: call it after changing files \
+            "Checks files with the language servers and the IDE's own checks now and returns their problems: call it after \
+changing files \
 (with any tool, inside or outside the IDE). Each file is synced from disk and saved to its servers, so checks that \
 run on save (rust-analyzer's cargo check) run too; then the call waits until every server answered for the current \
 text and finished the work it started, up to `timeout` milliseconds (default {DEFAULT_TIMEOUT_MS}) for all files. \
-Unlike get_file_problems, this is a fresh analysis, before the inspection profile's filtering.
+Unlike get_file_problems, this is a fresh analysis, before the inspection profile's filtering of what the servers \
+report. Configuration files and Markdown (JSON, YAML, TOML, XML, Dockerfile, Compose, .gitignore, nginx…) need no \
+server: the IDE checks them itself, by the inspection profile.
 
 Per file, `status` says what the problems are worth:
 - checked: every server answered; `problems` is complete (empty means no problems).
-- incomplete: some server was still analysing when the wait ended, or could not check; call again or raise `timeout`.
+- checkedByIde: the IDE checked the file itself, no server is needed; `problems` is complete. With `missingSchema`, \
+the JSON Schema at that address could not be loaded, and only the rest was checked.
+- incomplete: some server or the IDE's own check was still analysing when the wait ended, or could not check; call \
+again or raise `timeout`.
 - serverUnavailable: no server could check. `servers` gives each one's `status` (missing: not installed; \
 misconfigured; crashed; starting: did not finish starting) and `message`; tell the user, since the IDE has to be \
 fixed (Settings › Languages & Frameworks › Language Servers), and check another way meanwhile (a build or a compiler).
-- noLanguageServer: no language server is configured for this kind of file.
-- untrusted: language servers don't run in an untrusted project.
+- noLanguageServer: no language server is configured for this kind of file and the IDE has no check of its own for \
+it: nothing was checked.
+- untrusted: the file needs a language server, and those don't run in an untrusted project.
 - failed: the file could not be opened (`error`).
 `unsavedInEditor` is true when the file has unsaved changes in the IDE: the problems are for the editor's text, not \
 the file on disk. Lines and UTF-16 columns are 1-based."
@@ -66,11 +74,20 @@ the file on disk. Lines and UTF-16 columns are 1-based."
 async fn check_one(call: &Call, path: PathBuf, limit: Duration, errors_only: bool) -> Value {
     let mut out = json!({ "filePath": call.display(&path) });
     if !call.is_trusted() {
-        out["status"] = "untrusted".into();
+        match call.project().formats.check_file(&path, limit, &call.cancel).await {
+            Some(own) => {
+                report_own(&mut out, own, &DocumentCheck::default(), errors_only);
+                let docs = &call.project().documents;
+                if docs.by_path(&path).is_some_and(|doc| docs.is_dirty(doc).unwrap_or(false)) {
+                    out["unsavedInEditor"] = true.into();
+                }
+            }
+            None => out["status"] = "untrusted".into(),
+        }
         return out;
     }
     match check(call, &path, limit).await {
-        Ok((check, dirty, text)) => {
+        Ok((check, own, dirty, text)) => {
             let servers: Vec<Value> = check
                 .servers
                 .iter()
@@ -91,11 +108,14 @@ async fn check_one(call: &Call, path: PathBuf, limit: Duration, errors_only: boo
             out["status"] = file_status(&check).into();
             out["problems"] = check
                 .diagnostics
-                .into_iter()
+                .iter()
                 .filter(|d| !errors_only || d.severity == Severity::Error)
-                .map(|d| problem(d, &text))
+                .map(|d| problem(d.clone(), &text))
                 .collect::<Vec<_>>()
                 .into();
+            if let Some(own) = own {
+                report_own(&mut out, own, &check, errors_only);
+            }
             out["servers"] = servers.into();
             if dirty {
                 out["unsavedInEditor"] = true.into();
@@ -107,6 +127,29 @@ async fn check_one(call: &Call, path: PathBuf, limit: Duration, errors_only: boo
         }
     }
     out
+}
+
+/// Adds what the IDE's own check says to `out`, which has the answers of `servers`.
+fn report_own(out: &mut Value, own: Check, servers: &DocumentCheck, errors_only: bool) {
+    out["status"] = own_status(own.finished, servers).into();
+    if let Some(url) = own.missing_schema {
+        out["missingSchema"] = url.into();
+    }
+    let wanted = own.problems.into_iter().filter(|d| !errors_only || d.severity == Severity::Error);
+    let found = wanted.map(|d| problem(d, &own.text));
+    match out["problems"].as_array_mut() {
+        Some(problems) => problems.extend(found),
+        None => out["problems"] = found.collect::<Vec<_>>().into(),
+    }
+}
+
+/// The status of a file the IDE checks itself, next to the `servers` some other tool may have for it.
+fn own_status(finished: bool, servers: &DocumentCheck) -> &'static str {
+    match file_status(servers) {
+        "noLanguageServer" if finished => "checkedByIde",
+        "checked" if finished => "checked",
+        _ => "incomplete",
+    }
 }
 
 fn file_status(check: &DocumentCheck) -> &'static str {
@@ -121,8 +164,12 @@ fn file_status(check: &DocumentCheck) -> &'static str {
     }
 }
 
-/// The check of `path`, whether it has unsaved changes in the IDE, and its text.
-async fn check(call: &Call, path: &std::path::Path, limit: Duration) -> IdeResult<(DocumentCheck, bool, String)> {
+/// The servers' check of `path`, the IDE's own, whether it has unsaved changes in the IDE, and its text.
+async fn check(
+    call: &Call,
+    path: &std::path::Path,
+    limit: Duration,
+) -> IdeResult<(DocumentCheck, Option<Check>, bool, String)> {
     let project = call.project().clone();
     let docs = project.documents.clone();
     let p = path.to_owned();
@@ -138,7 +185,10 @@ async fn check(call: &Call, path: &std::path::Path, limit: Duration) -> IdeResul
             Ok((doc, changed, docs.is_dirty(doc).unwrap_or(false)))
         })
         .await?;
-    let result = project.lsp.check_document(doc, changed.then_some(at), limit, &call.cancel).await;
+    let (result, own) = tokio::join!(
+        project.lsp.check_document(doc, changed.then_some(at), limit, &call.cancel),
+        project.formats.check_file(path, limit, &call.cancel),
+    );
     let text = project.documents.text_snapshot(doc).map(|t| t.text).unwrap_or_default();
     let docs = project.documents.clone();
     let _ = call
@@ -148,7 +198,7 @@ async fn check(call: &Call, path: &std::path::Path, limit: Duration) -> IdeResul
             Ok(())
         })
         .await;
-    Ok((result?, dirty, text))
+    Ok((result?, own, dirty, text))
 }
 
 #[cfg(test)]
@@ -159,6 +209,15 @@ mod tests {
 
     fn server(status: ServerStatus, checked: bool, incomplete: bool) -> CheckedServer {
         CheckedServer { name: "s".into(), status, message: None, checked, incomplete, error: None }
+    }
+
+    #[test]
+    fn a_file_the_ide_checks_itself_is_not_without_a_check() {
+        let status = |finished, servers| own_status(finished, &DocumentCheck { diagnostics: Vec::new(), servers });
+        assert_eq!(status(true, vec![]), "checkedByIde");
+        assert_eq!(status(false, vec![]), "incomplete");
+        assert_eq!(status(true, vec![server(ServerStatus::Ready, true, false)]), "checked");
+        assert_eq!(status(true, vec![server(ServerStatus::Missing, false, false)]), "incomplete");
     }
 
     #[test]
