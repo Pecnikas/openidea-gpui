@@ -138,6 +138,9 @@
    "body": "match $EXPR$ {\n\t$PAT$ => {$END$},\n}",
    "variables": [
     {
+     "name": "EXPR"
+    },
+    {
      "name": "PAT",
      "defaultValue": "\"_\""
     }
