@@ -85,5 +85,13 @@ pub fn run(view: &mut DocView, what: PhpGenerator, window: &mut Window, cx: &mut
     let constructor = what == PhpGenerator::Constructor;
     let checked = what != PhpGenerator::MagicMethods;
     let title = crate::app::locale::text(title(what));
-    crate::ui::fieldchooser::open(view, title.to_string().into(), rows, (checked, !constructor), write, window, cx);
+    crate::code::refactor::fieldchooser::open(
+        view,
+        title.to_string().into(),
+        rows,
+        (checked, !constructor),
+        write,
+        window,
+        cx,
+    );
 }

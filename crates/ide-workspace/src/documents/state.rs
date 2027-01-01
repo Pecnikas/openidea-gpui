@@ -1,8 +1,8 @@
 //! The registry of open documents and the state of each.
 
+use super::Documents;
 #[cfg(test)]
 use super::tests;
-use super::{Documents};
 use crate::settings::editorconfig::EditorConfigProps;
 use crate::settings::file_defaults::{EncodingSource, FileDefaults};
 use ide_core::error::ErrorKind;

@@ -86,7 +86,8 @@ pub struct LaunchConfig {
     pub env: BTreeMap<String, String>,
     /// Adapter specific extra arguments as JSON text, merged into the launch request.
     /// A `"cargo": {"args": [...], "filter": {"name", "kind"}}` entry builds with cargo
-    /// and launches the produced executable; `"debugServer": <port>` connects to an
+    /// and launches the produced executable, with `"nextestList": [...]` (the arguments of a
+    /// `cargo nextest list`) the test binary and the tests that it selects; `"debugServer": <port>` connects to an
     /// adapter already listening on that local port (e.g. java-debug inside jdtls)
     /// instead of starting one, `"debugServer": "host:port"` to one on another machine
     /// (`dlv --headless`, `debugpy --listen`).
@@ -1408,13 +1409,25 @@ impl DebugManager {
                 .unwrap_or_else(|| vec!["build".into()]);
             let filter = cargo::CargoFilter::from_json(cargo.get("filter"));
             let sink = owner.sink.clone();
-            let program = cargo::build(&cwd, &cargo_args, &filter, &cancel, move |line| {
+            let say = move |line| {
                 sink.emit(ide_core::IdeEvent::Debug {
                     session: id,
                     event: ide_core::event::DebugEvent::Output { category: "console".into(), output: line },
                 });
-            })
-            .await?;
+            };
+            let mut program = cargo::build(&cwd, &cargo_args, &filter, &cancel, say.clone()).await?;
+            if let Some(list) = cargo.get("nextestList").and_then(Value::as_array) {
+                let list: Vec<String> = list.iter().filter_map(|a| a.as_str().map(str::to_owned)).collect();
+                let selected = cargo::nextest_selection(&cwd, &list, &cancel).await?;
+                if !selected.others.is_empty() {
+                    say(format!("The filter also selects tests of {}: not debugged\n", selected.others.join(", ")));
+                }
+                let uncaptured = config.args.iter().any(|a| a == "--nocapture");
+                arguments["args"] = json!(
+                    selected.args.into_iter().chain(uncaptured.then(|| "--nocapture".into())).collect::<Vec<String>>()
+                );
+                program = selected.program;
+            }
             if let Some(krate) = cargo::crate_name(&program) {
                 arguments[RUST_CRATE] = json!(krate);
             }

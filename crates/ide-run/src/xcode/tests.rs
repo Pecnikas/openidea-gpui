@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::xcode::console::{RunOutputSplit, SplitOutput, is_launch_announce, may_be_noise};
 use crate::xcode::launch_script::device_unready;
