@@ -74,7 +74,7 @@ use std::time::{Duration, Instant};
 
 actions!(run, [ClearConsole, ImportTests]);
 
-/// The files the detected configurations come from (`CONFIG_FILES` of the web's `features/run/index.ts`).
+/// The files the detected configurations come from.
 static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(
         r"(?:^|/)(?:\.openidea/run(?:\.local)?\.toml|Package\.swift|project\.pbxproj|[^/]+\.xcscheme|pubspec\.yaml|lib/main\.dart|package\.json|deno\.jsonc?|Cargo\.toml|gleam\.toml|build\.gradle(?:\.kts)?|pom\.xml|go\.(?:mod|work)|launchSettings\.json|[^/]+\.(?:cs|fs|vb)proj|pyproject\.toml|setup\.cfg|pytest\.ini|manage\.py|(?:GNU)?[Mm]akefile|\.?[Jj]ustfile|CMakeLists\.txt|CMakeCache\.txt|index-[^/]+\.json|meson\.build|intro-targets\.json)$",
@@ -697,7 +697,7 @@ impl Run {
         }
     }
 
-    /// The soft wrap toggle is one setting for every tab, as in the web console.
+    /// The soft wrap toggle is one setting for every tab.
     pub fn set_soft_wrap(&mut self, on: bool, cx: &mut Context<Self>) {
         self.soft_wrap = on;
         self.backend.save_setting(ide_workspace::SettingsScope::Global, "console.softWrap", on, cx);
@@ -1412,9 +1412,8 @@ impl Run {
         }
     }
 
-    /// What the web does before a process starts (`startRun`): saves the editors, runs the before launch
-    /// steps, starts the members of a compound and asks before stopping a running instance. What this window
-    /// cannot do yet is refused with a message.
+    /// Before a process starts: saves the editors, runs the before launch steps, starts the members of a compound and
+    /// asks before stopping a running instance. What this window cannot do is refused with a message.
     pub fn start(&mut self, config: RunConfig, cx: &mut Context<Self>) {
         self.start_job(config, Job::default(), cx);
     }

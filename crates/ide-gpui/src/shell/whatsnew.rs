@@ -1,5 +1,5 @@
-//! What's New (`features/whats-new`): the release notes of the running version in an editor tab, opened from
-//! Help › What's New and once on the first start after an update.
+//! What's New: the release notes of the running version in an editor tab, opened from Help › What's New and once on the
+//! first start after an update.
 
 use crate::backend::Backend;
 use crate::ui::theme::{self, metrics};
