@@ -2,7 +2,7 @@
 //! such as call arguments, parameters, and entries of array and object literals.
 
 use crate::edit::actions::{Out, Sel};
-use crate::edit::literals::{Kind, literal_at};
+use ide_edit::literals::{Kind, literal_at};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -77,7 +77,8 @@ impl<'t> Lists<'t> {
     /// comparison. The text has the last word, as `a < b, c > (d)` is also read as a generic call: type arguments have
     /// no space inside their brackets, start with no number, hold no spaced operator, and no operand follows them.
     fn angle_end(&self, at: usize, to: usize) -> Option<usize> {
-        static OPERATOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s(?:&&|\|\||[-+*/%])\s|[ \t]$").unwrap());
+        static OPERATOR: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\s(?:&&|\|\||[-+*/%])\s|[ \t]$").expect("a valid pattern"));
         let mut node = self.root.and_then(|r| r.descendant_for_byte_range(at, at + 1));
         let parsed = node.and_then(|n| n.parent()).is_some_and(|p| p.parent().is_some());
         let (mut typed, mut element) = (false, None);
@@ -144,7 +145,8 @@ impl<'t> Lists<'t> {
     /// The element between two commas, `None` when there are only comments. A line comment at the end of a line stays
     /// there: moved along, `b // last` would take the comma after it into the comment. Others belong to the element.
     fn without_line_comments(&self, r: Range<usize>) -> Option<Range<usize>> {
-        static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?://|#(?:[^=]|$)|--|['!%;])").unwrap());
+        static LINE: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^(?://|#(?:[^=]|$)|--|['!%;])").expect("a valid pattern"));
         let is_line = |c: &&Range<usize>| {
             let text = &self.text[(*c).clone()];
             LINE.is_match(text) && !text.starts_with("--[[") && !text.starts_with("--[=")

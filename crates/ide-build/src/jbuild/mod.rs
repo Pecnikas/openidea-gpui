@@ -44,10 +44,11 @@ pub(crate) use javac::with_ide_options;
 pub use javac::{JavacPool, Reply, ServerKey};
 pub use model::{CompilerConfig, ProjectModel, ReactorModel, ResourceRoot, SourceSet};
 pub(crate) use outputs::keeps_users_files;
+use parking_lot::Mutex;
 pub use sources::java_sources;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// The `-pl` value selecting `projects` in their Maven reactor, by `groupId:artifactId`. Their

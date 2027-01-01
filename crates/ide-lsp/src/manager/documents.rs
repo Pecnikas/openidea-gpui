@@ -87,6 +87,7 @@ impl LspManager {
         } else {
             None
         };
+        let now = std::time::Instant::now();
         let mut state = DocState {
             path,
             canonical,
@@ -98,7 +99,8 @@ impl LspManager {
             detected_schema: detected_schema.clone(),
             helm_schema,
             notebook: None,
-            changed: std::time::Instant::now(),
+            opened: now,
+            changed: now,
             flutter_outline: None,
             symbols: None,
             closing_labels: None,
