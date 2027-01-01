@@ -257,8 +257,6 @@ pub fn unpack(archive: &Path, dest: &Path) -> Result<Unpacked, String> {
     Ok(Unpacked { files, signature })
 }
 
-// ---- index -------------------------------------------------------------------
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct Index {

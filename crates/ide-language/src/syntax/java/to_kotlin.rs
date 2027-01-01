@@ -391,8 +391,6 @@ impl<'a> Conv<'a> {
         out
     }
 
-    // ---- types ----
-
     fn ty(&self, n: Node) -> R {
         let t = self.t(n);
         match n.kind() {
@@ -479,8 +477,6 @@ impl<'a> Conv<'a> {
             None => base.to_owned(),
         }
     }
-
-    // ---- what the code does with names ----
 
     /// Names compared with or set to `null`.
     fn null_names(&self, scope: Node) -> HashSet<String> {
@@ -716,8 +712,6 @@ impl<'a> Conv<'a> {
             _ => None,
         }
     }
-
-    // ---- files and classes ----
 
     fn scan(&mut self, root: Node) {
         let mut stack = vec![root];
@@ -1511,8 +1505,6 @@ impl<'a> Conv<'a> {
         r
     }
 
-    // ---- statements ----
-
     fn statement_or_comment(&mut self, s: Node, ind: usize) -> String {
         if is_comment(s) {
             return format!("{}{}\n", pad(ind), self.t(s));
@@ -1973,8 +1965,6 @@ impl<'a> Conv<'a> {
         self.ind = ind;
         Ok(format!("when ({subject}) {{\n{}{}}}", arms.concat(), pad(ind)))
     }
-
-    // ---- expressions ----
 
     fn expr_stmt(&mut self, e: Node) -> R {
         match e.kind() {
