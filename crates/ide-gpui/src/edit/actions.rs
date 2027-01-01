@@ -89,37 +89,7 @@ actions!(
     ]
 );
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sel {
-    pub anchor: usize,
-    pub head: usize,
-}
-
-impl Sel {
-    pub fn caret(at: usize) -> Self {
-        Self { anchor: at, head: at }
-    }
-    pub fn range(&self) -> Range<usize> {
-        self.anchor.min(self.head)..self.anchor.max(self.head)
-    }
-    pub fn empty(&self) -> bool {
-        self.anchor == self.head
-    }
-    fn like(&self, r: Range<usize>) -> Self {
-        if self.head < self.anchor {
-            Self { anchor: r.end, head: r.start }
-        } else {
-            Self { anchor: r.start, head: r.end }
-        }
-    }
-}
-
-/// What a command does: edits against the old text (disjoint) and the selections in the new text.
-#[derive(Debug, PartialEq)]
-pub struct Out {
-    pub edits: Vec<(Range<usize>, String)>,
-    pub sels: Vec<Sel>,
-}
+pub use ide_edit::command::{Out, Sel};
 
 pub(crate) fn line_start(t: &str, at: usize) -> usize {
     t[..at].rfind('\n').map_or(0, |i| i + 1)
@@ -1405,7 +1375,7 @@ fn in_cfml_script(text: &str, sels: &[Sel], language: &str) -> bool {
     if text.len() > 1 << 20 || language != "cfml" {
         return false;
     }
-    let regions = crate::edit::literals::SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
+    let regions = ide_edit::literals::SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
     let inside = |r: Range<usize>| regions.iter().any(|s| s.base <= r.start && r.end <= s.base + s.text.len());
     sels.iter().all(|s| inside(s.range()))
 }
@@ -1415,7 +1385,7 @@ fn in_cfml_script(text: &str, sels: &[Sel], language: &str) -> bool {
 fn jsx_children(text: &str, starts: &[usize], language: &str) -> Vec<bool> {
     let none = vec![false; starts.len()];
     // shortcut: the buffer is parsed again, so a big one keeps `//`; reuse the editor's tree if it gets one here.
-    if text.len() > 1 << 20 || !crate::lang::web::jsxtags::is_jsx(language) {
+    if text.len() > 1 << 20 || !ide_edit::jsxtags::is_jsx(language) {
         return none;
     }
     let child = |root: tree_sitter::Node<'_>, at: usize| {
@@ -1431,7 +1401,7 @@ fn jsx_children(text: &str, starts: &[usize], language: &str) -> Vec<bool> {
         }
         matches!(node.kind(), "jsx_text" | "jsx_element" | "jsx_fragment")
     };
-    crate::edit::literals::SYNTAX
+    ide_edit::literals::SYNTAX
         .with_parsed(&ide_core::LanguageId::new(language), text, &|| false, |p| {
             starts.iter().map(|&at| child(p.tree.root_node(), at)).collect()
         })
@@ -1446,7 +1416,7 @@ fn comment_language<'a>(language: &'a str, path: &std::path::Path) -> &'a str {
 }
 
 fn comment(text: &str, sels: &[Sel], language: &str, block: bool) -> Option<Out> {
-    if crate::lang::web::jsxtags::is_jsx(language) {
+    if ide_edit::jsxtags::is_jsx(language) {
         const CHILD: (&str, &str) = ("{/*", "*/}");
         // cmd-/ takes the whole lines, and goes by where the first one starts.
         let ranges: Vec<Sel> = sels
@@ -1578,10 +1548,10 @@ fn column_step(view: &mut DocView, d_line: isize, d_col: isize, cx: &mut Context
         v.sort_by_key(|s| s.range().start);
         v
     };
-    let last = view.block.filter(|b| by_start(&crate::edit::carets::block_sels(&text, *b, tab)) == by_start(&sels));
-    let block = crate::edit::carets::extend_block(&text, tab, last, sels[0], d_line, d_col);
+    let last = view.block.filter(|b| by_start(&ide_edit::carets::block_sels(&text, *b, tab)) == by_start(&sels));
+    let block = ide_edit::carets::extend_block(&text, tab, last, sels[0], d_line, d_col);
     view.block = Some(block);
-    let list = crate::edit::carets::block_sels(&text, block, tab);
+    let list = ide_edit::carets::block_sels(&text, block, tab);
     state.update(cx, |s, cx| set_selections(s, &list, cx));
 }
 
@@ -1848,7 +1818,7 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &ToggleCase, w, cx| edit(this, w, cx, |t, s, _| toggle_case(t, s))))
     .on_action(cx.listener(|this, _: &CycleCase, w, cx| {
         let on = smart(this, |s| s.editor.smart_keys.cycle_case.clone());
-        edit(this, w, cx, |t, s, _| crate::edit::identcase::cycle(t, s, &on))
+        edit(this, w, cx, |t, s, _| ide_edit::identcase::cycle(t, s, &on))
     }))
     .on_action(cx.listener(|this, _: &CompleteStatement, w, cx| {
         let finish = |this: &mut DocView, w: &mut Window, cx: &mut Context<DocView>| {
@@ -2000,7 +1970,7 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &UnselectOccurrence, _, cx| {
         let state = this.state.clone();
         let sels = selections(state.read(cx));
-        if let Some(list) = crate::edit::carets::unselect(&sels) {
+        if let Some(list) = ide_edit::carets::unselect(&sels) {
             state.update(cx, |s, cx| set_selections(s, &list, cx));
         }
     }))

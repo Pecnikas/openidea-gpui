@@ -161,7 +161,7 @@ pub struct UpdateResult {
     pub output: Vec<String>,
 }
 
-fn parse_update_output(lines: Vec<String>) -> UpdateResult {
+pub(crate) fn parse_update_output(lines: Vec<String>) -> UpdateResult {
     let joined = lines.join("\n");
     let mut res = UpdateResult { revision: reached_revision(&joined), output: lines, ..UpdateResult::default() };
     for line in &res.output {

@@ -16,6 +16,8 @@ pub mod android;
 mod build_turn;
 
 pub mod compile;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod gradle;
 
 pub mod jbuild;

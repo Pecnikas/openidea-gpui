@@ -474,7 +474,7 @@ fn m2_old_format_and_stale_lock() {
 }
 
 /// A Git repository inside a working copy, and a folder with both `.git` and `.svn`, are
-/// routed by the host (crates/ide-host/tests/svn.rs); here: svn lists the Git checkout as an
+/// routed by the host (crates/ide-host/tests/vcs/svn.rs); here: svn lists the Git checkout as an
 /// unversioned folder and never touches it.
 #[test]
 fn m2_git_inside_a_working_copy() {
