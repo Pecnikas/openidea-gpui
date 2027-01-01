@@ -40,7 +40,7 @@ pub use ipc::{ipc_bytes, ipc_path};
 #[doc(hidden)]
 pub use processes::script;
 pub use processes::{cli_process, input, output_encoding, output_rate, process, pty};
-pub use project::{project_dir, project_env, project_roots};
+pub use project::{folders, project_dir, project_env, project_roots};
 pub use tokio_util::sync::CancellationToken;
 pub use toolchains::{
     build_jobs, cmake_file_api, container, go, gradle, jar_manifest, java_runtime, maven_config, tool_path,
