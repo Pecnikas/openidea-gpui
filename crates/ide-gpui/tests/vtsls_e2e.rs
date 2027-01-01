@@ -6,6 +6,7 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
+use ide_gpui::backend::BackendEvent;
 use ide_gpui::editor::DocView;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -802,6 +803,17 @@ fn move_to_file_moves_a_function_and_rewrites_its_imports(cx: &mut TestAppContex
     });
     let labels = chooser.read_with(&rig.cx, |c, _| c.labels());
     assert_eq!(chooser.read_with(&rig.cx, |c, _| c.title().to_owned()), "Move to File");
+    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+    let applied = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = applied.clone();
+    rig.cx.update(|_, cx| {
+        cx.subscribe(&events, move |_, e: &BackendEvent, _| {
+            if matches!(e, BackendEvent::Ide(ide_core::IdeEvent::WorkspaceEditApplied { .. })) {
+                seen.set(true);
+            }
+        })
+        .detach()
+    });
     assert!(!labels.iter().any(|l| l == "src/money.ts"), "the file itself is no target: {labels:?}");
     assert!(labels.iter().any(|l| l == "tests/cart.test.ts"), "the project's other files are: {labels:?}");
     rig.cx.update(|window, cx| {
@@ -825,7 +837,8 @@ fn move_to_file_moves_a_function_and_rewrites_its_imports(cx: &mut TestAppContex
     assert!(cart_text(&rig).contains("export function formatMoney(value: Cents"), "{}", cart_text(&rig));
     assert!(!text(&rig, &money).contains("function formatMoney"), "{}", text(&rig, &money));
 
-    // One undo takes the move back in every file.
+    // One undo takes the move back in every file, once the editors know the edit as one: that comes after its text.
+    wait_for(&mut rig, "the applied edit", 30, |_| applied.get());
     money.update_in(&mut rig.cx, |v, window, cx| v.state.update(cx, |s, cx| s.focus(window, cx)));
     rig.cx.dispatch_action(gpui_kit::base::input::Undo);
     let index3 = index.clone();
