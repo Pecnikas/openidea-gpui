@@ -207,6 +207,8 @@ pub struct Blame {
     fetching: bool,
     /// What the last gutter action said (no previous revision, a failure).
     pub notice: Option<String>,
+    /// Why the blame could not be read the last time.
+    read_error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -258,6 +260,7 @@ impl Blame {
             shallow_closed: false,
             fetching: false,
             notice: None,
+            read_error: None,
             _subscriptions: subscriptions,
         };
         this.read_settings();
@@ -457,10 +460,14 @@ impl Blame {
             Ok((vcs::vcs_blame(&host, &w, path, Some(text), revision).await?, shallow))
         });
         cx.spawn(async move |this, cx| {
-            let (lines, shallow): (Vec<BlameLine>, Option<PathBuf>) = task.await.unwrap_or_default();
+            let (read, read_error): ((Vec<BlameLine>, Option<PathBuf>), _) = match task.await {
+                Ok(read) => (read, None),
+                Err(e) => (Default::default(), Some(e.message)),
+            };
             this.update(cx, |this, cx| {
                 if this.generation == generation {
-                    (this.lines, this.shallow) = (lines, shallow);
+                    (this.lines, this.shallow) = read;
+                    this.read_error = read_error;
                     this.fresh = true;
                     cx.notify();
                 }
@@ -636,11 +643,11 @@ impl Blame {
 }
 
 impl Blame {
-    /// The foot of the strip: the revision the annotations are as of (a click returns to the current one), or the
-    /// notice of the last gutter action.
+    /// The foot of the strip: the revision the annotations are as of (a click returns to the current one), the notice
+    /// of the last gutter action, or why there are no annotations.
     fn badge(&self, this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
         let p = *theme::palette(cx);
-        let text = match (&self.notice, &self.revision) {
+        let text = match (self.notice.as_ref().or(self.read_error.as_ref()), &self.revision) {
             (Some(notice), _) => notice.clone(),
             (None, Some(rev)) => format!("Annotated at {} \u{b7} back to current", short(rev)),
             (None, None) => return None,

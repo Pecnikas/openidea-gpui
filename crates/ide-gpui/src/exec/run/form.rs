@@ -28,7 +28,7 @@ pub(super) const KINDS: [&str; 21 + cfg!(target_os = "macos") as usize] = [
     "compound",
 ];
 
-/// Debug adapters with a launch template (web: `ADAPTERS` of `ConfigForm.tsx`).
+/// Debug adapters with a launch template.
 const ADAPTERS: [(&str, &str); 13] = [
     ("dart", "Dart / Flutter"),
     ("netcoredbg", "netcoredbg (.NET)"),
@@ -92,7 +92,7 @@ pub enum Browse {
     Stdin,
 }
 
-/// The checkboxes of the configuration dialog beyond the three always shown (the web's "Modify options").
+/// The checkboxes of the configuration dialog beyond the three always shown.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Flag {
     ShowOnStdout,
@@ -665,7 +665,7 @@ impl ConfigForm {
         self.errors(cx).is_empty()
     }
 
-    /// The messages of `validateConfig` (`features/run/configs.ts`), by the field they belong to.
+    /// What is missing or wrong, by the field it belongs to.
     pub fn errors(&self, cx: &App) -> BTreeMap<&'static str, String> {
         let config = self.config(cx);
         let mut errors = BTreeMap::new();

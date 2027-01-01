@@ -23,7 +23,7 @@ pub(super) fn discard_comments(then: impl FnOnce(&mut Window, &mut App) + 'stati
 
 impl Workspace {
     /// A request of the MCP server for this window: a confirmation waits in line for its dialog; the rest is carried
-    /// out as the user's own action would be (`mcp/requests.ts`), and answered once it started or failed.
+    /// out as the user's own action would be, and answered once it started or failed.
     pub(super) fn mcp_request(
         &mut self,
         id: u32,

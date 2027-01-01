@@ -1,5 +1,5 @@
-//! Clickable places in run output: compiler diagnostics, stack frames and URLs, found with the patterns of
-//! `src/features/run/links.ts`. Columns are char indexes of the scanned line; lines and columns of a target are 1-based as printed.
+//! Clickable places in run output: compiler diagnostics, stack frames and URLs. Columns are char indexes of the scanned
+//! line; lines and columns of a target are 1-based as printed.
 
 use regex::Regex;
 use std::path::{Path, PathBuf};
