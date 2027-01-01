@@ -14,6 +14,7 @@ mod processes;
 mod project;
 mod toolchains;
 
+pub mod addresses;
 pub mod error;
 pub mod event;
 #[cfg(any(test, feature = "fuzzing"))]

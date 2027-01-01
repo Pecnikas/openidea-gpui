@@ -2175,7 +2175,7 @@
   "Binary files cannot be shown as text": "Двоичные файлы нельзя показать как текст",
   "Built-in Server": "Встроенный сервер",
   "Open files from links to this computer": "Открывать файлы по ссылкам на этот компьютер",
-  "http://localhost:63342/api/file/<path>:<line> opens the file in its project; a web page asks first.": "http://localhost:63342/api/file/<путь>:<строка> открывает файл в его проекте; для веб-страницы сначала запрашивается подтверждение.",
+  "http://localhost:<port>/api/file/<path>:<line> opens the file in its project; a web page asks first.": "http://localhost:<порт>/api/file/<путь>:<строка> открывает файл в его проекте; для веб-страницы сначала запрашивается подтверждение.",
   "The next free port when it is taken.": "Если порт занят, берётся следующий свободный.",
   "Start directory of a session; empty: the home folder": "Начальный каталог сеанса; пусто — домашняя папка",
   "Also show incoming/outgoing commits and local changes in the Project view": "Также показывать в окне «Проект» входящие и исходящие коммиты и локальные изменения",

@@ -279,7 +279,7 @@ pub(crate) fn config(name: &str, kind: &str, command: String, args: Vec<String>,
 }
 
 /// Splits a command line into words: whitespace, `'…'` and `"…"` quoting, backslash escapes
-/// and line continuations (like `parseArgs` in `src/platform/commandLine.ts`).
+/// and line continuations.
 pub fn split_args(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();

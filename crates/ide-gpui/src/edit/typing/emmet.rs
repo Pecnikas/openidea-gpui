@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 pub mod tag;
 pub mod wrap;
 
-pub const FILE: &str = "emmet.json";
+pub use ide_host::ops::settings_sync::EMMET as FILE;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Key {
