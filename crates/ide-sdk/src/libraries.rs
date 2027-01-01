@@ -1769,7 +1769,7 @@ fn zig_groups(root: &Path, _project: &Path, s: &Settings, cancel: &CancellationT
     cached_cancellable(root, "zig", zig.display().to_string(), &files, cancel, || {
         let Some(env) = query_in_cancellable(&zig, &["env"], root, &[], QUERY_TIMEOUT, cancel)
             .as_deref()
-            .and_then(crate::zig::parse_zig_env)
+            .and_then(crate::languages::zig::parse_zig_env)
         else {
             return Vec::new();
         };
@@ -1783,7 +1783,7 @@ fn zig_groups(root: &Path, _project: &Path, s: &Settings, cancel: &CancellationT
         out.extend(env.std_sources().and_then(|std| group(name, "zig", library_roots(vec![std]))));
         if let Some(cache) = env.global_cache_dir.as_deref() {
             let zon = std::fs::read_to_string(root.join("build.zig.zon")).unwrap_or_default();
-            let deps = crate::zig::zon_dependencies(&zon);
+            let deps = crate::languages::zig::zon_dependencies(&zon);
             out.extend(group("Zig packages", "zigPackages", zig_package_roots(cache, &deps)));
         }
         out
@@ -1795,7 +1795,7 @@ fn zig_groups(root: &Path, _project: &Path, s: &Settings, cancel: &CancellationT
 /// ≥ 0.15 keeps packages as blobs, browsed through the archive VFS). Path
 /// dependencies stay in the project tree; unfetched packages are simply absent —
 /// listing libraries never downloads.
-fn zig_package_roots(cache: &Path, deps: &[crate::zig::ZonDependency]) -> Vec<LibraryRoot> {
+fn zig_package_roots(cache: &Path, deps: &[crate::languages::zig::ZonDependency]) -> Vec<LibraryRoot> {
     let mut seen = std::collections::HashSet::new();
     deps.iter()
         .filter_map(|d| {
@@ -1803,12 +1803,14 @@ fn zig_package_roots(cache: &Path, deps: &[crate::zig::ZonDependency]) -> Vec<Li
             let dir = cache.join("p").join(hash);
             if dir.is_dir() {
                 let zon = std::fs::read_to_string(dir.join("build.zig.zon")).unwrap_or_default();
-                let name =
-                    match (crate::zig::zon_string_field(&zon, "name"), crate::zig::zon_string_field(&zon, "version")) {
-                        (Some(name), Some(version)) => format!("{name} {version}"),
-                        (Some(name), None) => name,
-                        _ => hash.to_owned(),
-                    };
+                let name = match (
+                    crate::languages::zig::zon_string_field(&zon, "name"),
+                    crate::languages::zig::zon_string_field(&zon, "version"),
+                ) {
+                    (Some(name), Some(version)) => format!("{name} {version}"),
+                    (Some(name), None) => name,
+                    _ => hash.to_owned(),
+                };
                 return Some((name, dir));
             }
             let blob = cache.join("p").join(format!("{hash}.tar.gz"));
@@ -1825,7 +1827,7 @@ fn zig_package_roots(cache: &Path, deps: &[crate::zig::ZonDependency]) -> Vec<Li
 }
 
 /// `probe_pkg 0.1.0` from a Zig ≥ 0.15 package hash (`name-version-<hash>`).
-fn package_label(dep: &crate::zig::ZonDependency, hash: &str) -> String {
+fn package_label(dep: &crate::languages::zig::ZonDependency, hash: &str) -> String {
     let Some((rest, _)) = hash.rsplit_once('-') else { return dep.name.clone() };
     let mut parts: Vec<&str> = rest.split('-').collect();
     let version = parts.pop().unwrap_or_default();
@@ -2851,7 +2853,7 @@ mod idea_project_tests {
 #[cfg(test)]
 mod zig_tests {
     use super::*;
-    use crate::zig::ZonDependency;
+    use crate::languages::zig::ZonDependency;
 
     /// Writes a Zig package blob (`p/<hash>.tar.gz`) with a `<hash>/` root folder.
     fn write_package_blob(cache: &Path, hash: &str, files: &[(&str, &str)]) {

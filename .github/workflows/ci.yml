@@ -260,44 +260,7 @@ jobs:
       - name: Test ide-gpui
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard ${{ matrix.shard }} --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
-
-  # tests/everything.rs takes longer than all the other targets of a shard together.
-  linux-everything:
-    name: Linux (ide-gpui tests everything.rs ${{ matrix.part }})
-    needs: [where, changes]
-    if: needs.changes.outputs.run == 'all'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1/2, 2/2]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: ci-linux-gpui
-          save-cache: "false"
-      - uses: ./.github/actions/maven-mirror
-      - name: rust-analyzer
-        run: rustup component add rust-analyzer rust-src
-      # The debug test attaches lldb-dap to the program it starts; Ubuntu's default (1) lets only a parent attach.
-      - name: Allow ptrace
-        run: sudo sysctl -w kernel.yama.ptrace_scope=0
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
-      # GPUI tests need an X server. The macOS job covers the remaining Linux exclusions.
-      - name: Test ide-gpui
-        run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard alone:${{ matrix.part }} --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
+          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard ${{ matrix.shard }} --skips .github/linux-test-skips.txt ide-gpui
 
   # The tests turn on features of 15 packages (`testing` of ide-core among them), so they do not show whether the
   # program that ships compiles. Checked, not built: nothing runs it here.
@@ -355,7 +318,7 @@ jobs:
   # it has waited for an hour, and is given up; the run ends as cancelled, never as passed.
   own-runner-limit:
     name: Give up on an absent runner
-    needs: [where, changes, linux-rest, linux-gpui, linux-everything, macos]
+    needs: [where, changes, linux-rest, linux-gpui, macos]
     if: always() && needs.where.outputs.own == 'true' && needs.changes.outputs.run == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -377,7 +340,7 @@ jobs:
   # count as passed.
   passed:
     name: CI passed
-    needs: [where, changes, linux, linux-rest, linux-gpui, linux-everything, app, macos, linux-targets]
+    needs: [where, changes, linux, linux-rest, linux-gpui, app, macos, linux-targets]
     if: always() && needs.where.result != 'skipped'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -390,8 +353,8 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           case $RUN in
             all) skipped='["linux-targets"]' ;;
-            targets) skipped='["linux", "linux-rest", "linux-gpui", "linux-everything", "app", "macos"]' ;;
-            nothing) skipped='["linux", "linux-rest", "linux-gpui", "linux-everything", "app", "macos", "linux-targets"]' ;;
+            targets) skipped='["linux", "linux-rest", "linux-gpui", "app", "macos"]' ;;
+            nothing) skipped='["linux", "linux-rest", "linux-gpui", "app", "macos", "linux-targets"]' ;;
             *) skipped='[]' ;;
           esac
           jq -e --argjson skipped "$skipped" 'all(to_entries[]; .value.result ==
