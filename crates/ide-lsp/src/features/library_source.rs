@@ -810,6 +810,17 @@ mod tests {
     }
 
     #[test]
+    fn output_of_a_project_below_a_folder_called_src_is_no_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("src/app");
+        let output = root.join("target/generated-sources/acme");
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(root.join("pom.xml"), "").unwrap();
+        std::fs::write(output.join("Db.kt"), "package acme\n\nclass Db\n").unwrap();
+        assert_eq!(project_class_source(&root, "acme", "Db"), None);
+    }
+
+    #[test]
     fn maps_class_folder_classes_to_project_sources() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
