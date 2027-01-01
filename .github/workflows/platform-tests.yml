@@ -1,178 +1,35 @@
 name: Windows and macOS tests
-# The tests ci.yml does not run: the whole workspace on Windows and macOS, each test binary built, run and
-# deleted on its own (.github/scripts/cargo-test-each.sh) so a target that fails to build or crashes does not
-# hide the others. On macOS ide-gpui skips the Linux exclusions, which ci.yml's macOS job runs.
-# Started by hand with `targets`, only those test targets run, on one runner of `os`.
+# Temporary: looks at the self-hosted runner, changes nothing. Not for merging.
 on:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
-    inputs:
-      targets:
-        description: "Only these, e.g. ide-gpui:ontype ide-sdk:lib (package:test file, or lib); empty: everything"
-        default: ""
-      repeat:
-        description: "How often each of the targets runs"
-        default: "1"
-      os:
-        description: "Runner for the targets"
-        type: choice
-        options: [windows-2025, macos-15]
-
-permissions:
-  contents: read
-
-concurrency:
-  group: platform-tests-${{ github.ref }}-${{ inputs.os }}-${{ inputs.targets }}
-  cancel-in-progress: true
-
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: 0
-  RUST_BACKTRACE: 1
-
+permissions: {}
 jobs:
-  tests:
-    name: ${{ matrix.name }}
-    if: github.event_name != 'schedule' || github.repository == 'Pecnikas/openidea-gpui'
-    strategy:
-      fail-fast: false
-      matrix:
-        include: >-
-          ${{ fromJSON(inputs.targets && format('[{{"name":"Chosen targets","os":"{0}","part":"chosen","shard":"1/1","minutes":150}}]', inputs.os) || '[
-          {"name": "Windows workspace 1/3", "os": "windows-2025", "part": "workspace", "shard": "1/3", "minutes": 150},
-          {"name": "Windows workspace 2/3", "os": "windows-2025", "part": "workspace", "shard": "2/3", "minutes": 150},
-          {"name": "Windows workspace 3/3", "os": "windows-2025", "part": "workspace", "shard": "3/3", "minutes": 150},
-          {"name": "Windows ide-gpui 1/3", "os": "windows-2025", "part": "gpui", "shard": "1/3", "minutes": 150, "save": true},
-          {"name": "Windows ide-gpui 2/3", "os": "windows-2025", "part": "gpui", "shard": "2/3", "minutes": 240},
-          {"name": "Windows ide-gpui 3/3", "os": "windows-2025", "part": "gpui", "shard": "3/3", "minutes": 240},
-          {"name": "macOS workspace", "os": "macos-15", "part": "workspace", "shard": "1/1", "minutes": 240},
-          {"name": "macOS ide-gpui 1/3", "os": "macos-15", "part": "gpui", "shard": "1/3", "minutes": 240},
-          {"name": "macOS ide-gpui 2/3", "os": "macos-15", "part": "gpui", "shard": "2/3", "minutes": 240},
-          {"name": "macOS ide-gpui 3/3", "os": "macos-15", "part": "gpui", "shard": "3/3", "minutes": 240}
-          ]') }}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: ${{ matrix.minutes }}
-    defaults:
-      run:
-        shell: bash
+  look:
+    runs-on: [self-hosted, Linux, X64, home]
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # python3.dll of this Python is what lldb needs.
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        if: runner.os == 'Windows'
-        with:
-          python-version: "3.12"
-      # The cache key of main's macOS cache includes ci.yml's profile variables: set until the cache is restored.
-      - name: Cache key environment
-        if: runner.os == 'macOS'
-        run: printf 'CARGO_PROFILE_DEV_DEBUG=0\nCARGO_PROFILE_DEV_STRIP=debuginfo\n' >> "$GITHUB_ENV"
-      # macOS reads ci.yml's cache; the one Windows cache is saved by a single shard.
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: ${{ runner.os == 'macOS' && 'ci-macos' || 'platform-windows' }}
-          save-cache: ${{ github.event_name == 'schedule' && matrix.save == true }}
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Dev profile
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
-      - name: Test tools
-        env:
-          TARGETS: ${{ inputs.targets }}
+      - shell: bash
         run: |
-          rustup component add rust-analyzer rust-src
-          if [ "$RUNNER_OS" = macOS ]; then
-            # mapfile requires Bash 4 or newer. macOS ships /bin/bash 3.2.
-            brew list --versions bash >/dev/null || brew install bash
-            echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
-            # The Subversion tests need svn, svnadmin and svnserve; the image has none.
-            brew list --versions subversion >/dev/null || brew install subversion
-            if [ "${{ matrix.part }}" = gpui ] || [[ "$TARGETS" == *ide-gpui:* ]]; then
-              # The default temp folder is behind the /var symlink; compilers and lldb report its real path.
-              # The workspace tests keep it: vcs_worktrees tmp_alias_is_protected needs it under /private.
-              mkdir -p "$RUNNER_TEMP/tmp"
-              echo "TMPDIR=$(cd "$RUNNER_TEMP/tmp" && pwd -P)/" >> "$GITHUB_ENV"
-            fi
-          fi
-          if [ "$RUNNER_OS" = Windows ]; then
-            # The tests start their fake language servers with python3; the runner's Python has only python.exe.
-            if ! python3 --version 2>/dev/null; then
-              python=$(cygpath -u "$(python -c 'import sys; print(sys.executable)')")
-              cp "$python" "$(dirname "$python")/python3.exe"
-              python3 --version
-            fi
-            pwsh -NoProfile -File .github/scripts/get-lldb.ps1 "$(sed -n 's/^LLVM_WINDOWS=//p' .github/tool-versions.env)"
-            # Ahead of the image's LLVM, whose lldb-dap crashes on Rust frames.
-            echo 'C:\lldb\bin' >> "$GITHUB_PATH"
-          fi
-      - uses: ./.github/actions/dotnet-tools
-        if: matrix.part != 'gpui'
-      - name: Test
-        env:
-          TARGETS: ${{ inputs.targets }}
-          REPEAT: ${{ inputs.repeat || 1 }}
-        run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          if [ "$RUNNER_OS" = Windows ]; then
-            [ "$(command -v lldb-dap)" = /c/lldb/bin/lldb-dap ] || { echo "::error::lldb-dap is $(command -v lldb-dap)"; exit 1; }
-            lldb-dap --version
-          fi
-          mkdir -p test-logs
-          shard="${{ matrix.shard }}"
-          log="test-logs/${{ matrix.part }}-${shard/\//of}.log"
-          echo "LOG=$log" >> "$GITHUB_ENV"
-          each=(bash .github/scripts/cargo-test-each.sh --shard "${{ matrix.shard }}")
-          if [ "${{ matrix.part }}" = chosen ]; then
-            each=(chosen)
-          elif [ "${{ matrix.part }}" = workspace ]; then
-            mapfile -t pkgs < <(cargo metadata --locked --format-version 1 --no-deps | jq -r '.packages[].name' | tr -d '\r' | grep -vx ide-gpui | sort)
-            each+=("${pkgs[@]}")
-          else
-            [ "$RUNNER_OS" != macOS ] || each+=(--skips .github/linux-test-skips.txt)
-            each+=(ide-gpui)
-          fi
-          chosen() {
-            local target name failed=0 i
-            for target in $TARGETS; do
-              name=${target#*:}
-              if [ "$name" = lib ]; then name=--lib; else name="--test=$name"; fi
-              for ((i = 1; i <= REPEAT; i++)); do
-                echo "::group::${target%%:*} $name, run $i"
-                cargo test --locked -p "${target%%:*}" "$name" || failed=1
-                echo "::endgroup::"
-              done
-            done
-            return "$failed"
-          }
-          # Job control: without it bash starts a background command with SIGINT ignored, and so does every program
-          # the tests start; a stopped run would then never end.
-          set -m
-          # Into a file, not through a pipe: processes the tests leave behind (adb, docker, python) would hold a
-          # pipe open and the step with it. The step ends with the script.
-          "${each[@]}" < /dev/null > "$log" 2>&1 &
-          tests=$!
-          tail -n +1 -f "$log" &
-          follow=$!
-          status=0
-          wait "$tests" || status=$?
-          # Once the tests have run, the cache is worth saving even after a failure (rust-cache's post step reads this).
-          echo CACHE_ON_FAILURE=true >> "$GITHUB_ENV"
-          sleep 2
-          kill "$follow" 2>/dev/null || true
-          exit "$status"
-      - name: Summary
-        if: always() && env.LOG != ''
-        run: |
-          {
-            echo "### ${{ matrix.name }}: ${{ job.status }}"
-            echo '```'
-            grep -E '^test .* \.\.\. FAILED$|^::error::failed' "$LOG" || echo "no failed test"
-            echo "last target started: $(grep '^::group::' "$LOG" | tail -1)"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always() && env.LOG != ''
-        with:
-          name: test-log-${{ matrix.os }}-${{ matrix.part }}-${{ strategy.job-index }}
-          path: test-logs/
-          retention-days: 14
+          set +e
+          yn() { "$@" >/dev/null 2>&1 && echo yes || echo no; }
+          for s in /var/run/docker.sock /run/docker.sock; do echo "$s is a socket: $(yn test -S $s)"; done
+          echo "DOCKER_HOST set: $(yn test -n "$DOCKER_HOST"), daemon answers: $(yn timeout 20 docker version --format '{{.Server.Version}}')"
+          echo "capabilities: $(grep CapEff /proc/self/status | cut -f2), seccomp $(awk '/^Seccomp:/{print $2}' /proc/self/status), no_new_privs $(awk '/NoNewPrivs/{print $2}' /proc/self/status)"
+          echo "block devices visible: $(ls /dev | grep -cE '^(sd|nvme|vd)')"
+          echo "windows drives mounted: $(grep -cE ' /mnt/[a-z] |drvfs| 9p ' /proc/mounts)"
+          echo "mounts from outside (type, kind only): $(awk '$2!~"^/(proc|sys|dev)" && $2!="/"{print $3, ($2 ~ /^\/etc\//? $2 : "other")}' /proc/mounts | sort | uniq -c | tr '\n' ';')"
+          case "$HOME" in /root) echo "home: root's";; /home/*) echo "home: under /home";; *) echo "home: other";; esac
+          case "$RUNNER_WORKSPACE" in /root/*) echo "work: under root's home";; /home/*) echo "work: under /home";; /_work*) echo "work: /_work";; *) echo "work: other";; esac
+          p=$RUNNER_WORKSPACE; while [ "$p" != / ]; do stat -c '%a' "$p" | tr '\n' ' '; p=$(dirname "$p"); done; echo "(modes up from the workspace)"
+          echo "workspace disk same as /: $([ "$(stat -c %d "$RUNNER_WORKSPACE")" = "$(stat -c %d /)" ] && echo yes || echo no)"
+          echo "disk GB: $(df -BG --output=size,used,avail / | tail -1), fs $(stat -f -c %T /)"
+          echo "user runner exists: $(yn id runner), uids >=1000: $(awk -F: '$3>=1000&&$3<60000' /etc/passwd | wc -l)"
+          echo "tools cache set: $(yn test -n "$RUNNER_TOOL_CACHE") exists: $(yn test -d "$RUNNER_TOOL_CACHE")"
+          echo "node $(node --version), docker client $(docker --version | grep -o '[0-9.]*' | head -1), gcc $(gcc -dumpversion), python $(python3 --version)"
+          echo "LANG=$LANG TZ=$(date +%Z) umask=$(umask) nofile=$(ulimit -n) nproc-limit=$(ulimit -u)"
+          echo "shm MB: $(df -BM --output=size /dev/shm | tail -1)  pid max here: $(cat /sys/fs/cgroup/pids.max 2>/dev/null) mem max: $(cat /sys/fs/cgroup/memory.max 2>/dev/null) cpu max: $(cat /sys/fs/cgroup/cpu.max 2>/dev/null)"
+          echo "perf_event_paranoid $(cat /proc/sys/kernel/perf_event_paranoid) inotify watches $(cat /proc/sys/fs/inotify/max_user_watches) instances $(cat /proc/sys/fs/inotify/max_user_instances) core $(cat /proc/sys/kernel/core_pattern | cut -c1-20)"
+          echo "init: $(cat /proc/1/comm), processes: $(ls -d /proc/[0-9]* | wc -l)"
+          echo "ipv6 loopback: $(yn grep -q '00000000000000000000000000000001' /proc/net/if_inet6)"
+          for u in https://static.rust-lang.org/rustup/release-stable.toml http://archive.ubuntu.com/ubuntu/dists/noble/InRelease https://packages.adoptium.net/ https://services.gradle.org/versions/current https://go.dev/VERSION?m=text https://dot.net/v1/dotnet-install.sh https://maven-central.storage-download.googleapis.com/maven2/junit/junit/maven-metadata.xml https://nodejs.org/dist/index.json; do curl -fsSLo /dev/null -m 20 -w '%{http_code} %{time_total}s %{speed_download}B/s\n' "$u" | sed "s#^#$(echo $u | cut -d/ -f3) #"; done
+          echo "apt packages: $(dpkg -l | grep -c ^ii)"; apt-mark showmanual | tr '\n' ' '
