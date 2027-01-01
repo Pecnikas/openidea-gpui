@@ -107,6 +107,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/platform/test/platform.rs`, `src/app/test_context.rs` | `TestAppContext::set_can_select_mixed_files_and_dirs`: the test platform can answer `can_select_mixed_files_and_dirs` with false | tests cover the separate Folder… chooser of Linux and Windows |
 | `src/platform/test/platform.rs`, `src/app/test_context.rs` | `open_with_system` keeps the path, `TestAppContext::opened_path` returns it | tests of Open in Associated Application on Windows |
 | `src/window.rs`, `src/app/test_context.rs` | a frame requested for a window GPUI has already dropped is skipped; `TestAppContext::close_then_request_frame` tests it | three `window not found` errors in the log at every exit by SIGTERM on macOS |
+| `src/window.rs` | `Window::clickable_areas` (test-support): the hitboxes on screen, each with a point where it takes the click | `ide-gpui/tests/everything.rs` clicks all there is to click |
 | `src/elements/div.rs` | `clear_active_tooltip_if_not_hoverable` also drops a tooltip that is still waiting for its delay | a click that opens a menu leaves no tooltip over its first rows |
 
 ## gpui-component 0.12.0 (zoom)
