@@ -187,6 +187,19 @@ pub fn report_editors(
     })
 }
 
+/// Tells the host the problems of `files` as the Problems window shows them; `reset`: and that no other file has any.
+pub fn report_problems(
+    backend: &Backend,
+    reset: bool,
+    files: Vec<(std::path::PathBuf, Vec<ide_core::Diagnostic>)>,
+    cx: &App,
+) -> Task<IdeResult<()>> {
+    backend.call(cx, move |host, w| async move {
+        let files = files.into_iter().map(|(path, items)| ide_host::mcp::FileProblems { path: path.into(), items });
+        ide_host::mcp::mcp_report_problems(&host, &w, reset, files.collect())
+    })
+}
+
 pub enum ConfirmEvent {
     Answer(u32, bool),
 }

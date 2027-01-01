@@ -1,14 +1,16 @@
 //! Configuration files without a language server: problems, completion and hover from `ide-formats`.
 //!
-//! Nothing exists until an editor shows such a file ([`Formats::shown`]): opening a project, indexing it, searching
-//! it or restoring a hidden tab creates no [`Service`]. Schemas load when a shown file needs them, each on its own,
-//! and go a while after the last file that uses them is closed.
+//! Nothing exists until an editor shows such a file ([`Formats::shown`]) or an agent asks about one
+//! ([`Formats::check_file`]): opening a project, indexing it, searching it or restoring a hidden tab creates no
+//! [`Service`]. Schemas load when such a file needs them, each on its own, and go a while after the last file that uses them is closed.
 
+mod check;
 mod files;
 mod imports;
 mod names;
 mod schemas;
 
+pub use check::{Check, INSPECTIONS};
 pub use ide_formats::markdown;
 #[doc(hidden)]
 pub use schemas::copy_of;
@@ -223,16 +225,34 @@ impl Formats {
         }
         let Some(snapshot) = self.snapshot(doc) else { return };
         let mut service = self.service.lock();
+        let service = self.started(&mut service);
+        let open =
+            Open { path: snapshot.path, format: snapshot.format, cancel: CancellationToken::new(), uses: Vec::new() };
+        service.documents.insert(doc, open);
+        self.schedule(doc, service, Duration::ZERO);
+    }
+
+    fn started<'s>(&self, service: &'s mut Option<Service>) -> &'s mut Service {
         let service = service.get_or_insert_with(|| Service {
             documents: HashMap::new(),
             schemas: Arc::new(Schemas::new(self.cache.clone(), self.runtime.clone())),
             generation: 0,
         });
         service.generation += 1;
-        let open =
-            Open { path: snapshot.path, format: snapshot.format, cancel: CancellationToken::new(), uses: Vec::new() };
-        service.documents.insert(doc, open);
-        self.schedule(doc, service, Duration::ZERO);
+        service
+    }
+
+    /// The schemas for a check of a file that is not shown. They go a while after it, like those of a closed one.
+    fn borrow_schemas(self: &Arc<Self>, format: Format) -> Option<Arc<Schemas>> {
+        let generation = {
+            let mut service = self.service.lock();
+            if self.closed.load(Ordering::Acquire) {
+                return None;
+            }
+            self.started(&mut service).generation
+        };
+        self.release_later(generation, format);
+        self.schemas()
     }
 
     /// Settings, trust or the servers changed: every shown file is looked at again.
@@ -345,6 +365,10 @@ impl Formats {
         self.emit(&open.path, open.format, Vec::new());
         let (generation, format) = (service.generation, open.format);
         drop(guard);
+        self.release_later(generation, format);
+    }
+
+    fn release_later(self: &Arc<Self>, generation: u64, format: Format) {
         let (weak, after) = (Arc::downgrade(self), *self.release_after.lock());
         self.runtime.spawn(async move {
             tokio::time::sleep(after).await;
