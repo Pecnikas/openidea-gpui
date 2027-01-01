@@ -130,11 +130,7 @@ pub fn related(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView
                 let databases = databases.iter().map(|d| database_item(d, &intel));
                 i.pick_items(
                     "Related Symbol",
-                    migrations
-                        .iter()
-                        .map(|m| line_item(&m.path.to_path_buf(), &m.text, m.pos))
-                        .chain(databases)
-                        .collect(),
+                    migrations.iter().map(|m| line_item(&m.path, &m.text, m.pos)).chain(databases).collect(),
                     cx,
                 )
             }),
