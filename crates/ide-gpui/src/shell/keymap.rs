@@ -123,8 +123,8 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-f6", RefactorSignature, ed),
         KeyBinding::new("alt-delete", RefactorSafeDelete, ed),
         KeyBinding::new("ctrl-alt-shift-k", ConvertJavaToKotlin, ed),
-        KeyBinding::new("alt-shift-k", crate::ai::agent::review::KeepAgentChange, ed),
-        KeyBinding::new("alt-shift-s", crate::ai::agent::review::KeepAgentFile, ed),
+        KeyBinding::new("alt-shift-k", crate::ai::agent::changes::review::KeepAgentChange, ed),
+        KeyBinding::new("alt-shift-s", crate::ai::agent::changes::review::KeepAgentFile, ed),
         KeyBinding::new("ctrl-shift-f10", RunContext, ed),
         KeyBinding::new("ctrl-b", crate::lang::markup::mdstyle::ToggleBold, Some(MARKDOWN)),
         KeyBinding::new("ctrl-shift-s", crate::lang::markup::mdstyle::ToggleStrikethrough, Some(MARKDOWN)),
@@ -358,9 +358,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("f2", NextProblem, ed),
         KeyBinding::new("shift-f2", PrevProblem, ed),
         // agents.review.*
-        KeyBinding::new("alt-shift-pagedown", crate::ai::agent::review::NextAgentChange, ws),
-        KeyBinding::new("alt-shift-pageup", crate::ai::agent::review::PreviousAgentChange, ws),
-        KeyBinding::new("alt-shift-backspace", crate::ai::agent::review::UndoAgentChange, ed),
+        KeyBinding::new("alt-shift-pagedown", crate::ai::agent::changes::review::NextAgentChange, ws),
+        KeyBinding::new("alt-shift-pageup", crate::ai::agent::changes::review::PreviousAgentChange, ws),
+        KeyBinding::new("alt-shift-backspace", crate::ai::agent::changes::review::UndoAgentChange, ed),
         // navigate.superMethod, navigate.relatedSymbol, navigate.headerSource
         KeyBinding::new("cmd-u", GotoSuperMethod, ws),
         // navigate.related (IntelliJ: Ctrl+Cmd+Up on macOS, Ctrl+Alt+Home elsewhere)
@@ -1291,24 +1291,56 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "agents.exportMarkdown",
             "Export Conversation as Markdown\u{2026}",
         ),
-        a::<crate::ai::agent::review::NextAgentChange>("Tools", "agents.review.nextChange", "Next Agent Change"),
-        a::<crate::ai::agent::review::PreviousAgentChange>(
+        a::<crate::ai::agent::changes::review::NextAgentChange>(
+            "Tools",
+            "agents.review.nextChange",
+            "Next Agent Change",
+        ),
+        a::<crate::ai::agent::changes::review::PreviousAgentChange>(
             "Tools",
             "agents.review.previousChange",
             "Previous Agent Change",
         ),
-        a::<crate::ai::agent::review::NextAgentFile>("Tools", "agents.review.nextFile", "Next File with Agent Changes"),
-        a::<crate::ai::agent::review::PreviousAgentFile>(
+        a::<crate::ai::agent::changes::review::NextAgentFile>(
+            "Tools",
+            "agents.review.nextFile",
+            "Next File with Agent Changes",
+        ),
+        a::<crate::ai::agent::changes::review::PreviousAgentFile>(
             "Tools",
             "agents.review.previousFile",
             "Previous File with Agent Changes",
         ),
-        a::<crate::ai::agent::review::UndoAgentChange>("Tools", "agents.review.undoChange", "Undo Agent Change"),
-        a::<crate::ai::agent::review::KeepAgentChange>("Tools", "agents.review.keepChange", "Keep Agent Change"),
-        a::<crate::ai::agent::review::KeepAgentFile>("Tools", "agents.review.keepFile", "Keep Agent Changes in File"),
-        a::<crate::ai::agent::review::KeepAllAgentChanges>("Tools", "agents.review.keepAll", "Keep All Agent Changes"),
-        a::<crate::ai::agent::review::UndoAgentFile>("Tools", "agents.review.undoFile", "Undo Agent Changes in File"),
-        a::<crate::ai::agent::review::UndoAllAgentChanges>("Tools", "agents.review.undoAll", "Undo All Agent Changes"),
+        a::<crate::ai::agent::changes::review::UndoAgentChange>(
+            "Tools",
+            "agents.review.undoChange",
+            "Undo Agent Change",
+        ),
+        a::<crate::ai::agent::changes::review::KeepAgentChange>(
+            "Tools",
+            "agents.review.keepChange",
+            "Keep Agent Change",
+        ),
+        a::<crate::ai::agent::changes::review::KeepAgentFile>(
+            "Tools",
+            "agents.review.keepFile",
+            "Keep Agent Changes in File",
+        ),
+        a::<crate::ai::agent::changes::review::KeepAllAgentChanges>(
+            "Tools",
+            "agents.review.keepAll",
+            "Keep All Agent Changes",
+        ),
+        a::<crate::ai::agent::changes::review::UndoAgentFile>(
+            "Tools",
+            "agents.review.undoFile",
+            "Undo Agent Changes in File",
+        ),
+        a::<crate::ai::agent::changes::review::UndoAllAgentChanges>(
+            "Tools",
+            "agents.review.undoAll",
+            "Undo All Agent Changes",
+        ),
         a::<crate::ai::agent::SendToAgent>("Tools", "agents.sendToAgent", "Send to Agent"),
         a::<crate::ai::agent::SortTasksByCreated>("Tools", "agents.sortByCreated", "Sort Agent Tasks by Creation Time"),
         a::<crate::ai::agent::SortTasksByUpdated>("Tools", "agents.sortByUpdated", "Sort Agent Tasks by Last Updated"),
