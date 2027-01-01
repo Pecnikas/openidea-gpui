@@ -53,17 +53,24 @@ fn name_of(role: Role) -> &'static str {
         Role::Program => "function",
         Role::Marked => "dsl.style4",
         Role::Extension => "function.extension",
-        Role::Property => "property.extension",
-        Role::Mutable => "property.extension.mutable",
+        Role::Property => "property.package",
+        Role::Mutable => "property.package.mutable",
         Role::Static => "function.static",
-        Role::Argument => "variable.argument",
+        Role::Argument => "argument.named",
     }
 }
 
 /// What paints a script that a language server answers for too: its tokens leave these words alone (`hints.rs`).
 pub fn painter(language: &str, path: &Path) -> Option<crate::paintedhl::Painter> {
     let script = language == "kotlin" && Manifest::of(path) == Some(Manifest::GradleKotlin);
-    script.then_some(gradle_kotlin as crate::paintedhl::Painter)
+    script.then(|| std::sync::Arc::new(gradle_kotlin) as crate::paintedhl::Painter)
+}
+
+/// The painted words of the manifest at `path`.
+#[cfg(test)]
+pub(crate) fn paints_of(path: &Path, text: &str) -> crate::paintedhl::Paints {
+    let found = Manifest::of(path).expect("a manifest").paints(text).into_iter();
+    found.map(|(span, role)| (span, name_of(role))).collect()
 }
 
 fn gradle_kotlin(text: &str) -> crate::paintedhl::Paints {
@@ -335,7 +342,7 @@ mod tests {
     #[test]
     fn scripts_keep_their_colours_when_a_server_answers() {
         let painter = painter("kotlin", Path::new("a/build.gradle.kts")).unwrap();
-        assert_eq!(painter("plugins { application }"), [(0..7, "dsl.style4"), (10..21, "property.extension")]);
+        assert_eq!(painter("plugins { application }"), [(0..7, "dsl.style4"), (10..21, "property.package")]);
         assert!(super::painter("kotlin", Path::new("A.kt")).is_none());
         assert!(super::painter("groovy", Path::new("build.gradle")).is_none(), "no server colours it");
     }

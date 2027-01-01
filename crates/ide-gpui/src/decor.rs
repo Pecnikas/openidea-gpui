@@ -1283,10 +1283,10 @@ fn stubs_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
 pub const SPRING_REQUESTS: &str = "springRequests";
 /// The group for Axum routes.
 pub const AXUM_ROUTES: &str = "axumRoutes";
-/// The group for the routes of Python's web frameworks.
-pub const PYTHON_ROUTES: &str = "pythonRoutes";
 /// The group for Koin definitions and the places that ask for them.
 pub const KOIN_LINKS: &str = "koinLinks";
+/// The group for the routes of Python's web frameworks.
+pub const PYTHON_ROUTES: &str = "pythonRoutes";
 /// The group for Ktor routes.
 pub const KTOR_ROUTES: &str = "ktorRoutes";
 

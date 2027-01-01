@@ -316,10 +316,6 @@ fn qualifies(request: &KoinRequest, definition: &KoinDefinition) -> bool {
         || request.qualifier == definition.qualifier && !unknown(&request.qualifier) && !unknown(&definition.qualifier)
 }
 
-fn same_type(a: &[String], b: &[String]) -> bool {
-    a.iter().any(|name| b.contains(name))
-}
-
 /// The definitions and requests of the files, each type by its names, and where a name is asked for or defined.
 struct Places<'a> {
     definitions: Vec<(&'a File, &'a KoinDefinition, Vec<Vec<String>>)>,

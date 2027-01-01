@@ -221,6 +221,10 @@ pub(crate) fn token_name(t: &Token<'_>, file: &FileKind) -> Option<usize> {
     if file.grammar == "rust" && (t.kind == "selfKeyword" || (t.kind == "macro" && t.word == "!")) {
         return None;
     }
+    // kotlin-lsp calls `in`, `is` and infix functions operators: they keep what the grammar knows them as.
+    if file.grammar == "kotlin" && t.kind == "operator" && t.word.starts_with(char::is_alphabetic) {
+        return None;
+    }
     let declaration = (t.modifiers)("declaration") || (t.modifiers)("definition");
     let c_family = file.c_family;
     let name = refined(t, file).or_else(|| common(t.kind, declaration, c_family))?;
@@ -521,7 +525,7 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
                             if c_family && !dim { without_comments(&t.token_types) } else { t.token_types.clone() };
                         let data = delta_tokens(&t.data, &types, &t.token_modifiers, &file, line);
                         let painted =
-                            painter.map(|p| crate::paintedhl::places(&crate::paintedhl::paints(p, &text), &text));
+                            painter.map(|p| crate::paintedhl::places(&crate::paintedhl::paints(&p, &text), &text));
                         without_painted(data, &painted.unwrap_or_default())
                     });
                     (with_embedded(data, &embedded), tokens, text, file)
@@ -1934,10 +1938,10 @@ mod tests {
         };
         let text = Rope::from("import io.ktor.server.routing.routing\nval é = routing { trim() }\nval b = 1");
         let painter = crate::paintedhl::painter("kotlin", std::path::Path::new("A.kt")).unwrap();
-        let painted = crate::paintedhl::places(&crate::paintedhl::paints(painter, &text), &text);
-        assert_eq!(painted, [[1, 8, 7]]);
+        let painted = crate::paintedhl::places(&crate::paintedhl::paints(&painter, &text), &text);
+        assert_eq!(painted, [[1, 4, 1], [1, 8, 7], [1, 16, 1], [1, 25, 1], [2, 4, 1]]);
         let tokens = vec![token(1, 4, 1), token(0, 4, 7), token(0, 10, 4), token(1, 4, 1)];
-        assert_eq!(without_painted(tokens.clone(), &painted), [token(1, 4, 1), token(0, 14, 4), token(1, 4, 1)]);
+        assert_eq!(without_painted(tokens.clone(), &painted), [token(1, 18, 4)]);
         assert_eq!(without_painted(tokens.clone(), &[]), tokens);
     }
 
@@ -1966,6 +1970,8 @@ mod tests {
             ("rust", "into", "method", &["trait", "declaration"], "function"),
             ("rust", "/// a", "comment", &["documentation"], "comment.doc"),
             ("rust", "// a", "comment", &[], "comment"),
+            ("kotlin", "in", "operator", &[], "none"),
+            ("kotlin", "==", "operator", &[], "operator"),
         ] {
             assert_eq!(kind_in(grammar, word, kind, modifiers), want, "{grammar} {kind} {word}");
         }

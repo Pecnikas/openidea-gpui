@@ -171,18 +171,18 @@ The inspection **Exception thrown in an Arrow Raise scope** marks `throw`, `requ
 
 **Secret in a string literal** marks a literal given to a name that ends with `password`, `secret`, `token`, `apiKey` and the like. It is off by default; turn it on in **Settings › Editor › Inspections**. Placeholders, templates and the sources of tests are left out.
 
-### Ktor, gRPC, Koin and coroutine colors
+### Colors of Kotlin
 
-Kotlin files that use [Ktor](https://ktor.io), [gRPC](https://grpc.io/docs/languages/kotlin/), [kotlinx-rpc](https://github.com/Kotlin/kotlinx-rpc), [Koin](https://insert-koin.io) or coroutines tell the words of these DSLs apart by what they are for. The colors need no language server and stay the same when one answers:
+Kotlin has the colors IntelliJ IDEA gives it, as far as the text says what a name is. They need no language server and stay the same when one answers.
 
-- Builders: `routing`, `route`, `authenticate`, `install`, `HttpClient`, `module`, `startKoin`, `launch`, `withContext`, `flow`.
-- Entries: the HTTP methods, `webSocket`, `sse`, `staticResources`, `exception` of StatusPages, and the definitions of Koin (`single`, `factoryOf`, `viewModel`).
-- Requests and answers: `call.respond…`, `call.receive…`, `setBody`, `bearerAuth`, `get()` and `by inject()` of Koin, `collect`, `emit`.
-- Names of plugins, engines and qualifiers, and the parts of a route's path that are no literal text: `{id}`, `{name?}`, `{path...}` and `*`.
+- A call in a DSL has the style of the DSL's marker annotation: **DSL › Style 1** to **4**, as in IDEA. [Ktor](https://ktor.io) 3 and [Koin](https://insert-koin.io) have style 1, Ktor 2 and kotlinx.html style 2, `startKoin` style 3.
+- Calls of extension functions and of top-level functions are italic, calls of suspending functions plain.
+- Properties, top-level properties, annotations, labels and the names of arguments have colors of their own, a `var` is underlined, and the braces of a lambda and `it` are bold.
+- `{id}`, `{name?}`, `{path...}` and `*` in the path of a route stand out from the string.
 
-In gRPC code the generated base classes and stubs are builders, and the methods a service overrides and the calls on a stub are entries. So are the functions of an `@Rpc interface`.
+Ktor marks its routing functions up to 3.3.1. From 3.3.2 on `get` and `route` are extension functions to IDEA, and here as well: the version is read from the version catalog, the build files or `pom.xml` of the project.
 
-A word counts when the file imports it from the library, or when it stands in a block that has it: `get` of a map or of another library looks like any other function. Operators of a flow such as `map` and `filter` stay plain. Change the colors in **Settings › Editor › Color Scheme** with the attribute ids `kotlin.dslStructure`, `kotlin.dslEntry`, `kotlin.dslCall`, `kotlin.dslName` and `kotlin.dslParameter`.
+What a name is comes from the imports, the blocks around it and the file's own declarations, for Ktor, Koin, coroutines, kotlinx.html, kotlinx-rpc and the usual functions of Kotlin. Other names stay plain: `get` of a map looks like any other function. Change the colors in **Settings › Editor › Color Scheme** with attribute ids such as `kotlin.dslStyle1`, `kotlin.extensionFunctionCall` and `kotlin.namedArgument`.
 
 Live templates write the usual beginnings: `ktroute`, `ktget`, `ktpost`, `ktplugin` and `ktclient` for Ktor, `kmodule` and `ksingle` for Koin.
 
