@@ -21,6 +21,9 @@ pub struct ClassFile {
     pub constants: BTreeMap<String, u64>,
 }
 
+/// How deep annotation values may nest; the compiler writes as many levels as the source has.
+const MAX_ANNOTATION_DEPTH: usize = 64;
+
 const ACC_PRIVATE: u16 = 0x0002;
 const ACC_SYNTHETIC: u16 = 0x1000;
 
@@ -225,7 +228,7 @@ fn members(r: &mut Bytes, pool: &Pool, refs: &mut BTreeSet<String>) -> Option<Ve
                 // An annotation element's default value is compiled into its uses.
                 "AnnotationDefault" => {
                     extra.str("D");
-                    element_value(&mut b, pool, refs, &mut extra);
+                    element_value(&mut b, pool, refs, &mut extra, 0);
                 }
                 _ => {}
             }
@@ -517,26 +520,29 @@ fn annotation_types(body: &[u8], pool: &Pool, refs: &mut BTreeSet<String>) {
     let Some(count) = b.u2() else { return };
     let mut ignored = Fnv::new();
     for _ in 0..count {
-        if annotation(&mut b, pool, refs, &mut ignored).is_none() {
+        if annotation(&mut b, pool, refs, &mut ignored, 0).is_none() {
             return;
         }
     }
 }
 
-fn annotation(b: &mut Bytes, pool: &Pool, refs: &mut BTreeSet<String>, h: &mut Fnv) -> Option<()> {
+fn annotation(b: &mut Bytes, pool: &Pool, refs: &mut BTreeSet<String>, h: &mut Fnv, depth: usize) -> Option<()> {
     let ty = pool.utf8(b.u2()?)?;
     descriptor_refs(ty, refs);
     h.str(ty);
     for _ in 0..b.u2()? {
         h.str(pool.utf8(b.u2()?)?);
-        element_value(b, pool, refs, h)?;
+        element_value(b, pool, refs, h, depth + 1)?;
     }
     Some(())
 }
 
 /// An annotation element value: its class names go to `refs`, its value (resolved, not the
 /// constant pool indices) to `h`.
-fn element_value(b: &mut Bytes, pool: &Pool, refs: &mut BTreeSet<String>, h: &mut Fnv) -> Option<()> {
+fn element_value(b: &mut Bytes, pool: &Pool, refs: &mut BTreeSet<String>, h: &mut Fnv, depth: usize) -> Option<()> {
+    if depth > MAX_ANNOTATION_DEPTH {
+        return None;
+    }
     let tag = b.u1()?;
     h.bytes(&[tag]);
     match tag {
@@ -553,13 +559,47 @@ fn element_value(b: &mut Bytes, pool: &Pool, refs: &mut BTreeSet<String>, h: &mu
             descriptor_refs(ty, refs);
             h.str(ty);
         }
-        b'@' => annotation(b, pool, refs, h)?,
+        b'@' => annotation(b, pool, refs, h, depth + 1)?,
         b'[' => {
             for _ in 0..b.u2()? {
-                element_value(b, pool, refs, h)?;
+                element_value(b, pool, refs, h, depth + 1)?;
             }
         }
         _ => return None,
     }
     Some(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A class `A` with one annotation whose only element has `value`.
+    fn annotated(value: &[u8]) -> Vec<u8> {
+        let mut pool = vec![0, 6];
+        for text in ["A", "RuntimeVisibleAnnotations", "LT;", "v"] {
+            pool.extend([1, 0, text.len() as u8]);
+            pool.extend(text.as_bytes());
+        }
+        pool.extend([7, 0, 1]);
+        let annotations = [&[0, 1, 0, 3, 0, 1, 0, 4], value].concat();
+        let mut class = vec![0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 52];
+        class.extend(pool);
+        // Access, this and super class; no interfaces, fields or methods; one attribute.
+        class.extend([0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2]);
+        class.extend((annotations.len() as u32).to_be_bytes());
+        class.extend(annotations);
+        class
+    }
+
+    #[test]
+    fn annotation_values_nested_too_deep_are_not_followed() {
+        // An enum constant, in 1, 10 or 200,000 arrays of one element.
+        for levels in [1, 10, 200_000] {
+            let value = [[b'[', 0, 1].repeat(levels), vec![b'e', 0, 3, 0, 4]].concat();
+            let class = parse(&annotated(&value)).unwrap();
+            assert_eq!(class.name, "A");
+            assert!(class.refs.contains("T"));
+        }
+    }
 }

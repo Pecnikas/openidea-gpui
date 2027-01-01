@@ -354,8 +354,7 @@ mod tests {
 
     #[test]
     fn the_module_still_imports_after_the_conversion_in_both_directions() {
-        let python = std::process::Command::new("python3").args(["-I", "--version"]).output();
-        if !python.is_ok_and(|o| o.status.success()) {
+        if !ide_core::needs::works("python3", "python3", &["-I", "--version"]) {
             return;
         }
         let f = fixture(&[("foo.py", "name = 42\n")]);

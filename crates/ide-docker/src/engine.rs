@@ -206,6 +206,19 @@ fn request_json(addr: &Address, method: &str, path: &str, body: &str, timeout: D
     read_response(&mut conn)
 }
 
+/// The largest response body read into memory: listings of thousands of containers are a few megabytes.
+const MAX_BODY: usize = 256 * 1024 * 1024;
+/// The longest response head, and the longest line of a chunked body's framing.
+const MAX_HEAD: usize = 16 * 1024;
+/// A longer log line is shown in parts. Docker's own log drivers split lines at 16 KiB.
+const MAX_LOG_LINE: usize = 1024 * 1024;
+
+const MALFORMED_CHUNKS: &str = "the Docker daemon answered with a malformed chunked response";
+
+fn oversized() -> IdeError {
+    IdeError::internal("the Docker daemon answered with an oversized response")
+}
+
 /// A response's status line and body framing.
 struct Head {
     status: u16,
@@ -226,7 +239,7 @@ fn read_head(stream: &mut impl Read) -> IdeResult<Head> {
         if head.ends_with(b"\r\n\r\n") {
             break;
         }
-        if head.len() > 16 * 1024 {
+        if head.len() > MAX_HEAD {
             return Err(IdeError::internal("the Docker daemon answered with an oversized response head"));
         }
     }
@@ -262,10 +275,15 @@ fn read_body(stream: &mut impl Read, head: &Head) -> IdeResult<Vec<u8>> {
     Ok(if head.chunked {
         read_chunked(stream)?
     } else if let Some(n) = head.length {
-        read_exact_n(stream, n)?
+        let mut body = Vec::new();
+        read_exact_n(stream, n, &mut body)?;
+        body
     } else {
         let mut body = Vec::new();
-        stream.read_to_end(&mut body)?;
+        stream.take(MAX_BODY as u64 + 1).read_to_end(&mut body)?;
+        if body.len() > MAX_BODY {
+            return Err(oversized());
+        }
         body
     })
 }
@@ -285,14 +303,22 @@ fn read_line(stream: &mut impl Read) -> IdeResult<Vec<u8>> {
         if byte[0] != b'\r' {
             line.push(byte[0]);
         }
+        if line.len() > MAX_HEAD {
+            return Err(IdeError::internal(MALFORMED_CHUNKS));
+        }
     }
     Ok(line)
 }
 
-fn read_exact_n(stream: &mut impl Read, n: usize) -> IdeResult<Vec<u8>> {
-    let mut body = vec![0u8; n];
-    stream.read_exact(&mut body)?;
-    Ok(body)
+/// Appends `n` bytes to `body`, which grows as they arrive: `n` is only what the daemon says.
+fn read_exact_n(stream: &mut impl Read, n: usize, body: &mut Vec<u8>) -> IdeResult<()> {
+    if n > MAX_BODY - body.len() {
+        return Err(oversized());
+    }
+    if stream.take(n as u64).read_to_end(body)? < n {
+        return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+    }
+    Ok(())
 }
 
 fn read_chunked(stream: &mut impl Read) -> IdeResult<Vec<u8>> {
@@ -302,13 +328,13 @@ fn read_chunked(stream: &mut impl Read) -> IdeResult<Vec<u8>> {
         let line = String::from_utf8_lossy(&line).into_owned();
         let size = line.split(';').next().unwrap_or_default().trim().to_owned();
         let Some(size) = usize::from_str_radix(&size, 16).ok() else {
-            return Err(IdeError::internal("the Docker daemon answered with a malformed chunked response"));
+            return Err(IdeError::internal(MALFORMED_CHUNKS));
         };
         if size == 0 {
             while !read_line(stream)?.is_empty() {}
             return Ok(body);
         }
-        body.extend(read_exact_n(stream, size)?);
+        read_exact_n(stream, size, &mut body)?;
         read_line(stream)?;
     }
 }
@@ -830,6 +856,9 @@ impl LogDecoder {
                                 if b != b'\r' {
                                     line.push(b);
                                 }
+                                if line.len() > MAX_HEAD {
+                                    return Err(IdeError::internal(MALFORMED_CHUNKS));
+                                }
                                 continue;
                             }
                             let text = String::from_utf8_lossy(line).into_owned();
@@ -841,9 +870,7 @@ impl LogDecoder {
                                         Ok(0) => ChunkState::Trailer,
                                         Ok(n) => ChunkState::Data(n),
                                         Err(_) => {
-                                            return Err(IdeError::internal(
-                                                "the Docker daemon answered with a malformed chunked response",
-                                            ));
+                                            return Err(IdeError::internal(MALFORMED_CHUNKS));
                                         }
                                     }
                                 }
@@ -893,6 +920,10 @@ impl LogDecoder {
                 partial.clear();
             } else {
                 partial.push(b);
+                if partial.len() >= MAX_LOG_LINE {
+                    emit(DockerLogLine { stderr, text: line_text(partial) });
+                    partial.clear();
+                }
             }
         }
     }
@@ -1263,6 +1294,31 @@ mod tests {
 
         let garbage = b"not http\r\n\r\n";
         assert!(read_response(&mut &garbage[..]).is_err());
+    }
+
+    #[test]
+    fn a_length_the_daemon_does_not_send_is_an_error() {
+        let heads = [
+            format!("Content-Length: {}\r\n\r\nOK", usize::MAX),
+            format!("Content-Length: {}\r\n\r\nOK", MAX_BODY),
+            format!("Transfer-Encoding: chunked\r\n\r\n{:x}\r\nOK", usize::MAX),
+            format!("Transfer-Encoding: chunked\r\n\r\n2\r\nOK\r\n{:x}\r\nOK", usize::MAX),
+            format!("Transfer-Encoding: chunked\r\n\r\n{}", "0".repeat(MAX_HEAD + 1)),
+        ];
+        for head in heads {
+            let response = format!("HTTP/1.1 200 OK\r\n{head}");
+            assert!(read_response(&mut response.as_bytes()).is_err());
+        }
+    }
+
+    #[test]
+    fn a_log_without_line_ends_is_shown_in_parts() {
+        let head = Head { status: 200, chunked: false, length: None };
+        let mut decoder = LogDecoder::new(&head, true);
+        let mut lengths = Vec::new();
+        decoder.feed(&vec![b'x'; MAX_LOG_LINE * 2 + 5], &mut |line| lengths.push(line.text.len())).unwrap();
+        decoder.finish(&mut |line| lengths.push(line.text.len()));
+        assert_eq!(lengths, [MAX_LOG_LINE, MAX_LOG_LINE, 5]);
     }
 
     /// Feeds `body` one byte at a time, as a slow connection delivers it.

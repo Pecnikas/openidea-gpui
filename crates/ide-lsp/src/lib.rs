@@ -6,101 +6,57 @@
 //! IDE coordinates (UTF-16, 0-based) and returns IDE types from [`types`],
 //! never `lsp-types`, so the IPC surface stays stable.
 
-mod angular;
-mod angular_rename;
-mod arduino;
-mod caps;
-mod clang_tidy;
-mod closing_labels;
-mod compose;
-mod convert;
-mod doc_selectors;
-mod dockerfile;
-mod expand_macro;
-mod external_project;
-mod file_ops;
-mod file_watch;
-mod flutter_outline;
-mod go_mod;
-mod go_scope;
-mod handler;
-mod injections;
-mod inspect;
-mod java_build_coordinator;
-pub mod java_project;
-pub mod jdtls;
-mod kotlin_lsp;
-mod kotlin_refactor;
-mod kotlin_replace;
-mod launch;
-mod library_source;
-mod linked_maven;
-mod loading;
-mod maven_placeholder;
-mod message_requests;
-mod notebook;
-mod phoxite;
-mod plugin_requests;
-mod pull;
-mod python_lsp;
-mod razor;
-mod roslyn;
-mod scope;
-mod server;
-mod server_log;
-mod source_actions;
-mod svelte;
-mod svelte_component_refs;
-mod svelte_file_moves;
-mod switch_source_header;
-mod tcp;
-mod text;
-pub mod trace;
-mod ts_ancestor_modules;
-mod ts_file_moves;
-mod ts_parameter_hints;
-mod tsserver_bridge;
-pub mod types;
-mod unity;
-mod unity_shaders;
-mod unity_ui;
-mod uri;
-mod virtual_doc;
-mod vue_navigation;
-mod vue_refs;
-mod xml_catalog;
-mod xml_comment;
-mod yaml_schema;
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
-pub use compose::{
+mod features;
+mod languages;
+mod protocol;
+
+mod server;
+
+pub use features::injections::{InjectedRange, InjectionProvider, MAX_INJECTED_DOCUMENT_BYTES};
+pub use features::inspect::{CheckedServer, DocumentCheck, FileInspection, InspectHost, InspectOptions};
+pub use features::notebook::{NotebookCell, NotebookCellDoc, NotebookCellText, cell_uri, parse_cell_uri};
+pub use features::scope::{CandidateFiles, CandidateFn, CandidateQuery, MAX_CANDIDATES};
+use features::{injections, library_source, notebook, pull, scope, virtual_doc};
+use languages::clang::arduino;
+pub use languages::config::compose::{
     KUBERNETES as KUBERNETES_SCHEMA, detected_schema_with, helm_values_schema, is_compose_content,
     is_named_compose_file,
 };
-pub use external_project::{LIBRARY_SCRIPT_BYTES_LIMIT, ScriptLibraries, script_lib_file};
-pub use injections::{InjectedRange, InjectionProvider, MAX_INJECTED_DOCUMENT_BYTES};
-pub use inspect::{CheckedServer, DocumentCheck, FileInspection, InspectHost, InspectOptions};
-pub use java_build_coordinator::JavaBuildCoordinator;
-pub use jdtls::exception_breakpoints::JdtExceptionBreakpoints;
-pub use jdtls::jvm_inspect::JdtJvmInspector;
-pub use jdtls::redefine::JdtClassRedefiner;
-pub use jdtls::stream_trace::JdtStreamTracer;
-pub use kotlin_lsp::{KotlinDebugServer, KotlinDebugUnavailable};
-pub use kotlin_replace::{ReplaceScan, ReplaceUsage};
-pub use launch::{LaunchError, Launcher, ProcessLauncher};
-pub use message_requests::answer as answer_message_request;
-pub use notebook::{NotebookCell, NotebookCellDoc, NotebookCellText, cell_uri, parse_cell_uri};
-pub use plugin_requests::plugin_method_allowed;
-pub use scope::{CandidateFiles, CandidateFn, CandidateQuery, MAX_CANDIDATES};
+pub use languages::config::xml_catalog::bundled as bundled_xml_schema;
+pub use languages::config::yaml_schema::{NO_SCHEMA_URL, YamlSchema};
+use languages::config::{compose, xml_catalog};
+use languages::dart::closing_labels;
+use languages::dotnet::{razor, roslyn};
+use languages::go::go_mod;
+use languages::java::build_coordinator as java_build_coordinator;
+pub use languages::java::build_coordinator::JavaBuildCoordinator;
+pub use languages::java::jdtls::exception_breakpoints::JdtExceptionBreakpoints;
+pub use languages::java::jdtls::jvm_inspect::JdtJvmInspector;
+pub use languages::java::jdtls::redefine::JdtClassRedefiner;
+pub use languages::java::jdtls::stream_trace::JdtStreamTracer;
+pub use languages::java::{jdtls, project as java_project};
+use languages::kotlin::debug_server as kotlin_lsp;
+pub use languages::kotlin::debug_server::{KotlinDebugServer, KotlinDebugUnavailable};
+pub use languages::kotlin::replace::{ReplaceScan, ReplaceUsage};
+pub use languages::typescript::external_project::{LIBRARY_SCRIPT_BYTES_LIMIT, ScriptLibraries, script_lib_file};
+use languages::typescript::{external_project, file_moves as ts_file_moves, parameter_hints as ts_parameter_hints};
+use languages::unity::{shaders as unity_shaders, ui as unity_ui};
+use languages::web::{angular, angular_rename, svelte_file_moves};
+use languages::{python_lsp, unity};
+pub use protocol::types;
+pub use protocol::uri::{path_to_uri_string, uri_target, uri_to_path};
+use protocol::{caps, convert, file_ops, uri};
 #[doc(hidden)]
 pub use server::NotificationHold;
-pub use server_log::set_server_log_dir;
-pub use uri::{path_to_uri_string, uri_target, uri_to_path};
-pub use xml_catalog::bundled as bundled_xml_schema;
-pub use yaml_schema::{NO_SCHEMA_URL, YamlSchema};
+pub use server::launch::{LaunchError, Launcher, ProcessLauncher};
+pub use server::log::set_server_log_dir;
+pub use server::message_requests::answer as answer_message_request;
+pub use server::plugin_requests::plugin_method_allowed;
+pub use server::trace;
+use server::{handler, launch, loading, log as server_log};
 
-use angular_rename::Templates;
-use caps::{ServerCaps, SyncKind};
-use convert::{Conv, lsp_range};
 use futures::future::join_all;
 use futures::{FutureExt, StreamExt};
 use ide_core::error::ErrorKind;
@@ -111,8 +67,13 @@ use ide_core::{
 use ide_jsonrpc::RpcError;
 use ide_language::{LanguageRegistry, LanguageServerConfig};
 use ide_text::AppliedChange;
+use languages::web::angular_rename::Templates;
 use lsp_types as lsp;
 use parking_lot::{Mutex, RwLock};
+use protocol::caps::{ServerCaps, SyncKind};
+use protocol::convert::{Conv, lsp_range};
+use protocol::text::{DocText, Encoding};
+use protocol::types::*;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -122,8 +83,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
-use text::{DocText, Encoding};
-use types::*;
 
 const DART_SERVER: &str = "dart";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -257,7 +216,7 @@ struct SymbolsRequest {
     version: i32,
     /// The instances asked; a restart or another server becoming ready asks again.
     servers: Vec<(ide_core::ServerId, u64)>,
-    /// Weak: when every caller gives up, the request is dropped (and cancelled) as before.
+    /// Weak: when every caller gives up, the request is dropped (and cancelled).
     answer: futures::future::WeakShared<futures::future::BoxFuture<'static, SymbolsAnswer>>,
 }
 
@@ -665,7 +624,7 @@ fn read_jar_source(uri: &str, encoding: Option<&str>) -> Option<(String, ide_vfs
         Some(e) if !e.entry.ends_with(".class") => {
             library_source::read_entry(&e.jar, &e.entry, encoding).map(|loaded| (e.entry, loaded))
         }
-        Some(_) => library_source::class_source(uri, encoding)
+        Some(_) => library_source::class_source(uri, None, encoding)
             .and_then(|(source, loaded)| Some((library_source::parse(&source)?.entry, loaded))),
         None => None,
     }
@@ -702,7 +661,9 @@ async fn library_sources(snap: &DocSnap, root: &Path, pos: Pos, locs: Vec<Locati
                 let Some(uri) = loc.uri.as_deref().filter(|u| jar_class(u)) else {
                     return loc;
                 };
-                let Some((source, loaded)) = library_source::class_source(uri, None) else { return loc };
+                let Some((source, loaded)) = library_source::class_source(uri, name.as_deref(), None) else {
+                    return loc;
+                };
                 let range =
                     name.as_deref().map(|n| library_source::declaration_range(&loaded.text, n)).unwrap_or_default();
                 Location { path: source.clone().into(), range, uri: Some(source) }
@@ -1804,6 +1765,7 @@ impl LspManager {
                     tracing::info!(server = ?server.id, generation, "{} initialized: {info}", server.name);
                 }
                 let mut caps_val = result.get("capabilities").cloned().unwrap_or_else(|| json!({}));
+                self.check_mdx_typescript(&server.name, &caps_val);
                 if server.name == arduino::SERVER {
                     arduino::sanitize_server_capabilities(&mut caps_val);
                 }
@@ -2707,7 +2669,7 @@ impl LspManager {
                 break;
             }
             let params = json!({
-                "textDocument": { "uri": crate::uri::path_to_uri_string(&path) },
+                "textDocument": { "uri": crate::protocol::uri::path_to_uri_string(&path) },
                 "position": { "line": at_line, "character": col },
             });
             let answer: IdeResult<Option<Value>> =
@@ -2729,7 +2691,7 @@ impl LspManager {
                 other => serde_json::from_value::<lsp::Location>(other).ok().into_iter().collect(),
             };
             let hits = targets.iter().any(|d| {
-                crate::uri::uri_to_path(d.uri.as_str()).is_some_and(|p| p == java)
+                crate::protocol::uri::uri_to_path(d.uri.as_str()).is_some_and(|p| p == java)
                     && d.range.start.line <= line
                     && line <= d.range.end.line
             });
@@ -3363,8 +3325,10 @@ impl LspManager {
         if cancel.is_cancelled() {
             return Err(IdeError::cancelled());
         }
-        if !results.is_empty() && results.iter().all(Result::is_err) {
-            return Err(results.into_iter().find_map(Result::err).expect("all failed"));
+        if results.iter().all(Result::is_err)
+            && let Some(Err(error)) = results.first()
+        {
+            return Err(error.clone());
         }
         Ok(results.into_iter().map(Result::unwrap_or_default).collect())
     }
@@ -3465,7 +3429,16 @@ impl LspManager {
                             .unwrap_or(loc.range)
                     }
                 }
-                (Some(name), Some(doc)) => library_source::declaration_range(&doc.text, name),
+                (Some(name), Some(doc)) => {
+                    let range = library_source::declaration_range(&doc.text, name);
+                    // Java cannot see every Kotlin declaration (a multi-file facade is empty): the
+                    // Kotlin server's signature says more than a class without it.
+                    if range == Range::default() {
+                        out.push(loc);
+                        continue;
+                    }
+                    range
+                }
                 _ if jdt => loc.range,
                 _ => Range::default(),
             };
@@ -3748,14 +3721,14 @@ impl LspManager {
                         return Err(IdeError::cancelled());
                     }
                     let params = snap.pos_params(t, pos);
-                    let mut arguments = json!([
-                        params["textDocument"]["uri"],
-                        params["position"]["line"],
-                        params["position"]["character"],
-                        include_declaration
-                    ]);
+                    let mut arguments = vec![
+                        params["textDocument"]["uri"].clone(),
+                        params["position"]["line"].clone(),
+                        params["position"]["character"].clone(),
+                        json!(include_declaration),
+                    ];
                     if sources {
-                        arguments.as_array_mut().expect("arguments").push(json!("sources"));
+                        arguments.push(json!("sources"));
                     }
                     #[derive(serde::Deserialize)]
                     struct JavaReference {
@@ -5557,7 +5530,7 @@ impl LspManager {
         excluded_dirs: &[PathBuf],
         [ignored_created, ignored_modified, ignored_removed]: [&[PathBuf]; 3],
     ) {
-        use file_watch::Change;
+        use features::file_watch::Change;
         if !created.is_empty()
             || !removed.is_empty()
             || !excluded_dirs.is_empty()
@@ -6436,7 +6409,7 @@ impl LspManager {
         let original = uri.to_owned();
         let archive = sources.clone();
         let found = tokio::task::spawn_blocking(move || {
-            library_source::source_in_archive(&original, &archive, None).map(|(uri, loaded)| {
+            library_source::source_in_archive(&original, &archive, name.as_deref(), None).map(|(uri, loaded)| {
                 let range =
                     name.as_deref().map(|n| library_source::declaration_range(&loaded.text, n)).unwrap_or_default();
                 Location { path: uri.clone().into(), uri: Some(uri), range }
@@ -6811,7 +6784,7 @@ impl LspManager {
                 // document change flow.
                 let (owned_uri, owned_path, owned_encoding) = (uri.to_owned(), path.clone(), encoding.to_owned());
                 let found = tokio::task::spawn_blocking(move || {
-                    library_source::source_in_archive(&owned_uri, Path::new(&owned_path), Some(&owned_encoding))
+                    library_source::source_in_archive(&owned_uri, Path::new(&owned_path), None, Some(&owned_encoding))
                 })
                 .await
                 .map_err(|e| IdeError::internal(e.to_string()))?;
@@ -7519,7 +7492,7 @@ mod code_action_tests {
 #[cfg(test)]
 mod java_method_reference_tests {
     use super::java_method_reference_at;
-    use crate::text::DocText;
+    use crate::protocol::text::DocText;
     use ide_core::Pos;
 
     #[test]

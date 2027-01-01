@@ -4,6 +4,8 @@
 //! (embedded at build time). Tree-sitter gives zero-config outline, folding
 //! and symbol tags; LSP/DAP configs are consumed by `ide-lsp` / `ide-dap`.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 use ide_core::{LanguageId, Range, SymbolKind};
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -342,7 +344,7 @@ pub struct LanguageServerConfig {
     #[serde(default)]
     pub files: Vec<String>,
     /// What the server is used for (`completion`, `code-action`, `diagnostics`,
-    /// … `FEATURES` in `ide-lsp/src/caps.rs`); empty means everything. The other
+    /// … `FEATURES` in `ide-lsp/src/protocol/caps.rs`); empty means everything. The other
     /// capabilities it announces are ignored, so a refactoring-only server next
     /// to the language's own one adds no completion, hover or formatting.
     #[serde(default)]

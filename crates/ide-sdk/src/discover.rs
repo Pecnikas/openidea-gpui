@@ -5,10 +5,11 @@ use crate::python::hatch_env_paths;
 use crate::{Sdk, SdkKind, bin_dir, exe, home_dir, pinned, venv_of};
 use ide_core::process::{host_var_os, host_var_os_in};
 use ide_core::version_managers::{self, Tool};
+use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(4);
@@ -887,11 +888,11 @@ pub(crate) fn is_shim(path: &Path) -> bool {
 fn version_cached(path: &Path, probe: Probe, run: impl FnOnce() -> Option<String>) -> Option<String> {
     let Some(fingerprint) = fingerprint(path).filter(|_| !is_shim(path)) else { return run() };
     let key = (path.to_path_buf(), probe, fingerprint);
-    if let Some(version) = VERSION_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
+    if let Some(version) = VERSION_CACHE.lock().get(&key).cloned() {
         return Some(version);
     }
     let version = run()?;
-    let mut cache = VERSION_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = VERSION_CACHE.lock();
     if cache.len() >= VERSION_CACHE_LIMIT {
         cache.clear();
     }
@@ -1589,7 +1590,7 @@ fn typescript(root: Option<&Path>) -> Vec<Sdk> {
     // TypeScript 7 has no `tsserver.js`; its package directory stands for it (`native_tsdk`).
     let native = || {
         let package = root?.join("node_modules/typescript");
-        crate::npm::native_typescript(&package).map(|_| package.join("lib"))
+        crate::languages::javascript::npm::native_typescript(&package).map(|_| package.join("lib"))
     };
     if let Some(lib) = root.and_then(workspace_tsdk).or_else(native) {
         let version = typescript_version(&lib);
@@ -1598,7 +1599,7 @@ fn typescript(root: Option<&Path>) -> Vec<Sdk> {
             name: format!(
                 "TypeScript {}{}",
                 version.clone().unwrap_or_default(),
-                if crate::npm::has_ts_api(&lib) { "" } else { " (native)" }
+                if crate::languages::javascript::npm::has_ts_api(&lib) { "" } else { " (native)" }
             )
             .replace("  ", " ")
             .trim()

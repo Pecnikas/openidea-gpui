@@ -109,7 +109,7 @@ impl Publication<'_> {
         if version_of(&source).map_err(io_error)?.id != self.verified.id {
             return Err(HostError::Stale);
         }
-        let mut recovery = Staged::create(staged.parent().unwrap()).map_err(io_error)?;
+        let mut recovery = Staged::create(staged.parent().ok_or(HostError::Stale)?).map_err(io_error)?;
         let mut remaining = self.digest.count();
         let mut buf = [0; 64 * 1024];
         while remaining > 0 {
