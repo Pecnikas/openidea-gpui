@@ -127,7 +127,7 @@ for line in sys.stdin:
     let spec = ProviderSpec {
         id: "codex".into(),
         name: "Codex".into(),
-        driver: crate::provider::Driver::Codex,
+        driver: crate::providers::provider::Driver::Codex,
         command: script.to_string_lossy().into_owned(),
         managed_cli: None,
         args: Vec::new(),
@@ -787,7 +787,7 @@ fn a_compaction_in_history_is_one_finished_call_without_a_duration() {
         json!({"turns": [{"id": "t", "status": "completed", "items": [{"type": "contextCompaction", "id": "k"}]}]});
     let updates = history(&thread, None);
     assert_eq!(updates.len(), 1);
-    let mut timeline = crate::timeline::Timeline::default();
+    let mut timeline = crate::conversation::timeline::Timeline::default();
     timeline.apply(&updates[0]);
     assert!(matches!(&timeline.entries[..], [AgentEntry::Tool {
         status: AgentToolStatus::Completed, started_ms: None, compaction: Some(c), .. }] if !c.stopped));
@@ -2034,7 +2034,12 @@ async fn rename_and_logout_use_their_app_server_actions() {
         replay_transcript(Scenario::Command("/logout"), command_transcript(&[("account/logout", json!({}))])).await;
     let session = session_of(&results, "new");
     assert_eq!(sent(&frames, "account/logout").len(), 1);
-    assert!(client.of(&session).iter().any(|u| u["sessionUpdate"] == crate::LIMITS_UPDATE && u["signedOut"] == true));
+    assert!(
+        client
+            .of(&session)
+            .iter()
+            .any(|u| u["sessionUpdate"] == crate::acp::openidea::LIMITS_UPDATE && u["signedOut"] == true)
+    );
     assert_eq!(client.text(&session, "agent_message_chunk"), "Logged out from Codex account.");
 }
 
@@ -2383,15 +2388,16 @@ fn v_method(line: &str) -> Option<&str> {
 async fn configured_http_mcp_server_reaches_codex_thread_config() {
     let (results, _, _, _) = replay(Scenario::Simple).await;
     let init = crate::acp::Negotiated::from_initialize(result(&results, "initialize").as_ref().unwrap());
-    let server = crate::AgentMcpServer {
-        transport: crate::McpTransport::Http,
+    let server = ide_core::settings::AgentMcpServer {
+        transport: ide_core::settings::McpTransport::Http,
         url: Some("https://example.com/mcp".into()),
         headers: [("X-Project".into(), "demo".into())].into(),
         agents: vec!["codex".into()],
         ..Default::default()
     };
-    let configured = crate::mcp::servers_from_settings(&[("docs".into(), server)].into(), &Default::default());
-    let servers = crate::mcp::acp_mcp_servers(&configured, "codex", &init, &Default::default());
+    let configured =
+        crate::extensions::mcp::servers_from_settings(&[("docs".into(), server)].into(), &Default::default());
+    let servers = crate::extensions::mcp::acp_mcp_servers(&configured, "codex", &init, &Default::default());
     assert_eq!(
         mcp_config_with_external(&json!({"mcpServers": servers}), &Default::default()),
         Some(
@@ -2530,7 +2536,7 @@ fn skills_become_commands_with_their_invocation_names() {
             {"name": "$full", "description": "Full description", "source": "skill", "input": null}
         ]})
     );
-    let commands = crate::config::commands_of(&update, "codex");
+    let commands = crate::task::config::commands_of(&update, "codex");
     assert!(commands.iter().all(|c| c.source == crate::AgentCommandSource::Skill));
     assert_eq!(commands[0].name, "$review");
     let builtins = builtin_commands();
@@ -2676,7 +2682,7 @@ async fn a_compaction_ends_with_its_item_or_its_turn() {
         native.notify("turn/completed", json!({"threadId": "s", "turn": turn})).unwrap();
         until("the compaction to end", || client.of("s").iter().any(|u| u["sessionUpdate"] == "tool_call_update"))
             .await;
-        let mut timeline = crate::timeline::Timeline::default();
+        let mut timeline = crate::conversation::timeline::Timeline::default();
         client.of("s").iter().for_each(|u| drop(timeline.apply(u)));
         let [AgentEntry::Tool { status, output, compaction: Some(c), started_ms, ended_ms, .. }] =
             &timeline.entries[..]
@@ -2873,7 +2879,7 @@ fn shown_tasks(client: &Client) -> Vec<Value> {
     client
         .of("s")
         .into_iter()
-        .filter(|u| u["sessionUpdate"] == crate::BACKGROUND_TASKS_UPDATE)
+        .filter(|u| u["sessionUpdate"] == crate::acp::openidea::BACKGROUND_TASKS_UPDATE)
         .map(|u| u["tasks"].clone())
         .collect()
 }
@@ -2885,7 +2891,10 @@ async fn an_autonomous_codex_turn_is_running_and_stoppable() {
     let (native, acp) = terminal_session(server.clone(), client.clone()).await;
     native.notify("turn/started", json!({"threadId": "s", "turn": {"id": "t1"}})).unwrap();
     until("the autonomous turn to start", || {
-        client.of("s").iter().any(|u| u["sessionUpdate"] == crate::SESSION_STATE_UPDATE && u["state"] == "running")
+        client
+            .of("s")
+            .iter()
+            .any(|u| u["sessionUpdate"] == crate::acp::openidea::SESSION_STATE_UPDATE && u["state"] == "running")
     })
     .await;
     acp.notify("session/cancel", json!({"sessionId": "s"})).unwrap();
@@ -2895,7 +2904,10 @@ async fn an_autonomous_codex_turn_is_running_and_stoppable() {
     .await;
     native.notify("turn/completed", json!({"threadId": "s", "turn": {"id": "t1", "status": "interrupted"}})).unwrap();
     until("the autonomous turn to end", || {
-        client.of("s").iter().any(|u| u["sessionUpdate"] == crate::SESSION_STATE_UPDATE && u["state"] == "idle")
+        client
+            .of("s")
+            .iter()
+            .any(|u| u["sessionUpdate"] == crate::acp::openidea::SESSION_STATE_UPDATE && u["state"] == "idle")
     })
     .await;
     acp.kill();
