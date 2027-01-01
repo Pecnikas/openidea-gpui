@@ -83,6 +83,10 @@ async fn stop_and_wait(host: &ide_host::Host, window: &str, ids: &[DebugSessionI
 
 const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// How long the program of an ended session may take to exit before a new session of it kills it, as long as after a
+/// Stop.
+const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+
 actions!(
     debug,
     [
@@ -2963,11 +2967,21 @@ impl Debugger {
         // Starting until the look ends: Debug pressed again meanwhile asks nothing twice.
         self.starting = true;
         // A program one of the IDE's own sessions debugs is not asked about: a session of the same configuration is
-        // replaced (and stopped) anyway, and one of another configuration keeps running.
+        // replaced (and stopped) anyway, and one of another configuration keeps running. The program of a session
+        // that is over may take a moment to exit: that is waited for.
         let found = self.backend.call(cx, move |host, _| async move {
-            let ours = host.debugger.debuggee_pids();
             let found = ide_dap::rebuild::running_debuggees(&launch).await?;
-            Ok(found.into_iter().filter(|d| !ours.contains(&d.pid)).collect::<Vec<_>>())
+            if found.is_empty() {
+                return Ok(found);
+            }
+            let (ours, ending) = (host.debugger.debuggee_pids(), host.debugger.ending_debuggees());
+            let (ended, mut found): (Vec<_>, Vec<_>) = found.into_iter().partition(|d| ending.contains(&d.pid));
+            found.retain(|d| !ours.contains(&d.pid));
+            if let Err(e) = ide_dap::rebuild::settle(ended.clone(), EXIT_GRACE).await {
+                tracing::debug!("a program of an ended session still runs: {}", e.message);
+                found.extend(ended);
+            }
+            Ok(found)
         });
         cx.spawn(async move |this, cx| {
             let found = found.await;
