@@ -228,7 +228,7 @@ pub fn open(
                     None => shown.parent().unwrap_or(shown).display().to_string(),
                 };
                 let file = || path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                crate::ui::quick::Item {
+                crate::navigate::quick::Item {
                     label: label.unwrap_or_else(file),
                     detail,
                     pos: Some(Pos::new(line, 0)),
