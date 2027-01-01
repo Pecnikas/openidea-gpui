@@ -1,5 +1,5 @@
-//! File › New Python Project (PyCharm's New Project › Pure Python; the `python` generator of the web version's
-//! New Project wizard): the name and location, the environment (uv, Virtualenv, Poetry or none) with uv's project
+//! File › New Python Project (PyCharm's New Project ›
+//! Pure Python): the name and location, the environment (uv, Virtualenv, Poetry or none) with uv's project
 //! type and Python version or the base interpreter, and a Git repository. The host creates the project with
 //! `scaffold_create` (the environment inside the project, as `.venv`), its tools' output shows in the dialog, and
 //! the workspace then opens the project, whose interpreter is that environment.

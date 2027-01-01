@@ -57,8 +57,6 @@ fn disk_hash(path: &Path) -> u64 {
     hash(&std::fs::read_to_string(path).unwrap_or_default())
 }
 
-// ---- reports
-
 /// One finding of a run; `signature` is the part of its baseline ID that follows the rule.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
@@ -195,8 +193,6 @@ fn attach(found: &mut [Found], signed: &[Signed], root: &Path) {
         }
     }
 }
-
-// ---- baseline
 
 /// The IDs of a baseline file.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -350,8 +346,6 @@ fn excerpt(text: &str, ins: &Insertion) -> (String, String) {
     (window(text, 5), window(&after, 5 + grown))
 }
 
-// ---- configuration
-
 /// What a run needs, found in the settings and the project.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Setup {
@@ -403,8 +397,6 @@ pub fn setup(settings: &DetektSettings, root: &Path, from: &Path) -> Result<Setu
     let plugins = jars.collect::<Result<_, _>>()?;
     Ok(Setup { bin, config, baseline, pinned: pinned.is_some(), plugins })
 }
-
-// ---- running
 
 fn exec(bin: &Path, args: &[OsString], cwd: &Path, cancel: &CancellationToken) -> IdeResult<std::process::Output> {
     let mut command = Command::new(bin);
@@ -595,8 +587,6 @@ fn major(bin: &Path, root: &Path) -> Result<u32, String> {
         .find_map(|t| t.split('.').next()?.parse().ok())
         .ok_or_else(|| "detekt did not print its version".to_owned())
 }
-
-// ---- results
 
 /// By file, or by the root of a project.
 static RUNS: LazyLock<Newest> = LazyLock::new(Newest::default);
@@ -984,8 +974,6 @@ impl Workspace {
         editpreview::open(spec, Handlers { toggled: None, apply: Box::new(apply), extra: None }, window, cx);
     }
 }
-
-// ---- Add to Baseline
 
 const CHANGED: &str = "The file changed since detekt checked it. Run Detekt again. Nothing was written.";
 

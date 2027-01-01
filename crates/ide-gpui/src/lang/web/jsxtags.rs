@@ -1,4 +1,4 @@
-//! JSX tags while typing in a `.tsx` / `.jsx` file (`linkedTags.ts`, lang-javascript's `autoCloseTags`):
+//! JSX tags while typing in a `.tsx` / `.jsx` file:
 //! `>` closes the tag it ends, `</` completes the closing tag, and renaming one tag of a pair renames the other.
 //! Everything reads the syntax tree, so a `<` of a comparison or of type arguments is left alone.
 

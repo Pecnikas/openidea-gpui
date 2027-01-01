@@ -1,5 +1,5 @@
-//! Context actions of style sheets: a colour to another format (`color-preview/convert.ts` of the web) and the
-//! properties of a shorthand to that shorthand (`css-shorthand`). They read the text as `colors.rs` does, since the
+//! Context actions of style sheets: a colour to another format and the
+//! properties of a shorthand to that shorthand. They read the text as `colors.rs` does, since the
 //! Sass and Less files have no grammar.
 
 use crate::edit::actions::line_start;

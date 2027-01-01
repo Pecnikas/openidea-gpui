@@ -1,5 +1,5 @@
-//! Change Signature and Extract Interface for Java and Kotlin, Extract Superclass for Kotlin (`ChangeSignatureDialog.tsx`, `ExtractInterfaceDialog.tsx`):
-//! the host reads the method or class at the caret, a card over the editor edits what the web dialog edits, the host checks
+//! Change Signature and Extract Interface for Java and Kotlin, Extract Superclass for Kotlin:
+//! the host reads the method or class at the caret, a card over the editor edits it, the host checks
 //! the change and computes the edit, problems are confirmed first (`confirmation` token) and the edit is applied as one
 //! change. Introduce Parameter and Introduce Property for Kotlin use a card of the same kind.
 //! A Python function gets the same card reduced to name and default value; its Preview lists every changed line of the

@@ -1,4 +1,4 @@
-//! The Logcat tool window (`features/logcat`): what an Android device prints, through `adb logcat` (`ide-android`),
+//! The Logcat tool window: what an Android device prints, through `adb logcat` (`ide-android`),
 //! live, with its time, pid, tag and message coloured by level. The device picker lists what `adb devices -l` reports;
 //! one stream runs for the chosen device, off the UI thread, and stops when another device is chosen or the window goes.
 //! The picker also starts the SDK's Android Virtual Devices, and watches the emulator once it is online.

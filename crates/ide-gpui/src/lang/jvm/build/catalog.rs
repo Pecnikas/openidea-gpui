@@ -1,5 +1,5 @@
-//! Gradle version catalogs (`gradle/libs.versions.toml`, catalogs declared in settings), as the web's
-//! `versionCatalog.ts`: in a build script, Go to Declaration on `libs.ktor.client` opens that alias in the TOML file.
+//! Gradle version catalogs (`gradle/libs.versions.toml`, catalogs declared in settings): in a
+//! build script, Go to Declaration on `libs.ktor.client` opens that alias in the TOML file.
 //! Read from the files themselves, no Gradle run.
 
 use crate::edit::actions::{line_end, line_start};

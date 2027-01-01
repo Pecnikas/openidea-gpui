@@ -1,4 +1,4 @@
-//! Check RegExp (Alt+Enter on a JavaScript or TypeScript regular expression, `features/check-regexp` of the web): tries
+//! Check RegExp (Alt+Enter on a JavaScript or TypeScript regular expression): tries
 //! the expression on a sample while either is typed, in a JavaScript engine that stops a match after a time limit. An
 //! edited expression goes back to the file when the dialog closes, as one undo step.
 
