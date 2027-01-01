@@ -394,10 +394,7 @@ fn lens_at(
 
 #[gpui_kit::test]
 fn rust_analyzer_lenses_show_run_debug_and_implementations_and_code_vision_turns_them_off(cx: &mut TestAppContext) {
-    let on_path = std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("rust-analyzer").is_file()));
-    if !on_path {
-        println!("skipped: rust-analyzer is not on PATH");
+    if ide_core::needs::on_path("rust-analyzer").is_none() {
         return;
     }
     let manifest: &[u8] = b"[package]\nname = \"shapes\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";

@@ -2651,7 +2651,7 @@ fn a_plugin_asks_to_approve_a_program_installed_after_it(cx: &mut TestAppContext
     let ws = rig.ws.clone();
     let plugins = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
     if plugins.program_for("test.checkstyle", "checkstyle").is_ok() {
-        return common::skipped("this machine has its own checkstyle");
+        return common::skipped("no-checkstyle", "this machine has its own checkstyle");
     }
     let bin = common::temp_dir().join("late-bin");
     std::fs::create_dir_all(&bin).unwrap();
