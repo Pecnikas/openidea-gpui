@@ -1,6 +1,5 @@
-//! Languages & Frameworks › Go and its Build Tags and Go Modules (web: `LanguagePages.tsx` `GoPage`,
-//! `GoModules.tsx`). Writing a `languages.*` key reconfigures the project's language servers:
-//! gopls restarts on the new GOROOT, build tags and environment.
+//! Languages & Frameworks › Go and its Build Tags and Go Modules. Writing a `languages.*` key reconfigures the
+//! project's language servers: gopls restarts on the new GOROOT, build tags and environment.
 
 use crate::config::settings::pages::sdk_picker;
 use crate::config::settings::{Opt, PageSpec, Section, groups};

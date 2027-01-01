@@ -1,5 +1,5 @@
-//! Commit graph lanes of the log and their colours, computed from the parents of commits in topological order (children before
-//! parents), as `features/vcs/graph.ts` does for the web log. Pages continue from the state of the one before.
+//! Commit graph lanes of the log and their colours, computed from the parents of commits in topological order (children
+//! before parents). Pages continue from the state of the one before.
 
 use crate::ui::theme::Palette;
 use gpui_kit::Hsla;
@@ -135,7 +135,7 @@ pub fn compute(commits: &[Node], state: GraphState) -> (Vec<GraphRow>, GraphStat
     (rows, GraphState { lanes, next_color, branches })
 }
 
-/// The lane colours of the web (`LANE_COLORS`), cycled by colour index.
+/// The lane colours, cycled by colour index.
 pub fn lane_color(index: usize, p: &Palette) -> Hsla {
     [p.accent, p.vcs_added, p.vcs_modified, p.warning, p.info, p.success, p.link, p.danger][index % 8]
 }
@@ -154,8 +154,8 @@ pub struct RefLabel {
     pub text: String,
 }
 
-/// `refLabels` of `logOptions.ts` with the defaults (not compact, tag names shown): HEAD, local branches, remote
-/// branches (a name with a slash when the remotes are not known), tags.
+/// The labels of a commit's refs: HEAD, local branches, remote branches (a name with a slash when the remotes are not
+/// known), tags.
 pub fn ref_labels(refs: &[String], remotes: &std::collections::HashSet<String>) -> Vec<RefLabel> {
     let is_remote = |r: &str| if remotes.is_empty() { r.contains('/') } else { remotes.contains(r) };
     let label = |kind, text: &str| RefLabel { kind, text: text.to_owned() };
