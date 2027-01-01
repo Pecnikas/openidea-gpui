@@ -1,50 +1,78 @@
-//! The words of Kotlin DSLs, told apart without a language server: Ktor's server and client, Koin and coroutines.
+//! Kotlin's calls and names in the colours IntelliJ IDEA gives them, as far as the text says what they are: without a
+//! language server, and so from the first frame on. IDEA colours what a name resolves to; here that is known for
 //!
-//! A word counts only when the file imports it from the library, or when it is a member of a block that does: `get` of
-//! a map or of another library's DSL stays an ordinary function.
+//! - functions and properties of a few libraries (`api.rs`), by the imports of the file and the blocks around a place;
+//! - what the file itself declares;
+//! - what the syntax says: labels, annotations, names of arguments.
+//!
+//! A word that may be something else is left alone: `get` of a map or of another library is an ordinary function.
 
+mod api;
+mod lexical;
+mod routes;
 mod scan;
+mod services;
 #[cfg(test)]
 mod tests;
-mod words;
 
+use api::{Api, Function};
+pub(crate) use lexical::kotlin_declarations;
+pub use lexical::{KotlinLexeme, kotlin_lexemes};
+pub use routes::ktor_outline;
+pub(crate) use routes::unknown_path_parameters;
 use scan::{Kind, Token};
+pub use services::{GrpcService, grpc_services};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
-use words::{Meaning, inside};
 
-/// What a word of a DSL is for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum DslRole {
-    /// Builds what other things stand in: `routing`, `authenticate`, `install`, `module`, `launch`.
-    Structure,
-    /// One entry of it: an HTTP method, a web socket, a Koin definition.
-    Entry,
-    /// Answers, requests and values handed over: `respondText`, `receive`, `setBody`, `inject`, `collect`.
-    Call,
-    /// The name of a plugin, an engine or a qualifier.
-    Name,
-    /// `{id}`, `{name?}`, `{path...}` and `*` in the path of a route.
-    Parameter,
-    /// `call`, `incoming` and `outgoing`.
-    Property,
-    Annotation,
+/// The Ktor of a project, whose functions are marked as a DSL in some versions and not in others.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KtorVersion(pub u32, pub u32, pub u32);
+
+impl Default for KtorVersion {
+    fn default() -> Self {
+        KtorVersion(3, u32::MAX, 0)
+    }
 }
 
-const LIBRARIES: &[&str] = &["io.ktor", "org.koin", "kotlinx.coroutines"];
+/// What a word is, by the names of IDEA's `KotlinHighlightingColors`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KotlinRole {
+    /// A call in a DSL, in the style 1 to 4 of its marker (`KOTLIN_DSL_STYLE1`).
+    Dsl(u8),
+    ExtensionCall,
+    /// A call of a function at the top level of a file.
+    PackageCall,
+    /// A call of a `suspend` function (`KOTLIN_SUSPEND_FUNCTION_CALL`): plain in IDEA, here it stands out on purpose.
+    SuspendCall,
+    /// `T` where it is declared and in what it is declared for.
+    TypeParameter,
+    InstanceProperty,
+    /// At the top level of a file, or an extension.
+    PackageProperty,
+    /// As the two above and a local variable, of a `var`.
+    MutableProperty,
+    MutablePackageProperty,
+    MutableVariable,
+    NamedArgument,
+    Label,
+    Annotation,
+    /// The braces of a lambda and its arrow.
+    LambdaBrace,
+    /// `$` and the braces of a template in a string.
+    Template,
+    /// `{id}`, `{name?}`, `{path...}` and `*` in the path of a route; IDEA has no colour for it.
+    PathParameter,
+}
 
-/// The words of the DSLs in a Kotlin file, in order and apart from each other.
-pub fn kotlin_dsl(text: &str) -> Vec<(Range<usize>, DslRole)> {
-    if !LIBRARIES.iter().any(|library| text.contains(library)) {
-        return Vec::new();
-    }
+const LIBRARIES: &[&str] = &["io.ktor", "org.koin", "kotlinx.coroutines", "kotlinx.html", "kotlinx.rpc"];
+
+/// The words of a Kotlin file whose role is known, in order and apart from each other.
+pub fn kotlin_paints(text: &str, ktor: KtorVersion) -> Vec<(Range<usize>, KotlinRole)> {
     let tokens = scan::tokens(text);
-    let mut reader = Reader::new(text, &tokens);
-    if reader.names.is_empty() && reader.stars.is_empty() {
-        return Vec::new();
-    }
+    let mut reader = Reader::new(text, &tokens, ktor);
     reader.read();
-    // A chain such as `a.b { }.c` is read in order; only the names of plugins are found out of it.
+    // The brace that closes a lambda is found with the one that opens it.
     reader.found.sort_unstable_by_key(|(range, _)| range.start);
     reader.found.dedup_by(|next, last| next.0.start < last.0.end);
     reader.found
@@ -54,50 +82,118 @@ fn of_library(name: &str, library: &str) -> bool {
     name.strip_prefix(library).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
 
-fn of_koin(imported: &[(&str, &str)]) -> bool {
-    imported.iter().any(|(package, _)| of_library(package, "org.koin"))
-}
+/// Extensions of Kotlin itself written between two values. `and`, `or`, `xor` and `shl` are members, and so plain.
+const INFIX: &[&str] = &["downTo", "intersect", "step", "subtract", "to", "union", "until", "zip"];
 
-/// A bracket around the place.
-#[derive(Clone, Copy)]
-struct Frame<'t> {
-    bracket: u8,
-    around: u32,
-    /// How many arguments stand before, and the name of this one.
-    argument: usize,
-    named: Option<&'t str>,
-    /// The first argument is a path of a route.
-    path: bool,
-    /// The first argument names a plugin, an engine or a hook.
-    names: bool,
-}
+/// Suspending members of coroutines, which a value of them has without an import of its own.
+const SUSPENDING: &[&str] = &["await", "emit", "join"];
 
-struct Reader<'t> {
-    text: &'t str,
-    tokens: &'t [Token],
-    /// What is imported from the libraries, by the name the file uses: the packages and the name there.
-    names: HashMap<&'t str, Vec<(&'t str, &'t str)>>,
-    stars: Vec<&'t str>,
-    /// Names other imports and the file's own functions take.
-    taken: HashSet<&'t str>,
-    /// The file writes HTML, whose tags share names with Ktor's functions: `head`, `form`, `header`.
-    html: bool,
-    /// Values known to be HTTP clients.
-    clients: HashSet<&'t str>,
-    /// What the block that opens at a token adds to those around it.
-    blocks: HashMap<usize, u32>,
-    found: Vec<(Range<usize>, DslRole)>,
-}
+/// Functions of Kotlin itself that need no import. At the top level of a file:
+const TOP_LEVEL: &[&str] = &[
+    "arrayListOf",
+    "arrayOf",
+    "buildList",
+    "buildMap",
+    "buildSet",
+    "buildString",
+    "check",
+    "checkNotNull",
+    "compareBy",
+    "emptyList",
+    "emptyMap",
+    "emptySequence",
+    "emptySet",
+    "error",
+    "generateSequence",
+    "lazy",
+    "linkedMapOf",
+    "listOf",
+    "listOfNotNull",
+    "mapOf",
+    "maxOf",
+    "minOf",
+    "mutableListOf",
+    "mutableMapOf",
+    "mutableSetOf",
+    "print",
+    "println",
+    "repeat",
+    "require",
+    "requireNotNull",
+    "runCatching",
+    "sequence",
+    "sequenceOf",
+    "setOf",
+    "synchronized",
+    "with",
+];
+/// Extensions whose names no usual class has as a member:
+const EXTENSIONS: &[&str] = &[
+    "also",
+    "apply",
+    "filterNotNull",
+    "ifEmpty",
+    "isNotBlank",
+    "isNullOrBlank",
+    "isNullOrEmpty",
+    "joinToString",
+    "let",
+    "orEmpty",
+    "removePrefix",
+    "removeSuffix",
+    "substringAfter",
+    "substringAfterLast",
+    "substringBefore",
+    "substringBeforeLast",
+    "takeIf",
+    "takeUnless",
+    "toIntOrNull",
+    "toLongOrNull",
+    "toMutableList",
+    "trimIndent",
+    "trimMargin",
+];
 
-/// How a name is used.
-#[derive(Clone, Copy, Default)]
-struct Use {
-    /// The places of the brackets after it.
-    arguments: Option<usize>,
-    block: Option<usize>,
-    /// It has type arguments.
-    typed: bool,
-}
+/// Extensions of collections, sequences and flows, which other classes have as well: known with a block behind them.
+const WITH_BLOCK: &[&str] = &[
+    "all",
+    "any",
+    "associate",
+    "associateBy",
+    "associateWith",
+    "distinctBy",
+    "dropWhile",
+    "filter",
+    "filterIsInstance",
+    "filterNot",
+    "first",
+    "firstOrNull",
+    "flatMap",
+    "fold",
+    "forEach",
+    "forEachIndexed",
+    "groupBy",
+    "indexOfFirst",
+    "last",
+    "lastOrNull",
+    "map",
+    "mapIndexed",
+    "mapNotNull",
+    "mapTo",
+    "maxByOrNull",
+    "minByOrNull",
+    "none",
+    "onEach",
+    "partition",
+    "run",
+    "single",
+    "singleOrNull",
+    "sortedBy",
+    "sortedByDescending",
+    "sumOf",
+    "takeWhile",
+    "use",
+];
 
 const KEYWORDS: &[&str] = &[
     "as",
@@ -129,20 +225,119 @@ const KEYWORDS: &[&str] = &[
     "while",
 ];
 
+/// A name a block, a class or a file declares.
+#[derive(Clone, Copy, PartialEq)]
+enum Declared {
+    Value,
+    Mutable,
+    /// Declared more than once in one place, or computed: what it is can't be told.
+    Unclear,
+}
+
+type Names<'t> = HashMap<&'t str, Declared>;
+
+/// A bracket around the place.
+#[derive(Clone, Default)]
+struct Frame<'t> {
+    bracket: u8,
+    /// The class that is the receiver in a block.
+    receiver: Option<&'static str>,
+    /// How many arguments stand before, and the name of this one.
+    argument: usize,
+    named: Option<&'t str>,
+    /// The first argument is a path of a route.
+    path: bool,
+    lambda: bool,
+    /// The parameters and variables of a block.
+    locals: Names<'t>,
+    /// The body of a class, with its properties.
+    class: Option<usize>,
+}
+
+/// A function that the file declares.
+#[derive(Clone, Copy, Default)]
+struct Own {
+    member: bool,
+    suspends: bool,
+    extension: bool,
+    infix: bool,
+    style: u8,
+}
+
+/// What a called name is.
+#[derive(Clone, Copy)]
+struct Called {
+    role: Option<KotlinRole>,
+    /// The package, for a function of a library.
+    package: &'static str,
+    /// The receiver of its block.
+    block: Option<&'static str>,
+}
+
+struct Reader<'t> {
+    text: &'t str,
+    tokens: &'t [Token],
+    api: &'static Api,
+    /// What is imported from the libraries, by the name the file uses: the packages and the name there.
+    names: HashMap<&'t str, Vec<(&'t str, &'t str)>>,
+    stars: Vec<&'t str>,
+    /// Names that other imports take.
+    taken: HashSet<&'t str>,
+    /// The functions of the file; `None` for a name of several kinds.
+    own: HashMap<&'t str, Option<Own>>,
+    /// The properties at its top level, and those of classes by the place of their bodies.
+    top: Names<'t>,
+    classes: HashMap<usize, Names<'t>>,
+    /// Values known to be HTTP clients.
+    clients: HashSet<&'t str>,
+    found: Vec<(Range<usize>, KotlinRole)>,
+    /// The calls of Ktor's routing DSL.
+    declared: Vec<routes::Declared<'t>>,
+}
+
+/// How a name is used.
+#[derive(Clone, Copy, Default)]
+struct Use {
+    /// The places of the brackets after it.
+    arguments: Option<usize>,
+    block: Option<usize>,
+    /// It has type arguments.
+    typed: bool,
+}
+
+fn declare<'t>(names: &mut Names<'t>, name: &'t str, mutable: bool) {
+    let kind = if mutable { Declared::Mutable } else { Declared::Value };
+    if !name.is_empty() {
+        names.entry(name).and_modify(|known| *known = Declared::Unclear).or_insert(kind);
+    }
+}
+
+/// The packages Ktor 1 had at its top are those of the server now.
+fn modern(package: &str) -> std::borrow::Cow<'_, str> {
+    const MOVED: &[&str] = &["application", "auth", "http.content", "request", "response", "routing", "sessions"];
+    match package.strip_prefix("io.ktor.") {
+        Some(rest) if MOVED.contains(&rest) => format!("io.ktor.server.{rest}").into(),
+        _ => package.into(),
+    }
+}
+
 impl<'t> Reader<'t> {
-    fn new(text: &'t str, tokens: &'t [Token]) -> Self {
+    fn new(text: &'t str, tokens: &'t [Token], ktor: KtorVersion) -> Self {
         let mut reader = Reader {
             text,
             tokens,
+            api: Api::of(ktor),
             names: HashMap::new(),
             stars: Vec::new(),
             taken: HashSet::new(),
-            html: false,
+            own: HashMap::new(),
+            top: HashMap::new(),
+            classes: HashMap::new(),
             clients: HashSet::new(),
-            blocks: HashMap::new(),
             found: Vec::new(),
+            declared: Vec::new(),
         };
-        reader.declared();
+        reader.look_around();
         reader
     }
 
@@ -158,17 +353,47 @@ impl<'t> Reader<'t> {
         self.tokens.get(at).is_some_and(|t| t.kind == Kind::Open(bracket))
     }
 
-    /// The imports, and the names the file gives to its own functions and clients.
-    fn declared(&mut self) {
+    /// The imports, and what the file declares at its top level and in its classes.
+    fn look_around(&mut self) {
+        // The bodies of classes around the place, by where they end; `None` is that of a function or a block.
+        let mut around: Vec<(usize, Option<usize>)> = Vec::new();
+        // The body that the class being read will have, with the properties of its constructor.
+        let mut bodies: HashMap<usize, Names<'t>> = HashMap::new();
         let mut at = 0;
         while at < self.tokens.len() {
             let token = &self.tokens[at];
+            while around.last().is_some_and(|(end, _)| *end <= at) {
+                around.pop();
+            }
+            if let Kind::Open(_) = token.kind {
+                let class = bodies.remove(&at).map(|names| {
+                    self.classes.insert(at, names);
+                    at
+                });
+                around.push((token.pair.unwrap_or(self.tokens.len()), class));
+            }
             match self.word(at) {
-                "import" if token.first => at = self.import(at),
+                "import" if token.first || self.is(at.wrapping_sub(1), ";") => at = self.import(at),
                 "fun" => {
-                    let (receiver, name) = self.function(at);
-                    if receiver.is_none() {
-                        self.taken.insert(self.word(name));
+                    let member = around.last().is_some_and(|(_, class)| class.is_some());
+                    if around.is_empty() || member {
+                        self.declares_function(at, member);
+                    }
+                }
+                word @ ("val" | "var") => {
+                    let name = self.declared_name(at + 1);
+                    let names = match around.last() {
+                        None => Some(&mut self.top),
+                        Some((_, Some(class))) => self.classes.get_mut(class),
+                        Some((_, None)) => None,
+                    };
+                    if let (Some(names), Some(name)) = (names, name) {
+                        declare(names, name, word == "var");
+                    }
+                }
+                "class" | "object" | "interface" if !self.is(at.wrapping_sub(1), "::") => {
+                    if let Some((body, names)) = self.body(at) {
+                        bodies.insert(body, names);
                     }
                 }
                 "HttpClient" if self.is(at.wrapping_sub(1), ":") || self.is(at.wrapping_sub(1), "=") => {
@@ -178,6 +403,94 @@ impl<'t> Reader<'t> {
             }
             at += 1;
         }
+    }
+
+    /// The name that `val` declares, without a receiver: those of extensions say nothing without one.
+    fn declared_name(&self, mut at: usize) -> Option<&'t str> {
+        if self.is(at, "<") {
+            return None;
+        }
+        if self.opens(at, b'(') {
+            return None;
+        }
+        let name = self.word(at);
+        at += 1;
+        (!name.is_empty() && !self.is(at, ".") && !self.is(at, "<") && !self.is(at, "?.")).then_some(name)
+    }
+
+    /// The body of the class whose keyword is at `at`, and the properties its constructor declares.
+    fn body(&self, at: usize) -> Option<(usize, Names<'t>)> {
+        let mut names = HashMap::new();
+        let mut next = at + 1;
+        let mut constructor = false;
+        loop {
+            let token = self.tokens.get(next)?;
+            match token.kind {
+                Kind::Open(b'{') => return Some((next, names)),
+                Kind::Open(bracket) => {
+                    let close = token.pair?;
+                    // The first parentheses, unless they are the arguments of a supertype.
+                    if bracket == b'(' && !std::mem::replace(&mut constructor, true) {
+                        for own in next..close {
+                            if matches!(self.word(own), "val" | "var") {
+                                declare(&mut names, self.word(own + 1), self.word(own) == "var");
+                            }
+                        }
+                    }
+                    next = close;
+                }
+                Kind::Close(_) => return None,
+                // `<T : Any>` has no supertypes.
+                Kind::Symbol if self.is(next, "<") => {
+                    next = self.type_arguments(next).unwrap_or(next + 1);
+                    continue;
+                }
+                Kind::Symbol if self.is(next, ":") => constructor = true,
+                Kind::Symbol if self.is(next, "=") => return None,
+                Kind::Word if matches!(self.word(next), "fun" | "val" | "var" | "class" | "interface" | "import") => {
+                    return None;
+                }
+                _ => {}
+            }
+            next += 1;
+        }
+    }
+
+    /// Keeps what the function whose `fun` is at `at` is.
+    fn declares_function(&mut self, at: usize, member: bool) {
+        let (receiver, name) = self.function(at);
+        let suspends = (at.saturating_sub(5)..at).any(|n| self.word(n) == "suspend" && !self.tokens[at].first)
+            || self.word(at.wrapping_sub(1)) == "suspend";
+        let mut style = 0;
+        // `build: Route.() -> Unit`, which goes before the receiver.
+        if self.opens(name + 1, b'(')
+            && let Some(close) = self.tokens[name + 1].pair
+        {
+            for n in name + 2..close {
+                if self.is(n + 1, ".") && self.opens(n + 2, b'(') && style == 0 {
+                    style = self.library_class(self.word(n)).map_or(0, |class| self.api.style(class));
+                }
+            }
+        }
+        if style == 0 {
+            style = receiver.and_then(|ty| self.library_class(ty)).map_or(0, |class| self.api.style(class));
+        }
+        let infix = (at.saturating_sub(5)..at).any(|n| self.word(n) == "infix");
+        let own = Own { member, suspends, extension: receiver.is_some(), infix, style };
+        let same = |known: &Own| {
+            (known.member, known.suspends, known.extension, known.infix, known.style)
+                == (own.member, own.suspends, own.extension, own.infix, own.style)
+        };
+        let name = self.word(name);
+        if !name.is_empty() {
+            self.own.entry(name).and_modify(|known| *known = known.filter(same)).or_insert(Some(own));
+        }
+    }
+
+    /// The class of a library that the file knows as `name`.
+    fn library_class(&self, name: &str) -> Option<&'static str> {
+        let imported = self.names.contains_key(name) || !self.taken.contains(name) && !self.stars.is_empty();
+        self.api.class(name).filter(|_| imported)
     }
 
     /// Reads the import at `at`; the place of its last token.
@@ -195,16 +508,18 @@ impl<'t> Reader<'t> {
         }
         let full = &self.text[self.tokens[at + 1].range.start..self.tokens[last].range.end];
         if star {
-            if LIBRARIES.iter().any(|library| of_library(full, library)) {
+            if LIBRARIES.iter().any(|library| of_library(full, library)) && !self.stars.contains(&full) {
                 self.stars.push(full);
             }
-            self.html |= full == "kotlinx.html";
             return end - 1;
         }
         let used = self.word(end - 1);
         match full.rsplit_once('.') {
             Some((package, name)) if LIBRARIES.iter().any(|library| of_library(package, library)) => {
-                self.names.entry(used).or_default().push((package, name));
+                let known = self.names.entry(used).or_default();
+                if !known.contains(&(package, name)) {
+                    known.push((package, name));
+                }
             }
             _ => _ = self.taken.insert(used),
         }
@@ -298,25 +613,44 @@ impl<'t> Reader<'t> {
     }
 
     fn read(&mut self) {
-        let outside = Frame { bracket: 0, around: 0, argument: 0, named: None, path: false, names: false };
-        let mut frames = vec![outside];
-        // The blocks of the function being declared, and how deep its body is.
-        let mut body: Option<(usize, u32)> = None;
-        let mut openings: HashMap<usize, Frame<'t>> = HashMap::new();
+        let mut frames = vec![Frame::default()];
+        // What the brackets ahead will be.
+        let mut ahead: HashMap<usize, Frame<'t>> = HashMap::new();
+        // The receiver and the parameters of the function being declared, and how deep its body is.
+        let mut body: Option<(usize, Option<&'static str>, Names<'t>)> = None;
         let mut at = 0;
         while at < self.tokens.len() {
-            let frame = *frames.last().expect("the outermost one stays");
             let token = &self.tokens[at];
+            let depth = frames.len();
+            let frame = frames.last_mut().expect("the outermost one stays");
             match token.kind {
                 Kind::Open(bracket) => {
-                    let mut around = frame.around | self.blocks.remove(&at).unwrap_or(0);
-                    if bracket == b'{'
-                        && let Some((_, more)) = body.take_if(|(depth, _)| *depth == frames.len())
-                    {
-                        around |= more;
+                    if bracket == scan::TEMPLATE {
+                        self.add(at, KotlinRole::Template);
+                        if let Some(close) = token.pair {
+                            self.add(close, KotlinRole::Template);
+                        }
                     }
-                    let own = openings.remove(&at).unwrap_or(outside);
-                    frames.push(Frame { bracket, around, ..own });
+                    let mut own = ahead.remove(&at).unwrap_or_default();
+                    own.bracket = bracket;
+                    if bracket == b'{' {
+                        if self.classes.contains_key(&at) {
+                            own.class = Some(at);
+                        }
+                        // `= { x -> }`, `f({ })`, `listOf({ })`; a function's body does not follow `=`.
+                        let value = at > 0 && ["=", ",", "?:"].iter().any(|s| self.is(at - 1, s))
+                            || at > 0 && self.opens(at - 1, b'(');
+                        // `class A : Base() {` opens the body of the class.
+                        own.lambda = (own.lambda || value) && own.class.is_none();
+                        if own.lambda {
+                            self.lambda(at, &mut own);
+                        }
+                        if let Some((_, receiver, names)) = body.take_if(|(d, ..)| *d == depth && !own.lambda) {
+                            own.receiver = own.receiver.or(receiver);
+                            own.locals.extend(names);
+                        }
+                    }
+                    frames.push(own);
                 }
                 Kind::Close(_) => {
                     // As the scanner paired them: a bracket that closes none is no end.
@@ -329,16 +663,29 @@ impl<'t> Reader<'t> {
                         }
                     }
                 }
-                Kind::Symbol if frame.bracket == b'(' => {
-                    let frame = frames.last_mut().expect("the outermost one stays");
-                    if self.is(at, ",") {
-                        frame.argument += 1;
-                        frame.named = None;
-                    } else if self.is(at, "=") && frame.named.is_none() {
-                        frame.named = Some(self.word(at - 1));
+                Kind::Symbol if frame.bracket == b'(' && self.is(at, ",") => {
+                    frame.argument += 1;
+                    frame.named = None;
+                }
+                Kind::Symbol if self.is(at, "@") => self.label(at),
+                Kind::Template => {
+                    let start = token.range.start;
+                    let name = &self.text[start + 1..token.range.end];
+                    self.found.push((start..start + 1, KotlinRole::Template));
+                    // `$$name` of a string with more of them has no name here.
+                    if let Some(role) = self.property(name, None, &frames) {
+                        self.found.push((start + 1..token.range.end, role));
                     }
                 }
-                Kind::Text if frame.path && self.in_path(&frame) => self.path(token.range.clone()),
+                Kind::Text if frame.path => {
+                    let first = match frame.named {
+                        Some(name) => matches!(name, "path" | "remotePath"),
+                        None => frame.argument == 0,
+                    };
+                    if first {
+                        self.path(token.range.clone());
+                    }
+                }
                 Kind::Word => match self.word(at) {
                     "import" | "package" if token.first => {
                         while self.tokens.get(at + 1).is_some_and(|t| !t.first) {
@@ -346,17 +693,32 @@ impl<'t> Reader<'t> {
                         }
                     }
                     "fun" => {
+                        if self.is(at + 1, "<") {
+                            self.type_parameters(at + 1);
+                        }
                         let (receiver, name) = self.function(at);
-                        let more = receiver.and_then(|ty| self.receives(ty)).unwrap_or(0);
-                        body = Some((frames.len(), more));
+                        let class = receiver.and_then(|ty| self.library_class(ty));
+                        body = Some((depth, class, self.parameters(name + 1)));
                         // An anonymous function has no name to pass over.
                         at = if self.word(name).is_empty() { name - 1 } else { name };
                     }
-                    "val" | "var" | "class" | "interface" | "object" => {
-                        body.take_if(|(depth, _)| *depth == frames.len());
+                    word @ ("val" | "var") => {
+                        body.take_if(|(d, ..)| *d == depth);
+                        if self.is(at + 1, "<") {
+                            self.type_parameters(at + 1);
+                        }
+                        at = self.declaration(at, word == "var", &mut frames);
+                    }
+                    "class" | "interface" | "object" | "typealias" => {
+                        body.take_if(|(d, ..)| *d == depth);
+                        if self.is(at + 2, "<") && !self.word(at + 1).is_empty() {
+                            self.type_parameters(at + 2);
+                        }
+                        // Its name is no call, though parentheses and a block may follow.
+                        at += usize::from(!self.word(at + 1).is_empty());
                     }
                     name if KEYWORDS.contains(&name) => {}
-                    name => self.name(at, name, &frame, &mut openings),
+                    name => self.name(at, name, &mut frames, &mut ahead),
                 },
                 _ => {}
             }
@@ -364,99 +726,305 @@ impl<'t> Reader<'t> {
         }
     }
 
-    /// Whether the place in the brackets of a call is its path.
-    fn in_path(&self, frame: &Frame) -> bool {
-        match frame.named {
-            Some(name) => matches!(name, "path" | "remotePath"),
-            None => frame.argument == 0,
+    /// The parameters of the function whose parentheses open at `open`.
+    fn parameters(&self, open: usize) -> Names<'t> {
+        let mut names = HashMap::new();
+        let close = self.tokens.get(open).filter(|t| t.kind == Kind::Open(b'(')).and_then(|t| t.pair);
+        let mut at = open + 1;
+        while close.is_some_and(|close| at < close) {
+            if self.is(at + 1, ":") {
+                declare(&mut names, self.word(at), false);
+            }
+            // Past default values and function types.
+            at = self.tokens[at].pair.filter(|pair| *pair > at).unwrap_or(at) + 1;
+        }
+        names
+    }
+
+    /// Reads what `val` or `var` declares; the place of the name.
+    fn declaration(&mut self, at: usize, mutable: bool, frames: &mut [Frame<'t>]) -> usize {
+        let Some(name) = self.declared_name(at + 1) else { return at };
+        let frame = frames.last_mut().expect("the outermost one stays");
+        let role = match (frame.bracket, frame.class) {
+            (0, _) if mutable => KotlinRole::MutablePackageProperty,
+            (0, _) => KotlinRole::PackageProperty,
+            (_, Some(_)) if mutable => KotlinRole::MutableProperty,
+            (_, Some(_)) => KotlinRole::InstanceProperty,
+            // `when (val a = …)` declares a variable, which is plain.
+            (b'(', _) if !self.is(at + 2, ":") => return at + 1,
+            (b'(', _) if mutable => KotlinRole::MutableProperty,
+            (b'(', _) => KotlinRole::InstanceProperty,
+            _ => {
+                declare(&mut frame.locals, name, mutable);
+                if mutable {
+                    self.add(at + 1, KotlinRole::MutableVariable);
+                }
+                return at + 1;
+            }
+        };
+        self.add(at + 1, role);
+        at + 1
+    }
+
+    /// The braces, the arrow and the parameters of the lambda that opens at `open`.
+    fn lambda(&mut self, open: usize, own: &mut Frame<'t>) {
+        self.add(open, KotlinRole::LambdaBrace);
+        if let Some(close) = self.tokens[open].pair {
+            self.add(close, KotlinRole::LambdaBrace);
+        }
+        // `a, (b, c): Pair<X, Y> ->`
+        let mut arrow = None;
+        let mut names = Vec::new();
+        let mut ty = false;
+        for at in open + 1..self.tokens.len().min(open + 60) {
+            match self.tokens[at].kind {
+                Kind::Word if self.tokens[at].first && at > open + 1 => break,
+                Kind::Word => {
+                    if !std::mem::replace(&mut ty, false) {
+                        names.push(self.word(at));
+                    }
+                }
+                Kind::Open(b'(') | Kind::Close(b')') => {}
+                Kind::Symbol => match &self.text[self.tokens[at].range.clone()] {
+                    "->" => {
+                        arrow = Some(at);
+                        break;
+                    }
+                    ":" | "." | "<" => ty = true,
+                    "," | ">" | "?" | "*" => {}
+                    _ => break,
+                },
+                _ => break,
+            }
+        }
+        if let Some(arrow) = arrow {
+            self.add(arrow, KotlinRole::LambdaBrace);
+            names.into_iter().for_each(|name| declare(&mut own.locals, name, false));
         }
     }
 
-    /// What a function with the receiver `ty` has in its body.
-    fn receives(&self, ty: &str) -> Option<u32> {
-        let (library, around) = words::receiver(ty)?;
-        let named = self.names.get(ty).is_some_and(|all| all.iter().any(|(package, _)| of_library(package, library)));
-        let star = !self.taken.contains(ty) && self.stars.iter().any(|star| of_library(star, library));
-        (named || star).then_some(around)
+    /// `return@launch`, `this@Shop` and `outer@ for`; `@Single`.
+    fn label(&mut self, at: usize) {
+        let touches = |a: usize, b: usize| self.tokens[a].range.end == self.tokens[b].range.start;
+        let (before, after) = (at.checked_sub(1).filter(|b| touches(*b, at)), at + 1);
+        let names = !self.word(after).is_empty() && touches(at, after);
+        match before.map(|b| (b, self.word(b))) {
+            Some((_, "return" | "this" | "super" | "break" | "continue")) if names => {
+                self.found.push((self.tokens[at].range.start..self.tokens[after].range.end, KotlinRole::Label));
+            }
+            Some((b, word)) if !word.is_empty() && !names => {
+                self.found.push((self.tokens[b].range.start..self.tokens[at].range.end, KotlinRole::Label));
+            }
+            _ => {}
+        }
     }
 
-    /// Whether the file imports something of the library or package.
-    fn uses(&self, library: &str) -> bool {
-        self.names.values().flatten().any(|(package, _)| of_library(package, library))
-            || self.stars.iter().any(|star| of_library(star, library))
-    }
-
-    fn add(&mut self, at: usize, role: DslRole) {
+    fn add(&mut self, at: usize, role: KotlinRole) {
         self.found.push((self.tokens[at].range.clone(), role));
     }
 
-    fn name(&mut self, at: usize, name: &'t str, frame: &Frame<'t>, openings: &mut HashMap<usize, Frame<'t>>) {
+    fn name(&mut self, at: usize, name: &'t str, frames: &mut [Frame<'t>], ahead: &mut HashMap<usize, Frame<'t>>) {
         let before = at.wrapping_sub(1);
-        // `return@launch`
-        if self.is(before, "@") && at > 1 && self.tokens[at - 2].range.end == self.tokens[before].range.start {
-            return;
-        }
         if self.is(before, "@") || self.is(before, ":") && self.is(at.wrapping_sub(3), "@") {
-            return self.annotation(at, name, openings);
+            return self.annotation(at, before, name, ahead);
         }
-        if self.is(before, "::") || self.is(before, ":") {
+        // `::println`, a reference to a function without a receiver.
+        if self.is(before, "::") && before > 0 {
+            let alone =
+                !matches!(self.tokens[before - 1].kind, Kind::Word | Kind::Close(_)) && !self.is(before - 1, "?");
+            let call = alone.then(|| self.call(name, None, &Use::default(), frames)).flatten();
+            if let Some(role @ (KotlinRole::PackageCall | KotlinRole::ExtensionCall)) = call.and_then(|c| c.role) {
+                self.add(at, role);
+            }
             return;
+        }
+        // The name of a label, a type or a parameter that is declared.
+        if self.is(at + 1, "@") && self.tokens[at].range.end == self.tokens[at + 1].range.start
+            || self.is(before, ":")
+            || self.is(at + 1, ":")
+        {
+            return;
+        }
+        let frame = frames.last_mut().expect("the outermost one stays");
+        if frame.bracket == b'(' && self.is(at + 1, "=") && (self.is(before, ",") || self.opens(before, b'(')) {
+            frame.named = Some(name);
+            // With the sign, as IDEA's `KtValueArgumentName` has it.
+            let range = self.tokens[at].range.start..self.tokens[at + 1].range.end;
+            return self.found.push((range, KotlinRole::NamedArgument));
         }
         let after_dot = self.is(before, ".") || self.is(before, "?.");
-        if frame.names && frame.argument == 0 && name.starts_with(char::is_uppercase) {
-            let ends = self.is(at + 1, ",") || self.tokens.get(at + 1).is_some_and(|t| t.kind == Kind::Close(b')'));
-            if ends || self.is(at + 1, "(") {
-                return self.add(at, DslRole::Name);
-            }
-        }
         let receiver = after_dot.then(|| self.receiver(before));
-        let Some(used) = self.called(at) else {
-            return self.uncalled(at, name, receiver, frame);
-        };
-        // `val size: Int get() = 1` declares an accessor.
-        if name == "get" && !after_dot && self.accessor(&used) {
+        if !after_dot && let Some(role) = self.infix(at, name) {
+            if let Some(role) = role {
+                self.add(at, role);
+            }
             return;
         }
-        let Some((role, opens)) = self.meaning(name, receiver, &used, frame) else { return };
-        self.add(at, role);
-        let mut opens = opens;
-        let installs = matches!(name, "install");
-        if let Some(open) = used.arguments {
-            let path = role == DslRole::Entry && opens & inside::CLIENT == 0 && opens & inside::REQUEST == 0
-                || role == DslRole::Structure && opens == inside::ROUTE;
-            let path = path && opens & (inside::DEFINITION | inside::OPTIONS) == 0;
-            let names = installs
-                || role == DslRole::Structure && matches!(name, "HttpClient" | "embeddedServer" | "createClient")
-                || matches!((role, name), (DslRole::Entry, "on") | (DslRole::Call, "plugin" | "pluginOrNull"));
-            if installs {
-                let plugin = self.tokens[open].pair.map_or("", |close| self.word(close.wrapping_sub(1)));
-                opens = words::plugin_block(plugin);
+        let Some(used) = self.called(at) else {
+            if let Some(role) = self.property(name, receiver, frames) {
+                self.add(at, role);
             }
-            openings.insert(open, Frame { path, names, ..*frame }.fresh());
+            return;
+        };
+        // `val size: Int get() = 1` declares an accessor.
+        if matches!(name, "get" | "set") && !after_dot && self.accessor(&used) {
+            return;
+        }
+        let call = self.call(name, receiver, &used, frames);
+        if let Some(role) = call.and_then(|c| c.role) {
+            self.add(at, role);
+        }
+        let package = call.map_or("", |c| c.package);
+        if routes::declares(package, name) {
+            self.declared.push(routes::Declared { at, name, arguments: used.arguments, block: used.block });
+        }
+        if let Some(open) = used.arguments {
+            ahead.insert(open, Frame { path: routes::has_path(package, name), ..Frame::default() });
         }
         if let Some(block) = used.block {
-            self.blocks.insert(block, opens);
+            let mut receiver = call.and_then(|c| c.block);
+            if name == "install" {
+                receiver = used.arguments.and_then(|open| self.configures(open));
+            }
+            ahead.insert(block, Frame { lambda: true, receiver, ..Frame::default() });
         }
     }
 
-    fn annotation(&mut self, at: usize, name: &str, openings: &mut HashMap<usize, Frame<'t>>) {
-        if !name.starts_with(char::is_uppercase) {
+    /// What `name` at `at` is between two values, `"a" to 1`; `None` when it does not stand there or isn't known.
+    fn infix(&self, at: usize, name: &str) -> Option<Option<KotlinRole>> {
+        let before = at.checked_sub(1).filter(|_| !self.tokens[at].first)?;
+        let value = |token: &Token| matches!(token.kind, Kind::Word | Kind::Number | Kind::Quote);
+        let left = value(&self.tokens[before]) || matches!(self.tokens[before].kind, Kind::Close(_));
+        let right = self.tokens.get(at + 1).is_some_and(|t| value(t) || matches!(t.kind, Kind::Open(b'(' | b'{')));
+        let word = self.word(before);
+        // `if (a) zip(b)`: parentheses behind a keyword are no value.
+        let condition = self.tokens[before].pair.filter(|_| self.tokens[before].kind == Kind::Close(b')'));
+        let condition = condition.is_some_and(|open| matches!(self.word(open.wrapping_sub(1)), "if" | "while" | "for"));
+        let keyword = KEYWORDS.contains(&word) && !matches!(word, "this" | "true" | "false" | "null");
+        if !left || !right || keyword || condition {
+            return None;
+        }
+        if let Some(Some(own)) = self.own.get(name).filter(|own| own.is_some_and(|own| own.infix)) {
+            return Some(own.extension.then_some(KotlinRole::ExtensionCall));
+        }
+        let library = self.names.get(name).into_iter().flatten().find_map(|(package, own)| {
+            self.api.functions(own).iter().find(|f| f.package == modern(package) && f.extension)
+        });
+        if let Some(found) = library {
+            return Some(Some(if found.style > 0 { KotlinRole::Dsl(found.style) } else { KotlinRole::ExtensionCall }));
+        }
+        (INFIX.contains(&name) && !self.taken.contains(name)).then_some(Some(KotlinRole::ExtensionCall))
+    }
+
+    /// Paints the type parameters that open at `open` there and in the declaration they belong to.
+    fn type_parameters(&mut self, open: usize) {
+        let Some(behind) = self.type_arguments(open) else { return };
+        let mut names = Vec::new();
+        // The name follows the bracket or a comma, behind modifiers and annotations.
+        let (mut depth, mut expected) = (0, false);
+        for at in open..behind {
+            match self.word(at) {
+                "" => match &self.text[self.tokens[at].range.clone()] {
+                    "<" | "(" => {
+                        depth += 1;
+                        expected = depth == 1;
+                    }
+                    ">" | ")" => depth -= 1,
+                    "," => expected = depth == 1,
+                    _ => {}
+                },
+                "in" | "out" | "reified" => {}
+                name if expected && !self.is(at - 1, "@") => {
+                    names.push(name);
+                    expected = false;
+                }
+                _ => {}
+            }
+        }
+        // To the end of the body, or of a declaration without one: where the next one starts.
+        let mut at = open;
+        let mut end = self.tokens.len();
+        while let Some(token) = self.tokens.get(at) {
+            let starts = || {
+                matches!(
+                    self.word(at),
+                    "class"
+                        | "interface"
+                        | "object"
+                        | "fun"
+                        | "val"
+                        | "var"
+                        | "typealias"
+                        | "import"
+                        | "private"
+                        | "public"
+                        | "internal"
+                        | "protected"
+                        | "override"
+                        | "suspend"
+                        | "inline"
+                        | "open"
+                        | "abstract"
+                        | "data"
+                        | "sealed"
+                        | "operator"
+                        | "companion"
+                        | "init"
+                ) || self.is(at, "@")
+            };
+            match token.kind {
+                Kind::Close(_) => end = at,
+                Kind::Open(bracket) => match token.pair {
+                    Some(pair) if bracket == b'{' && !self.is(at.wrapping_sub(1), "=") => end = pair,
+                    Some(pair) => at = pair,
+                    None => {}
+                },
+                _ if at > behind && token.first && starts() => end = at,
+                _ => {}
+            }
+            if end < self.tokens.len() {
+                break;
+            }
+            at += 1;
+        }
+        for at in open..end {
+            if names.contains(&self.word(at)) && !self.is(at.wrapping_sub(1), ".") {
+                self.add(at, KotlinRole::TypeParameter);
+            }
+        }
+    }
+
+    /// What the block behind `install(X)` has as its receiver.
+    fn configures(&self, open: usize) -> Option<&'static str> {
+        let name = self.word(self.tokens[open].pair?.wrapping_sub(1));
+        let imported = self.names.get(name).into_iter().flatten().map(|(package, name)| (*package, *name));
+        let found = imported.chain(self.stars.iter().map(|star| (*star, name)));
+        let of = |(package, name): (&str, &str)| {
+            let mut all = self.api.properties(name).iter().filter(|p| p.owner.is_empty() && !p.configures.is_empty());
+            all.find(|p| p.package == modern(package)).map(|p| p.configures)
+        };
+        found.into_iter().find_map(of)
+    }
+
+    fn annotation(&mut self, at: usize, before: usize, name: &str, ahead: &mut HashMap<usize, Frame<'t>>) {
+        let label = self.is(before, "@") && before > 0 && {
+            self.tokens[before - 1].range.end == self.tokens[before].range.start && !self.word(before - 1).is_empty()
+        };
+        if label || self.is(at + 1, ":") {
             return;
         }
-        let named = self.names.get(name).into_iter().flatten().map(|(package, _)| *package).next();
-        let star = self.stars.iter().copied().find(|star| {
-            let koin = ["Single", "Singleton", "Factory", "Scoped", "Scope", "KoinViewModel", "KoinWorker", "Module"];
-            let more =
-                ["ComponentScan", "Configuration", "InjectedParam", "Named", "Property", "Provided", "Qualifier"];
-            *star == "org.koin.core.annotation" && (koin.contains(&name) || more.contains(&name))
-                || *star == "io.ktor.resources" && name == "Resource"
-        });
-        let star = star.filter(|_| !self.taken.contains(name));
-        let Some(package) = named.or(star) else { return };
-        self.add(at, DslRole::Annotation);
-        if self.opens(at + 1, b'(') && of_library(package, "io.ktor") {
-            let frame = Frame { bracket: 0, around: 0, argument: 0, named: None, path: true, names: false };
-            openings.insert(at + 1, frame);
+        // `@a.b.Name`
+        let mut last = at;
+        while self.is(last + 1, ".") && !self.word(last + 2).is_empty() {
+            last += 2;
+        }
+        // With the sign and `file:`.
+        let start = if self.is(before, "@") { before } else { at - 3 };
+        self.found.push((self.tokens[start].range.start..self.tokens[last].range.end, KotlinRole::Annotation));
+        let of_ktor = self.names.get(name).into_iter().flatten().any(|(package, _)| *package == "io.ktor.resources")
+            || self.stars.contains(&"io.ktor.resources") && !self.taken.contains(name);
+        if name == "Resource" && of_ktor {
+            ahead.insert(at + 1, Frame { path: true, ..Frame::default() });
         }
     }
 
@@ -465,145 +1033,191 @@ impl<'t> Reader<'t> {
         let Some(open) = used.arguments else { return false };
         let Some(close) = self.tokens[open].pair else { return false };
         let body = self.is(close + 1, "=") || self.is(close + 1, ":") || self.opens(close + 1, b'{');
-        close == open + 1 && !used.typed && body
+        close <= open + 2 && !used.typed && body
     }
 
-    /// The meaning of a name that is called.
-    fn meaning(&self, name: &str, receiver: Option<&str>, used: &Use, frame: &Frame) -> Option<Meaning> {
-        let verb = words::VERBS.contains(&name);
+    /// What the name of a call is.
+    fn call(&self, name: &str, receiver: Option<&str>, used: &Use, frames: &[Frame]) -> Option<Called> {
         let plain = matches!(receiver, None | Some("this"));
-        let mut koin = None;
-        let mut server = None;
-        let mut client = None;
-        let mut other = None;
-        let mut sort = |package: &str, name: &str, by_name: bool| {
-            if package.starts_with("org.koin") {
-                koin = koin.or_else(|| words::koin(package, name, by_name));
-            } else if package.starts_with("kotlinx.") {
-                other = other.or_else(|| words::coroutines(package, name));
-            } else {
-                let found = words::ktor(package, name, by_name).filter(|(role, _)| {
-                    let builds = *role == DslRole::Structure && words::takes_block(name);
-                    !builds || plain && used.block.is_some() && (by_name || !self.html)
-                });
-                let of_client = package.starts_with("io.ktor.client");
-                if verb && of_client {
-                    client = client.or(found);
-                } else if verb {
-                    server = server.or(found);
-                } else {
-                    other = other.or(found);
-                }
-            }
+        // A parameter or a variable that holds a function.
+        if plain && frames.iter().any(|f| f.locals.contains_key(name)) {
+            return None;
+        }
+        let of = |f: &Function| Called {
+            role: match f {
+                Function { style: 1.., .. } => Some(KotlinRole::Dsl(f.style)),
+                Function { suspends: true, .. } => Some(KotlinRole::SuspendCall),
+                Function { extension: true, .. } => Some(KotlinRole::ExtensionCall),
+                Function { owner: "", .. } => Some(KotlinRole::PackageCall),
+                _ => None,
+            },
+            package: f.package,
+            block: self.api.class(f.block).or((!f.block.is_empty()).then_some(f.block)),
         };
-        let imported = self.names.get(name);
-        for (package, own) in imported.into_iter().flatten() {
-            sort(package, own, true);
-        }
-        // A test may be called `delete` and call `client.delete` of a star import.
-        if imported.is_none() && (!plain || !self.taken.contains(name)) {
-            for star in &self.stars {
-                sort(star, name, false);
+        // A member of the receivers around, the closest first.
+        if plain {
+            for class in frames.iter().rev().filter_map(|f| f.receiver) {
+                let member = |f: &&Function| !f.owner.is_empty() && self.api.is_a(class, f.owner);
+                if let Some(found) = self.api.functions(name).iter().find(member) {
+                    return Some(of(found));
+                }
             }
         }
-        // Members of flows and of what `async` gives: the file need not import them.
-        if other.is_none() && !plain && self.uses("kotlinx.coroutines") {
-            other = match name {
-                "collect" | "collectLatest" => Some((DslRole::Call, 0)),
-                "await" if self.names.contains_key("async") || self.names.contains_key("Deferred") => {
-                    Some((DslRole::Call, 0))
-                }
+        let imported = self.names.get(name);
+        let fits = |f: &&Function| f.owner.is_empty() && self.fits(name, f, receiver, used);
+        let named = imported.into_iter().flatten().flat_map(|(package, own)| {
+            let package = modern(package).into_owned();
+            self.api.functions(own).iter().filter(move |f| f.package == package).filter(fits)
+        });
+        let mut named: Vec<&Function> = named.collect();
+        // `launch { }` among scopes is the extension, not the one with a context parameter.
+        named.sort_by_key(|f| !f.extension);
+        // `get<Service>()` of Koin next to the `get("/") { }` of routes.
+        let blocks = |f: &&&Function| !f.block.is_empty();
+        let best = named.iter().find(|f| blocks(f) == used.block.is_some()).or(named.first());
+        if let Some(found) = best {
+            return Some(of(found));
+        }
+        let taken = self.taken.contains(name) || imported.is_some();
+        if let Some(own) = self.own.get(name).filter(|own| plain || own.is_some_and(|o| o.extension)) {
+            let own = (*own)?;
+            let role = match own {
+                Own { style: 1.., .. } => Some(KotlinRole::Dsl(own.style)),
+                Own { suspends: true, .. } => Some(KotlinRole::SuspendCall),
+                Own { extension: true, .. } => Some(KotlinRole::ExtensionCall),
+                Own { member: false, .. } => Some(KotlinRole::PackageCall),
                 _ => None,
             };
+            return Some(Called { role, package: "", block: None });
         }
-        // `GlobalContext.startKoin { }`
-        if imported.is_none() && receiver.is_some_and(|r| self.names.get(r).is_some_and(|all| of_koin(all))) {
-            koin = words::koin("org.koin", name, false);
+        if taken {
+            return None;
         }
-        let member = match receiver {
-            Some(_) if name == "createClient" && used.block.is_some() && self.uses("io.ktor.server.testing") => {
-                Some((DslRole::Structure, inside::CLIENT))
-            }
-            None | Some("this") => words::member(frame.around, name, used.block.is_some()),
-            Some("incoming" | "outgoing") if matches!(name, "send" | "trySend" | "receive" | "tryReceive") => {
-                (frame.around & inside::SOCKET != 0).then_some((DslRole::Call, 0))
-            }
-            _ => None,
-        };
-        // The names other types have too say what they are by what they are called on.
-        let asks_koin = |r: &str| matches!(r, "getKoin" | "koin" | "KoinPlatform" | "GlobalContext");
-        if matches!(name, "get" | "getOrNull" | "getAll") && !receiver.is_none_or(asks_koin) {
-            koin = None;
-        }
-        if verb {
-            // `get<Service>()` of Koin among routes, which have a block.
-            if plain && koin.is_some() && (server.is_none() || used.block.is_none()) {
-                return koin;
-            }
-            // Of a star import: a function of the file's own package goes before it.
-            let route = used.block.is_some() && !(self.html && name == "head")
-                || used.arguments.is_some_and(|open| self.tokens.get(open + 1).is_some_and(|t| t.kind == Kind::Quote));
-            if plain && server.is_some() && (imported.is_some() || route) {
-                return server;
-            }
-            if receiver.is_some_and(|r| matches!(r, "route" | "routing" | "routes")) && server.is_some() {
-                return server;
-            }
-            let on_client = receiver.is_none_or(|r| {
-                let lower = r.to_lowercase();
-                r == "this" || self.clients.contains(r) || lower.contains("client") || lower.contains("http")
-            });
-            return client.filter(|_| on_client).or(member).or(koin.filter(|_| !plain));
-        }
-        if matches!(name, "send" | "close" | "receive") && !plain && member.is_none() {
-            let session = receiver.is_some_and(|r| {
-                let lower = r.to_lowercase();
-                r == "call" || ["session", "socket", "outgoing"].iter().any(|word| lower.contains(word))
-            });
-            return other.filter(|_| session);
-        }
-        let other = other.filter(|_| match name {
-            // A stream of Java collects too, and not in a block.
-            "collect" | "collectLatest" => !plain && used.block.is_some(),
-            "await" => !plain && used.block.is_none(),
-            "flow" | "channelFlow" | "callbackFlow" | "launch" | "async" | "withContext" | "coroutineScope"
-            | "supervisorScope" | "select" | "produce" | "actor" => used.block.is_some(),
-            _ => true,
+        // A function of the file's own package goes before one of a star import: a route has a path or a block.
+        let routed = used.block.is_some()
+            || used.arguments.is_some_and(|open| self.tokens.get(open + 1).is_some_and(|t| t.kind == Kind::Quote));
+        let starred = self.stars.iter().flat_map(|star| {
+            let package = modern(star).into_owned();
+            self.api.functions(name).iter().filter(move |f| f.package == package).filter(fits)
         });
-        if receiver.is_some_and(|r| !asks_koin(r)) && matches!(name, "module" | "modules" | "single" | "factory") {
-            return other;
+        let html = self.stars.contains(&"kotlinx.html");
+        let in_html = frames.iter().any(|f| f.receiver.is_some_and(|class| self.api.is_a(class, "Tag")));
+        let mut starred: Vec<&Function> = starred
+            .filter(|_| routed || !is_verb(name) || !plain)
+            // `config.property(…)` is a member, `application.property(…)` may not be.
+            .filter(|f| {
+                let class = f.receiver.to_lowercase();
+                plain || f.style == 0 || receiver.is_some_and(|r| class.contains(&r.to_lowercase()) && !r.is_empty())
+            })
+            // Tags share names with the functions of routes: `head`, `header`, `form`.
+            .filter(|f| !html || in_html == (f.package == "kotlinx.html") || !f.package.contains("server.routing"))
+            .collect();
+        starred.sort_by_key(|f| (in_html && f.package != "kotlinx.html", !f.extension));
+        if let Some(found) = starred.iter().find(|f| blocks(f) == used.block.is_some()).or(starred.first()) {
+            return Some(of(found));
         }
-        // A star import is less than the block around: `status(…) { }` of StatusPages.
-        if imported.is_none() { member.or(koin).or(other) } else { koin.or(other).or(member) }
+        let known = |role| Some(Called { role: Some(role), package: "", block: None });
+        if receiver.is_none() && TOP_LEVEL.contains(&name) {
+            return known(KotlinRole::PackageCall);
+        }
+        let coroutines = || {
+            let of = |package: &str| of_library(package, "kotlinx.coroutines");
+            self.stars.iter().any(|star| of(star)) || self.names.values().flatten().any(|(package, _)| of(package))
+        };
+        // Lists of strings are joined too.
+        let of_job = || receiver.is_some_and(|r| name != "join" || r.to_lowercase().ends_with("job") || r == "launch");
+        if SUSPENDING.contains(&name) && of_job() && used.arguments.is_some() && coroutines() {
+            return known(KotlinRole::SuspendCall);
+        }
+        let block = used.block.is_some() && used.arguments.is_none() && WITH_BLOCK.contains(&name);
+        let of_collection = matches!(name, "plus" | "minus")
+            && receiver
+                .is_some_and(|r| matches!(r, "listOf" | "setOf" | "mapOf" | "emptyList" | "emptySet" | "emptyMap"));
+        // `getString().toInt()`: that of a number is a member.
+        let of_string = matches!(name, "toInt" | "toLong" | "toDouble" | "toBoolean" | "trim" | "lowercase")
+            && receiver.is_some_and(|r| r.ends_with("String") || r.ends_with("Text"));
+        if receiver.is_some() && (EXTENSIONS.contains(&name) || block || of_string || of_collection) {
+            return known(KotlinRole::ExtensionCall);
+        }
+        None
     }
 
-    /// Names that are not called: `call`, the channels of a socket, `HttpMethod.Get`, `X() bind Y::class`.
-    fn uncalled(&mut self, at: usize, name: &str, receiver: Option<&str>, frame: &Frame) {
-        match (name, receiver) {
-            ("call", None | Some("this")) if self.is(at + 1, ".") || self.is(at + 1, "?.") => {
-                let next = self.word(at + 2);
-                let answers = ["respond", "receive"].iter().any(|word| next.starts_with(word));
-                if (answers || words::OF_CALL.contains(&next)) && self.uses("io.ktor") {
-                    self.add(at, DslRole::Property);
-                }
-            }
-            ("incoming" | "outgoing", _) if frame.around & inside::SOCKET != 0 => self.add(at, DslRole::Property),
-            ("pluginConfig", None) if frame.around & inside::PLUGIN != 0 => self.add(at, DslRole::Property),
-            ("Get" | "Post" | "Put" | "Patch" | "Delete" | "Head" | "Options", Some("HttpMethod"))
-                if self.uses("io.ktor") =>
-            {
-                self.add(at, DslRole::Entry);
-            }
-            ("bind" | "binds", None) if at > 0 && !self.tokens[at].first => {
-                let infix = matches!(self.tokens[at - 1].kind, Kind::Close(_)) && !self.word(at + 1).is_empty();
-                let known =
-                    self.names.get(name).is_some_and(|all| of_koin(all)) || self.stars.contains(&"org.koin.dsl");
-                if infix && known {
-                    self.add(at, DslRole::Structure);
-                }
-            }
-            _ => {}
+    /// Whether a function of a library can be the one called on `receiver`. Names that maps, streams and files have as
+    /// well say what they are by what they are called on.
+    fn fits(&self, name: &str, function: &Function, receiver: Option<&str>, used: &Use) -> bool {
+        let plain = matches!(receiver, None | Some("this"));
+        let on = |words: &[&str]| {
+            receiver.is_some_and(|r| {
+                let lower = r.to_lowercase();
+                words.iter().any(|word| lower.contains(word))
+            })
+        };
+        let package = function.package;
+        if !plain && !function.extension {
+            return false;
         }
+        if is_verb(name) || matches!(name, "getAll" | "getOrNull") {
+            return match package {
+                _ if package.starts_with("io.ktor.client") => {
+                    plain || on(&["client", "http"]) || receiver.is_some_and(|r| self.clients.contains(r))
+                }
+                _ if package.starts_with("io.ktor.server.sessions") => on(&["sessions"]),
+                _ if package.starts_with("io.ktor.server") => plain || on(&["route", "routing"]),
+                _ => plain,
+            };
+        }
+        match name {
+            "send" | "close" => plain || on(&["session", "socket", "outgoing"]),
+            // A stream of Java collects too, and not in a block.
+            "collect" | "single" => plain || used.block.is_some(),
+            // Strings have it too, and every other class its builder.
+            "toByteArray" => on(&["channel"]),
+            "join" => on(&["job", "launch", "writer", "reader"]),
+            "build" => plain || function.style > 0,
+            _ => true,
+        }
+    }
+
+    /// What a name that is not called is.
+    fn property(&self, name: &str, receiver: Option<&str>, frames: &[Frame]) -> Option<KotlinRole> {
+        if receiver.is_some_and(|r| r != "this") {
+            // An extension property or a top-level one has no class; a member has the colour of the grammar.
+            return None;
+        }
+        let role = |kind: Declared, value, mutable| match kind {
+            Declared::Value => Some(value),
+            Declared::Mutable => Some(mutable),
+            Declared::Unclear => None,
+        };
+        for frame in frames.iter().rev() {
+            if receiver.is_none()
+                && let Some(kind) = frame.locals.get(name)
+            {
+                return (*kind == Declared::Mutable).then_some(KotlinRole::MutableVariable);
+            }
+            let own = frame.class.and_then(|class| self.classes.get(&class)?.get(name));
+            if let Some(kind) = own {
+                return role(*kind, KotlinRole::InstanceProperty, KotlinRole::MutableProperty);
+            }
+            if let Some(class) = frame.receiver {
+                let member = |p: &&api::Property| !p.owner.is_empty() && self.api.is_a(class, p.owner);
+                if let Some(found) = self.api.properties(name).iter().find(member) {
+                    let mutable = found.mutable;
+                    return Some(if mutable { KotlinRole::MutableProperty } else { KotlinRole::InstanceProperty });
+                }
+            }
+        }
+        if let Some(kind) = self.top.get(name) {
+            return role(*kind, KotlinRole::PackageProperty, KotlinRole::MutablePackageProperty);
+        }
+        let of = |package: &str, own: &str| {
+            self.api.properties(own).iter().any(|p| p.owner.is_empty() && p.package == modern(package))
+        };
+        let found = match self.names.get(name) {
+            Some(all) => all.iter().any(|(package, own)| of(package, own)),
+            None => !self.taken.contains(name) && self.stars.iter().any(|star| of(star, name)),
+        };
+        found.then_some(KotlinRole::PackageProperty)
     }
 
     /// The parameters and wildcards in a piece of the path of a route.
@@ -619,15 +1233,13 @@ impl<'t> Reader<'t> {
             } else {
                 start + 1
             };
-            self.found.push((piece.start + start..piece.start + end, DslRole::Parameter));
+            self.found.push((piece.start + start..piece.start + end, KotlinRole::PathParameter));
             from = end;
         }
     }
 }
 
-impl Frame<'_> {
-    /// At the first argument.
-    fn fresh(self) -> Self {
-        Frame { argument: 0, named: None, ..self }
-    }
+/// Names that the standard library and other types also have.
+fn is_verb(name: &str) -> bool {
+    matches!(name, "get" | "post" | "put" | "patch" | "delete" | "head" | "options" | "request")
 }

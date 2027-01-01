@@ -356,6 +356,7 @@ pub struct CoveragePanel {
     /// The file the tree followed the editor to last.
     followed: Option<PathBuf>,
     scroll: gpui_kit::ScrollHandle,
+    tab_scroll: gpui_kit::ScrollHandle,
     _editors: Subscription,
 }
 
@@ -388,6 +389,7 @@ impl CoveragePanel {
             single_click,
             followed: None,
             scroll: Default::default(),
+            tab_scroll: Default::default(),
             _editors: sub,
         }
     }
@@ -481,6 +483,7 @@ impl CoveragePanel {
             self.suites.remove(0);
         }
         self.active = Some(self.serial);
+        self.reveal_tab();
         self.covering = None;
         self.visible = true;
         self.expanded = None;
@@ -490,9 +493,17 @@ impl CoveragePanel {
         cx.notify();
     }
 
+    /// Scrolls the strip to the shown suite's tab.
+    fn reveal_tab(&self) {
+        if let Some(at) = self.suites.iter().position(|s| Some(s.id) == self.active) {
+            self.tab_scroll.scroll_to_item(at);
+        }
+    }
+
     pub fn select_suite(&mut self, id: u64, cx: &mut Context<Self>) {
         if self.active != Some(id) && self.suites.iter().any(|s| s.id == id) {
             self.active = Some(id);
+            self.reveal_tab();
             self.covering = None;
             self.expanded = None;
             self.selected = None;
@@ -507,6 +518,7 @@ impl CoveragePanel {
         if self.active == Some(id) {
             self.covering = None;
             self.active = self.suites.get(at.min(self.suites.len().saturating_sub(1))).map(|s| s.id);
+            self.reveal_tab();
             self.expanded = None;
             self.selected = None;
         }
@@ -1001,6 +1013,7 @@ impl Render for CoveragePanel {
                 let (id, selected) = (s.id, Some(s.id) == active);
                 div()
                     .id(("coverage-suite", id as usize))
+                    .debug_selector(move || format!("coverage-suite-{id}"))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1045,12 +1058,14 @@ impl Render for CoveragePanel {
             .child(
                 div()
                     .id("coverage-tabs")
+                    .debug_selector(|| "coverage-tabs".into())
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_row()
                     .gap_1()
                     .overflow_x_scroll()
+                    .track_scroll(&self.tab_scroll)
                     .children(tabs),
             )
             .child(

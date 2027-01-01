@@ -351,7 +351,22 @@ pub(crate) fn outline(g: &Grammar, q: &OutlineQuery, tree: &Tree, text: &str) ->
             self_type: b.raw.self_type,
         }
     }
-    collect(g, q, tree, text).into_iter().map(convert).collect()
+    let mut items: Vec<OutlineItem> = collect(g, q, tree, text).into_iter().map(convert).collect();
+    if g.spec.name == "kotlin" && tree.root_node().has_error() {
+        // One construct the grammar does not know can hide the rest of the file.
+        for declared in crate::kotlin_dsl::kotlin_declarations(text) {
+            if !is_listed(&items, &declared) {
+                insert_by_range(&mut items, declared);
+            }
+        }
+    }
+    items
+}
+
+/// Whether `items` have what `declared` names.
+fn is_listed(items: &[OutlineItem], declared: &OutlineItem) -> bool {
+    let same = |item: &OutlineItem| item.selection_range.start == declared.selection_range.start;
+    items.iter().any(|item| same(item) || is_listed(&item.children, declared))
 }
 
 /// [`outline`], plus, for the HTML grammar, each inline `<script>` region's
@@ -408,7 +423,8 @@ fn attach_cfml_scripts(
     }
 }
 
-fn insert_by_range(items: &mut Vec<OutlineItem>, decl: OutlineItem) {
+/// Puts `decl` into the innermost of `items` that covers it.
+pub fn insert_by_range(items: &mut Vec<OutlineItem>, decl: OutlineItem) {
     let encloses = |outer: &ide_core::Range, inner: &ide_core::Range| {
         (outer.start.line, outer.start.col) <= (inner.start.line, inner.start.col)
             && (inner.end.line, inner.end.col) <= (outer.end.line, outer.end.col)

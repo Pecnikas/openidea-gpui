@@ -19,7 +19,7 @@ GRADLE=9.9.3 GRADLE_SHA256=4f2135b741f272acc88c168a52202a0a63fceee0cd61ee753da79
 SWIFT=6.4.3 SWIFT_SHA256=9456e95bcbf73849dde44c90e94c6e4f747f72b35f70891eb7ea8562a2aea202
 RUSTUP=1.29.3 RUSTUP_SHA256=b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55
 
-# What a stopped job may have left: the test user runs nothing between jobs.
+# What a stopped job may have left: processes, temporary files, a build folder over its limit.
 "$here/cleanup.sh"
 install -d -m 755 "$CI_ROOT" "$CI_TOOLS"
 
@@ -104,15 +104,6 @@ for t in java javac; do update-alternatives --set "$t" "/usr/lib/jvm/temurin-17-
 id "$CI_USER" > /dev/null 2>&1 || useradd --no-create-home --home-dir "$CI_HOME" --shell /bin/bash "$CI_USER"
 install -d -o "$CI_USER" -g "$CI_USER" "$CI_HOME" "$CI_TARGET" "$CI_TMP"
 
-# empty <folder> [name to keep]...: deletes what is in a folder of the test user.
-empty() {
-  local dir=$1 keep=() k
-  shift
-  [[ $dir == "$CI_HOME"* || $dir == "$CI_TARGET" ]] || { echo "::error::not a folder of the test user"; exit 1; }
-  [ -d "$dir" ] || return 0
-  for k in "$@"; do keep+=(! -name "$k"); done
-  find "${dir:?}" -mindepth 1 -maxdepth 1 "${keep[@]}" -exec rm -rf -- {} +
-}
 # The home folder starts as good as new; only downloads stay.
 empty "$CI_HOME" .cargo .rustup .m2 .gradle .npm go
 empty "$CI_HOME/.gradle" caches wrapper
@@ -121,28 +112,10 @@ empty "$CI_HOME/.m2" repository
 [ ! -d "$CI_HOME/.m2/repository" ] ||
   find "$CI_HOME/.m2/repository" \( -name '*.lastUpdated' -o -name resolver-status.properties \) -delete
 
-# limit <folder> <GB>: empties a cache that outgrew its limit; the next build fills it again.
-limit() {
-  local gb
-  [ -d "$1" ] || return 0
-  gb=$(($(du -sm "$1" | cut -f1) / 1024))
-  echo "$(basename "$1"): $gb GB of at most $2"
-  if [ "$gb" -ge "$2" ]; then
-    echo "over the limit, emptied"
-    empty "$1"
-  fi
-}
-limit "$CI_TARGET" 35
 limit "$CI_HOME/.gradle" 6
 limit "$CI_HOME/.m2" 4
 limit "$CI_HOME/.npm" 2
 limit "$CI_HOME/go" 3
-free=$(($(df -m --output=avail "$CI_ROOT" | tail -1) / 1024))
-echo "free disk space: $free GB"
-if [ "$free" -lt 15 ]; then
-  echo "::warning::less than 15 GB free: the build folder is emptied"
-  empty "$CI_TARGET"
-fi
 
 chown -R "$CI_USER:$CI_USER" "${GITHUB_WORKSPACE:?}"
 # Outside the checkout, which actions/checkout empties.

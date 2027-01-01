@@ -153,7 +153,8 @@ fn a_refactoring_the_server_refuses_says_so(cx: &mut TestAppContext) {
     let (mut rig, view) = open(cx);
     choose(&mut rig, &view, "Inline Method");
     let (overlay, executor) = (rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone()), rig.cx.executor());
-    let said = "Cannot apply \u{201c}Inline Method\u{201d}: nothing to change";
+    let said =
+        "Cannot apply \u{201c}Inline Method\u{201d}: the language server did not do the refactoring and gave no reason";
     rig.until("the reason", |cx| {
         executor.advance_clock(Duration::from_millis(50));
         overlay.read_with(cx, |o, _| o.notice().is_some_and(|(_, text)| text == said))

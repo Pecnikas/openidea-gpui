@@ -1,6 +1,7 @@
 //! Highlighting of dependency and build files: the grammar of the file (JSON, TOML, Kotlin) with the packages, versions
 //! and commands in it coloured on their own. What those parts are is `ide_formats::manifests`'.
 
+use crate::paintedhl::painted_factory;
 use gpui_kit::component::highlighter::input_highlighter_factory;
 use gpui_kit::component::input::{
     EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, InputHighlighterFactory, Rope,
@@ -11,6 +12,7 @@ use ide_formats::manifests::{Manifest, Paints, Role};
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The editor's highlighter for the file at `path` when it is one of these. Another `language` was chosen by the user.
 pub fn factory(language: &str, path: &Path) -> Option<InputHighlighterFactory> {
@@ -27,29 +29,59 @@ pub fn factory(language: &str, path: &Path) -> Option<InputHighlighterFactory> {
         return None;
     }
     Some(Rc::new(move |language| {
-        let base = input_highlighter_factory()(language);
+        // A build script has the lexemes of Kotlin where its grammar gives up.
+        let base = match language {
+            "kotlin" => painted_factory("kotlin", Arc::new(|_| Vec::new()))(language),
+            _ => input_highlighter_factory()(language),
+        };
         let language = SharedString::from(language.to_owned());
         Some(Box::new(ManifestHighlighter { manifest, language, base, paints: Vec::new() }) as Box<dyn InputHighlighter>)
     }))
 }
 
-/// The syntax colour of a role. A name has the colour of a key, since it is the key of a table in most of these files;
-/// a command looks as it does in a shell script.
+/// The syntax colour of a role: those of IntelliJ IDEA where it has one. A command looks as it does in a shell script.
 fn name_of(role: Role) -> &'static str {
     match role {
-        Role::Package | Role::Variable => "property",
-        Role::Marker => "variable",
-        Role::Text | Role::Source => "string",
+        // The colour of a property, also in TOML, whose keys have their own.
+        Role::Package | Role::Flag => "constant",
+        Role::Variable | Role::Field => "property",
+        Role::Marker | Role::Extra => "variable",
+        Role::Text | Role::Source | Role::Release => "string",
         Role::Version => "number",
         Role::Range => "operator",
-        Role::Muted => "hint",
-        Role::Keyword | Role::ScopeApi => "keyword",
+        // Quieter than the name that follows it, and no string.
+        Role::Group | Role::Muted => "hint",
+        Role::Joint => "comment.inactive",
+        Role::Keyword | Role::Distribution => "keyword",
         Role::Separator => "punctuation.delimiter",
         Role::Comment => "comment",
-        Role::Program | Role::Scope => "function",
-        Role::Flag | Role::Extra => "constant",
-        Role::ScopeTest => "attribute",
+        Role::Annotation => "attribute",
+        Role::Program => "function",
+        Role::Marked => "dsl.style4",
+        Role::Extension => "function.extension",
+        Role::Property => "property.package",
+        Role::Mutable => "property.package.mutable",
+        Role::Static => "function.static",
+        Role::Argument => "argument.named",
     }
+}
+
+/// What paints a script that a language server answers for too: its tokens leave these words alone (`hints.rs`).
+pub fn painter(language: &str, path: &Path) -> Option<crate::paintedhl::Painter> {
+    let script = language == "kotlin" && Manifest::of(path) == Some(Manifest::GradleKotlin);
+    script.then(|| std::sync::Arc::new(gradle_kotlin) as crate::paintedhl::Painter)
+}
+
+/// The painted words of the manifest at `path`.
+#[cfg(test)]
+pub(crate) fn paints_of(path: &Path, text: &str) -> crate::paintedhl::Paints {
+    let found = Manifest::of(path).expect("a manifest").paints(text).into_iter();
+    found.map(|(span, role)| (span, name_of(role))).collect()
+}
+
+fn gradle_kotlin(text: &str) -> crate::paintedhl::Paints {
+    let found = Manifest::GradleKotlin.paints(text).into_iter();
+    found.map(|(span, role)| (span, name_of(role))).collect()
 }
 
 struct ManifestHighlighter {
@@ -212,12 +244,145 @@ mod tests {
         assert!(factory("json", Path::new("a.json")).is_none());
     }
 
+    /// The colours of IntelliJ IDEA's Islands schemes.
+    #[test]
+    fn gradle_scripts_have_the_colours_of_idea() {
+        for (id, marked, extension, property, argument) in
+            [("dark", 0xb3ae60, 0x57aaf7, 0xc77dbb, 0x56c1d6), ("light", 0x800000, 0x00627a, 0x871094, 0x4a86e8)]
+        {
+            let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
+            for (role, colour, italic) in [
+                (Role::Marked, marked, false),
+                (Role::Extension, extension, true),
+                (Role::Property, property, true),
+                (Role::Mutable, property, true),
+                (Role::Field, property, false),
+                (Role::Argument, argument, false),
+            ] {
+                let style = theme.style_in("kotlin", name_of(role)).expect("a style");
+                assert_eq!(style.color, Some(gpui_kit::rgb(colour).into()), "{role:?} in {id}");
+                assert_eq!(style.font_style == Some(gpui_kit::FontStyle::Italic), italic, "{role:?} in {id}");
+            }
+            let key = theme.style_in("toml", "property").and_then(|s| s.color);
+            assert_eq!(key, theme.style("keyword").and_then(|s| s.color), "keys of TOML in {id}");
+        }
+    }
+
+    /// Every word of the table `tests/idea_colours/gradle.tsv`, in both themes, with its font and its line.
+    #[test]
+    fn gradle_scripts_match_the_table_of_idea() {
+        /// Kotlin calls the extension `ProjectExtensionsKt.repositories` for a lambda: the method of `Project` takes a
+        /// Groovy closure, as that of `dependencies` does, which the table has right.
+        const WRONG_THERE: &str = "repositories";
+        let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let table = std::fs::read_to_string(crate_dir.join("tests/idea_colours/gradle.tsv")).unwrap();
+        crate::syntax::register_grammars();
+        let hex = |c: gpui_kit::Hsla| {
+            let c = gpui_kit::Rgba::from(c);
+            let part = |v: f32| (v * 255.).round() as u8;
+            format!("#{:02x}{:02x}{:02x}", part(c.r), part(c.g), part(c.b))
+        };
+        // The default text, which the schemes write in several ways.
+        let plain = |c: &str| matches!(c, "text" | "#bcbec4" | "#080808" | "#000000");
+        let (mut wrong, mut read) = (Vec::new(), 0);
+        for row in table.lines().filter(|row| !row.starts_with('#')) {
+            let cells: Vec<&str> = row.split('\t').collect();
+            let [file, line, word, _, dark, light, ..] = cells[..] else { panic!("{row}") };
+            let path = crate_dir.join("../../fixtures").join(file);
+            let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
+            let manifest = Manifest::of(&path).unwrap();
+            let kotlin = manifest == Manifest::GradleKotlin;
+            let at = text.find(line).unwrap_or_else(|| panic!("{line} in {file}")) + line.find(word).unwrap();
+            // The parts of a coordinate are told apart on purpose.
+            if word.contains(':') || word == WRONG_THERE && kotlin {
+                continue;
+            }
+            read += 1;
+            let language = if kotlin { "kotlin" } else { "groovy" };
+            let paint = manifest.paints(&text).into_iter().find(|(span, _)| span.contains(&at));
+            let name = match paint {
+                Some((_, role)) => Some(name_of(role).to_owned()),
+                None if kotlin => {
+                    let mut base = gpui_kit::component::highlighter::SyntaxHighlighter::new(language);
+                    let names = base.capture_names(&Rope::from_str(&text));
+                    names.iter().rev().find(|(span, _)| span.contains(&at)).map(|(_, name)| name.to_string())
+                }
+                None => None,
+            };
+            for (id, want) in [("dark", dark), ("light", light)] {
+                let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
+                let style = name.as_deref().and_then(|name| theme.style_in(language, name)).unwrap_or_default();
+                let fonts: Vec<&str> = want.split(' ').collect();
+                let shown = style.color.map_or("text".to_owned(), hex);
+                let same = shown == fonts[0] || plain(&shown) && plain(fonts[0]);
+                let italic = style.font_style == Some(gpui_kit::FontStyle::Italic);
+                let under = style.underline.is_some();
+                if !same || italic != fonts.contains(&"italic") || under != fonts.contains(&"underline") {
+                    wrong.push(format!("{file} {line}: {word} in {id}: {shown} {italic} {under}, not {want}"));
+                }
+            }
+        }
+        assert!(read > 50, "{read} rows");
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// The group is no string, no name and no version, and can be read on the editor of Islands.
+    #[test]
+    fn a_group_is_told_from_what_is_beside_it() {
+        for (id, background) in [("dark", 0x191a1c), ("light", 0xffffff)] {
+            let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
+            let colour = |role| theme.style(name_of(role)).and_then(|s| s.color).expect("a colour");
+            let group = colour(Role::Group);
+            for other in [Role::Package, Role::Text, Role::Version, Role::Field, Role::Extension] {
+                assert_ne!(group, colour(other), "{other:?} in {id}");
+            }
+            let light = |c: gpui_kit::Rgba| {
+                let part = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+                0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b) + 0.05
+            };
+            let (a, b) = (light(group.into()), light(gpui_kit::rgb(background)));
+            assert!(a.max(b) / a.min(b) >= 4.5, "{} in {id}", a.max(b) / a.min(b));
+        }
+    }
+
+    #[test]
+    fn scripts_keep_their_colours_when_a_server_answers() {
+        let painter = painter("kotlin", Path::new("a/build.gradle.kts")).unwrap();
+        assert_eq!(painter("plugins { application }"), [(0..7, "dsl.style4"), (10..21, "property.package")]);
+        assert!(super::painter("kotlin", Path::new("A.kt")).is_none());
+        assert!(super::painter("groovy", Path::new("build.gradle")).is_none(), "no server colours it");
+    }
+
     #[test]
     fn every_role_has_a_colour_in_every_scheme() {
         use Role::*;
         let roles = [
-            Package, Text, Version, Range, Extra, Source, Muted, Keyword, Separator, Comment, Variable, Marker,
-            Program, Flag, Scope, ScopeApi, ScopeTest,
+            Package,
+            Group,
+            Joint,
+            Text,
+            Version,
+            Range,
+            Extra,
+            Source,
+            Distribution,
+            Release,
+            Annotation,
+            Muted,
+            Keyword,
+            Separator,
+            Comment,
+            Variable,
+            Marker,
+            Program,
+            Flag,
+            Marked,
+            Extension,
+            Mutable,
+            Static,
+            Property,
+            Field,
+            Argument,
         ];
         for id in ["light", "dark", "dark-hc", "solarized-light", "solarized-dark"] {
             let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;

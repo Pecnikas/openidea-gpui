@@ -37,6 +37,7 @@ pub mod java;
 pub mod jooq;
 pub mod jvm_icons;
 pub mod koin;
+pub mod kotlin_grpc;
 pub(crate) mod ktor;
 pub(crate) mod library_classes;
 pub(crate) mod library_files;
@@ -47,7 +48,8 @@ pub mod notebook;
 pub mod plots;
 pub mod project;
 pub mod pydantic_fields;
-pub mod pytest_fixtures;
+pub mod pytest_fixture_types;
+mod pytest_fixtures;
 mod python;
 pub mod python_stubs;
 pub mod refactor;
@@ -140,6 +142,7 @@ ide_command::domains!(
     jooq: crate::ops::jooq,
     jvm_icons: crate::ops::jvm_icons,
     koin: crate::ops::koin,
+    kotlin_grpc: crate::ops::kotlin_grpc,
     lsp: crate::ops::lsp,
     mcp: crate::mcp::service,
     mcp_reports: crate::mcp::reports,

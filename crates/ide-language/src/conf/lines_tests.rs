@@ -159,17 +159,17 @@ fn requirements_packages_options_and_markers() {
         ),
         [
             "comment # Web",
-            "property requests",
+            "keyword requests",
             "punctuation.bracket [",
-            "constant socks",
+            "variable socks",
             "punctuation.delimiter ,",
-            "constant http2",
+            "variable http2",
             "punctuation.bracket ]",
             "operator >=",
-            "number 2.31",
+            "string 2.31",
             "punctuation.delimiter ,",
             "operator <",
-            "number 3",
+            "string 3",
             "punctuation.delimiter ;",
             "variable python_version",
             "operator >=",
@@ -199,20 +199,20 @@ fn requirements_packages_options_and_markers() {
     assert_eq!(
         painted(requirements, "flask==3.0 \\\r\n    --hash=sha256:ab\r\nattrs\r\n"),
         [
-            "property flask",
+            "keyword flask",
             "operator ==",
-            "number 3.0",
+            "string 3.0",
             "operator \\",
             "keyword --hash",
             "operator =",
             "string sha256:ab",
-            "property attrs",
+            "keyword attrs",
         ]
     );
     assert_eq!(painted(requirements, "./libs/a.whl"), ["string ./libs/a.whl"]);
     assert_eq!(
         painted(requirements, "pip @ https://example.com/pip.zip#sha1=da"),
-        ["property pip", "operator @", "string https://example.com/pip.zip#sha1=da"]
+        ["keyword pip", "operator @", "string https://example.com/pip.zip#sha1=da"]
     );
 }
 
