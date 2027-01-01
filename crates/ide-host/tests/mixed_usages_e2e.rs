@@ -6,6 +6,7 @@
 
 mod common;
 
+use futures::FutureExt as _;
 use ide_core::{DocId, IdeEvent, Pos};
 use ide_host::{Host, HostConfig, ops};
 use ide_lsp::types::GotoKind;
@@ -14,6 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const WINDOW: &str = "main";
+const TAX: &str = "data/impl/src/main/java/shop/data/impl/TaxCalculator.java";
+const TAXED: &str = "data/impl/src/main/kotlin/shop/data/impl/TaxedTotals.kt";
+const ORDERS: &str = "feature/orders/src/main/kotlin/shop/orders/OrderService.kt";
 
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
@@ -143,10 +147,55 @@ async fn offset(host: &Host, root: &Path, file: &str, line_has: &str, word: &str
     (DocId(info.id.0), Pos::new(line as u32, content[..col].encode_utf16().count() as u32))
 }
 
+/// Puts `text` in the editor of `file`.
+async fn set_text(host: &Host, root: &Path, file: &str, text: String) -> DocId {
+    let doc = ops::doc::doc_open(host, WINDOW, root.join(file)).await.unwrap();
+    let to = ops::doc::doc_snapshot(host, WINDOW, doc.id).await.unwrap().text.encode_utf16().count() as u32;
+    let changes = ide_core::ChangeSet { changes: vec![ide_core::TextChange { from: 0, to, insert: text.into() }] };
+    ops::doc::doc_edit(host, WINDOW, doc.id, doc.version, changes).await.unwrap();
+    doc.id
+}
+
+/// Every test that can share a project: importing it takes the two servers most of a minute. They run one after the
+/// other, a failed one does not keep the next from running, and each finds the files as they were.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs jdtls, kotlin-lsp and two JDKs from GPUI_CHECK_DATA, Gradle's cache and minutes"]
-async fn java_usages_and_super_method_reach_kotlin() {
-    let Fixture { root, host, events, _tmp, .. } = start().await;
+async fn java_and_kotlin_in_one_project() {
+    let fixture = start().await;
+    let edited = [TAX, TAXED, ORDERS].map(|file| (file, std::fs::read_to_string(fixture.root.join(file)).unwrap()));
+    let mut failed = Vec::new();
+    macro_rules! run {
+        ($($case:ident),* $(,)?) => {$(
+            let started = Instant::now();
+            let result = std::panic::AssertUnwindSafe($case(&fixture)).catch_unwind().await;
+            println!("CASE {} {} in {:?}", stringify!($case), if result.is_ok() { "ok" } else { "FAILED" }, started.elapsed());
+            if result.is_err() {
+                failed.push(stringify!($case));
+            }
+            for (file, text) in &edited {
+                let doc = set_text(&fixture.host, &fixture.root, file, text.clone()).await;
+                ops::doc::doc_save(&fixture.host, WINDOW, doc).await.unwrap();
+            }
+        )*};
+    }
+    run!(
+        change_signature_with_other_parameters_is_refused_while_kotlin_calls_the_method,
+        java_method_callers_and_rename_reach_kotlin_call_sites,
+        plain_rename_of_a_java_method_renames_its_kotlin_calls,
+        kotlin_buffer_with_unsaved_edits_is_renamed_where_the_text_is,
+        change_signature_renames_a_method_and_its_call,
+        pull_up_moves_a_method_to_the_superclass,
+        library_targets_open_as_virtual_documents,
+        kotlin_completion_carries_its_edit_and_import,
+        kotlin_completion_marks_deprecated_members_and_has_kinds,
+        java_usages_and_super_method_reach_kotlin,
+    );
+    fixture.host.shutdown().await;
+    assert!(failed.is_empty(), "failed: {failed:?}");
+}
+
+async fn java_usages_and_super_method_reach_kotlin(fixture: &Fixture) {
+    let Fixture { root, host, events, .. } = fixture;
     let java = "data/impl/src/main/java/shop/data/impl/LedgerPaymentGateway.java";
     let kotlin = "core/model/src/test/kotlin/shop/core/model/MoneyTest.kt";
     let bootstrap = "app/src/main/kotlin/shop/app/Bootstrap.kt";
@@ -154,16 +203,16 @@ async fn java_usages_and_super_method_reach_kotlin() {
         std::fs::write(root.join("feature/billing/src/main/kotlin/shop/billing/Broken.kt"), "package shop.billing\n");
     let deadline = Instant::now() + Duration::from_secs(420);
     while Instant::now() < deadline {
-        if goto(&host, &root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
+        if goto(host, root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
-    let _ = ops::doc::doc_open(&host, WINDOW, root.join(bootstrap)).await.unwrap();
-    let configs = ops::run::run_configs(&host, WINDOW).await.unwrap();
+    let _ = ops::doc::doc_open(host, WINDOW, root.join(bootstrap)).await.unwrap();
+    let configs = ops::run::run_configs(host, WINDOW).await.unwrap();
     let build =
         configs.iter().find(|c| c.kind == "gradle" && c.args.first().is_some_and(|a| a == "build")).unwrap().clone();
-    ops::run::run_start(&host, WINDOW, build, ops::Channel::new(|_: ide_run::OutputChunk| {}), None).await.unwrap();
+    ops::run::run_start(host, WINDOW, build, ops::Channel::new(|_: ide_run::OutputChunk| {}), None).await.unwrap();
     while Instant::now() < deadline && !events.lock().unwrap().iter().any(|e| matches!(e, IdeEvent::RunExited { .. })) {
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
@@ -171,9 +220,9 @@ async fn java_usages_and_super_method_reach_kotlin() {
     let mut usages = Vec::new();
     let mut supers = Vec::new();
     while Instant::now() < deadline {
-        let (doc, at) = offset(&host, &root, java, "class LedgerPaymentGateway", "LedgerPaymentGateway").await;
+        let (doc, at) = offset(host, root, java, "class LedgerPaymentGateway", "LedgerPaymentGateway").await;
         usages = ops::lsp::lsp_references(
-            &host,
+            host,
             WINDOW,
             ide_core::RequestId::next(),
             doc,
@@ -187,7 +236,7 @@ async fn java_usages_and_super_method_reach_kotlin() {
         .map(|r| r.locations.iter().map(|l| format!("{}:{}", l.path.display(), l.range.start.line + 1)).collect())
         .unwrap_or_default();
         supers = ops::lsp::lsp_type_hierarchy(
-            &host,
+            host,
             WINDOW,
             ide_core::RequestId::next(),
             doc,
@@ -203,7 +252,7 @@ async fn java_usages_and_super_method_reach_kotlin() {
         {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     assert!(
         usages.iter().any(|u| u.ends_with("Bootstrap.kt:6")) && usages.iter().any(|u| u.ends_with("Bootstrap.kt:13")),
@@ -212,24 +261,21 @@ async fn java_usages_and_super_method_reach_kotlin() {
     assert!(supers.iter().any(|s| s.contains("PaymentGateway.kt") && s.ends_with("uri=None")), "{supers:?}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs jdtls, kotlin-lsp and two JDKs from GPUI_CHECK_DATA, Gradle's cache and minutes"]
-async fn kotlin_completion_carries_its_edit_and_import() {
-    let Fixture { root, host, _tmp, .. } = start().await;
+async fn kotlin_completion_carries_its_edit_and_import(fixture: &Fixture) {
+    let Fixture { root, host, .. } = fixture;
     let kotlin = "core/model/src/test/kotlin/shop/core/model/MoneyTest.kt";
-    let file = "feature/orders/src/main/kotlin/shop/orders/OrderService.kt";
-    let path = root.join(file);
-    let text = std::fs::read_to_string(&path).unwrap().replace(
+    let file = ORDERS;
+    let text = std::fs::read_to_string(root.join(file)).unwrap().replace(
         "    fun summaries(): List<OrderSummary> = repo.all().map(::summarize)",
         "    fun summaries(): List<OrderSummary> = repo.all().map(::summarize)\n    fun a() = repo.al\n    fun b(x: BigDecim) = 1\n    fun c(x: LocalDa) = 1\n    fun d(o: Order) = repo.sav",
     );
-    std::fs::write(&path, &text).unwrap();
+    set_text(host, root, file, text).await;
     let deadline = Instant::now() + Duration::from_secs(420);
     while Instant::now() < deadline {
-        if goto(&host, &root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
+        if goto(host, root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     let mut all = Vec::new();
     for (line_has, word, label) in [
@@ -238,12 +284,12 @@ async fn kotlin_completion_carries_its_edit_and_import() {
         ("fun c(", "LocalDa", "LocalDate"),
         ("fun d(", "repo.sav", "save"),
     ] {
-        let (doc, at) = offset(&host, &root, file, line_has, word).await;
+        let (doc, at) = offset(host, root, file, line_has, word).await;
         let at = Pos::new(at.line, at.col + word.encode_utf16().count() as u32);
         let mut found = None;
         while Instant::now() < deadline && found.is_none() {
             let list = ops::lsp::lsp_completion(
-                &host,
+                host,
                 WINDOW,
                 ide_core::RequestId::next(),
                 doc,
@@ -251,11 +297,12 @@ async fn kotlin_completion_carries_its_edit_and_import() {
                 None,
                 ops::Channel::new(|_| {}),
             )
-            .await
-            .unwrap();
-            found = list.items.into_iter().find(|i| i.label == label || i.label.starts_with(&format!("{label} ")));
+            .await;
+            // A server that is still busy with the import lets a request time out.
+            let items = list.map(|l| l.items).unwrap_or_default();
+            found = items.into_iter().find(|i| i.label == label || i.label.starts_with(&format!("{label} ")));
             if found.is_none() {
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         }
         let item = found.unwrap_or_else(|| panic!("no {label}"));
@@ -265,11 +312,11 @@ async fn kotlin_completion_carries_its_edit_and_import() {
         );
         let command = item.command.clone().expect("the item's command");
         assert!(item.insert_text.is_empty(), "{item:?}");
-        ops::lsp::lsp_execute_command(&host, WINDOW, doc, command).await.unwrap();
-        let before = ops::doc::doc_snapshot(&host, WINDOW, DocId(doc.0)).await.unwrap().text;
+        ops::lsp::lsp_execute_command(host, WINDOW, doc, command).await.unwrap();
+        let before = ops::doc::doc_snapshot(host, WINDOW, DocId(doc.0)).await.unwrap().text;
         let mut now = before.clone();
         for _ in 0..50 {
-            now = ops::doc::doc_snapshot(&host, WINDOW, DocId(doc.0)).await.unwrap().text;
+            now = ops::doc::doc_snapshot(host, WINDOW, DocId(doc.0)).await.unwrap().text;
             if now != before {
                 break;
             }
@@ -285,35 +332,33 @@ async fn kotlin_completion_carries_its_edit_and_import() {
     assert!(last.contains("x: LocalDate)") && last.contains("import java.time.LocalDate"), "{last}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs jdtls, kotlin-lsp and two JDKs from GPUI_CHECK_DATA, Gradle's cache and minutes"]
-async fn library_targets_open_as_virtual_documents() {
-    let Fixture { root, host, _tmp, .. } = start().await;
+async fn library_targets_open_as_virtual_documents(fixture: &Fixture) {
+    let Fixture { root, host, .. } = fixture;
     let kotlin = "core/model/src/test/kotlin/shop/core/model/MoneyTest.kt";
     let deadline = Instant::now() + Duration::from_secs(420);
     while Instant::now() < deadline {
-        if goto(&host, &root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
+        if goto(host, root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     for (file, line_has, word, expect) in [
         ("data/impl/src/main/java/shop/data/impl/TaxCalculator.java", "Math.round", "round", "round("),
         ("app/src/main/kotlin/shop/app/Main.kt", "listOf(", "listOf", "listOf"),
     ] {
-        let (doc, at) = offset(&host, &root, file, line_has, word).await;
+        let (doc, at) = offset(host, root, file, line_has, word).await;
         let mut virtuals = Vec::new();
         while Instant::now() < deadline && virtuals.is_empty() {
-            let found = ops::lsp::lsp_goto(&host, WINDOW, doc, at, GotoKind::Definition).await.unwrap_or_default();
+            let found = ops::lsp::lsp_goto(host, WINDOW, doc, at, GotoKind::Definition).await.unwrap_or_default();
             virtuals = found.into_iter().filter(|l| l.uri.is_some()).collect();
             if virtuals.is_empty() {
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         }
         let target = virtuals.first().unwrap_or_else(|| panic!("{word}: no library target"));
         let uri = target.path.display().to_string();
-        let opened = ops::doc::doc_open_virtual(&host, WINDOW, uri.clone()).await.unwrap();
-        let shown = ops::lsp::lsp_virtual_document(&host, WINDOW, uri.clone()).await.unwrap();
+        let opened = ops::doc::doc_open_virtual(host, WINDOW, uri.clone()).await.unwrap();
+        let shown = ops::lsp::lsp_virtual_document(host, WINDOW, uri.clone()).await.unwrap();
         println!(
             "LIB {word}: {uri} read_only={} decompiled={} title={} len={}",
             opened.read_only,
@@ -329,23 +374,21 @@ async fn library_targets_open_as_virtual_documents() {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs jdtls, kotlin-lsp and two JDKs from GPUI_CHECK_DATA, Gradle's cache and minutes"]
-async fn pull_up_moves_a_method_to_the_superclass() {
-    let Fixture { root, host, _tmp, .. } = start().await;
+async fn pull_up_moves_a_method_to_the_superclass(fixture: &Fixture) {
+    let Fixture { root, host, .. } = fixture;
     let dir = "data/impl/src/main/java/shop/data/impl";
     std::fs::write(root.join(dir).join("Base.java"), "package shop.data.impl;\n\npublic abstract class Base {\n}\n")
         .unwrap();
     let child = "package shop.data.impl;\n\npublic class Child extends Base {\n    int count() {\n        return 1;\n    }\n}\n";
     std::fs::write(root.join(dir).join("Child.java"), child).unwrap();
-    ops::doc::doc_open(&host, WINDOW, root.join(dir).join("Base.java")).await.unwrap();
+    ops::doc::doc_open(host, WINDOW, root.join(dir).join("Base.java")).await.unwrap();
     let file = format!("{dir}/Child.java");
     let deadline = Instant::now() + Duration::from_secs(420);
     let mut found = None;
     while Instant::now() < deadline && found.is_none() {
-        let (doc, at) = offset(&host, &root, &file, "class Child", "Child").await;
+        let (doc, at) = offset(host, root, &file, "class Child", "Child").await;
         let result = ops::lsp::lsp_hierarchy_members(
-            &host,
+            host,
             WINDOW,
             ide_core::RequestId::next(),
             doc,
@@ -359,7 +402,7 @@ async fn pull_up_moves_a_method_to_the_superclass() {
             }
             other => {
                 println!("not yet: {other:?}");
-                tokio::time::sleep(Duration::from_secs(10)).await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         }
     }
@@ -368,7 +411,7 @@ async fn pull_up_moves_a_method_to_the_superclass() {
     let member = info.members.iter().find(|m| m.label.contains("count")).unwrap();
     let target = info.targets.iter().find(|t| t.name == "Base").expect("Base is a destination");
     let refactored = ops::lsp::lsp_hierarchy_refactor(
-        &host,
+        host,
         WINDOW,
         ide_core::RequestId::next(),
         doc,
@@ -381,22 +424,20 @@ async fn pull_up_moves_a_method_to_the_superclass() {
     .unwrap();
     println!("PROBLEMS {:?}", refactored.problems);
     let edit = refactored.edit.expect("an edit");
-    ops::lsp::apply_workspace_edit(&host, WINDOW, edit).await.unwrap();
+    ops::lsp::apply_workspace_edit(host, WINDOW, edit).await.unwrap();
     let base = std::fs::read_to_string(root.join(dir).join("Base.java")).unwrap();
-    let moved = ops::doc::doc_open(&host, WINDOW, root.join(dir).join("Child.java")).await.unwrap();
-    let child_now = ops::doc::doc_snapshot(&host, WINDOW, moved.id).await.unwrap().text;
-    let base_doc = ops::doc::doc_open(&host, WINDOW, root.join(dir).join("Base.java")).await.unwrap();
-    let base_now = ops::doc::doc_snapshot(&host, WINDOW, base_doc.id).await.unwrap().text;
+    let moved = ops::doc::doc_open(host, WINDOW, root.join(dir).join("Child.java")).await.unwrap();
+    let child_now = ops::doc::doc_snapshot(host, WINDOW, moved.id).await.unwrap().text;
+    let base_doc = ops::doc::doc_open(host, WINDOW, root.join(dir).join("Base.java")).await.unwrap();
+    let base_now = ops::doc::doc_snapshot(host, WINDOW, base_doc.id).await.unwrap().text;
     println!("BASE {base}\nBASE DOC {base_now}\nCHILD {child_now}");
     assert!(base_now.contains("count()"), "{base_now}");
     assert!(!child_now.contains("count()"), "{child_now}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs jdtls, kotlin-lsp and two JDKs from GPUI_CHECK_DATA, Gradle's cache and minutes"]
-async fn change_signature_renames_a_method_and_its_call() {
-    let Fixture { root, host, _tmp, .. } = start().await;
-    wait_for_kotlin(&host, &root, Instant::now() + Duration::from_secs(420)).await;
+async fn change_signature_renames_a_method_and_its_call(fixture: &Fixture) {
+    let Fixture { root, host, .. } = fixture;
+    wait_for_kotlin(host, root, Instant::now() + Duration::from_secs(420)).await;
     let dir = "data/impl/src/main/java/shop/data/impl";
     let text = "package shop.data.impl;\n\npublic class Counter {\n    int count(int step) {\n        return step;\n    }\n\n    int twice() {\n        return count(1) * 2;\n    }\n}\n";
     std::fs::write(root.join(dir).join("Counter.java"), text).unwrap();
@@ -404,25 +445,25 @@ async fn change_signature_renames_a_method_and_its_call() {
     let deadline = Instant::now() + Duration::from_secs(420);
     let mut found = None;
     while Instant::now() < deadline && found.is_none() {
-        let (doc, at) = offset(&host, &root, &file, "int count(", "count").await;
-        match ops::lsp::lsp_signature_info(&host, WINDOW, ide_core::RequestId::next(), doc, at).await {
+        let (doc, at) = offset(host, root, &file, "int count(", "count").await;
+        match ops::lsp::lsp_signature_info(host, WINDOW, ide_core::RequestId::next(), doc, at).await {
             Ok(info) => found = Some((doc, at, info)),
             Err(e) => {
                 println!("not yet: {e:?}");
-                tokio::time::sleep(Duration::from_secs(10)).await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         }
     }
     let (doc, at, mut info) = found.expect("the signature of count");
     info.method_name = "total".into();
     let refactored =
-        ops::lsp::lsp_change_signature(&host, WINDOW, ide_core::RequestId::next(), doc, at, info, false, None)
+        ops::lsp::lsp_change_signature(host, WINDOW, ide_core::RequestId::next(), doc, at, info, false, None)
             .await
             .unwrap();
     println!("PROBLEMS {:?}", refactored.problems);
-    ops::lsp::apply_workspace_edit(&host, WINDOW, refactored.edit.expect("an edit")).await.unwrap();
-    let opened = ops::doc::doc_open(&host, WINDOW, root.join(&file)).await.unwrap();
-    let now = ops::doc::doc_snapshot(&host, WINDOW, opened.id).await.unwrap().text;
+    ops::lsp::apply_workspace_edit(host, WINDOW, refactored.edit.expect("an edit")).await.unwrap();
+    let opened = ops::doc::doc_open(host, WINDOW, root.join(&file)).await.unwrap();
+    let now = ops::doc::doc_snapshot(host, WINDOW, opened.id).await.unwrap().text;
     println!("AFTER {now}");
     assert!(now.contains("int total(int step)") && now.contains("total(1) * 2"), "{now}");
 }
@@ -458,7 +499,7 @@ async fn wait_for_kotlin(host: &Host, root: &Path, deadline: Instant) {
         if goto(host, root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
 
@@ -492,7 +533,7 @@ async fn java_sees_kotlin(
         if unresolved.is_empty() && supers.iter().any(|s| s.contains("PaymentGateway.kt") && s.ends_with("uri=None")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     (unresolved, supers)
 }
@@ -545,21 +586,19 @@ async fn java_modules_see_kotlin_classes_of_a_build_that_failed_in_another_modul
     assert!(supers.iter().any(|s| s.contains("PaymentGateway.kt") && s.ends_with("uri=None")), "{supers:?}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs jdtls, kotlin-lsp and two JDKs from GPUI_CHECK_DATA, Gradle's cache and minutes"]
-async fn java_method_callers_and_rename_reach_kotlin_call_sites() {
-    let Fixture { root, host, _tmp, .. } = start().await;
+async fn java_method_callers_and_rename_reach_kotlin_call_sites(fixture: &Fixture) {
+    let Fixture { root, host, .. } = fixture;
     let java = "data/impl/src/main/java/shop/data/impl/TaxCalculator.java";
     let kotlin = "data/impl/src/main/kotlin/shop/data/impl/TaxedTotals.kt";
     let deadline = Instant::now() + Duration::from_secs(600);
-    ops::doc::doc_open(&host, WINDOW, root.join(kotlin)).await.unwrap();
-    wait_for_kotlin(&host, &root, deadline).await;
+    ops::doc::doc_open(host, WINDOW, root.join(kotlin)).await.unwrap();
+    wait_for_kotlin(host, root, deadline).await;
 
     let mut callers: Vec<String> = Vec::new();
     while Instant::now() < deadline {
-        let (doc, at) = offset(&host, &root, java, "public Money taxFor", "taxFor").await;
+        let (doc, at) = offset(host, root, java, "public Money taxFor", "taxFor").await;
         callers = ops::lsp::lsp_call_hierarchy(
-            &host,
+            host,
             WINDOW,
             ide_core::RequestId::next(),
             doc,
@@ -573,33 +612,33 @@ async fn java_method_callers_and_rename_reach_kotlin_call_sites() {
         if callers.iter().any(|c| c.contains("TaxedTotals.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     assert!(callers.iter().any(|c| c.contains("totalWithTax") && c.contains("TaxedTotals.kt")), "{callers:?}");
 
     let mut found = None;
     while Instant::now() < deadline && found.is_none() {
-        let (doc, at) = offset(&host, &root, java, "public Money taxFor", "taxFor").await;
-        match ops::lsp::lsp_signature_info(&host, WINDOW, ide_core::RequestId::next(), doc, at).await {
+        let (doc, at) = offset(host, root, java, "public Money taxFor", "taxFor").await;
+        match ops::lsp::lsp_signature_info(host, WINDOW, ide_core::RequestId::next(), doc, at).await {
             Ok(info) => found = Some((doc, at, info)),
             Err(e) => {
                 println!("not yet: {e:?}");
-                tokio::time::sleep(Duration::from_secs(10)).await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         }
     }
     let (doc, at, mut info) = found.expect("the signature of taxFor");
     info.method_name = "taxOf".into();
     let refactored =
-        ops::lsp::lsp_change_signature(&host, WINDOW, ide_core::RequestId::next(), doc, at, info, false, None)
+        ops::lsp::lsp_change_signature(host, WINDOW, ide_core::RequestId::next(), doc, at, info, false, None)
             .await
             .unwrap();
     println!("PROBLEMS {:?}", refactored.problems);
-    ops::lsp::apply_workspace_edit(&host, WINDOW, refactored.edit.expect("an edit")).await.unwrap();
-    let java_now = ops::doc::doc_open(&host, WINDOW, root.join(java)).await.unwrap();
-    let java_text = ops::doc::doc_snapshot(&host, WINDOW, java_now.id).await.unwrap().text;
-    let kotlin_now = ops::doc::doc_open(&host, WINDOW, root.join(kotlin)).await.unwrap();
-    let kotlin_text = ops::doc::doc_snapshot(&host, WINDOW, kotlin_now.id).await.unwrap().text;
+    ops::lsp::apply_workspace_edit(host, WINDOW, refactored.edit.expect("an edit")).await.unwrap();
+    let java_now = ops::doc::doc_open(host, WINDOW, root.join(java)).await.unwrap();
+    let java_text = ops::doc::doc_snapshot(host, WINDOW, java_now.id).await.unwrap().text;
+    let kotlin_now = ops::doc::doc_open(host, WINDOW, root.join(kotlin)).await.unwrap();
+    let kotlin_text = ops::doc::doc_snapshot(host, WINDOW, kotlin_now.id).await.unwrap().text;
     println!("JAVA {java_text}\nKOTLIN {kotlin_text}");
     assert!(java_text.contains("Money taxOf("), "{java_text}");
     assert!(kotlin_text.contains("TaxCalculator().taxOf(") && !kotlin_text.contains("taxFor"), "{kotlin_text}");
@@ -618,18 +657,14 @@ async fn text_of(host: &Host, root: &Path, file: &str) -> String {
     ops::doc::doc_snapshot(host, WINDOW, opened.id).await.unwrap().text
 }
 
-const TAXED: &str = "data/impl/src/main/kotlin/shop/data/impl/TaxedTotals.kt";
-
 /// Rename (Shift+F6) on the Java method, as the editor sends it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs jdtls, kotlin-lsp and two JDKs from GPUI_CHECK_DATA, Gradle's cache and minutes"]
-async fn plain_rename_of_a_java_method_renames_its_kotlin_calls() {
-    let Fixture { root, host, _tmp, .. } = start().await;
+async fn plain_rename_of_a_java_method_renames_its_kotlin_calls(fixture: &Fixture) {
+    let Fixture { root, host, .. } = fixture;
     let deadline = Instant::now() + Duration::from_secs(600);
-    let (doc, at) = ready_taxfor(&host, &root, deadline).await;
+    let (doc, at) = ready_taxfor(host, root, deadline).await;
     let mut renamed = None;
     while Instant::now() < deadline && renamed.is_none() {
-        match ops::lsp::lsp_rename(&host, WINDOW, ide_core::RequestId::next(), doc, at, "taxOf".into()).await {
+        match ops::lsp::lsp_rename(host, WINDOW, ide_core::RequestId::next(), doc, at, "taxOf".into()).await {
             Ok(r)
                 if r.edit.files.iter().any(
                     |f| matches!(f, ide_core::FileEdit::Edit { path, .. } if path.ends_with("TaxedTotals.kt")),
@@ -639,32 +674,30 @@ async fn plain_rename_of_a_java_method_renames_its_kotlin_calls() {
             }
             other => {
                 println!("not yet: {:?}", other.map(|r| r.edit.files.len()));
-                tokio::time::sleep(Duration::from_secs(10)).await;
+                tokio::time::sleep(Duration::from_secs(2)).await;
             }
         }
     }
     let renamed = renamed.expect("a rename edit that reaches TaxedTotals.kt");
     assert!(renamed.incomplete.is_none(), "{:?}", renamed.incomplete);
-    ops::lsp::apply_workspace_edit(&host, WINDOW, renamed.edit).await.unwrap();
-    let kotlin_text = text_of(&host, &root, TAXED).await;
+    ops::lsp::apply_workspace_edit(host, WINDOW, renamed.edit).await.unwrap();
+    let kotlin_text = text_of(host, root, TAXED).await;
     assert!(kotlin_text.contains("TaxCalculator().taxOf(") && !kotlin_text.contains("taxFor"), "{kotlin_text}");
 }
 
 /// The Kotlin file is open with an edit that is not saved: the call is renamed at its place in the buffer.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs jdtls, kotlin-lsp and two JDKs from GPUI_CHECK_DATA, Gradle's cache and minutes"]
-async fn kotlin_buffer_with_unsaved_edits_is_renamed_where_the_text_is() {
-    let Fixture { root, host, _tmp, .. } = start().await;
+async fn kotlin_buffer_with_unsaved_edits_is_renamed_where_the_text_is(fixture: &Fixture) {
+    let Fixture { root, host, .. } = fixture;
     let deadline = Instant::now() + Duration::from_secs(600);
-    let (doc, at) = ready_taxfor(&host, &root, deadline).await;
-    let opened = ops::doc::doc_open(&host, WINDOW, root.join(TAXED)).await.unwrap();
+    let (doc, at) = ready_taxfor(host, root, deadline).await;
+    let opened = ops::doc::doc_open(host, WINDOW, root.join(TAXED)).await.unwrap();
     let changes = ide_core::ChangeSet {
         changes: vec![ide_core::TextChange { from: 0, to: 0, insert: "// one\n// two\n// three\n".into() }],
     };
-    ops::doc::doc_edit(&host, WINDOW, opened.id, opened.version, changes).await.unwrap();
+    ops::doc::doc_edit(host, WINDOW, opened.id, opened.version, changes).await.unwrap();
     let mut renamed = None;
     while Instant::now() < deadline && renamed.is_none() {
-        match ops::lsp::lsp_rename(&host, WINDOW, ide_core::RequestId::next(), doc, at, "taxOf".into()).await {
+        match ops::lsp::lsp_rename(host, WINDOW, ide_core::RequestId::next(), doc, at, "taxOf".into()).await {
             Ok(r)
                 if r.edit.files.iter().any(
                     |f| matches!(f, ide_core::FileEdit::Edit { path, .. } if path.ends_with("TaxedTotals.kt")),
@@ -672,72 +705,67 @@ async fn kotlin_buffer_with_unsaved_edits_is_renamed_where_the_text_is() {
             {
                 renamed = Some(r)
             }
-            _ => tokio::time::sleep(Duration::from_secs(10)).await,
+            _ => tokio::time::sleep(Duration::from_secs(2)).await,
         }
     }
-    ops::lsp::apply_workspace_edit(&host, WINDOW, renamed.expect("a Kotlin edit").edit).await.unwrap();
-    let kotlin_text = text_of(&host, &root, TAXED).await;
+    ops::lsp::apply_workspace_edit(host, WINDOW, renamed.expect("a Kotlin edit").edit).await.unwrap();
+    let kotlin_text = text_of(host, root, TAXED).await;
     assert!(kotlin_text.starts_with("// one\n// two\n// three\n"), "{kotlin_text}");
     assert!(kotlin_text.contains("TaxCalculator().taxOf(") && !kotlin_text.contains("taxFor"), "{kotlin_text}");
     assert_eq!(kotlin_text.matches("taxOf").count(), 1, "{kotlin_text}");
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs jdtls, kotlin-lsp and two JDKs from GPUI_CHECK_DATA, Gradle's cache and minutes"]
-async fn change_signature_with_other_parameters_is_refused_while_kotlin_calls_the_method() {
-    let Fixture { root, host, _tmp, .. } = start().await;
+async fn change_signature_with_other_parameters_is_refused_while_kotlin_calls_the_method(fixture: &Fixture) {
+    let Fixture { root, host, .. } = fixture;
     let deadline = Instant::now() + Duration::from_secs(600);
-    let (doc, at) = ready_taxfor(&host, &root, deadline).await;
+    let (doc, at) = ready_taxfor(host, root, deadline).await;
     let mut result = None;
     while Instant::now() < deadline && result.is_none() {
-        let Ok(mut info) = ops::lsp::lsp_signature_info(&host, WINDOW, ide_core::RequestId::next(), doc, at).await
+        let Ok(mut info) = ops::lsp::lsp_signature_info(host, WINDOW, ide_core::RequestId::next(), doc, at).await
         else {
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
             continue;
         };
         info.parameters.reverse();
-        let r = ops::lsp::lsp_change_signature(&host, WINDOW, ide_core::RequestId::next(), doc, at, info, false, None)
+        let r = ops::lsp::lsp_change_signature(host, WINDOW, ide_core::RequestId::next(), doc, at, info, false, None)
             .await
             .unwrap();
         if r.problems.iter().any(|p| p.severity == ide_lsp::types::ProblemSeverity::Fatal) {
             result = Some(r);
         } else {
             println!("not yet: {:?}", r.problems);
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
         }
     }
     let r = result.expect("a refusal");
     println!("PROBLEMS {:?}", r.problems);
     assert!(r.problems.iter().any(|p| p.message.contains("Kotlin")), "{:?}", r.problems);
     assert!(r.edit.is_none_or(|e| e.files.is_empty()));
-    assert!(!text_of(&host, &root, TAXED).await.contains("taxOf"));
+    assert!(!text_of(host, root, TAXED).await.contains("taxOf"));
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-#[ignore = "needs jdtls, kotlin-lsp and two JDKs from GPUI_CHECK_DATA, Gradle's cache and minutes"]
-async fn kotlin_completion_marks_deprecated_members_and_has_kinds() {
-    let Fixture { root, host, _tmp, .. } = start().await;
+async fn kotlin_completion_marks_deprecated_members_and_has_kinds(fixture: &Fixture) {
+    let Fixture { root, host, .. } = fixture;
     let kotlin = "core/model/src/test/kotlin/shop/core/model/MoneyTest.kt";
-    let file = "feature/orders/src/main/kotlin/shop/orders/OrderService.kt";
-    let path = root.join(file);
-    let text = std::fs::read_to_string(&path).unwrap().replace(
+    let file = ORDERS;
+    let text = std::fs::read_to_string(root.join(file)).unwrap().replace(
         "    fun summaries(): List<OrderSummary> = repo.all().map(::summarize)",
         "    fun summaries(): List<OrderSummary> = repo.all().map(::summarize)\n    fun e() = java.util.Date().",
     );
-    std::fs::write(&path, &text).unwrap();
+    set_text(host, root, file, text).await;
     let deadline = Instant::now() + Duration::from_secs(420);
     while Instant::now() < deadline {
-        if goto(&host, &root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
+        if goto(host, root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
-    let (doc, at) = offset(&host, &root, file, "fun e()", "java.util.Date().").await;
+    let (doc, at) = offset(host, root, file, "fun e()", "java.util.Date().").await;
     let at = Pos::new(at.line, at.col + "java.util.Date().".encode_utf16().count() as u32);
     let mut items = Vec::new();
     while Instant::now() < deadline && !items.iter().any(|i: &ide_lsp::types::CompletionItem| i.label == "year") {
         items = ops::lsp::lsp_completion(
-            &host,
+            host,
             WINDOW,
             ide_core::RequestId::next(),
             doc,
@@ -746,9 +774,9 @@ async fn kotlin_completion_marks_deprecated_members_and_has_kinds() {
             ops::Channel::new(|_| {}),
         )
         .await
-        .unwrap()
-        .items;
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        .map(|l| l.items)
+        .unwrap_or_default();
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     for i in &items {
         println!(
@@ -759,7 +787,7 @@ async fn kotlin_completion_marks_deprecated_members_and_has_kinds() {
     let mut resolved = Vec::new();
     for label in ["year", "getYear", "time", "after"] {
         if let Some(i) = items.iter().find(|i| i.label == label || i.label.starts_with(&format!("{label} "))) {
-            let r = ops::lsp::lsp_resolve_completion(&host, WINDOW, doc, i.clone()).await.unwrap();
+            let r = ops::lsp::lsp_resolve_completion(host, WINDOW, doc, i.clone()).await.unwrap();
             println!("RESOLVED {label}: kind={:?} deprecated={}", r.kind, r.deprecated);
             resolved.push((label, r));
         }
