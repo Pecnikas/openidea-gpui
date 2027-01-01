@@ -1,0 +1,53 @@
+---
+title: "Mutation tests"
+description: "A local, repeatable job that changes the code in small ways and lists the changes no test notices."
+---
+
+A mutation test answers two questions that coverage does not: would a test fail if this code were wrong, and which tests never make a difference? [cargo-mutants](https://mutants.rs) changes one place at a time (a comparison, a returned value, a deleted `!`) and runs the tests of the crate. A change that no test notices is a **survivor**.
+
+It is a local job. CI does not run it.
+
+```sh
+mise run mutants                              # what differs from the base branch, at most 100 mutants
+mise run mutants ide-text                     # a crate; of a big one a fixed sample
+mise run mutants a                            # a tier of the plan: a, small, b or c
+mise run mutants data                         # the files that write user data or judge SQL
+mise run mutants ide-db --files unsafe_sql.rs # some files of a crate, every mutant
+mise run mutants ide-formats --matrix         # also: which tests catch which mutants
+scripts/mutants/run.sh --clean                # remove what the runs keep between them
+```
+
+It needs Docker and bash (on Windows, WSL). The first run builds an image and downloads the dependencies. `MUTANTS_BASE=origin/release/x.y.z` sets the branch a diff is taken against.
+
+## Why in a container
+
+A mutant is code nobody has read. One in `ide-db` turned a process id into 1, and the code that stops a helper then signals every process of the user. So mutants run as a user without rights, in their own process namespace, without network, home folder or Docker socket, and the repository is mounted read-only and copied inside. Functions that handle process ids and signals or delete folders are left out as well. Do not run `cargo mutants` directly on your machine.
+
+## The plan
+
+`scripts/mutants/plan.toml` lists the crates, the test targets that judge each one, the size of its sample, and what is left out with the reason. A new crate belongs in it.
+
+The same commit and the same plan give the same mutants in the same order, on every machine: a sample is chosen by a hash of each mutant's name, without line numbers, so a mutant stays in it when code above it moves. The toolchain comes from `mise.toml`, the tools are pinned in `scripts/mutants/Dockerfile`, property tests use a fixed seed, and time limits are multiples of what the unchanged crate takes. Only the number of workers follows the CPUs and the memory of the machine.
+
+## Results
+
+`target/mutants/<name>/summary.md` has the score by crate, the survivors, and what changed since these mutants last ran on this machine. `mutants.txt` is the list, `results.json` has everything.
+
+| Result | Meaning |
+| --- | --- |
+| caught, timeout | a test failed, or the tests did not end |
+| missed | a survivor |
+| unviable | the change does not compile |
+| aborted | the run itself was ended, by the mutant or for want of memory: no result |
+
+Read a survivor before you write a test for it:
+
+- **The changed code does the same.** Put the mutant's line from `mutants.txt` into `scripts/mutants/equivalent.toml` with the reason.
+- **It does not matter**: the text of a log line, the size of a buffer. Leave it.
+- **A real gap.** Write a test that fails with the change, run the file again with `--files`.
+
+A test that skips itself because a program is missing catches nothing, and the image has only git, Subversion and Python. Integration tests that are not in the plan do not count either. Look there before you call a survivor a gap.
+
+## Too many tests?
+
+`--matrix` runs all tests for every mutant and writes `matrix.md`: tests that catch nothing, tests that catch only what others catch, tests with the same catches, and how many tests would be enough. These are places to look at, not a list to delete: the operators are few, a sample misses most faults, and a test for a bug that was once reported keeps its worth when it catches no mutant of its own.
