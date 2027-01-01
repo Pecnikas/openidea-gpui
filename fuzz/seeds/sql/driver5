@@ -1,0 +1,5 @@
+BEGIN
+ DECLARE x NUMBER; BEGIN NULL; END;
+END;
+/
+SELECT q'[a;]' FROM dual;

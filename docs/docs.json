@@ -228,7 +228,7 @@
               },
               {
                 "group": "Testing",
-                "pages": ["en/contribute/testing/smoke", "en/contribute/testing/mutants", "en/contribute/testing/coverage"]
+                "pages": ["en/contribute/testing/smoke", "en/contribute/testing/mutants", "en/contribute/testing/coverage", "en/contribute/testing/fuzzing"]
               }
             ]
           },

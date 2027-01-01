@@ -3,9 +3,8 @@
 //! to is decided by the UI; this module only loads and saves the state.
 
 use crate::model::changelist::{Changelist, ChangelistState};
-use ide_core::{IdeError, IdeResult};
-use std::io::ErrorKind;
-use std::path::{Path, PathBuf};
+use ide_core::{IdeError, IdeResult, user_file};
+use std::path::Path;
 
 pub const DEFAULT_ID: &str = "default";
 pub const DEFAULT_NAME: &str = "Changes";
@@ -44,39 +43,10 @@ impl ChangelistState {
 
 /// The saved lists; the initial state only when nothing was saved yet.
 pub fn load(file: &Path) -> IdeResult<ChangelistState> {
-    let Some(bytes) = read(file)? else { return Ok(ChangelistState::initial()) };
+    let Some(bytes) = user_file::read(file)? else { return Ok(ChangelistState::initial()) };
     let state = decode(&bytes)
         .map_err(|e| IdeError::invalid(format!("The changelists in {} are damaged: {e}", file.display())))?;
     Ok(state.normalized())
-}
-
-/// The bytes of `file`, `None` when it does not exist.
-fn read(file: &Path) -> IdeResult<Option<Vec<u8>>> {
-    match std::fs::read(file) {
-        Ok(bytes) => Ok(Some(bytes)),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
-        Err(e) => {
-            let message = format!("Cannot read the changelists in {}: {e}", file.display());
-            Err(IdeError { message, ..e.into() })
-        }
-    }
-}
-
-/// Moves a damaged `file` to a free name beside it: its lists can still be repaired by hand.
-fn set_aside(file: &Path, damage: &serde_json::Error) -> IdeResult<()> {
-    let name = file.file_name().unwrap_or_default().to_string_lossy();
-    let free = |n: u32| -> PathBuf {
-        file.with_file_name(if n == 1 { format!("{name}.damaged") } else { format!("{name}.damaged-{n}") })
-    };
-    let aside = (1..).map(free).find(|p| !p.exists()).unwrap_or_else(|| free(1));
-    std::fs::rename(file, &aside)?;
-    tracing::warn!("{} is damaged ({damage}): kept as {}", file.display(), aside.display());
-    if let Some(dir) = file.parent()
-        && let Err(e) = ensure_ignored(dir, &[&format!("/{name}.damaged*")])
-    {
-        tracing::warn!("could not update {}/.gitignore: {e}", dir.display());
-    }
-    Ok(())
 }
 
 fn decode(bytes: &[u8]) -> serde_json::Result<ChangelistState> {
@@ -94,8 +64,11 @@ fn decode(bytes: &[u8]) -> serde_json::Result<ChangelistState> {
 /// Replaces the saved lists. A damaged file is kept beside the new one; one that cannot be read is an error, as
 /// nobody has seen what it holds.
 pub fn save(file: &Path, state: &ChangelistState) -> IdeResult<()> {
-    if let Some(Err(damage)) = read(file)?.map(|bytes| decode(&bytes)) {
-        set_aside(file, &damage)?;
+    if user_file::keep_unless(file, |bytes| decode(bytes).map(drop).map_err(|e| e.to_string()))?.is_some()
+        && let (Some(dir), Some(name)) = (file.parent(), file.file_name())
+        && let Err(e) = ensure_ignored(dir, &[&format!("/{}.damaged*", name.to_string_lossy())])
+    {
+        tracing::warn!("could not update {}/.gitignore: {e}", dir.display());
     }
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
@@ -113,22 +86,23 @@ pub fn save(file: &Path, state: &ChangelistState) -> IdeResult<()> {
 /// `.idea/.gitignore` the same way).
 pub fn ensure_ignored(dir: &Path, entries: &[&str]) -> IdeResult<()> {
     let file = dir.join(".gitignore");
-    let current = std::fs::read_to_string(&file).unwrap_or_default();
+    // Bytes: the user's own lines stay as they are in any encoding.
+    let mut text = user_file::read(&file)?.unwrap_or_default();
+    let current = String::from_utf8_lossy(&text).into_owned();
     let missing: Vec<&str> = entries.iter().copied().filter(|e| !current.lines().any(|l| l.trim() == *e)).collect();
     if missing.is_empty() {
         return Ok(());
     }
     std::fs::create_dir_all(dir)?;
-    let mut text = current;
-    if !text.is_empty() && !text.ends_with('\n') {
-        text.push('\n');
+    if !text.is_empty() && !text.ends_with(b"\n") {
+        text.push(b'\n');
     }
     if text.is_empty() {
-        text.push_str("# Per-user IDE state\n");
+        text.extend_from_slice(b"# Per-user IDE state\n");
     }
     for e in missing {
-        text.push_str(e);
-        text.push('\n');
+        text.extend_from_slice(e.as_bytes());
+        text.push(b'\n');
     }
     std::fs::write(file, text)?;
     Ok(())
@@ -196,6 +170,15 @@ mod tests {
         assert!(load(&file).is_err());
         assert!(save(&file, &ChangelistState::initial()).is_err());
         assert!(file.is_dir());
+    }
+
+    #[test]
+    fn a_gitignore_in_another_encoding_keeps_its_lines() {
+        let tmp = tempfile::tempdir().unwrap();
+        let latin1 = b"/caf\xe9/\n";
+        std::fs::write(tmp.path().join(".gitignore"), latin1).unwrap();
+        ensure_ignored(tmp.path(), &["/shelf/"]).unwrap();
+        assert_eq!(std::fs::read(tmp.path().join(".gitignore")).unwrap(), [&latin1[..], b"/shelf/\n"].concat());
     }
 
     #[test]
