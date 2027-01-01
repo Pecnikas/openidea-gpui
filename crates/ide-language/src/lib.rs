@@ -37,6 +37,9 @@ pub use syntax::{
     kotlin_introduce_property, kotlin_literal_type,
 };
 pub use syntax::{
+    AllowSite, EmbeddedSql, JetResult, SQL_VALUE, has_string_tokens, rust_doc_code, sql_tokens, string_tokens,
+};
+pub use syntax::{
     CSS_CLASS, CSS_ID, CSS_VARIABLE, ClassBases, ConfigurationKey, ExternalFold, ExternalSymbol, ExternalSyntax,
     ExternalToken, FileReference, Literal, LiteralKind, MAX_CACHED_TREES, MAX_PARSE_BYTES, ParsedTree, SpellingKind,
     SpellingRegion, Syntax, SyntaxCache, SyntaxCacheStats, SyntaxHighlightKind, SyntaxHighlights, TreeError,
@@ -51,7 +54,6 @@ pub use syntax::{
     PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
-pub use syntax::{EmbeddedSql, JetResult, SQL_VALUE, has_string_tokens, rust_doc_code, sql_tokens, string_tokens};
 pub use syntax::{
     FieldOrder, FieldOrderUse, GoFunction, InheritDoc, PhpClass, PhpGenerator, PhpProperty, RustField, RustStruct,
     StructLayout,

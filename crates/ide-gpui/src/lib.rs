@@ -287,6 +287,7 @@ pub mod runany;
 pub mod runtypes;
 mod rustformat;
 pub mod rustgenerate;
+pub mod rustlint;
 pub mod rustmodule;
 pub mod sanitizers;
 pub mod sassmembers;
