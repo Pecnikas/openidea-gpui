@@ -13,7 +13,9 @@ path = "junit.xml"
 
 # jvm: each of these runs jdtls, kotlin-lsp and Gradle, over 4 GB together.
 [[profile.testenv.overrides]]
-filter = "binary(mixed_usages_e2e) | binary(gradle_toolchain_e2e) | binary(gradle_debug_e2e) | binary(gradle_super_e2e)"
+filter = """
+test(/^(mixed_usages_e2e|gradle_toolchain_e2e)::/) | binary(gradle_debug_e2e) | binary(gradle_super_e2e)
+"""
 threads-required = 2
 slow-timeout = { period = "60s", terminate-after = 20 }
 
