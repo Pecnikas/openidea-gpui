@@ -1,5 +1,5 @@
-//! Navigate › Test in Python goes from a function or method to its test and back (`testNaming.ts`,
-//! `methodPositionInOutline` of the web): `add` ↔ `test_add`, `TaskList` ↔ `TestTaskList`.
+//! Navigate › Test in Python goes from a function or method to its test and back:
+//! `add` ↔ `test_add`, `TaskList` ↔ `TestTaskList`.
 
 use ide_core::Pos;
 use tree_sitter::Node;

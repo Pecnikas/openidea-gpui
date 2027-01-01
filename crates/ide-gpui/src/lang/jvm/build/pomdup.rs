@@ -9,6 +9,7 @@ use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_build::maven::PomDuplicateDependency;
 use ide_core::{Diagnostic, IdeEvent, Pos, Severity};
+use ide_text::line_start;
 use std::ops::Range;
 use std::path::Path;
 use std::time::Duration;
@@ -140,7 +141,7 @@ pub fn offset(text: &str, pos: Pos) -> usize {
 
 /// The bytes that go with the element at `from..to`: its whole lines when nothing else is on them.
 pub fn removal(text: &str, from: usize, to: usize) -> Range<usize> {
-    let start = text[..from].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, from);
     let end = text[to..].find('\n').map(|i| to + i);
     let blank = |s: &str| s.chars().all(|c| matches!(c, ' ' | '\t' | '\r'));
     if !blank(&text[start..from]) || !blank(&text[to..end.unwrap_or(text.len())]) {

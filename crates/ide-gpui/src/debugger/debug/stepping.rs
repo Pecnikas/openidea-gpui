@@ -3,8 +3,6 @@
 use super::*;
 
 impl Debugger {
-    // --- control ----------------------------------------------------------------------------
-
     /// Lets the program go on with `call` once the debugger has every change of the breakpoints: one that was just
     /// removed must not stop it again.
     pub(super) fn go_on<Fut>(

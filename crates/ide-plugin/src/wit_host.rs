@@ -574,7 +574,7 @@ impl StoreData {
     }
 
     /// The one action a confirmed destructive MCP tool call may run: Run or Debug through this
-    /// plugin's own executor (`src/features/plugins/executors.ts`).
+    /// plugin's own executor.
     fn confirmed_own_executor(&self, action: &str) -> bool {
         self.in_mcp_call
             && self.invocation.confirmed_tool_call

@@ -42,7 +42,7 @@ impl Workspace {
         }
     }
 
-    /// The first open of a folder nobody decided about asks whether to trust it (`features/project-trust`).
+    /// The first open of a folder nobody decided about asks whether to trust it.
     pub(super) fn ask_trust(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let status = self.backend.call(cx, {
             let root = root.clone();
