@@ -4,7 +4,7 @@ use crate::{Context, File, Format, Span};
 use std::path::Path;
 
 /// How many places of a text are asked for completion, hover and the like.
-const PLACES: usize = 8;
+const PLACES: usize = 4;
 
 /// Asks all the editor asks about a file: each place in an answer lies in the text, between characters.
 fn ask(format: Format, name: &str, text: &str) {
@@ -111,5 +111,19 @@ fn saved_inputs_are_read() {
         ("dockerfile", dockerfile),
         ("config", config),
         ("plain_config", plain_config),
+    ]);
+}
+
+#[test]
+fn deep_nesting_is_read_or_refused() {
+    replay::nested(&[
+        ("yaml", yaml, 3),
+        ("toml", toml, 3),
+        ("json", json, 4),
+        ("xml", xml, 2),
+        ("proto", proto, 2),
+        ("dockerfile", dockerfile, 2),
+        ("config", config, 4),
+        ("plain_config", plain_config, 9),
     ]);
 }

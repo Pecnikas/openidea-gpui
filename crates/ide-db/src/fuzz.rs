@@ -43,3 +43,8 @@ mod replay;
 fn saved_inputs_are_read() {
     replay::replay(&[("sql", sql), ("jdbc", jdbc)]);
 }
+
+#[test]
+fn deep_nesting_is_read_or_refused() {
+    replay::nested(&[("sql", sql, 9)]);
+}

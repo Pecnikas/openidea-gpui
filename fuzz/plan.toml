@@ -8,3 +8,24 @@ max_len = 8192
 # Seconds one input may take, and memory the process may use.
 timeout = 10
 memory_mb = 2048
+
+# Each input is asked several questions by an editor's worth of code: slower, so fewer.
+[target.config]
+runs = 50_000
+[target.yaml]
+runs = 200_000
+[target.dockerfile]
+runs = 200_000
+[target.proto]
+runs = 200_000
+[target.xml]
+runs = 200_000
+[target.toml]
+runs = 200_000
+[target.json]
+runs = 200_000
+[target.plain_config]
+runs = 200_000
+# Writes files.
+[target.package]
+runs = 200_000

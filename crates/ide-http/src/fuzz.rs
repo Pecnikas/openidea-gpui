@@ -42,3 +42,8 @@ mod replay;
 fn saved_inputs_are_read() {
     replay::replay(&[("http_file", http_file), ("curl", curl), ("http_env", http_env), ("charset", charset)]);
 }
+
+#[test]
+fn deep_nesting_is_read_or_refused() {
+    replay::nested(&[("http_file", http_file, 0), ("curl", curl, 0), ("http_env", http_env, 0)]);
+}

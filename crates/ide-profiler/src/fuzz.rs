@@ -50,3 +50,8 @@ mod replay;
 fn saved_inputs_are_read() {
     replay::replay(&[("jfr", jfr), ("pprof", pprof), ("pstats", pstats), ("profile_text", profile_text)]);
 }
+
+#[test]
+fn deep_nesting_is_read_or_refused() {
+    replay::nested(&[("profile_text", profile_text, 4)]);
+}

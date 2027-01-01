@@ -32,3 +32,8 @@ mod replay;
 fn saved_inputs_are_read() {
     replay::replay(&[("svn_xml", svn_xml), ("svn_output", svn_output)]);
 }
+
+#[test]
+fn deep_nesting_is_read_or_refused() {
+    replay::nested(&[("svn_xml", svn_xml, 0)]);
+}

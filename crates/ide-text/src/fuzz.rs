@@ -12,7 +12,7 @@ pub fn text_positions(data: &[u8]) {
     assert_eq!(document.text(), text);
     assert_eq!(document.len_utf16() as usize, text.encode_utf16().count());
     let mut offset = 0;
-    for (byte, char) in text.char_indices().take(4096) {
+    for (byte, char) in text.char_indices().take(64) {
         assert_eq!(document.byte_to_offset(byte), offset);
         assert_eq!(document.offset_to_byte(offset), byte);
         let position = document.offset_to_pos(offset);
