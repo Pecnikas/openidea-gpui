@@ -6,6 +6,7 @@ seed = "openidea"
 # At most so many mutants of a diff.
 diff_limit = 100
 # cargo arguments that choose the test targets of a crate. Survivors are judged again by those in slow_args, if any.
+# filter is a nextest filter for the first of the two.
 args = ["--lib"]
 # A mutant may take so many times as long as the unchanged crate, and at least so many seconds.
 timeout_multiplier = 5
@@ -142,6 +143,9 @@ sample = 300
 [crate.ide-formats]
 tier = "b"
 args = ["--lib", "--test=compose", "--test=fixture", "--test=formats", "--test=project"]
+# Takes 23 s, all others together 1 s.
+filter = "not test(=deep_and_random_text_neither_overflows_nor_hangs)"
+slow_args = ["--test=formats"]
 sample = 300
 [crate.ide-http]
 tier = "b"
