@@ -73,4 +73,4 @@ cargo run --release -p ide-gpui
 
 ## License
 
-[Apache 2.0](LICENSE). A fork of [OpenIDEA](https://github.com/l0ng-ai/openidea), built with [GPUI](https://www.gpui.rs) and [gpui-component](https://github.com/longbridge/gpui-component). Independent of the OpenIDEA project and of JetBrains; see [NOTICE](NOTICE) and [third-party licenses](THIRD_PARTY_LICENSES.md).
+[Apache 2.0](LICENSE). Began as a fork of [OpenIDEA](https://github.com/l0ng-ai/openidea) in December 2026 and is developed independently since; built with [GPUI](https://www.gpui.rs) and [gpui-component](https://github.com/longbridge/gpui-component). Not affiliated with the OpenIDEA project or with JetBrains; see [NOTICE](NOTICE) and [third-party licenses](THIRD_PARTY_LICENSES.md).
