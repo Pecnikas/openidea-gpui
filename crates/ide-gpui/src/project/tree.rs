@@ -589,8 +589,8 @@ pub struct Tree {
     svn_roots: Vec<PathBuf>,
     roots: Vec<SourceFolder>,
     extras: Vec<Extra>,
-    /// The library roots of the External Libraries node, read when the project opens.
-    /// The library roots with whether each is a folder (a jar is not).
+    /// The library roots of the External Libraries node, read when the project opens, with whether each is a folder (a
+    /// jar is not).
     libs: Option<Vec<(PathBuf, bool)>>,
     /// The same libraries with links resolved, which nothing is written to (`LibraryRoots`).
     library_roots: LibraryRoots,

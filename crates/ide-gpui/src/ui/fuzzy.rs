@@ -1,4 +1,4 @@
-//! Port of CodeMirror's completion `FuzzyMatcher` (autocomplete 6.20): the web filters and ranks with it.
+//! Port of CodeMirror's completion `FuzzyMatcher` (autocomplete 6.20).
 
 use std::ops::Range;
 
