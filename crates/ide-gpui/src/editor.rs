@@ -541,7 +541,9 @@ impl DocView {
                 .default_value(info.text.clone());
             if !plain {
                 state = state.language(grammar);
-                if let Some(factory) = crate::templatehl::factory_of(&language, &info.path) {
+                let own = crate::manifesthl::factory(&language, &info.path)
+                    .or_else(|| crate::templatehl::factory_of(&language, &info.path));
+                if let Some(factory) = own {
                     state.set_highlighter_factory(factory, cx);
                 }
             }
@@ -2349,7 +2351,7 @@ impl DocView {
         crate::scala::retain_runnable(&mut found, &self.path, &rel, &text);
         let row = state.cursor_position().line;
         use crate::targets::Kind;
-        let kinds = [Kind::Test, Kind::Suite, Kind::Script, Kind::Make, Kind::Just];
+        let kinds = [Kind::Test, Kind::Suite, Kind::Script, Kind::Make, Kind::Just, Kind::Entry];
         let found_at = |kind| found.iter().find(|t| t.kind == kind);
         let target = found
             .iter()
