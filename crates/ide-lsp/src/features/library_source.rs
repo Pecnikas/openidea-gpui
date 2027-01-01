@@ -451,11 +451,12 @@ const MAX_SOURCE: u64 = 1 << 20;
 
 /// The files of the project's source trees: build output and ignored files are skipped.
 fn walk_sources(root: &Path) -> impl Iterator<Item = ignore::DirEntry> {
+    let project = root.to_path_buf();
     ignore::WalkBuilder::new(root)
-        .filter_entry(|e| {
-            let output = matches!(e.file_name().to_str(), Some("target" | "build" | "out" | "node_modules"));
-            // A package may be named `build`: only outside source trees is it output.
-            !output || e.path().components().any(|c| c.as_os_str() == "src")
+        .filter_entry(move |e| {
+            e.file_type().is_none_or(|t| !t.is_dir())
+                || e.depth() == 0
+                || ide_core::folders::is_searched_dir(&project, e.path())
         })
         .build()
         .flatten()

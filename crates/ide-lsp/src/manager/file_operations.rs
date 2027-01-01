@@ -8,7 +8,7 @@ const FILE_OP_START_WAIT: Duration = Duration::from_secs(20);
 /// Files of a moved folder looked at to find the languages involved.
 const FILE_OP_SAMPLE: usize = 200;
 
-/// Up to `limit` files below `dir` (hidden folders, `node_modules` and `target` skipped).
+/// Up to `limit` files below `dir` (hidden folders, `node_modules` and build output skipped).
 fn sample_files(dir: &Path, limit: usize) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
@@ -18,11 +18,9 @@ fn sample_files(dir: &Path, limit: usize) -> Vec<PathBuf> {
             if out.len() >= limit {
                 return out;
             }
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
             match entry.file_type() {
                 Ok(ft) if ft.is_dir() => {
-                    if !name.starts_with('.') && name != "node_modules" && name != "target" {
+                    if ide_core::folders::is_searched_dir(Path::new(""), &entry.path()) {
                         stack.push(entry.path());
                     }
                 }
