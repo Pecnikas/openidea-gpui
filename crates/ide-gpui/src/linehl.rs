@@ -57,6 +57,22 @@ pub(crate) fn systemd(text: &str) -> Parts {
     painted(text, ide_language::conf::systemd::paints(text))
 }
 
+pub(crate) fn dotenv(text: &str) -> Parts {
+    painted(text, ide_language::conf::lines::env(text))
+}
+
+pub(crate) fn codeowners(text: &str) -> Parts {
+    painted(text, ide_language::conf::lines::owners(text))
+}
+
+pub(crate) fn ignore(text: &str) -> Parts {
+    painted(text, ide_language::conf::lines::ignore(text))
+}
+
+pub(crate) fn requirements(text: &str) -> Parts {
+    painted(text, ide_language::conf::lines::requirements(text))
+}
+
 /// The folds of the languages of `ide_language::conf`.
 pub(crate) fn conf_folds(language: &str, text: &str) -> Vec<FoldRange> {
     let folds = match language {

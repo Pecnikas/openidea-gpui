@@ -7,6 +7,15 @@ use crate::helm::{Split, Token, ident_len, layered_factory, string_end};
 use gpui_kit::component::input::InputHighlighterFactory;
 use std::ops::Range;
 
+/// pip's requirements, a language to the highlighter only: to the rest of the editor they are plain text.
+const REQUIREMENTS: &str = "requirements";
+
+/// [`factory`] for a file, whose path can say more than its language.
+pub fn factory_of(language: &str, path: &std::path::Path) -> Option<InputHighlighterFactory> {
+    let pip = language == "plaintext" && ide_formats::requirements::is_requirements(path);
+    factory(if pip { REQUIREMENTS } else { language })
+}
+
 /// The editor's highlighter for `language`, when it is one of these.
 pub fn factory(language: &str) -> Option<InputHighlighterFactory> {
     let (language, base, split): (&'static str, &'static str, Split) = match language {
@@ -28,6 +37,10 @@ pub fn factory(language: &str) -> Option<InputHighlighterFactory> {
         "hocon" => ("hocon", "text", crate::linehl::hocon),
         "nginx" => ("nginx", "text", crate::linehl::nginx),
         "systemd" => ("systemd", "text", crate::linehl::systemd),
+        "dotenv" => ("dotenv", "text", crate::linehl::dotenv),
+        "codeowners" => ("codeowners", "text", crate::linehl::codeowners),
+        "ignore" => ("ignore", "text", crate::linehl::ignore),
+        REQUIREMENTS => (REQUIREMENTS, "text", crate::linehl::requirements),
         _ => return None,
     };
     Some(layered_factory(language, base, split))
@@ -1109,6 +1122,22 @@ pub(crate) fn http(text: &str) -> (String, Vec<Range<usize>>, Vec<Token>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rule_files_have_colours_and_pip_is_known_by_its_path() {
+        let has = |language, path: &str| factory_of(language, path.as_ref()).is_some();
+        for (language, path) in [
+            ("dotenv", ".env"),
+            ("codeowners", ".gitlab/CODEOWNERS"),
+            ("ignore", ".gitignore"),
+            ("ignore", ".dockerignore"),
+            ("plaintext", "requirements-dev.txt"),
+        ] {
+            assert!(has(language, path), "{path}");
+        }
+        assert!(!has("plaintext", "notes.txt"));
+        assert!(!has("markdown", "requirements.txt"), "a type chosen in the settings wins");
+    }
 
     /// The named pieces of `text`; the split keeps every byte offset and colours only its own constructs.
     fn named(split: Split, text: &str) -> Vec<(String, &'static str)> {
