@@ -1,12 +1,12 @@
 //! Java to Kotlin (the converter in `ide-language`): Code › Convert Java File to Kotlin File, and the offer to convert
 //! Java code pasted into a Kotlin file. What cannot be converted stays as commented Java under a `TODO` line.
 
-use crate::edit::actions::line_start;
 use crate::edit::actions::{Out, Sel, apply};
 use crate::edit::editor::{DocEvent, DocView};
 use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
 use ide_language::JavaToKotlin;
+use ide_text::line_start;
 use std::ops::Range;
 use std::path::PathBuf;
 

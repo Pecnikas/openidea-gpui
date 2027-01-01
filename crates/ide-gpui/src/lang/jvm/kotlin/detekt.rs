@@ -5,7 +5,6 @@
 use super::newest::Newest;
 use crate::backend::Backend;
 use crate::code::lsp::Intel;
-use crate::edit::actions::line_start;
 use crate::edit::editor::DocView;
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::editpreview::{self, Handlers, Row, Spec};
@@ -17,6 +16,7 @@ use ide_core::{
     WorkspaceEdit,
 };
 use ide_host::ops::java::kotlin_classpath::{KotlinClasspath, kotlin_classpath};
+use ide_text::line_start;
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
@@ -1036,10 +1036,7 @@ async fn write(host: &ide_host::Host, window: &str, p: Prepared) -> IdeResult<()
     if source_hash != p.hash {
         return Err(IdeError::invalid(CHANGED));
     }
-    let range = Range::new(
-        crate::edit::actions::pos_of(&p.text, p.insertion.start),
-        crate::edit::actions::pos_of(&p.text, p.insertion.end),
-    );
+    let range = Range::new(ide_text::pos_of(&p.text, p.insertion.start), ide_text::pos_of(&p.text, p.insertion.end));
     let edit = WorkspaceEdit {
         files: vec![FileEdit::Edit {
             path: p.baseline.clone().into(),
