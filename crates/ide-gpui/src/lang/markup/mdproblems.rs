@@ -103,7 +103,7 @@ struct Labels<'t> {
 fn walk<'t>(text: &str, node: &'t Node, labels: &mut Labels<'t>, out: &mut Vec<Problem>) {
     // `#12` is an issue number, and `#` with U+FE0F or U+20E3 the start of a keycap emoji.
     static MISSING_SPACE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(#{1,6})[^#\s\d\u{FE0F}\u{20E3}]\S*").unwrap());
+        LazyLock::new(|| Regex::new(r"^(#{1,6})[^#\s\d\u{FE0F}\u{20E3}]\S*").expect("a valid pattern"));
     match node {
         Node::Paragraph(_) => {
             let at = span(node).start;

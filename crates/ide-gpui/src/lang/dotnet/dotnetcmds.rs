@@ -146,7 +146,8 @@ fn valid_migration(name: &str) -> bool {
 /// `<#@ output extension="…" #>` directive. (`dotnet-t4` ignores the directive's `file`.)
 fn t4_output(template: &Path, source: &str) -> PathBuf {
     static DIRECTIVE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"(?i)<#@\s*output\b[^#]*?\bextension\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap()
+        regex::Regex::new(r#"(?i)<#@\s*output\b[^#]*?\bextension\s*=\s*(?:"([^"]*)"|'([^']*)')"#)
+            .expect("a valid pattern")
     });
     let found = DIRECTIVE.captures(source).and_then(|c| c.get(1).or_else(|| c.get(2))).map_or("", |m| m.as_str());
     let extension = found.trim().trim_start_matches('.');
