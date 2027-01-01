@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig};
 use gpui_kit::{MouseButton, MouseDownEvent, TestAppContext, point, px};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
 
 fn size_of(rig: &Rig, bottom: bool, index: usize) -> f32 {
     rig.ws.read_with(&rig.cx, |w, cx| {

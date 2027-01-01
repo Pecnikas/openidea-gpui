@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::TestAppContext;
-use ide_gpui::android::preview::{self, CancelAndroidPreview, ShowAndroidPreview, Stage};
+use ide_gpui::lang::mobile::android::preview::{self, CancelAndroidPreview, ShowAndroidPreview, Stage};
 
 const LAYOUT: &str = "app/src/main/res/layout/main.xml";
 

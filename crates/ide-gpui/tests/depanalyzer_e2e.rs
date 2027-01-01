@@ -8,8 +8,8 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;
-use ide_gpui::depanalyzer::DepAnalyzer;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::lang::jvm::build::depanalyzer::DepAnalyzer;
+use ide_gpui::shell::workspace::ToolId;
 
 const CATALOG: &[u8] = b"[versions]\ncommons = \"3.14.0\"\n\n[libraries]\ncommons-lang = { module = \"org.apache.commons:commons-lang3\", version.ref = \"commons\" }\n";
 

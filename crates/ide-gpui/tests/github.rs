@@ -6,7 +6,7 @@ use common::gh::fake_gh;
 use common::{Rig, git_cli, rig};
 use gpui_kit::TestAppContext;
 use gpui_kit::component::WindowExt as _;
-use ide_gpui::forge::{Account, AccountStatus, Forge, GitHub};
+use ide_gpui::vcs::forge::{Account, AccountStatus, Forge, GitHub};
 use std::path::Path;
 use std::process::Command;
 
@@ -57,7 +57,7 @@ fn the_accounts_page_shows_access_and_switches_the_project_account(cx: &mut Test
     let gh = fake_gh(rig.dir.path(), two_accounts());
     let mut rig = rig;
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    let page = rig.cx.update(|window, cx| ide_gpui::github::open_accounts(backend.clone(), window, cx));
+    let page = rig.cx.update(|window, cx| ide_gpui::vcs::github::open_accounts(backend.clone(), window, cx));
     let probe = page.clone();
     rig.until("the accounts", |cx| probe.read_with(cx, |p, _| p.state().is_some() && !p.loading()));
     page.read_with(&rig.cx, |p, _| {
@@ -108,13 +108,13 @@ fn the_accounts_page_shows_access_and_switches_the_project_account(cx: &mut Test
     });
 }
 
-fn git_model(rig: &Rig) -> gpui_kit::Entity<ide_gpui::git::Git> {
+fn git_model(rig: &Rig) -> gpui_kit::Entity<ide_gpui::vcs::git::Git> {
     rig.ws.read_with(&rig.cx, |w, cx| w.git(cx))
 }
 
 #[gpui_kit::test]
 fn share_refuses_a_taken_name_then_creates_a_private_repository_and_pushes(cx: &mut TestAppContext) {
-    use ide_gpui::git::RepoState;
+    use ide_gpui::vcs::git::RepoState;
     for (key, value) in [
         ("GIT_AUTHOR_NAME", "Tester"),
         ("GIT_AUTHOR_EMAIL", "t@example.com"),
@@ -141,7 +141,8 @@ fn share_refuses_a_taken_name_then_creates_a_private_repository_and_pushes(cx: &
         probe.read_with(cx, |g, _| g.repo == RepoState::NotRepo)
     });
     let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(GitHub);
-    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_share(git.clone(), forge.clone(), window, cx)).unwrap();
+    let dialog =
+        rig.cx.update(|window, cx| ide_gpui::vcs::git::open_share(git.clone(), forge.clone(), window, cx)).unwrap();
     let probe = dialog.clone();
     rig.until("the owners", |cx| probe.read_with(cx, |d, _| !d.loading() && !d.owners().is_empty()));
     assert_eq!(dialog.read_with(&rig.cx, |d, _| d.owners().to_vec()), ["alice", "acme"]);
@@ -210,7 +211,9 @@ fn share_refuses_a_taken_name_then_creates_a_private_repository_and_pushes(cx: &
     rig.until("the GitHub remote", |cx| {
         probe.read_with(cx, |g, _| g.busy.is_none() && g.remotes.iter().any(|r| r.url.contains("github.com")))
     });
-    assert!(rig.cx.update(|window, cx| ide_gpui::git::open_share(git.clone(), forge.clone(), window, cx)).is_none());
+    assert!(
+        rig.cx.update(|window, cx| ide_gpui::vcs::git::open_share(git.clone(), forge.clone(), window, cx)).is_none()
+    );
 }
 
 fn git_identity() {
@@ -248,10 +251,10 @@ fn share_refuses_a_project_folder_inside_a_larger_repository(cx: &mut TestAppCon
     let probe = git.clone();
     rig.until("the repository", |cx| {
         probe.update(cx, |g, cx| g.sync(cx));
-        probe.read_with(cx, |g, _| g.repo == ide_gpui::git::RepoState::Repo)
+        probe.read_with(cx, |g, _| g.repo == ide_gpui::vcs::git::RepoState::Repo)
     });
     let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(GitHub);
-    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_share(git.clone(), forge, window, cx)).unwrap();
+    let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_share(git.clone(), forge, window, cx)).unwrap();
     let probe = dialog.clone();
     rig.until("the owners", |cx| probe.read_with(cx, |d, _| !d.loading() && !d.owners().is_empty()));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.share(window, cx)));
@@ -279,10 +282,10 @@ fn share_continues_with_the_created_repository_after_a_failed_push(cx: &mut Test
     let probe = git.clone();
     rig.until("the repository", |cx| {
         probe.update(cx, |g, cx| g.sync(cx));
-        probe.read_with(cx, |g, _| g.repo == ide_gpui::git::RepoState::Repo && g.info.is_some())
+        probe.read_with(cx, |g, _| g.repo == ide_gpui::vcs::git::RepoState::Repo && g.info.is_some())
     });
     let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(GitHub);
-    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_share(git.clone(), forge, window, cx)).unwrap();
+    let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_share(git.clone(), forge, window, cx)).unwrap();
     let probe = dialog.clone();
     rig.until("the owners", |cx| probe.read_with(cx, |d, _| !d.loading() && !d.owners().is_empty()));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.share(window, cx)));
@@ -311,21 +314,21 @@ fn many_files_repo(cx: &mut TestAppContext, prepare: impl FnOnce(&Path)) -> (Rig
     (rig, gh)
 }
 
-fn open_dialog_for_share(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::git::ShareDialog> {
+fn open_dialog_for_share(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::vcs::git::ShareDialog> {
     let git = git_model(rig);
     let probe = git.clone();
     rig.until("the repository state", |cx| {
         probe.update(cx, |g, cx| g.sync(cx));
-        probe.read_with(cx, |g, _| g.repo != ide_gpui::git::RepoState::Unknown)
+        probe.read_with(cx, |g, _| g.repo != ide_gpui::vcs::git::RepoState::Unknown)
     });
     let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(GitHub);
-    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_share(git, forge, window, cx)).unwrap();
+    let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_share(git, forge, window, cx)).unwrap();
     let probe = dialog.clone();
     rig.until("the owners", |cx| probe.read_with(cx, |d, _| !d.loading() && !d.owners().is_empty()));
     dialog
 }
 
-fn share_once(rig: &mut Rig, dialog: &gpui_kit::Entity<ide_gpui::git::ShareDialog>) {
+fn share_once(rig: &mut Rig, dialog: &gpui_kit::Entity<ide_gpui::vcs::git::ShareDialog>) {
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.share(window, cx)));
     let probe = dialog.clone();
     rig.until("the step", |cx| {
@@ -373,7 +376,7 @@ fn cancelling_share_keeps_an_existing_repository_whose_state_was_not_read_yet(cx
     });
     let dialog = open_dialog_for_share(&mut rig);
     let git = git_model(&rig);
-    rig.cx.update(|_, cx| git.update(cx, |g, _| g.repo = ide_gpui::git::RepoState::Unknown));
+    rig.cx.update(|_, cx| git.update(cx, |g, _| g.repo = ide_gpui::vcs::git::RepoState::Unknown));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.share(window, cx)));
     let probe = dialog.clone();
     rig.until("the step", |cx| probe.read_with(cx, |d, _| !d.sharing()));
@@ -421,7 +424,7 @@ fn issues_filter_pull_requests_and_manage_only_the_selected_remote(cx: &mut Test
     state["comments"] = serde_json::json!({"7":[{"body":"A comment", "user":{"login":"alice"}}]});
     let gh = fake_gh(rig.dir.path(), state);
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    let page = rig.cx.update(|window, cx| ide_gpui::github::issues::open(backend, window, cx));
+    let page = rig.cx.update(|window, cx| ide_gpui::vcs::github::issues::open(backend, window, cx));
     let wait = |rig: &mut Rig| {
         rig.until("GitHub issues", |cx| page.read_with(cx, |p, _| !p.busy()));
         assert_eq!(page.read_with(&rig.cx, |p, _| p.error().map(str::to_owned)), None);
@@ -457,15 +460,15 @@ fn issues_filter_pull_requests_and_manage_only_the_selected_remote(cx: &mut Test
 fn issues_page(
     rig: &mut Rig,
     state: serde_json::Value,
-) -> (gpui_kit::Entity<ide_gpui::github::issues::Issues>, common::gh::FakeGh) {
+) -> (gpui_kit::Entity<ide_gpui::vcs::github::issues::Issues>, common::gh::FakeGh) {
     let gh = fake_gh(rig.dir.path(), state);
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    let page = rig.cx.update(|window, cx| ide_gpui::github::issues::open(backend, window, cx));
+    let page = rig.cx.update(|window, cx| ide_gpui::vcs::github::issues::open(backend, window, cx));
     wait_for_issues(rig, &page);
     (page, gh)
 }
 
-fn wait_for_issues(rig: &mut Rig, page: &gpui_kit::Entity<ide_gpui::github::issues::Issues>) {
+fn wait_for_issues(rig: &mut Rig, page: &gpui_kit::Entity<ide_gpui::vcs::github::issues::Issues>) {
     rig.until("GitHub issues", |cx| page.read_with(cx, |p, _| !p.busy()));
     assert_eq!(page.read_with(&rig.cx, |p, _| p.error().map(str::to_owned)), None);
     rig.cx.run_until_parked();
