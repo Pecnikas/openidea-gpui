@@ -11,6 +11,7 @@ pub mod arduino;
 mod astro;
 pub mod cargo;
 pub mod cargo_crate;
+pub mod cargo_lints;
 pub mod container_python;
 mod css_modules;
 mod discover;
