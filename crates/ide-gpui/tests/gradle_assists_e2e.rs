@@ -83,6 +83,9 @@ fn outdated_versions_catalog_aliases_and_coordinates_in_a_build_script(cx: &mut 
     rig.cx.simulate_keystrokes("alt-enter");
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.until("the fix list", |cx| state.read_with(cx, |s, _| s.code_action_menu_state().open));
+    let titles: Vec<String> = state
+        .read_with(&rig.cx, |s, _| s.code_action_menu_state().items.iter().map(|i| i.action.title.clone()).collect());
+    println!("{titles:?}");
     rig.cx.simulate_keystrokes("enter");
     let want = format!("org.slf4j:slf4j-api:{}\"", update.replacement);
     rig.until("the new version", |cx| view.read_with(cx, |v, cx| v.text(cx).contains(&want)));
@@ -106,7 +109,7 @@ fn outdated_versions_catalog_aliases_and_coordinates_in_a_build_script(cx: &mut 
     let text = view.read_with(&rig.cx, |v, cx| v.text(cx));
     let at = text.find("libs.ktor.client").unwrap() + "libs.ktor.".len() + 2;
     caret(&mut rig, &view, at);
-    rig.cx.simulate_keystrokes("cmd-b");
+    rig.cx.simulate_keystrokes(common::GO_TO_DECLARATION);
     let catalog = rig.project().join("gradle/libs.versions.toml");
     let ws = rig.ws.clone();
     rig.until("the catalog", |cx| {

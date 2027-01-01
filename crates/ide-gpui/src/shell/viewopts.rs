@@ -298,12 +298,7 @@ impl Workspace {
         let (host, window) = (&self.backend().host, &self.backend().window);
         let on = !crate::backend::effective_settings(host, window).editor.inlay.code_vision;
         let scope = self.scope_of("editor.inlay.codeVision");
-        self.backend()
-            .call(cx, move |host, w| async move {
-                ide_host::ops::project::settings_set(&host, &w, scope, "editor.inlay.codeVision".into(), on.to_string())
-                    .map(drop)
-            })
-            .detach();
+        self.backend().save_setting(scope, "editor.inlay.codeVision", on, cx);
     }
 
     /// Toggle Inlay Hints Globally: flips the effective `editor.inlayHints`, as `toggle_code_vision` does its setting.
@@ -311,12 +306,7 @@ impl Workspace {
         let (host, window) = (&self.backend().host, &self.backend().window);
         let on = !ide_host::ops::project::settings_get(host, window).editor.inlay_hints;
         let scope = self.scope_of("editor.inlayHints");
-        self.backend()
-            .call(cx, move |host, w| async move {
-                ide_host::ops::project::settings_set(&host, &w, scope, "editor.inlayHints".into(), on.to_string())
-                    .map(drop)
-            })
-            .detach();
+        self.backend().save_setting(scope, "editor.inlayHints", on, cx);
     }
 
     /// Flips the effective `vcs.git.inlineBlame` in the layer that sets it (the project's, else the user's); editors follow the settings event.
@@ -324,12 +314,7 @@ impl Workspace {
         let (host, window) = (&self.backend().host, &self.backend().window);
         let on = !crate::backend::effective_settings(host, window).vcs.git.inline_blame;
         let scope = self.scope_of("vcs.git.inlineBlame");
-        self.backend()
-            .call(cx, move |host, w| async move {
-                ide_host::ops::project::settings_set(&host, &w, scope, "vcs.git.inlineBlame".into(), on.to_string())
-                    .map(drop)
-            })
-            .detach();
+        self.backend().save_setting(scope, "vcs.git.inlineBlame", on, cx);
     }
 }
 
