@@ -6,22 +6,22 @@
 //! no wiring of its own. Starting needs a trusted project; a failed start shows the host's message.
 
 use crate::backend::{Backend, BackendEvent};
-use crate::bpdialog::BreakpointsDialog;
-use crate::breakpoints::{Breakpoints, InlineWatch, Verified};
-use crate::ctxmenu::tip;
-use crate::ctxpop::{self, Row};
-use crate::dbgdata::{self, Frame, Saved};
-use crate::exprfield::{ExprEvent, ExprField};
-use crate::goroutines;
-use crate::icons;
-use crate::javadebug::Module;
-use crate::launch;
-use crate::links::Link;
-use crate::lsp::Intel;
-use crate::prompt::Level;
-use crate::run::Run;
-use crate::theme;
-use crate::workspace::{ToolId, Workspace};
+use crate::code::lsp::Intel;
+use crate::debugger::bpdialog::BreakpointsDialog;
+use crate::debugger::breakpoints::{Breakpoints, InlineWatch, Verified};
+use crate::debugger::dbgdata::{self, Frame, Saved};
+use crate::debugger::exprfield::{ExprEvent, ExprField};
+use crate::exec::launch;
+use crate::exec::links::Link;
+use crate::exec::run::Run;
+use crate::lang::go::goroutines;
+use crate::lang::jvm::java::javadebug::Module;
+use crate::shell::ctxmenu::tip;
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::ctxpop::{self, Row};
+use crate::ui::icons;
+use crate::ui::prompt::Level;
+use crate::ui::theme;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -362,15 +362,15 @@ struct Session {
     exit: Option<i32>,
     /// The run configuration this session was started from, as it was when it started: Rerun starts that again.
     config: Option<ide_run::RunConfig>,
-    stop_run: Option<crate::run::StopAndroidRun>,
+    stop_run: Option<crate::exec::run::StopAndroidRun>,
     /// The Maven or Gradle run whose JVM this session debugs: Stop ends it too, the end of one JVM does not.
-    launch: Option<crate::run::Launch>,
+    launch: Option<crate::exec::run::Launch>,
     /// Stop ends the test run too; a test host that is done leaves it running, to write its results.
     stop_tests: Option<dotnettests::StopTests>,
     /// The user stopped it: how its program exits says nothing.
     stop_asked: bool,
     /// The folder a Rust Single File session compiled into: removed with the session.
-    rundir: Option<crate::runtypes::RunDir>,
+    rundir: Option<crate::exec::runtypes::RunDir>,
     /// The Java module the program was built from: HotSwap compiles it again.
     module: Option<Module>,
     /// Answers that arrive for a stop or frame the user has moved on from are dropped.
@@ -475,7 +475,7 @@ pub struct Finished {
     pub code: Option<i32>,
     pub console: Vec<Line>,
     /// Its run while that is still shutting down after a Stop, and what redraws the window when it ends.
-    process: Option<(crate::run::Launch, Option<Subscription>)>,
+    process: Option<(crate::exec::run::Launch, Option<Subscription>)>,
 }
 
 /// A debugger the host cannot find, and what can be done about it.
@@ -524,13 +524,13 @@ pub struct Debugger {
     /// A start is on its way: another press does nothing.
     starting: bool,
     /// Debug on a Go run target: the first-run answers and the start under way.
-    go_target: crate::godebugtarget::State,
+    go_target: crate::lang::go::godebugtarget::State,
     /// The before launch steps of a start are running: another press does not run them again.
     steps_running: bool,
     /// The folder of the Rust Single File start under way, which its session takes.
-    pending_rundir: Option<crate::runtypes::RunDir>,
+    pending_rundir: Option<crate::exec::runtypes::RunDir>,
     /// The plugin's device the session about to start runs on, once it is ready.
-    device: Option<crate::run::devices::Chosen>,
+    device: Option<crate::exec::run::devices::Chosen>,
     /// A tab of the Debug window somebody asked for; the panel takes it on its next frame.
     tab_request: Option<DebugTab>,
     evaluate_box: Option<Entity<EvaluateBox>>,
@@ -549,10 +549,10 @@ pub struct Debugger {
     selected_watch: Option<usize>,
     /// The focus of the Debug window, set when it is built.
     panel_focus: Option<FocusHandle>,
-    pub memory: crate::memview::MemoryView,
+    pub memory: crate::debugger::memview::MemoryView,
     /// Counts what the Memory tab was asked to show, so the answer of an older lookup does not replace a newer one.
     memory_lookup: u64,
-    pub disassembly: crate::memview::DisassemblyView,
+    pub disassembly: crate::debugger::memview::DisassemblyView,
     /// The tab the Debug window shows: Memory and Disassembly are read again at each stop only while shown.
     shown_tab: DebugTab,
     /// Names of the programs attached to (Attach to Process), the last first.
@@ -744,9 +744,10 @@ impl Debugger {
                 this.on_event(*session, event, cx);
             }
         });
-        let inline_events = cx.subscribe(&breakpoints, |this, _, _: &crate::breakpoints::InlineChanged, cx| {
-            this.evaluate_inline(false, cx)
-        });
+        let inline_events = cx
+            .subscribe(&breakpoints, |this, _, _: &crate::debugger::breakpoints::InlineChanged, cx| {
+                this.evaluate_inline(false, cx)
+            });
         let store = backend.dirs.config.join("debugger.json");
         Debugger {
             backend,
@@ -785,7 +786,7 @@ impl Debugger {
             selected_var: None,
             selected_watch: None,
             panel_focus: None,
-            memory: crate::memview::MemoryView { follow: true, ..Default::default() },
+            memory: crate::debugger::memview::MemoryView { follow: true, ..Default::default() },
             memory_lookup: 0,
             disassembly: Default::default(),
             shown_tab: DebugTab::Threads,
@@ -1285,7 +1286,7 @@ impl Debugger {
         self.selected_var = None;
         self.refresh_low_level(cx);
         if let Some(path) = frame.path.as_ref().filter(|_| frame.missing_source.as_deref() == Some("file")) {
-            let note = crate::locale::message("Source file not found: {path}", "path", &path.to_string_lossy());
+            let note = crate::app::locale::message("Source file not found: {path}", "path", &path.to_string_lossy());
             self.session_mut(id).say(Kind::Info, &format!("{note}\n"));
         } else if let Some(path) = &frame.path {
             let (path, at) = (path.to_path_buf(), Some(Pos::new(frame.line, 0)));
@@ -1456,7 +1457,7 @@ impl Debugger {
             self.memory.offset = 0;
             self.memory.block = None;
             self.memory.error = None;
-            self.disassembly = crate::memview::DisassemblyView { session: id, ..Default::default() };
+            self.disassembly = crate::debugger::memview::DisassemblyView { session: id, ..Default::default() };
         }
         self.active = id;
     }
@@ -1491,7 +1492,7 @@ impl Debugger {
                     }
                     let entry = path.len() > 1
                         && node_at(&mut s.scopes, &path[..path.len() - 1])
-                            .is_some_and(|p| p.type_name.as_deref().is_some_and(crate::dbgdata::is_map));
+                            .is_some_and(|p| p.type_name.as_deref().is_some_and(crate::debugger::dbgdata::is_map));
                     if let Some(node) = node_at(&mut s.scopes, &path) {
                         let mut children: Vec<Node> = match result {
                             Ok(vars) => vars.into_iter().map(Node::from).collect(),
@@ -1865,7 +1866,7 @@ impl Debugger {
     }
 
     /// The run of the session that ended last, while it shuts down after a Stop.
-    pub fn stopping_process(&self, cx: &App) -> Option<&crate::run::Launch> {
+    pub fn stopping_process(&self, cx: &App) -> Option<&crate::exec::run::Launch> {
         self.finished.as_ref()?.process.as_ref().map(|(l, _)| l).filter(|l| l.is_stopping(cx))
     }
 
@@ -1974,7 +1975,7 @@ impl Debugger {
     pub fn set_next_statement(&mut self, cx: &mut Context<Self>) {
         let (Some((id, thread)), Some((path, line))) = (self.stopped(), self.cursor_line(cx)) else { return };
         if !self.caps().goto_targets {
-            let text = crate::locale::text("The debugger of this program cannot set the next statement.");
+            let text = crate::app::locale::text("The debugger of this program cannot set the next statement.");
             return self.tell(Level::Info, text.to_string(), cx);
         }
         // The adapter moves the thread's top frame and doesn't compare its file with the caret's. A thread that didn't
@@ -1985,7 +1986,7 @@ impl Debugger {
             reported && s.frame == 0 && top.is_some_and(|p| p.0 == path)
         });
         if !here {
-            let text = crate::locale::text(
+            let text = crate::app::locale::text(
                 "Select the thread that stopped and its top frame, and put the caret in the function shown there.",
             );
             return self.tell(Level::Info, text.to_string(), cx);
@@ -2144,7 +2145,7 @@ impl Debugger {
     /// The Memory tab reads the variable at `path` of Variables: where a pointer points, where a slice's or a
     /// vector's items start, or else where the value itself is stored.
     pub fn show_memory_of(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
-        use crate::memview::{is_sequence, pointee, reference};
+        use crate::debugger::memview::{is_sequence, pointee, reference};
         let Some(id) = self.active else { return };
         self.memory_lookup += 1;
         let lookup = self.memory_lookup;
@@ -2185,7 +2186,7 @@ impl Debugger {
 
     /// The Memory tab's field: an address (`0x7ffd…`), or an expression whose value is a pointer or has an address.
     pub fn show_memory_at(&mut self, text: String, cx: &mut Context<Self>) {
-        use crate::memview::{address_value, pointee, reference};
+        use crate::debugger::memview::{address_value, pointee, reference};
         let text = text.trim().to_owned();
         if text.is_empty() {
             return;
@@ -2242,7 +2243,7 @@ impl Debugger {
     /// Previous (`-1`) or Next (`1`) page of the Memory tab.
     pub fn memory_page(&mut self, pages: i64, cx: &mut Context<Self>) {
         if self.memory.address.is_some() {
-            self.memory.offset += pages * i64::from(crate::memview::PAGE);
+            self.memory.offset += pages * i64::from(crate::debugger::memview::PAGE);
             self.read_memory(cx);
         }
     }
@@ -2252,7 +2253,7 @@ impl Debugger {
         let offset = self.memory.offset;
         let at = address.clone();
         let task = self.backend.call_trusted(cx, move |host, _| async move {
-            ops::debug::debug_read_memory(&host, id, at, offset, crate::memview::PAGE).await
+            ops::debug::debug_read_memory(&host, id, at, offset, crate::debugger::memview::PAGE).await
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -2277,10 +2278,10 @@ impl Debugger {
 
     /// The instructions around the selected frame's pc. While the pc stays among the rows shown, only its marker moves.
     pub fn refresh_disassembly(&mut self, cx: &mut Context<Self>) {
-        use crate::memview::{BEFORE, INSTRUCTIONS};
+        use crate::debugger::memview::{BEFORE, INSTRUCTIONS};
         let Some(id) = self.active else { return };
         if self.disassembly.session != Some(id) {
-            self.disassembly = crate::memview::DisassemblyView { session: Some(id), ..Default::default() };
+            self.disassembly = crate::debugger::memview::DisassemblyView { session: Some(id), ..Default::default() };
         }
         let pc = self
             .current()
@@ -2288,7 +2289,7 @@ impl Debugger {
             .and_then(|s| s.frame())
             .and_then(|f| f.instruction_pointer_reference.clone());
         let Some(pc) = pc else {
-            self.disassembly = crate::memview::DisassemblyView {
+            self.disassembly = crate::debugger::memview::DisassemblyView {
                 session: Some(id),
                 error: Some("The selected frame has no instruction pointer".into()),
                 ..Default::default()
@@ -2650,7 +2651,8 @@ impl Debugger {
         let Some(view) = workspace.and_then(|w| w.read_with(cx, |w, cx| w.active_editor(cx)).ok().flatten()) else {
             return;
         };
-        let method = view.read_with(cx, |v, cx| crate::swift::method_at(&v.path, &v.text(cx), v.cursor(cx).line));
+        let method =
+            view.read_with(cx, |v, cx| crate::lang::native::swift::method_at(&v.path, &v.text(cx), v.cursor(cx).line));
         if let Some(name) = method {
             self.breakpoints.update(cx, |b, cx| {
                 if let Some(i) = b.functions().iter().position(|f| f.name == name) {
@@ -2669,7 +2671,7 @@ impl Debugger {
             return;
         };
         let (path, text, line) = view.read_with(cx, |v, cx| (v.path.clone(), v.text(cx), v.cursor(cx).line));
-        if let Some(field) = crate::jvmfield::field_at(&path, &text, line) {
+        if let Some(field) = crate::lang::jvm::jvmfield::field_at(&path, &text, line) {
             self.breakpoints.update(cx, |b, cx| b.toggle_watchpoint(field.data_id(), field.label(), cx));
         }
     }
@@ -2700,26 +2702,28 @@ impl Debugger {
         self.attach_history.truncate(8);
         self.starting = true;
         self.show(cx);
-        let launch = crate::attachdlg::launch(&process, root.as_deref());
+        let launch = crate::debugger::attachdlg::launch(&process, root.as_deref());
         let files = self.breakpoints.read(cx).for_host();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let launch = if launch.adapter == crate::javadebug::JAVA_ADAPTER {
+            let launch = if launch.adapter == crate::lang::jvm::java::javadebug::JAVA_ADAPTER {
                 let root = root.unwrap_or_default();
-                if ops::java::java_debug_adapter(&host, &w, PathBuf::new()).await? == crate::javadebug::JAVA_ANALYZER {
-                    crate::attachdlg::with_analyzer(launch, &root)
+                if ops::java::java_debug_adapter(&host, &w, PathBuf::new()).await?
+                    == crate::lang::jvm::java::javadebug::JAVA_ANALYZER
+                {
+                    crate::debugger::attachdlg::with_analyzer(launch, &root)
                 } else {
                     let server = ops::java::java_debug_server(&host, &w, PathBuf::new()).await?;
-                    crate::attachdlg::with_debug_server(
+                    crate::debugger::attachdlg::with_debug_server(
                         launch,
                         server,
-                        Some(crate::javadebug::java_project_name(&root)),
+                        Some(crate::lang::jvm::java::javadebug::java_project_name(&root)),
                     )
                 }
             } else {
                 launch
             };
             let mut launch = launch;
-            crate::python::apply_debugger_settings(
+            crate::lang::py::python::apply_debugger_settings(
                 &mut launch,
                 &crate::backend::effective_settings(&host, &w).debugger,
             );
@@ -2767,7 +2771,7 @@ impl Debugger {
     pub fn start_after_steps(
         &mut self,
         config: ide_run::RunConfig,
-        rundir: Option<crate::runtypes::RunDir>,
+        rundir: Option<crate::exec::runtypes::RunDir>,
         cx: &mut Context<Self>,
     ) {
         if self.starting {
@@ -2805,13 +2809,16 @@ impl Debugger {
         let Some(config) = config.or_else(|| run.read(cx).selected_config().cloned()) else {
             return self.fail("No run configuration selected.".into(), cx);
         };
-        let config = crate::targets::with_project_cargo_options(config, &self.backend.host, &self.backend.window);
-        let mut config = crate::swift::for_debug(config);
+        let config = crate::exec::targets::with_project_cargo_options(config, &self.backend.host, &self.backend.window);
+        let mut config = crate::lang::native::swift::for_debug(config);
         // Rerun prepares it again: a Flutter session reruns on the device chosen then, not the one it ran on.
         let rerun = config.clone();
-        crate::flutter::prepare(&mut config, run.read(cx).flutter_device());
+        crate::lang::mobile::flutter::prepare(&mut config, run.read(cx).flutter_device());
         if !steps_done && !config.extras.before_launch.is_empty() {
-            if config.kind != "xcode" && config.debug_adapter.is_none() && !crate::jvmagent::debuggable(&config) {
+            if config.kind != "xcode"
+                && config.debug_adapter.is_none()
+                && !crate::lang::jvm::jvmagent::debuggable(&config)
+            {
                 return self.fail(
                     format!(
                         "\"{}\" has no debugger. Debugging is not supported yet for this kind of configuration.",
@@ -2839,29 +2846,32 @@ impl Debugger {
                 this.update(cx, |d, _| d.steps_running = false).ok();
             })
             .detach();
-            let done = Box::new(move |_: &mut crate::run::Run, ok: bool, _: &mut Context<crate::run::Run>| {
-                ended.send(ok).ok();
-            });
+            let done =
+                Box::new(move |_: &mut crate::exec::run::Run, ok: bool, _: &mut Context<crate::exec::run::Run>| {
+                    ended.send(ok).ok();
+                });
             return run.update(cx, |r, cx| r.debug_after_steps(rerun, done, cx));
         }
         let asks_first = check
             && config.kind != "xcode"
             && matches!(config.debug_adapter.as_deref(), Some("codelldb" | "lldb-dap" | "gdb"));
         if let Some(device) = self.device.take() {
-            crate::run::devices::on_device(&mut config, &device, true);
+            crate::exec::run::devices::on_device(&mut config, &device, true);
         } else if let Some(chosen) = run.read(cx).chosen_device(&config).filter(|_| !asks_first) {
             return self.start_on_device(rerun, chosen, run, cx);
         }
         if config.kind == "xcode" {
             return self.start_xcode(config, root, run, cx);
         }
-        if crate::dotnettests::is_test_run(&config) && config.debug_adapter.as_deref() == Some("netcoredbg") {
+        if crate::lang::dotnet::dotnettests::is_test_run(&config)
+            && config.debug_adapter.as_deref() == Some("netcoredbg")
+        {
             return self.start_dotnet_tests(config, root, run, cx);
         }
-        if crate::godebugtarget::target_of(&config).is_some() {
+        if crate::lang::go::godebugtarget::target_of(&config).is_some() {
             return self.start_go_target(config, root, run, cx);
         }
-        if config.debug_adapter.is_none() && crate::jvmagent::debuggable(&config) {
+        if config.debug_adapter.is_none() && crate::lang::jvm::jvmagent::debuggable(&config) {
             return self.start_agent(config, root, run, cx);
         }
         if asks_first {
@@ -2880,26 +2890,26 @@ impl Debugger {
         let launched = rerun;
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             stop_and_wait(&host, &w, &stale).await?;
-            let mut config = crate::python::with_project_interpreter(&host, &w, config).await;
+            let mut config = crate::lang::py::python::with_project_interpreter(&host, &w, config).await;
             if config.extras.env_files.iter().any(|f| !f.trim().is_empty()) {
                 let mut env = ops::run::run_env_files(&host, &w, config.clone()).await?;
                 env.extend(std::mem::take(&mut config.env));
                 config.env = env;
             }
-            if crate::run::is_local_dotnet(&config) && config.debug_adapter.as_deref() == Some("netcoredbg") {
+            if crate::exec::run::is_local_dotnet(&config) && config.debug_adapter.as_deref() == Some("netcoredbg") {
                 config = ops::run::run_dotnet_resolve(&host, &w, config, true).await?;
             }
             let root = root.to_string_lossy();
-            let jvm = crate::javarun::needs_resolve(&config)
-                && config.debug_adapter.as_deref().is_none_or(crate::javadebug::is_jvm_adapter);
+            let jvm = crate::lang::jvm::java::javarun::needs_resolve(&config)
+                && config.debug_adapter.as_deref().is_none_or(crate::lang::jvm::java::javadebug::is_jvm_adapter);
             let mut module = None;
             let mut launch = if jvm {
-                match crate::javadebug::java_launch(
+                match crate::lang::jvm::java::javadebug::java_launch(
                     &host,
                     &w,
                     Path::new(root.as_ref()),
                     config.clone(),
-                    crate::javadebug::has_kotlin_breakpoint(&files),
+                    crate::lang::jvm::java::javadebug::has_kotlin_breakpoint(&files),
                 )
                 .await
                 {
@@ -2932,7 +2942,7 @@ impl Debugger {
             {
                 launch::raw_rust_values(&mut launch);
             }
-            crate::python::apply_debugger_settings(
+            crate::lang::py::python::apply_debugger_settings(
                 &mut launch,
                 &crate::backend::effective_settings(&host, &w).debugger,
             );
@@ -2947,7 +2957,7 @@ impl Debugger {
                 Err(e) => {
                     let tool = match codelldb_missing {
                         Some(info) => e.message.starts_with(ide_dap::native::NO_NATIVE_DEBUGGER).then_some(info),
-                        None => match crate::python::missing_debugpy(&host, &w, &e.message).await {
+                        None => match crate::lang::py::python::missing_debugpy(&host, &w, &e.message).await {
                             Some(info) => Some(info),
                             None => missing_tool(&host, &w, &adapter).await,
                         },
@@ -2968,8 +2978,8 @@ impl Debugger {
     fn start_on_device(
         &mut self,
         config: ide_run::RunConfig,
-        chosen: crate::run::devices::Chosen,
-        run: Entity<crate::run::Run>,
+        chosen: crate::exec::run::devices::Chosen,
+        run: Entity<crate::exec::run::Run>,
         cx: &mut Context<Self>,
     ) {
         self.starting = true;
@@ -2984,7 +2994,7 @@ impl Debugger {
                         this.start_checked(Some(config), false, true, cx);
                         this.device = None;
                     }
-                    Err(e) => this.fail(crate::run::devices::prepare_failed(&config.name, &e), cx),
+                    Err(e) => this.fail(crate::exec::run::devices::prepare_failed(&config.name, &e), cx),
                 }
             })
             .ok();
@@ -3058,20 +3068,20 @@ impl Debugger {
             d.exe.file_name().map_or_else(|| d.exe.display().to_string(), |n| n.to_string_lossy().into_owned())
         };
         let pids: Vec<String> = running.iter().map(|d| d.pid.to_string()).collect();
-        let prompt = crate::prompt::Prompt {
-            title: crate::locale::message("\"{name}\" is running", "name", &file(&running[0])),
-            body: crate::locale::messages(
+        let prompt = crate::ui::prompt::Prompt {
+            title: crate::app::locale::message("\"{name}\" is running", "name", &file(&running[0])),
+            body: crate::app::locale::messages(
                 "Debugging builds {exe} again while it runs (process {pids}). Stop it and debug?",
                 &[("exe", &running[0].exe.display().to_string()), ("pids", &pids.join(", "))],
             ),
             input: None,
             choices: vec![
-                crate::prompt::Choice::new("Stop and Debug", {
+                crate::ui::prompt::Choice::new("Stop and Debug", {
                     let debugger = cx.entity();
                     move |_, _, cx| debugger.update(cx, |d, cx| d.stop_then_start(config, running, cx))
                 })
                 .primary(),
-                crate::prompt::Choice::cancel(),
+                crate::ui::prompt::Choice::cancel(),
             ],
         };
         cx.spawn(async move |_, cx| {
@@ -3175,26 +3185,26 @@ impl Debugger {
         let finished =
             self.finished.iter().filter(|f| same(&f.config)).filter_map(|f| Some(f.process.as_ref()?.0.clone()));
         let sessions = self.sessions.iter().filter(|s| same(&s.config)).filter_map(|s| s.launch.clone());
-        let previous: Vec<crate::run::Launch> = sessions.chain(finished).collect();
+        let previous: Vec<crate::exec::run::Launch> = sessions.chain(finished).collect();
         previous.iter().for_each(|l| l.stop(cx));
         let prepared = config.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             stop_and_wait(&host, &w, &stale).await?;
-            let pinned = match crate::jvmagent::needs_pinned_port(&prepared) {
+            let pinned = match crate::lang::jvm::jvmagent::needs_pinned_port(&prepared) {
                 true => Some(ops::debug::debug_free_port(&host, &w).await?),
                 false => None,
             };
-            let script = match crate::jvmagent::needs_script(&prepared) {
+            let script = match crate::lang::jvm::jvmagent::needs_script(&prepared) {
                 true => Some(
                     ops::run::run_gradle_init_script(
-                        crate::jvmagent::GRADLE_SCRIPT_NAME.into(),
-                        crate::jvmagent::gradle_script(),
+                        crate::lang::jvm::jvmagent::GRADLE_SCRIPT_NAME.into(),
+                        crate::lang::jvm::jvmagent::gradle_script(),
                     )
                     .await?,
                 ),
                 false => None,
             };
-            let launch = crate::jvmagent::launch(&prepared, pinned, script.as_deref())
+            let launch = crate::lang::jvm::jvmagent::launch(&prepared, pinned, script.as_deref())
                 .ok_or_else(|| IdeError::unavailable(format!("\"{}\" starts no JVM to debug.", prepared.name)))?;
             Ok((launch, pinned))
         });
@@ -3258,7 +3268,7 @@ impl Debugger {
         config: ide_run::RunConfig,
         root: PathBuf,
         port: u16,
-        process: crate::run::Launch,
+        process: crate::exec::run::Launch,
         forks: Rc<Forks>,
         cx: &mut Context<Self>,
     ) {
@@ -3292,7 +3302,7 @@ impl Debugger {
         config: ide_run::RunConfig,
         root: PathBuf,
         port: u16,
-        stop: crate::run::StopAndroidRun,
+        stop: crate::exec::run::StopAndroidRun,
         cx: &mut Context<Self>,
     ) {
         if self.starting {
@@ -3309,28 +3319,36 @@ impl Debugger {
         config: ide_run::RunConfig,
         root: PathBuf,
         port: u16,
-        stop_android_run: Option<crate::run::StopAndroidRun>,
-        process: Option<crate::run::Launch>,
+        stop_android_run: Option<crate::exec::run::StopAndroidRun>,
+        process: Option<crate::exec::run::Launch>,
         cx: &mut Context<Self>,
     ) {
         let files = self.breakpoints.read(cx).for_host();
-        let kotlin_breakpoint = crate::javadebug::has_kotlin_breakpoint(&files);
+        let kotlin_breakpoint = crate::lang::jvm::java::javadebug::has_kotlin_breakpoint(&files);
         // Attaching to an already running app does not give Rerun permission to reinstall it.
         let launched = (config.id != "android:attach").then(|| config.clone());
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let (launch, module) =
-                match crate::javadebug::attach_launch(&host, &w, &root, &config, port, kotlin_breakpoint).await {
-                    Ok(attach) => attach,
-                    Err(e) if e.message.contains("java-debug") => {
-                        return Ok(match missing_tool(&host, &w, "java-debug").await {
-                            Some(info) => Started::Missing(Box::new(info)),
-                            None => return Err(e),
-                        });
-                    }
-                    Err(e) => return Err(e),
-                };
+            let (launch, module) = match crate::lang::jvm::java::javadebug::attach_launch(
+                &host,
+                &w,
+                &root,
+                &config,
+                port,
+                kotlin_breakpoint,
+            )
+            .await
+            {
+                Ok(attach) => attach,
+                Err(e) if e.message.contains("java-debug") => {
+                    return Ok(match missing_tool(&host, &w, "java-debug").await {
+                        Some(info) => Started::Missing(Box::new(info)),
+                        None => return Err(e),
+                    });
+                }
+                Err(e) => return Err(e),
+            };
             let mut launch = launch;
-            crate::python::apply_debugger_settings(
+            crate::lang::py::python::apply_debugger_settings(
                 &mut launch,
                 &crate::backend::effective_settings(&host, &w).debugger,
             );
@@ -3509,7 +3527,7 @@ impl Missing {
     /// A Rust program debugged with lldb-dap because CodeLLDB is not installed: it works, but evaluates C.
     fn lldb_dap_instead(info: &ide_tools::ToolInfo) -> Self {
         Self {
-            title: crate::locale::message(
+            title: crate::app::locale::message(
                 "Debugging with lldb-dap: {tool} is not installed",
                 "tool",
                 &info.display_name,
@@ -3523,7 +3541,7 @@ impl Missing {
 
     fn of(info: &ide_tools::ToolInfo) -> Self {
         let how = match (info.can_install, &info.unavailable_reason, &info.install_hint) {
-            (true, ..) => crate::locale::text("It can be installed from here.").to_string(),
+            (true, ..) => crate::app::locale::text("It can be installed from here.").to_string(),
             (false, reason, hint) => [reason.clone(), hint.as_ref().map(|h| format!("To get it: {h}"))]
                 .into_iter()
                 .flatten()
@@ -3532,7 +3550,7 @@ impl Missing {
         };
         Self {
             tool: info.name.clone(),
-            title: crate::locale::message("{tool} is not installed", "tool", &info.display_name),
+            title: crate::app::locale::message("{tool} is not installed", "tool", &info.display_name),
             note: how,
             can_install: info.can_install,
             installing: false,
@@ -3577,7 +3595,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         root = root.on_action(cx.listener(move |_, _: &AttachToProcess, window, cx| {
             let debugger = debugger.clone();
             window.defer(cx, move |window, cx| {
-                crate::attachdlg::open(debugger, window, cx);
+                crate::debugger::attachdlg::open(debugger, window, cx);
             });
         }));
     }
@@ -3709,10 +3727,10 @@ pub fn open_breakpoints(debugger: Entity<Debugger>, window: &mut Window, cx: &mu
 struct Gutter {
     path: PathBuf,
     breakpoints: Entity<Breakpoints>,
-    bookmarks: Entity<crate::bookmarks::Bookmarks>,
+    bookmarks: Entity<crate::navigate::bookmarks::Bookmarks>,
     has_bookmarks: std::cell::Cell<bool>,
     debugger: Entity<Debugger>,
-    marks: Rc<crate::decor::Marks>,
+    marks: Rc<crate::edit::paint::decor::Marks>,
     /// The execution point has an arrow in the gutter, over a breakpoint there.
     arrow: bool,
 }
@@ -3727,7 +3745,7 @@ fn execution_point(line: usize, arrow: bool, slot: usize, look: &theme::Palette)
     if !arrow {
         return point;
     }
-    point.with_gutter_icon(crate::icons::GUTTER_NEXT_STATEMENT, look.wave_warning).with_slot(slot)
+    point.with_gutter_icon(crate::ui::icons::GUTTER_NEXT_STATEMENT, look.wave_warning).with_slot(slot)
 }
 
 impl Gutter {
@@ -3754,41 +3772,57 @@ impl LineDecorationProvider for Gutter {
             *slot += 1;
         };
         self.marks.for_rows(rows.clone(), |m| {
-            if let crate::decor::MarkKind::Plugin(mark) = &m.kind {
+            if let crate::edit::paint::decor::MarkKind::Plugin(mark) = &m.kind {
                 let (icon, color) = mark.look(cx);
                 return put(&mut out, m.row as usize, icon, color);
             }
             let (icon, color) = match m.kind {
-                crate::decor::MarkKind::Feature { on: true, .. } => {
-                    (crate::icons::GUTTER_CHECKBOX_ON, theme::palette(cx).fg_icon)
+                crate::edit::paint::decor::MarkKind::Feature { on: true, .. } => {
+                    (crate::ui::icons::GUTTER_CHECKBOX_ON, theme::palette(cx).fg_icon)
                 }
-                crate::decor::MarkKind::Feature { .. } => (crate::icons::GUTTER_CHECKBOX, theme::palette(cx).fg_icon),
-                crate::decor::MarkKind::Color(color, _) => (crate::icons::GUTTER_COLOR, color),
-                crate::decor::MarkKind::Run(_) => self.marks.run_look(m.row, cx),
-                crate::decor::MarkKind::Implemented(_) => {
-                    (crate::icons::GUTTER_IMPLEMENTED, theme::palette(cx).fg_icon)
+                crate::edit::paint::decor::MarkKind::Feature { .. } => {
+                    (crate::ui::icons::GUTTER_CHECKBOX, theme::palette(cx).fg_icon)
                 }
-                crate::decor::MarkKind::Overrides(_) => (crate::icons::GUTTER_OVERRIDING, theme::palette(cx).fg_icon),
-                crate::decor::MarkKind::Endpoint(_) => (crate::icons::GUTTER_ENDPOINT, theme::palette(cx).accent),
-                crate::decor::MarkKind::Koin { defines: true, .. } => {
-                    (crate::icons::GUTTER_KOIN_DEFINITION, theme::palette(cx).accent)
+                crate::edit::paint::decor::MarkKind::Color(color, _) => (crate::ui::icons::GUTTER_COLOR, color),
+                crate::edit::paint::decor::MarkKind::Run(_) => self.marks.run_look(m.row, cx),
+                crate::edit::paint::decor::MarkKind::Implemented(_) => {
+                    (crate::ui::icons::GUTTER_IMPLEMENTED, theme::palette(cx).fg_icon)
                 }
-                crate::decor::MarkKind::Koin { .. } => (crate::icons::GUTTER_KOIN_REQUEST, theme::palette(cx).accent),
-                crate::decor::MarkKind::Recursive => (crate::icons::GUTTER_RECURSIVE, theme::palette(cx).fg_icon),
-                crate::decor::MarkKind::Suspend => (crate::icons::GUTTER_SUSPEND, theme::palette(cx).fg_icon),
-                crate::decor::MarkKind::Command(_) => (crate::icons::GUTTER_RUN, theme::palette(cx).success),
-                crate::decor::MarkKind::Plugin(_) => return,
-                crate::decor::MarkKind::Stub { .. } => (crate::icons::GUTTER_STUB, theme::palette(cx).fg_icon),
+                crate::edit::paint::decor::MarkKind::Overrides(_) => {
+                    (crate::ui::icons::GUTTER_OVERRIDING, theme::palette(cx).fg_icon)
+                }
+                crate::edit::paint::decor::MarkKind::Endpoint(_) => {
+                    (crate::ui::icons::GUTTER_ENDPOINT, theme::palette(cx).accent)
+                }
+                crate::edit::paint::decor::MarkKind::Koin { defines: true, .. } => {
+                    (crate::ui::icons::GUTTER_KOIN_DEFINITION, theme::palette(cx).accent)
+                }
+                crate::edit::paint::decor::MarkKind::Koin { .. } => {
+                    (crate::ui::icons::GUTTER_KOIN_REQUEST, theme::palette(cx).accent)
+                }
+                crate::edit::paint::decor::MarkKind::Recursive => {
+                    (crate::ui::icons::GUTTER_RECURSIVE, theme::palette(cx).fg_icon)
+                }
+                crate::edit::paint::decor::MarkKind::Suspend => {
+                    (crate::ui::icons::GUTTER_SUSPEND, theme::palette(cx).fg_icon)
+                }
+                crate::edit::paint::decor::MarkKind::Command(_) => {
+                    (crate::ui::icons::GUTTER_RUN, theme::palette(cx).success)
+                }
+                crate::edit::paint::decor::MarkKind::Plugin(_) => return,
+                crate::edit::paint::decor::MarkKind::Stub { .. } => {
+                    (crate::ui::icons::GUTTER_STUB, theme::palette(cx).fg_icon)
+                }
             };
             put(&mut out, m.row as usize, icon.into(), color);
         });
         for bp in breakpoints.in_file(&self.path).iter().filter(|b| rows.contains(&(b.line as usize))) {
             let (icon, color) = match &bp.state {
                 _ if !bp.enabled || breakpoints.is_muted() => {
-                    (crate::icons::GUTTER_BP_DISABLED, theme.muted_foreground)
+                    (crate::ui::icons::GUTTER_BP_DISABLED, theme.muted_foreground)
                 }
-                Some(Verified { ok: false, .. }) if live => (crate::icons::GUTTER_BP_INVALID, theme.warning),
-                _ => (crate::icons::GUTTER_BREAKPOINT, theme.danger),
+                Some(Verified { ok: false, .. }) if live => (crate::ui::icons::GUTTER_BP_INVALID, theme.warning),
+                _ => (crate::ui::icons::GUTTER_BREAKPOINT, theme.danger),
             };
             let mut decoration = LineDecoration::new(bp.line as usize).with_gutter_icon(icon, color).with_slot(area);
             if bp.enabled && !breakpoints.is_muted() && stopped != Some(bp.line as usize) {
@@ -3799,7 +3833,7 @@ impl LineDecorationProvider for Gutter {
         if let Some(line) = breakpoints.drop_in(&self.path).filter(|l| rows.contains(&(*l as usize))) {
             out.push(
                 LineDecoration::new(line as usize)
-                    .with_gutter_icon(crate::icons::GUTTER_BP_DISABLED, theme.muted_foreground)
+                    .with_gutter_icon(crate::ui::icons::GUTTER_BP_DISABLED, theme.muted_foreground)
                     .with_slot(area),
             );
         }
@@ -3808,7 +3842,7 @@ impl LineDecorationProvider for Gutter {
         for line in marked.into_iter().filter(|l| rows.contains(&(*l as usize))) {
             out.push(
                 LineDecoration::new(line as usize)
-                    .with_gutter_icon(crate::icons::GUTTER_BOOKMARK, look.accent)
+                    .with_gutter_icon(crate::ui::icons::GUTTER_BOOKMARK, look.accent)
                     .with_slot(area + 1),
             );
         }
@@ -3833,9 +3867,9 @@ pub fn install_gutter(
     state: &mut EditorState,
     path: PathBuf,
     breakpoints: Entity<Breakpoints>,
-    bookmarks: Entity<crate::bookmarks::Bookmarks>,
+    bookmarks: Entity<crate::navigate::bookmarks::Bookmarks>,
     debugger: Entity<Debugger>,
-    marks: Rc<crate::decor::Marks>,
+    marks: Rc<crate::edit::paint::decor::Marks>,
     language: &str,
     cx: &mut Context<EditorState>,
 ) {
@@ -3972,12 +4006,12 @@ impl DebugPanel {
         if self.classes.0 == text {
             return;
         }
-        let found = crate::loggerlinks::find(&text, &crate::links::find_links(&text));
+        let found = crate::exec::loggerlinks::find(&text, &crate::exec::links::find_links(&text));
         self.classes = (text.clone(), Vec::new());
         if found.is_empty() {
             return;
         }
-        let known = crate::loggerlinks::known(found, &self.debugger.read(cx).backend, cx);
+        let known = crate::exec::loggerlinks::known(found, &self.debugger.read(cx).backend, cx);
         cx.spawn(async move |this, cx| {
             let known = known.await;
             this.update(cx, |this, cx| {
@@ -4006,7 +4040,8 @@ impl DebugPanel {
         let memory_field =
             cx.new(|cx| InputState::new(window, cx).placeholder("Address or expression, such as 0x7ffd5a10 or bytes"));
         let goroutine_query = cx.new(|cx| InputState::new(window, cx).placeholder("Filter goroutines"));
-        let dump_query = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Filter threads")));
+        let dump_query =
+            cx.new(|cx| InputState::new(window, cx).placeholder(crate::app::locale::text("Filter threads")));
         let memory_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter classes"));
         let snapshot_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter snapshot classes"));
         let subscriptions = vec![
@@ -4218,7 +4253,7 @@ impl DebugPanel {
             };
             if view.label.is_empty() || view.label == *a { at } else { format!("{} at {at}", view.label) }
         });
-        let rows = view.block.as_ref().map(crate::memview::rows).unwrap_or_default();
+        let rows = view.block.as_ref().map(crate::debugger::memview::rows).unwrap_or_default();
         let lines = rows.into_iter().enumerate().map(|(i, (address, hex, text))| {
             div()
                 .debug_selector(move || format!("dbg-mem-row-{i}"))
@@ -4438,8 +4473,10 @@ impl Render for DebugPanel {
             self.console_scroll.scroll_to_bottom();
         }
         let status = match (live, stopped) {
-            (false, _) if self.debugger.read(cx).is_starting() => crate::locale::text("Starting\u{2026}").to_string(),
-            (false, _) if stopping => crate::locale::text("Stopping\u{2026}").to_string(),
+            (false, _) if self.debugger.read(cx).is_starting() => {
+                crate::app::locale::text("Starting\u{2026}").to_string()
+            }
+            (false, _) if stopping => crate::app::locale::text("Stopping\u{2026}").to_string(),
             (false, _) => {
                 finished_name.unwrap_or_else(|| "No debug session. Press Debug in the title bar (shift-F9).".into())
             }
@@ -4594,8 +4631,8 @@ impl Render for DebugPanel {
                             debugger.update(cx, |d, cx| d.close_menu(cx));
                             let target = ide_profiler::dotnet_diag::DotnetTarget::Debug { session: *session };
                             let show = |w: &mut Workspace, cx: &mut Context<Workspace>| match id {
-                                DOTNET_COUNTERS => crate::dotnetdiag::show_counters(w, target, name, cx),
-                                _ => crate::dotnetdiag::capture_heap(w, target, name, window, cx),
+                                DOTNET_COUNTERS => crate::lang::dotnet::dotnetdiag::show_counters(w, target, name, cx),
+                                _ => crate::lang::dotnet::dotnetdiag::capture_heap(w, target, name, window, cx),
                             };
                             workspace.as_ref().map(|w| w.update(cx, show));
                         } else if id == EVALUATE {
@@ -4774,7 +4811,7 @@ impl Render for DebugPanel {
                 let child = session.children.iter().find(|c| active == Some(c.0)).map(|c| c.1.clone());
                 let shown = active == Some(id) || child.is_some();
                 let processes = (shown && !session.children.is_empty()).then(|| {
-                    let label = child.unwrap_or_else(|| crate::locale::text("Processes").to_string());
+                    let label = child.unwrap_or_else(|| crate::app::locale::text("Processes").to_string());
                     let debugger = self.debugger.clone();
                     div()
                         .id(("dbg-processes", id.0 as usize))
@@ -5026,7 +5063,7 @@ impl Render for DebugPanel {
                             .flex_none()
                             .text_color(p.accent)
                             .hover(|s| s.underline())
-                            .child(crate::locale::text("View as Table"))
+                            .child(crate::app::locale::text("View as Table"))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
                                 debugger.update(cx, |d, cx| d.view_as_table(&DbgMenu::Variable(path.clone()), cx))
@@ -5217,7 +5254,7 @@ impl Render for DebugPanel {
                         _ => &[],
                     };
                     let printed = matches!(l.kind, Kind::Out | Kind::Err).then(|| l.text.clone());
-                    let color_of = |c| crate::term::default_color(c as usize, cx);
+                    let color_of = |c| crate::terminal::term::default_color(c as usize, cx);
                     let parts = rules.spans(&l.text, classes).into_iter().enumerate().map(|(n, span)| {
                         let look = span.look;
                         let part = div()
@@ -5243,7 +5280,7 @@ impl Render for DebugPanel {
                                 Link::Class { name, logged, .. } => {
                                     let window = Some(window.window_handle());
                                     let class = (name.clone(), logged.clone());
-                                    crate::loggerlinks::open(class, true, &workspace, window, &backend, cx);
+                                    crate::exec::loggerlinks::open(class, true, &workspace, window, &backend, cx);
                                 }
                                 Link::Plugin { run, .. } => {
                                     workspace.update(cx, |w, cx| w.run_plugin(run.clone(), cx)).ok();
@@ -5387,7 +5424,7 @@ impl Render for DebugPanel {
         };
         div()
             .when(self.tab == DebugTab::Console, |d| {
-                d.on_action(cx.listener(|this, _: &crate::run::ClearConsole, _, cx| {
+                d.on_action(cx.listener(|this, _: &crate::exec::run::ClearConsole, _, cx| {
                     this.debugger.update(cx, |d, cx| d.clear_console(cx))
                 }))
             })
@@ -5553,7 +5590,7 @@ mod tests {
 
     #[test]
     fn the_execution_point_has_an_arrow_only_in_the_languages_clion_and_rider_debug() {
-        let look = crate::theme::Palette::of(true);
+        let look = crate::ui::theme::Palette::of(true);
         for (language, icon) in [("rust", true), ("cpp", true), ("csharp", true), ("python", false), ("java", false)] {
             let point = super::execution_point(4, super::draws_arrow(language), 1, &look);
             assert_eq!((point.row(), point.background()), (4, Some(look.debug_line)), "{language}");
@@ -5666,7 +5703,7 @@ mod tests {
         DbgMenu, DebugSessionId, Kind, MAX_CONSOLE, Node, Session, flatten, label_entry, local_scopes, menu_rows,
         node_at,
     };
-    use crate::ctxpop::Row;
+    use crate::ui::ctxpop::Row;
     use ide_dap::DebugCapabilities;
 
     fn enabled(rows: &[Row]) -> Vec<(String, bool)> {

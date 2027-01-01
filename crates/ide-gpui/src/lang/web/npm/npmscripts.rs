@@ -3,11 +3,11 @@
 //! reads that list and never scans the disk or starts anything by itself: Enter or a double click runs a script,
 //! Debug starts it under the debugger, F4 opens its `package.json` at the script.
 
-use crate::ctxpop::{self, Row as MenuRow};
-use crate::icons;
-use crate::run::Run;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::exec::run::Run;
+use crate::shell::workspace::Workspace;
+use crate::ui::ctxpop::{self, Row as MenuRow};
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{Pos, host_path};
@@ -273,7 +273,7 @@ impl NpmPanel {
             let read = path.clone();
             let text = cx.background_executor().spawn(async move { std::fs::read_to_string(read).ok() }).await;
             let at = script.zip(text).and_then(|(script, text)| {
-                crate::targets::find("package.json", &text).into_iter().find(|t| t.name == script)
+                crate::exec::targets::find("package.json", &text).into_iter().find(|t| t.name == script)
             });
             this.update(cx, |_, cx| cx.emit(NpmEvent::Open(path, at.map(|t| Pos::new(t.row, 0))))).ok();
         })

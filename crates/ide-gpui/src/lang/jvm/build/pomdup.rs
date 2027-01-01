@@ -2,9 +2,9 @@
 //! duplicate dependency in Show Context Actions. The host resolves the coordinates with the POM's parents and profiles.
 
 use crate::backend::BackendEvent;
-use crate::editor::DocView;
-use crate::lsp::Slot;
-use crate::pyintent::{Carried, stamp};
+use crate::code::lsp::Slot;
+use crate::edit::editor::DocView;
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_build::maven::PomDuplicateDependency;
@@ -66,7 +66,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
             if !is_pom(&v.path) && !is_pom_text(&text) {
                 return None;
             }
-            crate::pommodel::check(v, cx);
+            crate::lang::jvm::build::pommodel::check(v, cx);
             let pom = v.path.to_string_lossy().into_owned();
             let task = provider.ask(&slot, text.len(), cx, |host, w, id, _| async move {
                 ide_host::ops::build::maven_duplicate_dependencies(&host, &w, pom, id).await
@@ -160,7 +160,7 @@ impl Fix {
     pub fn install(view: WeakEntity<DocView>, path: &Path, state: &mut EditorState) {
         if is_xml(path) {
             let providers = &mut state.lsp_mut().code_action_providers;
-            providers.push(std::rc::Rc::new(crate::pommodel::Fix { view: view.clone() }));
+            providers.push(std::rc::Rc::new(crate::lang::jvm::build::pommodel::Fix { view: view.clone() }));
             providers.push(std::rc::Rc::new(Fix { view }));
         }
     }
@@ -184,7 +184,7 @@ impl CodeActionProvider for Fix {
             // Show Quick Fixes asks from inside the view's own update: it is read once that is over.
             let found = cx.update(|cx| {
                 let v = view.upgrade()?.read(cx);
-                let profile = crate::inspections::profile_of(&v.backend.effective());
+                let profile = crate::code::analysis::inspections::profile_of(&v.backend.effective());
                 let off = profile.get(INSPECTION).is_some_and(|o| o.enabled == Some(false));
                 (!off && !v.read_only && v.pomdup.found.0 == stamp(&text)).then(|| v.pomdup.found.1.clone())
             });
@@ -197,7 +197,7 @@ impl CodeActionProvider for Fix {
                 let edits = vec![(gone.start, gone.end, String::new())];
                 let carried = Carried { stamp: stamp(&text), edits, select: (gone.start, gone.start), also: None };
                 Some(lsp_types::CodeAction {
-                    title: crate::locale::text("Remove duplicate dependency").to_string(),
+                    title: crate::app::locale::text("Remove duplicate dependency").to_string(),
                     kind: Some(lsp_types::CodeActionKind::QUICKFIX),
                     is_preferred: Some(true),
                     data: serde_json::to_value(carried).ok(),
@@ -216,7 +216,7 @@ impl CodeActionProvider for Fix {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        crate::pyintent::perform(state, action, window, cx);
+        crate::lang::py::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }

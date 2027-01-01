@@ -2,7 +2,7 @@
 //! `'` as entity references, and in HTML also the characters that have an HTML 4 entity name. Only text and attribute
 //! values change: markup, comments, CDATA, scripts, styles and the references already there stay as they are.
 
-use crate::actions::{Out, Sel};
+use crate::edit::actions::{Out, Sel};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::OnceLock;
@@ -214,7 +214,7 @@ pub fn encode(t: &str, sels: &[Sel], language: &str) -> Option<Out> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::actions::splice;
+    use crate::edit::actions::splice;
 
     fn all(t: &str, language: &str) -> String {
         encode(t, &[Sel { anchor: 0, head: t.len() }], language).map_or(t.to_owned(), |o| splice(t, &o.edits))

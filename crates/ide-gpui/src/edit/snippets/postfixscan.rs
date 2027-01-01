@@ -598,7 +598,7 @@ fn inside_literal(text: &str, at: usize, language: &str) -> bool {
 /// The key and expression before the caret, for the innermost expression.
 pub fn postfix_target(before: &str, language: &str) -> Option<Target> {
     if language == "php" {
-        return crate::phppostfix::targets(before).into_iter().next();
+        return crate::lang::php::phppostfix::targets(before).into_iter().next();
     }
     let line = line_of(before);
     let key = &before[before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_').len()..];
@@ -651,7 +651,7 @@ fn target(before: &str, key: &str, from: usize, language: &str) -> Target {
 /// behind it a parser may take it for something else: `a == b.if`).
 pub fn text_targets(before: &str, language: &str) -> Vec<Target> {
     if language == "php" {
-        return crate::phppostfix::targets(before);
+        return crate::lang::php::phppostfix::targets(before);
     }
     let Some(inner) = postfix_target(before, language) else { return Vec::new() };
     let key = inner.key.clone();

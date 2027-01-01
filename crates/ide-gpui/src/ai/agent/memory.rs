@@ -6,8 +6,8 @@
 
 use super::agents::{field, form_page};
 use super::{AgentPanel, AgentPanelEvent, icon_button};
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
@@ -353,8 +353,8 @@ impl AgentPanel {
             })
         };
         let prompt = Prompt {
-            title: crate::locale::message("Reset {agent}'s Memory", "agent", label),
-            body: crate::locale::message(
+            title: crate::app::locale::message("Reset {agent}'s Memory", "agent", label),
+            body: crate::app::locale::message(
                 "Delete the notes {agent} has learned in its auto-memory? This can't be undone.",
                 "agent",
                 label,
@@ -380,8 +380,12 @@ impl AgentPanel {
             })
         };
         let prompt = Prompt {
-            title: crate::locale::message("Delete {name}", "name", &state.entry.title),
-            body: crate::locale::message("Delete the file {path}?", "path", &state.entry.path.0.display().to_string()),
+            title: crate::app::locale::message("Delete {name}", "name", &state.entry.title),
+            body: crate::app::locale::message(
+                "Delete the file {path}?",
+                "path",
+                &state.entry.path.0.display().to_string(),
+            ),
             input: None,
             choices: vec![Choice::new("Delete", run).danger().primary(), Choice::cancel()],
         };
@@ -603,7 +607,11 @@ impl AgentPanel {
                     .gap_1()
                     .pt_1()
                     .cursor_pointer()
-                    .child(crate::icons::icon(if collapsed { "chevron-right" } else { "chevron-down" }, px(12.), cx))
+                    .child(crate::ui::icons::icon(
+                        if collapsed { "chevron-right" } else { "chevron-down" },
+                        px(12.),
+                        cx,
+                    ))
                     .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(title))
                     .child(
                         div()
@@ -829,7 +837,7 @@ impl AgentPanel {
             .min_w_0()
             .flex_1()
             .cursor_pointer()
-            .child(crate::icons::icon(if expanded { "chevron-down" } else { "chevron-right" }, px(12.), cx))
+            .child(crate::ui::icons::icon(if expanded { "chevron-down" } else { "chevron-right" }, px(12.), cx))
             .child(div().min_w_0().truncate().text_color(p.fg_strong).child(entry.title.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(page) = this.memory_page_mut()

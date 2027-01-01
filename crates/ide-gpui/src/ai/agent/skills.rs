@@ -5,7 +5,7 @@
 //! with its files and the static scan's warnings, and installs it for the user or the workspace.
 
 use super::{AgentPanel, AgentPanelEvent, icon_button};
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
@@ -542,7 +542,11 @@ impl AgentPanel {
                     .gap_1()
                     .pt_1()
                     .cursor_pointer()
-                    .child(crate::icons::icon(if collapsed { "chevron-right" } else { "chevron-down" }, px(12.), cx))
+                    .child(crate::ui::icons::icon(
+                        if collapsed { "chevron-right" } else { "chevron-down" },
+                        px(12.),
+                        cx,
+                    ))
                     .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(label))
                     .child(
                         div()
@@ -652,7 +656,7 @@ impl AgentPanel {
             .min_w_0()
             .flex_1()
             .cursor_pointer()
-            .child(crate::icons::icon(if expanded { "chevron-down" } else { "chevron-right" }, px(12.), cx))
+            .child(crate::ui::icons::icon(if expanded { "chevron-down" } else { "chevron-right" }, px(12.), cx))
             .child(div().min_w_0().truncate().text_color(p.fg_strong).child(name.clone()))
             .on_click(cx.listener(move |this, _, _, cx| {
                 if let Some(page) = this.skills_page_mut()

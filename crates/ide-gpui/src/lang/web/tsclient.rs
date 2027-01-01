@@ -4,9 +4,9 @@
 //! pieces on the clipboard, and Insert appends them to a project `.ts` file (new or existing) as one undoable edit,
 //! never replacing existing text.
 
-use crate::editor::DocView;
-use crate::editpreview::{self, Handlers, Row, Spec};
-use crate::prompt::{Choice, Level, Prompt};
+use crate::edit::editor::DocView;
+use crate::ui::editpreview::{self, Handlers, Row, Spec};
+use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
 use ide_core::Pos;
 use ide_host::ops::syntax::KotlinTsPreview;
@@ -102,7 +102,7 @@ impl DocView {
         }
         let at = {
             let state = self.state.read(cx);
-            crate::lsp::pos_at(state.text(), state.cursor())
+            crate::code::lsp::pos_at(state.text(), state.cursor())
         };
         let path = self.path.clone();
         let task = self.backend.call(cx, move |host, w| async move {

@@ -1,9 +1,9 @@
 //! Run devices: the ones plugins list (`contributes.devices`: simulators, emulators, phones) and the Android ones of
-//! the IDE itself (`crate::android::devices`). The provider that applies to a
+//! the IDE itself (`crate::lang::mobile::android::devices`). The provider that applies to a
 //! configuration, the device chosen for it per project, and what running on that device adds to the launch.
 
 use super::*;
-use crate::android::devices as android;
+use crate::lang::mobile::android::devices as android;
 use ide_host::plugins::commands::{plugin_device_prepare, plugin_device_providers, plugin_devices};
 use ide_host::plugins::devices::{Device, DeviceProvider};
 
@@ -246,10 +246,10 @@ impl Run {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             plugin_device_prepare(&host, &plugins, &w, plugin, id, on).await
         });
-        let text = crate::locale::message("Preparing {device}\u{2026}", "device", &device.name);
+        let text = crate::app::locale::message("Preparing {device}\u{2026}", "device", &device.name);
         let workspace = self.workspace.clone();
         cx.spawn(async move |_, cx| {
-            workspace.update(cx, |w, cx| w.notify(crate::prompt::Level::Info, text, cx)).ok();
+            workspace.update(cx, |w, cx| w.notify(crate::ui::prompt::Level::Info, text, cx)).ok();
             device.id = task.await.map_err(|e| e.message)?;
             Ok((provider, device))
         })
@@ -275,13 +275,13 @@ impl Run {
                 // Its state (offline, unauthorized) is what the run then fails with.
                 (Some(serial), None) => serial,
                 (None, None) => {
-                    return Err(crate::locale::message("{device} is disconnected", "device", &device.name));
+                    return Err(crate::app::locale::message("{device} is disconnected", "device", &device.name));
                 }
                 (serial, Some(name)) => {
                     let name = name.to_owned();
                     this.update(cx, |this, cx| {
-                        let text = crate::locale::message("Preparing {device}\u{2026}", "device", &device.name);
-                        this.workspace.update(cx, |w, cx| w.notify(crate::prompt::Level::Info, text, cx)).ok();
+                        let text = crate::app::locale::message("Preparing {device}\u{2026}", "device", &device.name);
+                        this.workspace.update(cx, |w, cx| w.notify(crate::ui::prompt::Level::Info, text, cx)).ok();
                         this.boot(name, serial.is_none().then_some(false), project, cx)
                     })
                     .map_err(gone)?
@@ -370,8 +370,8 @@ impl Run {
                     return;
                 }
                 if let Err(why) = result {
-                    let text = format!("{}. {why}", crate::locale::message(failed, "device", &device));
-                    this.workspace.update(cx, |w, cx| w.notify(crate::prompt::Level::Error, text, cx)).ok();
+                    let text = format!("{}. {why}", crate::app::locale::message(failed, "device", &device));
+                    this.workspace.update(cx, |w, cx| w.notify(crate::ui::prompt::Level::Error, text, cx)).ok();
                 }
                 if let Some(provider) = this.devices.android.clone() {
                     this.list_devices_of(provider, cx);
@@ -414,7 +414,7 @@ impl Run {
 }
 
 pub fn prepare_failed(config: &str, why: &str) -> String {
-    format!("{} {why}", crate::locale::message("Cannot prepare the device for '{config}'.", "config", config))
+    format!("{} {why}", crate::app::locale::message("Cannot prepare the device for '{config}'.", "config", config))
 }
 
 impl RunBar {
@@ -427,13 +427,13 @@ impl RunBar {
         let listed = run.devices.lists.get(&key(provider)).and_then(|l| l.devices.as_ref());
         let gone = chosen.filter(|d| listed.is_some_and(|l| l.iter().all(|x| x.id != d.id)));
         let tip = match (run.runs_on_no_device(), gone) {
-            (Some(c), _) => Some(crate::locale::message("{name} doesn't run on a device", "name", &c.name)),
-            (_, Some(d)) => Some(crate::locale::message("{device} is disconnected", "device", &d.name)),
+            (Some(c), _) => Some(crate::app::locale::message("{name} doesn't run on a device", "name", &c.name)),
+            (_, Some(d)) => Some(crate::app::locale::message("{device} is disconnected", "device", &d.name)),
             _ => None,
         };
-        let name = chosen.map_or_else(|| crate::locale::text("Select Device").to_string(), |d| d.name.clone());
+        let name = chosen.map_or_else(|| crate::app::locale::text("Select Device").to_string(), |d| d.name.clone());
         let muted = tip.is_some();
-        Some((name, tip.unwrap_or_else(|| crate::locale::text("Run Device").to_string()), muted))
+        Some((name, tip.unwrap_or_else(|| crate::app::locale::text("Run Device").to_string()), muted))
     }
 
     pub(super) fn plugin_device_popup(&self, frame: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -451,7 +451,7 @@ impl RunBar {
             .get(&key(&provider))
             .filter(|d| devices.as_ref().is_some_and(|l| l.iter().all(|x| x.id != d.id)));
         let gone = gone.map(|d| Device {
-            detail: Some(crate::locale::text("Disconnected").to_string()),
+            detail: Some(crate::app::locale::text("Disconnected").to_string()),
             running: false,
             ..d.clone()
         });
@@ -473,7 +473,7 @@ impl RunBar {
                 let (id, provider) = (d.id.clone(), provider.clone());
                 let icon = (selected.as_ref() == Some(&d.id)).then_some("check");
                 let row_id = SharedString::from(format!("run-device-{id}"));
-                let row = crate::titlebar::popup_row(row_id, icon, d.name.clone(), d.detail.clone(), cx)
+                let row = crate::shell::titlebar::popup_row(row_id, icon, d.name.clone(), d.detail.clone(), cx)
                     .when(icon.is_none(), |r| r.pl(px(16.) + metrics::ICON))
                     .debug_selector(move || format!("run-device-{id}"))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -487,10 +487,10 @@ impl RunBar {
         if let Some(error) = error {
             frame = frame.child(note(error.into()));
         } else if devices.is_some_and(|d| d.is_empty()) {
-            frame = frame.child(note(crate::locale::text("No devices found")));
+            frame = frame.child(note(crate::app::locale::text("No devices found")));
         }
         if let Some(why) = avd_error {
-            let why = crate::locale::message("Virtual devices unavailable: {error}", "error", &why);
+            let why = crate::app::locale::message("Virtual devices unavailable: {error}", "error", &why);
             frame = frame.child(note(why.into()).text_size(metrics::fs_small()));
         }
         if android::is_builtin(&provider) {
@@ -501,25 +501,26 @@ impl RunBar {
                 ("Stop Emulator", can_stop, Box::new(android::StopEmulator)),
                 ("Pair Devices Using Wi-Fi\u{2026}", true, Box::new(android::PairDevices)),
             ];
-            frame = frame.child(crate::titlebar::popup_rule(cx));
+            frame = frame.child(crate::shell::titlebar::popup_rule(cx));
             for (label, _, action) in actions.into_iter().filter(|a| a.1) {
                 let id = action.name();
-                let row = crate::titlebar::popup_row(id, None, crate::locale::text(label).to_string(), None, cx)
-                    .pl(px(16.) + metrics::ICON)
-                    .debug_selector(move || id.to_owned())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.menu = None;
-                        window.dispatch_action(action.boxed_clone(), cx);
-                        cx.notify();
-                    }));
+                let row =
+                    crate::shell::titlebar::popup_row(id, None, crate::app::locale::text(label).to_string(), None, cx)
+                        .pl(px(16.) + metrics::ICON)
+                        .debug_selector(move || id.to_owned())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.menu = None;
+                            window.dispatch_action(action.boxed_clone(), cx);
+                            cx.notify();
+                        }));
                 frame = frame.child(row);
             }
         }
         let label = if loading { "Refreshing\u{2026}" } else { "Refresh Devices" };
-        let refresh = crate::titlebar::popup_row("run-devices-refresh", Some("refresh"), label.into(), None, cx)
+        let refresh = crate::shell::titlebar::popup_row("run-devices-refresh", Some("refresh"), label.into(), None, cx)
             .debug_selector(|| "run-devices-refresh".into())
             .on_click(cx.listener(|this, _, _, cx| this.run.update(cx, |r, cx| r.list_devices(cx))));
-        frame.child(crate::titlebar::popup_rule(cx)).child(refresh)
+        frame.child(crate::shell::titlebar::popup_rule(cx)).child(refresh)
     }
 }
 

@@ -4,7 +4,7 @@
 //! Pull Requests window, or the plugin that opened the diff), which hands the threads back once it has them.
 
 use super::DiffTab;
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -378,12 +378,12 @@ impl DiffTab {
         let review = self.review.as_mut()?;
         for thread in review.threads.iter().filter(|t| t.can_reply) {
             review.replies.entry(thread.id).or_insert_with(|| {
-                cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Reply\u{2026}")))
+                cx.new(|cx| InputState::new(window, cx).placeholder(crate::app::locale::text("Reply\u{2026}")))
             });
         }
         if let Some(Draft { input: input @ None, .. }) = review.draft.as_mut() {
             let field =
-                cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Add a comment\u{2026}")));
+                cx.new(|cx| InputState::new(window, cx).placeholder(crate::app::locale::text("Add a comment\u{2026}")));
             let focus = field.read(cx).focus_handle(cx);
             window.focus(&focus, cx);
             *input = Some(field);
@@ -447,7 +447,10 @@ impl DiffTab {
 /// The lines of a thread on several.
 fn thread_lines(thread: &ReviewThread) -> Option<String> {
     let (from, to) = thread.start.zip(thread.line).filter(|(from, to)| from < to)?;
-    Some(crate::locale::messages("Lines {from}\u{2013}{to}", &[("from", &from.to_string()), ("to", &to.to_string())]))
+    Some(crate::app::locale::messages(
+        "Lines {from}\u{2013}{to}",
+        &[("from", &from.to_string()), ("to", &to.to_string())],
+    ))
 }
 
 fn comment(c: &ReviewComment, p: &theme::Palette) -> Div {
@@ -497,14 +500,14 @@ fn field(
             Button::new(SharedString::from(format!("review-post-{}", thread.unwrap_or(0))))
                 .small()
                 .primary()
-                .label(crate::locale::text(action))
+                .label(crate::app::locale::text(action))
                 .disabled(posting)
                 .on_click(move |_, window, cx| {
                     post.update(cx, |t, cx| t.post_review(thread, window, cx)).ok();
                 }),
         )
         .when(cancel, |d| {
-            d.child(Button::new("review-cancel").small().label(crate::locale::text("Cancel")).on_click(
+            d.child(Button::new("review-cancel").small().label(crate::app::locale::text("Cancel")).on_click(
                 move |_, _, cx| {
                     me.update(cx, |t, cx| if thread.is_some() { t.cancel_edit(cx) } else { t.cancel_comment(cx) }).ok();
                 },
@@ -545,7 +548,7 @@ fn render_note(note: &Note, me: WeakEntity<DiffTab>, posting: bool, error: Optio
                 Button::new(SharedString::from(format!("review-{name}-{id}")))
                     .small()
                     .ghost()
-                    .label(crate::locale::text(label))
+                    .label(crate::app::locale::text(label))
                     .disabled(posting)
             };
             error(frame(key).children(thread_lines(thread).map(|l| div().text_color(p.fg_muted).child(l))))
@@ -586,7 +589,7 @@ fn render_note(note: &Note, me: WeakEntity<DiffTab>, posting: bool, error: Optio
                     Button::new(SharedString::from(format!("review-resolve-{id}")))
                         .small()
                         .ghost()
-                        .label(crate::locale::text(label))
+                        .label(crate::app::locale::text(label))
                         .disabled(posting)
                         .on_click(move |_, window, cx| {
                             owner.update(cx, |t, cx| t.set_resolved(id, !resolved, window, cx)).ok();

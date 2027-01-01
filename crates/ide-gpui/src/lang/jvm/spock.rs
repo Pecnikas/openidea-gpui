@@ -2,7 +2,7 @@
 //! the classes holding them. Spock tells a feature from a helper method by its blocks, so a feature here is a method
 //! with a `given:`, `when:`, `expect:`… label in its body, whichever base specification the class extends.
 
-use crate::targets::{Kind, Target};
+use crate::exec::targets::{Kind, Target};
 use regex::Regex;
 use std::sync::LazyLock;
 

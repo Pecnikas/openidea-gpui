@@ -2,7 +2,7 @@
 //! project. Kept in the app data of this computer, never in the project's shared settings.
 
 use crate::backend::Backend;
-use crate::prompt::{Level, Overlay};
+use crate::ui::prompt::{Level, Overlay};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

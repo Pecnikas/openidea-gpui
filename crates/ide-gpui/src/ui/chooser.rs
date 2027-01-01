@@ -2,8 +2,8 @@
 //! New from Template). Up, Down and Escape are the quick open's keys; Enter picks the selected row, or the typed
 //! text when the list allows free text and nothing matches.
 
-use crate::quick::{QuickClose, QuickDown, QuickUp, TickRow};
-use crate::theme::{self, metrics};
+use crate::ui::quick::{QuickClose, QuickDown, QuickUp, TickRow};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::checkbox::Checkbox;
@@ -145,8 +145,8 @@ fn scored(items: &[Item], query: &str, rank: impl Fn(usize) -> usize) -> Vec<usi
             if query.is_empty() {
                 return Some((0, i));
             }
-            let label = crate::fuzzy::fuzzy(query, &item.label).map(|m| m.score);
-            let detail = crate::fuzzy::fuzzy(query, &item.detail).map(|m| m.score - 1000);
+            let label = crate::ui::fuzzy::fuzzy(query, &item.label).map(|m| m.score);
+            let detail = crate::ui::fuzzy::fuzzy(query, &item.detail).map(|m| m.score - 1000);
             label.or(detail).map(|s| (s, i))
         })
         .collect();
@@ -566,7 +566,7 @@ impl Render for Chooser {
                             .pt_1()
                             .text_size(metrics::fs_small())
                             .text_color(p.fg_muted)
-                            .child(crate::locale::text(title))
+                            .child(crate::app::locale::text(title))
                             .into_any_element(),
                     );
                 }
@@ -592,7 +592,7 @@ impl Render for Chooser {
                             .as_ref()
                             .map(|t| Checkbox::new(("chooser-tick", row)).checked(t.contains(&i)).tab_stop(false)),
                     )
-                    .children(item.icon.map(|name| crate::icons::icon(name, metrics::ICON, cx)))
+                    .children(item.icon.map(|name| crate::ui::icons::icon(name, metrics::ICON, cx)))
                     .child(div().flex_none().child(item.label.clone()))
                     .child(
                         div()
@@ -627,13 +627,13 @@ impl Render for Chooser {
             let button = |label: &'static str| {
                 Button::new("chooser-more")
                     .small()
-                    .label(crate::locale::text(label))
+                    .label(crate::app::locale::text(label))
                     .debug_selector(|| "chooser-more".into())
                     .on_click(cx.listener(|this, _, _, cx| this.load_more(cx)))
             };
             let row = div().px_1().flex().items_center().gap_2().text_size(metrics::fs_small()).text_color(p.fg_muted);
             Some(match (&paged.error, &paged.next) {
-                _ if self.fetching.is_some() => row.child(crate::locale::text("Searching\u{2026}")),
+                _ if self.fetching.is_some() => row.child(crate::app::locale::text("Searching\u{2026}")),
                 (Some(e), _) => {
                     let text = div().flex_1().min_w_0().truncate().text_color(p.danger).child(e.clone());
                     row.child(text).child(button("Retry"))
@@ -649,12 +649,12 @@ impl Render for Chooser {
                 .text_color(p.fg_muted)
                 .flex()
                 .justify_between()
-                .child(crate::locale::text("Tab ticks a row, Enter confirms"))
+                .child(crate::app::locale::text("Tab ticks a row, Enter confirms"))
                 // Ticked rows of an earlier search are not on screen.
                 .children(
                     self.paged
                         .as_ref()
-                        .map(|_| crate::locale::message("{count} selected", "count", &ticked.len().to_string())),
+                        .map(|_| crate::app::locale::message("{count} selected", "count", &ticked.len().to_string())),
                 )
         });
         let list = div()
@@ -737,8 +737,8 @@ mod tests {
     fn an_item_with_its_own_query_shows_only_for_it() {
         let items = [
             Item::new("make open"),
-            Item::new("tokio").detail("/src/tokio").any_case().when_typed(crate::runany::open_filter),
-            Item::new("acme").detail("/src/acme").any_case().when_typed(crate::runany::open_filter),
+            Item::new("tokio").detail("/src/tokio").any_case().when_typed(crate::exec::runany::open_filter),
+            Item::new("acme").detail("/src/acme").any_case().when_typed(crate::exec::runany::open_filter),
         ];
         assert_eq!(filter(&items, "", None), [0]);
         assert_eq!(filter(&items, "tok", None), Vec::<usize>::new());

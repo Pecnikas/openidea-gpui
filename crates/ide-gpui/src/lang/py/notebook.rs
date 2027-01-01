@@ -2,9 +2,9 @@
 //! their outputs below them, and the Jupyter Variables tool window lists the values of the kernel.
 
 use crate::backend::{Backend, BackendEvent};
-use crate::lsp::cells::CellProvider;
-use crate::lsp::{self, Intel, IntelEvent};
-use crate::theme::{self, metrics};
+use crate::code::lsp::cells::CellProvider;
+use crate::code::lsp::{self, Intel, IntelEvent};
+use crate::ui::theme::{self, metrics};
 use base64::Engine as _;
 use futures::channel::mpsc::unbounded;
 use futures::channel::oneshot;
@@ -390,9 +390,9 @@ impl NotebookView {
     ) -> Entity<EditorState> {
         let code = cell.cell_type == "code";
         let id = if code { "python" } else { "markdown" };
-        let language = crate::syntax::grammar_of(&self.backend.host, id);
+        let language = crate::edit::paint::syntax::grammar_of(&self.backend.host, id);
         // No text editor of the language may have been opened yet.
-        crate::indent::install_editing(&self.backend.host, id, &language, cx);
+        crate::edit::indent::install_editing(&self.backend.host, id, &language, cx);
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .line_number(false)
@@ -438,9 +438,9 @@ impl NotebookView {
     fn set_indent(&self, editor: &Entity<EditorState>, code: bool, cx: &mut App) {
         let language = if code { "python" } else { "markdown" };
         let settings = self.backend.effective();
-        let known = crate::indent::convention(&self.backend.host, language);
-        let detected = crate::indent::detect(editor.read(cx).value().as_ref());
-        let indent = crate::indent::effective(&settings, language, known, None, detected);
+        let known = crate::edit::indent::convention(&self.backend.host, language);
+        let detected = crate::edit::indent::detect(editor.read(cx).value().as_ref());
+        let indent = crate::edit::indent::effective(&settings, language, known, None, detected);
         editor.update(cx, |state, cx| {
             state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
         });
@@ -456,7 +456,7 @@ impl NotebookView {
         let uri = ide_lsp::cell_uri(&snapshot.path, cell);
         let items = self.intel.read(cx).diagnostics_for(Path::new(&uri));
         let diags = lsp::diags_in(editor.read(cx).text(), &items);
-        crate::editor::show_diags(editor, diags.clone(), cx);
+        crate::edit::editor::show_diags(editor, diags.clone(), cx);
         self.diags.insert(cell.to_owned(), diags);
     }
 
@@ -468,7 +468,7 @@ impl NotebookView {
                 d.range = lsp::shift(d.range.clone(), edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             }
         }
-        crate::editor::show_diags(editor, diags.clone(), cx);
+        crate::edit::editor::show_diags(editor, diags.clone(), cx);
     }
 
     /// Whether `snapshot` is older than the one held.
@@ -977,9 +977,9 @@ impl NotebookView {
     fn timing(&self, cell: &ide_notebook::NotebookCell, cx: &App) -> Option<AnyElement> {
         let p = *theme::palette(cx);
         let (icon, text, tip) = if let Some((_, since)) = self.executing.as_ref().filter(|(id, _)| *id == cell.id) {
-            (None, format!("{}: {}", crate::locale::text("Running"), clock(since.elapsed())), None)
+            (None, format!("{}: {}", crate::app::locale::text("Running"), clock(since.elapsed())), None)
         } else if self.queued.contains(&cell.id) {
-            (Some("clock"), crate::locale::text("Queued").to_string(), None)
+            (Some("clock"), crate::app::locale::text("Queued").to_string(), None)
         } else {
             let (ms, ended) = last_run(&cell.metadata)?;
             let reply = cell.metadata["execution"]["shell.execute_reply"].as_str();
@@ -989,8 +989,8 @@ impl NotebookView {
                 || cell.outputs.iter().any(|o| o.get("output_type").and_then(Value::as_str) == Some("error"));
             let icon = if failed { Some("error") } else { seen.map(|_| "success") };
             let ended = ended.to_zoned(jiff::tz::TimeZone::system()).strftime("%Y-%m-%d %H:%M:%S");
-            let label = crate::locale::text(if failed { "Failed at" } else { "Executed at" });
-            (icon, crate::testtree::format_duration(ms), Some(format!("{label} {ended}")))
+            let label = crate::app::locale::text(if failed { "Failed at" } else { "Executed at" });
+            (icon, crate::testing::testtree::format_duration(ms), Some(format!("{label} {ended}")))
         };
         let selector = format!("nb-time-{}", cell.id);
         Some(
@@ -1003,7 +1003,7 @@ impl NotebookView {
                 .gap_1()
                 .text_size(metrics::fs_small())
                 .text_color(p.fg_muted)
-                .children(icon.map(|i| crate::icons::icon(i, metrics::fs_small(), cx)))
+                .children(icon.map(|i| crate::ui::icons::icon(i, metrics::fs_small(), cx)))
                 .child(text)
                 .when_some(tip, |d, tip| d.tooltip(theme::tooltip(tip)))
                 .into_any_element(),
@@ -1037,7 +1037,7 @@ impl NotebookView {
                 })
                 .text_size(metrics::fs_small())
                 .text_color(p.fg_muted)
-                .child(crate::locale::text(OUTPUT_TRUNCATED))
+                .child(crate::app::locale::text(OUTPUT_TRUNCATED))
         });
         div()
             .id(SharedString::from(format!("nb-cell-{}", cell.id)))
@@ -1090,8 +1090,8 @@ impl NotebookView {
                                 .small()
                                 .h(height)
                                 .bordered(false)
-                                .text_size(crate::viewopts::code_size())
-                                .line_height(crate::viewopts::code_line_height())
+                                .text_size(crate::shell::viewopts::code_size())
+                                .line_height(crate::shell::viewopts::code_line_height())
                                 .aria_label(if code { "Code cell" } else { "Markdown cell" }),
                         )
                     }))
@@ -1120,7 +1120,7 @@ impl NotebookView {
 fn cell_height(editor: &Entity<EditorState>, cx: &App) -> Pixels {
     let map = editor.read(cx).display_map();
     let rows = map.wrap_row_count().max(map.buffer_line_count()).clamp(1, 40);
-    crate::viewopts::code_line_height() * rows as f32 + Size::Small.input_py() * 2.
+    crate::shell::viewopts::code_line_height() * rows as f32 + Size::Small.input_py() * 2.
 }
 
 fn output(cell: &str, i: usize, out: Output, cx: &App) -> AnyElement {
@@ -1256,8 +1256,8 @@ impl Render for NotebookView {
                 Button::new("nb-more")
                     .debug_selector(|| "nb-more".into())
                     .small()
-                    .label(crate::locale::text("More"))
-                    .tooltip(crate::locale::text("Split, merge and run several cells"))
+                    .label(crate::app::locale::text("More"))
+                    .tooltip(crate::app::locale::text("Split, merge and run several cells"))
                     .disabled(!loaded || running || self.selected.is_none())
                     .on_click(cx.listener(|this, e: &ClickEvent, _, cx| this.open_menu(e.position(), cx))),
             )
@@ -1303,7 +1303,7 @@ impl Render for NotebookView {
             .bg(p.island)
             .text_size(metrics::fs_ui())
             .text_color(p.fg)
-            .on_action(cx.listener(|this, _: &crate::workspace::Save, window, cx| this.save(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::workspace::Save, window, cx| this.save(window, cx)))
             .on_action(cx.listener(|this, _: &RunCell, window, cx| this.run_selected(window, cx)))
             .on_action(cx.listener(|this, _: &RunCellAndSelectBelow, window, cx| this.run_and_select_below(window, cx)))
             .on_action(cx.listener(|this, _: &RunAllCells, window, cx| this.run_all(window, cx)))
@@ -1316,7 +1316,7 @@ impl Render for NotebookView {
             .on_action(cx.listener(|this, _: &RestartKernel, window, cx| this.restart(window, cx)))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| {
                 let focused = this.editors.values().find(|e| e.read(cx).focus_handle(cx).is_focused(window)).cloned();
-                if focused.is_some_and(|e| crate::lsp::cells::accept_on_tab(&e, window, cx)) {
+                if focused.is_some_and(|e| crate::code::lsp::cells::accept_on_tab(&e, window, cx)) {
                     cx.stop_propagation();
                 }
             }))

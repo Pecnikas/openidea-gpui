@@ -15,8 +15,8 @@ pub mod share;
 pub mod snippet;
 
 use crate::backend::Backend;
-use crate::theme::{self, Palette};
-use crate::workspace::ToolId;
+use crate::shell::workspace::ToolId;
+use crate::ui::theme::{self, Palette};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::*;
@@ -73,11 +73,11 @@ fn no_account(tool: ToolId, gitlab: &Entity<GitLab>, focus: &FocusHandle, cx: &A
         .justify_center()
         .gap(px(8.))
         .text_color(p.fg_muted)
-        .child(crate::locale::text(text))
+        .child(crate::app::locale::text(text))
         .child(
             Button::new("gitlab-open-accounts")
                 .small()
-                .label(crate::locale::text("GitLab Accounts\u{2026}"))
+                .label(crate::app::locale::text("GitLab Accounts\u{2026}"))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowAccounts), cx)),
         )
         .into_any_element()
@@ -95,19 +95,20 @@ fn accounts_button(close: impl Fn(&mut App) + 'static) -> AnyElement {
     div()
         .debug_selector(|| "gitlab-add-account".to_owned())
         .child(
-            Button::new("gitlab-add-account").primary().label(crate::locale::text("GitLab Accounts\u{2026}")).on_click(
-                move |_, window, cx| {
+            Button::new("gitlab-add-account")
+                .primary()
+                .label(crate::app::locale::text("GitLab Accounts\u{2026}"))
+                .on_click(move |_, window, cx| {
                     close(cx);
                     window.dispatch_action(Box::new(ShowAccounts), cx)
-                },
-            ),
+                }),
         )
         .into_any_element()
 }
 
 pub struct GitLab {
     pub backend: Backend,
-    pub editors: Entity<crate::editor::EditorArea>,
+    pub editors: Entity<crate::edit::editor::EditorArea>,
     pub list: AccountList,
     /// The project's GitLab project, if an account serves one of its remotes.
     pub link: Option<ProjectLink>,
@@ -120,7 +121,7 @@ pub struct GitLab {
 }
 
 impl GitLab {
-    pub fn new(backend: Backend, editors: Entity<crate::editor::EditorArea>, cx: &mut Context<Self>) -> Self {
+    pub fn new(backend: Backend, editors: Entity<crate::edit::editor::EditorArea>, cx: &mut Context<Self>) -> Self {
         let titles = cx.new(|_| references::RefTitles::default());
         let mut this = Self {
             backend,

@@ -4,7 +4,7 @@
 
 mod specs;
 
-use crate::targets::{Kind, Target};
+use crate::exec::targets::{Kind, Target};
 use regex::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -341,7 +341,7 @@ fn task(target: &Target, text: &str) -> Option<String> {
         // MUnit 1.0 cuts `--tests` names at `(`. Its full-name glob keeps punctuation except for `*`.
         Select::Munit(name) if !name.contains('*') => quoted(&format!("{class}.{name}")),
         Select::Junit(name) | Select::Munit(name) if !name.contains([',', '(']) => {
-            quoted(&format!("--tests=^{}$", crate::testtree::escape_regex(&name)))
+            quoted(&format!("--tests=^{}$", crate::testing::testtree::escape_regex(&name)))
         }
         Select::Junit(_) | Select::Munit(_) => return None,
     };

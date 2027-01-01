@@ -5,8 +5,8 @@
 //! Cmd+click opens a crate's source.
 
 use crate::backend::Backend;
-use crate::icons;
-use crate::theme::{self, metrics};
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -106,7 +106,7 @@ pub fn lock_graph(lock: &str) -> Vec<Locked> {
 /// Where the cargo home at `home` unpacked a registry crate: in the folder of its registry's host
 /// (`registry/src/index.crates.io-<hash>`), else, for a mirror that replaces the source, wherever it is.
 fn registry_source(home: &Path, locked: &Locked) -> Option<PathBuf> {
-    let found = crate::modules::registry_sources(home, &[(locked.name.clone(), locked.version.clone())]);
+    let found = crate::project::modules::registry_sources(home, &[(locked.name.clone(), locked.version.clone())]);
     let url = locked.source.split_once('+').map_or("", |(_, url)| url);
     let host = url.split_once("://").map_or(url, |(_, rest)| rest).split(['/', ':']).next().unwrap_or("");
     let of_host = |d: &PathBuf| {
@@ -447,7 +447,7 @@ impl CargoPanel {
     fn source_of(&self, index: usize) -> Option<PathBuf> {
         let locked = self.lock.get(index)?;
         let dir = if locked.registry {
-            registry_source(&crate::modules::Caches::from_env().cargo_home?, locked)?
+            registry_source(&crate::project::modules::Caches::from_env().cargo_home?, locked)?
         } else {
             let w = self.workspace()?;
             w.packages.iter().find(|p| p.name == locked.name)?.manifest.parent()?.to_path_buf()
@@ -940,7 +940,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         assert_eq!(config(0).args, ["run", "-p", "app", "--bin", "tool", "--features", "app/tls"]);
         assert_eq!(config(1).args, ["build", "-p", "app", "--lib"]);
         assert!(config(2).is_test && config(2).args == ["test", "-p", "app", "--test", "it"]);
-        assert!(crate::targets::takes_cargo_options(&config(0)));
+        assert!(crate::exec::targets::takes_cargo_options(&config(0)));
     }
 
     #[test]
@@ -958,7 +958,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
         let p = package();
         for t in [0, 2] {
             let config = target_config(Path::new("/w"), &p, &p.targets[t]);
-            assert!(crate::launch::launch_config(&config, "/w").is_ok(), "{}", config.name);
+            assert!(crate::exec::launch::launch_config(&config, "/w").is_ok(), "{}", config.name);
         }
     }
 
@@ -966,7 +966,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
     fn the_command_line_runs_as_typed_and_keeps_a_history() {
         let c = command_config(Path::new("/w"), "cargo +nightly test --doc -- \"a b\"").unwrap();
         assert_eq!(c.args, ["+nightly", "test", "--doc", "--", "a b"]);
-        assert!(c.is_test && !crate::targets::takes_cargo_options(&c));
+        assert!(c.is_test && !crate::exec::targets::takes_cargo_options(&c));
         assert!(command_config(Path::new("/w"), "  ").is_none());
         let mut history = vec!["build".to_owned(), "test".into()];
         remember(&mut history, "build");

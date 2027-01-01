@@ -1,9 +1,9 @@
 //! Generate (Alt+Insert) in a PHP class or trait: Constructor, Getters, Setters and Implement Methods. The code is
 //! read and written by `ide_language`.
 
-use crate::actions::{Out, Sel};
-use crate::editor::DocView;
-use crate::prompt::Level;
+use crate::edit::actions::{Out, Sel};
+use crate::edit::editor::DocView;
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_language::{PhpClass, PhpGenerator};
 
@@ -30,7 +30,7 @@ pub fn entries(class: &PhpClass) -> Vec<lsp_types::CodeAction> {
         .iter()
         .filter(|(_, what)| wanted(class, *what))
         .map(|(label, _)| lsp_types::CodeAction {
-            title: crate::locale::text(label).to_string(),
+            title: crate::app::locale::text(label).to_string(),
             kind: Some(KIND.into()),
             ..Default::default()
         })
@@ -38,8 +38,9 @@ pub fn entries(class: &PhpClass) -> Vec<lsp_types::CodeAction> {
 }
 
 pub fn entry(action: &lsp_types::CodeAction) -> Option<PhpGenerator> {
-    (action.kind.as_ref()?.as_str() == KIND)
-        .then(|| LABELS.iter().find(|(label, _)| crate::locale::text(label) == action.title).map(|(_, what)| *what))?
+    (action.kind.as_ref()?.as_str() == KIND).then(|| {
+        LABELS.iter().find(|(label, _)| crate::app::locale::text(label) == action.title).map(|(_, what)| *what)
+    })?
 }
 
 fn title(what: PhpGenerator) -> &'static str {
@@ -70,7 +71,12 @@ pub fn run(view: &mut DocView, what: PhpGenerator, window: &mut Window, cx: &mut
         };
         let caret = range.start + new.trim_end().len();
         view.state.update(cx, |s, cx| {
-            crate::actions::apply(s, Out { edits: vec![(range, new)], sels: vec![Sel::caret(caret)] }, window, cx);
+            crate::edit::actions::apply(
+                s,
+                Out { edits: vec![(range, new)], sels: vec![Sel::caret(caret)] },
+                window,
+                cx,
+            );
         });
     };
     if rows.is_empty() {
@@ -78,6 +84,6 @@ pub fn run(view: &mut DocView, what: PhpGenerator, window: &mut Window, cx: &mut
     }
     let constructor = what == PhpGenerator::Constructor;
     let checked = what != PhpGenerator::MagicMethods;
-    let title = crate::locale::text(title(what));
-    crate::fieldchooser::open(view, title.to_string().into(), rows, (checked, !constructor), write, window, cx);
+    let title = crate::app::locale::text(title(what));
+    crate::ui::fieldchooser::open(view, title.to_string().into(), rows, (checked, !constructor), write, window, cx);
 }

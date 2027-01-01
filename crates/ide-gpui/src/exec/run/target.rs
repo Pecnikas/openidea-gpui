@@ -86,11 +86,11 @@ impl RunOn {
 
     /// The choices: the value stored, its label.
     fn choices(&self) -> Vec<(Option<String>, String)> {
-        let text = |t: &'static str| crate::locale::text(t).to_string();
+        let text = |t: &'static str| crate::app::locale::text(t).to_string();
         let mut choices = vec![(None, text("Default run target")), (Some(String::new()), text("Local machine"))];
         choices.extend(self.targets.iter().map(|(id, name)| (Some(id.clone()), name.clone())));
         if let Some(id) = self.target.as_ref().filter(|id| !choices.iter().any(|(c, _)| c.as_ref() == Some(id))) {
-            choices.push((self.target.clone(), crate::locale::message("{name} (missing)", "name", id)));
+            choices.push((self.target.clone(), crate::app::locale::message("{name} (missing)", "name", id)));
         }
         choices
     }
@@ -238,7 +238,7 @@ impl ConfigForm {
             .into_iter()
             .map(|(port, names)| {
                 let names = names.into_iter().collect::<Vec<_>>().join(", ");
-                let text = crate::locale::message("Host port {port} is also published by {names}.", "port", &port);
+                let text = crate::app::locale::message("Host port {port} is also published by {names}.", "port", &port);
                 text.replace("{names}", &names)
             })
             .collect()
@@ -257,7 +257,7 @@ impl ConfigForm {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::locale::text(label)))
+                .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::app::locale::text(label)))
                 .child(div().flex_1().min_w_0().child(field))
         };
         let small = |text: String| div().pl(px(138.)).text_color(muted).text_size(metrics::fs_small()).child(text);
@@ -283,7 +283,7 @@ impl ConfigForm {
         let mut rows = vec![row("Run on", picker.into_any_element()).into_any_element()];
         if self.on.targets.is_empty() {
             let hint = "Add targets in Settings › Build, Execution, Deployment › Run Targets.";
-            rows.push(small(crate::locale::text(hint).to_string()).into_any_element());
+            rows.push(small(crate::app::locale::text(hint).to_string()).into_any_element());
         }
         if compose_target(&self.config(cx), &self.on.settings).is_none() {
             return rows;
@@ -295,7 +295,7 @@ impl ConfigForm {
                 .child(
                     div().debug_selector(|| "cfg-compose-inherit".into()).child(
                         Checkbox::new("cfg-compose-inherit")
-                            .label(crate::locale::text("Inherit ports and run options from target"))
+                            .label(crate::app::locale::text("Inherit ports and run options from target"))
                             .checked(inherit)
                             .on_click(cx.listener(|this, on: &bool, window, cx| this.set_inherit(*on, window, cx))),
                     ),

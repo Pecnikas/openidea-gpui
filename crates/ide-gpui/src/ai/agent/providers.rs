@@ -4,9 +4,9 @@
 
 use super::AgentPanel;
 use super::agents::{field, form_page};
-use crate::locale;
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
+use crate::app::locale;
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};

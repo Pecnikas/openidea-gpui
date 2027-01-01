@@ -2,9 +2,9 @@
 //! change, more on request, each opening the file where it is.
 
 use super::{AgentPanel, AgentPanelEvent};
-use crate::syntax::LineStyles;
-use crate::theme::{self, metrics};
-use crate::{icons, locale};
+use crate::edit::paint::syntax::LineStyles;
+use crate::ui::theme::{self, metrics};
+use crate::{app::locale, ui::icons};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_agent::{AgentChange, AgentChangesView, AgentDiffPreview};
@@ -104,7 +104,7 @@ impl AgentPanel {
         let lines = parse(patch);
         let lang = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
         let texts: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
-        let styles = crate::syntax::line_styles(&lang, &texts, cx);
+        let styles = crate::edit::paint::syntax::line_styles(&lang, &texts, cx);
         let parsed = Rc::new(Parsed { patch: patch.to_owned(), dark, lines, styles });
         self.previews.insert(key, parsed.clone());
         parsed

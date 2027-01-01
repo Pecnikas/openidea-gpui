@@ -60,7 +60,7 @@ pub fn build_directory(config: &RunConfig, root: &str) -> String {
         return dir.trim_end_matches('/').to_owned();
     }
     let cwd = config.cwd.as_ref().map(|c| c.to_string_lossy().into_owned()).filter(|c| !c.is_empty());
-    let base = cwd.as_deref().map_or_else(|| root.to_owned(), |c| crate::launch::join(root, c));
+    let base = cwd.as_deref().map_or_else(|| root.to_owned(), |c| crate::exec::launch::join(root, c));
     let base = base.replace('\\', "/");
     format!("{}/{}", base.trim_end_matches('/'), dir.strip_prefix("./").unwrap_or(&dir))
         .trim_end_matches('/')

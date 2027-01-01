@@ -3,8 +3,8 @@
 //! the report itself and deletes it when it is read; a Microsoft.Testing.Platform run writes one when its project has
 //! the TrxReport extension and the configuration passes `--report-trx`.
 
-use crate::links::FileTarget;
-use crate::testtree::{Event, LineParser, Status};
+use crate::exec::links::FileTarget;
+use crate::testing::testtree::{Event, LineParser, Status};
 use ide_run::RunConfig;
 use ide_run::trx::{self, Outcome, TestResult};
 use regex::Regex;
@@ -234,7 +234,7 @@ pub fn rerun_args(args: &[String], failed: &[&Vec<String>]) -> Option<Vec<String
     if names.is_empty() {
         return None;
     }
-    let mut out = crate::testtree::drop_flag(args, &["--filter", "--filter-method"]);
+    let mut out = crate::testing::testtree::drop_flag(args, &["--filter", "--filter-method"]);
     let at = out.iter().position(|a| a == "--").unwrap_or(out.len());
     if xunit {
         out.splice(at..at, names.into_iter().flat_map(|name| ["--filter-method".to_owned(), name]));

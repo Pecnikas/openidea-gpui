@@ -1,9 +1,9 @@
 //! Find and replace in files; also lists the references the editor asks for.
 
 use crate::backend::Backend;
-use crate::findpreview::{FindPreview, Place};
-use crate::lsp::{self, Intel, IntelEvent};
-use crate::prompt::{Choice, Level, Overlay, Prompt};
+use crate::code::lsp::{self, Intel, IntelEvent};
+use crate::navigate::findpreview::{FindPreview, Place};
+use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -71,7 +71,9 @@ impl<'a> Change<'a> {
         };
         let change = move || match event {
             IntelEvent::Edited(_, edit) => Self::Edit(edit),
-            IntelEvent::Replaced(_, texts) => Self::Rows(crate::breakpoints::carried_rows(&texts.0, &texts.1)),
+            IntelEvent::Replaced(_, texts) => {
+                Self::Rows(crate::debugger::breakpoints::carried_rows(&texts.0, &texts.1))
+            }
             _ => Self::Rows(Vec::new()),
         };
         Some((path, change))
@@ -122,7 +124,7 @@ impl TextMove {
     }
 
     pub fn replaced(old: &str, new: &str) -> Self {
-        Self::Lines(crate::breakpoints::carried_rows(old, new).into())
+        Self::Lines(crate::debugger::breakpoints::carried_rows(old, new).into())
     }
 
     /// Where `at` is now, see [`Change::follow`].
@@ -384,7 +386,7 @@ struct Tab {
 struct Preview {
     first: u32,
     lines: Vec<String>,
-    styles: Vec<crate::syntax::LineStyles>,
+    styles: Vec<crate::edit::paint::syntax::LineStyles>,
     hit: u32,
     /// The editor soft-wraps this file.
     wrap: bool,
@@ -422,7 +424,7 @@ pub struct SearchPanel {
     origin: Option<(PathBuf, Pos)>,
     /// The usages are being read from their files; a list that arrives meanwhile waits in `usages_later`.
     reading_usages: bool,
-    usages_later: Option<crate::lsp::UsageList>,
+    usages_later: Option<crate::code::lsp::UsageList>,
     excluded: HashSet<(usize, usize)>,
     /// Excluded matches of the list before a replace, at their new places: the search after it excludes them again.
     carried: HashMap<PathBuf, HashSet<Pos>>,
@@ -531,10 +533,10 @@ impl SearchPanel {
                 }
             }),
         ];
-        let usage_scope = crate::usagesettings::options(&backend).scope;
-        let access = crate::session::ui_load(&backend.dirs.data, "usages-access").unwrap_or((true, true));
-        let imports = crate::session::ui_load(&backend.dirs.data, "usages-imports").unwrap_or(true);
-        let autoscroll = crate::session::ui_load(&backend.dirs.data, "usages-autoscroll").unwrap_or(false);
+        let usage_scope = crate::navigate::usagesettings::options(&backend).scope;
+        let access = crate::app::session::ui_load(&backend.dirs.data, "usages-access").unwrap_or((true, true));
+        let imports = crate::app::session::ui_load(&backend.dirs.data, "usages-imports").unwrap_or(true);
+        let autoscroll = crate::app::session::ui_load(&backend.dirs.data, "usages-autoscroll").unwrap_or(false);
         Self {
             intel,
             overlay,
@@ -718,7 +720,7 @@ impl SearchPanel {
     }
 
     /// The editors whose documents the preview shares.
-    pub fn set_editors(&mut self, editors: Entity<crate::editor::EditorArea>, cx: &mut Context<Self>) {
+    pub fn set_editors(&mut self, editors: Entity<crate::edit::editor::EditorArea>, cx: &mut Context<Self>) {
         let preview = cx.new(|_| FindPreview::new(editors));
         cx.observe(&preview, |_, _, cx| cx.notify()).detach();
         self.editor_preview = Some(preview);
@@ -942,7 +944,7 @@ impl SearchPanel {
     pub fn status(&self) -> String {
         let what = match &self.title {
             Some(title) => title.clone(),
-            None => crate::locale::text_in_context("search", "Matches").to_string(),
+            None => crate::app::locale::text_in_context("search", "Matches").to_string(),
         };
         format!("{what}: {}", self.found())
     }
@@ -951,13 +953,14 @@ impl SearchPanel {
     fn found(&self) -> String {
         let more = if self.limit_hit {
             let more = "; only the first {count} are listed, narrow the search";
-            crate::locale::message(more, "count", &MAX_MATCHES.to_string())
+            crate::app::locale::message(more, "count", &MAX_MATCHES.to_string())
         } else {
             String::new()
         };
-        let busy = if self.running { crate::locale::text(" (searching)") } else { SharedString::default() };
+        let busy = if self.running { crate::app::locale::text(" (searching)") } else { SharedString::default() };
         let (matches, files) = (self.matches.to_string(), self.groups.len().to_string());
-        let found = crate::locale::messages("{matches} in {files} files", &[("matches", &matches), ("files", &files)]);
+        let found =
+            crate::app::locale::messages("{matches} in {files} files", &[("matches", &matches), ("files", &files)]);
         format!("{found}{more}{busy}")
     }
 
@@ -1231,13 +1234,13 @@ impl SearchPanel {
         if !self.access.0 && !self.access.1 {
             if write { self.access.0 = true } else { self.access.1 = true }
         }
-        crate::session::ui_store(&self.backend.dirs.data, "usages-access", &self.access);
+        crate::app::session::ui_store(&self.backend.dirs.data, "usages-access", &self.access);
         self.filter_again(cx);
     }
 
     pub fn toggle_imports(&mut self, cx: &mut Context<Self>) {
         self.imports = !self.imports;
-        crate::session::ui_store(&self.backend.dirs.data, "usages-imports", &self.imports);
+        crate::app::session::ui_store(&self.backend.dirs.data, "usages-imports", &self.imports);
         self.filter_again(cx);
     }
 
@@ -1264,7 +1267,7 @@ impl SearchPanel {
 
     pub fn toggle_autoscroll(&mut self, cx: &mut Context<Self>) {
         self.autoscroll = !self.autoscroll;
-        crate::session::ui_store(&self.backend.dirs.data, "usages-autoscroll", &self.autoscroll);
+        crate::app::session::ui_store(&self.backend.dirs.data, "usages-autoscroll", &self.autoscroll);
         cx.notify();
     }
 
@@ -1292,7 +1295,9 @@ impl SearchPanel {
     ) {
         self.cancel();
         let again = origin.is_some() && self.origin == origin;
-        let reuse = origin.is_some() && self.origin.is_some() && !crate::usagesettings::options(&self.backend).new_tab;
+        let reuse = origin.is_some()
+            && self.origin.is_some()
+            && !crate::navigate::usagesettings::options(&self.backend).new_tab;
         if !self.groups.is_empty() && !again && !reuse {
             self.open_tab();
         }
@@ -1308,7 +1313,7 @@ impl SearchPanel {
     fn more_references(
         &mut self,
         request: RequestId,
-        found: &crate::lsp::UsageList,
+        found: &crate::code::lsp::UsageList,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1465,7 +1470,7 @@ impl SearchPanel {
         let ranges = self.groups[g].hits[h].ranges.clone();
         let path_ext = path.extension().map(|e| e.to_string_lossy().into_owned());
         let first = line.saturating_sub(PREVIEW_BEFORE);
-        let wrap = crate::viewopts::soft_wrap(&self.backend.effective(), &path);
+        let wrap = crate::shell::viewopts::soft_wrap(&self.backend.effective(), &path);
         let host = self.backend.host.clone();
         let read = cx.background_spawn(async move {
             let text = crate::backend::read_text(&host, &path).unwrap_or_default();
@@ -1481,8 +1486,8 @@ impl SearchPanel {
             let lines = read.await;
             this.update(cx, |this, cx| {
                 if this.selected == selected {
-                    let mut styles = crate::syntax::line_styles(&lang, &lines, cx);
-                    let background = crate::theme::palette(cx).search_result;
+                    let mut styles = crate::edit::paint::syntax::line_styles(&lang, &lines, cx);
+                    let background = crate::ui::theme::palette(cx).search_result;
                     if let (Some(text), Some(runs)) =
                         (lines.get((line - first) as usize), styles.get_mut((line - first) as usize))
                     {
@@ -1592,7 +1597,7 @@ impl SearchPanel {
             let Ok(Ok(Some(path))) = asked.await else { return };
             let written = cx.background_spawn(async move { ide_vfs::replace_file_bytes(&path, text.as_bytes()) }).await;
             if let Err(e) = written {
-                let text = crate::locale::message("Cannot export the results: {error}", "error", &e.message);
+                let text = crate::app::locale::message("Cannot export the results: {error}", "error", &e.message);
                 this.update(cx, |this, cx| this.overlay.update(cx, |o, cx| o.notify(Level::Error, text, cx))).ok();
             }
         })
@@ -1624,13 +1629,13 @@ impl SearchPanel {
                 .ghost()
                 .small()
                 .tooltip("Options")
-                .child(crate::icons::icon("more", crate::theme::metrics::ICON, cx))
+                .child(crate::ui::icons::icon("more", crate::ui::theme::metrics::ICON, cx))
                 .on_click(self.opens_menu(Menu::Options, cx)),
         )
     }
 
-    fn menu_rows(&self, kind: Menu, recent: &[String]) -> Vec<crate::ctxpop::Row> {
-        use crate::ctxpop::Row as Entry;
+    fn menu_rows(&self, kind: Menu, recent: &[String]) -> Vec<crate::ui::ctxpop::Row> {
+        use crate::ui::ctxpop::Row as Entry;
         let export = Entry::item(MENU_EXPORT, "Export to Text File\u{2026}").when(self.can_export());
         match kind {
             Menu::Masks | Menu::History => {
@@ -1706,7 +1711,7 @@ impl SearchPanel {
         }
         let prompt = Prompt {
             title: "Replace in files?".into(),
-            body: crate::locale::messages(
+            body: crate::app::locale::messages(
                 if self.limit_hit {
                     "Replace at least {matches} matches in at least {files} files with \"{with}\"? Open files without unsaved changes are saved; files that already have unsaved changes stay unsaved."
                 } else {
@@ -1935,7 +1940,7 @@ impl SearchPanel {
                         .small()
                         .selected(on)
                         .tooltip(tip)
-                        .child(crate::icons::icon(icon, crate::theme::metrics::ICON, cx))
+                        .child(crate::ui::icons::icon(icon, crate::ui::theme::metrics::ICON, cx))
                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_access(write, cx))),
                 )
             })
@@ -1947,7 +1952,7 @@ impl SearchPanel {
                     .small()
                     .selected(self.imports)
                     .tooltip("Show import statements")
-                    .child(crate::icons::icon("show-import-statements", crate::theme::metrics::ICON, cx))
+                    .child(crate::ui::icons::icon("show-import-statements", crate::ui::theme::metrics::ICON, cx))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_imports(cx))),
             )
         });
@@ -1957,7 +1962,7 @@ impl SearchPanel {
                 .ghost()
                 .small()
                 .selected(self.usage_scope != UsageScope::All)
-                .label(crate::locale::text(scope))
+                .label(crate::app::locale::text(scope))
                 .tooltip("Scope")
                 .on_click(self.opens_menu(Menu::UsageScope, cx)),
         );
@@ -1967,7 +1972,7 @@ impl SearchPanel {
                 .debug_selector(|| "usages-incomplete".to_owned())
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .child(crate::locale::text("The search ended early, so usages may be missing."))
+                .child(crate::app::locale::text("The search ended early, so usages may be missing."))
         });
         let row = div()
             .flex()
@@ -1993,7 +1998,7 @@ impl SearchPanel {
                         div()
                             .debug_selector(|| "usages-count".to_owned())
                             .flex_none()
-                            .text_color(crate::theme::palette(cx).fg_muted)
+                            .text_color(crate::ui::theme::palette(cx).fg_muted)
                             .child(self.found()),
                     ),
             )
@@ -2030,7 +2035,7 @@ impl SearchPanel {
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
         let action = if self.running {
-            Button::new("cancel").small().label(crate::locale::text("Cancel")).on_click(cx.listener(
+            Button::new("cancel").small().label(crate::app::locale::text("Cancel")).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.cancel();
                     cx.notify();
@@ -2040,16 +2045,19 @@ impl SearchPanel {
             Button::new("go")
                 .primary()
                 .small()
-                .label(crate::locale::text(if self.groups.is_empty() { "Search" } else { "Rerun" }))
+                .label(crate::app::locale::text(if self.groups.is_empty() { "Search" } else { "Rerun" }))
                 .on_click(cx.listener(|this, _, window, cx| this.start(window, cx)))
         };
         let scopes = SCOPES.iter().map(|&(scope, label)| {
-            Button::new(label).ghost().small().selected(self.scope == scope).label(crate::locale::text(label)).on_click(
-                cx.listener(move |this, _, _, cx| {
+            Button::new(label)
+                .ghost()
+                .small()
+                .selected(self.scope == scope)
+                .label(crate::app::locale::text(label))
+                .on_click(cx.listener(move |this, _, _, cx| {
                     let named = this.named;
                     this.set_scope(scope, named, cx)
-                }),
-            )
+                }))
         });
         let named = NAMED.iter().find(|(n, _)| *n == self.named).map_or("", |(_, l)| *l);
         let next = NAMED[(NAMED.iter().position(|(n, _)| *n == self.named).unwrap_or(0) + 1) % NAMED.len()].0;
@@ -2062,7 +2070,7 @@ impl SearchPanel {
             .border_b_1()
             .border_color(border)
             .when(self.popup, |d| {
-                d.child(div().font_weight(FontWeight::SEMIBOLD).child(crate::locale::text(if self.replacing {
+                d.child(div().font_weight(FontWeight::SEMIBOLD).child(crate::app::locale::text(if self.replacing {
                     "Replace in Files"
                 } else {
                     "Find in Files"
@@ -2094,7 +2102,7 @@ impl SearchPanel {
                             .ghost()
                             .small()
                             .selected(self.context != SearchContext::Any)
-                            .label(crate::locale::text(
+                            .label(crate::app::locale::text(
                                 CONTEXTS.iter().find(|c| c.0 == self.context).map_or("", |c| c.1),
                             ))
                             .on_click(cx.listener(|this, _, window, cx| this.next_context(window, cx))),
@@ -2106,7 +2114,7 @@ impl SearchPanel {
                 d.child(
                     Button::new("named")
                         .small()
-                        .label(crate::locale::text(named))
+                        .label(crate::app::locale::text(named))
                         .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Scope::Named, next, cx))),
                 )
             })
@@ -2118,7 +2126,7 @@ impl SearchPanel {
                     .gap_1()
                     .child(
                         Checkbox::new("search-mask-on")
-                            .label(crate::locale::text("File mask"))
+                            .label(crate::app::locale::text("File mask"))
                             .checked(self.mask_on)
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_mask(window, cx))),
                     )
@@ -2143,7 +2151,7 @@ impl SearchPanel {
                         .child(
                             Button::new("replace-all")
                                 .small()
-                                .label(crate::locale::text("Replace all"))
+                                .label(crate::app::locale::text("Replace all"))
                                 .on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))),
                         ),
                 )
@@ -2201,10 +2209,10 @@ impl SearchPanel {
 
     /// The match colour of the web (`--bg-search-match`).
     pub fn hit_color(cx: &App) -> Hsla {
-        crate::theme::palette(cx).search_match
+        crate::ui::theme::palette(cx).search_match
     }
 
-    pub fn preview_styles(&self) -> Vec<crate::syntax::LineStyles> {
+    pub fn preview_styles(&self) -> Vec<crate::edit::paint::syntax::LineStyles> {
         self.preview.as_ref().map(|p| p.styles.clone()).unwrap_or_default()
     }
 
@@ -2248,7 +2256,7 @@ impl SearchPanel {
                 .min_h(px(18.))
                 .when(!p.wrap, |d| d.h(px(18.)).whitespace_nowrap())
                 .when(line == p.hit, |d| {
-                    d.debug_selector(|| "search-preview-hit".to_owned()).bg(crate::theme::palette(cx).current_line)
+                    d.debug_selector(|| "search-preview-hit".to_owned()).bg(crate::ui::theme::palette(cx).current_line)
                 })
                 .child(div().w(px(36.)).flex_none().text_color(theme.muted_foreground).child(format!("{}", line + 1)))
                 .child(
@@ -2272,11 +2280,11 @@ impl SearchPanel {
 
 /// `runs` (sorted, apart) with `background` laid under the `marks` only: the syntax colours stay on the match.
 fn with_background(
-    runs: crate::syntax::LineStyles,
+    runs: crate::edit::paint::syntax::LineStyles,
     marks: &[std::ops::Range<usize>],
     len: usize,
     background: Hsla,
-) -> crate::syntax::LineStyles {
+) -> crate::edit::paint::syntax::LineStyles {
     let mut cuts: Vec<usize> = [0, len].into_iter().chain(marks.iter().flat_map(|m| [m.start, m.end])).collect();
     cuts.extend(runs.iter().flat_map(|(r, _)| [r.start, r.end]));
     cuts.retain(|c| *c <= len);
@@ -2343,7 +2351,7 @@ impl Render for SearchPanel {
                                             .on_click(cx.listener(move |this, _, _, cx| this.toggle_exclude(i, cx))),
                                     )
                                 })
-                                .child(crate::icons::file_icon(&name, crate::theme::metrics::ICON, cx))
+                                .child(crate::ui::icons::file_icon(&name, crate::ui::theme::metrics::ICON, cx))
                                 .child(format!("{} ({})", this.groups[g].rel, this.groups[g].hits.len()))
                                 .on_mouse_down(MouseButton::Right, this.opens_row_menu(i, cx))
                                 .into_any_element()
@@ -2438,7 +2446,7 @@ impl Render for SearchPanel {
             let recent = if kind == Menu::Masks { list.masks.clone() } else { list.finds.clone() };
             let rows = self.menu_rows(kind, &recent);
             let (pick, close) = (cx.entity(), cx.entity());
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "search-recent",
                 at,
                 &rows,

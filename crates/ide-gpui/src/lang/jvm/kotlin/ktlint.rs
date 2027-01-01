@@ -4,7 +4,7 @@
 //! after a save and after a reformat, in a trusted project. Without `ktlint` on the `PATH` (`brew install ktlint`)
 //! nothing changes.
 
-use crate::editor::DocView;
+use crate::edit::editor::DocView;
 use gpui_kit::*;
 use ide_core::{CancellationToken, Diagnostic, IdeError, IdeResult, Pos, Range, Severity, TextEdit};
 use std::collections::HashMap;
@@ -263,14 +263,14 @@ impl DocView {
                 let text = snap.text.clone();
                 let formatted = host.blocking(move || format(&bin, &file, &text)).await?;
                 let edits = edits(&snap.text, &formatted);
-                let lines = crate::editor::formatted_lines(&edits);
+                let lines = crate::edit::editor::formatted_lines(&edits);
                 if !edits.is_empty() {
-                    crate::editor::apply_format(&host, &w, path, edits, snap.version).await?;
+                    crate::edit::editor::apply_format(&host, &w, path, edits, snap.version).await?;
                 }
                 Ok(lines)
             },
             |this, lines, _, cx| {
-                this.say(crate::prompt::Level::Info, crate::editor::formatted_message(lines), cx);
+                this.say(crate::ui::prompt::Level::Info, crate::edit::editor::formatted_message(lines), cx);
                 this.ktlint_check(cx);
             },
             window,

@@ -1,10 +1,10 @@
 //! Show Publish Order: the local crates that precede a Cargo workspace member when it is published, with what blocks
 //! each step, from the manifests alone. A read-only preview: nothing is published and no registry is asked.
 
-use crate::dialog;
-use crate::icons;
-use crate::locale::{message, text};
-use crate::theme::{self, metrics};
+use crate::app::locale::{message, text};
+use crate::ui::dialog;
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;

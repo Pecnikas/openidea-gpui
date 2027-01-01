@@ -1,9 +1,9 @@
 //! The Ports tool window: what listens on the project's machine and what of it this machine reaches.
 
 use super::session::RemoteSession;
-use crate::icons;
-use crate::locale;
-use crate::theme::{self, metrics};
+use crate::app::locale;
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::prelude::FluentBuilder as _;

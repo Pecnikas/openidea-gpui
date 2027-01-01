@@ -3,7 +3,7 @@
 //! the first reject); Command Rules lists the shell commands that run without asking and those always rejected.
 
 use super::AgentPanel;
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -150,8 +150,10 @@ impl AgentPanel {
                 format!("{number}{name}")
             };
             let tooltip = match allows {
-                Some(allows) => crate::locale::message("Also allows later in this session: {allows}", "allows", allows),
-                None => crate::locale::text("Also answers later requests like this one").to_string(),
+                Some(allows) => {
+                    crate::app::locale::message("Also allows later in this session: {allows}", "allows", allows)
+                }
+                None => crate::app::locale::text("Also answers later requests like this one").to_string(),
             };
             Button::new(SharedString::from(selector.clone()))
                 .debug_selector(move || selector)
@@ -369,7 +371,7 @@ impl AgentPanel {
                 }
                 None => vec![div().text_color(p.fg_muted).child("Loading\u{2026}").into_any_element()],
                 Some(list_now) if list_now.is_empty() => {
-                    vec![div().text_color(p.fg_muted).child(crate::locale::text(empty)).into_any_element()]
+                    vec![div().text_color(p.fg_muted).child(crate::app::locale::text(empty)).into_any_element()]
                 }
                 Some(list_now) => list_now
                     .iter()
@@ -402,7 +404,7 @@ impl AgentPanel {
                                     .cursor_pointer()
                                     .rounded(metrics::control_radius())
                                     .hover(|d| d.bg(p.toolbar_hover))
-                                    .child(crate::icons::icon("close", metrics::ICON, cx))
+                                    .child(crate::ui::icons::icon("close", metrics::ICON, cx))
                                     .tooltip(theme::tooltip(format!("Remove {pattern}")))
                                     .on_click(cx.listener(move |this, _, _, cx| this.remove_rule(list, i, cx))),
                             )
@@ -414,8 +416,10 @@ impl AgentPanel {
                 .flex()
                 .flex_col()
                 .gap_1()
-                .child(div().text_color(p.fg_strong).child(crate::locale::text(title)))
-                .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(crate::locale::text(hint)))
+                .child(div().text_color(p.fg_strong).child(crate::app::locale::text(title)))
+                .child(
+                    div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(crate::app::locale::text(hint)),
+                )
                 .children(rows)
                 .child(
                     div()

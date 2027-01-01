@@ -2,9 +2,9 @@
 //! registered [`PageSpec`]s, and the Reset / Cancel / Apply / OK row bound to a [`Draft`].
 
 use super::{Draft, Opt, PageScope, PageSpec};
+use crate::app::locale::text as tr;
 use crate::backend::Backend;
-use crate::locale::text as tr;
-use crate::theme::metrics;
+use crate::ui::theme::metrics;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::setting::{
     NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage, SettingSection, Settings,
@@ -117,14 +117,14 @@ fn choices(options: &[(SharedString, SharedString)], translate: bool) -> Vec<(Sh
     options
         .iter()
         .map(|(v, l)| {
-            (v.clone(), if translate || v.as_ref() == crate::theme::THEME_SCHEME { tr(l) } else { l.clone() })
+            (v.clone(), if translate || v.as_ref() == crate::ui::theme::THEME_SCHEME { tr(l) } else { l.clone() })
         })
         .collect()
 }
 
 /// A page title may have its own Russian text where the menu's word for the same English is a verb.
 fn page_title(title: &str) -> SharedString {
-    crate::locale::text_in_context("settings page", title)
+    crate::app::locale::text_in_context("settings page", title)
 }
 
 /// Global / This project, for pages that store per project.
@@ -557,7 +557,7 @@ mod tests {
 
     impl Drop for English {
         fn drop(&mut self) {
-            crate::locale::set("en");
+            crate::app::locale::set("en");
         }
     }
 
@@ -566,7 +566,7 @@ mod tests {
         let _restore = English;
         let select = Opt::select("terminal.cursorShape", "Cursor shape", &[("block", "Block"), ("bar", "Vertical")]);
         let Opt::Select { options, translate, .. } = &select else { unreachable!() };
-        crate::locale::set("ru");
+        crate::app::locale::set("ru");
         let shown = choices(options, *translate);
         assert_eq!(shown[0], (SharedString::from("block"), SharedString::from("Блок")));
         assert_eq!(shown[1].0.as_ref(), "bar");
@@ -576,8 +576,8 @@ mod tests {
         assert_eq!(choices(options, *translate)[0].1.as_ref(), "Block", "a font named like a choice is data");
         assert_eq!(tr("Nothing added").as_ref(), "Ничего не добавлено");
         assert_eq!(tr("Add").as_ref(), "Добавить");
-        assert_eq!(crate::locale::message("Detected: {name}", "name", "gcc {name}"), "Найдено: gcc {name}");
-        crate::locale::set("en");
+        assert_eq!(crate::app::locale::message("Detected: {name}", "name", "gcc {name}"), "Найдено: gcc {name}");
+        crate::app::locale::set("en");
         assert_eq!(choices(options, true)[0].1.as_ref(), "Block");
         assert_eq!(choices(&[("bar".into(), "Vertical".into())], true)[0].1.as_ref(), "Vertical");
         assert_eq!(tr("Nothing added").as_ref(), "Nothing added");
@@ -646,8 +646,8 @@ mod tests {
     #[gpui_kit::test]
     fn the_registered_pages_hold_english_and_follow_the_language(cx: &mut gpui_kit::TestAppContext) {
         let _restore = English;
-        crate::locale::set("ru");
-        let specs = cx.update(crate::settings::pages);
+        crate::app::locale::set("ru");
+        let specs = cx.update(crate::config::settings::pages);
         let baked: Vec<String> = sources(&specs)
             .into_iter()
             .filter(|t| t.chars().any(|c| ('\u{400}'..='\u{4ff}').contains(&c)) && t != "Русский")
@@ -655,7 +655,7 @@ mod tests {
         assert!(baked.is_empty(), "specs must hold English, translated when shown: {baked:?}");
 
         let russian = shown(&specs);
-        crate::locale::set("en");
+        crate::app::locale::set("en");
         let english = shown(&specs);
         assert_eq!(english, sources(&specs), "English again after the switch back");
         // The labels of an owned list are data, such as the installed fonts.
@@ -675,7 +675,7 @@ mod tests {
             .filter(|t| t.contains(char::is_alphabetic) && !SAME_IN_RUSSIAN.contains(t) && !data.contains(t))
             .collect();
         assert!(forgotten.is_empty(), "add these to data/ru.json: {forgotten:#?}");
-        crate::locale::set("ru");
+        crate::app::locale::set("ru");
         assert_eq!(shown(&specs), russian, "the same Russian every time");
     }
 

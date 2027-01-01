@@ -4,8 +4,8 @@
 //! 15 seconds, and the log of a running job is read again with it.
 
 use crate::backend::Backend;
-use crate::git::Git;
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
+use crate::vcs::git::Git;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -137,7 +137,7 @@ impl WorkflowRun {
             .parse::<jiff::Timestamp>()
             .map(|t| {
                 let ms = |t: jiff::Timestamp| t.as_millisecond() as f64;
-                crate::blame::relative_date(ms(t), ms(now))
+                crate::vcs::blame::relative_date(ms(t), ms(now))
             })
             .unwrap_or_default();
         [
@@ -421,7 +421,7 @@ impl ActionsPanel {
     /// Another repository or branch: the runs shown are dropped and read again (once the window was shown).
     fn follow_git(&mut self, cx: &mut Context<Self>) {
         let git = self.git.read(cx);
-        let repo = crate::git::checks::github_repos(&git.remotes).into_iter().next();
+        let repo = crate::vcs::git::checks::github_repos(&git.remotes).into_iter().next();
         let branch = git.branch_name().map(str::to_owned);
         if repo != self.repo {
             self.repo = repo;
@@ -782,7 +782,7 @@ impl ActionsPanel {
                 .when(!enabled, |d| d.opacity(0.4))
                 .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(p.hover)))
                 .tooltip(theme::tooltip(tip))
-                .child(crate::icons::icon(icon, metrics::ICON, cx))
+                .child(crate::ui::icons::icon(icon, metrics::ICON, cx))
                 .when(enabled, |d| d.on_click(cx.listener(move |this, _, _, cx| run(this, cx)))),
         )
     }
@@ -933,7 +933,7 @@ impl Render for ActionsPanel {
                             .id(("gh-actions-chevron", n))
                             .w(px(16.))
                             .flex_none()
-                            .children(chevron.map(|c| crate::icons::icon(c, metrics::ICON, cx)))
+                            .children(chevron.map(|c| crate::ui::icons::icon(c, metrics::ICON, cx)))
                             .when(chevron.is_some(), |d| {
                                 d.on_mouse_down(
                                     MouseButton::Left,
@@ -947,7 +947,7 @@ impl Render for ActionsPanel {
                                 )
                             }),
                     )
-                    .child(crate::icons::icon(icon, metrics::ICON, cx))
+                    .child(crate::ui::icons::icon(icon, metrics::ICON, cx))
                     .child(div().flex_none().max_w(relative(0.6)).truncate().child(label))
                     .child(div().flex_1().min_w_0().truncate().text_color(p.fg_muted).child(detail))
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {

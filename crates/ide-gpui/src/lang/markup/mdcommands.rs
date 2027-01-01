@@ -1,8 +1,8 @@
 //! Run icons in Markdown files: on a shell code block's opening fence the block runs in a new terminal tab, and a line of
 //! any code block runs on its own when it is a command the IDE knows. The gutter part is in `decor.rs`.
 
-use crate::actions::line_start;
-use crate::locale;
+use crate::app::locale;
+use crate::edit::actions::line_start;
 use ide_core::settings::MarkdownCommandDirectory;
 use ide_run::RunConfig;
 use regex::Regex;
@@ -254,7 +254,8 @@ fn language(info: &str) -> String {
 pub fn find(text: &str, known: &dyn Fn(&str) -> bool) -> Vec<Command> {
     // The grammar needs a line break after a closing fence.
     let text = format!("{text}\n");
-    crate::smartkeys::parsed("markdown", &text, |root| Some(in_tree(&text, root, known))).unwrap_or_default()
+    crate::edit::typing::smartkeys::parsed("markdown", &text, |root| Some(in_tree(&text, root, known)))
+        .unwrap_or_default()
 }
 
 fn in_tree(text: &str, root: Node, known: &dyn Fn(&str) -> bool) -> Vec<Command> {
@@ -439,7 +440,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("mdcommands-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("pom.xml"), "").unwrap();
-        let known = Known::new(Some(&dir), &[crate::runany::shell_config("npm test", &dir)]);
+        let known = Known::new(Some(&dir), &[crate::exec::runany::shell_config("npm test", &dir)]);
         std::fs::remove_dir_all(&dir).unwrap();
         let lines = ["mvn clean", "npm test", "./gradlew build", "ls"];
         assert_eq!(lines.map(|l| known.accepts(l)), [true, true, false, false]);

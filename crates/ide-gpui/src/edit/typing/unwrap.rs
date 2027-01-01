@@ -1,11 +1,11 @@
 //! Code › Unwrap/Remove: puts the body the caret is in in place of the `if`, loop, `try` or `with` around it; in an
 //! `else` or a `catch` that branch stays. Works on the nodes around the caret, so in every language with a grammar.
 
-use crate::actions::{Out, Sel, apply, line_end, line_start};
-use crate::chooser::{Item, Picked};
-use crate::editor::DocView;
-use crate::literals::{Kind, literal_at};
-use crate::prompt::Level;
+use crate::edit::actions::{Out, Sel, apply, line_end, line_start};
+use crate::edit::editor::DocView;
+use crate::edit::literals::{Kind, literal_at};
+use crate::ui::chooser::{Item, Picked};
+use crate::ui::prompt::Level;
 use gpui_kit::component::input::{RangeDecoration, RangeDecorationStyle};
 use gpui_kit::*;
 use regex::Regex;
@@ -484,8 +484,9 @@ pub fn run(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
         let s = view.state.read(cx);
         (s.text().to_string(), s.cursor())
     };
-    let found =
-        crate::smartkeys::parsed(&view.language, &text, |root| Some(choices(&text, root, caret, &view.language)));
+    let found = crate::edit::typing::smartkeys::parsed(&view.language, &text, |root| {
+        Some(choices(&text, root, caret, &view.language))
+    });
     let Some(mut found) = found else {
         return view.say(Level::Info, "Unwrap/Remove is not available for this language".into(), cx);
     };
@@ -497,13 +498,13 @@ pub fn run(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
         }
         _ => {}
     }
-    let label = |c: &Choice| Item::new(crate::locale::message("Unwrap '{label}'", "label", &c.label));
+    let label = |c: &Choice| Item::new(crate::app::locale::message("Unwrap '{label}'", "label", &c.label));
     let items = found.iter().map(label).collect();
     let bounds = view.state.read(cx).range_to_bounds(&(caret..caret));
     let anchor = bounds.map(|b| point(b.origin.x, b.origin.y + b.size.height));
     let (me, edits) = (cx.entity(), view.edits);
     window.defer(cx, move |window, cx| {
-        let Some(ws) = crate::workspace::Workspace::of_window(window, cx) else { return };
+        let Some(ws) = crate::shell::workspace::Workspace::of_window(window, cx) else { return };
         let chooser = ws.read(cx).chooser().clone();
         chooser.update(cx, |c, cx| {
             let (view, options) = (me.clone(), found.clone());
@@ -529,7 +530,7 @@ pub fn run(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
 
 /// Marks in the editor what `choice` removes and what stays.
 fn mark(view: &mut DocView, choice: Option<&Choice>, cx: &mut Context<DocView>) {
-    let p = crate::theme::palette(cx);
+    let p = crate::ui::theme::palette(cx);
     let (gone, kept) = (p.diff_deleted_stripe.opacity(0.35), p.diff_inserted_stripe.opacity(0.35));
     let mark = |range, color| RangeDecoration::new(range).with_style(RangeDecorationStyle::Fill).with_color(color);
     let marks = choice.map_or_else(Vec::new, |c| {
@@ -553,7 +554,8 @@ mod tests {
         let at = marked.find('|').unwrap();
         let text = marked.replacen('|', "", 1);
         let found: Vec<Choice> =
-            crate::smartkeys::parsed(language, &text, |root| Some(choices(&text, root, at, language))).unwrap();
+            crate::edit::typing::smartkeys::parsed(language, &text, |root| Some(choices(&text, root, at, language)))
+                .unwrap();
         found
             .into_iter()
             .map(|c| {

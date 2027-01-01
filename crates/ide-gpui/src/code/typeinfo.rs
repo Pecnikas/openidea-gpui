@@ -1,7 +1,7 @@
 //! View › Expression Type Info: the type of the symbol at the caret, taken from the signature in the hover answer.
 //! `quickdoc.rs` asks for the hover and shows the type in its window.
 
-use crate::quickdoc::Block;
+use crate::code::quickdoc::Block;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -285,14 +285,14 @@ mod tests {
 
     #[test]
     fn the_signature_of_a_hover_is_its_first_block_that_is_no_module_path() {
-        let of = |markdown: &str| of_hover(&crate::quickdoc::blocks(markdown));
+        let of = |markdown: &str| of_hover(&crate::code::quickdoc::blocks(markdown));
         let found = |lang: &str, kind: &str| Some((lang.to_owned(), kind.to_owned()));
         assert_eq!(of("```rust\ncrate::util\n```\n\n```rust\nlet n: usize\n```\n---\nDocs"), found("rust", "usize"));
         assert_eq!(of("```typescript\nconst a: string[]\n```"), found("typescript", "string[]"));
         assert_eq!(of("```cpp\nconst std::string& name() const\n```"), found("cpp", "const std::string&"));
         assert_eq!(of("Just prose with `T` inline"), found("", "T"));
         assert_eq!(of("   "), None);
-        let plain = [crate::quickdoc::Block::Code(String::new(), "\nint x\nmore".to_owned())];
+        let plain = [crate::code::quickdoc::Block::Code(String::new(), "\nint x\nmore".to_owned())];
         assert_eq!(of_hover(&plain), found("", "int x"));
     }
 }

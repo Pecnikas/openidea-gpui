@@ -1,7 +1,7 @@
 //! `${classpath}` and `${testClasspath}` of a Java configuration, resolved before the launch
 //! (web: `prepareJavaLaunch`, `platform/javaLaunch.ts`; the host's own copy is `mcp/run/configs.rs`).
 
-use crate::runtypes::{CLASSPATH, TEST_CLASSPATH};
+use crate::exec::runtypes::{CLASSPATH, TEST_CLASSPATH};
 use ide_core::{IdeResult, RequestId};
 use ide_host::Host;
 use ide_host::ops::{self, Channel};

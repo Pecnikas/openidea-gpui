@@ -2,7 +2,7 @@
 //! quotes around it. Quotes inside are escaped or unescaped to match; anything else is wrapped as before.
 
 use super::{Out, Sel, map_pos};
-use crate::literals::{Kind, Literals};
+use crate::edit::literals::{Kind, Literals};
 use std::ops::Range;
 
 struct Quoted {
@@ -27,7 +27,7 @@ fn quoted_at(text: &str, literals: &Literals, language: &str, at: usize) -> Opti
     let body = &text[range.start + 1..range.end - 1];
     let raw = prefix.contains(['r', 'R', 'f', 'F', '$', '@']);
     let interpolated = body.contains("${") || body.contains("#{") || body.contains("\\(");
-    let attribute = crate::jsxtags::is_jsx(language)
+    let attribute = crate::lang::web::jsxtags::is_jsx(language)
         && text[..range.start].strip_suffix('=').is_some_and(|t| t.ends_with(|c: char| c.is_alphanumeric()));
     Some(Quoted { range, escapes: !raw && !interpolated && !attribute })
 }

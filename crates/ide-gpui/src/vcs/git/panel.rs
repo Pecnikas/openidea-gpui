@@ -1,7 +1,7 @@
 //! The branch widget of the title bar and the status bar.
 
 use super::{Git, RepoState};
-use crate::ctxpop;
+use crate::ui::ctxpop;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -125,7 +125,7 @@ impl Render for GitBar {
         self.git.update(cx, |g, cx| g.sync(cx));
         let action = |id: &'static str, icon: &'static str, label: &'static str, cx: &mut Context<Self>| {
             let git = self.git.clone();
-            crate::titlebar::popup_row(id, Some(icon), label.to_owned(), None, cx)
+            crate::shell::titlebar::popup_row(id, Some(icon), label.to_owned(), None, cx)
                 .debug_selector(move || id.to_owned())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.open = false;
@@ -141,7 +141,7 @@ impl Render for GitBar {
                 .filter(|a| (a.shown)(cx))
                 .map(|a| {
                     let (id, run) = (a.id, a.run.clone());
-                    crate::titlebar::popup_row(id, Some(a.icon), a.label.to_owned(), None, cx)
+                    crate::shell::titlebar::popup_row(id, Some(a.icon), a.label.to_owned(), None, cx)
                         .debug_selector(move || id.to_owned())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.open = false;
@@ -168,9 +168,10 @@ impl Render for GitBar {
             for (i, entry) in
                 crate::plugins::ui::git_menu(crate::plugins::ui::GIT_BRANCHES, &backend, cx).into_iter().enumerate()
             {
-                let icon = entry.icon.as_deref().filter(|i| crate::icons::known(i)).unwrap_or("plugin");
+                let icon = entry.icon.as_deref().filter(|i| crate::ui::icons::known(i)).unwrap_or("plugin");
                 let selector = format!("git-plugin-{}-{}", entry.plugin, entry.command);
-                let row = crate::titlebar::popup_row(("git-plugin", i), Some(icon), entry.title.clone(), None, cx);
+                let row =
+                    crate::shell::titlebar::popup_row(("git-plugin", i), Some(icon), entry.title.clone(), None, cx);
                 rows.push(row.debug_selector(move || selector.clone()).on_click(cx.listener(
                     move |this, _, window, cx| {
                         this.open = false;
@@ -194,7 +195,7 @@ impl Render for GitBar {
         let label = info.head.clone().unwrap_or_else(|| "detached HEAD".into());
         let (ahead, behind) = (info.ahead, info.behind);
         let needle = self.search.read(cx).value().to_lowercase();
-        let latin = crate::typedlayout::alternative(&needle, cx);
+        let latin = crate::ui::typedlayout::alternative(&needle, cx);
         let named = |name: &str| name.contains(&needle) || latin.as_ref().is_some_and(|n| name.contains(n));
         let shown: Vec<(usize, &Branch)> = if self.open {
             let mut all: Vec<_> =
@@ -221,7 +222,7 @@ impl Render for GitBar {
             .map(|&(i, b)| {
                 let (name, menu_branch) = (b.name.clone(), b.clone());
                 let icon = if b.current { "current-branch-label" } else { "branch-label" };
-                let row = crate::titlebar::popup_row(
+                let row = crate::shell::titlebar::popup_row(
                     ("branch", i),
                     Some(icon),
                     b.name.clone(),
@@ -233,7 +234,7 @@ impl Render for GitBar {
                 let row = row
                     .child(
                         div()
-                            .text_color(crate::theme::palette(cx).fg_muted)
+                            .text_color(crate::ui::theme::palette(cx).fg_muted)
                             .debug_selector(move || arrow.clone())
                             .child("\u{203A}"),
                     )
@@ -254,7 +255,7 @@ impl Render for GitBar {
             .collect();
         let (local, remote): (Vec<_>, Vec<_>) =
             branches.into_iter().zip(shown.iter().map(|(_, b)| *b)).partition(|(_, b)| !b.remote);
-        let p = *crate::theme::palette(cx);
+        let p = *crate::ui::theme::palette(cx);
         let menu = self.menu.as_ref().map(|(b, at)| {
             let rows = git.branch_rows(b, cx);
             let (me, b) = (cx.entity().downgrade(), b.clone());
@@ -283,7 +284,7 @@ impl Render for GitBar {
             ctxpop::menu("git-popup-branch-menu", *at, &rows, pick, close, cx).into_any_element()
         });
         let section = |title: &'static str| {
-            div().px_2().pt_1().text_size(crate::theme::metrics::fs_small()).text_color(p.fg_muted).child(title)
+            div().px_2().pt_1().text_size(crate::ui::theme::metrics::fs_small()).text_color(p.fg_muted).child(title)
         };
         // Submodules and nested repositories: each with the branch or commit it is on.
         let repositories: Vec<_> = if repositories.len() > 1 {
@@ -291,7 +292,7 @@ impl Render for GitBar {
                 .into_iter()
                 .enumerate()
                 .map(|(i, (name, head))| {
-                    crate::titlebar::popup_row(("git-repo", i), Some("folder"), name, Some(head), cx)
+                    crate::shell::titlebar::popup_row(("git-repo", i), Some("folder"), name, Some(head), cx)
                         .debug_selector(move || format!("git-repo-row-{i}"))
                 })
                 .collect()
@@ -303,17 +304,17 @@ impl Render for GitBar {
             .child(
                 div()
                     .id("git-branch")
-                    .h(crate::theme::metrics::toolbar_widget())
+                    .h(crate::ui::theme::metrics::toolbar_widget())
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(6.))
                     .px(px(8.))
-                    .rounded(crate::theme::metrics::toolbar_button_radius())
+                    .rounded(crate::ui::theme::metrics::toolbar_button_radius())
                     .cursor_pointer()
                     .when(self.open, |d| d.bg(p.toolbar_hover))
                     .hover(|d| d.bg(p.toolbar_hover))
-                    .child(crate::icons::icon("branch", crate::theme::metrics::ICON, cx))
+                    .child(crate::ui::icons::icon("branch", crate::ui::theme::metrics::ICON, cx))
                     .child(div().child(label))
                     .children(self.badge.clone())
                     .when(behind > 0, |d| {
@@ -328,12 +329,12 @@ impl Render for GitBar {
                                 .on_click(cx.listener(|this, _, window, cx| this.show_sync(false, window, cx))),
                         )
                     })
-                    .child(crate::icons::icon_tinted("chevron-down", px(12.), Some(p.fg_muted), cx))
+                    .child(crate::ui::icons::icon_tinted("chevron-down", px(12.), Some(p.fg_muted), cx))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle(cx))),
             )
             .when(self.open, |d| {
                 d.child(deferred(
-                    crate::titlebar::popup_frame("git-branch-popup", self.up, px(260.), cx)
+                    crate::shell::titlebar::popup_frame("git-branch-popup", self.up, px(260.), cx)
                         .key_context("BranchPopup")
                         // The menu of a branch hangs outside the popup: a press on it is not a press away.
                         .on_mouse_down_out(cx.listener(|this, _, _, cx| {
@@ -344,7 +345,7 @@ impl Render for GitBar {
                         .on_action(cx.listener(|this, _: &gpui_kit::component::input::Escape, _, cx| this.close(cx)))
                         .child(div().p_1().child(Input::new(&self.search)))
                         .children(actions)
-                        .child(crate::titlebar::popup_rule(cx))
+                        .child(crate::shell::titlebar::popup_rule(cx))
                         .when(!repositories.is_empty(), |d| d.child(section("Repositories")).children(repositories))
                         .child(section("Local"))
                         .children(local.into_iter().map(|(b, _)| b))
@@ -362,6 +363,6 @@ fn sync_mark(id: &'static str, icon: &str, tint: Hsla, n: u32, word: &str, cx: &
         .id(id)
         .debug_selector(move || id.into())
         .flex_none()
-        .tooltip(crate::theme::tooltip(format!("{n} {word} commits")))
-        .child(crate::icons::icon_tinted(icon, px(12.), Some(tint), cx))
+        .tooltip(crate::ui::theme::tooltip(format!("{n} {word} commits")))
+        .child(crate::ui::icons::icon_tinted(icon, px(12.), Some(tint), cx))
 }

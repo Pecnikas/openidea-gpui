@@ -1,12 +1,12 @@
 //! What a running .NET program does, in a tab: its System.Runtime counters (`dotnet-counters`) and heap snapshots
 //! (`dotnet-gcdump`), of a program in the Run tool window or of one under the debugger. Closing the tab stops the tool.
 
+use crate::app::locale::{message, messages, text};
 use crate::backend::Backend;
-use crate::icons;
-use crate::locale::{message, messages, text};
-use crate::prompt::Level;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::icons;
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -432,7 +432,7 @@ impl Render for HeapView {
                     .when(again, |d| d.on_click(cx.listener(|this, _, _, cx| this.capture(cx)))),
             )
             .children(file.map(|file| {
-                button("heap-reveal", "folder", crate::ctxmenu::REVEAL, true, cx)
+                button("heap-reveal", "folder", crate::shell::ctxmenu::REVEAL, true, cx)
                     .on_click(move |_, _, cx| cx.reveal_path(&file))
             }))
             .child(div().flex_1().min_w_0().truncate().child(status))
@@ -503,7 +503,7 @@ fn offer(workspace: &WeakEntity<Workspace>, name: &'static str, why: &str, cx: &
 fn open(w: &mut Workspace, title: String, icon: &'static str, view: AnyView, cx: &mut Context<Workspace>) {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tab = crate::editor::ViewTab { key: format!("dotnetdiag:{serial}"), title: title.into(), icon, view };
+    let tab = crate::edit::editor::ViewTab { key: format!("dotnetdiag:{serial}"), title: title.into(), icon, view };
     w.editors().update(cx, |a, cx| a.open_view(tab, cx));
 }
 

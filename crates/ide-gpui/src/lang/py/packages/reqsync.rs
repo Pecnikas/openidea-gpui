@@ -3,10 +3,10 @@
 //! the ones the file lacks. Ambiguous imports need a choice; nothing is written until Apply, and declared
 //! requirements are never removed.
 
-use crate::dialog;
-use crate::prompt::Level;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::dialog;
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};

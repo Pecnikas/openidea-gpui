@@ -1204,7 +1204,7 @@ mod tests {
 
     #[test]
     fn a_suggestion_the_language_rejects_gets_type_added() {
-        let rust = crate::jsonrust::Rust::new(false, false);
+        let rust = crate::lang::rust::jsonrust::Rust::new(false, false);
         let defined = ["Item".to_owned(), "ItemType".to_owned()].into();
         let tree = parse(r#"{"self": {"a": 1}, "option": {"b": 1}, "item": {"c": 1}, "String": {"d": 1}}"#).unwrap();
         let names = fit_names(&rust, &defined, tree.objects.iter().map(|o| &o.name));

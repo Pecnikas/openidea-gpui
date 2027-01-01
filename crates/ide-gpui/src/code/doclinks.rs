@@ -3,7 +3,7 @@
 //! paths it quotes (`open("data/x.csv")`, `[text](guide.md#setup)`). A `#fragment` leads to its line, its Markdown
 //! heading or the element with that id.
 
-use crate::links::cjk_punctuation;
+use crate::exec::links::cjk_punctuation;
 use fancy_regex::Regex as Fancy;
 use gpui_kit::component::input::{Rope, RopeExt as _};
 use ide_core::{DocId, Pos};
@@ -239,7 +239,7 @@ async fn file(host: &Host, window: &str, target: PathBuf, fragment: Option<Strin
         return Target::Path(target, None);
     };
     let at = fragment_offset(host, &text, &target, &fragment);
-    let pos = at.map(|at| crate::lsp::pos_at(&Rope::from(text.as_str()), at));
+    let pos = at.map(|at| crate::code::lsp::pos_at(&Rope::from(text.as_str()), at));
     Target::Path(target, pos)
 }
 
@@ -274,7 +274,8 @@ pub async fn at(
         Err(_) => Vec::new(),
     };
     let link = links.into_iter().find_map(|link| {
-        let place = crate::lsp::offset_of(text, link.range.start)..crate::lsp::offset_of(text, link.range.end);
+        let place =
+            crate::code::lsp::offset_of(text, link.range.start)..crate::code::lsp::offset_of(text, link.range.end);
         (place.start <= offset && offset <= place.end && (link.path.is_some() || link.url.is_some()))
             .then_some((place, link))
     });
@@ -327,7 +328,7 @@ pub fn uri(target: &Target) -> Option<lsp_types::Uri> {
             let written = encoded(url, b"-._~:/?#[]@!$&'()*+,;=%");
             written.parse().or_else(|_| encoded(url, b"-._~:/?#@!$&'()*+,;=").parse()).ok()
         }
-        Target::Path(path, _) => crate::lsp::uri_of(path),
+        Target::Path(path, _) => crate::code::lsp::uri_of(path),
         Target::Missing(value) => format!("{MISSING}{}", encoded(value, b"-._~")).parse().ok(),
     }
 }

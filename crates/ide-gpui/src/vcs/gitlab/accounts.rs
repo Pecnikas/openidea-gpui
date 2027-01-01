@@ -4,8 +4,8 @@
 //! make one the default, or pin one to the open project.
 
 use super::GitLab;
-use crate::prompt::{Choice, Level, Overlay, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -310,7 +310,7 @@ impl AccountsDialog {
         let me = cx.entity();
         let prompt = Prompt {
             title: "Remove GitLab Account".into(),
-            body: crate::locale::message("Remove {name} and forget its token?", "name", &account.label()),
+            body: crate::app::locale::message("Remove {name} and forget its token?", "name", &account.label()),
             input: None,
             choices: vec![
                 Choice::new("Remove", move |_, _, cx| me.update(cx, |d, cx| d.remove(account.id, cx))).danger(),
@@ -373,7 +373,7 @@ impl AccountsDialog {
         let check = self.checks.get(&account.id).cloned();
         let avatar: AnyElement = match self.avatars.get(&account.id) {
             Some(image) => img(ImageSource::Image(image.clone())).size(px(32.)).rounded_full().into_any_element(),
-            None => crate::titlebar::avatar(&account.username, px(32.), cx).into_any_element(),
+            None => crate::shell::titlebar::avatar(&account.username, px(32.), cx).into_any_element(),
         };
         let (title, detail, detail_color) = match &check {
             Some(Check::Valid(user)) => {
@@ -645,7 +645,7 @@ impl Render for AccountsDialog {
         };
         let this = cx.entity();
         let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
-        crate::dialog::shield(div().id("gitlab-accounts-scrim"), close)
+        crate::ui::dialog::shield(div().id("gitlab-accounts-scrim"), close)
             .absolute()
             .size_full()
             .flex()

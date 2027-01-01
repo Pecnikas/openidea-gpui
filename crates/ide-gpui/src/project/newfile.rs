@@ -514,8 +514,12 @@ pub fn kind_offered(template: &Template, kind: &Kind, test_runner: &str) -> bool
 
 /// The body of a JavaScript File kind in a package whose tests run with `runner` (none known: Jest) and whose modules
 /// are ES modules (`esm`, `"type": "module"`) or CommonJS; `None` keeps the kind's own body.
-pub fn javascript_body(label: &str, runner: Option<crate::targets::JsTestRunner>, esm: bool) -> Option<&'static str> {
-    use crate::targets::JsTestRunner;
+pub fn javascript_body(
+    label: &str,
+    runner: Option<crate::exec::targets::JsTestRunner>,
+    esm: bool,
+) -> Option<&'static str> {
+    use crate::exec::targets::JsTestRunner;
     Some(match (label, esm) {
         ("Class", true) => "export class $NAME$ {\n  $END$\n}\n",
         ("Class", false) => "class $NAME$ {\n  $END$\n}\n\nmodule.exports = { $NAME$ };\n",
@@ -594,7 +598,7 @@ pub const SETTINGS_FILE: &str = "file-templates.json";
 
 /// What a new settings file holds: an empty header, and the JavaDoc templates as lines to edit.
 pub fn settings_default() -> String {
-    let code: serde_json::Map<_, _> = crate::javadoctemplate::defaults()
+    let code: serde_json::Map<_, _> = crate::lang::jvm::java::javadoctemplate::defaults()
         .into_iter()
         .map(|(name, body)| (name.to_owned(), body.lines().collect::<Vec<_>>().into()))
         .collect();
@@ -721,9 +725,9 @@ pub fn context(project: &str) -> Vec<(&'static str, String)> {
         ("SECOND", "ss"),
     ];
     let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
-    let now = crate::templates::local_time();
+    let now = crate::edit::snippets::templates::local_time();
     let mut values = vec![("USER", user), ("PROJECT_NAME", project.to_owned())];
-    values.extend(DATES.map(|(name, format)| (name, crate::templates::format_tm(format, &now))));
+    values.extend(DATES.map(|(name, format)| (name, crate::edit::snippets::templates::format_tm(format, &now))));
     values
 }
 
@@ -882,7 +886,7 @@ mod tests {
 
     #[test]
     fn the_javascript_kinds_follow_the_packages_runner_and_module_system() {
-        use crate::targets::JsTestRunner;
+        use crate::exec::targets::JsTestRunner;
         let js = TEMPLATES.iter().find(|t| t.name == "JavaScript File").unwrap();
         let labels: Vec<&str> = js.kinds.iter().map(|k| k.label).collect();
         assert_eq!(labels, ["File", "Class", "Test", "React Component"]);

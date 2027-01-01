@@ -59,16 +59,16 @@ impl AgentPanel {
             .and_then(|c| c.config.iter().find(|o| o.category.as_deref() == Some("model")).map(|o| o.id.as_str()));
         let choice =
             Choice { provider: self.provider.clone(), config: self.new_config.clone(), isolation: self.isolation };
-        let mut all: Remembered = crate::session::ui_load(&data, KEY).unwrap_or_default();
+        let mut all: Remembered = crate::app::session::ui_load(&data, KEY).unwrap_or_default();
         all.save(project, choice, model);
-        crate::session::ui_store(&data, KEY, &all);
+        crate::app::session::ui_store(&data, KEY, &all);
     }
 
     /// Once per project, when its agents are known: brings the remembered settings back.
     pub(super) fn restore_new_task(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project_key().filter(|_| !self.restored && !self.providers.is_empty()) else { return };
         self.restored = true;
-        let all: Remembered = crate::session::ui_load(&Backend::data_dir(cx), KEY).unwrap_or_default();
+        let all: Remembered = crate::app::session::ui_load(&Backend::data_dir(cx), KEY).unwrap_or_default();
         let choice = all.of(&project).clone();
         self.set_isolation(choice.isolation, cx);
         if self.providers.iter().any(|p| p.installed && self.offers(&p.id) && Some(&p.id) == choice.provider.as_ref()) {

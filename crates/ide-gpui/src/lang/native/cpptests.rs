@@ -2,8 +2,8 @@
 //! output (Catch2 v3: its TeamCity reporter) turned into test tree events, the arguments that make them report,
 //! the tests declared in a source file and the filters that run some of them (`src/features/run/testing/cpp.ts`).
 
-use crate::links::FileTarget;
-use crate::testtree::{Event, LineParser, Status};
+use crate::exec::links::FileTarget;
+use crate::testing::testtree::{Event, LineParser, Status};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -323,7 +323,7 @@ impl LineParser for Catch2Parser {
                     *verdict = Status::Failed;
                 }
                 let message = attrs.get("message").map(String::as_str).unwrap_or_default();
-                let comparison = failed.then(|| crate::testcompare::catch2(message)).flatten();
+                let comparison = failed.then(|| crate::testing::testcompare::catch2(message)).flatten();
                 let mut events: Vec<Event> = message
                     .lines()
                     .filter(|l| !l.trim().is_empty() && !l.chars().all(|c| c == '.'))
@@ -834,7 +834,7 @@ pub fn rerun_args(framework: CppFramework, args: &[String], failed: &[&Vec<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testtree::Results;
+    use crate::testing::testtree::Results;
 
     fn parse(framework: CppFramework, text: &str) -> Results {
         let mut parser = parser(framework);
@@ -851,7 +851,7 @@ mod tests {
         (0..).map_while(|i| r.get(i)).find(|n| n.path == path).and_then(|n| n.own)
     }
 
-    fn node<'a>(r: &'a Results, path: &[&str]) -> &'a crate::testtree::Node {
+    fn node<'a>(r: &'a Results, path: &[&str]) -> &'a crate::testing::testtree::Node {
         let path: Vec<String> = path.iter().map(|s| s.to_string()).collect();
         (0..).map_while(|i| r.get(i)).find(|n| n.path == path).unwrap()
     }

@@ -4,8 +4,8 @@
 //! from their literal defaults. The analysis is `ide_language`'s; this applies it to the editor.
 
 use crate::backend::Backend;
-use crate::editor::DocView;
-use crate::lsp::Intel;
+use crate::code::lsp::Intel;
+use crate::edit::editor::DocView;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::LanguageId;
@@ -194,7 +194,9 @@ impl CodeActionProvider for Intentions {
             .diagnostics_for(&self.path)
             .into_iter()
             .filter(|d| d.code.as_deref().is_some_and(|c| UNDEFINED_NAME_CODES.contains(&c)))
-            .map(|d| (crate::lsp::offset_of(&rope, d.range.start), crate::lsp::offset_of(&rope, d.range.end)))
+            .map(|d| {
+                (crate::code::lsp::offset_of(&rope, d.range.start), crate::code::lsp::offset_of(&rope, d.range.end))
+            })
             .filter(|(from, to)| *from <= caret && caret <= *to)
             .map(|(from, _)| from)
             .collect();
@@ -230,7 +232,7 @@ impl CodeActionProvider for Intentions {
                 })
             });
             let mut found: Vec<lsp_types::CodeAction> = task.await.unwrap_or_default();
-            cx.update(|_| found.iter_mut().for_each(|a| a.title = crate::langactions::title(&a.title)));
+            cx.update(|_| found.iter_mut().for_each(|a| a.title = crate::code::analysis::langactions::title(&a.title)));
             Ok(found)
         })
     }

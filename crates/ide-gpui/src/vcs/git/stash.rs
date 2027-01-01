@@ -3,9 +3,9 @@
 
 use super::Git;
 use super::commit::tool;
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_host::ops::vcs::commands as vcs;
@@ -86,7 +86,7 @@ impl Git {
         let git = cx.entity();
         let prompt = Prompt {
             title: "Drop Stash?".into(),
-            body: crate::locale::message("{name} will be deleted.", "name", &stash.message),
+            body: crate::app::locale::message("{name} will be deleted.", "name", &stash.message),
             input: None,
             choices: vec![
                 Choice::new("Drop", move |_, _, cx| git.update(cx, |g, cx| g.drop_stash(stash, cx))).danger(),
@@ -269,7 +269,7 @@ impl Render for StashPanel {
                     ),
             )
             .when(stashes.is_empty(), |d| {
-                d.child(div().p_2().text_color(p.fg_muted).child(crate::locale::text("No stashes")))
+                d.child(div().p_2().text_color(p.fg_muted).child(crate::app::locale::text("No stashes")))
             })
             .child(div().id("stash-list").flex_none().max_h(relative(0.5)).overflow_y_scroll().children(
                 stashes.iter().enumerate().map(|(i, s)| {
@@ -316,7 +316,7 @@ impl Render for StashPanel {
                                     }
                                     cx.notify();
                                 }))
-                                .child(crate::icons::icon(
+                                .child(crate::ui::icons::icon(
                                     if closed { "chevron-right" } else { "chevron-down" },
                                     metrics::ICON,
                                     cx,
@@ -331,7 +331,7 @@ impl Render for StashPanel {
                             base.debug_selector(move || format!("stash-file-{index}"))
                                 .pl(px(8. + 16. * depth as f32))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_diff(&file, cx)))
-                                .child(crate::icons::file_icon(&name, metrics::ICON, cx))
+                                .child(crate::ui::icons::file_icon(&name, metrics::ICON, cx))
                                 .child(div().truncate().child(name))
                                 .child(note(dir))
                         }

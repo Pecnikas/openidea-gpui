@@ -28,7 +28,7 @@ fn parsed<R>(language: &str, text: &str, f: impl FnOnce(Node<'_>, &str) -> Optio
         "jsx" => "javascriptreact",
         other => other,
     });
-    crate::literals::SYNTAX.with_parsed(&lang, text, &|| false, |p| f(p.tree.root_node(), text)).ok().flatten()
+    crate::edit::literals::SYNTAX.with_parsed(&lang, text, &|| false, |p| f(p.tree.root_node(), text)).ok().flatten()
 }
 
 fn ancestors(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {

@@ -393,7 +393,7 @@ pub fn find_links(text: &str) -> Vec<Link> {
             let path: String = t[ps..ext_end].iter().collect();
             if m.get(2).is_some()
                 && LOGGER_LOCATION.is_match(&path).unwrap_or(false)
-                && crate::loggerlinks::LEVEL.is_match(text)
+                && crate::exec::loggerlinks::LEVEL.is_match(text)
             {
                 continue;
             }

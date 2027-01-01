@@ -1,13 +1,13 @@
 //! Add Go Module: look a public module up on pkg.go.dev (only when Enter or Search is pressed), choose one of its
 //! versions and the `go.mod` it goes to, see the exact `go get`, run it after one click and report what changed.
 
+use crate::app::locale;
 use crate::backend::Backend;
-use crate::golang;
-use crate::locale;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::quick::{QuickClose, QuickDown, QuickUp};
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::lang::go::golang;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::quick::{QuickClose, QuickDown, QuickUp};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
@@ -558,7 +558,7 @@ impl Render for GoAddDialog {
                 .into_any_element(),
         ];
         let weak = cx.entity().downgrade();
-        crate::dialog::modal(
+        crate::ui::dialog::modal(
             "go-add",
             locale::text("Add Go Module"),
             px(560.),
@@ -574,7 +574,7 @@ impl Render for GoAddDialog {
 }
 
 fn dialog_hint(text: String, cx: &App) -> Div {
-    crate::dialog::hint(text, cx)
+    crate::ui::dialog::hint(text, cx)
 }
 
 /// The `go.mod` files of the modules of the project: those of its `go.work`, else the ones found below the root.
@@ -689,7 +689,7 @@ fn finished(
     ws: &mut Workspace,
     add: Add,
     before: Manifests,
-    exit: Option<crate::run::Exit>,
+    exit: Option<crate::exec::run::Exit>,
     window: &mut Window,
     cx: &mut Context<Workspace>,
 ) {

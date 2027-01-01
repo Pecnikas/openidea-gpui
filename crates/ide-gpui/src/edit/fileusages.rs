@@ -1,9 +1,9 @@
 //! Find Usages in File (Ctrl+F7): selects the first usage of the symbol at the caret in the open file; Find Next and
 //! Find Previous then step through the usages. Text that is no symbol is searched for as it is.
 
-use crate::editor::DocView;
-use crate::lsp;
-use crate::prompt::Level;
+use crate::code::lsp;
+use crate::edit::editor::DocView;
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use std::ops::Range;
 
@@ -36,8 +36,8 @@ fn occurrences(text: &str, term: &str) -> Vec<Range<usize>> {
 
 fn show(view: &mut DocView, ranges: Vec<Range<usize>>, first: usize, cx: &mut Context<DocView>) {
     let text = match ranges.len() {
-        1 => crate::locale::text("1 usage in file").to_string(),
-        n => crate::locale::message("{count} usages in file", "count", &n.to_string()),
+        1 => crate::app::locale::text("1 usage in file").to_string(),
+        n => crate::app::locale::message("{count} usages in file", "count", &n.to_string()),
     };
     let range = ranges[first].clone();
     view.state.update(cx, |s, cx| s.set_selected_range(range, cx));
@@ -55,7 +55,7 @@ pub(crate) fn find(view: &mut DocView, cx: &mut Context<DocView>) {
     let range = if sel.is_empty() { word_at(&text, sel.start) } else { sel.clone() };
     let term = text[range.clone()].to_owned();
     let none = |view: &mut DocView, cx: &mut Context<DocView>| {
-        view.say(Level::Info, crate::locale::text("No usages found in file").to_string(), cx);
+        view.say(Level::Info, crate::app::locale::text("No usages found in file").to_string(), cx);
     };
     if term.trim().is_empty() {
         return none(view, cx);
@@ -97,7 +97,7 @@ pub(crate) fn find(view: &mut DocView, cx: &mut Context<DocView>) {
 fn search(view: &mut DocView, text: &str, term: &str, at: usize, cx: &mut Context<DocView>) {
     let ranges = occurrences(text, term);
     let Some(first) = ranges.iter().position(|r| r.end > at) else {
-        return view.say(Level::Info, crate::locale::text("No usages found in file").to_string(), cx);
+        return view.say(Level::Info, crate::app::locale::text("No usages found in file").to_string(), cx);
     };
     show(view, ranges, first, cx);
 }

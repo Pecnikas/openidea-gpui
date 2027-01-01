@@ -416,7 +416,7 @@ impl Draft {
                     return None;
                 }
                 let exists = stored.pointer(&pointer(&format!("languageServers.{name}"))).is_some_and(|v| !v.is_null());
-                (!exists).then(|| (key.clone(), crate::locale::message("`{name}` no longer exists", "name", name)))
+                (!exists).then(|| (key.clone(), crate::app::locale::message("`{name}` no longer exists", "name", name)))
             })
             .collect();
         let missing = gone.clone();
@@ -484,7 +484,7 @@ impl Draft {
                     cx.notify();
                 });
                 if written.iter().any(|k| k.starts_with("debugger.builtInServer")) {
-                    crate::filelinks::apply(cx);
+                    crate::app::filelinks::apply(cx);
                 }
                 if !written.is_empty() {
                     draft.read(cx).backend.emit(IdeEvent::SettingsChanged { key: "settings.toml".into() });

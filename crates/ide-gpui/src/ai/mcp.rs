@@ -2,8 +2,8 @@
 //! (Allow / Deny); the server follows the `mcpServer.enabled` setting, switched in Tools and shown in the status bar.
 
 use crate::backend::Backend;
-use crate::dialog;
-use crate::theme::{self, metrics};
+use crate::ui::dialog;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -240,13 +240,16 @@ impl Confirm {
 impl Render for Confirm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
-        let client =
-            if self.client.is_empty() { crate::locale::text("An MCP client").to_string() } else { self.client.clone() };
+        let client = if self.client.is_empty() {
+            crate::app::locale::text("An MCP client").to_string()
+        } else {
+            self.client.clone()
+        };
         let body = div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(div().child(crate::locale::messages(
+            .child(div().child(crate::app::locale::messages(
                 "{client} wants to run the tool \u{201c}{tool}\u{201d}.",
                 &[("client", &client), ("tool", &self.tool)],
             )))
@@ -263,7 +266,7 @@ impl Render for Confirm {
                         .children(detail.lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>()),
                 )
             })
-            .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(crate::locale::message(
+            .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(crate::app::locale::message(
                 "Project: {project}",
                 "project",
                 &self.project,
@@ -272,20 +275,20 @@ impl Render for Confirm {
         let deny = Button::new("mcp-deny")
             .debug_selector(|| "mcp-deny".into())
             .small()
-            .label(crate::locale::text("Deny"))
+            .label(crate::app::locale::text("Deny"))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ConfirmEvent::Answer(id, false))))
             .into_any_element();
         let allow = Button::new("mcp-allow")
             .debug_selector(|| "mcp-allow".into())
             .small()
             .primary()
-            .label(crate::locale::text("Allow"))
+            .label(crate::app::locale::text("Allow"))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(ConfirmEvent::Answer(id, true))))
             .into_any_element();
         let me = cx.weak_entity();
         dialog::modal(
             "mcp-confirm",
-            crate::locale::text("Allow the MCP Tool Call?"),
+            crate::app::locale::text("Allow the MCP Tool Call?"),
             px(460.),
             &self.focus,
             body,

@@ -1,9 +1,11 @@
 //! Create Link in a Markdown file (`markdownLink.ts` of the web): the selection becomes the text of a link and the URL
 //! in the clipboard its address, a selected URL the address of a link without text. In a link only its text is left.
 
-use crate::actions::{Out, Sel};
-use crate::editor::DocView;
-use crate::mdstyle::{Inline, Span, Style, blocks, covers, in_code, inlines, link, overlap, trimmed, widen, word};
+use crate::edit::actions::{Out, Sel};
+use crate::edit::editor::DocView;
+use crate::lang::markup::mdstyle::{
+    Inline, Span, Style, blocks, covers, in_code, inlines, link, overlap, trimmed, widen, word,
+};
 use gpui_kit::*;
 use regex::Regex;
 use std::cell::OnceCell;
@@ -390,10 +392,10 @@ pub(crate) fn apply(view: &mut DocView, window: &mut Window, cx: &mut Context<Do
     }
     let clip = cx.read_from_clipboard().and_then(|c| c.text());
     view.state.clone().update(cx, |s, cx| {
-        let Some(out) = toggle(&s.text().to_string(), &crate::actions::selections(s), clip.as_deref()) else {
+        let Some(out) = toggle(&s.text().to_string(), &crate::edit::actions::selections(s), clip.as_deref()) else {
             return false;
         };
-        crate::actions::apply(s, out, window, cx);
+        crate::edit::actions::apply(s, out, window, cx);
         true
     })
 }
@@ -418,7 +420,7 @@ mod tests {
             }
         }
         let out = toggle(&text, &sels, Some(clip))?;
-        let mut new = crate::actions::splice(&text, &out.edits);
+        let mut new = crate::edit::actions::splice(&text, &out.edits);
         let mut marks: Vec<(usize, &str)> = Vec::new();
         for s in &out.sels {
             if s.empty() {

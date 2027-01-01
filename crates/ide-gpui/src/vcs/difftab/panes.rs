@@ -3,8 +3,8 @@
 //! between them show the hunks, and the strip stages one hunk.
 
 use super::{DiffTab, Hunk, level};
-use crate::editor::{DocView, EditorArea};
-use crate::theme;
+use crate::edit::editor::{DocView, EditorArea};
+use crate::ui::theme;
 use gpui_kit::component::input::{
     Editor, EditorState, GutterDecoration, GutterDecorationCollection, RangeDecoration, RangeDecorationCollection,
     RangeDecorationStyle, RopeExt as _,
@@ -22,7 +22,7 @@ pub(super) struct Panes {
     left_fill: RangeDecorationCollection,
     right_fill: RangeDecorationCollection,
     left_gutter: GutterDecorationCollection,
-    left_braces: crate::decor::BraceMarks,
+    left_braces: crate::edit::paint::decor::BraceMarks,
     _subs: Vec<Subscription>,
 }
 
@@ -35,7 +35,7 @@ pub(super) fn starts(text: &str) -> Vec<usize> {
 }
 
 fn lh() -> f64 {
-    f64::from(f32::from(crate::viewopts::code_line_height()))
+    f64::from(f32::from(crate::shell::viewopts::code_line_height()))
 }
 
 /// The display row a buffer line starts at: folded lines and wrapped rows above it count.
@@ -172,7 +172,7 @@ impl DiffTab {
         left.update(cx, |s, cx| s.set_readonly(true, cx));
         let left_fill = left.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
         let left_gutter = left.update(cx, |s, cx| s.create_gutter_decorations_collection(Vec::new(), cx));
-        let left_braces = left.update(cx, crate::decor::BraceMarks::new);
+        let left_braces = left.update(cx, crate::edit::paint::decor::BraceMarks::new);
         let right_fill =
             right.read(cx).state.clone().update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
         self.seen_edits = right.read(cx).edit_count();
@@ -203,7 +203,7 @@ impl DiffTab {
         let Some(p) = &self.panes else { return };
         let shown = [self.options.soft_wrap, self.options.whitespaces];
         for state in [p.left.clone(), p.right.read(cx).state.clone()] {
-            crate::viewopts::own(&state, shown, window, cx);
+            crate::shell::viewopts::own(&state, shown, window, cx);
         }
     }
 
@@ -435,11 +435,17 @@ impl DiffTab {
                         .top(px(a0 + (a1 - a0).max(lh) / 2. - 10.))
                         .left(px(1.))
                         .child(
-                            crate::find::icon_button("diff-revert", "chevron-right", "Revert Change".into(), false, cx)
-                                .debug_selector(move || format!("diff-revert-{k}"))
-                                .on_click(move |_, window, cx| {
-                                    me.update(cx, |t, cx| t.revert_change(k, version, window, cx)).ok();
-                                }),
+                            crate::edit::find::icon_button(
+                                "diff-revert",
+                                "chevron-right",
+                                "Revert Change".into(),
+                                false,
+                                cx,
+                            )
+                            .debug_selector(move || format!("diff-revert-{k}"))
+                            .on_click(move |_, window, cx| {
+                                me.update(cx, |t, cx| t.revert_change(k, version, window, cx)).ok();
+                            }),
                         ),
                 );
             }
@@ -453,7 +459,7 @@ impl DiffTab {
                         .top(px(c0 + (c1 - c0).max(lh) / 2. - 10.))
                         .left(px(STRIP - 21.))
                         .child(
-                            crate::find::icon_button(
+                            crate::edit::find::icon_button(
                                 "diff-stage",
                                 if unstage { "minus" } else { "plus" },
                                 tip.into(),
@@ -474,7 +480,7 @@ impl DiffTab {
             .w(px(STRIP))
             .h_full()
             .overflow_hidden()
-            .bg(crate::theme::code_background(cx))
+            .bg(crate::ui::theme::code_background(cx))
             .child(
                 canvas(
                     |_, _, _| (),
@@ -501,8 +507,8 @@ impl DiffTab {
                 .readonly(true)
                 .h(relative(1.))
                 .bordered(false)
-                .text_size(crate::viewopts::code_size())
-                .line_height(crate::viewopts::code_line_height())
+                .text_size(crate::shell::viewopts::code_size())
+                .line_height(crate::shell::viewopts::code_line_height())
                 .gutter_style(theme::gutter_style(theme::palette(cx)))
         };
         Some(

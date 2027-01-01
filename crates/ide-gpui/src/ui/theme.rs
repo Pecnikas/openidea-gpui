@@ -34,7 +34,7 @@ pub fn gutter_style(p: &Palette) -> GutterStyle {
     GutterStyle::default()
         .with_line_number_color(p.line_number)
         .with_active_line_number_color(p.line_number_current)
-        .with_line_number_font_size(crate::viewopts::code_size() - gpui_kit::px(1.))
+        .with_line_number_font_size(crate::shell::viewopts::code_size() - gpui_kit::px(1.))
 }
 
 thread_local! {
@@ -2072,9 +2072,9 @@ pub fn init(cx: &mut App) {
     if cx.has_global::<Setting>() {
         return;
     }
-    crate::icons::register_fonts(cx);
+    crate::ui::icons::register_fonts(cx);
     let locale = crate::backend::Backend::appearance(cx).map(|a| a.locale).unwrap_or_default();
-    crate::locale::set(&locale);
+    crate::app::locale::set(&locale);
     let setting = saved(cx);
     let (id, red_green) =
         (setting.theme_id(cx.window_appearance() == gpui_kit::WindowAppearance::Dark), setting.red_green);
@@ -2083,8 +2083,8 @@ pub fn init(cx: &mut App) {
     set_ui_font(&setting, cx);
     cx.set_global(setting);
     install(id, red_green, cx);
-    Theme::update(cx, |theme| theme.cursor_blink = crate::gfx::caret_policy(crate::gfx::config()));
-    crate::icons::load(cx);
+    Theme::update(cx, |theme| theme.cursor_blink = crate::ui::gfx::caret_policy(crate::ui::gfx::config()));
+    crate::ui::icons::load(cx);
 }
 
 fn saved(cx: &App) -> Setting {
@@ -2198,7 +2198,7 @@ pub fn attach(window: &mut Window, cx: &mut App) {
 pub fn tooltip(
     text: impl Into<gpui_kit::SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
-    tooltip_raw(crate::ctxmenu::key_names(&crate::locale::text(&text.into())))
+    tooltip_raw(crate::shell::ctxmenu::key_names(&crate::app::locale::text(&text.into())))
 }
 
 /// [`tooltip`] for text that is data (a variable's value), shown as it is.

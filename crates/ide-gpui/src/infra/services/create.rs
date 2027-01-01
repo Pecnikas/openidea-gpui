@@ -2,7 +2,7 @@
 //! which runs in a Terminal tab.
 
 use super::*;
-use crate::locale;
+use crate::app::locale;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -157,7 +157,7 @@ impl Render for CreateDialog {
                 .into_any_element(),
         ];
         let me = cx.weak_entity();
-        crate::dialog::modal(
+        crate::ui::dialog::modal(
             "svc-create",
             locale::message("Create Container from {image}", "image", &self.image),
             px(480.),

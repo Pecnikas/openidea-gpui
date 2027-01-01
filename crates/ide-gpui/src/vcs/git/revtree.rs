@@ -3,7 +3,7 @@
 
 use super::Git;
 use crate::backend::Backend;
-use crate::theme;
+use crate::ui::theme;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{Editor, EditorState, Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -319,8 +319,8 @@ impl Render for RevisionBrowser {
                             .readonly(true)
                             .h(relative(1.))
                             .bordered(false)
-                            .text_size(crate::viewopts::code_size())
-                            .line_height(crate::viewopts::code_line_height()),
+                            .text_size(crate::shell::viewopts::code_size())
+                            .line_height(crate::shell::viewopts::code_line_height()),
                     ),
                 )
                 .into_any_element(),

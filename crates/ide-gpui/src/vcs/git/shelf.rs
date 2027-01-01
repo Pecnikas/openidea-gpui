@@ -3,9 +3,9 @@
 
 use super::Git;
 use super::commit::tool;
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_host::ops::vcs::commands as vcs;
@@ -177,7 +177,7 @@ impl Git {
         let git = cx.entity();
         let prompt = Prompt {
             title: "Delete Shelf?".into(),
-            body: crate::locale::message("{name} will be deleted.", "name", &shelf.name),
+            body: crate::app::locale::message("{name} will be deleted.", "name", &shelf.name),
             input: None,
             choices: vec![
                 Choice::new("Delete", move |_, _, cx| git.update(cx, |g, cx| g.delete_shelf(shelf.id.clone(), cx)))
@@ -245,7 +245,7 @@ impl ShelfPanel {
                 };
                 let Some(found) = found.filter(|f| f.before.is_some() || f.after.is_some()) else {
                     return this.git.update(cx, |g, cx| {
-                        g.fail(crate::locale::message("No text diff for {file}", "file", &rel), cx)
+                        g.fail(crate::app::locale::message("No text diff for {file}", "file", &rel), cx)
                     });
                 };
                 let (before, after) = (found.before.unwrap_or_default(), found.after.unwrap_or_default());
@@ -311,7 +311,7 @@ impl Render for ShelfPanel {
             )
             .children(self.git.read(cx).shelf_error.clone().map(|e| div().p_2().text_color(p.fg_muted).child(e)))
             .when(shelves.is_empty() && self.git.read(cx).shelf_error.is_none(), |d| {
-                d.child(div().p_2().text_color(p.fg_muted).child(crate::locale::text("No shelved changes")))
+                d.child(div().p_2().text_color(p.fg_muted).child(crate::app::locale::text("No shelved changes")))
             })
             .child(div().id("shelf-list").flex_none().max_h(relative(0.5)).overflow_y_scroll().children(
                 shelves.iter().enumerate().map(|(i, s)| {
@@ -331,7 +331,7 @@ impl Render for ShelfPanel {
                         .hover(|d| d.bg(p.hover))
                         .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)))
                         .child(div().flex_1().truncate().child(s.name.clone()))
-                        .child(div().flex_none().text_color(p.fg_muted).child(crate::difftab::stamp(s.time_ms)))
+                        .child(div().flex_none().text_color(p.fg_muted).child(crate::vcs::difftab::stamp(s.time_ms)))
                 }),
             ))
             .child(div().id("shelf-files").flex_1().min_h_0().overflow_y_scroll().children(
@@ -349,7 +349,7 @@ impl Render for ShelfPanel {
                         .cursor_pointer()
                         .hover(|d| d.bg(p.hover))
                         .on_click(cx.listener(move |this, _, _, cx| this.open_diff(&f, cx)))
-                        .child(crate::icons::file_icon(&name, metrics::ICON, cx))
+                        .child(crate::ui::icons::file_icon(&name, metrics::ICON, cx))
                         .child(div().truncate().child(name.clone()))
                 }),
             ))

@@ -1,6 +1,6 @@
 //! The run targets of Java, Kotlin and Groovy files: JUnit tests, their classes and `main`.
 
-use crate::targets::{Kind, Target};
+use crate::exec::targets::{Kind, Target};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;

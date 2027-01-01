@@ -1,7 +1,7 @@
 //! Run icons in build files: the binaries and examples of `Cargo.toml`, the commands of `pyproject.toml`, the tasks that a
 //! Gradle script declares, and dev, build and preview of a Vite configuration. Read from the text; nothing is run for it.
 
-use crate::targets::{Kind, Target};
+use crate::exec::targets::{Kind, Target};
 use ide_run::RunConfig;
 use regex::Regex;
 use std::path::{Path, PathBuf};
@@ -183,7 +183,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
             let module = dir.strip_prefix(build).ok()?;
             let module: String = module.components().map(|c| format!(":{}", c.as_os_str().to_string_lossy())).collect();
             let task = if module.is_empty() { task.to_owned() } else { format!("{module}:{task}") };
-            let command = crate::targets::nearest_wrapper(file, project, build, "gradlew");
+            let command = crate::exec::targets::nearest_wrapper(file, project, build, "gradlew");
             ("gradle", command.unwrap_or_else(|| "gradle".into()), vec![task], build.into())
         }
         ["vite"] => {

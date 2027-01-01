@@ -475,7 +475,7 @@ impl Dialect {
 }
 
 static DIALECTS: LazyLock<HashMap<String, Dialect>> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../data/gherkin.json")).unwrap());
+    LazyLock::new(|| serde_json::from_str(include_str!("../../../data/gherkin.json")).unwrap());
 
 /// What a section of a feature file is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

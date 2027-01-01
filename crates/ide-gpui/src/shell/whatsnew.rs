@@ -2,7 +2,7 @@
 //! Help › What's New and once on the first start after an update.
 
 use crate::backend::Backend;
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::*;
 use ide_workspace::SettingsScope;
@@ -10,7 +10,7 @@ use ide_workspace::SettingsScope;
 actions!(help, [WhatsNew]);
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-const NOTES: &str = include_str!("../notes/whats-new.md");
+const NOTES: &str = include_str!("../../notes/whats-new.md");
 
 /// The key of the editor tab: one per version.
 pub fn tab_key(version: &str) -> String {

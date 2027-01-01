@@ -3,8 +3,8 @@
 //! of the file under their own inspection.
 
 use crate::backend::BackendEvent;
-use crate::editor::DocView;
-use crate::lsp::{Intel, Slot};
+use crate::code::lsp::{Intel, Slot};
+use crate::edit::editor::DocView;
 use gpui_kit::*;
 use ide_core::IdeEvent;
 use std::cell::RefCell;

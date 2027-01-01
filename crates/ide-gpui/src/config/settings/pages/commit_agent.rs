@@ -1,9 +1,9 @@
 //! Version Control › Commit › Generate messages with: the agent, or the model of a provider, that Generate Commit
 //! Message with Agent asks.
 
-use crate::git::commitmsg::{model_value, provider_of, provider_value};
-use crate::locale::text as tr;
-use crate::settings::{Draft, Opt, PageScope};
+use crate::app::locale::text as tr;
+use crate::config::settings::{Draft, Opt, PageScope};
+use crate::vcs::git::commitmsg::{model_value, provider_of, provider_value};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -95,7 +95,7 @@ impl CommitAgentRow {
 
 impl Render for CommitAgentRow {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = *crate::theme::palette(cx);
+        let p = *crate::ui::theme::palette(cx);
         let choices = self.choices(cx);
         let (agent, model) = (self.value(AGENT, cx), self.value(MODEL, cx));
         let shown = choices.iter().find(|c| Self::is(c, &agent, &model)).map(|c| c.0.clone()).unwrap_or_default();
@@ -124,6 +124,6 @@ impl Render for CommitAgentRow {
                     menu
                 },
             ))
-            .child(div().text_size(crate::theme::metrics::fs_small()).text_color(p.fg_muted).child(tr(hint)))
+            .child(div().text_size(crate::ui::theme::metrics::fs_small()).text_color(p.fg_muted).child(tr(hint)))
     }
 }

@@ -1,9 +1,9 @@
 //! `swift test` output: XCTest's per-test lines and Swift Testing's JSON event stream, as the web version reads
 //! them (`features/run/testing/swift.ts`), and the filters that rerun failed tests (`testing/rerun.ts`).
 
-use crate::links::FileTarget;
-use crate::testcompare::{Comparison, swift as compare};
-use crate::testtree::{Event, LineParser, Status};
+use crate::exec::links::FileTarget;
+use crate::testing::testcompare::{Comparison, swift as compare};
+use crate::testing::testtree::{Event, LineParser, Status};
 use ide_run::RunConfig;
 use regex::Regex;
 use serde_json::{Value, json};
@@ -713,11 +713,11 @@ pub fn rerun_args(args: &[String], failed: &[&Vec<String>]) -> Option<Vec<String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testtree::Results;
+    use crate::testing::testtree::Results;
 
-    const LINUX: &str = include_str!("../tests/fixtures/swift-test-linux.txt");
+    const LINUX: &str = include_str!("../../../tests/fixtures/swift-test-linux.txt");
     /// The web version's recording of the same run on macOS.
-    const MACOS: &str = include_str!("../data/swift-test.txt");
+    const MACOS: &str = include_str!("../../../data/swift-test.txt");
 
     fn fixture() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/swiftpm-app")
@@ -1002,7 +1002,7 @@ mod tests {
         assert_eq!(launch.args[5..], ["--", "arg"]);
         assert!(!path.exists());
         assert!(EventFile::prepare(&mut launch, || true).unwrap().is_none());
-        let (feed, _) = crate::testtree::Shared::new(&original);
+        let (feed, _) = crate::testing::testtree::Shared::new(&original);
         let push = |line: &str| feed.lock().unwrap().push_record(line);
         let mut file = std::fs::File::create(&path).unwrap();
         let started = r#"{"kind":"event","payload":{"kind":"testStarted","testID":"M.S/check()"},"version":0}"#;
@@ -1102,7 +1102,7 @@ dots.../w/Tests/TallyTests/X.swift:5: error: XC.testB : XCTAssertEqual failed: (
 Test Case 'XC.testB' failed (0.0 seconds)
 helloTest Case '-[M.XC testC]' started.
 helloTest Case '-[M.XC testC]' passed (0.002 seconds)."#;
-        let (mut parser, mut results) = (TestParser::default(), crate::testtree::Results::default());
+        let (mut parser, mut results) = (TestParser::default(), crate::testing::testtree::Results::default());
         text.lines().for_each(|l| results.apply(parser.feed(l)));
         let own = |path: &[&str]| results.nodes.iter().find(|n| n.path == path).and_then(|n| n.own);
         assert_eq!(own(&["XC", "testA"]), Some(Status::Passed));

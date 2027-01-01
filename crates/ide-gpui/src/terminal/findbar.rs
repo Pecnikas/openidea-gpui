@@ -1,9 +1,9 @@
 //! The find bar over a [`TermView`]: query, previous and next, the match counter, Escape to close.
 
-use crate::icons;
-use crate::quick::QuickClose;
-use crate::term::TermView;
-use crate::theme::{self, metrics};
+use crate::terminal::term::TermView;
+use crate::ui::icons;
+use crate::ui::quick::QuickClose;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;

@@ -88,7 +88,7 @@ fn project_node(at: &str, project: &Path, all: &HashMap<&Path, &Project>) -> Nod
     node.file = Some(project.to_path_buf());
     let Some(known) = all.get(project).filter(|p| !p.missing) else {
         node.dimmed = true;
-        node.detail = Some(crate::locale::text("not found").to_string());
+        node.detail = Some(crate::app::locale::text("not found").to_string());
         node.branch = false;
         return node;
     };
@@ -112,7 +112,7 @@ fn project_node(at: &str, project: &Path, all: &HashMap<&Path, &Project>) -> Nod
     });
     let below: Vec<Node> = frameworks.chain(projects).chain(packages).collect();
     if !below.is_empty() {
-        let name = crate::locale::text("Dependencies").to_string();
+        let name = crate::app::locale::text("Dependencies").to_string();
         let mut group = row(id(&[at, &own, "dependencies"]), name, Some("package"));
         group.children = below;
         node.children.push(group);
@@ -142,9 +142,9 @@ fn solution_node(solution: &Solution, all: &HashMap<&Path, &Project>) -> Node {
     let one = solution.projects.len() == 1;
     let count = solution.projects.len().to_string();
     top.detail = Some(if one {
-        crate::locale::text("1 project").to_string()
+        crate::app::locale::text("1 project").to_string()
     } else {
-        crate::locale::message("{n} projects", "n", &count)
+        crate::app::locale::message("{n} projects", "n", &count)
     });
     let mut placed: HashSet<&Path> = HashSet::new();
     for folder in &solution.folders {
@@ -382,7 +382,7 @@ impl Tree {
         let Some(file) = &row.file else { return rows };
         rows.push(MenuRow::item(cmd::OPEN_PROJECT_FILE, "Open File"));
         if row.files.is_some() || self.solution_place().is_some() {
-            rows.extend(crate::dotnetcmds::menu_rows(file, cmd::DOTNET));
+            rows.extend(crate::lang::dotnet::dotnetcmds::menu_rows(file, cmd::DOTNET));
         }
         rows
     }

@@ -724,7 +724,7 @@ fn rake_test_in_process(rc: &RunConfig) -> Result<Option<(String, Vec<String>)>,
                     files = Some(value.to_owned());
                 } else {
                     let Some(opts) = var.strip_prefix("SPEC_OPTS=") else { return Ok(None) };
-                    options.extend(crate::testtree::rake_words(opts));
+                    options.extend(crate::testing::testtree::rake_words(opts));
                 }
             }
             options.extend(files);
@@ -828,7 +828,7 @@ fn go_remote_or_core(rc: &RunConfig, root: &str) -> Option<Result<LaunchConfig, 
                 return Some(Err(format!("\"{}\" has no valid port of the Delve server.", rc.name)));
             }
             out.request = "attach".into();
-            let address = crate::runtypes::go_remote_address(q);
+            let address = crate::exec::runtypes::go_remote_address(q);
             out.extra_json = Some(json!({ "mode": "remote", "debugServer": address }).to_string());
         }
         "core" => {
@@ -899,7 +899,7 @@ fn native_remote_or_core(rc: &RunConfig, adapter: &str, root: &str) -> Option<Re
                 _ => {
                     let host = if host.is_empty() { "localhost" } else { host };
                     let mut extra = json!({ "program": program, "gdb-remote-port": port, "gdb-remote-hostname": host });
-                    let mappings = crate::runtypes::path_mappings(get("pathMappings"));
+                    let mappings = crate::exec::runtypes::path_mappings(get("pathMappings"));
                     if !mappings.is_empty() {
                         extra["sourceMap"] = json!(mappings.iter().map(|(r, l)| [r, l]).collect::<Vec<_>>());
                     }
@@ -955,12 +955,14 @@ pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String>
     };
     let cwd = rc.cwd.as_ref().map_or_else(|| root.to_owned(), |c| join(root, &c.0.to_string_lossy()));
     Ok(match adapter {
-        "codelldb" | "lldb-dap" if crate::swifttest::is_test_run(rc) => crate::swift::test_launch(rc, &cwd, adapter)?,
+        "codelldb" | "lldb-dap" if crate::lang::native::swifttest::is_test_run(rc) => {
+            crate::lang::native::swift::test_launch(rc, &cwd, adapter)?
+        }
         "codelldb" | "lldb-dap" | "gdb" if rc.kind == "cargo" => cargo_launch(rc, &cwd, adapter),
         "codelldb" | "lldb-dap" | "gdb" => native_launch(rc, &cwd, adapter),
         "dart" if rc.kind == "flutter" => {
             let mut out = base(rc, adapter, &cwd);
-            let (attach, entry, extra) = crate::flutter::launch_args(rc);
+            let (attach, entry, extra) = crate::lang::mobile::flutter::launch_args(rc);
             if attach {
                 out.request = "attach".into();
             } else {
@@ -976,10 +978,10 @@ pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String>
         "netcoredbg" if rc.extras.params.contains_key("targetPath") => {
             let mut out = base(rc, adapter, &cwd);
             out.program = rc.extras.params.get("targetPath").cloned();
-            out.args = crate::runtypes::dotnet_program_args(&rc.extras.params);
+            out.args = crate::exec::runtypes::dotnet_program_args(&rc.extras.params);
             out
         }
-        other if crate::run::has_template(other) => {
+        other if crate::exec::run::has_template(other) => {
             return Err(format!("Debugging with {other} is not supported yet in this editor."));
         }
         // The adapter of a language definition, maybe a plugin's: the command and its arguments as they are.
@@ -1039,9 +1041,9 @@ mod tests {
 
     #[test]
     fn attach_to_node_attaches_js_debug_to_the_inspector_and_reconnects_when_asked() {
-        let ty = crate::runtypes::type_for("node-attach").unwrap();
+        let ty = crate::exec::runtypes::type_for("node-attach").unwrap();
         let mut q = ty.new_params();
-        let make = |q: &crate::runtypes::Params| ty.apply(rc("node-attach", "node", &[], None), q.clone());
+        let make = |q: &crate::exec::runtypes::Params| ty.apply(rc("node-attach", "node", &[], None), q.clone());
         let c = make(&q);
         assert_eq!(c.debug_adapter.as_deref(), Some("js-debug"));
         let l = launch(&c);
@@ -1619,7 +1621,7 @@ mod tests {
 
     #[test]
     fn a_go_remote_configuration_attaches_and_a_core_dump_one_opens_its_dump() {
-        let ty = crate::runtypes::type_for("go").unwrap();
+        let ty = crate::exec::runtypes::type_for("go").unwrap();
         let go = |params: &[(&str, &str)]| {
             let mut q = ty.new_params();
             q.extend(params.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
@@ -1650,7 +1652,7 @@ mod tests {
     #[test]
     fn remote_debug_attaches_to_its_server_and_a_core_dump_opens_in_lldb() {
         let remote = |debugger: &str, target: &str, mappings: &str| {
-            let ty = crate::runtypes::type_for("remote-debug").unwrap();
+            let ty = crate::exec::runtypes::type_for("remote-debug").unwrap();
             let mut q = ty.new_params();
             let pairs =
                 [("debugger", debugger), ("target", target), ("program", "build/app"), ("pathMappings", mappings)];
@@ -1676,7 +1678,7 @@ mod tests {
         );
         assert!(launch_config(&remote("gdb", "nowhere", ""), "/p").unwrap_err().contains("host:port"));
 
-        let ty = crate::runtypes::type_for("core-dump").unwrap();
+        let ty = crate::exec::runtypes::type_for("core-dump").unwrap();
         let mut q = ty.new_params();
         q.extend([("coreFile".to_owned(), "/tmp/core".to_owned()), ("program".to_owned(), "build/app".to_owned())]);
         let core = ty.apply(rc("core-dump", "", &[], None), q);

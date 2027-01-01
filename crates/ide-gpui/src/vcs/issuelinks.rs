@@ -1,7 +1,7 @@
 //! Settings › Version Control › Issue Navigation: commit-message text matching a pattern becomes a
 //! link, e.g. `ABC-\d+` → `https://tracker.example.com/browse/$0`.
 
-use crate::theme;
+use crate::ui::theme;
 use gpui_kit::*;
 use ide_core::workflow_settings::IssueLink;
 use regex::Regex;

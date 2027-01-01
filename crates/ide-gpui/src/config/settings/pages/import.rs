@@ -1,6 +1,6 @@
 //! A settings.zip preview lives in this view until Import Selected. Only Apply writes the draft.
-use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
-use crate::templates::{self, Live, Var};
+use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::edit::snippets::templates::{self, Live, Var};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -86,7 +86,7 @@ impl Import {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(crate::locale::text("Preview settings.zip")),
+            prompt: Some(crate::app::locale::text("Preview settings.zip")),
         });
         self.loading = true;
         cx.notify();
@@ -109,7 +109,7 @@ impl Import {
                     }
                     Some(Err(e)) => {
                         this.preview = None;
-                        this.status = crate::locale::text(&e.message).to_string();
+                        this.status = crate::app::locale::text(&e.message).to_string();
                     }
                     None => {}
                 }
@@ -153,9 +153,10 @@ impl Import {
             Ok(()) => {
                 self.preview = None;
                 self.status =
-                    crate::locale::text("Selected changes are ready. Apply to save or Cancel to discard.").to_string();
+                    crate::app::locale::text("Selected changes are ready. Apply to save or Cancel to discard.")
+                        .to_string();
             }
-            Err(e) => self.status = crate::locale::text(e).to_string(),
+            Err(e) => self.status = crate::app::locale::text(e).to_string(),
         }
         cx.notify();
     }
@@ -172,7 +173,7 @@ impl Render for Import {
                 div().child(
                     Button::new("import-zip")
                         .small()
-                        .label(crate::locale::text("Choose settings.zip…"))
+                        .label(crate::app::locale::text("Choose settings.zip…"))
                         .disabled(self.loading)
                         .on_click(cx.listener(|this, _, _, cx| this.choose(cx))),
                 ),
@@ -195,7 +196,7 @@ impl Render for Import {
                 if items.is_empty() {
                     continue;
                 }
-                let title = format!("{} ({})", crate::locale::text(label), items.len());
+                let title = format!("{} ({})", crate::app::locale::text(label), items.len());
                 if i < self.selected.len() {
                     view = view.child(
                         Checkbox::new(("import-category", i)).label(title).checked(self.selected[i]).on_click(
@@ -225,11 +226,11 @@ impl Render for Import {
                         Button::new("import-selected")
                             .small()
                             .primary()
-                            .label(crate::locale::text("Import Selected"))
+                            .label(crate::app::locale::text("Import Selected"))
                             .disabled(self.loading || !self.selected.contains(&true))
                             .on_click(cx.listener(|this, _, _, cx| this.stage(cx))),
                     )
-                    .child(Button::new("cancel-import").small().label(crate::locale::text("Cancel")).on_click(
+                    .child(Button::new("cancel-import").small().label(crate::app::locale::text("Cancel")).on_click(
                         cx.listener(|this, _, _, cx| {
                             this.preview = None;
                             this.status.clear();

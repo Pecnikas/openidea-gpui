@@ -1,8 +1,8 @@
 //! Closing tags typed by hand where the editor writes them too: `>` adds `</div>` after the caret and `</` is completed
 //! to `</div>`, so whoever keeps typing `</div>` would get the tag, or a part of it, twice.
 
-use crate::actions::{Out, Sel};
-use crate::editor::DocView;
+use crate::edit::actions::{Out, Sel};
+use crate::edit::editor::DocView;
 use gpui_kit::{Context, Window};
 use std::ops::Range;
 
@@ -102,10 +102,10 @@ impl Written {
 /// Whether the closing tag at `tag` is that of the element whose opening tag ends at `open_to`, and no element at
 /// `caret` inside it lacks one.
 fn closes(language: &str, text: &str, open_to: usize, caret: usize, tag: Range<usize>) -> bool {
-    if crate::jsxtags::is_jsx(language) {
-        crate::jsxtags::closes(language, text, open_to, tag)
+    if crate::lang::web::jsxtags::is_jsx(language) {
+        crate::lang::web::jsxtags::closes(language, text, open_to, tag)
     } else {
-        text.get(open_to..caret).is_some_and(crate::smartkeys::all_closed)
+        text.get(open_to..caret).is_some_and(crate::edit::typing::smartkeys::all_closed)
     }
 }
 
@@ -121,7 +121,7 @@ pub(crate) fn key(view: &mut DocView, ch: char, window: &mut Window, cx: &mut Co
     }
     let (text, caret) = {
         let s = view.state.read(cx);
-        let sels = crate::actions::selections(s);
+        let sels = crate::edit::actions::selections(s);
         if sels.len() != 1 || sels[0].anchor != sels[0].head {
             return false;
         }
@@ -141,7 +141,7 @@ pub(crate) fn key(view: &mut DocView, ch: char, window: &mut Window, cx: &mut Co
     view.closing.pending.1 = completed;
     view.state.update(cx, |s, cx| {
         s.dismiss_completion_overlay(cx);
-        crate::actions::apply(s, out, window, cx)
+        crate::edit::actions::apply(s, out, window, cx)
     });
     true
 }

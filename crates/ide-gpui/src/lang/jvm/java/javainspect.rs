@@ -3,9 +3,9 @@
 //! nothing until the profile gives them one; their fix is offered all the same.
 
 use crate::backend::Backend;
-use crate::editor::DocView;
-use crate::inspections::{Profile, is_on, producer_id};
-use crate::pyintent::{Carried, stamp};
+use crate::code::analysis::inspections::{Profile, is_on, producer_id};
+use crate::edit::editor::DocView;
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::settings::InspectionLevel;
@@ -59,7 +59,7 @@ fn message(found: &JavaFinding, options: &JavaCheckOptions) -> String {
         JavaCheck::TextLabel => "Text label '{label}' in 'switch' statement",
         JavaCheck::Modifiers => "Missorted modifiers",
     };
-    crate::locale::message(source, "label", &found.name)
+    crate::app::locale::message(source, "label", &found.name)
 }
 
 fn title(check: JavaCheck) -> &'static str {
@@ -92,7 +92,7 @@ fn options(profile: &Profile) -> JavaCheckOptions {
 /// Whether what `producer` finds is marked under `profile`.
 fn is_marked(profile: &Profile, producer: &str) -> bool {
     let own = profile.get(&producer_id(producer)).and_then(|o| o.severity);
-    let level = own.or_else(|| crate::inspections::default_level(producer));
+    let level = own.or_else(|| crate::code::analysis::inspections::default_level(producer));
     is_on(profile, producer) && level != Some(InspectionLevel::None)
 }
 
@@ -103,7 +103,7 @@ fn inspect(
     unit: String,
     cx: &App,
 ) -> (Profile, Task<ide_core::IdeResult<Vec<JavaFinding>>>) {
-    let profile = crate::inspections::profile_of(&backend.effective());
+    let profile = crate::code::analysis::inspections::profile_of(&backend.effective());
     let options = options(&profile);
     let task = backend.call(cx, move |host, _| async move {
         let syntax = host.syntax();
@@ -115,7 +115,7 @@ fn inspect(
 /// Checks a Java file of the project again, once typing has rested.
 pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     let library = view.path.to_str().is_some_and(ide_core::is_virtual_uri);
-    if library || view.provider().is_none() || !crate::javaintent::applies(&view.path) {
+    if library || view.provider().is_none() || !crate::lang::jvm::java::javaintent::applies(&view.path) {
         return;
     }
     view.javainspect.task = Some(cx.spawn(async move |this, cx| {
@@ -141,8 +141,8 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
                     .filter(|_| is_marked(&profile, producer))
                     .map(|f| Diagnostic {
                         range: ide_core::Range::new(
-                            crate::lsp::pos_at(&lines, f.range.start),
-                            crate::lsp::pos_at(&lines, f.range.end),
+                            crate::code::lsp::pos_at(&lines, f.range.start),
+                            crate::code::lsp::pos_at(&lines, f.range.end),
                         ),
                         severity: Severity::Warning,
                         message: message(f, &options),
@@ -213,7 +213,7 @@ impl CodeActionProvider for Fix {
                 let edits = fix.edits.iter().map(|(r, t)| (r.start, r.end, t.clone())).collect();
                 let carried = Carried { stamp: stamp(&text), edits, select: (fix.caret, fix.caret), also: None };
                 Some(lsp_types::CodeAction {
-                    title: crate::locale::text(title(f.check)).to_string(),
+                    title: crate::app::locale::text(title(f.check)).to_string(),
                     kind: Some(lsp_types::CodeActionKind::QUICKFIX),
                     is_preferred: Some(!f.silent && is_marked(&profile, producer(f.check))),
                     data: serde_json::to_value(carried).ok(),
@@ -232,7 +232,7 @@ impl CodeActionProvider for Fix {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        crate::pyintent::perform(state, action, window, cx);
+        crate::lang::py::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }

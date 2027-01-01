@@ -2,8 +2,8 @@
 //! then java-debug (inside jdtls) or the Kotlin adapter gets what `javaLaunchConfig` hands it in the web
 //! app (`src/features/debugger/java.ts`).
 
-use crate::javarun::{self, JavaArgs};
-use crate::launch::join;
+use crate::exec::launch::join;
+use crate::lang::jvm::java::javarun::{self, JavaArgs};
 use ide_core::{IdeError, IdeResult};
 use ide_dap::LaunchConfig;
 use ide_host::Host;
@@ -503,7 +503,7 @@ mod tests {
             extra_json: None,
         };
         let mut launch = java();
-        crate::python::apply_debugger_settings(
+        crate::lang::py::python::apply_debugger_settings(
             &mut launch,
             &ide_core::settings::DebuggerSettings { stepping: stepping.clone(), ..Default::default() },
         );

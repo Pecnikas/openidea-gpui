@@ -3,12 +3,12 @@
 //! missing or wrong password asks for it and tries again, the way the web version's `withSsh` does.
 
 use crate::backend::Backend;
-use crate::ctxpop::Row as MenuRow;
-use crate::dialog;
-use crate::icons;
-use crate::prompt::Level;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::ctxpop::Row as MenuRow;
+use crate::ui::dialog;
+use crate::ui::icons;
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -171,9 +171,9 @@ pub fn report_text(verb: &str, report: &TransferReport, server: &str) -> String 
         (false, true) => "{count} file synchronized with {server}",
         (false, false) => "{count} files synchronized with {server}",
     };
-    let mut text = crate::locale::messages(key, &[("count", &n.to_string()), ("server", server)]);
+    let mut text = crate::app::locale::messages(key, &[("count", &n.to_string()), ("server", server)]);
     if report.skipped > 0 {
-        text = crate::locale::messages(
+        text = crate::app::locale::messages(
             "{text}, {count} skipped",
             &[("text", &text), ("count", &report.skipped.to_string())],
         );
@@ -296,11 +296,11 @@ impl Render for PasswordPrompt {
             .when_some(self.error.clone(), |d, e| {
                 d.child(div().debug_selector(|| "deploy-password-error".into()).text_color(p.danger).child(e))
             })
-            .child(div().child(crate::locale::text("Password:")))
+            .child(div().child(crate::app::locale::text("Password:")))
             .child(Input::new(&self.input).small())
             .child(
                 Checkbox::new("deploy-password-save")
-                    .label(crate::locale::text("Save password"))
+                    .label(crate::app::locale::text("Save password"))
                     .checked(self.save)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.save = *checked;
@@ -310,14 +310,14 @@ impl Render for PasswordPrompt {
         let cancel = Button::new("deploy-password-cancel")
             .debug_selector(|| "deploy-password-cancel".into())
             .small()
-            .label(crate::locale::text("Cancel"))
+            .label(crate::app::locale::text("Cancel"))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(PasswordEvent::Answer(None))))
             .into_any_element();
         let ok = Button::new("deploy-password-ok")
             .debug_selector(|| "deploy-password-ok".into())
             .small()
             .primary()
-            .label(crate::locale::text("OK"))
+            .label(crate::app::locale::text("OK"))
             .on_click(cx.listener(|this, _, _, cx| this.ok(cx)))
             .into_any_element();
         let me = cx.weak_entity();
@@ -436,14 +436,13 @@ impl ConfigDialog {
     pub fn form(&self, cx: &App) -> Result<ServerForm, String> {
         let text = |i: &Entity<InputState>| i.read(cx).value().trim().to_owned();
         let port = text(&self.port);
-        let port =
-            if port.is_empty() {
-                None
-            } else {
-                Some(port.parse::<u16>().map_err(|_| {
-                    crate::locale::message("\u{201c}{port}\u{201d} is not a port number", "port", &port)
-                })?)
-            };
+        let port = if port.is_empty() {
+            None
+        } else {
+            Some(port.parse::<u16>().map_err(|_| {
+                crate::app::locale::message("\u{201c}{port}\u{201d} is not a port number", "port", &port)
+            })?)
+        };
         let form = ServerForm {
             name: text(&self.name),
             host: text(&self.host),
@@ -454,17 +453,17 @@ impl ConfigDialog {
             root: text(&self.root),
         };
         if form.name.is_empty() {
-            return Err(crate::locale::text("Enter a name for the server").to_string());
+            return Err(crate::app::locale::text("Enter a name for the server").to_string());
         }
         if form.host.is_empty() {
-            return Err(crate::locale::text("Enter the host to connect to").to_string());
+            return Err(crate::app::locale::text("Enter the host to connect to").to_string());
         }
         Ok(form)
     }
 
     pub fn add_group(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let name = self.group_name.read(cx).value().trim().to_owned();
-        self.error = name.is_empty().then(|| crate::locale::text("Enter a name for the group").to_string());
+        self.error = name.is_empty().then(|| crate::app::locale::text("Enter a name for the group").to_string());
         if !name.is_empty() {
             self.group_name.update(cx, |i, cx| i.set_value("", window, cx));
             cx.emit(ConfigEvent::AddGroup(name));
@@ -520,15 +519,18 @@ impl Render for ConfigDialog {
             .map(|s| {
                 let default = s.id == self.default_server;
                 let (id, set) = (s.id.clone(), s.id.clone());
-                let text =
-                    if default { crate::locale::message("{name} (default)", "name", &s.name) } else { s.name.clone() };
+                let text = if default {
+                    crate::app::locale::message("{name} (default)", "name", &s.name)
+                } else {
+                    s.name.clone()
+                };
                 let make_default = Button::new(SharedString::from(format!("deploy-default-{}", s.id)))
                     .debug_selector({
                         let id = s.id.clone();
                         move || format!("deploy-default-{id}")
                     })
                     .small()
-                    .label(crate::locale::text(if default { "Clear Default" } else { "Use as Default" }))
+                    .label(crate::app::locale::text(if default { "Clear Default" } else { "Use as Default" }))
                     .on_click(cx.listener(move |_, _, _, cx| {
                         cx.emit(ConfigEvent::SetDefault(if default { String::new() } else { set.clone() }))
                     }))
@@ -539,7 +541,7 @@ impl Render for ConfigDialog {
                         move || format!("deploy-remove-{id}")
                     })
                     .small()
-                    .label(crate::locale::text("Remove"))
+                    .label(crate::app::locale::text("Remove"))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(ConfigEvent::Remove(id.clone()))))
                     .into_any_element();
                 let groups = self.membership(&s.id, cx);
@@ -566,7 +568,7 @@ impl Render for ConfigDialog {
                 let remove = Button::new(SharedString::from(selector.clone()))
                     .debug_selector(move || selector.clone())
                     .small()
-                    .label(crate::locale::text("Remove"))
+                    .label(crate::app::locale::text("Remove"))
                     .on_click(cx.listener(move |_, _, _, cx| cx.emit(ConfigEvent::RemoveGroup(id.clone()))))
                     .into_any_element();
                 let key = SharedString::from(format!("deploy-group-{}", g.id));
@@ -579,7 +581,7 @@ impl Render for ConfigDialog {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(90.)).flex_none().text_color(p.fg_secondary).child(crate::locale::text(label)))
+                .child(div().w(px(90.)).flex_none().text_color(p.fg_secondary).child(crate::app::locale::text(label)))
                 .child(div().flex_1().child(Input::new(input).small()))
         };
         let body = div()
@@ -602,7 +604,7 @@ impl Render for ConfigDialog {
                         Button::new("deploy-add-group")
                             .debug_selector(|| "deploy-add-group".into())
                             .small()
-                            .label(crate::locale::text("Add Group"))
+                            .label(crate::app::locale::text("Add Group"))
                             .on_click(cx.listener(|this, _, window, cx| this.add_group(window, cx))),
                     ),
             )
@@ -610,7 +612,7 @@ impl Render for ConfigDialog {
             .child(
                 Checkbox::new("deploy-warn-overwrite")
                     .debug_selector(|| "deploy-warn-overwrite".into())
-                    .label(crate::locale::text("Warn before overwriting a modified remote file"))
+                    .label(crate::app::locale::text("Warn before overwriting a modified remote file"))
                     .checked(self.warn_on_overwrite)
                     .on_click(cx.listener(|_, on: &bool, _, cx| cx.emit(ConfigEvent::WarnOnOverwrite(*on)))),
             )
@@ -628,7 +630,7 @@ impl Render for ConfigDialog {
             .child(row("Root path:", &self.root))
             .child(
                 Checkbox::new("deploy-save-password")
-                    .label(crate::locale::text("Save password"))
+                    .label(crate::app::locale::text("Save password"))
                     .checked(self.save_password)
                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                         this.save_password = *checked;
@@ -641,14 +643,14 @@ impl Render for ConfigDialog {
         let add = Button::new("deploy-add")
             .debug_selector(|| "deploy-add".into())
             .small()
-            .label(crate::locale::text("Add Server"))
+            .label(crate::app::locale::text("Add Server"))
             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx)))
             .into_any_element();
         let close = Button::new("deploy-config-close")
             .debug_selector(|| "deploy-config-close".into())
             .small()
             .primary()
-            .label(crate::locale::text("Close"))
+            .label(crate::app::locale::text("Close"))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(ConfigEvent::Close)))
             .into_any_element();
         let me = cx.weak_entity();
@@ -759,8 +761,15 @@ impl Render for SyncDialog {
                             .on_click(cx.listener(move |this, _, _, cx| this.toggle(&path, cx))),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(e.path.clone()))
-                    .child(div().w(px(120.)).text_color(p.fg_muted).child(crate::locale::text(status_text(e.status))))
-                    .child(div().w(px(90.)).text_color(p.fg_secondary).child(crate::locale::text(action_text(action))))
+                    .child(
+                        div().w(px(120.)).text_color(p.fg_muted).child(crate::app::locale::text(status_text(e.status))),
+                    )
+                    .child(
+                        div()
+                            .w(px(90.))
+                            .text_color(p.fg_secondary)
+                            .child(crate::app::locale::text(action_text(action))),
+                    )
                     .into_any_element()
             })
             .collect();
@@ -769,9 +778,9 @@ impl Render for SyncDialog {
             .flex_col()
             .gap_2()
             .child(div().text_color(p.fg_muted).child(if self.entries.is_empty() {
-                crate::locale::text("Local and remote files are identical").to_string()
+                crate::app::locale::text("Local and remote files are identical").to_string()
             } else {
-                crate::locale::message(
+                crate::app::locale::message(
                     if self.entries.len() == 1 { "{count} file differs" } else { "{count} files differ" },
                     "count",
                     &self.entries.len().to_string(),
@@ -791,21 +800,21 @@ impl Render for SyncDialog {
         let close = Button::new("sync-cancel")
             .debug_selector(|| "sync-cancel".into())
             .small()
-            .label(crate::locale::text("Close"))
+            .label(crate::app::locale::text("Close"))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SyncEvent::Close)))
             .into_any_element();
         let run = Button::new("sync-run")
             .debug_selector(|| "sync-run".into())
             .small()
             .primary()
-            .label(crate::locale::text("Synchronize"))
+            .label(crate::app::locale::text("Synchronize"))
             .disabled(self.running || self.steps().is_empty())
             .on_click(cx.listener(|this, _, _, cx| this.run(cx)))
             .into_any_element();
         let me = cx.weak_entity();
         dialog::modal(
             "sync-dialog",
-            crate::locale::message("Sync with Deployed to {server}", "server", &self.server),
+            crate::app::locale::message("Sync with Deployed to {server}", "server", &self.server),
             px(620.),
             &self.focus,
             body,
@@ -1106,7 +1115,7 @@ impl RemoteHostPanel {
         rows.push(MenuRow::Sep);
         rows.push(MenuRow::item(4, "Copy Remote Path"));
         let (me, closer) = (cx.entity(), cx.entity());
-        let pick = move |which: usize| -> crate::ctxpop::Pick {
+        let pick = move |which: usize| -> crate::ui::ctxpop::Pick {
             let (me, id, entry) = (me.clone(), server.id(), entry.clone());
             let (path, local) = (path.clone(), local.clone());
             Box::new(move |_, _, cx| {
@@ -1137,7 +1146,7 @@ impl RemoteHostPanel {
                 cx.notify()
             })
         };
-        Some(crate::ctxpop::menu("rh-menu", at, &rows, pick, close, cx).into_any_element())
+        Some(crate::ui::ctxpop::menu("rh-menu", at, &rows, pick, close, cx).into_any_element())
     }
 
     fn rows(&self) -> Vec<HostRow> {
@@ -1165,7 +1174,7 @@ impl RemoteHostPanel {
     /// The field that filters the servers: Escape clears it.
     fn filter_field(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let input = self.filter.get_or_insert_with(|| {
-            let hint = crate::locale::text("Filter servers");
+            let hint = crate::app::locale::text("Filter servers");
             let input = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
             cx.subscribe(&input, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -1188,7 +1197,7 @@ impl RemoteHostPanel {
                     }
                 }
             }))
-            .child(Input::new(&input).small().cleanable(true).aria_label(crate::locale::text("Filter servers")))
+            .child(Input::new(&input).small().cleanable(true).aria_label(crate::app::locale::text("Filter servers")))
             .into_any_element()
     }
 
@@ -1230,7 +1239,7 @@ impl RemoteHostPanel {
                     .small()
                     .ghost()
                     .child(icons::icon("arrow-up", px(16.), cx))
-                    .tooltip(crate::locale::text("Parent Folder"))
+                    .tooltip(crate::app::locale::text("Parent Folder"))
                     .disabled(parent.is_none())
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(parent) = parent.clone() {
@@ -1244,7 +1253,7 @@ impl RemoteHostPanel {
                     .small()
                     .ghost()
                     .label("~")
-                    .tooltip(crate::locale::text("Home Folder"))
+                    .tooltip(crate::app::locale::text("Home Folder"))
                     .on_click(cx.listener(|this, _, _, cx| this.go("~".to_owned(), cx))),
             )
             .child(
@@ -1252,7 +1261,7 @@ impl RemoteHostPanel {
                     .debug_selector(|| "rh-path".into())
                     .flex_1()
                     .min_w_0()
-                    .child(Input::new(&input).small().aria_label(crate::locale::text("Remote path"))),
+                    .child(Input::new(&input).small().aria_label(crate::app::locale::text("Remote path"))),
             )
             .into_any_element()
     }
@@ -1292,13 +1301,13 @@ impl Render for RemoteHostPanel {
                     .child(
                         div()
                             .text_color(p.fg_muted)
-                            .child(crate::locale::text("No deployment servers or SSH configurations")),
+                            .child(crate::app::locale::text("No deployment servers or SSH configurations")),
                     )
                     .child(
                         Button::new("rh-configure")
                             .debug_selector(|| "rh-configure".into())
                             .small()
-                            .label(crate::locale::text("Configure\u{2026}"))
+                            .label(crate::app::locale::text("Configure\u{2026}"))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(RemoteHostEvent::Configure))),
                     ),
             );
@@ -1312,7 +1321,8 @@ impl Render for RemoteHostPanel {
         let mut sections: Vec<Section> = Vec::new();
         if grouped {
             for (group, servers) in by_group(&deployments, &self.groups) {
-                let heading = group.map_or_else(|| crate::locale::text("Other servers"), |g| g.name.clone().into());
+                let heading =
+                    group.map_or_else(|| crate::app::locale::text("Other servers"), |g| g.name.clone().into());
                 sections.push((Some(heading), servers.into_iter().map(|s| (s.id.clone(), s.name.clone())).collect()));
             }
         }
@@ -1333,7 +1343,11 @@ impl Render for RemoteHostPanel {
         }
         sections.retain(|(_, servers)| query.is_empty() || !servers.is_empty());
         let none = sections.is_empty().then(|| {
-            div().px_2().text_color(p.fg_muted).child(crate::locale::text("No matching servers")).into_any_element()
+            div()
+                .px_2()
+                .text_color(p.fg_muted)
+                .child(crate::app::locale::text("No matching servers"))
+                .into_any_element()
         });
         let sections: Vec<AnyElement> = sections
             .into_iter()
@@ -1491,7 +1505,9 @@ impl Render for RemoteHostPanel {
             })
             .children(path_bar)
             .when(self.loading, |d| {
-                d.child(div().px_2().py_1().text_color(p.fg_muted).child(crate::locale::text("Connecting\u{2026}")))
+                d.child(
+                    div().px_2().py_1().text_color(p.fg_muted).child(crate::app::locale::text("Connecting\u{2026}")),
+                )
             })
             .when_some(self.error.clone(), |d, e| {
                 d.child(div().debug_selector(|| "rh-error".into()).px_2().py_1().text_color(p.danger).child(e))
@@ -1503,7 +1519,7 @@ impl Render for RemoteHostPanel {
                         .px_2()
                         .py_1()
                         .text_color(p.fg_muted)
-                        .child(crate::locale::text("Select a server to browse its files")),
+                        .child(crate::app::locale::text("Select a server to browse its files")),
                 )
             })
             .child(div().id("rh-tree").flex_1().min_h_0().overflow_y_scroll().children(rows).on_mouse_down(
@@ -1575,14 +1591,16 @@ impl Workspace {
                     let open = this.editors().read(cx).tabs().iter().find(|t| t.read(cx).path == local).cloned();
                     let here = open.map_or(sides.0, |v| v.read(cx).text(cx));
                     let name = local.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-                    let names =
-                        (crate::locale::message("Local: {file}", "file", &name), format!("{}: {remote}", server.name));
+                    let names = (
+                        crate::app::locale::message("Local: {file}", "file", &name),
+                        format!("{}: {remote}", server.name),
+                    );
                     this.open_texts_diff(local, (here, sides.1), names, cx)
                 }
-                Ok(Err(why)) => this.notify(Level::Info, crate::locale::text(why).to_string(), cx),
+                Ok(Err(why)) => this.notify(Level::Info, crate::app::locale::text(why).to_string(), cx),
                 Err(e) => {
                     let key = "Cannot open comparison for {server}: {error}";
-                    let text = crate::locale::messages(key, &[("server", &server.name), ("error", &e.message)]);
+                    let text = crate::app::locale::messages(key, &[("server", &server.name), ("error", &e.message)]);
                     this.notify(Level::Error, text, cx)
                 }
             })
@@ -1596,7 +1614,7 @@ impl Workspace {
         let [path] = self.deploy_targets(window, cx).try_into().unwrap_or_default();
         let path: PathBuf = path;
         if path.as_os_str().is_empty() || path.is_dir() {
-            let text = crate::locale::text("Select a file to compare its contents").to_string();
+            let text = crate::app::locale::text("Select a file to compare its contents").to_string();
             return self.notify(Level::Info, text, cx);
         }
         if !choose {
@@ -1604,16 +1622,16 @@ impl Workspace {
             return self.compare_on(server, path, window, cx);
         }
         let servers = self.deployment_settings().servers;
-        let items = servers.iter().map(|s| crate::chooser::Item::new(s.name.clone())).collect();
+        let items = servers.iter().map(|s| crate::ui::chooser::Item::new(s.name.clone())).collect();
         let me = cx.weak_entity();
         self.chooser().clone().update(cx, |c, cx| {
-            let title = crate::locale::text("Compare with Deployed Version on");
+            let title = crate::app::locale::text("Compare with Deployed Version on");
             let pick = move |picked, window: &mut Window, cx: &mut App| {
-                let crate::chooser::Picked::Item(i) = picked else { return };
+                let crate::ui::chooser::Picked::Item(i) = picked else { return };
                 let (server, path) = (servers[i].clone(), path.clone());
                 me.update(cx, |this, cx| this.compare_on(server, path, window, cx)).ok();
             };
-            c.show(title, crate::locale::text("Server"), items, false, pick, window, cx)
+            c.show(title, crate::app::locale::text("Server"), items, false, pick, window, cx)
         });
     }
 
@@ -1629,9 +1647,9 @@ impl Workspace {
             let Some(server) = self.deployment_server(&conflict.server) else { continue };
             let at = format!("{}: {}", server.name, conflict.remote_path);
             let on_disk = revision.is_none();
-            let text = format!("{}\n{at}", crate::locale::text("Upload paused because the remote file changed"));
+            let text = format!("{}\n{at}", crate::app::locale::text("Upload paused because the remote file changed"));
             let (me, revision) = (cx.weak_entity(), revision.clone());
-            let compare: crate::prompt::NoticeAction = std::rc::Rc::new({
+            let compare: crate::ui::prompt::NoticeAction = std::rc::Rc::new({
                 let (me, server, conflict, revision) = (me.clone(), server.clone(), conflict.clone(), revision.clone());
                 move |window, cx| {
                     let (server, conflict, revision) = (server.clone(), conflict.clone(), revision.clone());
@@ -1644,11 +1662,11 @@ impl Workspace {
                     .ok();
                 }
             });
-            let overwrite: crate::prompt::NoticeAction = std::rc::Rc::new(move |window, cx| {
+            let overwrite: crate::ui::prompt::NoticeAction = std::rc::Rc::new(move |window, cx| {
                 let (server, conflict, revision) = (server.clone(), conflict.clone(), revision.clone());
                 me.update(cx, |this, cx| this.overwrite_deployed(server, conflict, revision, window, cx)).ok();
             });
-            let skip: crate::prompt::NoticeAction = std::rc::Rc::new(|_, _| {});
+            let skip: crate::ui::prompt::NoticeAction = std::rc::Rc::new(|_, _| {});
             let mut actions = vec![("Overwrite Remote", overwrite), ("Skip", skip)];
             // The comparison shows the file on disk.
             if on_disk {
@@ -1724,7 +1742,8 @@ impl Workspace {
             this.update_in(cx, |this, window, cx| match found {
                 Ok(Some(at)) => this.compare_deployed(server, at.remote_path, path, window, cx),
                 Ok(None) => {
-                    let text = crate::locale::message("The file is not mapped to {server}", "server", &server.name);
+                    let text =
+                        crate::app::locale::message("The file is not mapped to {server}", "server", &server.name);
                     this.notify(Level::Warning, text, cx)
                 }
                 Err(e) => this.notify(Level::Error, e.message, cx),
@@ -1762,20 +1781,21 @@ impl Workspace {
     pub fn choose_ssh_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let configs = ops::project::settings_get_global(&self.backend().host).ssh.configs;
         if configs.is_empty() {
-            let text = crate::locale::text("Add an SSH configuration in Settings \u{203a} Tools \u{203a} SSH first");
+            let text =
+                crate::app::locale::text("Add an SSH configuration in Settings \u{203a} Tools \u{203a} SSH first");
             return self.notify(Level::Info, text.to_string(), cx);
         }
         let name = |c: &SshConfiguration| if c.name.trim().is_empty() { c.label() } else { c.name.clone() };
-        let items = configs.iter().map(|c| crate::chooser::Item::new(name(c)).detail(c.label())).collect();
+        let items = configs.iter().map(|c| crate::ui::chooser::Item::new(name(c)).detail(c.label())).collect();
         let me = cx.weak_entity();
         self.chooser().clone().update(cx, |c, cx| {
             let pick = move |picked, window: &mut Window, cx: &mut App| {
-                let crate::chooser::Picked::Item(i) = picked else { return };
+                let crate::ui::chooser::Picked::Item(i) = picked else { return };
                 let (id, title) = (configs[i].id.clone(), name(&configs[i]));
                 me.update(cx, |this, cx| this.start_ssh(id, title, None, window, cx)).ok();
             };
-            let title = crate::locale::text("Start SSH Session");
-            c.show(title, crate::locale::text("Server"), items, false, pick, window, cx)
+            let title = crate::app::locale::text("Start SSH Session");
+            c.show(title, crate::app::locale::text("Server"), items, false, pick, window, cx)
         });
     }
 
@@ -1802,12 +1822,12 @@ impl Workspace {
             let connected = task.await;
             this.update_in(cx, |this, window, cx| match connected {
                 Ok(()) => {
-                    this.show_tool(crate::workspace::ToolId::Terminal, cx);
+                    this.show_tool(crate::shell::workspace::ToolId::Terminal, cx);
                     this.in_terminal_window(window, cx, move |t, window, cx| t.ssh_tab(id, title, dir, window, cx))
                 }
                 Err(e) => {
                     let key = "Cannot start an SSH session on {server}: {error}";
-                    let text = crate::locale::messages(key, &[("server", &title), ("error", &e.message)]);
+                    let text = crate::app::locale::messages(key, &[("server", &title), ("error", &e.message)]);
                     this.notify(Level::Error, text, cx)
                 }
             })

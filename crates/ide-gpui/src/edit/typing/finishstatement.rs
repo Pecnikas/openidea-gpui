@@ -2,8 +2,8 @@
 //! gives a header its block, and puts the caret on the line where the code goes on. The syntax tree tells what is
 //! missing and whether the statement goes on below; the line's text decides the rest.
 
-use crate::actions::{Out, Sel, comment_tokens, line_end, line_start};
-use crate::smartkeys::statement::{SERVICE, offset};
+use crate::edit::actions::{Out, Sel, comment_tokens, line_end, line_start};
+use crate::edit::typing::smartkeys::statement::{SERVICE, offset};
 use ide_core::{CancellationToken, LanguageId, Pos};
 use ide_syntax::{Snapshot, SyntaxErrorKind, SyntaxNode};
 use regex::Regex;
@@ -434,7 +434,7 @@ fn goes_on(line: &Line) -> Option<Below> {
     if line.comment || !(is_js(line.language) || matches!(line.language, "python" | "php")) {
         return None;
     }
-    crate::smartkeys::parsed(line.language, line.text, |root| goes_on_in(line, root))
+    crate::edit::typing::smartkeys::parsed(line.language, line.text, |root| goes_on_in(line, root))
 }
 
 /// Nodes with whole statements or members: a line ending inside one may still end a statement.
@@ -509,7 +509,7 @@ fn goes_on_in(line: &Line, root: Node) -> Option<Below> {
 
 /// The indentation of the statement that ends at `at`, which may have started lines above.
 fn statement_indent<'t>(text: &'t str, language: &str, at: usize) -> Option<&'t str> {
-    crate::smartkeys::parsed(language, text, |root| {
+    crate::edit::typing::smartkeys::parsed(language, text, |root| {
         let ends = |n: &Node| {
             n.end_byte() == at
                 && ["statement", "declaration"].iter().any(|k| n.kind().ends_with(k))

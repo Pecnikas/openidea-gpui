@@ -54,7 +54,7 @@ impl Run {
     /// The device a start of `config` goes to now: its own, else the one of the toolbar. `None` but for Flutter.
     pub(super) fn device_of(&self, config: &RunConfig) -> Option<String> {
         let mut config = config.clone();
-        crate::flutter::prepare(&mut config, self.flutter_device());
+        crate::lang::mobile::flutter::prepare(&mut config, self.flutter_device());
         (config.kind == "flutter").then(|| config.extras.params.remove("device")).flatten()
     }
 
@@ -175,20 +175,19 @@ impl RunBar {
         list: &FlutterDeviceList,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let auto = crate::titlebar::popup_row("flutter-auto", None, "Automatic device".into(), None, cx).on_click(
-            cx.listener(|this, _, _, cx| {
+        let auto = crate::shell::titlebar::popup_row("flutter-auto", None, "Automatic device".into(), None, cx)
+            .on_click(cx.listener(|this, _, _, cx| {
                 this.menu = None;
                 this.run.update(cx, |r, cx| r.select_flutter_device(None, cx));
                 cx.notify();
-            }),
-        );
+            }));
         let devices = list.devices.iter().enumerate().map(|(i, d)| {
             let pin = d.emulator_id.clone().unwrap_or_else(|| d.id.clone());
             let label = d
                 .unavailable
                 .as_ref()
                 .map_or_else(|| format!("{} ({})", d.name, d.id), |state| format!("{} — {state}", d.name));
-            crate::titlebar::popup_row(("flutter-device", i), Some("file-dart"), label, None, cx)
+            crate::shell::titlebar::popup_row(("flutter-device", i), Some("file-dart"), label, None, cx)
                 .when(d.unavailable.is_some(), |row| row.opacity(0.5).cursor_default())
                 .when(d.unavailable.is_none(), |row| {
                     row.on_click(cx.listener(move |this, _, _, cx| {
@@ -200,12 +199,18 @@ impl RunBar {
         });
         let emulators = list.emulators.iter().enumerate().map(|(i, d)| {
             let id = d.id.clone();
-            crate::titlebar::popup_row(("flutter-emulator", i), Some("run"), format!("Start {}", d.name), None, cx)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.menu = None;
-                    this.run.update(cx, |r, cx| r.launch_flutter_emulator(id.clone(), cx));
-                    cx.notify();
-                }))
+            crate::shell::titlebar::popup_row(
+                ("flutter-emulator", i),
+                Some("run"),
+                format!("Start {}", d.name),
+                None,
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.menu = None;
+                this.run.update(cx, |r, cx| r.launch_flutter_emulator(id.clone(), cx));
+                cx.notify();
+            }))
         });
         frame.child(auto).children(devices).children(emulators).when_some(
             match &list.status {

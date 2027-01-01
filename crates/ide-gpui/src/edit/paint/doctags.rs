@@ -188,7 +188,7 @@ fn comments(root: tree_sitter::Node<'_>) -> Vec<Range<usize>> {
 /// The documentation comments of `text` in their parts, in order and without overlaps.
 pub fn find(text: &str, language: &str) -> Vec<Part> {
     if hosts_scripts(language) {
-        let scripts = crate::literals::SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
+        let scripts = crate::edit::literals::SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
         let parts = |script: ide_language::ScriptRegion| {
             let found = find(&script.text, script.language.as_str()).into_iter();
             found.map(move |(range, kind)| (range.start + script.base..range.end + script.base, kind))
@@ -196,7 +196,8 @@ pub fn find(text: &str, language: &str) -> Vec<Part> {
         return scripts.into_iter().flat_map(parts).collect();
     }
     let Some(dialect) = dialect(language) else { return Vec::new() };
-    let comments = crate::smartkeys::parsed(language, text, |root| Some(comments(root))).unwrap_or_default();
+    let comments =
+        crate::edit::typing::smartkeys::parsed(language, text, |root| Some(comments(root))).unwrap_or_default();
     let mut out = Vec::new();
     // The code fence open in a run of `///` lines, and where its last line ends.
     let (mut fence, mut last) = (None, None);

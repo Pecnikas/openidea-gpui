@@ -2,7 +2,7 @@
 //! Jasmine's `fdescribe` / `fit` / `xdescribe` / `xit` too), and Playwright's `test.describe` and modifiers. A call
 //! may span lines: a `.each` table, or a title below `test(`.
 
-use crate::targets::{Kind, Target, indent_of};
+use crate::exec::targets::{Kind, Target, indent_of};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -373,6 +373,6 @@ mod tests {
         assert_eq!(title(r"'half \ud83d'").as_deref(), Some("half \u{fffd}"));
         assert_eq!(title(r"'\d \q'").as_deref(), Some("d q"));
         let target = Target { row: 0, kind: Kind::Test, name: String::new(), path: vec!["a\tb".into()] };
-        assert_eq!(crate::targets::js_name_pattern(&target, " "), r"^a\x09b$");
+        assert_eq!(crate::exec::targets::js_name_pattern(&target, " "), r"^a\x09b$");
     }
 }

@@ -102,7 +102,7 @@ impl Debugger {
                     this.intel.update(cx, |i, cx| i.open(path, Some(pos), cx));
                 }
                 None => {
-                    let text = crate::locale::message("Could not find the source of {name}.", "name", &text);
+                    let text = crate::app::locale::message("Could not find the source of {name}.", "name", &text);
                     this.tell(Level::Warning, text, cx)
                 }
             })

@@ -5,9 +5,9 @@ mod common;
 use common::gh::{FakeGh, fake_gh};
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, Modifiers, TestAppContext};
-use ide_gpui::git::Git;
-use ide_gpui::github::actions::{ActionsPanel, Outcome, Rerun, Selected};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
+use ide_gpui::vcs::git::Git;
+use ide_gpui::vcs::github::actions::{ActionsPanel, Outcome, Rerun, Selected};
 use serde_json::json;
 use std::path::Path;
 

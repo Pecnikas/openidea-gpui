@@ -1,9 +1,9 @@
 //! The edits waiting in one editor's file, moved along with its text until the next answer.
 
 use super::{End, MOVED_ON, Queue, QueueEvent, WORKING, paint, sentence};
-use crate::decor;
-use crate::editor::DocView;
-use crate::prompt::Level;
+use crate::edit::editor::DocView;
+use crate::edit::paint::decor;
+use crate::ui::prompt::Level;
 use gpui_kit::component::input::{
     EditorState, LineDecoration, LineDecorationProvider, OverviewRulerDecoration, OverviewRulerDecorationCollection,
     OverviewRulerLane, RangeDecoration, RangeDecorationCollection, RangeDecorationStyle, Rope, RopeExt as _, Spacer,
@@ -51,7 +51,7 @@ impl Edit {
         let new_text = text.slice(from..to).to_string();
         let (old_words, new_words) = match hunk.old_text.is_empty() || new_text.is_empty() {
             true => Default::default(),
-            false => crate::difftab::changed_words(&hunk.old_text, &new_text),
+            false => crate::vcs::difftab::changed_words(&hunk.old_text, &new_text),
         };
         let word = new_words.first().map_or(0, |w| {
             let blank = new_text[w.clone()].len() - new_text[w.clone()].trim_start().len();
@@ -304,7 +304,7 @@ fn show(view: &mut DocView, answer: Option<AgentReviewHunks>, cx: &mut Context<D
     follow_caret(view, cx);
     marks(view, cx);
     let after = view.review.shown.borrow().rows_above(caret);
-    let line = crate::viewopts::code_line_height();
+    let line = crate::shell::viewopts::code_line_height();
     let bar = match (had, has) {
         (false, true) => super::BAR,
         (true, false) => -super::BAR,
@@ -343,11 +343,11 @@ fn marks(view: &mut DocView, cx: &mut Context<DocView>) {
         }));
     }
     let Some(marks) = &mut view.review.marks else { return };
-    let (word, accent) = (paint::added_word(cx), crate::theme::palette(cx).accent);
+    let (word, accent) = (paint::added_word(cx), crate::ui::theme::palette(cx).accent);
     marks.word = word;
     let shown = shown.borrow();
     let words = shown.edits.iter().filter(|e| !e.hunk.old_text.is_empty()).flat_map(|e| {
-        let words = crate::difftab::changed_words(&e.hunk.old_text, &e.new_text).1;
+        let words = crate::vcs::difftab::changed_words(&e.hunk.old_text, &e.new_text).1;
         words.into_iter().map(|w| e.from + w.start..e.from + w.end)
     });
     let fill = |r| RangeDecoration::new(r).with_style(RangeDecorationStyle::Fill).with_color(word);
@@ -380,7 +380,7 @@ fn measure(view: &mut DocView, window: &Window, cx: &mut Context<DocView>) {
     if view.review.count() == 0 {
         return;
     }
-    let size = crate::viewopts::code_size();
+    let size = crate::shell::viewopts::code_size();
     let wrap = paint::wrap_width(&view.state, cx);
     let key = (wrap, size, view.tab_size);
     if view.review.measured == Some(key) {
@@ -638,14 +638,14 @@ fn put_back(
     let grown: isize = edits.iter().map(|(r, old)| old.len() as isize - r.len() as isize).sum();
     let follow = after.untouched(view, cx);
     view.state.update(cx, |s: &mut EditorState, cx| {
-        let sels = crate::actions::selections(s)
+        let sels = crate::edit::actions::selections(s)
             .into_iter()
             .map(|sel| {
-                let land = |at| crate::editor::shift_through(&edits, at);
-                crate::actions::Sel { anchor: land(sel.anchor), head: land(sel.head) }
+                let land = |at| crate::edit::editor::shift_through(&edits, at);
+                crate::edit::actions::Sel { anchor: land(sel.anchor), head: land(sel.head) }
             })
             .collect();
-        crate::actions::apply(s, crate::actions::Out { edits, sels }, window, cx);
+        crate::edit::actions::apply(s, crate::edit::actions::Out { edits, sels }, window, cx);
     });
     if follow {
         match (after.here, after.file) {

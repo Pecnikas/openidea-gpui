@@ -1,7 +1,7 @@
 //! Tools › External Tools: programs the user lists in Settings, run from Tools › External Tools… with
 //! IDEA's macros (`$FilePath$`, `$ProjectFileDir$`…) put into their arguments and working directory.
 
-use crate::workspace::{ToolId, Workspace};
+use crate::shell::workspace::{ToolId, Workspace};
 use gpui_kit::*;
 use ide_core::workflow_settings::ExternalTool;
 use ide_run::RunConfig;
@@ -289,7 +289,7 @@ impl Workspace {
         let listed = listed(&tools);
         if listed.is_empty() {
             return self.notify(
-                crate::prompt::Level::Info,
+                crate::ui::prompt::Level::Info,
                 "No external tools. Add one in Settings › Tools › External Tools.",
                 cx,
             );
@@ -300,13 +300,13 @@ impl Workspace {
             .map(|tool| {
                 let (this, tool) = (this.clone(), tool.clone());
                 let detail = if tool.description.is_empty() { tool.program.clone() } else { tool.description.clone() };
-                crate::quick::Item {
+                crate::ui::quick::Item {
                     label: tool.name.clone(),
                     detail,
                     path: PathBuf::new(),
                     pos: None,
                     find: None,
-                    run: Some(crate::quick::ItemRun::new(move |_, cx| {
+                    run: Some(crate::ui::quick::ItemRun::new(move |_, cx| {
                         this.update(cx, |w, cx| w.run_external_tool(&tool, cx)).ok();
                     })),
                     pinned: false,
@@ -336,7 +336,7 @@ impl Workspace {
     fn run_tool_with(&mut self, tool: &ExternalTool, macros: Macros, cx: &mut Context<Self>) {
         let config = match config(tool, &macros) {
             Ok(config) => config,
-            Err(e) => return self.notify(crate::prompt::Level::Error, e, cx),
+            Err(e) => return self.notify(crate::ui::prompt::Level::Error, e, cx),
         };
         if tool.open_console {
             self.show_tool(ToolId::Run, cx);

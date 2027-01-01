@@ -7,7 +7,7 @@ use gpui_kit::component::input::Position;
 use gpui_kit::{AppContext as _, TestAppContext};
 use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};
 use ide_gpui::backend::BackendEvent;
-use ide_gpui::problems::{Opt, ProblemsPanel, Tab};
+use ide_gpui::code::analysis::problems::{Opt, ProblemsPanel, Tab};
 use std::path::Path;
 
 fn send(rig: &mut Rig, path: &Path, severity: Severity, line: u32) {
@@ -79,7 +79,7 @@ fn a_warning_from_the_build_and_the_server_is_counted_once(cx: &mut TestAppConte
     }
     rig.cx.run_until_parked();
     let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
-    assert_eq!(rig.cx.read(|cx| ide_gpui::problems::counts(intel.read(cx))), (0, 1));
+    assert_eq!(rig.cx.read(|cx| ide_gpui::code::analysis::problems::counts(intel.read(cx))), (0, 1));
 }
 
 #[gpui_kit::test]
@@ -105,7 +105,7 @@ fn the_counts_with_thousands_of_problems_are_read_not_recomputed(cx: &mut TestAp
     let start = std::time::Instant::now();
     let mut seen = (0, 0);
     for _ in 0..2000 {
-        seen = intel.read_with(&rig.cx, |i, _| ide_gpui::problems::counts(i));
+        seen = intel.read_with(&rig.cx, |i, _| ide_gpui::code::analysis::problems::counts(i));
     }
     assert_eq!(seen, (2500, 2500));
     assert!(start.elapsed() < std::time::Duration::from_millis(250), "2000 reads took {:?}", start.elapsed());
@@ -114,9 +114,9 @@ fn the_counts_with_thousands_of_problems_are_read_not_recomputed(cx: &mut TestAp
 #[gpui_kit::test]
 fn the_options_menu_of_the_window_sorts_and_shows_the_preview(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"l0\n")]);
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Problems, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Problems, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.problems());
-    type Check = fn(ide_gpui::problems::Options) -> bool;
+    type Check = fn(ide_gpui::code::analysis::problems::Options) -> bool;
     let checks: [(&str, Check); 2] = [("problems-menu-1", |o| o.by_severity), ("problems-menu-3", |o| o.preview)];
     for (item, on) in checks {
         rig.cx.run_until_parked();
@@ -160,7 +160,7 @@ fn gradle_kotlin_scripts_have_no_project_errors(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn show_quick_fixes_on_a_problem_lists_the_fixes_of_its_place_and_applies_one(cx: &mut TestAppContext) {
     let (mut rig, _) = common::rig_fake(cx, &[("a.fk", b"let value = 1;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.fk");
     send(&mut rig, &file, Severity::Warning, 0);
     let (backend, intel, editors) =
@@ -180,7 +180,7 @@ fn show_quick_fixes_on_a_problem_lists_the_fixes_of_its_place_and_applies_one(cx
 
 fn quick_fixes_of(cx: &mut TestAppContext, open: &[&str]) {
     let (mut rig, _) = common::rig_fake(cx, &[("a.fk", b"let value = 1;\n"), ("b.fk", b"let other = 2;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.fk");
     send(&mut rig, &file, Severity::Warning, 0);
     let (backend, intel, editors) =
@@ -248,7 +248,7 @@ fn stale_server(project: &Path) {
 #[gpui_kit::test]
 fn closing_an_edited_and_undone_file_leaves_no_diagnostics_of_the_closed_text(cx: &mut TestAppContext) {
     let (mut rig, _) = common::rig_fake_with(cx, &[("a.stl", b"fn main() {}\n")], stale_server);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.stl");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
     let ws = rig.ws.clone();
@@ -277,7 +277,7 @@ fn closing_an_edited_and_undone_file_leaves_no_diagnostics_of_the_closed_text(cx
 #[gpui_kit::test]
 fn a_problem_row_of_an_older_text_does_not_list_fixes_at_its_old_place(cx: &mut TestAppContext) {
     let (mut rig, _) = common::rig_fake(cx, &[("a.fk", b"let value = 1;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.fk");
     send(&mut rig, &file, Severity::Warning, 0);
     let (backend, intel, editors) =
@@ -302,7 +302,7 @@ fn a_problem_row_of_an_older_text_does_not_list_fixes_at_its_old_place(cx: &mut 
 
 fn out_of_date_said(
     cx: &mut gpui_kit::VisualTestContext,
-    ws: &gpui_kit::Entity<ide_gpui::workspace::Workspace>,
+    ws: &gpui_kit::Entity<ide_gpui::shell::workspace::Workspace>,
 ) -> bool {
     ws.read_with(cx, |w, cx| {
         w.overlay().read(cx).notice().is_some_and(|n| n.1.starts_with("The problem is out of date"))
@@ -314,9 +314,9 @@ fn out_of_date_said(
 fn fixes_after(
     cx: &mut TestAppContext,
     edit: impl FnOnce(
-        &mut ide_gpui::editor::DocView,
+        &mut ide_gpui::edit::editor::DocView,
         &mut gpui_kit::Window,
-        &mut gpui_kit::Context<ide_gpui::editor::DocView>,
+        &mut gpui_kit::Context<ide_gpui::edit::editor::DocView>,
     ),
     row: u32,
 ) -> bool {
@@ -326,16 +326,16 @@ fn fixes_after(
 fn fixes_after_reported(
     cx: &mut TestAppContext,
     edit: impl FnOnce(
-        &mut ide_gpui::editor::DocView,
+        &mut ide_gpui::edit::editor::DocView,
         &mut gpui_kit::Window,
-        &mut gpui_kit::Context<ide_gpui::editor::DocView>,
+        &mut gpui_kit::Context<ide_gpui::edit::editor::DocView>,
     ),
     row: u32,
     reported: u32,
 ) -> bool {
     let (mut rig, _) =
         common::rig_fake(cx, &[("a.fk", b"let value = 1;\nlet other = 2;\n"), ("b.fk", b"let b = 1;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (file, other) = (rig.project().join("a.fk"), rig.project().join("b.fk"));
     send(&mut rig, &file, Severity::Warning, reported);
     send(&mut rig, &other, Severity::Warning, 0);
@@ -371,8 +371,11 @@ fn fixes_after_reported(
 fn type_at(
     row: usize,
     text: &'static str,
-) -> impl FnOnce(&mut ide_gpui::editor::DocView, &mut gpui_kit::Window, &mut gpui_kit::Context<ide_gpui::editor::DocView>)
-{
+) -> impl FnOnce(
+    &mut ide_gpui::edit::editor::DocView,
+    &mut gpui_kit::Window,
+    &mut gpui_kit::Context<ide_gpui::edit::editor::DocView>,
+) {
     move |v, window, cx| {
         v.state.update(cx, |s, cx| {
             s.set_cursor_position(Position::new(row as u32, 0), window, cx);
@@ -419,8 +422,9 @@ fn a_newline_above_a_problem_marks_its_row_out_of_date_until_the_next_report(cx:
     send(&mut rig, &file, Severity::Warning, 1);
     rig.cx.run_until_parked();
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
-    let old =
-        |rig: &Rig, line: u32| editors.read_with(&rig.cx, |e, cx| ide_gpui::problems::out_of_date(e, &file, line, cx));
+    let old = |rig: &Rig, line: u32| {
+        editors.read_with(&rig.cx, |e, cx| ide_gpui::code::analysis::problems::out_of_date(e, &file, line, cx))
+    };
     assert!(!old(&rig, 1));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -433,9 +437,16 @@ fn a_newline_above_a_problem_marks_its_row_out_of_date_until_the_next_report(cx:
     rig.cx.run_until_parked();
     assert!(old(&rig, 1), "the problem reported at line 2 now sits on line 3");
     let other = rig.project().join("b.fk");
-    assert!(!rig.ws.read_with(&rig.cx, |w, cx| ide_gpui::problems::out_of_date(w.editors().read(cx), &other, 1, cx)));
+    assert!(!rig.ws.read_with(&rig.cx, |w, cx| ide_gpui::code::analysis::problems::out_of_date(
+        w.editors().read(cx),
+        &other,
+        1,
+        cx
+    )));
     send(&mut rig, &file, Severity::Warning, 2);
-    rig.until("the next report", |cx| !editors.read_with(cx, |e, cx| ide_gpui::problems::out_of_date(e, &file, 2, cx)));
+    rig.until("the next report", |cx| {
+        !editors.read_with(cx, |e, cx| ide_gpui::code::analysis::problems::out_of_date(e, &file, 2, cx))
+    });
 }
 
 #[gpui_kit::test]
@@ -450,8 +461,9 @@ fn a_problem_between_two_edits_stays_current(cx: &mut TestAppContext) {
     send(&mut rig, &file, Severity::Warning, 10);
     rig.cx.run_until_parked();
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
-    let old =
-        |rig: &Rig, line: u32| editors.read_with(&rig.cx, |e, cx| ide_gpui::problems::out_of_date(e, &file, line, cx));
+    let old = |rig: &Rig, line: u32| {
+        editors.read_with(&rig.cx, |e, cx| ide_gpui::code::analysis::problems::out_of_date(e, &file, line, cx))
+    };
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     for row in [2, 20] {
@@ -529,7 +541,7 @@ fn group_by_inspection_lists_the_problems_under_what_reported_them(cx: &mut Test
     let event = IdeEvent::Diagnostics { path: a.into(), source: "eslint".into(), items };
     rig.cx.update(|_, cx| {
         events.update(cx, |_, cx| cx.emit(BackendEvent::Ide(event)));
-        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Problems, cx));
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Problems, cx));
     });
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.problems());
     let click = |rig: &mut Rig, name: &'static str| {

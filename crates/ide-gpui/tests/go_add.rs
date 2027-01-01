@@ -6,7 +6,7 @@ mod common;
 
 use common::{Rig, rig_opened, rig_prepared};
 use gpui_kit::TestAppContext;
-use ide_gpui::goadd::{GoAddDialog, GoAddEvent};
+use ide_gpui::lang::go::goadd::{GoAddDialog, GoAddEvent};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};

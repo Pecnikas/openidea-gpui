@@ -2,7 +2,7 @@
 //! names, and names put together with `+` or `fmt.Sprintf`. A name that isn't known without running the test is left
 //! out.
 
-use crate::gotargets::{Token, is_ident_start};
+use crate::lang::go::gotargets::{Token, is_ident_start};
 use std::collections::{HashMap, HashSet};
 
 /// Tokens of a Go file and the bracket pairs in them, from the opening one to the closing one and back.
@@ -482,7 +482,7 @@ impl Source<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::gotargets::targets;
+    use crate::lang::go::gotargets::targets;
 
     /// The subtests of a one-test file with these declarations and this body: `(line in the body, name)`.
     fn cases(body: &[&str], declarations: &[&str]) -> Vec<(i64, String)> {

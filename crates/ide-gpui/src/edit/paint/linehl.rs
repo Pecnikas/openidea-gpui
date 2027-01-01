@@ -2,7 +2,7 @@
 //! Gherkin feature files. The rules are those of the web's stream parsers (`core/cm/textproto.ts`, `asciidoc.ts`,
 //! `gherkin.ts`).
 
-use crate::helm::Token;
+use crate::edit::paint::helm::Token;
 use fancy_regex::Regex as Fancy;
 use gpui_kit::component::input::FoldRange;
 use regex::Regex;
@@ -181,7 +181,7 @@ pub(crate) fn textproto(text: &str) -> Parts {
             }
             after_colon = false;
             match c {
-                '"' | '\'' => put(crate::helm::string_end(rest.as_bytes(), 0).min(rest.len()), "string"),
+                '"' | '\'' => put(crate::edit::paint::helm::string_end(rest.as_bytes(), 0).min(rest.len()), "string"),
                 '{' | '<' | '[' => {
                     closers.push(match c {
                         '{' => '}',
@@ -529,8 +529,8 @@ fn step_text(text: &str, start: usize, out: &mut Out) {
 /// Gherkin: section and step keywords of the file's language (`# language: ru`; of every language when it names none),
 /// tags, tables, doc strings and `<placeholders>`.
 pub(crate) fn gherkin(text: &str) -> Parts {
-    use crate::cucumber::Section;
-    let words = crate::cucumber::words_of(text);
+    use crate::testing::cucumber::Section;
+    let words = crate::testing::cucumber::words_of(text);
     let mut doc_string: Option<&str> = None;
     // What may come next: steps, a table with its header row, and the one doc string of a step.
     let (mut steps, mut table, mut header, mut takes_string) = (false, false, false, false);

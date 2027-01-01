@@ -3,12 +3,12 @@
 //! the projects and keeps the Offline and Skip Tests toggles, and a click on a profile changes it.
 
 use crate::backend::{Backend, BackendEvent};
-use crate::icons;
-use crate::loadchanges::LoadTool;
+use crate::lang::jvm::build::loadchanges::LoadTool;
 use crate::plugins::buildtools::{self, BuildNode};
-use crate::prompt::Level;
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::icons;
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -123,14 +123,14 @@ impl Default for Options {
 const OPTIONS_KEY: &str = "maven-options";
 
 fn load_options(data: &Path, root: &Path) -> Options {
-    let all: BTreeMap<String, Options> = crate::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
+    let all: BTreeMap<String, Options> = crate::app::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
     all.get(&root.display().to_string()).cloned().unwrap_or_default()
 }
 
 fn store_options(data: &Path, root: &Path, options: Options) {
-    let mut all: BTreeMap<String, Options> = crate::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
+    let mut all: BTreeMap<String, Options> = crate::app::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
     all.insert(root.display().to_string(), options);
-    crate::session::ui_store(data, OPTIONS_KEY, &all);
+    crate::app::session::ui_store(data, OPTIONS_KEY, &all);
 }
 
 /// Whether a Maven run gets the profile.
@@ -509,8 +509,8 @@ pub struct MavenPanel {
     options: Options,
     sync: Sync,
     error: Option<String>,
-    output: Entity<crate::syncoutput::SyncOutput>,
-    load_changes: Entity<crate::loadchanges::LoadChanges>,
+    output: Entity<crate::lang::jvm::build::syncoutput::SyncOutput>,
+    load_changes: Entity<crate::lang::jvm::build::loadchanges::LoadChanges>,
     /// Reloads that ended: a model read before the last one is out of date.
     reloads: usize,
     menu: Option<(String, Point<Pixels>)>,
@@ -537,7 +537,7 @@ impl MavenPanel {
     pub fn new(
         workspace: WeakEntity<Workspace>,
         backend: Backend,
-        load_changes: Entity<crate::loadchanges::LoadChanges>,
+        load_changes: Entity<crate::lang::jvm::build::loadchanges::LoadChanges>,
         cx: &mut Context<Self>,
     ) -> Self {
         let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
@@ -555,7 +555,7 @@ impl MavenPanel {
             }
             _ => {}
         });
-        let output = cx.new(|_| crate::syncoutput::SyncOutput::new());
+        let output = cx.new(|_| crate::lang::jvm::build::syncoutput::SyncOutput::new());
         // Its close button changes the toolbar.
         cx.observe(&output, |_, _, cx| cx.notify()).detach();
         Self {
@@ -604,7 +604,7 @@ impl MavenPanel {
     }
 
     /// What the build tool printed during the last reload.
-    pub fn output(&self) -> &Entity<crate::syncoutput::SyncOutput> {
+    pub fn output(&self) -> &Entity<crate::lang::jvm::build::syncoutput::SyncOutput> {
         &self.output
     }
 
@@ -624,7 +624,7 @@ impl MavenPanel {
                 let more = if m.modules.len() > 3 { ", \u{2026}" } else { "" };
                 let projects = format!("{}{more}", m.modules[..m.modules.len().min(3)].join(", "));
                 let values = [("dependency", m.dependency.as_str()), ("projects", projects.as_str())];
-                crate::locale::messages("Missing POM: {dependency} ({projects})", &values)
+                crate::app::locale::messages("Missing POM: {dependency} ({projects})", &values)
             })
             .collect()
     }
@@ -742,7 +742,7 @@ impl MavenPanel {
     }
 
     fn ask_unlink(&mut self, project: usize, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::prompt::{Choice, Prompt};
+        use crate::ui::prompt::{Choice, Prompt};
         let Some(ws) = self.workspace.upgrade() else { return };
         let (Some(root), Some(project)) = (&self.root, self.model.as_ref().and_then(|m| m.projects.get(project)))
         else {
@@ -778,7 +778,7 @@ impl MavenPanel {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let unsaved = self.load_changes.read(cx).unsaved(LoadTool::Maven, None);
         let workspace = self.workspace.clone();
-        crate::loadchanges::save_then(self, &workspace, unsaved, Self::reload_saved, cx);
+        crate::lang::jvm::build::loadchanges::save_then(self, &workspace, unsaved, Self::reload_saved, cx);
     }
 
     fn reload_saved(&mut self, cx: &mut Context<Self>) {
@@ -949,7 +949,7 @@ impl MavenPanel {
 
     /// The configuration of `line` (`clean install -DskipTests`) in the first module, the project's own.
     pub fn line_config(&self, line: &str) -> Option<RunConfig> {
-        let goals = crate::run::split_args(line);
+        let goals = crate::exec::run::split_args(line);
         let project = self.model.as_ref()?.projects.first().filter(|_| !goals.is_empty())?;
         self.goals_of(&project.pom.to_string(), &goals).ok()
     }
@@ -1008,7 +1008,7 @@ impl MavenPanel {
         let (pom, name) = (project.pom.clone(), project.display_name.clone());
         self.say(
             Level::Info,
-            crate::locale::message("Generating the Maven Wrapper of {name}\u{2026}", "name", &name),
+            crate::app::locale::message("Generating the Maven Wrapper of {name}\u{2026}", "name", &name),
             cx,
         );
         let task = self.backend.call_trusted(cx, move |host, w| async move {
@@ -1018,11 +1018,11 @@ impl MavenPanel {
             let done = task.await;
             this.update(cx, |this, cx| match done {
                 Ok(()) => {
-                    this.say(Level::Info, crate::locale::text("Maven Wrapper generated").to_string(), cx);
+                    this.say(Level::Info, crate::app::locale::text("Maven Wrapper generated").to_string(), cx);
                     this.reload(cx);
                 }
                 Err(e) => {
-                    let text = crate::locale::text("Cannot generate the Maven Wrapper");
+                    let text = crate::app::locale::text("Cannot generate the Maven Wrapper");
                     this.say(Level::Error, format!("{text}: {}", e.message), cx)
                 }
             })
@@ -1049,7 +1049,7 @@ impl MavenPanel {
             let done = task.await;
             this.update(cx, |this, cx| {
                 let sources = classifier == "sources";
-                let said = |text: &str| crate::locale::message(text, "dependency", &what);
+                let said = |text: &str| crate::app::locale::message(text, "dependency", &what);
                 let (level, text) = match done {
                     Ok(Some(_)) if sources => (Level::Info, said("Downloaded the sources of {dependency}")),
                     Ok(Some(_)) => (Level::Info, said("Downloaded the documentation of {dependency}")),
@@ -1085,7 +1085,7 @@ impl MavenPanel {
         cx.spawn(async move |this, cx| {
             let done = task.await;
             this.update(cx, |this, cx| {
-                use crate::locale::{message, messages};
+                use crate::app::locale::{message, messages};
                 let (level, text) = match &done {
                     Ok(Some(latest)) => {
                         let values = [("dependency", what.as_str()), ("version", latest.as_str())];
@@ -1180,7 +1180,7 @@ impl MavenPanel {
         cx.notify();
     }
 
-    fn menu_rows(&self, key: &str, cx: &App) -> Vec<crate::ctxpop::Row> {
+    fn menu_rows(&self, key: &str, cx: &App) -> Vec<crate::ui::ctxpop::Row> {
         let mut rows = self.own_rows(key, cx);
         buildtools::extend_menu(&mut rows, self.build_node(key, cx).as_ref(), &self.backend, cx);
         rows
@@ -1222,8 +1222,8 @@ impl MavenPanel {
         })
     }
 
-    fn own_rows(&self, key: &str, cx: &App) -> Vec<crate::ctxpop::Row> {
-        use crate::ctxpop::Row as R;
+    fn own_rows(&self, key: &str, cx: &App) -> Vec<crate::ui::ctxpop::Row> {
+        use crate::ui::ctxpop::Row as R;
         let Some(row) = self.rows(cx).into_iter().find(|r| r.key == key) else { return Vec::new() };
         match row.node {
             Node::Goal { .. } | Node::Run { .. } => {
@@ -1265,11 +1265,11 @@ impl MavenPanel {
         let name = row.label.clone();
         // Folder names are the window's own words, everything else is data.
         let label = match row.node {
-            Node::Profiles | Node::Folder(_) => crate::locale::text(&row.label).to_string(),
+            Node::Profiles | Node::Folder(_) => crate::app::locale::text(&row.label).to_string(),
             _ => row.label.clone(),
         };
         let detail = row.detail.clone().map(|d| match row.node {
-            Node::Profile(_) => crate::locale::text(&d).to_string(),
+            Node::Profile(_) => crate::app::locale::text(&d).to_string(),
             _ => d,
         });
         let (fold, click, menu) = (key.clone(), key.clone(), key.clone());
@@ -1492,7 +1492,7 @@ impl Render for MavenPanel {
             let rows = self.menu_rows(&key, cx);
             let panel = cx.entity();
             let close = cx.entity();
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "maven-menu",
                 at,
                 &rows,

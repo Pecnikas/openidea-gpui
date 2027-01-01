@@ -1,7 +1,7 @@
 //! Kotlin/Native entry points: a top-level `main` of a multiplatform source set runs through the Gradle task of the
 //! native executable that starts at it, never as a JVM class when the set has no JVM target.
 
-use crate::targets::{Kind, Target};
+use crate::exec::targets::{Kind, Target};
 use ide_build::{GradleModel, GradleProject, KotlinCompilation, KotlinTarget, NativeBinary};
 use ide_run::RunConfig;
 use std::path::Path;
@@ -34,7 +34,7 @@ pub fn host() -> &'static str {
 
 /// [`resolve`] for the `main` `target` of `file`, against the models the Run list holds. A `main` inside a class or
 /// object is no native entry point: its sets still never run as a JVM class.
-pub fn resolve_in(run: &crate::run::Run, file: &Path, target: &Target) -> Option<Choices> {
+pub fn resolve_in(run: &crate::exec::run::Run, file: &Path, target: &Target) -> Option<Choices> {
     let package = match (target.kind, target.path.as_slice()) {
         (Kind::Main, [package, top]) if top == "top-level" => package,
         (Kind::Main, [class]) if !class.is_empty() => class,
@@ -77,7 +77,8 @@ pub fn resolve(models: &[GradleModel], root: &Path, file: &Path, package: &str, 
         })
         .max_by_key(|f| f.4);
     let Some((model, project, kotlin, set, _)) = found else {
-        let by_name = crate::kmp::source_set(&file).is_some_and(|(_, set)| conventionally_native(&set));
+        let by_name =
+            crate::lang::jvm::kotlin::kmp::source_set(&file).is_some_and(|(_, set)| conventionally_native(&set));
         return by_name.then(|| Choices { blocked: vec![RELOAD.to_owned()], ..Choices::default() });
     };
     let uses = |t: &KotlinTarget| compilations(t).iter().any(|c| c.sets.contains(&set.name));
@@ -134,7 +135,14 @@ fn conventionally_native(set: &str) -> bool {
 /// The Gradle run of `task` of `project`, from the build's folder; the build's folder is in the id, as two linked
 /// builds can both have an `:app`.
 fn config(root: &Path, model: &GradleModel, project: &GradleProject, task: &str) -> RunConfig {
-    let mut config = crate::gradle::task_config(root, model, project, &[task.to_owned()], Default::default(), false);
+    let mut config = crate::lang::jvm::build::gradle::task_config(
+        root,
+        model,
+        project,
+        &[task.to_owned()],
+        Default::default(),
+        false,
+    );
     config.id = format!("{ID}{}:{}:{task}", model.dir, project.path);
     config
 }

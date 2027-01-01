@@ -3,8 +3,8 @@
 //! package manager, `composer.json` Composer, `Podfile` CocoaPods, and a Python manifest pip, uv, Poetry, PDM or
 //! Pipenv. `go.mod` and `Package.swift` have items of their own.
 
-use crate::prompt::Level;
-use crate::workspace::{ToolId, Workspace};
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 
 use ide_run::RunConfig;
@@ -177,8 +177,11 @@ pub fn start(ws: &mut Workspace, path: Option<PathBuf>, cx: &mut Context<Workspa
             Manifest::Node => {
                 let dir = path.parent().unwrap_or(&root).to_path_buf();
                 cx.background_spawn(async move {
-                    let dir = crate::npminstall::install_root(&dir, &root);
-                    Some(crate::npminstall::install_config(&dir, ide_core::project_roots::package_manager(&dir)))
+                    let dir = crate::lang::web::npm::npminstall::install_root(&dir, &root);
+                    Some(crate::lang::web::npm::npminstall::install_config(
+                        &dir,
+                        ide_core::project_roots::package_manager(&dir),
+                    ))
                 })
                 .await
             }
@@ -198,18 +201,19 @@ pub fn start(ws: &mut Workspace, path: Option<PathBuf>, cx: &mut Context<Workspa
             let Some(config) = config else {
                 let name = path.file_name().unwrap_or_default().to_string_lossy();
                 let text = "Nothing to install: {name} declares no project or dependency tool.";
-                return this.notify(Level::Info, crate::locale::message(text, "name", &name), cx);
+                return this.notify(Level::Info, crate::app::locale::message(text, "name", &name), cx);
             };
             this.show_tool(ToolId::Run, cx);
             let run = this.run_bar().read(cx).run().clone();
             let python = manifest == Manifest::Python;
-            let then =
-                move |r: &mut crate::run::Run, exit: Option<crate::run::Exit>, cx: &mut Context<crate::run::Run>| {
-                    r.reload(cx);
-                    if python && exit.is_some_and(|e| e.code == Some(0)) {
-                        packages_changed(&backend, cx);
-                    }
-                };
+            let then = move |r: &mut crate::exec::run::Run,
+                             exit: Option<crate::exec::run::Exit>,
+                             cx: &mut Context<crate::exec::run::Run>| {
+                r.reload(cx);
+                if python && exit.is_some_and(|e| e.code == Some(0)) {
+                    packages_changed(&backend, cx);
+                }
+            };
             cx.defer(move |cx| run.update(cx, |r, cx| r.start_then(config, then, cx)));
         })
         .ok();

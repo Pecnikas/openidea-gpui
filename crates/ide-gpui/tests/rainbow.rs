@@ -4,9 +4,9 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
-use ide_gpui::rainbow;
-use ide_gpui::theme;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::edit::paint::rainbow;
+use ide_gpui::ui::theme;
 
 const RUST: &str =
     "fn one() {\n    let v = f(g(h(1)));\n}\n\nfn two() {\n    // (not a bracket\n    let s = \"(\";\n}\n";

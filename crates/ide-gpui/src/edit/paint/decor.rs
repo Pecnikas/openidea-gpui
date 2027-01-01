@@ -3,12 +3,12 @@
 //! ranges, `Marks` and the outline for rows) and recomputed after a debounce, off the UI thread, once the host holds
 //! the same text; an answer for text that has moved on is dropped.
 
-use crate::breakpoints::RowEdit;
-use crate::editor::DocView;
-use crate::lsp;
-use crate::outline::{self, Outline};
-use crate::targets::{self, Target};
-use crate::theme;
+use crate::code::lsp;
+use crate::debugger::breakpoints::RowEdit;
+use crate::edit::editor::DocView;
+use crate::edit::paint::outline::{self, Outline};
+use crate::exec::targets::{self, Target};
+use crate::ui::theme;
 use gpui_kit::component::input::{
     EditorState, GutterDecoration, GutterDecorationCollection, InlayHint, OverviewRulerDecoration,
     OverviewRulerDecorationCollection, OverviewRulerLane, RangeDecoration, RangeDecorationCollection,
@@ -59,7 +59,7 @@ pub enum MarkKind {
     /// The line calls a Kotlin suspend function.
     Suspend,
     /// A command in a code block of a Markdown file.
-    Command(crate::mdcommands::Command),
+    Command(crate::lang::markup::mdcommands::Command),
     /// A Koin definition and the places that ask for it, or such a place and its definitions.
     Koin {
         defines: bool,
@@ -104,15 +104,15 @@ pub struct Marks {
     plugins: RefCell<Vec<Mark>>,
     commands: RefCell<Vec<Mark>>,
     /// The command lines the IDE knew at the last scan of a Markdown file.
-    known: RefCell<crate::mdcommands::Known>,
+    known: RefCell<crate::lang::markup::mdcommands::Known>,
     features: RefCell<Vec<Mark>>,
     /// Where the stub markers' counterpart was looked for: a change there refreshes them.
     stub_candidates: RefCell<Vec<PathBuf>>,
     /// The answer of `most_per_row`; cleared whenever a list changes.
     most: std::cell::Cell<Option<usize>>,
     /// The last test result of each play icon's row, read by the gutter every frame.
-    states: RefCell<std::collections::HashMap<u32, crate::testtree::Status>>,
-    runs: RefCell<Option<WeakEntity<crate::run::Run>>>,
+    states: RefCell<std::collections::HashMap<u32, crate::testing::testtree::Status>>,
+    runs: RefCell<Option<WeakEntity<crate::exec::run::Run>>>,
     /// No Cargo package owns the Rust file: read once per scan, where the targets are found.
     loose: std::cell::Cell<bool>,
 }
@@ -137,7 +137,7 @@ impl Marks {
         self.run.borrow().iter().map(|m| m.row).collect()
     }
 
-    pub fn run_state(&self, row: u32) -> Option<crate::testtree::Status> {
+    pub fn run_state(&self, row: u32) -> Option<crate::testing::testtree::Status> {
         self.states.borrow().get(&row).copied()
     }
 
@@ -145,9 +145,9 @@ impl Marks {
     pub fn run_look(&self, row: u32, cx: &App) -> (&'static str, Hsla) {
         let p = theme::palette(cx);
         match self.run_state(row) {
-            Some(crate::testtree::Status::Passed) => (crate::icons::GUTTER_RUN_PASSED, p.success),
-            Some(crate::testtree::Status::Failed) => (crate::icons::GUTTER_RUN_FAILED, p.danger),
-            _ => (crate::icons::GUTTER_RUN, p.success),
+            Some(crate::testing::testtree::Status::Passed) => (crate::ui::icons::GUTTER_RUN_PASSED, p.success),
+            Some(crate::testing::testtree::Status::Failed) => (crate::ui::icons::GUTTER_RUN_FAILED, p.danger),
+            _ => (crate::ui::icons::GUTTER_RUN, p.success),
         }
     }
 
@@ -307,7 +307,7 @@ pub type FoldTints = std::rc::Rc<RefCell<std::collections::HashMap<usize, Hsla>>
 pub enum RunMenu {
     Target(Target),
     /// The rows of a Markdown command.
-    Commands(Vec<(String, crate::mdcommands::Launch)>),
+    Commands(Vec<(String, crate::lang::markup::mdcommands::Launch)>),
 }
 
 pub struct Decor {
@@ -319,11 +319,11 @@ pub struct Decor {
     /// The shown coverage suite's stripes, over the change bars; and the suite they come from.
     coverage: GutterDecorationCollection,
     coverage_of: Option<u64>,
-    coverage_states: Vec<crate::coverage::LineState>,
+    coverage_states: Vec<crate::exec::coverage::LineState>,
     ruler: OverviewRulerDecorationCollection,
     stripe: OverviewRulerDecorationCollection,
     typos: TextDecorationCollection,
-    pub lane: crate::lane::Lane,
+    pub lane: crate::edit::paint::lane::Lane,
     pub hunks: Vec<LineHunk>,
     /// The file is reached through a link and tracked by a repository outside the project.
     linked: bool,
@@ -353,9 +353,9 @@ pub struct Decor {
     /// Rainbow bracket colours and method separators (`rainbow.rs`).
     pub(crate) rainbow: TextDecorationCollection,
     pub(crate) separators: RangeDecorationCollection,
-    pub(crate) rainbow_seen: Option<(u64, u32, u64, crate::rainbow::Look)>,
+    pub(crate) rainbow_seen: Option<(u64, u32, u64, crate::edit::paint::rainbow::Look)>,
     /// The rainbow options of this editor's project.
-    pub look: crate::rainbow::Look,
+    pub look: crate::edit::paint::rainbow::Look,
     /// The block caret of Vim's Normal mode and where it was drawn.
     pub(crate) vim_block: RangeDecorationCollection,
     pub(crate) vim_seen: Option<Option<Range<usize>>>,
@@ -402,7 +402,7 @@ impl Decor {
         let gutter = state.create_gutter_decorations_collection(Vec::new(), cx);
         let coverage = state.create_gutter_decorations_collection(Vec::new(), cx);
         state.set_gutter_decorations_width(px(4.), cx);
-        let lane = crate::lane::Lane::default();
+        let lane = crate::edit::paint::lane::Lane::default();
         lane.install(state);
         Self {
             lane,
@@ -434,7 +434,7 @@ impl Decor {
             rainbow: state.create_decorations_collection(Vec::new(), cx),
             separators: state.create_range_decorations_collection(Vec::new(), cx),
             rainbow_seen: None,
-            look: crate::rainbow::Look::OFF,
+            look: crate::edit::paint::rainbow::Look::OFF,
             vim_block: state.create_range_decorations_collection(Vec::new(), cx),
             vim_seen: None,
             outline_rev: 0,
@@ -496,7 +496,7 @@ impl Decor {
     }
 
     /// The coverage stripes: their spans as they are now and what each shows.
-    pub fn coverage_stripes(&self, cx: &App) -> Vec<(Range<usize>, crate::coverage::LineState)> {
+    pub fn coverage_stripes(&self, cx: &App) -> Vec<(Range<usize>, crate::exec::coverage::LineState)> {
         let ranges = self.coverage.get_ranges(cx);
         if ranges.len() != self.coverage_states.len() {
             return Vec::new();
@@ -569,11 +569,11 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     doc_tags_later(view, Duration::ZERO, cx);
     run_targets(view, Duration::ZERO, cx);
     commands_later(view, Duration::ZERO, cx);
-    crate::lens::later(view, crate::lens::AFTER, cx);
+    crate::edit::paint::lens::later(view, crate::edit::paint::lens::AFTER, cx);
     crate::plugins::markers::open(view, cx);
     crate::plugins::tabtitles::refresh(view, cx);
-    crate::cppcode::open(view, cx);
-    crate::cargofeatures::refresh(view, cx);
+    crate::lang::native::cppcode::open(view, cx);
+    crate::lang::rust::packages::cargofeatures::refresh(view, cx);
 }
 
 pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, cx: &mut Context<DocView>) {
@@ -581,7 +581,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
     use ide_core::IdeEvent;
     crate::plugins::markers::on_event(view, event, cx);
     crate::plugins::tabtitles::on_event(view, event, cx);
-    crate::hints::backend_event(view, event, cx);
+    crate::code::hints::backend_event(view, event, cx);
     match event {
         BackendEvent::Ide(IdeEvent::VcsChanged { .. }) => changes(view, CHANGES_AFTER_VCS, cx),
         BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
@@ -601,10 +601,10 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
         }
         BackendEvent::Saved { doc, result: Ok(()) } if *doc == view.doc => changes(view, CHANGES_AFTER_VCS, cx),
         BackendEvent::Ide(IdeEvent::LanguageServer { status: ide_core::event::ServerStatus::Ready, .. }) => {
-            crate::lens::recount(view, cx);
+            crate::edit::paint::lens::recount(view, cx);
             implemented_later(view, cx);
             overrides_later(view, cx);
-            crate::cppcode::server_changed(view, cx);
+            crate::lang::native::cppcode::server_changed(view, cx);
         }
         BackendEvent::Ide(IdeEvent::LspRefresh { kind: ide_core::event::LspRefreshKind::FlutterOutline, .. })
             if view.path.extension().is_some_and(|e| e == "dart") =>
@@ -612,7 +612,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             outline_later(view, Duration::ZERO, cx);
         }
         BackendEvent::Ide(IdeEvent::LspRefresh { kind: ide_core::event::LspRefreshKind::CodeLens, .. }) => {
-            crate::lens::recount(view, cx);
+            crate::edit::paint::lens::recount(view, cx);
             // How java-analyzer says that it has read the project. Asking opens closed files on the server, which can
             // bring the next refresh: what is known already is not asked again.
             if view.decor.marks.implemented.borrow().is_empty() && view.decor.asked_again < ASKED_AGAIN {
@@ -622,18 +622,18 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             }
         }
         BackendEvent::Ide(IdeEvent::LanguageServer { .. }) => {
-            crate::cppcode::server_changed(view, cx);
+            crate::lang::native::cppcode::server_changed(view, cx);
             server_colors_later(view, RUN_AFTER_EDIT, cx);
         }
         BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => {
             // The margin follows the project's effective Code Style in `DocView::on_backend`.
-            crate::lens::reconfigured(view, cx);
+            crate::edit::paint::lens::reconfigured(view, cx);
             endpoints_later(view, Duration::ZERO, cx);
             links_later(view, Duration::ZERO, cx);
             suspend_calls(view, cx);
             colors_later(view, Duration::ZERO, cx);
             commands_later(view, Duration::ZERO, cx);
-            crate::cargofeatures::refresh(view, cx);
+            crate::lang::rust::packages::cargofeatures::refresh(view, cx);
             cx.notify();
         }
         BackendEvent::Ide(IdeEvent::ProjectTrustChanged { trusted, .. }) => {
@@ -661,7 +661,7 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     view.decor.asked_again = 0;
     show_popup(view, None, cx);
     view.decor.run_menu = None;
-    crate::agent::review::hunks::edited(view, cx);
+    crate::ai::agent::review::hunks::edited(view, cx);
     changes(view, CHANGES_AFTER_EDIT, cx);
     outline_later(view, OUTLINE_AFTER_EDIT, cx);
     paired_later(view, cx);
@@ -669,11 +669,11 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     doc_tags_later(view, RUN_AFTER_EDIT, cx);
     run_targets(view, RUN_AFTER_EDIT, cx);
     commands_later(view, RUN_AFTER_EDIT, cx);
-    crate::lens::later(view, crate::lens::AFTER, cx);
+    crate::edit::paint::lens::later(view, crate::edit::paint::lens::AFTER, cx);
     crate::plugins::markers::edited(view, cx);
     view.fields = None;
-    crate::cppcode::edited(view, cx);
-    crate::cargofeatures::refresh(view, cx);
+    crate::lang::native::cppcode::edited(view, cx);
+    crate::lang::rust::packages::cargofeatures::refresh(view, cx);
     links_later(view, STUBS_AFTER_EDIT, cx);
 }
 
@@ -682,7 +682,7 @@ fn rel_of(view: &DocView) -> String {
 }
 
 fn python_file(view: &DocView) -> Option<String> {
-    crate::python::is_python_path(&view.path).then(|| rel_of(view))
+    crate::lang::py::python::is_python_path(&view.path).then(|| rel_of(view))
 }
 
 fn relative(path: &std::path::Path, root: Option<&std::path::Path>) -> String {
@@ -702,7 +702,7 @@ fn run_targets(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
             let loose = path.extension().is_some_and(|e| e == "rs") && targets::is_loose(&path);
             let text = text.to_string();
             let mut found = targets::find_as(&rel, &text, loose);
-            crate::scala::retain_runnable(&mut found, &path, &rel, &text);
+            crate::lang::jvm::scala::retain_runnable(&mut found, &path, &rel, &text);
             Ok((found, loose))
         },
         |v, found: Option<(Vec<Target>, bool)>, cx| {
@@ -721,14 +721,17 @@ fn run_targets(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
 }
 
 /// The command lines the IDE knows in the project of `view`.
-fn known_commands(view: &DocView, cx: &App) -> crate::mdcommands::Known {
+fn known_commands(view: &DocView, cx: &App) -> crate::lang::markup::mdcommands::Known {
     let run = view.decor.marks.runs.borrow().as_ref().and_then(|r| r.upgrade());
-    crate::mdcommands::Known::new(view.root.as_deref(), run.as_ref().map(|r| r.read(cx).configs()).unwrap_or_default())
+    crate::lang::markup::mdcommands::Known::new(
+        view.root.as_deref(),
+        run.as_ref().map(|r| r.read(cx).configs()).unwrap_or_default(),
+    )
 }
 
 /// The run icons of a Markdown file's commands: only in a trusted project, and while the setting is on.
 fn commands_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
-    if !crate::mdcommands::is_markdown(&view.path) {
+    if !crate::lang::markup::mdcommands::is_markdown(&view.path) {
         return;
     }
     let task = fetch(
@@ -744,12 +747,13 @@ fn commands_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>
             if !crate::backend::effective_settings(&host, &w).languages.markdown.run_commands {
                 return Ok(Vec::new());
             }
-            Ok(crate::mdcommands::find(&text.to_string(), &|line| known.accepts(line)))
+            Ok(crate::lang::markup::mdcommands::find(&text.to_string(), &|line| known.accepts(line)))
         },
-        |v, found: Option<Vec<crate::mdcommands::Command>>, cx| {
+        |v, found: Option<Vec<crate::lang::markup::mdcommands::Command>>, cx| {
             let marks = &v.decor.marks;
             marks.most.take();
-            let mark = |c: crate::mdcommands::Command| Mark { row: c.row as u32, kind: MarkKind::Command(c) };
+            let mark =
+                |c: crate::lang::markup::mdcommands::Command| Mark { row: c.row as u32, kind: MarkKind::Command(c) };
             *marks.commands.borrow_mut() = found.unwrap_or_default().into_iter().map(mark).collect();
             v.state.update(cx, |_, cx| cx.notify());
         },
@@ -762,15 +766,16 @@ fn command_menu(view: &DocView, row: u32, block: bool, cx: &App) -> Option<RunMe
     let (host, w) = (&view.backend.host, &view.backend.window);
     host.require_trust(w).ok()?;
     let known = known_commands(view, cx);
-    let found = crate::mdcommands::find(&view.state.read(cx).text().to_string(), &|line| known.accepts(line));
+    let found =
+        crate::lang::markup::mdcommands::find(&view.state.read(cx).text().to_string(), &|line| known.accepts(line));
     let command = found.into_iter().find(|c| c.row == row as usize && c.block == block)?;
     let choice = crate::backend::effective_settings(host, w).languages.markdown.command_directory;
-    Some(RunMenu::Commands(crate::mdcommands::menu(command, &view.path, view.root.as_deref()?, choice)))
+    Some(RunMenu::Commands(crate::lang::markup::mdcommands::menu(command, &view.path, view.root.as_deref()?, choice)))
 }
 
 /// The play icons of the scanned targets: a C / C++ test needs the CMake target that runs it; a `main` no target
 /// builds runs its file alone. A Gleam file runs only in its `gleam.toml` project.
-fn show_targets(marks: &Marks, path: &std::path::Path, rel: &str, run: Option<&crate::run::Run>) {
+fn show_targets(marks: &Marks, path: &std::path::Path, rel: &str, run: Option<&crate::exec::run::Run>) {
     let configs = run.map(|r| r.configs()).unwrap_or_default();
     let native = targets::is_native(path);
     let test = !native || targets::native_owner(targets::Kind::Test, path, configs).is_some();
@@ -811,24 +816,32 @@ pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Opt
 }
 
 /// What the play icon of a Kotlin `main` of a multiplatform source set runs natively, when it does.
-pub fn native_kotlin(view: &DocView, target: &Target, cx: &App) -> Option<crate::kotlinnative::Choices> {
+pub fn native_kotlin(
+    view: &DocView,
+    target: &Target,
+    cx: &App,
+) -> Option<crate::lang::jvm::kotlin::kotlinnative::Choices> {
     let run = view.decor.marks.runs.borrow().as_ref().and_then(|r| r.upgrade())?;
-    crate::kotlinnative::resolve_in(run.read(cx), &view.path, target)
+    crate::lang::jvm::kotlin::kotlinnative::resolve_in(run.read(cx), &view.path, target)
 }
 
 /// The last result of each test icon; a Python test's results are those of its own file.
-fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
+fn set_states(view: &DocView, run: &crate::exec::run::Run, cx: &App) {
     let marks = &view.decor.marks;
     let ruby = view.path.extension().is_some_and(|e| e == "rb");
     let scala = view.path.extension().is_some_and(|e| e == "scala");
     let python = python_file(view);
     let python = python.as_deref();
-    let swift = view.path.extension().filter(|e| *e == "swift").and_then(|_| crate::swift::package_of(&rel_of(view)));
+    let swift = view
+        .path
+        .extension()
+        .filter(|e| *e == "swift")
+        .and_then(|_| crate::lang::native::swift::package_of(&rel_of(view)));
     // A parameterized, typed or template C++ test takes the results of the tests it registers.
     let registered: std::collections::HashMap<u32, (regex::Regex, usize)> = if targets::is_native(&view.path) {
-        crate::cpptests::declarations(&view.state.read(cx).text().to_string())
+        crate::lang::native::cpptests::declarations(&view.state.read(cx).text().to_string())
             .iter()
-            .filter_map(|t| Some((t.line, (crate::cpptests::instances(t)?, t.path.len()))))
+            .filter_map(|t| Some((t.line, (crate::lang::native::cpptests::instances(t)?, t.path.len()))))
             .collect()
     } else {
         Default::default()
@@ -841,13 +854,13 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
             MarkKind::Run(t) if !t.path.is_empty() => {
                 let state = match &swift {
                     Some((_, module, true)) => run.swift_test_state(module, t, cx),
-                    _ if scala => run.test_state_of(|p| crate::scala::covers(&t.path, p), cx),
-                    _ if ruby && let Some(names) = crate::minitest::pattern(&t.path) => {
-                        run.minitest_state(&crate::minitest::regex(names)?, &view.path, cx)
+                    _ if scala => run.test_state_of(|p| crate::lang::jvm::scala::covers(&t.path, p), cx),
+                    _ if ruby && let Some(names) = crate::lang::ruby::minitest::pattern(&t.path) => {
+                        run.minitest_state(&crate::lang::ruby::minitest::regex(names)?, &view.path, cx)
                     }
                     _ => match registered.get(&t.row) {
                         Some((tests, depth)) => {
-                            run.test_state_of(|p| crate::cpptests::is_instance(p, tests, *depth), cx)
+                            run.test_state_of(|p| crate::lang::native::cpptests::is_instance(p, tests, *depth), cx)
                         }
                         None => run.test_state_in(&t.path, python, cx),
                     },
@@ -870,20 +883,22 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
 }
 
 /// Gives a newly shown editor the run list, once: its C / C++ icons need the CMake targets.
-pub fn adopt_runs(view: &mut DocView, run: &Entity<crate::run::Run>, cx: &mut Context<DocView>) {
+pub fn adopt_runs(view: &mut DocView, run: &Entity<crate::exec::run::Run>, cx: &mut Context<DocView>) {
     if view.decor.marks.runs.borrow().is_none() {
         refresh_states(view, run, cx);
     }
 }
 
 /// Re-reads the last test result of every play icon of `view` (a run ended).
-pub fn refresh_states(view: &mut DocView, run: &Entity<crate::run::Run>, cx: &mut Context<DocView>) {
+pub fn refresh_states(view: &mut DocView, run: &Entity<crate::exec::run::Run>, cx: &mut Context<DocView>) {
     *view.decor.marks.runs.borrow_mut() = Some(run.downgrade());
     if targets::is_native(&view.path) || targets::is_gleam(&view.path) {
         show_targets(&view.decor.marks, &view.path, &rel_of(view), Some(run.read(cx)));
     }
     set_states(view, run.read(cx), cx);
-    if crate::mdcommands::is_markdown(&view.path) && *view.decor.marks.known.borrow() != known_commands(view, cx) {
+    if crate::lang::markup::mdcommands::is_markdown(&view.path)
+        && *view.decor.marks.known.borrow() != known_commands(view, cx)
+    {
         commands_later(view, Duration::ZERO, cx);
     }
     view.state.update(cx, |_, cx| cx.notify());
@@ -906,7 +921,7 @@ fn outline_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>)
             let Some(items) = items else { return };
             v.decor.outline = Outline::new(&items);
             v.decor.outline_rev += 1;
-            crate::lens::outlined(v, cx);
+            crate::edit::paint::lens::outlined(v, cx);
             let head = {
                 let text = v.state.read(cx).text();
                 text.slice(0..text.len().min(16_384)).to_string()
@@ -943,7 +958,7 @@ fn implemented_positions(view: &DocView) -> Vec<Pos> {
 /// module's other source sets, and an `actual` points up to its `expect`, matched by package and name.
 fn paired_later(view: &mut DocView, cx: &mut Context<DocView>) {
     let path = view.path.clone();
-    if path.extension().is_none_or(|e| e != "kt") || crate::kmp::source_set(&path).is_none() {
+    if path.extension().is_none_or(|e| e != "kt") || crate::lang::jvm::kotlin::kmp::source_set(&path).is_none() {
         return;
     }
     let task = fetch(
@@ -958,7 +973,7 @@ fn paired_later(view: &mut DocView, cx: &mut Context<DocView>) {
                     if !text.contains(here) {
                         continue;
                     }
-                    for (row, places) in crate::kmp::counterparts(&path, &text, here, there) {
+                    for (row, places) in crate::lang::jvm::kotlin::kmp::counterparts(&path, &text, here, there) {
                         let kind =
                             if here == "expect" { MarkKind::Implemented(places) } else { MarkKind::Overrides(places) };
                         marks.push(Mark { row, kind });
@@ -1011,7 +1026,7 @@ fn implemented_later(view: &mut DocView, cx: &mut Context<DocView>) {
             marks.sort_by_key(|m| m.row);
             v.decor.marks.most.take();
             *v.decor.marks.implemented.borrow_mut() = marks;
-            crate::lens::inherited(v, cx);
+            crate::edit::paint::lens::inherited(v, cx);
             v.state.update(cx, |_, cx| cx.notify());
         },
     );
@@ -1117,7 +1132,7 @@ fn overrides_later(view: &mut DocView, cx: &mut Context<DocView>) {
                 for (row, name) in methods {
                     let places: Vec<(PathBuf, Pos)> = supers
                         .iter()
-                        .filter_map(|s| crate::hints::method_in(&host, s, &name))
+                        .filter_map(|s| crate::code::hints::method_in(&host, s, &name))
                         .map(|(_, p, pos)| (p, pos))
                         .collect();
                     if !places.is_empty() {
@@ -1218,7 +1233,7 @@ pub(crate) fn suspend_calls(view: &mut DocView, cx: &mut Context<DocView>) {
     let editor = view.backend.effective().editor;
     let on = editor.show_gutter_icons
         && !editor.gutter_icons_disabled.iter().any(|g| g == SUSPEND_CALLS)
-        && view.highlighting() != crate::editor::Highlighting::None;
+        && view.highlighting() != crate::edit::editor::Highlighting::None;
     let rows = if on {
         let answer = view.hints().answer();
         let answer = answer.borrow();
@@ -1339,7 +1354,7 @@ fn endpoints_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView
             let Some(mut found) = found else { return };
             found.retain(|e| frameworks.contains(&e.framework.as_str()));
             let mut marks: Vec<Mark> = Vec::new();
-            let found = crate::endpoints::of_file(found, &path);
+            let found = crate::http::endpoints::of_file(found, &path);
             let ktor = found.iter().filter(|(_, e)| e.framework == "Ktor");
             let urls: Vec<(u32, String)> = ktor.map(|(row, e)| (*row, e.url.clone())).collect();
             for (row, endpoint) in found {
@@ -1350,7 +1365,7 @@ fn endpoints_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView
             }
             v.decor.marks.most.take();
             *v.decor.marks.endpoints.borrow_mut() = marks;
-            crate::routehints::refresh(v, urls, cx);
+            crate::lang::jvm::kotlin::routehints::refresh(v, urls, cx);
             v.state.update(cx, |_, cx| cx.notify());
         },
     );
@@ -1472,9 +1487,9 @@ fn server_colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<Doc
         move |v, served, cx| {
             let (state, text) = (v.state.clone(), v.state.read(cx).text().clone());
             let served = served.unwrap_or_default();
-            let own = match served.is_empty() || !crate::colors::supported(&language) {
+            let own = match served.is_empty() || !crate::edit::paint::colors::supported(&language) {
                 true => Vec::new(),
-                false => crate::colors::find(&text.to_string(), &language, &|_| Some("#000".into())),
+                false => crate::edit::paint::colors::find(&text.to_string(), &language, &|_| Some("#000".into())),
             };
             let inline = served.iter().filter_map(|c| {
                 let range = lsp::offset_of(&text, c.range.start)..lsp::offset_of(&text, c.range.end);
@@ -1491,7 +1506,7 @@ fn server_colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<Doc
 
 /// Finds the colours of a style sheet; `var()` usages resolve through the project's custom properties.
 fn doc_tags_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
-    if !crate::doctags::supported(&view.language) {
+    if !crate::edit::paint::doctags::supported(&view.language) {
         return;
     }
     let language = view.language.clone();
@@ -1500,7 +1515,7 @@ fn doc_tags_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>
         delay,
         false,
         move |v, cx| (v.state.read(cx).text().clone(), language),
-        |_, _, _, (text, language)| async move { Ok(crate::doctags::find(&text.to_string(), &language)) },
+        |_, _, _, (text, language)| async move { Ok(crate::edit::paint::doctags::find(&text.to_string(), &language)) },
         |v, found, cx| {
             let Some(found) = found else { return };
             let theme = theme::highlight(cx);
@@ -1516,7 +1531,7 @@ fn doc_tags_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>
 
 fn colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     server_colors_later(view, delay, cx);
-    if !crate::colors::supported(&view.language) && !crate::colors::android(&view.language) {
+    if !crate::edit::paint::colors::supported(&view.language) && !crate::edit::paint::colors::android(&view.language) {
         return;
     }
     let language = view.language.clone();
@@ -1527,7 +1542,7 @@ fn colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) 
         move |v, cx| (v.state.read(cx).text().clone(), language),
         |host, w, doc, (text, language)| async move {
             let mut places = std::collections::HashMap::new();
-            let variables = match crate::colors::android(&language) {
+            let variables = match crate::edit::paint::colors::android(&language) {
                 true => Vec::new(),
                 false => ide_host::ops::nav::web_css_variables(&host, &w, doc).await.unwrap_or_default(),
             };
@@ -1535,10 +1550,10 @@ fn colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) 
                 let place = (v.location.path.to_path_buf(), v.location.range.start);
                 places.entry(v.name).or_insert((v.value.unwrap_or_default(), place));
             }
-            let found = crate::colors::find(&text.to_string(), &language, &|name| {
+            let found = crate::edit::paint::colors::find(&text.to_string(), &language, &|name| {
                 places.get(name).map(|(value, _)| value.clone())
             });
-            let place = |c: &crate::colors::Color| Some(places.get(c.variable.as_ref()?)?.1.clone());
+            let place = |c: &crate::edit::paint::colors::Color| Some(places.get(c.variable.as_ref()?)?.1.clone());
             Ok(found.into_iter().map(|c| (place(&c), c)).collect::<Vec<_>>())
         },
         |v, found, cx| {
@@ -1560,7 +1575,7 @@ fn colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) 
             });
             v.decor.swatches.set(fills.collect(), cx);
             let texts = painted().filter_map(|c| {
-                let color = Some(crate::colors::text_on(c.color)?);
+                let color = Some(crate::edit::paint::colors::text_on(c.color)?);
                 Some(TextDecoration::new(c.range.clone(), gpui::HighlightStyle { color, ..Default::default() }))
             });
             v.decor.swatch_text.set(texts.collect(), cx);
@@ -1633,7 +1648,7 @@ pub fn set_coverage(
     let rows = text.lines_len();
     let lines: Vec<_> =
         shown.map(|(_, lines)| lines).unwrap_or_default().into_iter().filter(|l| (l.line as usize) < rows).collect();
-    view.decor.coverage_states = lines.iter().map(crate::coverage::line_state).collect();
+    view.decor.coverage_states = lines.iter().map(crate::exec::coverage::line_state).collect();
     let stripes = lines
         .iter()
         .zip(&view.decor.coverage_states)
@@ -1641,9 +1656,9 @@ pub fn set_coverage(
             let row = l.line as usize;
             let span = text.line_start_offset(row)..(text.line_end_offset(row) + 1).min(text.len());
             let color = match state {
-                crate::coverage::LineState::Covered => p.gutter_added,
-                crate::coverage::LineState::Partial => p.warning,
-                crate::coverage::LineState::Uncovered => p.danger,
+                crate::exec::coverage::LineState::Covered => p.gutter_added,
+                crate::exec::coverage::LineState::Partial => p.warning,
+                crate::exec::coverage::LineState::Uncovered => p.danger,
             };
             GutterDecoration::new(span).with_color(color)
         })
@@ -1995,7 +2010,7 @@ pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<
     let Some(mark) = view.decor.marks.nth(row as u32, slot) else { return false };
     match mark.kind {
         MarkKind::Run(target) if target.kind == targets::Kind::Http => {
-            cx.emit(crate::editor::DocEvent::HttpRequest(mark.row));
+            cx.emit(crate::edit::editor::DocEvent::HttpRequest(mark.row));
         }
         MarkKind::Run(target) => {
             view.decor.run_menu = Some((mark.row, RunMenu::Target(target)));
@@ -2005,8 +2020,8 @@ pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<
             view.decor.run_menu = command_menu(view, mark.row, command.block, cx).map(|menu| (mark.row, menu));
             cx.notify();
         }
-        MarkKind::Endpoint(endpoint) => cx.emit(crate::editor::DocEvent::Endpoint(endpoint)),
-        MarkKind::Koin { places, .. } => crate::koin::go(view, &places, cx),
+        MarkKind::Endpoint(endpoint) => cx.emit(crate::edit::editor::DocEvent::Endpoint(endpoint)),
+        MarkKind::Koin { places, .. } => crate::lang::jvm::kotlin::koin::go(view, &places, cx),
         MarkKind::Recursive | MarkKind::Suspend => {}
         MarkKind::Plugin(mark) => {
             if let Some(action) = mark.action() {
@@ -2024,7 +2039,7 @@ pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<
                 _ => view.intel.clone().update(cx, |i, cx| i.pick("Related targets", places, cx)),
             }
         }
-        MarkKind::Feature { name, .. } => crate::cargofeatures::toggle(view, name, cx),
+        MarkKind::Feature { name, .. } => crate::lang::rust::packages::cargofeatures::toggle(view, name, cx),
         MarkKind::Color(_, None) => {}
         MarkKind::Color(_, Some((path, at))) => view.intel.clone().update(cx, |i, cx| i.open(path, Some(at), cx)),
         MarkKind::Stub { path, at, .. } => view.intel.clone().update(cx, |i, cx| i.open(path, Some(at), cx)),
@@ -2058,7 +2073,7 @@ pub fn show_popup(view: &mut DocView, index: Option<usize>, cx: &mut Context<Doc
     let words = match hunk {
         Some((h, range)) if h.kind == HunkKind::Modified => {
             let new = view.state.read(cx).text().slice(range.clone()).to_string();
-            let words = crate::difftab::changed_words(&h.old_text, &new).1;
+            let words = crate::vcs::difftab::changed_words(&h.old_text, &new).1;
             words.into_iter().map(|r| range.start + r.start..range.start + r.end).collect()
         }
         _ => Vec::new(),

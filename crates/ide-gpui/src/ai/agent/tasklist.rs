@@ -3,9 +3,9 @@
 
 use super::organize::{self, Group};
 use super::{AgentPanel, AgentPanelEvent, busy, icon_button, status_label};
-use crate::ctxpop;
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::ctxpop;
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -210,22 +210,24 @@ impl AgentPanel {
         let can_remove =
             worktree && files.is_some() && (t.comparison.is_none() || (!super::busy(&t) && t.background.is_empty()));
         let body = if worktree {
-            let mut text = crate::locale::messages(
+            let mut text = crate::app::locale::messages(
                 "Delete \u{201c}{name}\u{201d}? Delete keeps the branch {branch} and the worktree folder.",
                 &[("name", &t.title), ("branch", &t.branch.clone().unwrap_or_default())],
             );
             if t.comparison.is_some() && files.is_some() && !can_remove {
                 text.push_str(&format!(
                     "\n\n{}",
-                    crate::locale::text("Stop this attempt before removing its worktree folder.")
+                    crate::app::locale::text("Stop this attempt before removing its worktree folder.")
                 ));
             } else if let Some(files) = files.clone() {
                 text.push_str(&format!(
                     "\n\n{}",
-                    crate::locale::text("Delete with Worktree removes the entire folder, including ignored files.")
+                    crate::app::locale::text(
+                        "Delete with Worktree removes the entire folder, including ignored files."
+                    )
                 ));
                 if !commits.is_empty() {
-                    text.push_str(&format!("\n\n{}", crate::locale::text("Commits that stay on the branch")));
+                    text.push_str(&format!("\n\n{}", crate::app::locale::text("Commits that stay on the branch")));
                     for commit in &commits {
                         text.push_str("\n• ");
                         text.push_str(&commit.replace(['\r', '\n'], " "));
@@ -234,7 +236,7 @@ impl AgentPanel {
                 if !files.is_empty() {
                     text.push_str(&format!(
                         "\n\n{}",
-                        crate::locale::text("Uncommitted, untracked and ignored files that will be lost")
+                        crate::app::locale::text("Uncommitted, untracked and ignored files that will be lost")
                     ));
                     for file in files {
                         text.push_str("\n• ");
@@ -244,12 +246,12 @@ impl AgentPanel {
             } else {
                 text.push_str(&format!(
                     "\n\n{}",
-                    crate::locale::text("Could not check the worktree for changes. Its folder will be kept.")
+                    crate::app::locale::text("Could not check the worktree for changes. Its folder will be kept.")
                 ));
             }
             text
         } else {
-            crate::locale::message("Delete \u{201c}{name}\u{201d}? Files it changed are kept.", "name", &t.title)
+            crate::app::locale::message("Delete \u{201c}{name}\u{201d}? Files it changed are kept.", "name", &t.title)
         };
         let provider = self.providers.iter().find(|p| p.id == t.provider).and_then(|p| p.base.as_deref());
         let records = matches!(provider.unwrap_or(&t.provider), "claude" | "codex" | "copilot");
@@ -295,11 +297,11 @@ impl AgentPanel {
                 let text = match id {
                     Some(id) => {
                         cx.write_to_clipboard(ClipboardItem::new_string(id.clone()));
-                        crate::locale::message("Copied {text}", "text", &id)
+                        crate::app::locale::message("Copied {text}", "text", &id)
                     }
-                    None => crate::locale::text("The agent has not started this session yet").to_string(),
+                    None => crate::app::locale::text("The agent has not started this session yet").to_string(),
                 };
-                this.overlay.update(cx, |o, cx| o.notify_with(crate::prompt::Level::Info, text, Vec::new(), cx));
+                this.overlay.update(cx, |o, cx| o.notify_with(crate::ui::prompt::Level::Info, text, Vec::new(), cx));
             },
             cx,
         );
@@ -486,10 +488,12 @@ impl AgentPanel {
                                 .text_size(metrics::fs_small())
                                 .text_color(p.fg_secondary)
                                 .when(organize::section_of(task) != Group::Automated, |d| {
-                                    d.child(crate::icons::icon("clock", px(12.), cx))
+                                    d.child(crate::ui::icons::icon("clock", px(12.), cx))
                                 })
                                 .child(div().min_w_0().truncate().child(run))
-                                .when(detached, |d| d.child(div().flex_none().child(crate::locale::text("Detached")))),
+                                .when(detached, |d| {
+                                    d.child(div().flex_none().child(crate::app::locale::text("Detached")))
+                                }),
                         )
                     })
                     .when(unread, |d| {
@@ -582,7 +586,7 @@ impl AgentPanel {
                     .text_color(p.fg_muted)
                     .when(*group == Group::Archived, |d| {
                         d.cursor_pointer()
-                            .child(crate::icons::icon(
+                            .child(crate::ui::icons::icon(
                                 if folded { "chevron-right" } else { "chevron-down" },
                                 px(12.),
                                 cx,
@@ -592,8 +596,8 @@ impl AgentPanel {
                                 cx.notify();
                             }))
                     })
-                    .when(*group == Group::Automated, |d| d.child(crate::icons::icon("clock", px(12.), cx)))
-                    .child(format!("{} \u{b7} {}", crate::locale::text(group.label()), members.len()))
+                    .when(*group == Group::Automated, |d| d.child(crate::ui::icons::icon("clock", px(12.), cx)))
+                    .child(format!("{} \u{b7} {}", crate::app::locale::text(group.label()), members.len()))
                     .when(*group == Group::Interrupted, |d| {
                         d.child(div().flex_1()).child(
                             Button::new("agent-resume-all")
@@ -697,7 +701,9 @@ impl AgentPanel {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .children(empty.map(|text| div().p_3().text_color(p.fg_muted).child(crate::locale::text(text))))
+                    .children(
+                        empty.map(|text| div().p_3().text_color(p.fg_muted).child(crate::app::locale::text(text))),
+                    )
                     .children(rows),
             )
             .children(menu)

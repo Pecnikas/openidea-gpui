@@ -2,10 +2,10 @@
 //! which one that is now, and what it lacks.
 
 use super::cmake::{PageView, part, remember};
-use crate::android::preview;
+use crate::app::locale::{message, messages, text};
 use crate::backend::BackendEvent;
-use crate::locale::{message, messages, text};
-use crate::settings::{Draft, Opt, PageSpec, Section, groups};
+use crate::config::settings::{Draft, Opt, PageSpec, Section, groups};
+use crate::lang::mobile::android::preview;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::*;

@@ -2,8 +2,8 @@
 //! each dependency whose requirement leaves out the latest release, and its "Update to X" quick fix. The host
 //! asks the crates.io index, and asks nothing when only the configured registries may be used.
 
-use crate::editor::DocView;
-use crate::lsp::{Provider, Slot};
+use crate::code::lsp::{Provider, Slot};
+use crate::edit::editor::DocView;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_core::{Diagnostic, Pos, Severity};

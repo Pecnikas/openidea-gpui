@@ -2,9 +2,9 @@
 //! getters, mutable getters and setters rust-analyzer writes, for the fields chosen in a list, and its constructor.
 //! They go into the impl Generate was invoked in.
 
-use crate::actions::{Out, Sel};
-use crate::editor::DocView;
-use crate::prompt::Level;
+use crate::edit::actions::{Out, Sel};
+use crate::edit::editor::DocView;
+use crate::ui::prompt::Level;
 use gpui_kit::component::input::Rope;
 use gpui_kit::*;
 use ide_core::{DocId, IdeResult, text::FileEdit};
@@ -86,7 +86,7 @@ fn runs(indices: &[usize]) -> Vec<Range<usize>> {
 
 fn range(text: &str, at: &Range<usize>) -> ide_core::Range {
     let rope = Rope::from(text);
-    ide_core::Range::new(crate::lsp::pos_at(&rope, at.start), crate::lsp::pos_at(&rope, at.end))
+    ide_core::Range::new(crate::code::lsp::pos_at(&rope, at.start), crate::code::lsp::pos_at(&rope, at.end))
 }
 
 /// Takes what is about the fields of `item` out of `actions`, the server's answer for the whole struct.
@@ -190,14 +190,14 @@ pub fn run(view: &mut DocView, plan: Plan, title: &str, window: &mut Window, cx:
     let covered = |i: &usize| offer.requests.iter().any(|r| r.fields.contains(i));
     let free: Vec<usize> = available(&plan.item, accessor).into_iter().filter(covered).collect();
     let rows = free.iter().map(|i| (plan.item.fields[*i].name.clone(), plan.item.fields[*i].ty.clone())).collect();
-    let title = crate::locale::text(accessor.title).to_string().into();
+    let title = crate::app::locale::text(accessor.title).to_string().into();
     let done = move |view: &mut DocView, picked: Vec<usize>, window: &mut Window, cx: &mut Context<DocView>| {
         let chosen: Vec<usize> = picked.into_iter().map(|i| free[i]).collect();
         let mut requests = offer.requests;
         requests.retain(|r| chosen.iter().any(|i| r.fields.contains(i)));
         generate(view, plan, requests, Some(chosen), window, cx);
     };
-    crate::fieldchooser::open(view, title, rows, (true, true), done, window, cx);
+    crate::ui::fieldchooser::open(view, title, rows, (true, true), done, window, cx);
 }
 
 fn generate(
@@ -225,7 +225,7 @@ fn generate(
                 return;
             }
             let Some(first) = written.first() else {
-                return view.say(Level::Info, crate::locale::text("Nothing to generate here").to_string(), cx);
+                return view.say(Level::Info, crate::app::locale::text("Nothing to generate here").to_string(), cx);
             };
             let functions: Vec<String> = written.iter().flat_map(|w| w.functions.clone()).collect();
             let (range, new) = match &plan.item.target {
@@ -233,14 +233,19 @@ fn generate(
                 None => {
                     let (before, after) = (&first.code[..first.around.start], &first.code[first.around.end..]);
                     let indent = &before[before.trim_end_matches([' ', '\t']).len()..];
-                    let at =
-                        crate::lsp::offset_of(&text, first.range.start)..crate::lsp::offset_of(&text, first.range.end);
+                    let at = crate::code::lsp::offset_of(&text, first.range.start)
+                        ..crate::code::lsp::offset_of(&text, first.range.end);
                     (at, format!("{before}{}{after}", functions.join(&format!("\n\n{indent}"))))
                 }
             };
             let caret = range.start + functions.first().and_then(|f| new.find(f.as_str())).unwrap_or(0);
             view.state.update(cx, |s, cx| {
-                crate::actions::apply(s, Out { edits: vec![(range, new)], sels: vec![Sel::caret(caret)] }, window, cx);
+                crate::edit::actions::apply(
+                    s,
+                    Out { edits: vec![(range, new)], sels: vec![Sel::caret(caret)] },
+                    window,
+                    cx,
+                );
             });
         },
         window,

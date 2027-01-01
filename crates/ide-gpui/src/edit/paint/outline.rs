@@ -1,6 +1,6 @@
 //! The document outline as the editor keeps it: a flat, sorted list the breadcrumbs, the sticky lines and the status bar read.
 
-use crate::breakpoints::RowEdit;
+use crate::debugger::breakpoints::RowEdit;
 use ide_core::{OutlineItem, SymbolKind};
 
 #[derive(Clone, Debug, PartialEq)]

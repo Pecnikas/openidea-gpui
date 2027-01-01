@@ -45,7 +45,7 @@ pub mod typed;
 pub mod view;
 
 use crate::backend::{Backend, BackendEvent};
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use base64::Engine as _;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -237,7 +237,7 @@ fn icon_button(id: &'static str, icon: &'static str, tip: &'static str, cx: &App
         .rounded(metrics::control_radius())
         .cursor_pointer()
         .hover(|d| d.bg(p.toolbar_hover))
-        .child(crate::icons::icon(icon, metrics::ICON, cx))
+        .child(crate::ui::icons::icon(icon, metrics::ICON, cx))
         .tooltip(theme::tooltip(tip.to_owned()))
 }
 
@@ -323,7 +323,7 @@ pub struct AgentPanel {
     links: UnboundedSender<String>,
     pub find: Option<Find>,
     _links: Task<()>,
-    overlay: Entity<crate::prompt::Overlay>,
+    overlay: Entity<crate::ui::prompt::Overlay>,
     /// Review comments on the tasks' changes that no message has yet.
     diff_comments: Vec<diffcomments::DiffComment>,
     next_diff_comment: u64,
@@ -400,7 +400,7 @@ pub struct AgentPanel {
     /// Display settings being saved, the first one now.
     display_saves: std::collections::VecDeque<(&'static str, serde_json::Value)>,
     /// The editors whose active file the composer names, the file it last named, and the one the user took off.
-    editors: Option<WeakEntity<crate::editor::EditorArea>>,
+    editors: Option<WeakEntity<crate::edit::editor::EditorArea>>,
     _editors: Option<Subscription>,
     shown_file: Option<PathBuf>,
     removed_file: Option<openfile::Removed>,
@@ -536,7 +536,7 @@ impl EventEmitter<AgentPanelEvent> for AgentPanel {}
 impl AgentPanel {
     pub fn new(
         backend: Backend,
-        overlay: Entity<crate::prompt::Overlay>,
+        overlay: Entity<crate::ui::prompt::Overlay>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -720,7 +720,7 @@ impl AgentPanel {
     /// What is copied from the message box is in Paste from History too.
     fn remember_copied(&self, cx: &mut Context<Self>) {
         let text = self.composer.read(cx).selected_value().to_string();
-        cx.default_global::<crate::actions::ClipHistory>().record(text, false);
+        cx.default_global::<crate::edit::actions::ClipHistory>().record(text, false);
     }
 
     pub fn composer(&self) -> &Entity<TextareaState> {
@@ -1873,7 +1873,7 @@ impl AgentPanel {
                                             .debug_selector(move || selector)
                                             .xsmall()
                                             .ghost()
-                                            .child(crate::icons::icon("close", metrics::fs_small(), cx))
+                                            .child(crate::ui::icons::icon("close", metrics::fs_small(), cx))
                                             .tooltip("Remove model")
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 cx.stop_propagation();
@@ -1889,7 +1889,7 @@ impl AgentPanel {
                             .collect();
                     if let Some(typed) = typed {
                         let id = option.id.clone();
-                        let label = crate::locale::message("Use \"{id}\"", "id", &typed);
+                        let label = crate::app::locale::message("Use \"{id}\"", "id", &typed);
                         rows.push(
                             row("agent-model-use".into(), label, String::new(), false)
                                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -2011,7 +2011,7 @@ impl AgentPanel {
                                 .flex_row()
                                 .items_center()
                                 .gap_1()
-                                .child(crate::icons::icon(crate::icons::file_icon_name(&name), px(14.), cx))
+                                .child(crate::ui::icons::icon(crate::ui::icons::file_icon_name(&name), px(14.), cx))
                                 .child(small(a.clone(), p.fg_secondary))
                         }))
                         .when(!images.is_empty(), |d| {
@@ -2066,7 +2066,11 @@ impl AgentPanel {
                         .cursor_pointer()
                         .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
-                        .child(crate::icons::icon(if expanded { "chevron-down" } else { "chevron-right" }, px(12.), cx))
+                        .child(crate::ui::icons::icon(
+                            if expanded { "chevron-down" } else { "chevron-right" },
+                            px(12.),
+                            cx,
+                        ))
                         .child(
                             div()
                                 .flex_1()
@@ -2136,7 +2140,7 @@ impl AgentPanel {
                                     d.cursor_pointer()
                                         .on_click(cx.listener(move |this, _, _, cx| this.toggle_expanded(index, cx)))
                                 })
-                                .child(crate::icons::icon(timeline::tool_icon(kind), px(14.), cx))
+                                .child(crate::ui::icons::icon(timeline::tool_icon(kind), px(14.), cx))
                                 .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(title.clone()))
                                 .children(took.map(|t| {
                                     small(t, p.fg_muted)
@@ -2167,7 +2171,7 @@ impl AgentPanel {
                                 .gap_1()
                                 .cursor_pointer()
                                 .hover(|d| d.bg(p.hover))
-                                .child(crate::icons::icon(crate::icons::file_icon_name(&name), px(14.), cx))
+                                .child(crate::ui::icons::icon(crate::ui::icons::file_icon_name(&name), px(14.), cx))
                                 .child(div().flex_1().min_w_0().truncate().text_color(p.fg_secondary).child(shown))
                                 .child(small(format!("+{}", d.added), p.success))
                                 .child(small(format!("\u{2212}{}", d.removed), p.danger))
@@ -2311,7 +2315,7 @@ impl AgentPanel {
                 .flex()
                 .items_start()
                 .gap_1p5()
-                .child(crate::icons::icon_tinted("warning", px(14.), Some(p.warning), cx))
+                .child(crate::ui::icons::icon_tinted("warning", px(14.), Some(p.warning), cx))
                 .child(small(message.clone(), p.fg_muted).flex_1().min_w_0())
                 .into_any_element(),
             AgentEntry::Error { message, .. } => base.text_color(p.danger).child(message.clone()).into_any_element(),
@@ -2376,7 +2380,9 @@ impl AgentPanel {
         Some(
             div()
                 .key_context("FindBar")
-                .on_action(cx.listener(|this, _: &crate::quick::QuickClose, window, cx| this.close_find(window, cx)))
+                .on_action(
+                    cx.listener(|this, _: &crate::ui::quick::QuickClose, window, cx| this.close_find(window, cx)),
+                )
                 .debug_selector(|| "agent-find".into())
                 .flex()
                 .flex_row()
@@ -2511,11 +2517,11 @@ impl Render for AgentPanel {
                         )
                     }),
                 None if self.pinned.is_some() => {
-                    d.child(div().flex_1().text_color(p.fg_muted).child(crate::locale::text("Agent task")))
+                    d.child(div().flex_1().text_color(p.fg_muted).child(crate::app::locale::text("Agent task")))
                 }
                 None => d
-                    .child(div().flex_auto().whitespace_nowrap().text_color(p.fg_strong).child(crate::locale::text(
-                        if self.settings.is_some() {
+                    .child(div().flex_auto().whitespace_nowrap().text_color(p.fg_strong).child(
+                        crate::app::locale::text(if self.settings.is_some() {
                             "Settings"
                         } else if self.import.is_some() {
                             "Sessions"
@@ -2523,8 +2529,8 @@ impl Render for AgentPanel {
                             "Automations"
                         } else {
                             "Tasks"
-                        },
-                    )))
+                        }),
+                    ))
                     .child(
                         Button::new("agent-provider")
                             .debug_selector(|| "agent-provider".into())
@@ -2718,12 +2724,12 @@ impl Render for AgentPanel {
             .on_action(cx.listener(|this, _: &CycleEffort, _, cx| this.cycle_effort(cx)))
             .capture_action(cx.listener(|this, _: &input::Copy, _, cx| this.remember_copied(cx)))
             .capture_action(cx.listener(|this, _: &input::Cut, _, cx| this.remember_copied(cx)))
-            .on_action(cx.listener(|this, _: &crate::actions::PasteFromHistory, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::edit::actions::PasteFromHistory, window, cx| {
                 let composer = this.composer.downgrade();
                 let paste = move |text: String, window: &mut Window, cx: &mut App| {
                     composer.update(cx, |c, cx| c.replace(text, window, cx)).ok();
                 };
-                crate::pastehistory::choose(paste, window, cx);
+                crate::terminal::pastehistory::choose(paste, window, cx);
             }))
             .flex()
             .flex_col()
@@ -2743,7 +2749,7 @@ impl Render for AgentPanel {
                             div()
                                 .text_size(metrics::fs_small())
                                 .text_color(p.fg_muted)
-                                .child(crate::locale::text("Preparing image\u{2026}")),
+                                .child(crate::app::locale::text("Preparing image\u{2026}")),
                         )
                     },
                 ))
@@ -2838,7 +2844,7 @@ impl Render for AgentPanel {
                             .debug_selector(|| "agent-send".into())
                             .small()
                             .primary()
-                            .label(crate::locale::text(if selected.is_some() { "Send" } else { "Start Task" }))
+                            .label(crate::app::locale::text(if selected.is_some() { "Send" } else { "Start Task" }))
                             .disabled(!can_send)
                             .on_click(cx.listener(|this, _, window, cx| this.send(window, cx))),
                     ),
@@ -2889,7 +2895,7 @@ mod tests {
 
     #[test]
     fn handoff_uses_a_bundled_icon() {
-        assert!(crate::icons::known(HANDOFF_ICON));
+        assert!(crate::ui::icons::known(HANDOFF_ICON));
     }
 
     #[test]

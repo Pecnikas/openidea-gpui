@@ -5,8 +5,8 @@
 //! window up without taking the focus.
 
 use crate::backend::{Backend, BackendEvent};
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::IdeEvent;
@@ -111,7 +111,7 @@ impl PlotsPanel {
             let copied = std::fs::read(&path).map_err(Into::into).and_then(|b| ide_vfs::replace_file_bytes(&to, &b));
             if let Err(e) = copied {
                 let text = format!("Cannot save the plot: {}", e.message);
-                workspace.update(cx, |w, cx| w.notify(crate::prompt::Level::Error, text, cx)).ok();
+                workspace.update(cx, |w, cx| w.notify(crate::ui::prompt::Level::Error, text, cx)).ok();
             }
         })
         .detach();
@@ -159,7 +159,7 @@ impl Render for PlotsPanel {
                 .into_any_element();
         }
         let selected = self.selected.is_some();
-        let button = crate::pyconsole::icon_button;
+        let button = crate::lang::py::pyconsole::icon_button;
         let toolbar = div()
             .flex()
             .flex_row()

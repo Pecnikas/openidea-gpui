@@ -1,10 +1,10 @@
 //! Editor › General › Emmet: whether abbreviations expand, on which key, and what happens to unknown CSS properties.
 //! Kept in `emmet.json` in the config directory, staged in the dialog's [`Draft`] until Apply.
 
-use crate::emmet::{FILE, Key, Options};
-use crate::locale::text as tr;
-use crate::settings::{Draft, Opt, PageSpec, Section, groups};
-use crate::theme::metrics;
+use crate::app::locale::text as tr;
+use crate::config::settings::{Draft, Opt, PageSpec, Section, groups};
+use crate::edit::typing::emmet::{FILE, Key, Options};
+use crate::ui::theme::metrics;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::radio::{Radio, RadioGroup};
@@ -36,7 +36,7 @@ fn change(draft: &Entity<Draft>, cx: &mut App, f: impl FnOnce(&mut Options)) {
 }
 
 fn view(draft: &Entity<Draft>, cx: &App) -> impl IntoElement + use<> {
-    let p = *crate::theme::palette(cx);
+    let p = *crate::ui::theme::palette(cx);
     let options = Options::parse(draft.read(cx).file(FILE).as_deref());
     let switch = |id: &'static str, label: &str, on: bool, set: fn(&mut Options, bool)| {
         let draft = draft.clone();

@@ -7,8 +7,8 @@
 use super::mcp::SettingsTab;
 use super::memory::entry_key;
 use super::{AgentPanel, AgentPanelEvent, icon_button};
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
@@ -314,8 +314,12 @@ impl AgentPanel {
             })
         };
         let prompt = Prompt {
-            title: crate::locale::message("Approve Plugin Capabilities \u{2014} {name}", "name", &plugin.display_name),
-            body: crate::locale::message(
+            title: crate::app::locale::message(
+                "Approve Plugin Capabilities \u{2014} {name}",
+                "name",
+                &plugin.display_name,
+            ),
+            body: crate::app::locale::message(
                 "This agent plugin declares local MCP processes, language servers, background monitors, extensions or \
                  lifecycle hooks that execute commands when active. Review its capabilities before enabling:\n\n{capabilities}",
                 "capabilities",
@@ -708,7 +712,7 @@ impl AgentPanel {
                         .gap_1()
                         .pt_1()
                         .cursor_pointer()
-                        .child(crate::icons::icon(
+                        .child(crate::ui::icons::icon(
                             if collapsed { "chevron-right" } else { "chevron-down" },
                             px(12.),
                             cx,
@@ -847,7 +851,7 @@ impl AgentPanel {
             .min_w_0()
             .flex_1()
             .cursor_pointer()
-            .child(crate::icons::icon(if expanded { "chevron-down" } else { "chevron-right" }, px(12.), cx))
+            .child(crate::ui::icons::icon(if expanded { "chevron-down" } else { "chevron-right" }, px(12.), cx))
             .child(div().min_w_0().truncate().text_color(p.fg_strong).child(plugin.display_name.clone()))
             .when_some(plugin.version.clone(), |d, v| {
                 d.child(div().flex_none().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!("v{v}")))

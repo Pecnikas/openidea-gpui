@@ -11,8 +11,8 @@ pub mod statement;
 pub mod template;
 pub mod yaml;
 
-use crate::actions::{Out, Sel, selections, smart};
-use crate::editor::DocView;
+use crate::edit::actions::{Out, Sel, selections, smart};
+use crate::edit::editor::DocView;
 pub(crate) use attrs::all_closed;
 use gpui_kit::{Context, Window};
 use ide_language::markdown_table;
@@ -64,7 +64,7 @@ fn one_caret(view: &DocView, cx: &Context<DocView>) -> Option<(String, usize)> {
 
 fn make(view: &mut DocView, change: Change, window: &mut Window, cx: &mut Context<DocView>) {
     let out = Out { edits: change.edits, sels: vec![Sel::caret(change.caret)] };
-    view.state.update(cx, |s, cx| crate::actions::apply(s, out, window, cx));
+    view.state.update(cx, |s, cx| crate::edit::actions::apply(s, out, window, cx));
 }
 
 /// Enter in the editor; false when nothing applies and it breaks the line as usual.
@@ -83,7 +83,9 @@ pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<Do
     });
     let change = match language {
         "yaml" => smart_indent.then(|| yaml::enter(&text, caret)).flatten(),
-        "django-html" => smart_indent.then(|| crate::django::enter(&text, caret, &view.indent.unit())).flatten(),
+        "django-html" => {
+            smart_indent.then(|| crate::lang::py::django::enter(&text, caret, &view.indent.unit())).flatten()
+        }
         "python" => {
             let unit = python::Unit {
                 tabs: !view.indent.insert_spaces,
@@ -128,8 +130,8 @@ pub(crate) fn pair_key(view: &mut DocView, ch: char, window: &mut Window, cx: &m
     let Some(typed) = pairs::typed(&view.language, &text, &sels, ch, &keys) else { return false };
     view.state.update(cx, |s, cx| match typed {
         pairs::Typed::Pair(open, close) => s.insert_pair(open, close, window, cx),
-        pairs::Typed::Edit(out) if out.edits.is_empty() => crate::actions::set_selections(s, &out.sels, cx),
-        pairs::Typed::Edit(out) => crate::actions::apply(s, out, window, cx),
+        pairs::Typed::Edit(out) if out.edits.is_empty() => crate::edit::actions::set_selections(s, &out.sels, cx),
+        pairs::Typed::Edit(out) => crate::edit::actions::apply(s, out, window, cx),
     });
     true
 }
@@ -145,7 +147,7 @@ pub(crate) fn typed(view: &mut DocView, text: &str, window: &mut Window, cx: &mu
         "=" => attrs::quotes_apply(&language),
         "\"" | "'" => added.is_some(),
         ":" => matches!(language.as_str(), "json" | "jsonc"),
-        "{" => template::applies(&language) && !crate::vim::is_on(cx),
+        "{" => template::applies(&language) && !crate::edit::vim::is_on(cx),
         "(" => language == "python",
         ">" => language == "java",
         " " if language == "php" => true,
@@ -172,7 +174,7 @@ pub(crate) fn typed(view: &mut DocView, text: &str, window: &mut Window, cx: &mu
                 return;
             }
             if view.edits == edits {
-                view.state.update(cx, |s, cx| crate::actions::set_selections(s, &[Sel::caret(at)], cx));
+                view.state.update(cx, |s, cx| crate::edit::actions::set_selections(s, &[Sel::caret(at)], cx));
             } else if let Some(end) = doc[at..].find('"').map(|i| at + i + 1) {
                 make(view, Change { edits: vec![(at - 1..end, text.repeat(2))], caret: at }, window, cx);
             }
@@ -206,7 +208,7 @@ pub(crate) fn typed(view: &mut DocView, text: &str, window: &mut Window, cx: &mu
             view.added = Some(Added { caret: caret + name.len(), edits: view.edits + 1, what });
         }
         " " if keys.insert_doc_stub && language == "php" => {
-            let Some(stub) = crate::doccomment::php_var_comment(&doc, caret) else { return };
+            let Some(stub) = crate::edit::typing::doccomment::php_var_comment(&doc, caret) else { return };
             make(view, Change { edits: vec![(stub.range, stub.insert)], caret: stub.caret }, window, cx);
         }
         ">" if keys.close_javadoc_tags => {
@@ -237,11 +239,11 @@ pub(crate) fn table_tab(view: &mut DocView, forward: bool, cx: &mut Context<DocV
     }
     let Some((text, caret)) = one_caret(view, cx) else { return false };
     let around = (text[..caret].chars().next_back(), text[caret..].chars().next());
-    if forward && crate::actions::tab_out(around.0, around.1).is_some() {
+    if forward && crate::edit::actions::tab_out(around.0, around.1).is_some() {
         return false;
     }
     let Some(to) = markdown_table::next_cell(&text, caret, forward) else { return false };
-    view.state.update(cx, |s, cx| crate::actions::set_selections(s, &[Sel::caret(to)], cx));
+    view.state.update(cx, |s, cx| crate::edit::actions::set_selections(s, &[Sel::caret(to)], cx));
     true
 }
 

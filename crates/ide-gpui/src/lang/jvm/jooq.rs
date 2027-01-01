@@ -4,13 +4,13 @@
 
 pub mod stale;
 
-use crate::db::Node;
-use crate::editor::DocView;
-use crate::lsp::{Intel, IntelEvent};
-use crate::prompt::Level;
-use crate::quick::{Item, ItemRun};
-use crate::sqlstrings::Catalog;
-use crate::workspace::{ToolId, Workspace};
+use crate::code::lsp::{Intel, IntelEvent};
+use crate::database::db::Node;
+use crate::database::sqlstrings::Catalog;
+use crate::edit::editor::DocView;
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::prompt::Level;
+use crate::ui::quick::{Item, ItemRun};
 use gpui_kit::*;
 use ide_build::{GradleModel, GradleTask};
 use ide_host::ops::jooq::{JooqDbName, JooqMigration, jooq_migrations, jooq_names};
@@ -105,7 +105,7 @@ pub fn related(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView
     view.ask(
         move |host, w, _, _, pos| async move {
             let names = jooq_names(&host, &w, path.clone().into(), text.clone(), pos).await?;
-            let read = crate::sqlstrings::catalogs(&host, &w);
+            let read = crate::database::sqlstrings::catalogs(&host, &w);
             let catalogs = if names.is_empty() {
                 Vec::new()
             } else {
@@ -118,7 +118,7 @@ pub fn related(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView
             migrations.as_slice(),
             databases.as_slice(),
         ) {
-            ([], []) => crate::koin::related(view, window, cx),
+            ([], []) => crate::lang::jvm::kotlin::koin::related(view, window, cx),
             ([one], []) => view.intel.update(cx, |i, cx| i.open(one.path.to_path_buf(), Some(one.pos), cx)),
             ([], [one]) => {
                 let node = one.node.clone();
@@ -173,7 +173,7 @@ fn in_databases(names: &[JooqDbName], catalogs: &[Arc<Catalog>]) -> Vec<Shown> {
 
 fn database_item(shown: &Shown, intel: &WeakEntity<Intel>) -> Item {
     let (node, intel) = (shown.node.clone(), intel.clone());
-    let database = crate::locale::text("Database");
+    let database = crate::app::locale::text("Database");
     Item {
         label: shown.label.clone(),
         detail: if shown.place.is_empty() { database.to_string() } else { format!("{database}: {}", shown.place) },

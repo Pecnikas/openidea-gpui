@@ -121,13 +121,13 @@ impl ServicesPanel {
                 let name = said.name.as_str();
                 match result {
                     Ok(()) => {
-                        let text = crate::locale::message(said.done, "name", name);
+                        let text = crate::app::locale::message(said.done, "name", name);
                         cx.emit(ServicesEvent::Notify(Level::Info, text));
                     }
                     Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
                     Err(e) => {
                         let values = [("name", name), ("error", e.message.as_str())];
-                        let text = crate::locale::messages(said.failed, &values);
+                        let text = crate::app::locale::messages(said.failed, &values);
                         cx.emit(ServicesEvent::Notify(Level::Error, text));
                     }
                 }

@@ -2,10 +2,10 @@
 //! name that was probably meant in Show Context Actions (Alt+Enter). They need no language server, and
 //! yaml-language-server says nothing of them: it checks a file against its schema.
 
+use crate::app::locale::{message, messages};
 use crate::backend::{Backend, BackendEvent};
-use crate::editor::DocView;
-use crate::locale::{message, messages};
-use crate::pyintent::{Carried, stamp};
+use crate::edit::editor::DocView;
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent};
@@ -48,7 +48,7 @@ impl Checked {
     fn fixes(&self, text: &str, at: Range<usize>, on: impl Fn(&str) -> bool) -> Vec<Fix> {
         let own = self.problems(text).into_iter().filter(|p| on(p.inspection)).filter_map(|p| p.fix);
         let workflow = github::kind(&self.path) == Some(github::Kind::Workflow) && text.len() <= MAX_TEXT;
-        let needs = (workflow && on(crate::workflowneeds::UNDEFINED)).then(|| github::needs_fixes(text));
+        let needs = (workflow && on(crate::lang::config::workflowneeds::UNDEFINED)).then(|| github::needs_fixes(text));
         let here = |fix: &Fix| fix.span.start <= at.end && at.start <= fix.span.end;
         own.chain(needs.into_iter().flatten()).filter(here).collect()
     }
@@ -128,8 +128,8 @@ impl CodeActionProvider for Fixes {
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
         let text = state.read(cx).text().to_string();
-        let all = PRODUCERS.into_iter().chain([crate::workflowneeds::UNDEFINED]);
-        let on: Vec<&str> = all.filter(|p| crate::inspections::is_on_in(&self.backend, p)).collect();
+        let all = PRODUCERS.into_iter().chain([crate::lang::config::workflowneeds::UNDEFINED]);
+        let on: Vec<&str> = all.filter(|p| crate::code::analysis::inspections::is_on_in(&self.backend, p)).collect();
         let checked = Checked::new(&self.backend, &self.path);
         cx.background_executor().spawn(async move {
             let action = |fix: Fix| {
@@ -155,7 +155,7 @@ impl CodeActionProvider for Fixes {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        crate::pyintent::perform(state, action, window, cx);
+        crate::lang::py::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }
@@ -204,7 +204,7 @@ mod tests {
         let gitlab = checked(dir.path(), ".gitlab-ci.yml");
         let fixed = |at: usize| {
             let fix = gitlab.fixes(text, at..at, |_| true).pop()?;
-            Some(crate::actions::splice(text, &[(fix.span, fix.text)]))
+            Some(crate::edit::actions::splice(text, &[(fix.span, fix.text)]))
         };
         let found = fixed(text.find("сброка").unwrap() + 2).unwrap();
         assert_eq!(found, text.replace("сброка", "сборка"));
@@ -218,9 +218,9 @@ mod tests {
     #[test]
     fn every_check_is_an_inspection_and_its_texts_are_translated() {
         for producer in PRODUCERS {
-            assert!(crate::inspections::BUILTINS.iter().any(|b| b.producer == producer), "{producer}");
+            assert!(crate::code::analysis::inspections::BUILTINS.iter().any(|b| b.producer == producer), "{producer}");
         }
-        let translations: serde_json::Value = serde_json::from_str(include_str!("../data/ru.json")).unwrap();
+        let translations: serde_json::Value = serde_json::from_str(include_str!("../../../data/ru.json")).unwrap();
         for text in MESSAGES {
             assert!(translations.get(text).is_some(), "{text}");
         }

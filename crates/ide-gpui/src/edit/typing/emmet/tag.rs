@@ -60,7 +60,7 @@ fn masked<'t>(language: &str, text: &'t str) -> Cow<'t, str> {
         return Cow::Borrowed(text);
     }
     let mut out = String::with_capacity(text.len());
-    for range in crate::blocktags::svelte_expressions(text) {
+    for range in crate::edit::typing::blocktags::svelte_expressions(text) {
         out.push_str(&text[out.len()..range.start]);
         out.push_str(&"_".repeat(range.len()));
     }

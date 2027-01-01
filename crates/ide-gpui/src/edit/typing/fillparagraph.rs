@@ -3,8 +3,8 @@
 //! comment opener or closer, a line with code or a `@tag` line ends it. Elsewhere in code, and in the code samples and
 //! tables of a comment, nothing happens.
 
-use crate::actions::{Out, Sel, comment_tokens};
-use crate::literals::{Kind, literal_at};
+use crate::edit::actions::{Out, Sel, comment_tokens};
+use crate::edit::literals::{Kind, literal_at};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
@@ -396,8 +396,10 @@ mod tests {
         let mut text = marked.to_owned();
         text.remove(at);
         let sels = [Sel::caret(at)];
-        let out = crate::smartkeys::parsed(language, &text, |r| Some(fill(&text, &sels, language, width, 4, Some(r))))
-            .unwrap_or_else(|| fill(&text, &sels, language, width, 4, None));
+        let out = crate::edit::typing::smartkeys::parsed(language, &text, |r| {
+            Some(fill(&text, &sels, language, width, 4, Some(r)))
+        })
+        .unwrap_or_else(|| fill(&text, &sels, language, width, 4, None));
         let Some(out) = out else { return marked.to_owned() };
         out.edits.iter().rev().for_each(|(r, new)| text.replace_range(r.clone(), new));
         text.insert(out.sels[0].head, '|');

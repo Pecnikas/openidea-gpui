@@ -1,8 +1,8 @@
 //! Move Element Left / Right: swaps the element at the caret with its neighbour in the enclosing comma-separated list,
 //! such as call arguments, parameters, and entries of array and object literals.
 
-use crate::actions::{Out, Sel};
-use crate::literals::{Kind, literal_at};
+use crate::edit::actions::{Out, Sel};
+use crate::edit::literals::{Kind, literal_at};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -166,7 +166,7 @@ impl<'t> Lists<'t> {
             at = self.literal_end(next).unwrap_or(next + step).max(next + step);
         }
         let own = before.iter().find(is_line).filter(|c| !self.text[r.start..c.start].contains('\n'));
-        let start = own.map_or(r.start, |c| crate::actions::line_end(self.text, c.start));
+        let start = own.map_or(r.start, |c| crate::edit::actions::line_end(self.text, c.start));
         Some(start..end)
     }
 
@@ -257,8 +257,9 @@ mod tests {
         let at = marked.find('|').unwrap();
         let mut text = marked.replacen('|', "", 1);
         let sels = [Sel::caret(at)];
-        let out = crate::smartkeys::parsed(language, &text, |root| Some(swap(&text, &sels, right, Some(root))))
-            .unwrap_or_else(|| swap(&text, &sels, right, None));
+        let out =
+            crate::edit::typing::smartkeys::parsed(language, &text, |root| Some(swap(&text, &sels, right, Some(root))))
+                .unwrap_or_else(|| swap(&text, &sels, right, None));
         let Some(out) = out else { return marked.to_owned() };
         out.edits.iter().rev().for_each(|(r, new)| text.replace_range(r.clone(), new));
         text.insert(out.sels[0].head, '|');

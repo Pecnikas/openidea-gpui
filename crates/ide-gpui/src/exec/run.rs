@@ -17,22 +17,22 @@ pub(crate) mod xcode;
 mod xcode_debug;
 pub(crate) mod xcresult;
 
+use crate::app::serial::Serial;
 use crate::backend::{Backend, BackendEvent};
-use crate::cmake;
-use crate::debug::Debugger;
-use crate::envdialog::EnvEditor;
-use crate::findbar::{Closed, FindBar};
-use crate::icons;
-use crate::jsrecords::RecordFilter as JsRecordFilter;
-use crate::links::{self, Link};
-use crate::prompt::{Choice, Prompt};
-use crate::runtypes::{self, Control, Params};
-use crate::sanitizers::{self, SanitizerEvent, SanitizerPanel};
-use crate::serial::Serial;
-use crate::term::{Feed, Sink, TermView, pipe};
-use crate::testtree::{self, TestEvt, TestPanel};
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
+use crate::debugger::debug::Debugger;
+use crate::exec::envdialog::EnvEditor;
+use crate::exec::links::{self, Link};
+use crate::exec::runtypes::{self, Control, Params};
+use crate::lang::native::cmake;
+use crate::lang::native::sanitizers::{self, SanitizerEvent, SanitizerPanel};
+use crate::lang::web::jsrecords::RecordFilter as JsRecordFilter;
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::terminal::findbar::{Closed, FindBar};
+use crate::terminal::term::{Feed, Sink, TermView, pipe};
+use crate::testing::testtree::{self, TestEvt, TestPanel};
+use crate::ui::icons;
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::Sizable as _;
@@ -88,7 +88,7 @@ fn is_cargo_target(path: &Path) -> bool {
 
 /// The workspace file or a lock file of a package manager: a package may appear or change its manager.
 fn is_node_workspace_file(path: &Path) -> bool {
-    crate::npminstall::watched(path) || path.file_name().is_some_and(|n| n == "pnpm-workspace.yaml")
+    crate::lang::web::npm::npminstall::watched(path) || path.file_name().is_some_and(|n| n == "pnpm-workspace.yaml")
 }
 
 /// Whether one of the folders has a `package.json` of its own or in a folder directly below it.
@@ -165,7 +165,7 @@ struct RunTab {
     automatic: Option<Rc<automation::Schedule>>,
     xcode_session: Option<ide_core::DebugSessionId>,
     xcresult: Option<xcresult::Bundle>,
-    flutter: Option<std::sync::Arc<std::sync::Mutex<crate::flutter::Machine>>>,
+    flutter: Option<std::sync::Arc<std::sync::Mutex<crate::lang::mobile::flutter::Machine>>>,
     /// The device a Flutter run went to.
     device: Option<String>,
     view: Entity<TermView>,
@@ -259,11 +259,11 @@ impl Launch {
 }
 
 enum OutputWatch {
-    Jvm(futures::channel::mpsc::UnboundedSender<u16>, crate::jvmagent::PortWatch),
+    Jvm(futures::channel::mpsc::UnboundedSender<u16>, crate::lang::jvm::jvmagent::PortWatch),
     Xcode(xcode_debug::Watch),
-    Delve(Box<crate::godebugtarget::Watch>),
+    Delve(Box<crate::lang::go::godebugtarget::Watch>),
     /// A debug run of .NET tests: its listener gets the process id of each test host.
-    Dotnet(futures::channel::mpsc::UnboundedSender<u32>, crate::dotnettests::HostWatch),
+    Dotnet(futures::channel::mpsc::UnboundedSender<u32>, crate::lang::dotnet::dotnettests::HostWatch),
 }
 
 type AfterSteps = Box<dyn FnOnce(&mut Run, RunConfig, &mut Context<Run>)>;
@@ -632,8 +632,8 @@ impl Run {
     fn launch_tests(&mut self, how: testtree::Launch, runs: Vec<RunConfig>, cx: &mut Context<Self>) {
         use testtree::Launch;
         if how == Launch::Run {
-            let nextest = crate::targets::nextest(&self.backend.host, &self.backend.window);
-            let runs = runs.into_iter().map(|c| crate::targets::with_rust_test_runner(c, nextest));
+            let nextest = crate::exec::targets::nextest(&self.backend.host, &self.backend.window);
+            let runs = runs.into_iter().map(|c| crate::exec::targets::with_rust_test_runner(c, nextest));
             return self.start_in_turn(runs.collect(), 1, false, cx);
         }
         let Some(config) = runs.into_iter().next() else { return };
@@ -643,8 +643,8 @@ impl Run {
                 .update(cx, |w, cx| match how {
                     Launch::Run => {}
                     Launch::Debug => w.debug_config(config, cx),
-                    Launch::Coverage => crate::coverage::run(w, config, cx),
-                    Launch::Profile => crate::profiler::run(w, config, ide_profiler::ProfileMode::Cpu, cx),
+                    Launch::Coverage => crate::exec::coverage::run(w, config, cx),
+                    Launch::Profile => crate::exec::profiler::run(w, config, ide_profiler::ProfileMode::Cpu, cx),
                 })
                 .ok();
         });
@@ -718,7 +718,7 @@ impl Run {
     /// Takes the Kotlin Multiplatform projects of a Gradle model (a finished sync brings new executables).
     pub fn set_kotlin(&mut self, models: &[ide_build::GradleModel], cx: &mut Context<Self>) {
         self.kotlin_serial += 1;
-        self.kotlin = crate::kotlinnative::only_kotlin(models);
+        self.kotlin = crate::lang::jvm::kotlin::kotlinnative::only_kotlin(models);
         self.android_builds = models.iter().filter(|m| m.projects.iter().any(|p| p.android)).cloned().collect();
         cx.notify();
     }
@@ -806,7 +806,7 @@ impl Run {
     /// the results must have too.
     pub fn test_state_in(&self, path: &[String], python: Option<&str>, cx: &App) -> Option<testtree::Status> {
         self.result_state(cx, |_, panel| match python {
-            Some(file) => panel.state_where(|p| crate::python::result_of_target(p, file, path)),
+            Some(file) => panel.state_where(|p| crate::lang::py::python::result_of_target(p, file, path)),
             None => panel.state_of(path),
         })
     }
@@ -824,14 +824,14 @@ impl Run {
     pub fn swift_test_state(
         &self,
         module: &str,
-        target: &crate::targets::Target,
+        target: &crate::exec::targets::Target,
         cx: &App,
     ) -> Option<testtree::Status> {
         self.result_state(cx, |config, panel| {
-            if !crate::swifttest::is_test_run(config) {
+            if !crate::lang::native::swifttest::is_test_run(config) {
                 return None;
             }
-            panel.state_where(|p| crate::swift::result_of_target(p, module, target))
+            panel.state_where(|p| crate::lang::native::swift::result_of_target(p, module, target))
         })
     }
 
@@ -875,7 +875,10 @@ impl Run {
 
     /// The active tab's run while it is a running .NET program, and its name.
     pub fn dotnet_running(&self) -> Option<(RunId, String)> {
-        let t = self.tabs.get(self.active).filter(|t| t.exit.is_none() && crate::dotnetdiag::supports(&t.config))?;
+        let t = self
+            .tabs
+            .get(self.active)
+            .filter(|t| t.exit.is_none() && crate::lang::dotnet::dotnetdiag::supports(&t.config))?;
         Some((t.id.get()?, t.config.name.clone()))
     }
 
@@ -1004,7 +1007,7 @@ impl Run {
     fn tell(&self, text: String, cx: &mut Context<Self>) {
         let workspace = self.workspace.clone();
         cx.spawn(async move |_, cx| {
-            workspace.update(cx, |w, cx| w.notify(crate::prompt::Level::Error, text, cx)).ok();
+            workspace.update(cx, |w, cx| w.notify(crate::ui::prompt::Level::Error, text, cx)).ok();
         })
         .detach();
     }
@@ -1014,7 +1017,7 @@ impl Run {
         if !dropped.queue.is_empty() {
             let workspace = workspace.clone();
             cx.spawn(async move |_, cx| {
-                workspace.update(cx, |w, cx| w.notify(crate::prompt::Level::Warning, CONSOLE_ENDED, cx)).ok();
+                workspace.update(cx, |w, cx| w.notify(crate::ui::prompt::Level::Warning, CONSOLE_ENDED, cx)).ok();
             })
             .detach();
         }
@@ -1041,7 +1044,7 @@ impl Run {
         let workspace = self.workspace.clone();
         cx.spawn(async move |_, cx| {
             if told.await.is_ok() {
-                workspace.update(cx, |w, cx| w.notify(crate::prompt::Level::Warning, CONSOLE_ENDED, cx)).ok();
+                workspace.update(cx, |w, cx| w.notify(crate::ui::prompt::Level::Warning, CONSOLE_ENDED, cx)).ok();
             }
         })
         .detach();
@@ -1158,7 +1161,7 @@ impl Run {
             let (more, hidden) = root
                 .map(|r| {
                     let hidden = ide_run::load_suppressed_config_ids(&r).unwrap_or_default();
-                    ([crate::android::run_configs(&r, &synced), unity::run_configs(&r)].concat(), hidden)
+                    ([crate::lang::mobile::android::run_configs(&r, &synced), unity::run_configs(&r)].concat(), hidden)
                 })
                 .unwrap_or_default();
             (more, hidden, synced)
@@ -1359,12 +1362,13 @@ impl Run {
         cx.spawn(async move |_, cx| {
             let (level, text) = match task.await {
                 Ok(db) => (
-                    crate::prompt::Level::Info,
+                    crate::ui::prompt::Level::Info,
                     format!("Compilation database written: {} ({} files)", db.path.display(), db.entries),
                 ),
-                Err(e) => {
-                    (crate::prompt::Level::Error, format!("Cannot generate the compilation database: {}", e.message))
-                }
+                Err(e) => (
+                    crate::ui::prompt::Level::Error,
+                    format!("Cannot generate the compilation database: {}", e.message),
+                ),
             };
             workspace.update(cx, |w, cx| w.notify(level, text, cx)).ok();
         })
@@ -1517,7 +1521,9 @@ impl Run {
 
     /// The configuration types whose groups are folded in the chooser, kept per project.
     pub fn folded_groups(&self) -> Vec<String> {
-        self.folded_key().and_then(|key| crate::session::ui_load(&self.backend.dirs.data, &key)).unwrap_or_default()
+        self.folded_key()
+            .and_then(|key| crate::app::session::ui_load(&self.backend.dirs.data, &key))
+            .unwrap_or_default()
     }
 
     pub fn toggle_group(&mut self, kind: &str, cx: &mut Context<Self>) {
@@ -1527,7 +1533,7 @@ impl Run {
             Some(at) => drop(folded.remove(at)),
             None => folded.push(kind.to_owned()),
         }
-        crate::session::ui_store(&self.backend.dirs.data, &key, &folded);
+        crate::app::session::ui_store(&self.backend.dirs.data, &key, &folded);
         cx.notify();
     }
 
@@ -1581,7 +1587,7 @@ impl Run {
         let Some(config) = self.selected_config().cloned() else {
             return self.tell("No run configuration selected.".into(), cx);
         };
-        if !crate::valgrind::supports(&config) {
+        if !crate::lang::native::valgrind::supports(&config) {
             return self.tell(format!("Valgrind Memcheck runs native programs; \"{}\" is not one.", config.name), cx);
         }
         let root = self.key.as_ref().map(|k| k.0.clone()).unwrap_or_default();
@@ -1591,7 +1597,7 @@ impl Run {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let xml = std::env::temp_dir().join(format!("openidea-memcheck-{}-{stamp}.xml", std::process::id()));
         std::fs::remove_file(&xml).ok();
-        let mut config = crate::valgrind::wrap(config, &valgrind.to_string_lossy(), &xml);
+        let mut config = crate::lang::native::valgrind::wrap(config, &valgrind.to_string_lossy(), &xml);
         config.id = format!("{}:valgrind", config.id);
         config.name = format!("{} (Valgrind Memcheck)", config.name);
         self.start(config, cx);
@@ -1688,7 +1694,7 @@ impl Run {
         pinned: Option<u16>,
         cx: &mut Context<Self>,
     ) -> (Option<StopAndroidRun>, Launch) {
-        let watch = Some(OutputWatch::Jvm(ports, crate::jvmagent::PortWatch::new(pinned)));
+        let watch = Some(OutputWatch::Jvm(ports, crate::lang::jvm::jvmagent::PortWatch::new(pinned)));
         let android = config.kind == "android";
         let serial = Rc::new(Cell::new(None));
         self.start_job(config, Job { watch, android_serial: Some(serial.clone()), ..Job::default() }, cx);
@@ -1702,12 +1708,12 @@ impl Run {
     pub fn start_delve(
         &mut self,
         config: RunConfig,
-        watch: crate::godebugtarget::Watch,
+        watch: crate::lang::go::godebugtarget::Watch,
         cx: &mut Context<Self>,
     ) -> StopAndroidRun {
         let ended = watch.events();
         let done: Done = Box::new(move |run, _, _| {
-            ended.unbounded_send(crate::godebugtarget::Event::Ended(run.last_exit.take())).ok();
+            ended.unbounded_send(crate::lang::go::godebugtarget::Event::Ended(run.last_exit.take())).ok();
         });
         let owner = Rc::new(Cell::new(None));
         let watch = Some(OutputWatch::Delve(Box::new(watch)));
@@ -1754,11 +1760,11 @@ impl Run {
             return config;
         }
         // From its fields: a saved configuration runs the script and adb of this version.
-        if let Some(kind) = crate::runtypes::type_for("android") {
+        if let Some(kind) = crate::exec::runtypes::type_for("android") {
             let params = config.extras.params.clone();
             config = kind.apply(config, params);
         }
-        config.extras.display = Some(crate::runtypes::android_display(&config.extras.params));
+        config.extras.display = Some(crate::exec::runtypes::android_display(&config.extras.params));
         let named = config.extras.params.get("device").map(|d| d.trim().to_owned()).filter(|d| !d.is_empty());
         let serial = named
             .or_else(|| config.env.get("ANDROID_SERIAL").cloned())
@@ -1781,14 +1787,14 @@ impl Run {
         }
         // A gutter run follows the project's Rust test runner.
         let config = if config.id.starts_with("gutter:") {
-            let nextest = crate::targets::nextest(&self.backend.host, &self.backend.window);
-            crate::targets::with_rust_test_runner(config, nextest)
+            let nextest = crate::exec::targets::nextest(&self.backend.host, &self.backend.window);
+            crate::exec::targets::with_rust_test_runner(config, nextest)
         } else {
             config
         };
-        let config = crate::targets::with_project_cargo_options(config, &self.backend.host, &self.backend.window);
-        let config = if config.id == crate::evcxr::CONFIG_ID {
-            crate::evcxr::with_toolchain(config, &self.backend.host, &self.backend.window)
+        let config = crate::exec::targets::with_project_cargo_options(config, &self.backend.host, &self.backend.window);
+        let config = if config.id == crate::lang::rust::evcxr::CONFIG_ID {
+            crate::lang::rust::evcxr::with_toolchain(config, &self.backend.host, &self.backend.window)
         } else {
             config
         };
@@ -1798,7 +1804,7 @@ impl Run {
             cx.notify();
             return job.fail(self, RESTRICTED.into(), cx);
         }
-        let checked = crate::targets::with_project_jdk(config.clone(), &self.backend.host, &self.backend.window);
+        let checked = crate::exec::targets::with_project_jdk(config.clone(), &self.backend.host, &self.backend.window);
         if let Err(why) = self.supported(&checked, job.debug, 0) {
             self.tell(why.clone(), cx);
             return job.fail(self, why, cx);
@@ -1807,7 +1813,7 @@ impl Run {
             self.tell(notice.into(), cx);
         }
         // A test of an Android module runs with the variant chosen now.
-        let android = crate::android::unittests::with_variant(
+        let android = crate::lang::mobile::android::unittests::with_variant(
             config,
             self.root().unwrap_or(Path::new("")),
             &self.android_builds,
@@ -1926,13 +1932,15 @@ impl Run {
         let target = task.target.clone();
         let sub = match task.kind.as_str() {
             "run" if self.configs.iter().any(|c| c.id == target && cmake::is_build(c)) => {
-                let build =
-                    crate::build::Job::Project { kind: ide_build::compile::BuildKind::Build, cmake: Some(target) };
+                let build = crate::exec::build::Job::Project {
+                    kind: ide_build::compile::BuildKind::Build,
+                    cmake: Some(target),
+                };
                 return self.build_step(config, at, build, label, job, cx);
             }
             "build" => {
                 let cmake = Some(target).filter(|t| !t.is_empty());
-                let build = crate::build::Job::Project { kind: ide_build::compile::BuildKind::Build, cmake };
+                let build = crate::exec::build::Job::Project { kind: ide_build::compile::BuildKind::Build, cmake };
                 return self.build_step(config, at, build, label, job, cx);
             }
             "dotnetBuild" => match dotnet_build(&config, &root, job.debug) {
@@ -1964,8 +1972,11 @@ impl Run {
                 let mut step = step_config(&config, &line, &line, Vec::new(), config.cwd.clone());
                 if config.kind == "kotlin-file" {
                     // kotlinc needs the configuration's PATH and the JAVA_HOME of the project JDK, here.
-                    let local =
-                        crate::targets::with_project_jdk(config.clone(), &self.backend.host, &self.backend.window);
+                    let local = crate::exec::targets::with_project_jdk(
+                        config.clone(),
+                        &self.backend.host,
+                        &self.backend.window,
+                    );
                     step.env = if local.extras.target.as_deref().is_none_or(str::is_empty) {
                         local.env
                     } else {
@@ -2010,7 +2021,7 @@ impl Run {
         &mut self,
         config: RunConfig,
         at: usize,
-        build: crate::build::Job,
+        build: crate::exec::build::Job,
         label: String,
         job: Job,
         cx: &mut Context<Self>,
@@ -2025,7 +2036,7 @@ impl Run {
         };
         let run = cx.entity();
         let Ok(panel) = self.workspace.read_with(cx, |w, _| w.build().clone()) else { return };
-        let then = move |ok: bool, cx: &mut Context<crate::build::BuildPanel>| {
+        let then = move |ok: bool, cx: &mut Context<crate::exec::build::BuildPanel>| {
             cx.defer(move |cx| run.update(cx, |r, cx| then(r, ok, cx)))
         };
         panel.update(cx, |b, cx| b.run_job(build, Box::new(then), cx));
@@ -2084,7 +2095,7 @@ impl Run {
             .detach();
             return;
         }
-        let classpath = crate::javarun::needs_resolve(&config);
+        let classpath = crate::lang::jvm::java::javarun::needs_resolve(&config);
         let covered = job.coverage.is_some();
         // The classes of a JAR are read once the steps before the launch have built it.
         if !classpath && !(covered && config.kind == "jar-application") {
@@ -2093,7 +2104,7 @@ impl Run {
         let root = self.key.as_ref().map(|k| PathBuf::from(&k.0)).unwrap_or_default();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let config = match classpath {
-                true => match crate::javarun::resolve(&host, &w, &root, config).await? {
+                true => match crate::lang::jvm::java::javarun::resolve(&host, &w, &root, config).await? {
                     Ok(resolved) => resolved.config,
                     Err(why) => return Ok(Err(why)),
                 },
@@ -2177,7 +2188,7 @@ impl Run {
         };
         let run = cx.entity();
         let prompt = Prompt {
-            title: crate::locale::message("\"{name}\" is running", "name", &config.name),
+            title: crate::app::locale::message("\"{name}\" is running", "name", &config.name),
             body: "Stop it and run it again?".into(),
             input: None,
             choices: vec![
@@ -2211,7 +2222,8 @@ impl Run {
 
     /// Every start, rerun and restart ends here: an Android run gets its device now, or the one connected device.
     fn launch(&mut self, config: RunConfig, job: Job, cx: &mut Context<Self>) {
-        let config = crate::python::with_test_runner(config, &crate::python::test_runner(&self.backend));
+        let config =
+            crate::lang::py::python::with_test_runner(config, &crate::lang::py::python::test_runner(&self.backend));
         let own = !job.step && !job.quiet && !matches!(job.watch, Some(OutputWatch::Delve(_)));
         if let Some(chosen) = self.chosen_device(&config).filter(|_| own && job.device.is_none()) {
             return self.launch_on_device(config, job, chosen, cx);
@@ -2312,8 +2324,9 @@ impl Run {
                     let (failed, kotest) = (panel.read(cx).failed(), panel.read(cx).kotest());
                     let runs = testtree::rerun_failed_runs(&rerun_of, &failed, &kotest);
                     if !runs.is_empty() {
-                        let nextest = crate::targets::nextest(&this.backend.host, &this.backend.window);
-                        let mut runs = runs.into_iter().map(|c| crate::targets::with_rust_test_runner(c, nextest));
+                        let nextest = crate::exec::targets::nextest(&this.backend.host, &this.backend.window);
+                        let mut runs =
+                            runs.into_iter().map(|c| crate::exec::targets::with_rust_test_runner(c, nextest));
                         if testtree::framework_of(&rerun_of) == Some(testtree::Framework::Cargo) {
                             let first = runs.next().unwrap();
                             let rerun = CargoRerun { original: rerun_of.clone(), doctests: runs.next() };
@@ -2399,7 +2412,7 @@ impl Run {
         if unity::is_unity(&config) {
             return self.start_unity(index, &config, sink, cx);
         }
-        crate::flutter::prepare(&mut config, self.flutter_device());
+        crate::lang::mobile::flutter::prepare(&mut config, self.flutter_device());
         self.ios.apply(&mut config);
         if let Some(device) = &job.device {
             devices::on_device(&mut config, device, false);
@@ -2414,7 +2427,7 @@ impl Run {
         if matches!(job.watch, Some(OutputWatch::Dotnet(..))) {
             let root = self.key.as_ref().map(|k| k.0.clone()).unwrap_or_default();
             let dir = config.cwd.as_ref().map_or(root.clone(), |d| root.join(&d.0));
-            config = crate::dotnettests::debug_launch(config, Some(&dir));
+            config = crate::lang::dotnet::dotnettests::debug_launch(config, Some(&dir));
         }
         if matches!(job.watch, Some(OutputWatch::Xcode(_))) {
             config.extras.params.insert(ide_run::xcode::WAIT_FOR_DEBUGGER_PARAM.into(), "true".into());
@@ -2444,7 +2457,9 @@ impl Run {
                         Ok(attached) => {
                             if replay {
                                 view.update(cx, |v, cx| v.reset(cx));
-                                crate::term::replayed(attached.buffered).into_iter().for_each(|chunk| output(chunk));
+                                crate::terminal::term::replayed(attached.buffered)
+                                    .into_iter()
+                                    .for_each(|chunk| output(chunk));
                             }
                             attached.info.running
                         }
@@ -2482,29 +2497,29 @@ impl Run {
             _ => None,
         };
         let watch = watch.map(std::sync::Mutex::new);
-        let py_records = crate::python::reports_records(&config)
-            .then(|| std::sync::Mutex::new(crate::python::RecordFilter::default()));
+        let py_records = crate::lang::py::python::reports_records(&config)
+            .then(|| std::sync::Mutex::new(crate::lang::py::python::RecordFilter::default()));
         // The records of the Ruby test reporter go to the test tree only.
         let records = (feed.is_some() && testtree::framework_of(&config) == Some(testtree::Framework::Ruby))
             .then(|| std::sync::Mutex::new(testtree::RecordFilter::default()));
         // Swift Testing's event stream shares stdout with the readable output; the console shows only the latter.
         let swift = (testtree::framework_of(&config) == Some(testtree::Framework::Swift))
-            .then(|| std::sync::Mutex::new(crate::swifttest::ConsoleFilter::default()));
+            .then(|| std::sync::Mutex::new(crate::lang::native::swifttest::ConsoleFilter::default()));
         // The records of the IDE's JS test reporter are the test tree's, not the console's.
         let js_records = testtree::records_runner(&config)
             .map(|_| JsRecordFilter::default())
             .or_else(|| testtree::js_report(&config).map(JsRecordFilter::with_mark))
             .or_else(|| {
                 let php = testtree::framework_of(&config) == Some(testtree::Framework::Php);
-                php.then(|| JsRecordFilter::with_mark(crate::phptests::MARK))
+                php.then(|| JsRecordFilter::with_mark(crate::lang::php::phptests::MARK))
             })
             .map(std::sync::Mutex::new);
         let started = self.backend.call_trusted(cx, move |host, w| async move {
             #[cfg(windows)]
             let (config, stream) = {
                 let mut config = config;
-                let file = crate::swifttest::EventFile::prepare(&mut config, || {
-                    feed.is_some() && crate::swifttest::stream_supported()
+                let file = crate::lang::native::swifttest::EventFile::prepare(&mut config, || {
+                    feed.is_some() && crate::lang::native::swifttest::stream_supported()
                 })?;
                 (config, file.map(|f| std::sync::Mutex::new(Some(f))))
             };
@@ -2613,8 +2628,8 @@ impl Run {
             });
             *slot.lock().unwrap() = Some(take.clone());
             let channel = Channel::new(move |chunk| take(chunk));
-            let config = crate::python::with_project_interpreter(&host, &w, config).await;
-            let config = crate::jvmagent::with_run_token(&host, &w, config).await;
+            let config = crate::lang::py::python::with_project_interpreter(&host, &w, config).await;
+            let config = crate::lang::jvm::jvmagent::with_run_token(&host, &w, config).await;
             ops::run::run_start(&host, &w, config, channel, None).await
         });
         cx.spawn(async move |this, cx| {
@@ -2649,7 +2664,7 @@ impl Run {
                     cx.notify();
                 }
                 Err(e) => {
-                    let message = crate::debug::xcode_reason(&e.message);
+                    let message = crate::debugger::debug::xcode_reason(&e.message);
                     if let Some(tx) = xcode_start {
                         tx.send(Err(e.message.clone())).ok();
                     }
@@ -2724,7 +2739,7 @@ impl Run {
             view.attach(feed, cx);
             view.plugin_rules = Some(link_backend.window.clone());
             let classes = link_backend.clone();
-            view.look_up_classes(Rc::new(move |found, cx| crate::loggerlinks::known(found, &classes, cx)));
+            view.look_up_classes(Rc::new(move |found, cx| crate::exec::loggerlinks::known(found, &classes, cx)));
             view.on_link(Rc::new(move |link, cx| {
                 open_link(link, &workspace, handle.get(), &link_backend, cwd.clone(), cx)
             }));
@@ -2752,7 +2767,7 @@ impl Run {
             tab.id.set(None);
             self.serial += 1;
             tab.serial = self.serial;
-            let docs = crate::targets::with_project_cargo_options(docs, &self.backend.host, &self.backend.window);
+            let docs = crate::exec::targets::with_project_cargo_options(docs, &self.backend.host, &self.backend.window);
             return self.start_process(index, docs, sink, None, None, cx);
         }
         let combined = if code == Some(0) { tab.first_failure.or(code) } else { code };
@@ -2766,9 +2781,10 @@ impl Run {
         if tab.sanitizers.0.lock().unwrap().finish() {
             cx.notify();
         }
-        if let Some(xml) = crate::valgrind::xml_of(&tab.config) {
+        if let Some(xml) = crate::lang::native::valgrind::xml_of(&tab.config) {
             let root = self.key.as_ref().map(|k| k.0.clone());
-            let found = std::fs::read_to_string(&xml).map(|x| crate::valgrind::parse(&x, root.as_deref()));
+            let found =
+                std::fs::read_to_string(&xml).map(|x| crate::lang::native::valgrind::parse(&x, root.as_deref()));
             std::fs::remove_file(&xml).ok();
             if let Some(found) = found.ok().filter(|f| !f.is_empty()) {
                 tab.sanitizers.0.lock().unwrap().reports.extend(found);
@@ -2796,7 +2812,7 @@ impl Run {
             } else {
                 feed.lock().unwrap().finish(code);
             }
-            if crate::dotnettests::is_test_run(&tab.config) {
+            if crate::lang::dotnet::dotnettests::is_test_run(&tab.config) {
                 cx.emit(TestsEnded { config: tab.config.clone(), feed: feed.clone() });
             }
             let cwd = tab.config.cwd.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
@@ -2855,7 +2871,7 @@ impl Run {
         let dropped = std::mem::take(&mut t.console);
         let first = !t.stopping;
         // evcxr answers the interrupt by ending only its evaluation process, which loses the values: its first Stop kills.
-        let kills = first && t.config.id == crate::evcxr::CONFIG_ID;
+        let kills = first && t.config.id == crate::lang::rust::evcxr::CONFIG_ID;
         t.stopping = true;
         if self.stop_unity(tab, cx) {
             return cx.notify();
@@ -2866,7 +2882,7 @@ impl Run {
                 Some(request) => self.stop_flutter(id, request, cx),
                 None if cfg!(windows)
                     && first
-                    && let Some(dir) = crate::profiler::recording_dir(&t.config) =>
+                    && let Some(dir) = crate::exec::profiler::recording_dir(&t.config) =>
                 {
                     self.stop_recorded(id, dir, cx)
                 }
@@ -2885,7 +2901,7 @@ impl Run {
 
     /// Stop on Windows ends the process tree before a JVM writes its flight recording: it writes it into `dir` first.
     fn stop_recorded(&mut self, id: RunId, dir: PathBuf, cx: &mut Context<Self>) {
-        let dumped = cx.background_spawn(async move { crate::profiler::dump_recordings(&dir) });
+        let dumped = cx.background_spawn(async move { crate::exec::profiler::dump_recordings(&dir) });
         cx.spawn(async move |this, cx| {
             dumped.await;
             this.update(cx, |this, cx| this.send_stop(id, cx)).ok();
@@ -3005,7 +3021,7 @@ fn step_label(task: &ide_run::BeforeLaunchTask, configs: &[RunConfig]) -> String
 }
 
 /// The Build window's part of a .NET configuration: `dotnet build` of its own project. The debugger starts the Debug output.
-fn dotnet_build(config: &RunConfig, root: &Path, debug: bool) -> Option<crate::build::Job> {
+fn dotnet_build(config: &RunConfig, root: &Path, debug: bool) -> Option<crate::exec::build::Job> {
     let get = |key: &str| config.extras.params.get(key).map(|v| v.trim()).filter(|v| !v.is_empty());
     let mut options = Vec::new();
     if let Some(framework) = get("framework") {
@@ -3014,7 +3030,7 @@ fn dotnet_build(config: &RunConfig, root: &Path, debug: bool) -> Option<crate::b
     if let Some(configuration) = if debug { Some("Debug") } else { get("configuration") } {
         options.extend(["--configuration".to_owned(), configuration.to_owned()]);
     }
-    Some(crate::build::Job::DotnetBuild { file: root.join(get("project")?), options })
+    Some(crate::exec::build::Job::DotnetBuild { file: root.join(get("project")?), options })
 }
 
 /// A .NET project that runs on this machine: its launch profile is applied before it starts.
@@ -3142,7 +3158,7 @@ fn show_values(
     workspace: &WeakEntity<Workspace>,
     window: Option<AnyWindowHandle>,
     test: &str,
-    values: crate::testcompare::Comparison,
+    values: crate::testing::testcompare::Comparison,
     cx: &mut App,
 ) {
     let (workspace, path) = (workspace.clone(), PathBuf::from(format!("{test}.txt")));
@@ -3221,7 +3237,7 @@ fn open_link_with(
         Link::Url { url, .. } => return crate::plugins::links::open(&url, Some(workspace), cx),
         Link::File { target, .. } => target,
         Link::Class { name, logged, .. } => {
-            return crate::loggerlinks::open((name, logged), focus, workspace, window, backend, cx);
+            return crate::exec::loggerlinks::open((name, logged), focus, workspace, window, backend, cx);
         }
         Link::Plugin { run, .. } => {
             workspace.update(cx, |w, cx| w.run_plugin(run, cx)).ok();
@@ -3297,7 +3313,7 @@ impl Run {
         let diffs = diffs.into_iter().flat_map(|(panel, found)| {
             found.into_iter().enumerate().map(move |(n, (test, name))| {
                 let panel = panel.clone();
-                let text = crate::locale::text("<Click to see difference>");
+                let text = crate::app::locale::text("<Click to see difference>");
                 div()
                     .id(("tests-diff", n))
                     .debug_selector(move || format!("tests-diff-{n}"))
@@ -3337,7 +3353,7 @@ impl Run {
                     .overflow_y_scroll()
                     .px_2()
                     .font_family(cx.theme().mono_font_family.clone())
-                    .font_features(crate::theme::code_features(false))
+                    .font_features(crate::ui::theme::code_features(false))
                     .children(lines.into_iter().map(|l| div().child(l)))
                     .children(diffs),
             )
@@ -3349,7 +3365,7 @@ impl Run {
         const SELECT_ALL: usize = 1;
         const COMPARE: usize = 2;
         const CLEAR: usize = 3;
-        use crate::ctxpop::Row;
+        use crate::ui::ctxpop::Row;
         let at = self.console_at?;
         let view = self.tabs.get(self.active)?.view.clone();
         let selection = view.read(cx).selection();
@@ -3357,12 +3373,12 @@ impl Run {
             Row::item(COPY, "Copy").when(selection.is_some()),
             Row::item(SELECT_ALL, "Select All"),
             Row::Sep,
-            Row::item(COMPARE, "Compare with Clipboard").when(crate::compare::clipboard_has_text(cx)),
+            Row::item(COMPARE, "Compare with Clipboard").when(crate::vcs::compare::clipboard_has_text(cx)),
             Row::Sep,
             Row::item(CLEAR, "Clear All"),
         ];
         let (run, close) = (cx.entity(), cx.entity());
-        let pick = move |id: usize| -> crate::ctxpop::Pick {
+        let pick = move |id: usize| -> crate::ui::ctxpop::Pick {
             let (run, view, selection) = (run.clone(), view.clone(), selection.clone());
             Box::new(move |_, window, cx| {
                 let workspace = run.update(cx, |r, cx| {
@@ -3389,7 +3405,7 @@ impl Run {
                 cx.notify()
             })
         };
-        Some(crate::ctxpop::menu("run-console-menu", at, &rows, pick, close, cx).into_any_element())
+        Some(crate::ui::ctxpop::menu("run-console-menu", at, &rows, pick, close, cx).into_any_element())
     }
 
     fn find_bar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<FindBar>> {
@@ -3584,12 +3600,17 @@ impl Render for Run {
             .when(self.dotnet_running().is_some(), |d| {
                 let (counters, heap) = ("Show .NET Counters", "Capture .NET Heap Snapshot");
                 d.child(self.tool("run-dotnet-counters", "counters", counters, false, true, None, cx).on_click(
-                    |_, window, cx| window.dispatch_action(crate::dotnetdiag::ShowDotnetCounters.boxed_clone(), cx),
+                    |_, window, cx| {
+                        window.dispatch_action(crate::lang::dotnet::dotnetdiag::ShowDotnetCounters.boxed_clone(), cx)
+                    },
                 ))
                 .child(
                     self.tool("run-dotnet-heap", "heap-snapshot", heap, false, true, None, cx).on_click(
                         |_, window, cx| {
-                            window.dispatch_action(crate::dotnetdiag::CaptureDotnetHeapSnapshot.boxed_clone(), cx)
+                            window.dispatch_action(
+                                crate::lang::dotnet::dotnetdiag::CaptureDotnetHeapSnapshot.boxed_clone(),
+                                cx,
+                            )
                         },
                     ),
                 )
@@ -3637,8 +3658,8 @@ impl Render for Run {
             );
         let more_menu = self.more_at.map(|at| {
             let (pick, close) = (cx.entity(), cx.entity());
-            let rows = [crate::ctxpop::Row::item(0, "Edit Configurations\u{2026}").when(has)];
-            crate::ctxpop::menu(
+            let rows = [crate::ui::ctxpop::Row::item(0, "Edit Configurations\u{2026}").when(has)];
+            crate::ui::ctxpop::menu(
                 "run-more-menu",
                 at,
                 &rows,
@@ -3649,7 +3670,7 @@ impl Render for Run {
                             r.more_at = None;
                             cx.notify()
                         });
-                        window.dispatch_action(crate::menus::EditConfiguration.boxed_clone(), cx);
+                        window.dispatch_action(crate::shell::menus::EditConfiguration.boxed_clone(), cx);
                     })
                 },
                 move |_, cx| {
@@ -3667,7 +3688,7 @@ impl Render for Run {
             .flex()
             .flex_col()
             .on_action(cx.listener(|this, _: &ClearConsole, _, cx| this.clear(this.active, cx)))
-            .on_action(cx.listener(|this, _: &crate::term::Find, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::terminal::term::Find, window, cx| {
                 this.find_open = true;
                 cx.notify();
                 if let Some(bar) = this.find.as_ref().map(|(bar, _)| bar.clone()) {
@@ -3862,7 +3883,7 @@ impl RunBar {
         for group in groups {
             let folded = self.folded.contains(&group.kind);
             let (kind, key) = (group.kind.clone(), group.kind.clone());
-            let label = crate::locale::text(&group.label);
+            let label = crate::app::locale::text(&group.label);
             let tip = if folded { "Expand {name}" } else { "Collapse {name}" };
             let toggle = cx.listener(move |this, _, _, cx| this.toggle_group(&kind, cx));
             rows.push(
@@ -3886,14 +3907,14 @@ impl RunBar {
                     .child(icons::icon(if folded { "chevron-right" } else { "chevron-down" }, px(14.), cx))
                     .child(div().truncate().child(label.clone()))
                     .child(group.configs.len().to_string())
-                    .tooltip(theme::tooltip(crate::locale::message(tip, "name", &label)))
+                    .tooltip(theme::tooltip(crate::app::locale::message(tip, "name", &label)))
                     .on_click(toggle)
                     .into_any_element(),
             );
             for config in group.configs.iter().filter(|_| !folded) {
                 let (id, row) = (config.id.clone(), config.id.clone());
                 rows.push(
-                    crate::titlebar::popup_row(
+                    crate::shell::titlebar::popup_row(
                         SharedString::from(format!("run-config-{row}")),
                         Some(config_icon(&config.kind, config.is_test)),
                         chooser::label(config, &configs),
@@ -3973,7 +3994,7 @@ impl RunBar {
         let Some(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()).ok() else { return };
         let run = self.run.clone();
         let prompt = Prompt {
-            title: crate::locale::message("Delete \"{name}\"?", "name", &config.name),
+            title: crate::app::locale::message("Delete \"{name}\"?", "name", &config.name),
             body: if config.detected {
                 "It is detected from the project and will be hidden.".into()
             } else {
@@ -4035,17 +4056,17 @@ impl RunBar {
         window.open_dialog(cx, move |dialog, _, _| {
             let (state, save_run) = (dialog_state.clone(), run.clone());
             dialog
-                .title(crate::locale::text("Run/Debug Configurations"))
+                .title(crate::app::locale::text("Run/Debug Configurations"))
                 .width(px(860.))
                 .child(dialog_state.clone())
                 .footer(
                     DialogFooter::new()
                         .child(
                             Button::new("cfg-cancel")
-                                .label(crate::locale::text("Cancel"))
+                                .label(crate::app::locale::text("Cancel"))
                                 .on_click(|_, window, cx| window.close_dialog(cx)),
                         )
-                        .child(Button::new("cfg-save").primary().label(crate::locale::text("Save")).on_click(
+                        .child(Button::new("cfg-save").primary().label(crate::app::locale::text("Save")).on_click(
                             move |_, window, cx| {
                                 let form = state.read(cx).form.clone();
                                 let config = form.read(cx).config(cx);
@@ -4229,14 +4250,14 @@ impl RunBar {
         let run = self.run.clone();
         window.open_dialog(cx, move |dialog, _, _| {
             let (save_form, save_run) = (form.clone(), run.clone());
-            dialog.title(crate::locale::text("Run configuration templates")).child(form.clone()).footer(
+            dialog.title(crate::app::locale::text("Run configuration templates")).child(form.clone()).footer(
                 DialogFooter::new()
                     .child(
                         Button::new("cfg-cancel")
-                            .label(crate::locale::text("Cancel"))
+                            .label(crate::app::locale::text("Cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
-                    .child(Button::new("cfg-save").primary().label(crate::locale::text("Save")).on_click(
+                    .child(Button::new("cfg-save").primary().label(crate::app::locale::text("Save")).on_click(
                         move |_, window, cx| {
                             let config = save_form.read(cx).config(cx);
                             save_run.update(cx, |run, cx| run.save_template(config, cx));
@@ -4369,9 +4390,9 @@ impl Render for RunBar {
                 )
             }))
             .child(
-                div()
-                    .truncate()
-                    .child(name.clone().unwrap_or_else(|| crate::locale::text("Select Configuration").to_string())),
+                div().truncate().child(
+                    name.clone().unwrap_or_else(|| crate::app::locale::text("Select Configuration").to_string()),
+                ),
             )
             .child(icons::icon_tinted("chevron-down", px(14.), Some(p.fg_muted), cx))
             .tooltip(theme::tooltip("Run/Debug Configurations"))
@@ -4380,16 +4401,16 @@ impl Render for RunBar {
         let stopping = selected.as_ref().is_some_and(|c| run.is_stopping(&c.id));
         let paused = self.debugger.read(cx).is_stopped();
         let quoted = name.clone().unwrap_or_default();
-        let with_keys = |label: String, action: &dyn Action| crate::ctxmenu::tip(&label, action, cx);
+        let with_keys = |label: String, action: &dyn Action| crate::shell::ctxmenu::tip(&label, action, cx);
         let named = |plain: &str, message: &str| match &name {
-            Some(n) => crate::locale::message(message, "name", n),
-            None => crate::locale::text(plain).to_string(),
+            Some(n) => crate::app::locale::message(message, "name", n),
+            None => crate::app::locale::text(plain).to_string(),
         };
-        let run_tip = with_keys(named("Run", "Run '{name}'"), &crate::menus::RunSelected);
-        let debug_tip = with_keys(named("Debug", "Debug '{name}'"), &crate::debug::StartDebug);
-        let rerun_tip = with_keys(format!("Rerun '{quoted}'"), &crate::menus::RunSelected);
-        let resume_tip = with_keys("Resume Program".into(), &crate::debug::Resume);
-        let stop_tip = with_keys(format!("Stop '{quoted}'"), &crate::menus::StopSelected);
+        let run_tip = with_keys(named("Run", "Run '{name}'"), &crate::shell::menus::RunSelected);
+        let debug_tip = with_keys(named("Debug", "Debug '{name}'"), &crate::debugger::debug::StartDebug);
+        let rerun_tip = with_keys(format!("Rerun '{quoted}'"), &crate::shell::menus::RunSelected);
+        let resume_tip = with_keys("Resume Program".into(), &crate::debugger::debug::Resume);
+        let stop_tip = with_keys(format!("Stop '{quoted}'"), &crate::shell::menus::StopSelected);
         let go = selected.is_some();
         let spinner = |id: &'static str| {
             div()
@@ -4465,11 +4486,11 @@ impl Render for RunBar {
             .debug_selector(|| "run-more".into())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::More, cx)));
         let mut popup = self.menu.map(|menu| {
-            let frame = crate::titlebar::popup_frame("run-popup", false, px(260.), cx)
+            let frame = crate::shell::titlebar::popup_frame("run-popup", false, px(260.), cx)
                 .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
                 .on_action(cx.listener(|this, _: &gpui_kit::component::input::Escape, _, cx| this.close_menu(cx)));
             let row = |id: &'static str, text: &str, on: bool, cx: &App| {
-                enabled(on, crate::titlebar::popup_row(id, None, text.into(), None, cx))
+                enabled(on, crate::shell::titlebar::popup_row(id, None, text.into(), None, cx))
             };
             let frame = match menu {
                 Menu::Devices => match &flutter {
@@ -4483,7 +4504,7 @@ impl Render for RunBar {
                         d.child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("No configurations"))
                     })
                     .child(
-                        crate::titlebar::popup_row(
+                        crate::shell::titlebar::popup_row(
                             "run-edit-configs",
                             Some("edit"),
                             "Edit Configurations\u{2026}".into(),
@@ -4513,7 +4534,7 @@ impl Render for RunBar {
                         .children(names.into_iter().enumerate().map(|(i, name)| {
                             let checked = name == active;
                             let chosen = name.clone();
-                            crate::titlebar::popup_row(("cmake-profile-row", i), None, name, None, cx)
+                            crate::shell::titlebar::popup_row(("cmake-profile-row", i), None, name, None, cx)
                                 .debug_selector(move || format!("cmake-profile-{i}"))
                                 .child(
                                     div()
@@ -4530,7 +4551,7 @@ impl Render for RunBar {
                                 }))
                         }))
                         .children(note.map(|n| div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child(n)))
-                        .child(crate::titlebar::popup_rule(cx))
+                        .child(crate::shell::titlebar::popup_rule(cx))
                         .child(row("cmake-reload", "Reload CMake Project", true, cx).on_click(cx.listener(
                             |this, _, _, cx| {
                                 this.menu = None;
@@ -4546,35 +4567,41 @@ impl Render for RunBar {
                 }
                 Menu::More => frame
                     .when_some(
-                        selected.clone().filter(crate::coverage::supports).filter(|_| go && !running),
+                        selected.clone().filter(crate::exec::coverage::supports).filter(|_| go && !running),
                         |d, config| {
                             let text = format!("Run '{}' with Coverage", config.name);
                             d.child(
-                                crate::titlebar::popup_row("run-coverage", Some("run-coverage"), text, None, cx)
+                                crate::shell::titlebar::popup_row("run-coverage", Some("run-coverage"), text, None, cx)
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.menu = None;
                                         let config = config.clone();
-                                        this.workspace.update(cx, |w, cx| crate::coverage::run(w, config, cx)).ok();
+                                        this.workspace
+                                            .update(cx, |w, cx| crate::exec::coverage::run(w, config, cx))
+                                            .ok();
                                     })),
                             )
                         },
                     )
                     .when_some(
-                        selected.clone().filter(crate::profiler::supports).filter(|_| go && !running),
+                        selected.clone().filter(crate::exec::profiler::supports).filter(|_| go && !running),
                         |d, config| {
                             let text = format!("Profile '{}'", config.name);
                             d.child(
-                                crate::titlebar::popup_row("run-profile", Some("profile"), text, None, cx).on_click(
-                                    cx.listener(move |this, _, _, cx| {
+                                crate::shell::titlebar::popup_row("run-profile", Some("profile"), text, None, cx)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
                                         this.menu = None;
                                         let config = config.clone();
                                         this.workspace
                                             .update(cx, |w, cx| {
-                                                crate::profiler::run(w, config, ide_profiler::ProfileMode::Cpu, cx)
+                                                crate::exec::profiler::run(
+                                                    w,
+                                                    config,
+                                                    ide_profiler::ProfileMode::Cpu,
+                                                    cx,
+                                                )
                                             })
                                             .ok();
-                                    }),
-                                ),
+                                    })),
                             )
                         },
                     )
@@ -5156,9 +5183,9 @@ impl ConfigForm {
     }
 
     fn load_interpreters(&mut self, cx: &mut Context<Self>) {
-        let chosen = crate::python::interpreter_choice(&self.params);
+        let chosen = crate::lang::py::python::interpreter_choice(&self.params);
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            Ok(crate::python::interpreter_options(&host, &w, &chosen).await)
+            Ok(crate::lang::py::python::interpreter_options(&host, &w, &chosen).await)
         });
         self.interpreters_load = Some(cx.spawn(async move |this, cx| {
             let options = task.await.unwrap_or_default();
@@ -5197,9 +5224,9 @@ impl ConfigForm {
     }
 
     fn load_node_interpreters(&mut self, cx: &mut Context<Self>) {
-        let task = self
-            .backend
-            .call_trusted(cx, move |host, w| async move { Ok(crate::node::interpreter_options(&host, &w).await) });
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            Ok(crate::lang::web::npm::node::interpreter_options(&host, &w).await)
+        });
         self.interpreters_load = Some(cx.spawn(async move |this, cx| {
             let options = task.await.unwrap_or_default();
             this.update(cx, |this, cx| {
@@ -5213,7 +5240,7 @@ impl ConfigForm {
 
     /// The Interpreter field's choice: `""` (Project default), an interpreter's path, or Custom command.
     pub fn interpreter(&self, cx: &App) -> String {
-        crate::python::interpreter_choice(&self.current_params(cx))
+        crate::lang::py::python::interpreter_choice(&self.current_params(cx))
     }
 
     pub fn loading_interpreters(&self) -> bool {
@@ -5221,7 +5248,7 @@ impl ConfigForm {
     }
 
     pub fn choose_interpreter(&mut self, choice: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let params = crate::python::choose_interpreter(choice, &self.current_params(cx));
+        let params = crate::lang::py::python::choose_interpreter(choice, &self.current_params(cx));
         let chosen = params.get("interpreter").cloned().unwrap_or_default();
         self.set_param("interpreter", &chosen, window, cx);
         self.set_param("command", params.get("command").map_or("", String::as_str), window, cx);
@@ -5248,14 +5275,14 @@ impl ConfigForm {
         let form = cx.entity();
         window.open_dialog(cx, move |dialog, _, _| {
             let (ok_editor, ok_form) = (editor.clone(), form.clone());
-            dialog.title(crate::locale::text("Environment Variables")).child(editor.clone()).footer(
+            dialog.title(crate::app::locale::text("Environment Variables")).child(editor.clone()).footer(
                 DialogFooter::new()
                     .child(
                         Button::new("env-cancel")
-                            .label(crate::locale::text("Cancel"))
+                            .label(crate::app::locale::text("Cancel"))
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
-                    .child(Button::new("env-ok").primary().label(crate::locale::text("OK")).on_click(
+                    .child(Button::new("env-ok").primary().label(crate::app::locale::text("OK")).on_click(
                         move |_, window, cx| {
                             let include = ok_editor.read(cx).include;
                             if let Ok(env) = ok_editor.read(cx).env(cx) {
@@ -5333,7 +5360,7 @@ impl ConfigForm {
             }
             if config.kind == "cargo" {
                 for (key, error) in runtypes::cargo_errors(&config.extras.params) {
-                    errors.insert(key, crate::locale::text(error).to_string());
+                    errors.insert(key, crate::app::locale::text(error).to_string());
                 }
             }
             if config.kind == "android" {
@@ -5461,7 +5488,7 @@ impl Render for ConfigForm {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::locale::text(label)))
+                .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::app::locale::text(label)))
                 .child(div().flex_1().child(Input::new(state)))
                 .child(
                     div()
@@ -5482,7 +5509,7 @@ impl Render for ConfigForm {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::locale::text(label)))
+                .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::app::locale::text(label)))
                 .child(div().flex_1().child(Input::new(state)))
         };
         let error = |key: &'static str| {
@@ -5512,13 +5539,13 @@ impl Render for ConfigForm {
         let check = |id: &'static str, label: &'static str, on: bool| {
             div()
                 .debug_selector(move || id.to_owned())
-                .child(Checkbox::new(id).label(crate::locale::text(label)).checked(on))
+                .child(Checkbox::new(id).label(crate::app::locale::text(label)).checked(on))
         };
         let check_dyn = |id: String, label: &'static str, on: bool| {
             let key = id.clone();
             div()
                 .debug_selector(move || key.clone())
-                .child(Checkbox::new(SharedString::from(id)).label(crate::locale::text(label)).checked(on))
+                .child(Checkbox::new(SharedString::from(id)).label(crate::app::locale::text(label)).checked(on))
         };
         let compound = self.kind == "compound";
         let ty = runtypes::type_for(&self.kind).filter(|_| self.typed);
@@ -5547,7 +5574,13 @@ impl Render for ConfigForm {
                         .flex()
                         .flex_row()
                         .gap_2()
-                        .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::locale::text(field.label)))
+                        .child(
+                            div()
+                                .w(px(130.))
+                                .flex_none()
+                                .text_color(muted)
+                                .child(crate::app::locale::text(field.label)),
+                        )
                         .child(div().flex_1().child(Textarea::new(&self.areas[key]).h(px(96.))))
                         .into_any_element(),
                     Control::Select(options) => div()
@@ -5556,7 +5589,13 @@ impl Render for ConfigForm {
                         .flex_wrap()
                         .items_center()
                         .gap_1()
-                        .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::locale::text(field.label)))
+                        .child(
+                            div()
+                                .w(px(130.))
+                                .flex_none()
+                                .text_color(muted)
+                                .child(crate::app::locale::text(field.label)),
+                        )
                         .children(options.iter().map(|&(value, label)| {
                             let on = params.get(key).map_or(options[0].0 == value, |v| v == value);
                             chip(format!("{id}-{value}"), label, on).on_click(
@@ -5565,11 +5604,11 @@ impl Render for ConfigForm {
                         }))
                         .into_any_element(),
                     Control::Interpreter => {
-                        let current = crate::python::interpreter_choice(&params);
+                        let current = crate::lang::py::python::interpreter_choice(&params);
                         let choices = std::iter::once((String::new(), "Project default".to_owned()))
                             .chain(self.interpreters.iter().cloned())
                             .chain(std::iter::once((
-                                crate::python::CUSTOM_INTERPRETER.to_owned(),
+                                crate::lang::py::python::CUSTOM_INTERPRETER.to_owned(),
                                 "Custom command".to_owned(),
                             )));
                         div()
@@ -5579,12 +5618,16 @@ impl Render for ConfigForm {
                             .items_center()
                             .gap_1()
                             .child(
-                                div().w(px(130.)).flex_none().text_color(muted).child(crate::locale::text(field.label)),
+                                div()
+                                    .w(px(130.))
+                                    .flex_none()
+                                    .text_color(muted)
+                                    .child(crate::app::locale::text(field.label)),
                             )
                             .children(choices.enumerate().map(|(i, (value, label))| {
                                 let on = value == current;
                                 chip(format!("{id}-{i}"), &label, on)
-                                    .when(i > 0 && value != crate::python::CUSTOM_INTERPRETER, |d| {
+                                    .when(i > 0 && value != crate::lang::py::python::CUSTOM_INTERPRETER, |d| {
                                         d.tooltip(theme::tooltip(value.clone()))
                                     })
                                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -5619,7 +5662,7 @@ impl Render for ConfigForm {
                                             .w(px(130.))
                                             .flex_none()
                                             .text_color(muted)
-                                            .child(crate::locale::text(field.label)),
+                                            .child(crate::app::locale::text(field.label)),
                                     )
                                     .children(choices.enumerate().map(|(i, (value, label))| {
                                         let on = value == current;
@@ -5678,7 +5721,7 @@ impl Render for ConfigForm {
             .flex_wrap()
             .items_center()
             .gap_1()
-            .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::locale::text("Configurations")))
+            .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::app::locale::text("Configurations")))
             .children(
                 candidates
                     .map(|c| (c.id.clone(), c.name.clone()))
@@ -5712,7 +5755,7 @@ impl Render for ConfigForm {
                     .flex_wrap()
                     .items_center()
                     .gap_1()
-                    .child(div().w(px(130.)).text_color(muted).child(crate::locale::text("Type")))
+                    .child(div().w(px(130.)).text_color(muted).child(crate::app::locale::text("Type")))
                     .children(kinds),
             )
             .when(!self.template, |d| d.child(row("Name", &self.name)).children(error("name")))
@@ -5724,7 +5767,7 @@ impl Render for ConfigForm {
                         .pl(px(138.))
                         .text_color(muted)
                         .text_size(metrics::fs_small())
-                        .child(crate::locale::message("Command line: {command}", "command", &preview)),
+                        .child(crate::app::locale::message("Command line: {command}", "command", &preview)),
                 )
             })
             .when(!compound && !self.typed, |d| {
@@ -5736,7 +5779,7 @@ impl Render for ConfigForm {
                         row("Environment", &self.env).child(
                             chip(
                                 "cfg-env-dialog".into(),
-                                &format!("{}\u{2026}", crate::locale::text_in_context("button", "Edit")),
+                                &format!("{}\u{2026}", crate::app::locale::text_in_context("button", "Edit")),
                                 false,
                             )
                             .on_click(cx.listener(|this, _, window, cx| this.open_env(window, cx))),
@@ -5756,7 +5799,7 @@ impl Render for ConfigForm {
                                     .w(px(130.))
                                     .flex_none()
                                     .text_color(muted)
-                                    .child(crate::locale::text("Debug adapter")),
+                                    .child(crate::app::locale::text("Debug adapter")),
                             )
                             .child(
                                 div()
@@ -5804,7 +5847,7 @@ impl Render for ConfigForm {
                     },
                 ),
             ))
-            .child(div().text_color(muted).child(crate::locale::text("Before launch")))
+            .child(div().text_color(muted).child(crate::app::locale::text("Before launch")))
             .children(steps)
             .children(error("beforeLaunch"))
             .child(div().flex().flex_row().items_center().gap_1().children(launch_kinds))
@@ -5816,7 +5859,7 @@ impl Render for ConfigForm {
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.launch_target)))
                     .child(
-                        chip("cfg-step-add".into(), &crate::locale::text("Add"), false)
+                        chip("cfg-step-add".into(), &crate::app::locale::text("Add"), false)
                             .on_click(cx.listener(|this, _, _, cx| this.add_step(cx))),
                     ),
             )
@@ -5942,7 +5985,7 @@ mod tests {
 
     #[test]
     fn attach_to_node_is_available_in_new_configurations() {
-        let attach = crate::runtypes::type_for("node-attach").unwrap();
+        let attach = crate::exec::runtypes::type_for("node-attach").unwrap();
         assert!(KINDS.contains(&attach.id));
         assert_eq!(attach.new_params()["port"], "9229");
         assert!(attach.fields.iter().any(|field| field.key == "reconnect"));
@@ -5959,7 +6002,7 @@ mod tests {
             ("x", false),
             ("go", true),
         ] {
-            assert!(crate::icons::known(config_icon(kind, test)), "{kind}");
+            assert!(crate::ui::icons::known(config_icon(kind, test)), "{kind}");
         }
         assert_eq!(config_icon("cargo", false), "file-cargo");
         assert_eq!(config_icon("cargo", true), "file-cargo", "a test configuration shows its tool");
@@ -6019,7 +6062,7 @@ mod tab_icon_tests {
     fn every_tab_state_has_an_icon_that_can_be_drawn() {
         for exit in [None, Some(None), Some(Some(0)), Some(Some(1))] {
             for is_test in [false, true] {
-                assert!(crate::icons::known(tab_icon(exit, false, is_test)), "{exit:?} {is_test}");
+                assert!(crate::ui::icons::known(tab_icon(exit, false, is_test)), "{exit:?} {is_test}");
             }
         }
     }

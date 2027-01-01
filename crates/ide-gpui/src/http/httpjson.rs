@@ -1,7 +1,7 @@
 //! Syntax errors in the JSON bodies of `.http` requests: bodies with a JSON `Content-Type`, and bodies without one that
 //! start like an object or an array. `{{variables}}` stand for any value, key or piece of a string.
 
-use crate::editor::DocView;
+use crate::edit::editor::DocView;
 use gpui_kit::Context;
 use ide_core::{Diagnostic, Pos, Range, Severity};
 use std::path::Path;

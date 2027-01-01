@@ -56,7 +56,7 @@ impl Run {
     pub(crate) fn can_auto_run(&self) -> bool {
         self.tabs.get(self.active).is_some_and(|t| {
             (t.config.is_test || t.tests.is_some())
-                && !crate::testtree::imported(&t.config)
+                && !crate::testing::testtree::imported(&t.config)
                 && !watches(&t.config.args)
                 && !t.config.extras.params.values().any(|value| watches(&split_args(value)))
         })
@@ -75,7 +75,7 @@ impl Run {
         let run = cx.weak_entity();
         let prompt = Prompt {
             title: "Rerun Automatically".into(),
-            body: crate::locale::message(
+            body: crate::app::locale::message(
                 "Rerun {name} after saving. Delay in milliseconds (100–60000)",
                 "name",
                 &tab.config.name,

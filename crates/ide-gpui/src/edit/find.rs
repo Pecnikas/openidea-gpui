@@ -3,10 +3,10 @@
 //! `ide_search`, the matcher of Find in Files, over the whole text; they are painted and marked in the overview ruler.
 //! The last search outlives the bar: cmd-G works without it and a new bar starts from it.
 
-use crate::editor::DocView;
-use crate::icons;
-use crate::lsp;
-use crate::theme;
+use crate::code::lsp;
+use crate::edit::editor::DocView;
+use crate::ui::icons;
+use crate::ui::theme;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
@@ -438,7 +438,7 @@ fn select(view: &mut DocView, range: Range<usize>, cx: &mut Context<DocView>) {
 
 /// Goes to the next or previous match (cmd-G, cmd-shift-G, Enter in the field); works without the bar.
 pub fn step(view: &mut DocView, forward: bool, cx: &mut Context<DocView>) {
-    if crate::fileusages::step(view, forward, cx) {
+    if crate::edit::fileusages::step(view, forward, cx) {
         return;
     }
     push_history(&view.find.opts.search.clone(), cx);
@@ -544,7 +544,7 @@ pub(crate) fn icon_button(id: &'static str, name: &'static str, tip: String, pre
 }
 
 fn small_button(id: &'static str, label: &'static str, tip: String, off: bool) -> Button {
-    Button::new(id).small().label(label).disabled(off).tooltip(crate::ctxmenu::key_names(&tip))
+    Button::new(id).small().label(label).disabled(off).tooltip(crate::shell::ctxmenu::key_names(&tip))
 }
 
 /// The bar, or nothing while it is closed.

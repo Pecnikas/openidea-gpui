@@ -2,7 +2,7 @@
 //! snippet's page.
 
 use crate::backend::Backend;
-use crate::prompt::{Choice, Level, Overlay, Prompt};
+use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
 use gpui_kit::*;
 use std::path::PathBuf;
 
@@ -15,10 +15,10 @@ pub struct Snippet {
 }
 
 /// The selections of `view`, else its whole text, unsaved edits included.
-pub fn snippet_of(view: &crate::editor::DocView, cx: &App) -> Snippet {
+pub fn snippet_of(view: &crate::edit::editor::DocView, cx: &App) -> Snippet {
     let state = view.state.read(cx);
     let text = state.text().to_string();
-    let mut ranges: Vec<_> = crate::actions::selections(state)
+    let mut ranges: Vec<_> = crate::edit::actions::selections(state)
         .into_iter()
         .map(|s| s.anchor.min(s.head)..s.anchor.max(s.head))
         .filter(|r| !r.is_empty())
@@ -34,23 +34,23 @@ pub fn snippet_of(view: &crate::editor::DocView, cx: &App) -> Snippet {
 /// Asks before the code of `snippet` leaves the IDE: anyone with the link can read it.
 pub fn share(backend: &Backend, snippet: Snippet, overlay: &Entity<Overlay>, window: &mut Window, cx: &mut App) {
     if snippet.text.trim().is_empty() {
-        let text = crate::locale::text("No code to share in the Go Playground");
+        let text = crate::app::locale::text("No code to share in the Go Playground");
         return overlay.update(cx, |o, cx| o.notify(Level::Warning, text.to_string(), cx));
     }
     let body = match &snippet.file {
-        Some(name) => crate::locale::message(
+        Some(name) => crate::app::locale::message(
             "'{name}' will be uploaded to go.dev/play. Anyone with the link can read it.",
             "name",
             name,
         ),
-        None => {
-            crate::locale::text("The selected code will be uploaded to go.dev/play. Anyone with the link can read it.")
-                .into()
-        }
+        None => crate::app::locale::text(
+            "The selected code will be uploaded to go.dev/play. Anyone with the link can read it.",
+        )
+        .into(),
     };
     let (backend, text, target) = (backend.clone(), snippet.text, overlay.clone());
     let prompt = Prompt {
-        title: crate::locale::text("Share in Go Playground").into(),
+        title: crate::app::locale::text("Share in Go Playground").into(),
         body,
         input: None,
         choices: vec![
@@ -69,7 +69,7 @@ fn upload(backend: &Backend, text: String, overlay: Entity<Overlay>, cx: &mut Ap
             overlay.update(cx, |o, cx| match shared {
                 Ok(url) => {
                     let (open, copy) = (url.clone(), url.clone());
-                    let actions: Vec<(&'static str, crate::prompt::NoticeAction)> = vec![
+                    let actions: Vec<(&'static str, crate::ui::prompt::NoticeAction)> = vec![
                         ("Open in Browser", std::rc::Rc::new(move |_, cx: &mut App| cx.open_url(&open))),
                         (
                             "Copy URL",
@@ -78,12 +78,12 @@ fn upload(backend: &Backend, text: String, overlay: Entity<Overlay>, cx: &mut Ap
                             }),
                         ),
                     ];
-                    let text = crate::locale::message("Shared in the Go Playground: {url}", "url", &url);
+                    let text = crate::app::locale::message("Shared in the Go Playground: {url}", "url", &url);
                     o.notify_with(Level::Info, text, actions, cx);
                     cx.open_url(&url);
                 }
                 Err(e) => {
-                    let text = crate::locale::message(
+                    let text = crate::app::locale::message(
                         "Couldn't share the code in the Go Playground: {error}",
                         "error",
                         &e.to_string(),

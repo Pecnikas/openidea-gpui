@@ -2,9 +2,9 @@
 //! when it changes on disk, they move to their lines in the new text as those of an open file do on a reload.
 
 use crate::backend::{Backend, BackendEvent};
-use crate::bookmarks::Bookmarks;
-use crate::breakpoints::Breakpoints;
-use crate::editor::EditorArea;
+use crate::debugger::breakpoints::Breakpoints;
+use crate::edit::editor::EditorArea;
+use crate::navigate::bookmarks::Bookmarks;
 use gpui_kit::{App, Context, Entity, Subscription};
 use ide_core::IdeEvent;
 use std::collections::{HashMap, HashSet};

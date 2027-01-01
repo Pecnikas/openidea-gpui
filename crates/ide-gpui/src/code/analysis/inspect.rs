@@ -5,12 +5,12 @@
 //! (`cleanup.ts`) applies the fix-all and organize imports of the file in front as one edit.
 
 use crate::backend::Backend;
-use crate::editor::EditorArea;
-use crate::lsp::Intel;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::quick::{Item, ItemRun};
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
+use crate::code::lsp::Intel;
+use crate::edit::editor::EditorArea;
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::quick::{Item, ItemRun};
+use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -453,7 +453,7 @@ pub async fn cleanup(host: &Host, w: &str, doc: ide_core::DocId, path: PathBuf) 
     if text == before {
         return Ok(false);
     }
-    crate::editor::apply_format(host, w, path, vec![single_edit(&before, &text)], snapshot.version).await?;
+    crate::edit::editor::apply_format(host, w, path, vec![single_edit(&before, &text)], snapshot.version).await?;
     Ok(true)
 }
 
@@ -466,7 +466,7 @@ pub fn choose_scope(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Wo
         .into_iter()
         .map(|scope| {
             let detail = match &scope {
-                Scope::Module(path) | Scope::File(path) => crate::problems::shown(path, Some(&root)),
+                Scope::Module(path) | Scope::File(path) => crate::code::analysis::problems::shown(path, Some(&root)),
                 _ => String::new(),
             };
             let (weak, chosen) = (weak.clone(), scope.clone());
@@ -515,7 +515,8 @@ fn ask_mask(ws: &mut Workspace, mask: String, window: &mut Window, cx: &mut Cont
     });
     let prompt = Prompt {
         title: "File mask".into(),
-        body: crate::locale::text("Names of the files to inspect, such as *.py, !*.min.js. Empty: all files.").into(),
+        body: crate::app::locale::text("Names of the files to inspect, such as *.py, !*.min.js. Empty: all files.")
+            .into(),
         input: Some(mask),
         choices: vec![set.primary(), Choice::cancel()],
     };
@@ -540,7 +541,7 @@ fn choose_by_name_in(ws: &mut Workspace, mask: String, window: &mut Window, cx: 
         })
     };
     let mask_row = Item {
-        label: crate::locale::text("File mask\u{2026}").to_string(),
+        label: crate::app::locale::text("File mask\u{2026}").to_string(),
         detail: mask,
         path: root.clone(),
         pos: None,
@@ -573,14 +574,14 @@ fn choose_by_name_in(ws: &mut Workspace, mask: String, window: &mut Window, cx: 
 /// Code › Code Cleanup: the file in front gets its servers' safe fixes as one undo step.
 /// Code › Configure Current File Analysis…: the highlighting level of the active editor.
 pub fn configure_current_file(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    use crate::chooser::{Item, Picked};
-    use crate::editor::Highlighting;
+    use crate::edit::editor::Highlighting;
+    use crate::ui::chooser::{Item, Picked};
     let Some(view) = ws.active_editor(cx) else { return };
     let now = view.read(cx).highlighting();
     let items = Highlighting::ALL
         .into_iter()
         .map(|level| {
-            let item = Item::new(crate::locale::text_in_context("highlighting", level.label()));
+            let item = Item::new(crate::app::locale::text_in_context("highlighting", level.label()));
             if level == now { item.icon("check") } else { item }
         })
         .collect();
@@ -642,7 +643,7 @@ pub(crate) async fn search_scope(host: &Host, w: &str, scope: Scope) -> IdeResul
 
 pub struct InspectPanel {
     workspace: WeakEntity<Workspace>,
-    pub analysis: Option<Entity<crate::structural::Panel>>,
+    pub analysis: Option<Entity<crate::code::analysis::structural::Panel>>,
     backend: Backend,
     editors: Entity<EditorArea>,
     intel: Entity<Intel>,
@@ -677,7 +678,7 @@ impl InspectPanel {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.subscribe(&intel, |this, _, event, cx| {
-            if let Some((path, change)) = crate::search::Change::of(event) {
+            if let Some((path, change)) = crate::navigate::search::Change::of(event) {
                 this.follow(path, change, cx);
             }
         })
@@ -711,7 +712,12 @@ impl InspectPanel {
     }
 
     /// The text of `path` changed: what was found in it stays on its code.
-    fn follow<'a>(&mut self, path: &Path, change: impl FnOnce() -> crate::search::Change<'a>, cx: &mut Context<Self>) {
+    fn follow<'a>(
+        &mut self,
+        path: &Path,
+        change: impl FnOnce() -> crate::navigate::search::Change<'a>,
+        cx: &mut Context<Self>,
+    ) {
         let here = |found: &&mut Found| found.path == path;
         self.grouped.take();
         let mut found: Vec<&mut Found> = self.files.get_mut(path).into_iter().collect();
@@ -1025,10 +1031,10 @@ impl InspectPanel {
             .flat_map(|(path, items)| items.into_iter().map(move |item| (path.clone(), item.range)))
             .collect();
         let panel = cx.new(|cx| {
-            crate::structural::Panel::new(
+            crate::code::analysis::structural::Panel::new(
                 self.workspace.clone(),
                 self.backend.clone(),
-                crate::structural::Mode::Replace,
+                crate::code::analysis::structural::Mode::Replace,
                 vec![Scope::Project],
                 None,
                 query.language.clone(),
@@ -1129,7 +1135,7 @@ impl InspectPanel {
                     _ => "info",
                 };
                 arrow(base)
-                    .child(crate::icons::icon(icon, metrics::ICON, cx))
+                    .child(crate::ui::icons::icon(icon, metrics::ICON, cx))
                     .child(div().font_weight(FontWeight::SEMIBOLD).child(severity_label(*sev)))
                     .child(count(total))
             }
@@ -1152,7 +1158,7 @@ impl InspectPanel {
                     .find(|f| f.path == *path);
                 let rel = group.map(|g| g.rel.clone()).unwrap_or_default();
                 arrow(base)
-                    .child(crate::icons::file_icon(&name_of(path), metrics::ICON, cx))
+                    .child(crate::ui::icons::file_icon(&name_of(path), metrics::ICON, cx))
                     .child(div().min_w_0().truncate().child(rel))
                     .child(count(group.map_or(0, |g| g.problems.len())))
             }
@@ -1196,7 +1202,7 @@ fn tool_button(id: &'static str, icon: &'static str, tip: &'static str, p: &them
         .cursor_pointer()
         .hover(|d| d.bg(p.hover))
         .tooltip(theme::tooltip(tip.to_owned()))
-        .child(crate::icons::icon(icon, metrics::ICON, cx))
+        .child(crate::ui::icons::icon(icon, metrics::ICON, cx))
 }
 
 impl Render for InspectPanel {

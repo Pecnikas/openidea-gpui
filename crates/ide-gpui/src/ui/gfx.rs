@@ -1,4 +1,4 @@
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
 use gpui_kit::{Context, Task, Window, WindowVisibility};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};

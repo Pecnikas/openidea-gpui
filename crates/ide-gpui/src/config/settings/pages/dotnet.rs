@@ -2,8 +2,8 @@
 //! `global.json` it reads and the installed SDKs. Choosing a version writes `sdk.version` to the project's `global.json`
 //! at once: it is a project file, not a setting.
 
-use crate::locale::{message, messages, text};
-use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::app::locale::{message, messages, text};
+use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};

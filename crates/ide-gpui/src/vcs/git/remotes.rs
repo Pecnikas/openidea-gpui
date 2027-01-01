@@ -2,8 +2,8 @@
 //! `RemotesDialog` in `gitMenuDialogs.tsx` and `deleteTag` / `pushTag` in `branchOps.ts`.
 
 use super::{Git, GitEvent};
-use crate::prompt::{Choice, Level, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
@@ -23,12 +23,12 @@ type NoticeAction = Rc<dyn Fn(&mut Window, &mut App)>;
 pub fn remote_problem(name: &str, existing: &[String]) -> Option<String> {
     let n = name.trim();
     if n.is_empty() {
-        return Some(crate::locale::text("Enter a remote name").to_string());
+        return Some(crate::app::locale::text("Enter a remote name").to_string());
     }
     if n.chars().any(|c| c.is_whitespace() || "~^:?*[\\".contains(c)) || n.starts_with('-') || n.contains("..") {
-        return Some(crate::locale::text("Invalid remote name").to_string());
+        return Some(crate::app::locale::text("Invalid remote name").to_string());
     }
-    existing.iter().any(|e| e == n).then(|| crate::locale::message("Remote '{name}' already exists", "name", n))
+    existing.iter().any(|e| e == n).then(|| crate::app::locale::message("Remote '{name}' already exists", "name", n))
 }
 
 /// The tags among a commit's refs (`tag: v1` → `v1`).
@@ -107,7 +107,7 @@ impl Git {
                 ));
             }
             overlay.update(cx, |o, cx| {
-                o.notify_with(Level::Info, crate::locale::message("Deleted tag {tag}", "tag", &tag), actions, cx)
+                o.notify_with(Level::Info, crate::app::locale::message("Deleted tag {tag}", "tag", &tag), actions, cx)
             });
         });
     }
@@ -122,20 +122,21 @@ impl Git {
             .call_trusted(cx, move |host, w| async move { vcs::vcs_restore_tag(&host, &w, None, deleted).await });
         self.exec("Restoring the tag\u{2026}", task, cx, move |this, (), cx| {
             this.last_deleted_tag = None;
-            this.done(crate::locale::message("Restored tag {tag}", "tag", &name), cx);
+            this.done(crate::app::locale::message("Restored tag {tag}", "tag", &name), cx);
             this.reload_log(cx);
         });
     }
 
     /// Deletes the tag on every remote that still has it pointing where the local one did.
     pub fn delete_tag_on_remotes(&mut self, deleted: DeletedTag, cx: &mut Context<Self>) {
-        let notice = crate::locale::message("Deleted tag {tag} on the remotes", "tag", &deleted.name);
+        let notice = crate::app::locale::message("Deleted tag {tag} on the remotes", "tag", &deleted.name);
         self.remote("Deleting the remote tag\u{2026}", RemoteOp::DeleteTagOnRemotes { deleted }, notice, cx);
     }
 
     /// Push Tag › Push to `remote`.
     pub fn push_tag(&mut self, tag: String, remote: String, cx: &mut Context<Self>) {
-        let notice = crate::locale::messages("Pushed tag {tag} to {remote}", &[("tag", &tag), ("remote", &remote)]);
+        let notice =
+            crate::app::locale::messages("Pushed tag {tag} to {remote}", &[("tag", &tag), ("remote", &remote)]);
         self.remote("Pushing the tag\u{2026}", RemoteOp::PushTag { tag, remote }, notice, cx);
     }
 
@@ -144,7 +145,7 @@ impl Git {
         let git = cx.entity();
         let prompt = Prompt {
             title: "Delete Tag".into(),
-            body: crate::locale::message(
+            body: crate::app::locale::message(
                 "Delete tag '{name}'? It can be restored from the notification.",
                 "name",
                 &name,
@@ -182,7 +183,7 @@ pub fn open_remotes(git: Entity<Git>, window: &mut Window, cx: &mut App) -> Enti
     let dialog = cx.new(|cx| RemotesDialog::new(git, window, cx));
     let body = dialog.clone();
     window.open_dialog(cx, move |d, _, _| {
-        d.title(crate::locale::text("Git Remotes")).w(px(600.)).on_ok(|_, _, _| true).child(body.clone())
+        d.title(crate::app::locale::text("Git Remotes")).w(px(600.)).on_ok(|_, _, _| true).child(body.clone())
     });
     dialog
 }
@@ -285,7 +286,12 @@ impl RemotesDialog {
             .filter(|n| !matches!(editing, Editing::Edit(old) if old == n))
             .collect();
         remote_problem(&self.name.read(cx).value(), &others).or_else(|| {
-            self.url.read(cx).value().trim().is_empty().then(|| crate::locale::text("Enter the remote URL").to_string())
+            self.url
+                .read(cx)
+                .value()
+                .trim()
+                .is_empty()
+                .then(|| crate::app::locale::text("Enter the remote URL").to_string())
         })
     }
 
@@ -333,7 +339,7 @@ impl RemotesDialog {
         let dialog = cx.entity();
         let prompt = Prompt {
             title: "Remove Remote".into(),
-            body: crate::locale::message(
+            body: crate::app::locale::message(
                 "Remove remote '{name}'? Its remote-tracking branches are deleted.",
                 "name",
                 &name,
@@ -366,7 +372,7 @@ impl RemotesDialog {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(48.)).flex_none().child(crate::locale::text(label)))
+                .child(div().w(px(48.)).flex_none().child(crate::app::locale::text(label)))
                 .child(div().flex_1().child(Input::new(input)))
         };
         div()
@@ -378,10 +384,12 @@ impl RemotesDialog {
             .border_1()
             .border_color(p.border_popup)
             .rounded(metrics::control_radius())
-            .child(div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg_strong).child(crate::locale::text(title)))
+            .child(
+                div().font_weight(FontWeight::SEMIBOLD).text_color(p.fg_strong).child(crate::app::locale::text(title)),
+            )
             .child(row("Name:", &self.name))
             .child(row("URL:", &self.url))
-            .children(problem.map(|e| div().text_color(p.danger).child(crate::locale::text(&e))))
+            .children(problem.map(|e| div().text_color(p.danger).child(crate::app::locale::text(&e))))
             .child(
                 div()
                     .flex()
@@ -390,14 +398,14 @@ impl RemotesDialog {
                     .gap_2()
                     .child(
                         Button::new("remotes-form-cancel")
-                            .label(crate::locale::text("Cancel"))
+                            .label(crate::app::locale::text("Cancel"))
                             .disabled(self.saving)
                             .on_click(cx.listener(|this, _, _, cx| this.cancel_edit(cx))),
                     )
                     .child(
                         Button::new("remotes-form-ok")
                             .primary()
-                            .label(crate::locale::text("OK"))
+                            .label(crate::app::locale::text("OK"))
                             .disabled(self.saving || self.form_problem(cx).is_some())
                             .on_click(cx.listener(|this, _, _, cx| this.save(cx))),
                     ),
@@ -448,18 +456,18 @@ impl Render for RemotesDialog {
                     .flex_row()
                     .gap_1()
                     .child(
-                        crate::find::icon_button("remotes-add", "plus", "Add Remote\u{2026}".into(), false, cx)
+                        crate::edit::find::icon_button("remotes-add", "plus", "Add Remote\u{2026}".into(), false, cx)
                             .on_click(cx.listener(|this, _, window, cx| this.start_add(window, cx))),
                     )
                     .child(
-                        crate::find::icon_button("remotes-remove", "minus", "Remove Remote".into(), false, cx)
+                        crate::edit::find::icon_button("remotes-remove", "minus", "Remove Remote".into(), false, cx)
                             .when(!has, |d| d.opacity(0.4))
                             .on_click(cx.listener(|this, _, window, cx| this.confirm_remove(window, cx))),
                     )
                     .child(
                         Button::new("remotes-edit")
                             .small()
-                            .label(format!("{}\u{2026}", crate::locale::text_in_context("button", "Edit")))
+                            .label(format!("{}\u{2026}", crate::app::locale::text_in_context("button", "Edit")))
                             .disabled(!has)
                             .on_click(cx.listener(|this, _, window, cx| this.start_edit(window, cx))),
                     ),
@@ -479,11 +487,11 @@ impl Render for RemotesDialog {
                             .gap_2()
                             .px_2()
                             .text_color(p.fg_muted)
-                            .child(div().w(px(120.)).flex_none().child(crate::locale::text("Name")))
-                            .child(div().flex_1().child(crate::locale::text("URL"))),
+                            .child(div().w(px(120.)).flex_none().child(crate::app::locale::text("Name")))
+                            .child(div().flex_1().child(crate::app::locale::text("URL"))),
                     )
                     .when(empty, |d| {
-                        d.child(div().px_2().text_color(p.fg_muted).child(crate::locale::text("No remotes")))
+                        d.child(div().px_2().text_color(p.fg_muted).child(crate::app::locale::text("No remotes")))
                     })
                     .children(rows),
             )

@@ -6,12 +6,12 @@
 //! `swift test` (XCTest and Swift Testing, in `swifttest`), PHPUnit and Pest (`phptests`), `dotnet test`
 //! (`dotnettests`).
 
-use crate::icons;
-use crate::jsrecords;
-use crate::links::FileTarget;
-use crate::targets::JsTestRunner;
-use crate::testcompare::{self, Comparison};
-use crate::theme::{self, metrics};
+use crate::exec::links::FileTarget;
+use crate::exec::targets::JsTestRunner;
+use crate::lang::web::jsrecords;
+use crate::testing::testcompare::{self, Comparison};
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::component::ActiveTheme as _;
@@ -260,7 +260,7 @@ impl Results {
 
     /// The last result of a gutter target: failed when any test whose path ends with `path` failed, else passed.
     pub fn state_of(&self, path: &[String]) -> Option<Status> {
-        self.state_where(|p| p.ends_with(path) || crate::python::pytest_group_of(p, path))
+        self.state_where(|p| p.ends_with(path) || crate::lang::py::python::pytest_group_of(p, path))
     }
 
     /// The last result of the tests `covers` accepts: failed when any of them failed, else passed.
@@ -280,7 +280,7 @@ impl Results {
     /// the same name, so a result located in another file than `file` is not theirs.
     pub fn minitest_state(&self, names: &Regex, file: &Path) -> Option<Status> {
         self.state_where(|path| {
-            crate::minitest::covers(names, path)
+            crate::lang::ruby::minitest::covers(names, path)
                 && self
                     .find(path)
                     .and_then(|i| self.nodes[i].location.as_ref())
@@ -591,12 +591,12 @@ pub enum Framework {
     NodeTest,
     Mocha,
     Jasmine,
-    /// `python -m unittest` / `-m doctest` through the IDE's reporters (`crate::python::RecordsParser`).
+    /// `python -m unittest` / `-m doctest` through the IDE's reporters (`crate::lang::py::python::RecordsParser`).
     Records,
     Ruby,
     Swift,
     Xcode,
-    Cpp(crate::cpptests::CppFramework),
+    Cpp(crate::lang::native::cpptests::CppFramework),
     /// PHPUnit and Pest.
     Php,
     Dotnet,
@@ -625,21 +625,22 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
     if config.kind == "xcode-test" {
         return Some(Framework::Xcode);
     }
-    if config.kind == crate::run::unity::TEST {
+    if config.kind == crate::exec::run::unity::TEST {
         return Some(Framework::Unity);
     }
-    if crate::swifttest::is_test_run(config) {
+    if crate::lang::native::swifttest::is_test_run(config) {
         return Some(Framework::Swift);
     }
-    if crate::phptests::is_test_run(config) {
+    if crate::lang::php::phptests::is_test_run(config) {
         return Some(Framework::Php);
     }
-    if crate::dotnettests::is_test_run(config) {
+    if crate::lang::dotnet::dotnettests::is_test_run(config) {
         return Some(Framework::Dotnet);
     }
-    let runner = config.extras.test_runner.as_deref().and_then(crate::cpptests::CppFramework::from_runner);
+    let runner =
+        config.extras.test_runner.as_deref().and_then(crate::lang::native::cpptests::CppFramework::from_runner);
     let ctest = std::path::Path::new(&config.command).file_stem().is_some_and(|s| s == "ctest");
-    if let Some(f) = runner.or(ctest.then_some(crate::cpptests::CppFramework::Ctest)) {
+    if let Some(f) = runner.or(ctest.then_some(crate::lang::native::cpptests::CppFramework::Ctest)) {
         return Some(Framework::Cpp(f));
     }
     // A `package.json` script names its runner only in package.json: detection records it.
@@ -671,7 +672,7 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         "gradle" | "maven" | "junit" => return Some(Framework::Jvm),
         "sbt" => return Some(Framework::Sbt),
         "unittest" | "doctest" => return Some(Framework::Records),
-        "python" if crate::python::reports_records(config) => return Some(Framework::Records),
+        "python" if crate::lang::py::python::reports_records(config) => return Some(Framework::Records),
         "ruby" | "rake" | "rspec" => return Some(Framework::Ruby),
         // Builds, installs and starts an app: Gradle runs no tests there.
         "android" => return None,
@@ -705,17 +706,17 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
 /// (a terminal, an old Minitest) is read from. Catch2 reports through its TeamCity reporter and doctest with durations.
 pub fn with_reporting(mut config: RunConfig) -> RunConfig {
     match framework_of(&config) {
-        Some(Framework::Pytest) => return crate::python::pytest_verbose(config),
-        Some(Framework::Records) => return crate::python::with_reporter(config),
+        Some(Framework::Pytest) => return crate::lang::py::python::pytest_verbose(config),
+        Some(Framework::Records) => return crate::lang::py::python::with_reporter(config),
         Some(Framework::Ruby) if config.is_test && !is_rspec(&config) => return ruby_verbose(config),
-        Some(Framework::Php) => return crate::phptests::with_teamcity(config),
+        Some(Framework::Php) => return crate::lang::php::phptests::with_teamcity(config),
         _ => {}
     }
     if framework_of(&config) == Some(Framework::Swift) {
-        return crate::swifttest::with_event_stream(config);
+        return crate::lang::native::swifttest::with_event_stream(config);
     }
     if let Some(Framework::Cpp(f)) = framework_of(&config) {
-        config.args = crate::cpptests::reporting_args(f, &config.args);
+        config.args = crate::lang::native::cpptests::reporting_args(f, &config.args);
         return config;
     }
     if let Some(runner) = records_runner(&config) {
@@ -828,7 +829,7 @@ fn js_runner(config: &RunConfig, root: Option<&Path>) -> Option<JsTestRunner> {
     if script.contains(['&', '|', ';', '<', '>', '`', '(', '\n', '\r']) {
         return None;
     }
-    crate::targets::script_runner(script)
+    crate::exec::targets::script_runner(script)
 }
 
 /// A Jest or Vitest run prints its own JSON report on stdout for the test tree, the console keeping its usual output:
@@ -838,7 +839,7 @@ fn js_runner(config: &RunConfig, root: Option<&Path>) -> Option<JsTestRunner> {
 pub fn with_report(mut config: RunConfig, root: Option<&std::path::Path>) -> RunConfig {
     if framework_of(&config) == Some(Framework::Dotnet) {
         let dir = run_dir(config.cwd.as_deref(), root);
-        return crate::dotnettests::with_report(config, dir.as_deref());
+        return crate::lang::dotnet::dotnettests::with_report(config, dir.as_deref());
     }
     if framework_of(&config) != Some(Framework::Js) || js_report(&config).is_some() {
         return config;
@@ -900,7 +901,7 @@ pub fn parser_in(config: &RunConfig, dir: Option<PathBuf>) -> Box<dyn LineParser
         Some(Framework::Go) => Box::<GoParser>::default(),
         Some(Framework::Pytest) => Box::<PytestParser>::default(),
         Some(Framework::Jvm) => Box::<JvmParser>::default(),
-        Some(Framework::Sbt) => Box::<crate::sbttest::SbtParser>::default(),
+        Some(Framework::Sbt) => Box::<crate::lang::jvm::sbttest::SbtParser>::default(),
         Some(Framework::Js) if js_report(config).is_some() => {
             let flag = config.args.iter().rposition(|a| a == "-t" || a == "--testNamePattern");
             let inline = config.args.iter().rev().find_map(|a| a.strip_prefix("--testNamePattern="));
@@ -909,13 +910,13 @@ pub fn parser_in(config: &RunConfig, dir: Option<PathBuf>) -> Box<dyn LineParser
         }
         Some(Framework::Js) => Box::<JsParser>::default(),
         Some(Framework::NodeTest | Framework::Mocha | Framework::Jasmine) => Box::<jsrecords::RecordsParser>::default(),
-        Some(Framework::Records) => Box::<crate::python::RecordsParser>::default(),
+        Some(Framework::Records) => Box::<crate::lang::py::python::RecordsParser>::default(),
         Some(Framework::Ruby) => Box::<RubyParser>::default(),
-        Some(Framework::Xcode) => Box::new(crate::run::xcresult::Console),
-        Some(Framework::Swift) => Box::new(crate::swifttest::TestParser::new(dir)),
-        Some(Framework::Cpp(f)) => crate::cpptests::parser(f),
-        Some(Framework::Php) => Box::<crate::phptests::PhpParser>::default(),
-        Some(Framework::Dotnet) => Box::<crate::dotnettests::TrxParser>::default(),
+        Some(Framework::Xcode) => Box::new(crate::exec::run::xcresult::Console),
+        Some(Framework::Swift) => Box::new(crate::lang::native::swifttest::TestParser::new(dir)),
+        Some(Framework::Cpp(f)) => crate::lang::native::cpptests::parser(f),
+        Some(Framework::Php) => Box::<crate::lang::php::phptests::PhpParser>::default(),
+        Some(Framework::Dotnet) => Box::<crate::lang::dotnet::dotnettests::TrxParser>::default(),
         Some(Framework::Unity) => Box::new(NoParser),
         _ => Box::<CargoParser>::default(),
     }
@@ -2223,7 +2224,7 @@ fn rerun_failed_once(
     let failed: Vec<&Vec<String>> = failed.iter().filter(|p| !p.is_empty()).collect();
     let args = match framework_of(config)? {
         Framework::Cargo => return rerun_cargo(config, failed),
-        Framework::Unity => return crate::run::unity::with_tests(config, &failed),
+        Framework::Unity => return crate::exec::run::unity::with_tests(config, &failed),
         Framework::Go => go_args(&config.args, &failed)?,
         Framework::Pytest => {
             let ids = unique(failed.iter().map(|p| pytest_node_id(p)));
@@ -2233,18 +2234,18 @@ fn rerun_failed_once(
             let (args, env) = jvm_args(config, &failed, kotest)?;
             return Some(RunConfig { args, env, ..config.clone() });
         }
-        Framework::Sbt => crate::sbttest::rerun_args(&config.args, &failed)?,
+        Framework::Sbt => crate::lang::jvm::sbttest::rerun_args(&config.args, &failed)?,
         Framework::Js => js_args(config, &failed)?,
         Framework::NodeTest => return rerun_node_test(config, &failed),
         Framework::Mocha => mocha_args(config, &failed)?,
         Framework::Jasmine => jasmine_args(config, &failed)?,
-        Framework::Records => crate::python::rerun_args(&config.args, &failed)?,
+        Framework::Records => crate::lang::py::python::rerun_args(&config.args, &failed)?,
         Framework::Ruby => ruby_args(config, &failed)?,
-        Framework::Xcode => crate::run::xcresult::rerun_args(&config.args, &failed)?,
-        Framework::Swift => crate::swifttest::rerun_args(&config.args, &failed)?,
-        Framework::Cpp(f) => crate::cpptests::rerun_args(f, &config.args, &failed)?,
-        Framework::Php => crate::phptests::rerun_args(&config.command, &config.args, &failed)?,
-        Framework::Dotnet => crate::dotnettests::rerun_args(&config.args, &failed)?,
+        Framework::Xcode => crate::exec::run::xcresult::rerun_args(&config.args, &failed)?,
+        Framework::Swift => crate::lang::native::swifttest::rerun_args(&config.args, &failed)?,
+        Framework::Cpp(f) => crate::lang::native::cpptests::rerun_args(f, &config.args, &failed)?,
+        Framework::Php => crate::lang::php::phptests::rerun_args(&config.command, &config.args, &failed)?,
+        Framework::Dotnet => crate::lang::dotnet::dotnettests::rerun_args(&config.args, &failed)?,
     };
     Some(RunConfig { args, ..config.clone() })
 }
@@ -2398,7 +2399,7 @@ fn is_kotest(config: &RunConfig, path: &[String], kotest: &std::collections::BTr
 /// The `kotest_filter_tests` pattern of a failed Kotest test's path (spec first).
 fn kotest_pattern(path: &[String]) -> String {
     let names: Vec<String> = path[1..].iter().map(|n| kotest_name(n).to_owned()).collect();
-    crate::targets::kotest_filter(&names)
+    crate::exec::targets::kotest_filter(&names)
 }
 
 /// A Kotest test's name in its path: the log shows BehaviorSpec's with their keyword (`Given: an order`).
@@ -2440,7 +2441,8 @@ fn jvm_args(
         let mut specs: Vec<String> = Vec::new();
         for class in unique(tests.iter().map(|t| t.0.clone())) {
             let methods =
-                unique(tests.iter().filter(|t| t.0 == class).map(|t| crate::spock::maven_filter(&t.1))).join("+");
+                unique(tests.iter().filter(|t| t.0 == class).map(|t| crate::lang::jvm::spock::maven_filter(&t.1)))
+                    .join("+");
             specs.push(format!("{class}#{methods}"));
         }
         specs.extend(classes.into_iter().filter(|c| !tests.iter().any(|t| &t.0 == c)));
@@ -2448,7 +2450,9 @@ fn jvm_args(
         args.push(format!("-Dtest={}", specs.join(",")));
         return Some((args, env));
     }
-    let filters = unique(tests.iter().map(|t| format!("{}.{}", t.0, crate::spock::gradle_filter(&t.1))).chain(classes));
+    let filters = unique(
+        tests.iter().map(|t| format!("{}.{}", t.0, crate::lang::jvm::spock::gradle_filter(&t.1))).chain(classes),
+    );
     let args = drop_flag(&config.args, &["--tests"])
         .into_iter()
         .chain(filters.into_iter().flat_map(|f| ["--tests".to_owned(), f]))
@@ -2769,7 +2773,7 @@ pub struct Shared {
 }
 
 /// The longest unfinished line the test tree keeps: a longer one is dropped up to its end.
-pub const MAX_LINE: usize = crate::swifttest::MAX_RECORD;
+pub const MAX_LINE: usize = crate::lang::native::swifttest::MAX_RECORD;
 
 pub type Feed = Arc<Mutex<Shared>>;
 
@@ -2885,7 +2889,7 @@ impl Shared {
 pub fn gradle_test_modules(config: &RunConfig, cwd: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     // Another runner's run in the same folder would take the reports a Gradle run left there.
-    if !crate::jvmagent::is_gradle(config) {
+    if !crate::lang::jvm::jvmagent::is_gradle(config) {
         return out;
     }
     // The tasks: `:app:test` is the module `app`, a bare `test` the build itself; flags and their values are not.
@@ -3203,7 +3207,7 @@ impl TestPanel {
     }
 
     /// Asks where to save, then writes the report.
-    fn export(&mut self, format: crate::testexport::Format, cx: &mut Context<Self>) {
+    fn export(&mut self, format: crate::testing::testexport::Format, cx: &mut Context<Self>) {
         self.export_menu = None;
         let (name, cwd) = {
             let f = self.feed.lock().unwrap();
@@ -3216,8 +3220,12 @@ impl TestPanel {
         cx.spawn(async move |_, _| {
             let Ok(Ok(Some(path))) = asked.await else { return };
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let info = crate::testexport::Info { name: &name, cwd: &cwd, date: crate::testexport::date(secs) };
-            let body = crate::testexport::render(format, &feed.lock().unwrap().results, &info);
+            let info = crate::testing::testexport::Info {
+                name: &name,
+                cwd: &cwd,
+                date: crate::testing::testexport::date(secs),
+            };
+            let body = crate::testing::testexport::render(format, &feed.lock().unwrap().results, &info);
             ide_vfs::replace_file_bytes(&path, body.as_bytes()).ok();
         })
         .detach();
@@ -3237,19 +3245,19 @@ impl TestPanel {
     }
 
     pub fn navigates_on_click(&self) -> bool {
-        crate::session::ui_load(&self.data, NAVIGATE_ON_CLICK).unwrap_or(false)
+        crate::app::session::ui_load(&self.data, NAVIGATE_ON_CLICK).unwrap_or(false)
     }
 
     fn toggle_navigate_on_click(&mut self, cx: &mut Context<Self>) {
-        crate::session::ui_store(&self.data, NAVIGATE_ON_CLICK, &!self.navigates_on_click());
+        crate::app::session::ui_store(&self.data, NAVIGATE_ON_CLICK, &!self.navigates_on_click());
         cx.notify();
     }
 
     fn options_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let at = self.options_menu?;
         let (pick, close) = (cx.entity(), cx.entity());
-        let rows = [crate::ctxpop::Row::item(0, "Navigate with Single Click").active(self.navigates_on_click())];
-        let menu = crate::ctxpop::menu(
+        let rows = [crate::ui::ctxpop::Row::item(0, "Navigate with Single Click").active(self.navigates_on_click())];
+        let menu = crate::ui::ctxpop::menu(
             "tests-options-menu",
             at,
             &rows,
@@ -3275,7 +3283,7 @@ impl TestPanel {
 
     /// The right-click menu of a row: the executors the run's configuration has, for this row's tests only.
     fn row_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::ctxpop::Row;
+        use crate::ui::ctxpop::Row;
         const JUMP: usize = 4;
         const DIFF: usize = 5;
         const LAUNCHES: [Launch; 4] = [Launch::Run, Launch::Debug, Launch::Coverage, Launch::Profile];
@@ -3290,10 +3298,10 @@ impl TestPanel {
         let (on, single) = (runs > 0, runs == 1);
         let mut rows =
             vec![Row::item(0, format!("Run '{name}'")).when(on), Row::item(1, format!("Debug '{name}'")).when(single)];
-        if crate::coverage::supports(&self.config) {
+        if crate::exec::coverage::supports(&self.config) {
             rows.push(Row::item(2, format!("Run '{name}' with Coverage")).when(single));
         }
-        if crate::profiler::supports(&self.config) {
+        if crate::exec::profiler::supports(&self.config) {
             rows.push(Row::item(3, format!("Profile '{name}'")).when(single));
         }
         rows.push(Row::Sep);
@@ -3304,7 +3312,7 @@ impl TestPanel {
             Row::item(JUMP, "Jump to Source").when(self.source_of(i).is_some() || self.jvm_test_of(i).is_some())
         ]);
         let (pick, close) = (cx.entity(), cx.entity());
-        let menu = crate::ctxpop::menu(
+        let menu = crate::ui::ctxpop::menu(
             "tests-row-menu",
             at,
             &rows,
@@ -3350,7 +3358,7 @@ impl TestPanel {
         let feed = self.feed.lock().unwrap();
         let node = feed.results.get(i)?;
         // A pytest test that did not fail has no line in the output: its `def`.
-        node.location.clone().or_else(|| crate::python::pytest_declaration(&node.path, &feed.cwd))
+        node.location.clone().or_else(|| crate::lang::py::python::pytest_declaration(&node.path, &feed.cwd))
     }
 
     fn jvm_test_of(&self, i: usize) -> Option<(String, Option<String>)> {
@@ -3466,7 +3474,7 @@ impl Render for TestPanel {
                 button(
                     "tests-expand",
                     "expand-all",
-                    &crate::ctxmenu::tip("Expand All", &ExpandAll, cx),
+                    &crate::shell::ctxmenu::tip("Expand All", &ExpandAll, cx),
                     false,
                     true,
                     cx,
@@ -3477,7 +3485,7 @@ impl Render for TestPanel {
                 button(
                     "tests-collapse",
                     "collapse-all",
-                    &crate::ctxmenu::tip("Collapse All", &CollapseAll, cx),
+                    &crate::shell::ctxmenu::tip("Collapse All", &CollapseAll, cx),
                     false,
                     true,
                     cx,
@@ -3499,10 +3507,10 @@ impl Render for TestPanel {
                 ),
             );
         let export_menu = self.export_menu.map(|at| {
-            use crate::testexport::Format;
+            use crate::testing::testexport::Format;
             let (pick, close) = (cx.entity(), cx.entity());
-            let rows = [crate::ctxpop::Row::item(0, "HTML"), crate::ctxpop::Row::item(1, "XML")];
-            crate::ctxpop::menu(
+            let rows = [crate::ui::ctxpop::Row::item(0, "HTML"), crate::ui::ctxpop::Row::item(1, "XML")];
+            crate::ui::ctxpop::menu(
                 "tests-export-menu",
                 at,
                 &rows,
@@ -4272,7 +4280,7 @@ mod tests {
         ] {
             let json = serde_json::json!({"scripts": {"test": script}});
             std::fs::write(dir.path().join("package.json"), json.to_string()).unwrap();
-            assert_eq!(crate::targets::js_runner(&file), Some(runner), "{script}");
+            assert_eq!(crate::exec::targets::js_runner(&file), Some(runner), "{script}");
             let reported = with_report(run.clone(), Some(dir.path()));
             assert_eq!(js_report(&reported), mark, "{script}");
         }
@@ -5009,7 +5017,7 @@ test_a.py::test_skip PASSED                                              [100%]
         let dir = run_dir(config.cwd.as_deref(), Some(&package));
         let (feed, _wake) = Shared::in_dir(&config, dir.as_deref());
         let mut shared = feed.lock().unwrap();
-        shared.push(include_str!("../tests/fixtures/swift-test-linux.txt"));
+        shared.push(include_str!("../../tests/fixtures/swift-test-linux.txt"));
         shared.finish(Some(1));
         let xc = ["TallyTests", "TallyXCTests", "testTotalAddsPrices"].map(String::from);
         let st = ["TallyTests", "TallySuite", "addsPrices()"].map(String::from);

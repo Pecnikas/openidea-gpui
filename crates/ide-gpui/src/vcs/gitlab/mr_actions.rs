@@ -3,7 +3,7 @@
 //! auto-merge, and mark it as draft or ready.
 
 use super::mr::MrPanel;
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Selectable as _;
 use gpui_kit::component::Sizable as _;

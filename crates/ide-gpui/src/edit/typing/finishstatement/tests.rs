@@ -1,5 +1,5 @@
 use super::{by_text, by_tree, complete, scan};
-use crate::actions::Sel;
+use crate::edit::actions::Sel;
 
 /// The text after `f` at the caret `|` of `marked`, with the caret in it.
 fn run(

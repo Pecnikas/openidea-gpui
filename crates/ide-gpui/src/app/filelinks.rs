@@ -2,8 +2,8 @@
 //! until it is switched on in Settings; a request that comes from a web page asks first.
 
 use crate::backend::Backend;
-use crate::prompt::{Choice, Prompt};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Prompt};
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
 use gpui_kit::{App, Global};
@@ -128,7 +128,7 @@ fn answer(ask: Ask, cx: &mut App) {
                 let values = [("source", source.as_str()), ("file", place.as_str())];
                 let prompt = Prompt {
                     title: "Open File from a Web Page".into(),
-                    body: crate::locale::messages("{source} asks to open {file}.", &values),
+                    body: crate::app::locale::messages("{source} asks to open {file}.", &values),
                     input: None,
                     choices: vec![
                         Choice::cancel(),

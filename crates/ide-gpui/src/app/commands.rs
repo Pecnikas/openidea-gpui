@@ -1,6 +1,6 @@
 //! What the command line and the optional command file ask for: windows with folders, files as tabs.
 
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
 use gpui_kit::{App, AsyncApp, WeakEntity};
 use std::path::{Path, PathBuf};
 use std::time::Duration;

@@ -49,7 +49,9 @@ fn methods(text: &str) -> Vec<Method> {
         out
     };
     let python = ide_core::LanguageId::new("python");
-    crate::literals::SYNTAX.with_parsed(&python, text, &|| false, |p| collect(p.tree.root_node())).unwrap_or_default()
+    crate::edit::literals::SYNTAX
+        .with_parsed(&python, text, &|| false, |p| collect(p.tree.root_node()))
+        .unwrap_or_default()
 }
 
 /// The names to look for on the other side, best first, and the classes that may hold them.

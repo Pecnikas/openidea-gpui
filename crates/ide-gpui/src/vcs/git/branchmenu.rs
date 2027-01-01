@@ -1,9 +1,9 @@
 //! The per-branch menu shared by the branch popup and the branches pane of the log.
 
 use super::{Git, GitEvent};
-use crate::ctxpop::Row;
-use crate::difftab::ChainFile;
 use crate::plugins::ui;
+use crate::ui::ctxpop::Row;
+use crate::vcs::difftab::ChainFile;
 use gpui_kit::*;
 use ide_core::RequestId;
 use ide_host::ops::Channel;
@@ -43,14 +43,14 @@ pub fn rows(b: &Branch, current: Option<&str>, favorite: bool) -> Vec<Row> {
     let cur = current.unwrap_or("HEAD");
     let mut rows = vec![
         Row::item(CHECKOUT, "Checkout").when(!b.current),
-        Row::item(NEW_FROM, crate::locale::message("New Branch from '{branch}'\u{2026}", "branch", &b.name)),
-        Row::item(NEW_WORKTREE, crate::locale::message("New Worktree from '{branch}'\u{2026}", "branch", &b.name)),
+        Row::item(NEW_FROM, crate::app::locale::message("New Branch from '{branch}'\u{2026}", "branch", &b.name)),
+        Row::item(NEW_WORKTREE, crate::app::locale::message("New Worktree from '{branch}'\u{2026}", "branch", &b.name)),
         Row::Sep,
-        Row::item(COMPARE, crate::locale::message("Compare with '{current}'", "current", cur))
+        Row::item(COMPARE, crate::app::locale::message("Compare with '{current}'", "current", cur))
             .when(!b.current && current.is_some()),
         Row::item(
             REBASE,
-            crate::locale::messages(
+            crate::app::locale::messages(
                 "Rebase '{current}' onto '{branch}'\u{2026}",
                 &[("current", cur), ("branch", &b.name)],
             ),
@@ -58,7 +58,7 @@ pub fn rows(b: &Branch, current: Option<&str>, favorite: bool) -> Vec<Row> {
         .when(!b.current && current.is_some()),
         Row::item(
             MERGE,
-            crate::locale::messages("Merge '{branch}' into '{current}'", &[("branch", &b.name), ("current", cur)]),
+            crate::app::locale::messages("Merge '{branch}' into '{current}'", &[("branch", &b.name), ("current", cur)]),
         )
         .when(!b.current && current.is_some()),
         Row::Sep,
@@ -222,7 +222,7 @@ impl Git {
         self.exec(label, task, cx, move |this, results, cx| {
             let (mut done, mut failed) = (Vec::new(), Vec::new());
             for r in results {
-                let say = |text: &str| crate::locale::message(text, "name", &r.branch);
+                let say = |text: &str| crate::app::locale::message(text, "name", &r.branch);
                 match r.status {
                     BranchUpdateStatus::Updated => done.push(say("Updated {name}")),
                     BranchUpdateStatus::UpToDate => done.push(say("{name} is up to date")),
@@ -257,7 +257,7 @@ impl Git {
         self.compare_side(true, cx);
         let workspace = self.workspace.clone();
         window.defer(cx, move |_, cx| {
-            workspace.update(cx, |w, cx| w.show_tool(crate::workspace::ToolId::Git, cx)).ok();
+            workspace.update(cx, |w, cx| w.show_tool(crate::shell::workspace::ToolId::Git, cx)).ok();
         });
     }
 
@@ -280,7 +280,7 @@ impl Git {
             }
             "git-act-commit" => {
                 window.defer(cx, move |_, cx| {
-                    workspace.update(cx, |w, cx| w.show_tool(crate::workspace::ToolId::Commit, cx)).ok();
+                    workspace.update(cx, |w, cx| w.show_tool(crate::shell::workspace::ToolId::Commit, cx)).ok();
                 });
             }
             "git-act-sync" => self.show_sync(true, window, cx),
@@ -321,7 +321,7 @@ impl Git {
             let result = task.await;
             this.update(cx, |this, cx| match result {
                 Ok(files) if files.is_empty() => this.done(
-                    crate::locale::messages(
+                    crate::app::locale::messages(
                         "No differences between {other} and {current}",
                         &[("other", &other), ("current", &current)],
                     ),

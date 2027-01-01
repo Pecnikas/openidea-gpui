@@ -1,7 +1,7 @@
 //! View Options of the Database tree: the order of a schema's tables and views, and groups of names that start the same.
 
 use super::*;
-use crate::ctxpop::{self, Row as MenuRow};
+use crate::ui::ctxpop::{self, Row as MenuRow};
 use std::cmp::Ordering;
 
 const NATURAL_KEY: &str = "db-natural-order";
@@ -16,7 +16,7 @@ pub(super) struct ViewOptions {
 impl ViewOptions {
     /// What was picked last, else natural order and no groups.
     pub(super) fn load(data: &Path) -> Self {
-        let on = |key: &str, default: bool| crate::session::ui_load(data, key).unwrap_or(default);
+        let on = |key: &str, default: bool| crate::app::session::ui_load(data, key).unwrap_or(default);
         Self { natural: on(NATURAL_KEY, true), by_prefix: on(PREFIX_KEY, false), menu: None }
     }
 }
@@ -100,7 +100,7 @@ impl DatabasePanel {
     /// Schema Objects by Prefix.
     pub fn toggle_prefix_groups(&mut self, cx: &mut Context<Self>) {
         self.view.by_prefix = !self.view.by_prefix;
-        crate::session::ui_store(&self.backend.dirs.data, PREFIX_KEY, &self.view.by_prefix);
+        crate::app::session::ui_store(&self.backend.dirs.data, PREFIX_KEY, &self.view.by_prefix);
         // What was open or selected stays in sight: a group around it opens, and one that is gone gives way to its schema.
         let kept: Vec<Node> = self.expanded.iter().chain(&self.selected).cloned().collect();
         for node in kept {
@@ -125,7 +125,7 @@ impl DatabasePanel {
     /// Use Natural Order When Sorting: `t2` before `t10`, ignoring case, instead of the order of the database.
     pub fn toggle_natural_order(&mut self, cx: &mut Context<Self>) {
         self.view.natural = !self.view.natural;
-        crate::session::ui_store(&self.backend.dirs.data, NATURAL_KEY, &self.view.natural);
+        crate::app::session::ui_store(&self.backend.dirs.data, NATURAL_KEY, &self.view.natural);
         if self.view.natural {
             let tables = std::mem::take(&mut self.tables);
             self.tables = tables.into_iter().map(|(k, t)| (k, self.arrange(t))).collect();
@@ -229,10 +229,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let natural = || ViewOptions::load(dir.path()).natural;
         assert!(natural(), "nothing stored");
-        crate::session::ui_store(dir.path(), "db-table-sizes", &true);
+        crate::app::session::ui_store(dir.path(), "db-table-sizes", &true);
         assert!(natural(), "stored by a version without the option");
         for picked in [false, true] {
-            crate::session::ui_store(dir.path(), NATURAL_KEY, &picked);
+            crate::app::session::ui_store(dir.path(), NATURAL_KEY, &picked);
             assert_eq!(natural(), picked);
         }
     }

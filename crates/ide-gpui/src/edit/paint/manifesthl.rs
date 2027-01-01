@@ -1,7 +1,7 @@
 //! Highlighting of dependency and build files: the grammar of the file (JSON, TOML, Kotlin) with the packages, versions
 //! and commands in it coloured on their own. What those parts are is `ide_formats::manifests`'.
 
-use crate::paintedhl::painted_factory;
+use crate::edit::paint::paintedhl::painted_factory;
 use gpui_kit::component::highlighter::input_highlighter_factory;
 use gpui_kit::component::input::{
     EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, InputHighlighterFactory, Rope,
@@ -67,12 +67,12 @@ fn name_of(role: Role) -> &'static str {
 }
 
 /// What paints a script that a language server answers for too: its tokens leave these words alone (`hints.rs`).
-pub fn painter(language: &str, path: &Path) -> Option<crate::paintedhl::Painter> {
+pub fn painter(language: &str, path: &Path) -> Option<crate::edit::paint::paintedhl::Painter> {
     let script = language == "kotlin" && Manifest::of(path) == Some(Manifest::GradleKotlin);
-    script.then(|| std::sync::Arc::new(gradle_kotlin) as crate::paintedhl::Painter)
+    script.then(|| std::sync::Arc::new(gradle_kotlin) as crate::edit::paint::paintedhl::Painter)
 }
 
-fn gradle_kotlin(text: &str) -> crate::paintedhl::Paints {
+fn gradle_kotlin(text: &str) -> crate::edit::paint::paintedhl::Paints {
     let found = Manifest::GradleKotlin.paints(text).into_iter();
     found.map(|(span, role)| (span, name_of(role))).collect()
 }
@@ -243,7 +243,7 @@ mod tests {
         for (id, marked, extension, property, argument) in
             [("dark", 0xb3ae60, 0x57aaf7, 0xc77dbb, 0x56c1d6), ("light", 0x800000, 0x00627a, 0x871094, 0x4a86e8)]
         {
-            let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
+            let theme = crate::ui::theme::config_of(id, false).highlight.expect("highlight").syntax;
             for (role, colour, italic) in [
                 (Role::Marked, marked, false),
                 (Role::Extension, extension, true),
@@ -266,7 +266,7 @@ mod tests {
     fn gradle_scripts_match_the_table_of_idea() {
         let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let table = std::fs::read_to_string(crate_dir.join("tests/idea_colours/gradle.tsv")).unwrap();
-        crate::syntax::register_grammars();
+        crate::edit::paint::syntax::register_grammars();
         let hex = |c: gpui_kit::Hsla| {
             let c = gpui_kit::Rgba::from(c);
             let part = |v: f32| (v * 255.).round() as u8;
@@ -300,7 +300,7 @@ mod tests {
                 None => None,
             };
             for (id, want) in [("dark", dark), ("light", light)] {
-                let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
+                let theme = crate::ui::theme::config_of(id, false).highlight.expect("highlight").syntax;
                 let style = name.as_deref().and_then(|name| theme.style_in(language, name)).unwrap_or_default();
                 let fonts: Vec<&str> = want.split(' ').collect();
                 let shown = style.color.map_or("text".to_owned(), hex);
@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn a_group_is_told_from_what_is_beside_it() {
         for (id, background) in [("dark", 0x191a1c), ("light", 0xffffff)] {
-            let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
+            let theme = crate::ui::theme::config_of(id, false).highlight.expect("highlight").syntax;
             let colour = |role| theme.style(name_of(role)).and_then(|s| s.color).expect("a colour");
             let group = colour(Role::Group);
             for other in [Role::Package, Role::Text, Role::Version, Role::Field, Role::Extension] {
@@ -375,7 +375,7 @@ mod tests {
             Argument,
         ];
         for id in ["light", "dark", "dark-hc", "solarized-light", "solarized-dark"] {
-            let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
+            let theme = crate::ui::theme::config_of(id, false).highlight.expect("highlight").syntax;
             for role in roles {
                 assert!(theme.style(name_of(role)).is_some_and(|s| s.color.is_some()), "{role:?} in {id}");
             }

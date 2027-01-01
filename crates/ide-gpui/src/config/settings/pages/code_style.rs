@@ -1,6 +1,6 @@
 //! Editor › Code Style (General, Formatter and the per-language Tabs and Indents; web: `pages/editor/codeStyle.tsx`).
 
-use crate::settings::{Opt, PageSpec, Section, groups};
+use crate::config::settings::{Opt, PageSpec, Section, groups};
 
 /// Languages with a Code Style page of their own: id, name.
 const LANGUAGES: &[(&str, &str)] = &[
@@ -31,7 +31,7 @@ const SQL_UNSET: &[(&str, &str)] = &[
 ];
 
 /// The value an option shows while the settings have none for it.
-pub(in crate::settings) fn unset(key: &str) -> serde_json::Value {
+pub(in crate::config::settings) fn unset(key: &str) -> serde_json::Value {
     let Some(field) = key.strip_prefix(SQL) else { return serde_json::Value::Null };
     if field == "alignColumns" {
         return true.into();

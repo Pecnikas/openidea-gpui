@@ -2,11 +2,11 @@
 //! `ReplaceWith`, listed in the edit preview with the lines before and after. What cannot be migrated safely stays
 //! unchecked with its reason. Applying is one undo step: the first affected file is opened so its editor owns the undo.
 
+use crate::app::locale;
 use crate::backend::Backend;
-use crate::editpreview::{self, Handlers, Row, Spec};
-use crate::locale;
-use crate::prompt::Level;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::editpreview::{self, Handlers, Row, Spec};
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::IpcPath;
 use ide_host::ops;

@@ -164,7 +164,7 @@ async fn super_methods_of(host: &Host, root: &Path, id: ide_core::DocId, row: u3
     let mut found = Vec::new();
     while Instant::now() < deadline && found.is_empty() {
         let items = ops::doc::doc_outline(host, WINDOW, id).await.unwrap();
-        let outline = ide_gpui::outline::Outline::new(&items);
+        let outline = ide_gpui::edit::paint::outline::Outline::new(&items);
         let chain = outline.chain(row);
         println!("chain {:?}", chain.iter().map(|i| outline.node(*i).name.clone()).collect::<Vec<_>>());
         if let [.., owner, method] = chain.as_slice() {
@@ -194,7 +194,7 @@ async fn super_methods_of(host: &Host, root: &Path, id: ide_core::DocId, row: u3
                     ))
                     .collect::<Vec<_>>())
             );
-            found = ide_gpui::hints::super_methods(host, WINDOW, DocId(id.0), Pos::new(at.0, at.1), &name)
+            found = ide_gpui::code::hints::super_methods(host, WINDOW, DocId(id.0), Pos::new(at.0, at.1), &name)
                 .await
                 .unwrap_or_default();
         }

@@ -2,8 +2,8 @@
 //! Rails app, plain `irb` without a Gemfile) in a Run tab on a terminal, so IRB's own history and completion work.
 //! Restart and Stop are the Run window's. Execute Selection in IRB Console sends the selection, or the caret's line,
 //! from a Ruby editor, starting the console first when it is not running; the focus stays in the editor.
-use crate::editor::DocView;
-use crate::workspace::{ToolId, Workspace};
+use crate::edit::editor::DocView;
+use crate::shell::workspace::{ToolId, Workspace};
 use gpui_kit::*;
 use ide_run::RunConfig;
 use std::path::Path;

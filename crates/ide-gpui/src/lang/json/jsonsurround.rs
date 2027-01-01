@@ -1,7 +1,7 @@
 //! What Surround With wraps in JSON: whole values or properties, without the commas around them, in an object, an array
 //! or a string.
 
-use crate::templates::{Entry, Var};
+use crate::edit::snippets::templates::{Entry, Var};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -152,7 +152,7 @@ pub fn entries(kind: Kind) -> Vec<Entry> {
     all.zip('1'..)
         .map(|((id, label, body), mnemonic)| Entry {
             id: id.into(),
-            label: crate::locale::text(label).to_string(),
+            label: crate::app::locale::text(label).to_string(),
             description: String::new(),
             body: body.into(),
             variables: vec![Var {

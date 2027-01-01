@@ -1,9 +1,9 @@
 //! The overview lane: 12 px right of the text with the web's own 6 px scrollbar thumb and the marks of
 //! problems and changes (editor/core/cm/lanes.ts, theme.ts). A press on a mark goes to it; the thumb is left to the kit.
 
-use crate::decor;
-use crate::editor::DocView;
-use crate::theme;
+use crate::edit::editor::DocView;
+use crate::edit::paint::decor;
+use crate::ui::theme;
 use gpui_kit::base::input::EditorScrollbarContext;
 use gpui_kit::base::{Scrollbar, ScrollbarHandle as _, ScrollbarMode};
 use gpui_kit::component::input::{EditorState, RopeExt as _};
@@ -100,7 +100,7 @@ pub fn click(view: &mut DocView, position: Point<Pixels>, window: &mut Window, c
     let height = f32::from(bounds.size.height);
     let row_y = |offset: usize| {
         let row = state.display_map().buffer_line_to_display_row(text.offset_to_position(offset).line as usize);
-        height * f32::from(crate::viewopts::code_line_height()) * row as f32 / seen.content
+        height * f32::from(crate::shell::viewopts::code_line_height()) * row as f32 / seen.content
     };
     let starts = decor::lane_marks(view, cx);
     let marks: Vec<Range<f32>> = starts.iter().map(|r| row_y(r.start)..row_y(r.end)).collect();

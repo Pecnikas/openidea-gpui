@@ -2,11 +2,11 @@
 //! classes, the modules it depends on and its libraries on the class path. The module is built first, as a launch of it
 //! is. Rerun starts the same `jshell` again; the menu item builds the module once more.
 
-use crate::jvmmodules::{self, JvmModule};
-use crate::locale::{message, messages, text};
-use crate::prompt::Level;
-use crate::quick::{Item, ItemRun};
-use crate::workspace::{ToolId, Workspace};
+use crate::app::locale::{message, messages, text};
+use crate::lang::jvm::jvmmodules::{self, JvmModule};
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::prompt::Level;
+use crate::ui::quick::{Item, ItemRun};
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult};
 use ide_host::ops;
@@ -162,11 +162,13 @@ async fn prepare(
     root: &Path,
     module: &JvmModule,
 ) -> IdeResult<Result<JshellLaunch, String>> {
-    let args = ["-cp", crate::runtypes::CLASSPATH, "jshell"].map(str::to_owned).to_vec();
+    let args = ["-cp", crate::exec::runtypes::CLASSPATH, "jshell"].map(str::to_owned).to_vec();
     let mut application = config(module, "java".to_owned(), args, None);
     application.kind = "application".into();
     application.extras.module = Some(module.dir.clone());
-    let resolved = crate::javarun::resolve(host, window, root, application).await?.map_err(IdeError::unavailable)?;
+    let resolved = crate::lang::jvm::java::javarun::resolve(host, window, root, application)
+        .await?
+        .map_err(IdeError::unavailable)?;
     let info = resolved.info;
     if let Some(hint) = jdk_hint(&info.hints) {
         return Err(IdeError::unavailable(hint.clone()));

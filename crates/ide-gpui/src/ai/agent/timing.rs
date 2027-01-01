@@ -2,8 +2,8 @@
 //! quiet, and the clock times of a message.
 
 use super::AgentPanel;
-use crate::locale;
-use crate::theme::{self, metrics};
+use crate::app::locale;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::*;
 use ide_agent::AgentEntry;
 use jiff::tz::TimeZone;

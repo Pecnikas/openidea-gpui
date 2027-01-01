@@ -1,10 +1,10 @@
 //! New Solution Folder, Rename and Remove in the Solution pane. Only the solution file changes, as one undoable edit;
 //! an open editor's unsaved text is kept.
 
-use crate::locale;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::tree::solution::Place;
-use crate::workspace::Workspace;
+use crate::app::locale;
+use crate::project::tree::solution::Place;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
 use ide_core::text::{FileEdit, Range, TextEdit, WorkspaceEdit};
 use ide_core::{IdeResult, Pos};

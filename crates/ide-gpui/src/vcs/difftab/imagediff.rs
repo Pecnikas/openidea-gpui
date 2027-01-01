@@ -3,7 +3,7 @@
 //! chosen view is remembered. An added or deleted image has
 //! one side only.
 
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use base64::Engine as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState};
@@ -160,7 +160,7 @@ impl ImageDiff {
         data: PathBuf,
         cx: &mut Context<Self>,
     ) -> Self {
-        let mode = crate::session::ui_load(&data, MODE_KEY).unwrap_or(ImageMode::SideBySide);
+        let mode = crate::app::session::ui_load(&data, MODE_KEY).unwrap_or(ImageMode::SideBySide);
         let slider = cx.new(|_| SliderState::new().min(0.).max(100.).step(1.).default_value(50.));
         let sub = cx.subscribe(&slider, |this, _, e: &SliderEvent, cx| {
             let (SliderEvent::Change(v) | SliderEvent::Release(v)) = e;
@@ -224,7 +224,7 @@ impl ImageDiff {
     pub fn set_mode(&mut self, mode: ImageMode, cx: &mut Context<Self>) {
         if mode == ImageMode::SideBySide || self.both() {
             self.mode = mode;
-            crate::session::ui_store(&self.data, MODE_KEY, &mode);
+            crate::app::session::ui_store(&self.data, MODE_KEY, &mode);
             self.compare(cx);
             cx.notify();
         }
@@ -346,9 +346,9 @@ impl Render for ImageDiff {
                     .child(img(mask.clone()).size_full().object_fit(ObjectFit::Contain))
                     .into_any_element(),
                 Some(Mask::Failed(why)) => {
-                    div().text_color(p.fg_muted).child(crate::locale::text(why)).into_any_element()
+                    div().text_color(p.fg_muted).child(crate::app::locale::text(why)).into_any_element()
                 }
-                _ => div().text_color(p.fg_muted).child(crate::locale::text("Loading\u{2026}")).into_any_element(),
+                _ => div().text_color(p.fg_muted).child(crate::app::locale::text("Loading\u{2026}")).into_any_element(),
             },
             _ => div()
                 .w_full()
@@ -370,7 +370,7 @@ impl Render for ImageDiff {
             div().text_color(p.fg_muted).child(text)
         });
         let changed = self.changed_pixels().filter(|_| mode == ImageMode::Difference).map(|n| {
-            let text = crate::locale::message("Changed pixels: {count}", "count", &n.to_string());
+            let text = crate::app::locale::message("Changed pixels: {count}", "count", &n.to_string());
             div().debug_selector(|| "image-changed-pixels".to_owned()).text_color(p.fg_muted).child(text)
         });
         div()

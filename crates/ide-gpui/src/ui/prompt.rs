@@ -1,7 +1,7 @@
 //! Modal questions and the one-line notice. Owned by the workspace but reachable from every view
 //! through its entity, so a view never has to update the workspace while the workspace updates it.
 
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -572,7 +572,7 @@ impl Render for Overlay {
             };
             let id = e.id;
             let actions = e.actions.iter().enumerate().map(|(i, (label, _))| {
-                Button::new(("balloon-action", i)).small().label(crate::locale::text(label)).on_click(cx.listener(
+                Button::new(("balloon-action", i)).small().label(crate::app::locale::text(label)).on_click(cx.listener(
                     move |this, _, window, cx| {
                         this.dismiss_balloon(id, cx);
                         if let Some(run) = this.take_action(id, i) {
@@ -601,7 +601,7 @@ impl Render for Overlay {
                         .flex()
                         .flex_row()
                         .gap_2()
-                        .child(div().flex_1().min_w_0().child(crate::locale::text(&e.text)))
+                        .child(div().flex_1().min_w_0().child(crate::app::locale::text(&e.text)))
                         .child(
                             div()
                                 .id(("balloon-close", id as usize))
@@ -622,8 +622,8 @@ impl Render for Overlay {
         };
         let stack = {
             let cards: Vec<_> = self.balloons().into_iter().map(|e| card(e, cx)).collect();
-            let clear =
-                crate::settings::buttons_top(cx).map_or(px(0.), |top| window.viewport_size().height - top + px(8.));
+            let clear = crate::config::settings::buttons_top(cx)
+                .map_or(px(0.), |top| window.viewport_size().height - top + px(8.));
             div()
                 .absolute()
                 .right(px(78.))
@@ -640,7 +640,7 @@ impl Render for Overlay {
                 let actions = e.actions.iter().enumerate().map(|(i, (label, _))| {
                     Button::new(("log-action", i + id as usize * 100))
                         .small()
-                        .label(crate::locale::text(label))
+                        .label(crate::app::locale::text(label))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if let Some(run) = this.take_action(id, i) {
                                 run(window, cx);
@@ -665,7 +665,7 @@ impl Render for Overlay {
                                 Level::Warning => p.warning,
                                 Level::Info => p.fg,
                             })
-                            .child(div().flex_1().min_w_0().child(crate::locale::text(&e.text)))
+                            .child(div().flex_1().min_w_0().child(crate::app::locale::text(&e.text)))
                             .child(div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(e.time.clone()))
                             .child(
                                 div()
@@ -703,20 +703,22 @@ impl Render for Overlay {
                         .flex()
                         .flex_row()
                         .justify_between()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(crate::locale::text("Notifications")))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(crate::app::locale::text("Notifications")))
                         .child(
                             div()
                                 .id("log-clear")
                                 .debug_selector(|| "log-clear".into())
                                 .cursor_pointer()
                                 .text_color(p.fg_muted)
-                                .child(crate::locale::text("Clear All"))
+                                .child(crate::app::locale::text("Clear All"))
                                 .on_click(cx.listener(|this, _, _, cx| this.clear_log(cx))),
                         ),
                 )
                 .children(rows)
                 .when(self.log.is_empty(), |d| {
-                    d.child(div().px_2().py_1().text_color(p.fg_muted).child(crate::locale::text("No notifications")))
+                    d.child(
+                        div().px_2().py_1().text_color(p.fg_muted).child(crate::app::locale::text("No notifications")),
+                    )
                 })
         });
         let Some(prompt) = &self.prompt else {
@@ -729,7 +731,7 @@ impl Render for Overlay {
             let label = c.label;
             let mut b = Button::new(("choice", i))
                 .debug_selector(move || format!("prompt-choice-{i}"))
-                .label(crate::locale::text(label));
+                .label(crate::app::locale::text(label));
             if c.primary && !c.grant {
                 b = b.primary().disabled(refused);
             }
@@ -749,7 +751,7 @@ impl Render for Overlay {
             .child(stack)
             .children(log)
             .child(
-                crate::dialog::shield(div().id("prompt-scrim"), dismiss)
+                crate::ui::dialog::shield(div().id("prompt-scrim"), dismiss)
                     .absolute()
                     .size_full()
                     .flex()
@@ -795,14 +797,14 @@ impl Render for Overlay {
                                             Level::Warning => "warning",
                                             Level::Info => "info",
                                         };
-                                        div().flex_none().child(crate::icons::icon(name, metrics::ICON, cx))
+                                        div().flex_none().child(crate::ui::icons::icon(name, metrics::ICON, cx))
                                     }))
                                     .child(
                                         div()
                                             .flex_1()
                                             .min_w_0()
                                             .whitespace_normal()
-                                            .child(crate::locale::text(&prompt.title)),
+                                            .child(crate::app::locale::text(&prompt.title)),
                                     ),
                             )
                             .child(
@@ -812,14 +814,14 @@ impl Render for Overlay {
                                     .overflow_y_scroll()
                                     .text_color(p.fg_secondary)
                                     .whitespace_normal()
-                                    .child(crate::locale::text(&prompt.body)),
+                                    .child(crate::app::locale::text(&prompt.body)),
                             )
                             .children(self.option.as_ref().map(|(label, state)| {
                                 let on = state.clone();
                                 div().debug_selector(|| "prompt-option".into()).child(
                                     Checkbox::new("prompt-option")
                                         .checked(state.get())
-                                        .label(crate::locale::text(label))
+                                        .label(crate::app::locale::text(label))
                                         .on_click(cx.listener(move |_, checked: &bool, _, cx| {
                                             on.set(*checked);
                                             cx.notify();
@@ -834,13 +836,13 @@ impl Render for Overlay {
                                     .text_size(metrics::fs_small())
                                     .text_color(if checked { p.danger } else { p.fg_secondary })
                                     .whitespace_normal()
-                                    .child(crate::locale::text(&text))
+                                    .child(crate::app::locale::text(&text))
                             }))
                             .children(self.area.as_ref().map(|a| Textarea::new(a).h(px(120.))))
                             .children(self.check.clone().map(|(label, checked)| {
                                 div().debug_selector(|| "prompt-check".into()).child(
                                     Checkbox::new("prompt-check")
-                                        .label(crate::locale::text(label))
+                                        .label(crate::app::locale::text(label))
                                         .checked(checked.get())
                                         .on_click(cx.listener(move |_, on: &bool, _, cx| {
                                             checked.set(*on);

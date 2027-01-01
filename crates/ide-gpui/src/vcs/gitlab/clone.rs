@@ -16,7 +16,7 @@ use ide_gitlab::{Project, ProjectFilter, ProjectQuery};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 
 #[derive(Clone)]
 pub struct AccountItem(pub(super) String, pub(super) SharedString);
@@ -478,7 +478,7 @@ impl Render for CloneDialog {
         let can_clone = !cloning && self.selected.is_some();
         let this = cx.entity();
         let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
-        crate::dialog::shield(div().id("gitlab-clone-scrim"), close)
+        crate::ui::dialog::shield(div().id("gitlab-clone-scrim"), close)
             .absolute()
             .size_full()
             .flex()

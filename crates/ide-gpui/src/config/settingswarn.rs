@@ -1,8 +1,8 @@
 //! Tells which values of a `settings.toml` were dropped because they are invalid, once per file.
 
-use crate::locale;
-use crate::prompt::Level;
-use crate::workspace::Workspace;
+use crate::app::locale;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_host::ops::project::settings_take_warnings;
 use ide_workspace::settings::{SettingsScope, SettingsWarning};

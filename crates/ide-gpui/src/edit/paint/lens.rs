@@ -4,11 +4,11 @@
 //! a scroll, for the declarations in view only, blame and the server's lenses once per text. What is known stays when
 //! it is scrolled away. `editor.inlay.codeVision` turns them all off.
 
-use crate::breakpoints::RowEdit;
-use crate::decor::fetch;
-use crate::editor::DocView;
-use crate::outline::map_row;
-use crate::theme::{self, metrics};
+use crate::debugger::breakpoints::RowEdit;
+use crate::edit::editor::DocView;
+use crate::edit::paint::decor::fetch;
+use crate::edit::paint::outline::map_row;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{EditorState, RopeExt as _, Spacer, SpacerProvider};
 use gpui_kit::*;
@@ -104,7 +104,7 @@ pub struct Lens {
 }
 
 /// The rows kept free between the lines: the lenses', and above them the ones of an agent's edits under review.
-struct Spacers(Rc<RefCell<Vec<Row>>>, Rc<RefCell<crate::agent::review::hunks::Shown>>);
+struct Spacers(Rc<RefCell<Vec<Row>>>, Rc<RefCell<crate::ai::agent::review::hunks::Shown>>);
 
 impl SpacerProvider for Spacers {
     fn spacers(&self, lines: Range<usize>, cx: &App) -> Vec<Spacer> {
@@ -121,7 +121,7 @@ impl Lens {
     pub fn install(
         &self,
         state: &mut EditorState,
-        review: Rc<RefCell<crate::agent::review::hunks::Shown>>,
+        review: Rc<RefCell<crate::ai::agent::review::hunks::Shown>>,
         cx: &mut Context<EditorState>,
     ) {
         state.set_spacer_provider(Some(Rc::new(Spacers(self.rows.clone(), review))), cx);
@@ -215,9 +215,9 @@ pub fn server_lenses(lenses: Vec<ide_lsp::types::CodeLens>) -> Vec<ServerLens> {
 
 pub fn usages_label(n: usize) -> String {
     match n {
-        0 => crate::locale::text("no usages").to_string(),
-        1 => crate::locale::text("1 usage").to_string(),
-        n => crate::locale::message("{n} usages", "n", &n.to_string()),
+        0 => crate::app::locale::text("no usages").to_string(),
+        1 => crate::app::locale::text("1 usage").to_string(),
+        n => crate::app::locale::message("{n} usages", "n", &n.to_string()),
     }
 }
 
@@ -254,11 +254,11 @@ pub fn author_label(blame: &[BlameLine], from: usize, to: usize) -> Option<Strin
         }
     }
     if lines > 0 && uncommitted == lines {
-        return Some(crate::locale::text("new *").to_string());
+        return Some(crate::app::locale::text("new *").to_string());
     }
     latest.sort_by(|a, b| b.1.total_cmp(&a.1));
     let Some((author, time)) = latest.first().copied() else {
-        return (uncommitted > 0).then(|| crate::locale::text("Modified").to_string());
+        return (uncommitted > 0).then(|| crate::app::locale::text("Modified").to_string());
     };
     let mut label = author.to_string();
     if latest.len() > 1 {
@@ -581,7 +581,7 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
             if usages && component(&v.path) {
                 let lens = ServerLens {
                     at: Pos::new(0, 0),
-                    title: crate::locale::text("Show component usages").to_string(),
+                    title: crate::app::locale::text("Show component usages").to_string(),
                     command: COMPONENT_USAGES.into(),
                     arguments: Vec::new(),
                 };
@@ -725,23 +725,23 @@ pub fn run_server_lens(view: &mut DocView, lens: ServerLens, window: &mut Window
         "rust-analyzer.runSingle" | "rust-analyzer.debugSingle" => {
             let Some(config) = line_config(view, lens.at.line, runs_doctest(&lens.arguments), cx) else {
                 return view.say(
-                    crate::prompt::Level::Info,
+                    crate::ui::prompt::Level::Info,
                     format!("Nothing to run at line {}", lens.at.line + 1),
                     cx,
                 );
             };
             let config = Box::new(config);
             cx.emit(if lens.command.ends_with("debugSingle") {
-                crate::editor::DocEvent::Debug(config)
+                crate::edit::editor::DocEvent::Debug(config)
             } else {
-                crate::editor::DocEvent::Run(config)
+                crate::edit::editor::DocEvent::Run(config)
             });
         }
         "rust-analyzer.showReferences" if lens.title.contains("implementation") => {
             view.show_implementations(lens.at, window, cx)
         }
         "rust-analyzer.showReferences" => view.show_usages(lens.at, window, cx),
-        COMPONENT_USAGES => cx.emit(crate::editor::DocEvent::FileUsages),
+        COMPONENT_USAGES => cx.emit(crate::edit::editor::DocEvent::FileUsages),
         _ => {
             let command =
                 ide_lsp::types::Command { title: lens.title, command: lens.command, arguments: lens.arguments };
@@ -764,21 +764,21 @@ fn line_config(view: &DocView, line: u32, doctest: bool, cx: &App) -> Option<ide
         |n| text.slice(text.line_start_offset(n)..text.line_end_offset(n)).to_string(),
         line as usize,
     );
-    let found = crate::targets::find_at(&view.path, &rel, &text.to_string());
+    let found = crate::exec::targets::find_at(&view.path, &rel, &text.to_string());
     let target = lens_target(&found, start as u32, line, doctest)?;
-    crate::targets::config(target, &view.path, &rel)
+    crate::exec::targets::config(target, &view.path, &rel)
 }
 
 /// The target a Run lens on the declaration at `line` (its attributes and docs from `start`) means: a doctest only
 /// when the lens runs one (`doctest`, from rust-analyzer's runnable), else the declaration's own target.
 fn lens_target(
-    found: &[crate::targets::Target],
+    found: &[crate::exec::targets::Target],
     start: u32,
     line: u32,
     doctest: bool,
-) -> Option<&crate::targets::Target> {
+) -> Option<&crate::exec::targets::Target> {
     let mut near = found.iter().filter(|t| (start..=line).contains(&t.row));
-    let wanted = |t: &&crate::targets::Target| (t.kind == crate::targets::Kind::Doctest) == doctest;
+    let wanted = |t: &&crate::exec::targets::Target| (t.kind == crate::exec::targets::Kind::Doctest) == doctest;
     near.clone().find(|t| t.row == line && wanted(t)).or_else(|| near.find(wanted))
 }
 
@@ -839,11 +839,11 @@ mod tests {
     #[test]
     fn a_run_lens_runs_the_declaration_s_target_unless_it_runs_a_doctest() {
         let text = "/// ```\n/// assert!(true);\n/// ```\n#[test]\nfn checks() {}\n";
-        let found = crate::targets::find("src/lib.rs", text);
+        let found = crate::exec::targets::find("src/lib.rs", text);
         assert_eq!(found.len(), 2, "{found:?}");
         let kind = |doctest| lens_target(&found, 0, 4, doctest).map(|t| t.kind);
-        assert_eq!(kind(false), Some(crate::targets::Kind::Test));
-        assert_eq!(kind(true), Some(crate::targets::Kind::Doctest));
+        assert_eq!(kind(false), Some(crate::exec::targets::Kind::Test));
+        assert_eq!(kind(true), Some(crate::exec::targets::Kind::Doctest));
         let runnable = |args: serde_json::Value| vec![serde_json::json!({ "kind": "cargo", "args": args })];
         assert!(runs_doctest(&runnable(serde_json::json!({ "cargoArgs": ["test", "--doc", "--package", "app"] }))));
         assert!(!runs_doctest(&runnable(serde_json::json!({ "cargoArgs": ["test", "--package", "app", "--lib"] }))));

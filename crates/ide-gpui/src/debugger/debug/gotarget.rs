@@ -1,7 +1,7 @@
-//! Debug a Go configuration on an SSH, Docker or Compose run target: see [`crate::godebugtarget`].
+//! Debug a Go configuration on an SSH, Docker or Compose run target: see [`crate::lang::go::godebugtarget`].
 use super::*;
-use crate::godebugtarget::{self as target, Event};
-use crate::prompt::{Choice, Prompt};
+use crate::lang::go::godebugtarget::{self as target, Event};
+use crate::ui::prompt::{Choice, Prompt};
 use futures::StreamExt as _;
 use ide_core::remote_settings::{RunTarget, RunTargetKind};
 use std::cell::RefCell;
@@ -202,7 +202,7 @@ impl Debugger {
     ) -> Task<IdeResult<Started>> {
         let files = self.breakpoints.read(cx).for_host();
         self.backend.call_trusted(cx, move |host, w| async move {
-            crate::python::apply_debugger_settings(
+            crate::lang::py::python::apply_debugger_settings(
                 &mut launch,
                 &crate::backend::effective_settings(&host, &w).debugger,
             );
@@ -216,7 +216,7 @@ impl Debugger {
         &mut self,
         end: Result<Started, End>,
         go: Go,
-        stop: Option<crate::run::StopAndroidRun>,
+        stop: Option<crate::exec::run::StopAndroidRun>,
         cx: &mut Context<Self>,
     ) {
         // Stop may have come while the attach was under way: that session is not wanted.

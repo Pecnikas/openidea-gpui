@@ -1,12 +1,12 @@
 //! The preview of an Android layout or of a Kotlin file's Compose `@Preview` functions: a tab beside the file, with
 //! the picture the host's layoutlib worker draws and the device, locale and theme it is drawn for.
 
+use crate::app::locale::{message, messages, text};
 use crate::backend::{Backend, BackendEvent};
-use crate::editor::EditorArea;
-use crate::locale::{message, messages, text};
-use crate::prompt::Level;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::edit::editor::EditorArea;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -738,7 +738,7 @@ impl Preview {
                     .small()
                     .ghost()
                     .on_click(cx.listener(|this, _, window, cx| {
-                        crate::settings::open(this.backend.clone(), Some("languages.android"), window, cx)
+                        crate::config::settings::open(this.backend.clone(), Some("languages.android"), window, cx)
                     })),
             )
     }
@@ -802,7 +802,7 @@ impl Preview {
             }
             (Stage::Untrusted, _) => {
                 vec![button("android-preview-trust", text("Trusted Locations…")).primary().on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(crate::trust::ManageTrustedLocations), cx)
+                    window.dispatch_action(Box::new(crate::app::trust::ManageTrustedLocations), cx)
                 })]
             }
             (Stage::NoJdk, _) => vec![

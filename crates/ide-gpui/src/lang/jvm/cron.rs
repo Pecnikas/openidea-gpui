@@ -1,7 +1,7 @@
 //! Spring's and Quarkus' `@Scheduled(cron = "…")` in words, as an inlay hint after the expression:
 //! `0 0 9 * * MON-FRI` is "At 09:00, Monday–Friday".
 
-use crate::locale::{messages, text as tr};
+use crate::app::locale::{messages, text as tr};
 use regex::Regex;
 use std::sync::LazyLock;
 

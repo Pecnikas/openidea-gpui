@@ -3,7 +3,7 @@
 //! blanked out before the text around them is parsed, and coloured on their own. The formats `linehl` reads line by line
 //! are registered here too, and those with a parser of their own in `ide_language::conf`.
 
-use crate::helm::{Split, Token, ident_len, layered_factory, string_end};
+use crate::edit::paint::helm::{Split, Token, ident_len, layered_factory, string_end};
 use gpui_kit::component::input::InputHighlighterFactory;
 use std::ops::Range;
 
@@ -19,27 +19,27 @@ pub fn factory_of(language: &str, path: &std::path::Path) -> Option<InputHighlig
 /// The editor's highlighter for `language`, when it is one of these.
 pub fn factory(language: &str) -> Option<InputHighlighterFactory> {
     let (language, base, split): (&'static str, &'static str, Split) = match language {
-        crate::helm::LANGUAGE => return Some(crate::helm::highlighter_factory()),
+        crate::edit::paint::helm::LANGUAGE => return Some(crate::edit::paint::helm::highlighter_factory()),
         "twig" => ("twig", "html", twig),
-        "gohtml" => ("gohtml", "html", crate::helm::split),
+        "gohtml" => ("gohtml", "html", crate::edit::paint::helm::split),
         "blade" => ("blade", "html", blade),
         "ejs" => ("ejs", "html", ejs),
         "t4" => ("t4", "text", t4),
         "hlsl" => ("hlsl", "text", hlsl),
         "shaderlab" => ("shaderlab", "text", shaderlab),
         "unity-yaml" => ("unity-yaml", "yaml", unity_yaml),
-        "textproto" => ("textproto", "text", crate::linehl::textproto),
-        "asciidoc" => ("asciidoc", "text", crate::linehl::asciidoc),
-        "gherkin" => ("gherkin", "text", crate::linehl::gherkin),
+        "textproto" => ("textproto", "text", crate::edit::paint::linehl::textproto),
+        "asciidoc" => ("asciidoc", "text", crate::edit::paint::linehl::asciidoc),
+        "gherkin" => ("gherkin", "text", crate::edit::paint::linehl::gherkin),
         "http" => ("http", "text", http),
-        "hocon" => ("hocon", "text", crate::linehl::hocon),
-        "nginx" => ("nginx", "text", crate::linehl::nginx),
-        "systemd" => ("systemd", "text", crate::linehl::systemd),
-        "dotenv" => ("dotenv", "text", crate::linehl::dotenv),
-        "properties" => ("properties", "text", crate::linehl::properties),
-        "codeowners" => ("codeowners", "text", crate::linehl::codeowners),
-        "ignore" => ("ignore", "text", crate::linehl::ignore),
-        REQUIREMENTS => (REQUIREMENTS, "text", crate::linehl::requirements),
+        "hocon" => ("hocon", "text", crate::edit::paint::linehl::hocon),
+        "nginx" => ("nginx", "text", crate::edit::paint::linehl::nginx),
+        "systemd" => ("systemd", "text", crate::edit::paint::linehl::systemd),
+        "dotenv" => ("dotenv", "text", crate::edit::paint::linehl::dotenv),
+        "properties" => ("properties", "text", crate::edit::paint::linehl::properties),
+        "codeowners" => ("codeowners", "text", crate::edit::paint::linehl::codeowners),
+        "ignore" => ("ignore", "text", crate::edit::paint::linehl::ignore),
+        REQUIREMENTS => (REQUIREMENTS, "text", crate::edit::paint::linehl::requirements),
         _ => return None,
     };
     Some(layered_factory(language, base, split))
@@ -1163,13 +1163,13 @@ mod tests {
     #[test]
     fn go_html_actions_leave_the_markup_around_them() {
         let text = "<p class=\"a\">{{/* note */}}{{ if .Name }}{{ .Name }}{{ end }}</p>";
-        let tokens = named(crate::helm::split, text);
+        let tokens = named(crate::edit::paint::helm::split, text);
         assert!(tokens.contains(&("{{/* note */}}".to_owned(), "comment")), "{tokens:?}");
         assert!(
             tokens.contains(&("if".to_owned(), "keyword")) && tokens.contains(&(".Name".to_owned(), "variable")),
             "{tokens:?}"
         );
-        let (masked, ..) = crate::helm::split(text);
+        let (masked, ..) = crate::edit::paint::helm::split(text);
         assert_eq!(masked.trim_end_matches("</p>").trim_end(), "<p class=\"a\">");
         assert!(factory("gohtml").is_some());
     }

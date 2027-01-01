@@ -162,10 +162,10 @@ pub fn layer(state: &Entity<EditorState>) -> impl IntoElement + use<> {
                     Outcome::Scroll => {}
                     Outcome::Drop => cx.stop_propagation(),
                     Outcome::Navigate(NavigationDirection::Back) => {
-                        window.dispatch_action(crate::lsp::NavBack.boxed_clone(), cx)
+                        window.dispatch_action(crate::code::lsp::NavBack.boxed_clone(), cx)
                     }
                     Outcome::Navigate(NavigationDirection::Forward) => {
-                        window.dispatch_action(crate::lsp::NavForward.boxed_clone(), cx)
+                        window.dispatch_action(crate::code::lsp::NavForward.boxed_clone(), cx)
                     }
                 }
             });

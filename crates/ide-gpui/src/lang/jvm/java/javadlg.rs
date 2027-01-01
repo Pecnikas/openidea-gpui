@@ -5,10 +5,10 @@
 //! A Python function gets the same card reduced to name and default value; its Preview lists every changed line of the
 //! project and what was left for the user, and Refactor applies the edit the host computed.
 
-use crate::editor::DocView;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::pullup::{conflicts, fatal};
-use crate::theme::{self, metrics};
+use crate::code::refactor::pullup::{conflicts, fatal};
+use crate::edit::editor::DocView;
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
@@ -570,8 +570,8 @@ impl DocView {
             return self.say(Level::Info, format!("Select the expression to introduce as {what}"), cx);
         }
         let range = PosRange {
-            start: crate::lsp::pos_at(state.text(), selected.start),
-            end: crate::lsp::pos_at(state.text(), selected.end),
+            start: crate::code::lsp::pos_at(state.text(), selected.start),
+            end: crate::code::lsp::pos_at(state.text(), selected.end),
         };
         self.ask(
             move |host, w, _, doc, _| async move {
@@ -1004,7 +1004,7 @@ impl DocView {
                 .child(
                     div()
                         .text_color(p.fg_secondary)
-                        .child(crate::locale::text("Go supports reordering and removing parameters only")),
+                        .child(crate::app::locale::text("Go supports reordering and removing parameters only")),
                 )
                 .children(c.error.clone().map(|e| div().text_color(p.danger).child(e)))
                 .child(
@@ -1515,7 +1515,7 @@ pub(crate) fn preview_list(v: &Preview, p: &theme::Palette) -> [AnyElement; 2] {
 }
 
 pub(crate) fn card_shell(id: &'static str, cx: &App) -> Stateful<Div> {
-    crate::dialog::card(id, px(560.), cx).text_size(metrics::fs_ui())
+    crate::ui::dialog::card(id, px(560.), cx).text_size(metrics::fs_ui())
 }
 
 /// A small icon button of a card row, with its tooltip: a tab stop with a focus ring that Enter and Space press;
@@ -1539,7 +1539,7 @@ fn row_button(
             .tooltip(tip)
             .accessibility_label(tip)
             .track_focus(focus)
-            .child(crate::icons::icon(icon, metrics::ICON, cx))
+            .child(crate::ui::icons::icon(icon, metrics::ICON, cx))
             .on_click(on_click),
     )
 }

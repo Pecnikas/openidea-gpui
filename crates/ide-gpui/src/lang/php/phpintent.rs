@@ -2,7 +2,7 @@
 //! `ide_language`'s; this applies it to the editor.
 
 use crate::backend::Backend;
-use crate::pyintent::{Carried, stamp};
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 
@@ -36,7 +36,7 @@ impl CodeActionProvider for Intentions {
             return Task::ready(Ok(Vec::new()));
         }
         let text = state.read(cx).text().to_string();
-        let title = crate::locale::text("Replace quotes").to_string();
+        let title = crate::app::locale::text("Replace quotes").to_string();
         let task = self.backend.call(cx, move |host, _| async move {
             let Some(edits) = host.syntax().php_replace_quotes(&text, range.start) else { return Ok(Vec::new()) };
             let edits: Vec<_> = edits.into_iter().map(|(r, t)| (r.start, r.end, t)).collect();
@@ -60,7 +60,7 @@ impl CodeActionProvider for Intentions {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        crate::pyintent::perform(state, action, window, cx);
+        crate::lang::py::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }

@@ -1,9 +1,9 @@
 //! The Surround With popup (web `editor.ts` `surroundWith`, chooser `popup/Chooser.tsx`): the rows of
 //! `templates::surround_entries` at the caret, picked by the mouse or the menu's keys.
 
-use crate::ctxpop::{self, Row};
-use crate::editor::DocView;
-use crate::templates::Entry;
+use crate::edit::editor::DocView;
+use crate::edit::snippets::templates::Entry;
+use crate::ui::ctxpop::{self, Row};
 use gpui_kit::*;
 use std::ops::Range;
 
@@ -14,7 +14,7 @@ pub struct Surround {
     pub selection: String,
     pub indent: String,
     /// The expansions of the "Expressions" chooser, one per entry; empty for Surround With.
-    pub postfix: Vec<crate::templates::Row>,
+    pub postfix: Vec<crate::edit::snippets::templates::Row>,
     /// The values or properties JSON's own surrounders wrap instead of `range`.
     pub json: Option<Range<usize>>,
     /// The document revision the entries were made for; a pick after an edit does nothing.
@@ -35,7 +35,7 @@ pub fn view(popup: &Surround, me: &Entity<DocView>, cx: &App) -> AnyElement {
                 None => format!("   {}", e.label),
             };
             let row = Row::item(i, label).led();
-            if e.description.is_empty() { row } else { row.hint(&crate::locale::text(&e.description)) }
+            if e.description.is_empty() { row } else { row.hint(&crate::app::locale::text(&e.description)) }
         })
         .collect();
     let (pick, close) = (me.clone(), me.clone());

@@ -1,7 +1,7 @@
 //! Auto-Refresh of a table: its rows are read again at an interval while its tab is in front.
 
 use super::*;
-use crate::ctxpop::{self, Row as MenuRow};
+use crate::ui::ctxpop::{self, Row as MenuRow};
 use std::time::Duration;
 
 /// The intervals offered, in seconds; 0 is off.

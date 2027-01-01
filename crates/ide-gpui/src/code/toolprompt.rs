@@ -3,9 +3,9 @@
 //! The host restarts the servers itself once the tool or JDK is there.
 
 use crate::backend::Backend;
-use crate::lsp::{Intel, IntelEvent};
-use crate::mutes::{self, Topic};
-use crate::prompt::{Level, Overlay};
+use crate::code::lsp::{Intel, IntelEvent};
+use crate::config::mutes::{self, Topic};
+use crate::ui::prompt::{Level, Overlay};
 use futures::StreamExt as _;
 use gpui_kit::*;
 use ide_core::event::ServerStatus;
@@ -387,7 +387,7 @@ impl ToolPrompts {
                 this.running.remove(&key);
                 cx.notify();
                 if key.starts_with("jdk:") && result.is_ok() {
-                    crate::settings::pages::forget_detected(ide_sdk::SdkKind::Jdk, cx);
+                    crate::config::settings::pages::forget_detected(ide_sdk::SdkKind::Jdk, cx);
                 }
                 Self::progress(&this.backend, id, &title, None, Some(1.), true);
                 let (level, text) = match result {
@@ -406,7 +406,7 @@ impl ToolPrompts {
 pub type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// What a tool prompt does once the tool is installed.
-type Then = Rc<dyn Fn(&mut crate::workspace::Workspace, &mut Context<crate::workspace::Workspace>)>;
+type Then = Rc<dyn Fn(&mut crate::shell::workspace::Workspace, &mut Context<crate::shell::workspace::Workspace>)>;
 
 /// The Run configuration of an install command a coverage or profiler plan names. `bundle` and `gem` run as a Ruby
 /// configuration, so that launching puts the project's Ruby first (see `apply_to_run_configs`).
@@ -429,19 +429,19 @@ pub fn install_config(tool: &str, command: String, args: Vec<String>, cwd: Optio
 }
 
 /// Whether an install that ended with `exit` lets the run that needed it go on.
-pub fn installed(exit: Option<&crate::run::Exit>) -> bool {
+pub fn installed(exit: Option<&crate::exec::run::Exit>) -> bool {
     exit.is_some_and(|e| !e.stopped && e.code == Some(0))
 }
 
 /// The balloon for a tool a run needs: Install runs `install` in the Run tool window and, once it succeeded, `then`
 /// starts the run again; Open Download Page opens `homepage`.
 pub fn offer_install_then(
-    w: &mut crate::workspace::Workspace,
+    w: &mut crate::shell::workspace::Workspace,
     text: String,
     install: Option<RunConfig>,
     homepage: Option<String>,
     then: Then,
-    cx: &mut Context<crate::workspace::Workspace>,
+    cx: &mut Context<crate::shell::workspace::Workspace>,
 ) {
     let mut actions: Vec<(&'static str, Handler)> = Vec::new();
     if let Some(config) = install {
@@ -451,7 +451,7 @@ pub fn offer_install_then(
             "Install",
             Rc::new(move |_, cx| {
                 let (weak, then, config) = (weak.clone(), then.clone(), config.clone());
-                weak.update(cx, |w, cx| w.show_tool(crate::workspace::ToolId::Run, cx)).ok();
+                weak.update(cx, |w, cx| w.show_tool(crate::shell::workspace::ToolId::Run, cx)).ok();
                 run.update(cx, |r, cx| {
                     r.start_then(
                         config,

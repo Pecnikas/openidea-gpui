@@ -2,9 +2,9 @@
 //! the fields or methods of the class at the caret, a card over the editor picks them (Select All, Space, Enter), the
 //! server computes the code and the edit is applied as one change.
 
-use crate::editor::DocView;
-use crate::prompt::Level;
-use crate::theme::{self, metrics};
+use crate::edit::editor::DocView;
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -227,7 +227,7 @@ impl DocView {
                         .items_center()
                         .gap_1()
                         .text_color(p.fg_secondary)
-                        .child(crate::icons::icon("symbol-class", metrics::ICON, cx))
+                        .child(crate::ui::icons::icon("symbol-class", metrics::ICON, cx))
                         .child(m.group.clone().unwrap_or_default())
                         .into_any_element(),
                 );
@@ -247,7 +247,7 @@ impl DocView {
                     .rounded(metrics::control_radius())
                     .when(i == c.selected, |r| r.bg(p.selected))
                     .child(Checkbox::new(("chooser-box", i)).checked(checked))
-                    .child(crate::icons::icon(icon(m.kind), metrics::ICON, cx))
+                    .child(crate::ui::icons::icon(icon(m.kind), metrics::ICON, cx))
                     .child(div().flex_shrink_0().child(m.label.clone()))
                     .when(!m.detail.is_empty(), |r| {
                         r.child(div().min_w_0().truncate().text_color(p.fg_secondary).child(format!(": {}", m.detail)))
@@ -273,7 +273,7 @@ impl DocView {
             format!("{} \u{2013} {}", c.info.what.title(), c.info.class_name)
         };
         Some(
-            crate::dialog::card("chooser-dialog", px(520.), cx)
+            crate::ui::dialog::card("chooser-dialog", px(520.), cx)
                 .track_focus(&c.focus)
                 .key_context("MemberChooser")
                 .on_key_down(cx.listener(Self::chooser_key))

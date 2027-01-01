@@ -1,8 +1,8 @@
 //! Syntax search, replacements, duplicate groups and Java analyses in the Inspection window.
 //! A run owns its preview. Editing a field, switching tools or cancelling invalidates that run.
 use crate::backend::Backend;
-use crate::inspect::{self, Scope};
-use crate::workspace::{ToolId, Workspace};
+use crate::code::analysis::inspect::{self, Scope};
+use crate::shell::workspace::{ToolId, Workspace};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use ide_analysis::{DuplicateOptions, StructuralQuery, java, structural::TypeCondition};
@@ -181,7 +181,7 @@ pub fn show(ws: &mut Workspace, mode: Mode, window: &mut Window, cx: &mut Contex
         let v = v.read(cx);
         language = LanguageId::new(&v.language);
         let state = v.state.read(cx);
-        (v.path.clone(), crate::lsp::pos_at(state.text(), state.cursor()))
+        (v.path.clone(), crate::code::lsp::pos_at(state.text(), state.cursor()))
     });
     let scopes = inspect::scope_choices(&root, caret.as_ref().map(|(p, _)| p.as_path()), ws.in_repo(cx));
     let me = cx.weak_entity();
@@ -216,7 +216,7 @@ impl Panel {
     }
 
     /// The text of `path` changed: the results in it stay on their code.
-    pub(crate) fn follow(&mut self, path: &Path, change: &crate::search::Change, cx: &mut Context<Self>) {
+    pub(crate) fn follow(&mut self, path: &Path, change: &crate::navigate::search::Change, cx: &mut Context<Self>) {
         for hit in self.results.hits.iter_mut().filter(|h| h.path == path) {
             change.follow_range(&mut hit.range);
         }
