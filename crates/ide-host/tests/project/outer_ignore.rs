@@ -1,6 +1,6 @@
 //! A project below a repository that ignores all of it, or the repositories in it.
 
-mod common;
+use crate::common;
 use ide_core::{CancellationToken, RequestId};
 use ide_host::Host;
 use ide_mcp::ToolRegistry;

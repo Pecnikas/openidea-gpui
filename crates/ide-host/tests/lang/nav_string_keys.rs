@@ -1,7 +1,7 @@
 //! `nav_string_keys`: Go to Declaration on a JavaScript / TypeScript string finds the
 //! properties of that name in the project's own code.
 
-mod common;
+use crate::common;
 
 use ide_core::error::ErrorKind;
 use ide_core::{DocId, Pos, RequestId};

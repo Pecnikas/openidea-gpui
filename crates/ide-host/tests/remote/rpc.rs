@@ -1,7 +1,7 @@
 //! The remote protocol end to end: a server on one side of an in-memory pipe,
 //! a JSON-RPC client on the other.
 
-mod common;
+use crate::common;
 
 use ide_host::rpc::{self, ChannelMessage, Dispatcher, EventMessage, Invoke, ServerInfo};
 use ide_host::{Host, HostConfig};

@@ -1,5 +1,5 @@
 //! `rename-policy` (API 1.27): a plugin refuses renames and checks new names before any edit is computed.
-mod common;
+use crate::common;
 
 use ide_core::{Pos, RequestId, error::ErrorKind};
 use ide_host::{

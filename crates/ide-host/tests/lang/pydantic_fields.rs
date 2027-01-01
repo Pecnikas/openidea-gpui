@@ -2,7 +2,7 @@
 //! fields inherited through imports and re-exports, completion, the declaration a name leads to, and
 //! the warning for a name no field declares.
 
-mod common;
+use crate::common;
 
 use ide_core::{Diagnostic, Pos, Severity};
 use ide_host::{Host, ops};

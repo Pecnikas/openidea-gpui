@@ -1,6 +1,6 @@
 //! External MCP servers in Settings › Agents, as the host stores and lists them.
 
-mod common;
+use crate::common;
 
 use ide_agent::{McpScope, McpServer, McpServerInput};
 use ide_core::settings::McpTransport;

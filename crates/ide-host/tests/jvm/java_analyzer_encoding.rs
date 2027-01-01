@@ -2,7 +2,7 @@
 //! that encoding changes.
 #[path = "java_analyzer/builds_while_open.rs"]
 mod builds_while_open;
-mod common;
+use crate::common;
 #[path = "java_analyzer/copies.rs"]
 mod copies;
 #[path = "java_analyzer/hard_wrap.rs"]

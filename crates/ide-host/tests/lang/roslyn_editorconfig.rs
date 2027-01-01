@@ -1,8 +1,8 @@
 //! Severity quick fixes writing `.editorconfig` (#7646), against the real `dotnet` and the Roslyn
 //! language server installed as Settings does. It downloads the server, so it runs only on request:
-//! `cargo test -p ide-host --test roslyn_editorconfig -- --ignored`; skipped without a .NET SDK.
+//! `cargo test -p ide-host --test lang roslyn_editorconfig:: -- --ignored`; skipped without a .NET SDK.
 
-mod common;
+use crate::common;
 
 use ide_core::{DocId, IdeEvent, Pos, Range, RequestId, Severity};
 use ide_host::{Host, HostConfig, ops};

@@ -1,5 +1,5 @@
 //! Database and MCP calls through a real sandboxed component.
-mod common;
+use crate::common;
 
 use ide_core::{CancellationToken, IdeEvent, event::McpUiRequest};
 use ide_host::{

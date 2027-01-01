@@ -1,7 +1,7 @@
 //! Inline through the commands the app calls, with the real servers: what it makes of each case compiles and gives
 //! the values the code gave before. `#[ignore]`d: it needs `gopls` and `go`, or `rust-analyzer` and `cargo`, on `PATH`.
 
-mod common;
+use crate::common;
 
 use ide_core::{DocId, Pos, Range};
 use ide_host::{Host, Project, ops};

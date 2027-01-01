@@ -2,7 +2,7 @@
 //! and leaves the other windows' processes alone.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops};
 use std::sync::Arc;

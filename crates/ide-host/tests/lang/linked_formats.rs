@@ -1,6 +1,6 @@
 //! justfiles, GraphQL documents, requirements files and Markdown, which are read together with other files of the project.
 
-mod common;
+use crate::common;
 
 use ide_core::{Diagnostic, DocId, IdeEvent, Pos, RequestId, Severity};
 use ide_host::{Host, ops};

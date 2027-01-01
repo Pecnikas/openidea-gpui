@@ -2,7 +2,7 @@
 //! that sends no real window (the desktop shell once passed `""`) never reaches the debugger,
 //! and a project in Restricted Mode never reads the debuggee's memory.
 
-mod common;
+use crate::common;
 
 use ide_core::IdeError;
 use ide_host::Host;

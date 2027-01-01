@@ -1,5 +1,5 @@
 //! Each project of a workspace keeps its own excluded folders: they apply below that project only.
-mod common;
+use crate::common;
 
 use ide_core::RequestId;
 use ide_host::{Host, HostConfig, ops};

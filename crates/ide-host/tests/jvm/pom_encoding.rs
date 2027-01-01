@@ -1,7 +1,7 @@
 //! Maven's `project.build.sourceEncoding` is the encoding of the module's sources,
 //! without becoming a user choice or overriding EditorConfig.
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops};
 use ide_workspace::settings::SettingsScope;

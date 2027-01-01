@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use ide_host::{Host, HostConfig, ops};
 use ide_workspace::settings::SettingsScope;

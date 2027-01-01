@@ -1,5 +1,5 @@
 //! `syntax_functions`: the functions of a search result's file.
-mod common;
+use crate::common;
 
 use ide_core::{ChangeSet, LanguageId, TextChange};
 use ide_host::{Host, ops};

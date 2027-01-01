@@ -1,7 +1,7 @@
 //! YAML answered from the syntax tree, without yaml-language-server: GitLab CI jobs across
 //! local includes, Copy Reference, and the status bar's per-file schema choice.
 
-mod common;
+use crate::common;
 
 use ide_core::{Pos, Range, RequestId};
 use ide_host::Host;

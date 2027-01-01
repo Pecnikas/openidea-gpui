@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use ide_core::{ChangeSet, RequestId, TextChange};
 use ide_host::{Host, ops, ops::project::WorkspaceCreated};

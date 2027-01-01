@@ -1,7 +1,7 @@
 //! Security audit lead 2: every `vcs_*` command Restricted Mode allows, run against a
 //! repository whose config names a program for a signed commit, an index read, an external
 //! diff, a clean filter and a missing object. None may run.
-mod common;
+use crate::common;
 
 use ide_core::RequestId;
 use ide_host::{Host, catalogue::TrustClass, ops, ops::vcs};

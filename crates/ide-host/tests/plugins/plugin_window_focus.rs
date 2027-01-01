@@ -1,5 +1,5 @@
 //! `window-focused` (API 1.26): each window that takes the focus is announced once, in that window.
-mod common;
+use crate::common;
 
 use ide_host::plugins::{Consent, HostWorkspace, PluginEvent, PluginHost};
 use ide_host::{Host, HostConfig};

@@ -1,6 +1,6 @@
 //! API 1.16 `completion-list-provider`: a plugin marks its completion incomplete, and typing on
 //! in the same word asks that plugin again while the language server's list is kept.
-mod common;
+use crate::common;
 
 use ide_core::{ChangeSet, Pos, RequestId, TextChange};
 use ide_host::plugins::{Consent, HostWorkspace, PluginHost, set_editor_providers};

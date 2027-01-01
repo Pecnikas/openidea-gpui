@@ -2,7 +2,7 @@
 //! on a project on disk: which files are searched, overrides left out, `pytest_plugins`
 //! modules, `python_files`, body reads and name clashes.
 
-mod common;
+use crate::common;
 
 use ide_core::{FileEdit, Pos};
 use ide_host::{Host, ops};

@@ -1,7 +1,7 @@
 //! Settings › Tools › Terminal › Use the project's SDKs, in a real shell.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops};
 use std::sync::Arc;

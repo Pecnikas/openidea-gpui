@@ -1,6 +1,6 @@
 //! A folder renamed below an open project: the OS reports the folder, listeners also need its files.
 
-mod common;
+use crate::common;
 
 use ide_core::IdeEvent;
 use ide_host::Host;

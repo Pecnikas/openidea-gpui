@@ -1,6 +1,6 @@
 #![cfg(any(unix, windows))]
 
-mod common;
+use crate::common;
 
 use ide_core::{NullSink, TerminalId};
 use ide_host::{Host, ops};

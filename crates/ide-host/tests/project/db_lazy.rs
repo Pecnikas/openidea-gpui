@@ -1,7 +1,7 @@
 //! The Database services of a project start with their first use. One test: it looks at the threads of its process.
 #![cfg(target_os = "linux")]
 
-mod common;
+use crate::common;
 
 use ide_core::{CancellationToken, IdeEvent};
 use ide_db::{DataSource, DbDriver};

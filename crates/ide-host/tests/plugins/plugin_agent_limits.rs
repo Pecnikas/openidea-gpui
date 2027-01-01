@@ -1,6 +1,6 @@
 //! API 1.24 `agents.limits`: capability gating, reading cached per-provider usage limits,
 //! empty results when unavailable or cleared, and live `agent-limits-changed` delivery.
-mod common;
+use crate::common;
 
 use ide_agent::AgentLimit;
 use ide_core::error::ErrorKind;

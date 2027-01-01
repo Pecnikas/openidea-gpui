@@ -4,7 +4,7 @@
 //! `docker` with the Compose plugin must be on `PATH`.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops};
 use ide_run::{OutputChunk, RunConfig};

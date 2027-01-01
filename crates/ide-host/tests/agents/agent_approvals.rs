@@ -1,6 +1,6 @@
 //! The mode new agent tasks start in.
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, HostConfig};
 use serde_json::json;

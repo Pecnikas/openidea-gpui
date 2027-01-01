@@ -2,7 +2,7 @@
 //! built here and the installed runtime's framework assemblies. `ilspycmd` is the one in
 //! `ILSPYCMD`, else on `PATH` or in `~/.dotnet/tools`; without it (or the SDK) the tests skip.
 
-mod common;
+use crate::common;
 
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, RequestId};

@@ -1,8 +1,8 @@
 //! Makefile and Meson projects with the real tools: the compilation database clangd reads for a
 //! Makefile project, and a Meson project's targets, built and run.
-//! `cargo test -p ide-host --test cpp_build_e2e -- --ignored` (needs make, cc, clangd and meson).
+//! `cargo test -p ide-host --test lang cpp_build_e2e:: -- --ignored` (needs make, cc, clangd and meson).
 
-mod common;
+use crate::common;
 
 use ide_build::compile::{BuildEvent, BuildKind};
 use ide_core::{Pos, RequestId};

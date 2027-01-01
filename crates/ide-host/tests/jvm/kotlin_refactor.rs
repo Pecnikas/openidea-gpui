@@ -2,7 +2,7 @@
 //! `fixtures/kotlin-gradle`, without a Kotlin language server: the calls are found by name after a confirmation.
 //! With `OPENIDEA_TEST_GRADLE=1` the result is compiled and its tests run by Gradle offline (`gradle test`).
 
-mod common;
+use crate::common;
 
 use ide_core::{DocId, Pos, Range};
 use ide_host::{Host, ops};

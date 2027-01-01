@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use ide_core::{
     CancellationToken, ChangeSet, Diagnostic, IdeEvent, Pos, Range, Severity, TextChange, event::McpUiRequest,

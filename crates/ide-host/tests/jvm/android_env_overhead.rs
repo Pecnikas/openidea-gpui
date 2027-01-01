@@ -3,7 +3,7 @@
 //! Its own test process: it changes this process's `HOME`.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops};
 use ide_workspace::settings::SettingsScope;

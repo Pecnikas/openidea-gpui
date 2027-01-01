@@ -1,7 +1,7 @@
 //! Inline completion (ghost text): the language servers' variants and every
 //! plugin's are one list (API 1.26 `inline-suggestions-provider` gives several
 //! per plugin), and a late plugin does not hold back the servers' variants.
-mod common;
+use crate::common;
 
 use ide_core::{Pos, RequestId};
 use ide_host::plugins::{Consent, HostWorkspace, PluginHost, set_editor_providers};

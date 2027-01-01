@@ -4,7 +4,7 @@
 //! worktree auto-GC + retention cap, `NeedsInput` approval, in-session `Send Later` / `/loop`,
 //! and persistent `openidea-server --daemon` keep-alive across disconnects.
 
-mod common;
+use crate::common;
 
 use ide_agent::{
     AgentPrompt, AutomationContinuity, AutomationPermissionMode, AutomationRunOrigin, AutomationRunStatus,

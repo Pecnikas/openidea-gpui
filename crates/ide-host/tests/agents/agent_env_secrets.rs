@@ -1,6 +1,6 @@
 //! Values of agents' environment variables live in the credential store; agent files keep only their names.
 
-mod common;
+use crate::common;
 
 use ide_host::Host;
 use ide_ssh::secrets::testing::{files_containing, use_memory_store};

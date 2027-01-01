@@ -1,5 +1,5 @@
 //! The API 1.4 fixture exercises every kind through the real component runtime and editor ops.
-mod common;
+use crate::common;
 
 use ide_core::{CancellationToken, LanguageId, Pos, Range, RequestId};
 use ide_host::plugins::{Consent, HostWorkspace, PluginHost, ProviderKind, set_editor_providers};

@@ -1,6 +1,6 @@
 //! `code.semantics`: read-only LSP semantic queries require capability & trust
 //! and confine non-virtual target locations to workspace roots.
-mod common;
+use crate::common;
 
 use ide_core::error::ErrorKind;
 use ide_host::plugins::{Consent, HostWorkspace, PluginHost};

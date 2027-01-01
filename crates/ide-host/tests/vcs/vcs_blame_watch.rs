@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops::vcs};
 use std::{path::Path, process::Command, time::Duration};

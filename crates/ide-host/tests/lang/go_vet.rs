@@ -1,5 +1,5 @@
 //! Check Project with go vet, with the real `go` (no network) and a fake one for cancelling.
-mod common;
+use crate::common;
 
 use ide_core::{Pos, RequestId};
 use ide_host::ops::analysis::{self, GoVetReport};

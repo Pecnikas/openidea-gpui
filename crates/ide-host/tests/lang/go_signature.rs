@@ -1,6 +1,6 @@
 //! Go Change Signature through the commands the app calls. `#[ignore]`d: it needs `gopls` 0.17 or later on `PATH`.
 
-mod common;
+use crate::common;
 
 use ide_core::{Pos, RequestId};
 use ide_host::{Host, ops};

@@ -1,7 +1,7 @@
 //! Separate project windows share discovery and its backend-enforced cooldown.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use ide_agent::AgentEvent;
 use ide_host::{Host, HostConfig, ops};

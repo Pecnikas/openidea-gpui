@@ -3,12 +3,12 @@
 //! Kotlin works from Java and from Kotlin. Real jdtls and kotlin-lsp from an app data folder (a copy of
 //! `GPUI_CHECK_DATA`; the tools it holds are copied or linked, nothing is written into it).
 //!
-//! `cargo test -p ide-host --test gradle_toolchain_e2e -- --ignored --nocapture`, with `GPUI_CHECK_DATA`
+//! `cargo test -p ide-host --test jvm gradle_toolchain_e2e:: -- --ignored --nocapture`, with `GPUI_CHECK_DATA`
 //! (default `/private/tmp/gpui-check/data`) holding `tools/{jdtls,kotlin-lsp,java-debug,lombok}`,
 //! `tools/jdks/temurin-21*` and `temurin-17*`, `language-server-runtimes` and the bundle jars, and
 //! `GPUI_CHECK_PROJECT` (default `/private/tmp/gpui-check/projects.orig/gshop`).
 
-mod common;
+use crate::common;
 
 use ide_core::{DocId, IdeEvent, Pos};
 use ide_host::{Host, HostConfig, ops};

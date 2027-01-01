@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use ide_host::Host;
 use ide_host::ops::db;

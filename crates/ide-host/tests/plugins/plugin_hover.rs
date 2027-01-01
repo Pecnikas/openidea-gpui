@@ -1,6 +1,4 @@
 use ide_core::Pos;
-mod common;
-
 use ide_host::plugins::{Consent, PluginHost};
 use ide_plugin::{Limits, ProviderDocument};
 use std::path::{Path, PathBuf};

@@ -1,5 +1,5 @@
 //! API 1.21 Project view panes and Git branch menus, through the fixture plugin.
-mod common;
+use crate::common;
 
 use ide_core::ipc_path::to_ipc;
 use ide_host::plugins::commands::{plugin_project_view_modify, plugin_run_git_command};

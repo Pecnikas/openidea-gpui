@@ -1,5 +1,5 @@
 //! Explicit external logs allow history reads without adding a writable project root.
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops::vcs};
 use std::{path::Path, process::Command};

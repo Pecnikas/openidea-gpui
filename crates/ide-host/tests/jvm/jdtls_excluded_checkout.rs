@@ -4,7 +4,7 @@
 //! otherwise land in it instead of the project's sources.
 //!
 //! `#[ignore]`d because it needs jdtls on `PATH` and a JDK 21+:
-//! `cargo test -p ide-host --test jdtls_excluded_checkout -- --ignored`.
+//! `cargo test -p ide-host --test jvm jdtls_excluded_checkout:: -- --ignored`.
 
 use ide_core::{IdeEvent, Pos};
 use ide_host::{Host, HostConfig, ops};

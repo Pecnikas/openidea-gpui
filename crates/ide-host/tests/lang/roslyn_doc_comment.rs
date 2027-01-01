@@ -1,9 +1,9 @@
 //! The XML documentation comment stub of a typed `///` (#8723), against the real `dotnet`,
 //! csharp-ls and the Roslyn language server, installed as Settings does (network). Ignored by
-//! default: `cargo test -p ide-host --test roslyn_doc_comment -- --ignored`; skipped
+//! default: `cargo test -p ide-host --test lang roslyn_doc_comment:: -- --ignored`; skipped
 //! without a .NET SDK. Enter inside a doc comment is the editor's (`docLineComment.test.ts`).
 
-mod common;
+use crate::common;
 
 use ide_core::{DocId, Pos, TextEdit};
 use ide_host::{Host, HostConfig, ops};

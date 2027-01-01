@@ -2,7 +2,7 @@
 //! marked in the gutter, Local Changes and its diff, a commit in the log, a branch, a stash, and
 //! a merge that conflicts, resolved and committed. Open documents follow every step.
 
-mod common;
+use crate::common;
 
 use ide_core::DocId;
 use ide_host::{Host, ops};

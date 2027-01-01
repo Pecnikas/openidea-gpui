@@ -2,7 +2,7 @@
 //! the folder brings no `.git` event of its own, so the watcher's "created path" is what the
 //! rescan has to answer to (the open scan already ran).
 
-mod common;
+use crate::common;
 
 use ide_host::Host;
 use std::{path::Path, time::Duration};

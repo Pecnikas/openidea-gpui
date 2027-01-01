@@ -3,7 +3,7 @@
 //! SvnExternalTest, SvnExternalCommitNoticedTest and SvnCommitTest (scenarios only); the
 //! working copies themselves are checked in crates/ide-svn/tests/ij_files.rs.
 //! Skipped when `svn` or `svnadmin` is not installed (a failure in CI).
-mod common;
+use crate::common;
 
 use ide_host::Host;
 use ide_host::ops::vcs;

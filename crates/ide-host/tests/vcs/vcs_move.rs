@@ -1,6 +1,6 @@
 //! #9582: Rename/Move in the project tree carries Git's index entries along, as `git mv` does.
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, Project};
 use std::{

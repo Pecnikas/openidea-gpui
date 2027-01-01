@@ -1,6 +1,6 @@
 //! Remote protocol coverage for API 1.26: font decorations and inline labels
 //! cross the desktop/server RPC with their typography intact.
-mod common;
+use crate::common;
 
 use ide_core::ipc_path::to_ipc;
 use ide_host::plugins::remote_host::{

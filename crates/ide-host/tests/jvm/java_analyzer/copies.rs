@@ -1,7 +1,7 @@
 //! Copying a Java package folder asks the Java server for the edits a move would make and makes
 //! the ones in the copied files in the copies. Without an answer the copy is byte for byte.
+use super::{Analyzer, eventually, open, open_file};
 use crate::common;
-use crate::{Analyzer, eventually, open, open_file};
 
 use ide_core::event::ServerStatus;
 use ide_core::{FileMove, LanguageId, Pos};

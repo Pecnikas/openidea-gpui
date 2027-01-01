@@ -5,7 +5,7 @@
 
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use ide_core::IdeEvent;
 use ide_host::plugins::remote_host::{

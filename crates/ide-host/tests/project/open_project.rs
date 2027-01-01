@@ -1,7 +1,7 @@
 //! Opening the project a window is already opening reuses it: racing opens (a double
 //! click, a launch path and a restore) must not start a second index and language servers.
 
-mod common;
+use crate::common;
 
 use ide_host::Host;
 use std::sync::{Arc, Barrier};

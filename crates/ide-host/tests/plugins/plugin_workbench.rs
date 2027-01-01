@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use ide_core::{CancellationToken, Diagnostic, Pos, Range, Severity};
 use ide_host::plugins::{HostWorkspace, PluginWorkspace};

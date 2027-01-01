@@ -2,7 +2,7 @@
 //! credential store; `settings.toml` keeps only their names. A project's own servers keep
 //! their values in the project's file, where the project shares them.
 
-mod common;
+use crate::common;
 
 use ide_agent::{McpKeyValue, McpScope, McpServer, McpServerInput};
 use ide_core::settings::McpTransport;

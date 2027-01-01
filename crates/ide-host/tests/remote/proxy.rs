@@ -1,6 +1,6 @@
 //! System Settings › HTTP Proxy: applied on write, the password kept out of settings.toml.
 
-mod common;
+use crate::common;
 
 use ide_core::proxy_settings::{ProxyMode, ProxyRoute, proxy};
 use ide_host::{Host, ops};

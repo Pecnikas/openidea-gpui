@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use ide_core::remote_settings::{SshAuth, SshConfiguration};
 use ide_core::{IdeEvent, SharedSink};

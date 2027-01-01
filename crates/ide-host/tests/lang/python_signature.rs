@@ -1,5 +1,5 @@
 //! Python Change Signature against real rope: the matrix of `python_signature.py`. `#[ignore]`d
-//! because it needs rope: `cargo test -p ide-host --test python_signature -- --ignored`.
+//! because it needs rope: `cargo test -p ide-host --test lang python_signature:: -- --ignored`.
 //! The interpreter is `$ROPE_PYTHON`,
 //! else `python3` / `python`.
 

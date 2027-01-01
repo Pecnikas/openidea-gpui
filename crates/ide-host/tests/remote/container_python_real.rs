@@ -5,7 +5,7 @@
 //! this machine's Python must not have Django installed.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use ide_core::IdeEvent;
 use ide_host::{Host, HostConfig, ops};

@@ -2,9 +2,9 @@
 //! for the data folder and project variables): usages of a Java class used from Kotlin, and the super method of a
 //! Java override of a Kotlin interface method.
 //!
-//! `cargo test -p ide-host --test mixed_usages_e2e -- --ignored --nocapture`
+//! `cargo test -p ide-host --test lang mixed_usages_e2e:: -- --ignored --nocapture`
 
-mod common;
+use crate::common;
 
 use futures::FutureExt as _;
 use ide_core::{DocId, IdeEvent, Pos};

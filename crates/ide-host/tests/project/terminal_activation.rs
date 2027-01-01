@@ -1,7 +1,7 @@
 //! Own test process: the inherited shell deliberately differs from the login shell.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops};
 use std::sync::Arc;
