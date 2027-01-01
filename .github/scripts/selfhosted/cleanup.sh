@@ -15,3 +15,5 @@ if id "$CI_USER" > /dev/null 2>&1; then
   done
 fi
 rm -rf /tmp/openidea-ci
+# setup.sh gave the checkout to the test user; the next job's actions/checkout runs as the runner.
+chown -R --reference="$(dirname "${GITHUB_WORKSPACE:?}")" "$GITHUB_WORKSPACE"

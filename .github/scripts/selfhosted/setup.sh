@@ -8,7 +8,7 @@ set -euo pipefail
 [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] || { echo "::error::$0 is for self-hosted runners"; exit 1; }
 here=$(cd "$(dirname "$0")" && pwd)
 # The runner may run as an ordinary user with sudo.
-[ "$(id -u)" = 0 ] || exec sudo -E "$here/setup.sh"
+[ "$(id -u)" = 0 ] || exec sudo -E env "PATH=$PATH" "$here/setup.sh"
 . "$here/env.sh"
 export DEBIAN_FRONTEND=noninteractive
 

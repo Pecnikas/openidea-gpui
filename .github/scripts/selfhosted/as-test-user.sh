@@ -6,7 +6,7 @@ set -euo pipefail
 
 [ "${RUNNER_ENVIRONMENT:-}" = self-hosted ] || exec bash -e "$@"
 here=$(cd "$(dirname "$0")" && pwd)
-[ "$(id -u)" = 0 ] || exec sudo -E "$here/as-test-user.sh" "$@"
+[ "$(id -u)" = 0 ] || exec sudo -E env "PATH=$PATH" "$here/as-test-user.sh" "$@"
 . "$here/env.sh"
 id "$CI_USER" > /dev/null 2>&1 || { echo "::error::no test user: run setup.sh first"; exit 1; }
 install -d -o "$CI_USER" -g "$CI_USER" "$CI_TMP"
