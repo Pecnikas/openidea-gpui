@@ -20,9 +20,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-/// API calls normally answer within a few seconds.
 pub(crate) const GH: CliTool = CliTool::new("gh", Decoding::Utf8Lossy);
 
+/// API calls normally answer within a few seconds.
 const QUICK: Duration = Duration::from_secs(60);
 
 /// Locates the gh executable (GUI apps on macOS have a minimal `PATH`, and the IDE can

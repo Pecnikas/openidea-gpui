@@ -26,10 +26,10 @@ use std::process::Command;
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
-/// Listing and lifecycle commands normally answer in well under a second; a
-/// wedged daemon must not keep a worker thread forever.
 const DOCKER: CliTool = CliTool::new("docker", Decoding::ToolOutput);
 
+/// Listing and lifecycle commands normally answer in well under a second; a
+/// wedged daemon must not keep a worker thread forever.
 const QUICK: Duration = Duration::from_secs(20);
 /// Stop / restart wait for the container's grace period (10 s by default).
 const LIFECYCLE: Duration = Duration::from_secs(90);
