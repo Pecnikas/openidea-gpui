@@ -398,7 +398,7 @@ mod tests {
         assert!(until_gone(next).await);
     }
 
-    /// An lldb-dap without server mode fails at once, so the caller can start it as before.
+    /// An lldb-dap without server mode fails at once, so the caller can start it without one.
     #[tokio::test]
     async fn an_lldb_dap_without_server_mode_fails_fast() {
         let dir = tempfile::tempdir().unwrap();
