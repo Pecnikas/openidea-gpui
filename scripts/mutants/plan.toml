@@ -27,7 +27,8 @@ PROPTEST_DISABLE_FAILURE_PERSISTENCE = "1"
 re = '(\b|_)(pid|pids|ppid|kill|killed|signal|debuggee|terminate|process_id|child_id)(\b|_)'
 reason = "a wrong process id reaches kill(2): 1 becomes kill(-1), which ends every process of the user"
 [[exclude]]
-re = '(\b|_)(delete|deletes|remove_dir|remove_tree|remove_trees|trash|purge|cleanup|clean_up)(\b|_)'
+re = '(_|::|(replace|in) )deletes?(\b|_)|\bdelete_|(\b|_)(remove_dir|remove_tree|remove_trees|trash|purge|cleanup|clean_up)(\b|_)'
+# "delete ! in f" and "delete match arm x in f" are mutants like others: only the name of a function counts.
 reason = "a wrong path here deletes folders"
 [[exclude]]
 re = 'impl Drop for '
