@@ -13,12 +13,14 @@ tools, and its tests share one container.
 | `services` | sshd, Podman, a keyring, the Docker CLI; databases from `compose.yml` |
 
 ```bash
-testenv/build-tests.sh      # build the test binaries on this machine
-testenv/run.sh python       # build the image if needed and run the suite
-testenv/run.sh jvm -E 'test(gradle)'
+testenv/build-tests.sh python   # build the suite's test binaries on this machine; without a name, those of all suites
+testenv/run.sh python           # build the image if needed and run the suite
+testenv/run.sh jvm -E 'test(gradle)'   # only these tests of the suite
 ```
 
+The scripts need bash 4.4 or later (macOS has 3.2: `brew install bash`), Docker, cargo-nextest and jq.
+
 - `suites/<suite>.tests` lists the tests, `suites/<suite>.env` their variables, `suites/<suite>.setup.sh` what starts
-  once in the container. A new ignored test belongs in one of the lists.
+  once in the container. A new ignored test belongs in one of the lists; the name `*` stands for all tests of a target.
 - Results: `target/testenv/results/<suite>/*.xml` (JUnit).
 - The tests at once follow the machine's CPUs and memory; `TESTENV_THREADS` sets another number.
