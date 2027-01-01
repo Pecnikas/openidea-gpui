@@ -699,9 +699,8 @@ impl Platform for TestPlatform {
         self.mixed_files_and_dirs.get()
     }
 
-    fn reveal_path(&self, _path: &std::path::Path) {
-        unimplemented!()
-    }
+    // OpenIDEA: no file manager opens, where a click in a test asked for one.
+    fn reveal_path(&self, _path: &std::path::Path) {}
 
     fn on_quit(&self, _callback: Box<dyn FnMut() -> bool>) {}
 

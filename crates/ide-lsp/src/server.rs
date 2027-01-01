@@ -1,6 +1,15 @@
 //! One configured server for a `(name, root)` pair and the state of its current instance.
 
-use crate::caps::ServerCaps;
+pub(super) mod handler;
+pub(super) mod launch;
+pub(super) mod loading;
+pub(super) mod log;
+pub(super) mod message_requests;
+pub(super) mod plugin_requests;
+mod tcp;
+pub mod trace;
+
+use crate::protocol::caps::ServerCaps;
 use ide_core::event::ServerStatus;
 use ide_core::{CancellationToken, IdeEvent, LanguageId, ServerId, SharedSink, TaskId};
 use ide_jsonrpc::Peer;
@@ -28,9 +37,9 @@ pub struct Running {
     pub peer: Peer,
     pub caps: Arc<RwLock<ServerCaps>>,
     /// `workspace/didChangeWatchedFiles` registrations.
-    pub watchers: Arc<RwLock<crate::file_watch::FileWatchers>>,
+    pub watchers: Arc<RwLock<crate::features::file_watch::FileWatchers>>,
     /// The registrations by document selector of a `dynamic-documents` server.
-    pub documents: Arc<RwLock<crate::doc_selectors::DocumentSelectors>>,
+    pub documents: Arc<RwLock<crate::protocol::doc_selectors::DocumentSelectors>>,
     pub trace: Arc<crate::trace::Trace>,
     /// Roslyn projects opened after startup or started with missing references.
     pub opened_projects: Arc<Mutex<std::collections::BTreeSet<PathBuf>>>,
@@ -269,7 +278,7 @@ pub struct Server {
     pub startup_lock: Arc<tokio::sync::Mutex<()>>,
     pub java_autobuild_suspended: std::sync::atomic::AtomicBool,
     pub java_coordinated_autobuild_suspended: std::sync::atomic::AtomicBool,
-    pub external_project: tokio::sync::Mutex<crate::external_project::State>,
+    pub external_project: tokio::sync::Mutex<crate::languages::typescript::external_project::State>,
     pub external_diagnostics: std::sync::atomic::AtomicBool,
     pub external_refresh_queued: std::sync::atomic::AtomicBool,
     /// The instance whose just registered external project is loading, until an open file's
@@ -278,8 +287,8 @@ pub struct Server {
     /// jdtls sent `ServiceReady` on this instance: the project is imported.
     java_ready: std::sync::atomic::AtomicBool,
     /// kotlin-lsp's project import as the current instance last reported it.
-    pub(crate) import_state: watch::Sender<Option<crate::kotlin_lsp::ImportState>>,
-    pub(crate) import_cause: Mutex<crate::kotlin_lsp::ImportCause>,
+    pub(crate) import_state: watch::Sender<Option<crate::languages::kotlin::debug_server::ImportState>>,
+    pub(crate) import_cause: Mutex<crate::languages::kotlin::debug_server::ImportCause>,
     /// Test-only: delay this generation's notifications until the gate opens.
     notify_hold: Mutex<Option<(u64, Arc<NotificationHold>)>>,
     /// Cancels the previous Java diagnostics refresh when a newer one starts.
@@ -459,7 +468,7 @@ impl Server {
         if self.java_autobuild_suspended.load(std::sync::atomic::Ordering::SeqCst)
             || self.java_coordinated_autobuild_suspended.load(std::sync::atomic::Ordering::SeqCst)
         {
-            let mut settings = crate::handler::all_settings(&config);
+            let mut settings = handler::all_settings(&config);
             settings["java"]["autobuild"]["enabled"] = serde_json::json!(false);
             config.settings = Some(settings);
         }
@@ -569,7 +578,7 @@ impl Server {
 
     /// Publishes instance `generation`'s import state unless a newer start replaced it; checked
     /// under the state lock so it cannot land after [`Self::begin_start`]'s reset.
-    pub(crate) fn set_import_state(&self, generation: u64, state: crate::kotlin_lsp::ImportState) {
+    pub(crate) fn set_import_state(&self, generation: u64, state: crate::languages::kotlin::debug_server::ImportState) {
         let st = self.state.lock();
         if st.generation == generation {
             self.import_state.send_replace(Some(state));
@@ -1131,7 +1140,7 @@ impl Server {
     /// Gated on `is_busy()` so a server that never sends `projectInitializationComplete`
     /// unlocks automatically once progress finishes or goes stale (`PROGRESS_STALE`).
     pub(crate) fn roslyn_loading_workspace(&self, run: &Running) -> bool {
-        self.name == crate::roslyn::NAME
+        self.name == crate::languages::dotnet::roslyn::NAME
             && run.workspace_projects.load(std::sync::atomic::Ordering::Acquire)
             && !run.roslyn_projects_loaded.load(std::sync::atomic::Ordering::Acquire)
             && self.is_busy()
@@ -1635,7 +1644,7 @@ mod tests {
                         s.begin_start().unwrap();
                         let shown = s.set_diagnostics(path.clone(), vec![lsp::Diagnostic::default()]);
                         let mgr = manager.lock().upgrade().unwrap();
-                        mgr.emit_diagnostics(&s, path.clone(), shown, crate::text::Encoding::Utf16);
+                        mgr.emit_diagnostics(&s, path.clone(), shown, crate::protocol::text::Encoding::Utf16);
                     }
                     _ => {}
                 })
@@ -1767,7 +1776,7 @@ mod tests {
         config.settings = Some(serde_json::json!({"java": {"autobuild": {"enabled": true}, "other": "kept"}}));
         let server = Server::new(config.clone(), PathBuf::from("/p"), LanguageId::new("java"));
         server.java_autobuild_suspended.store(true, std::sync::atomic::Ordering::SeqCst);
-        let settings = crate::handler::all_settings(&server.effective_config());
+        let settings = super::handler::all_settings(&server.effective_config());
         assert_eq!(settings["java"]["autobuild"]["enabled"], false);
         assert_eq!(settings["java"]["other"], "kept");
         server.java_autobuild_suspended.store(false, std::sync::atomic::Ordering::SeqCst);
