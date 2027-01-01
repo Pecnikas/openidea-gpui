@@ -118,7 +118,7 @@ fn explode_files(
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes)?;
         if fs::read(&target).ok().as_deref() != Some(&bytes) {
-            fs::create_dir_all(target.parent().unwrap())?;
+            fs::create_dir_all(target.parent().unwrap_or(destination))?;
             fs::write(target, bytes)?;
         }
     }

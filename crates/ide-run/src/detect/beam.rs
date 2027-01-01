@@ -5,8 +5,6 @@ use crate::RunConfig;
 use std::fs;
 use std::path::Path;
 
-// ---------------------------------------------------------------- rebar3 / mix / gleam
-
 /// rebar3 (Erlang): the shell with the applications started, the EUnit tests and, with
 /// `*_SUITE.erl` suites, Common Test. A `rebar3` script in the project wins over the PATH.
 pub(super) fn detect_rebar(root: &Path, out: &mut Vec<RunConfig>) {
@@ -43,7 +41,7 @@ pub(super) fn detect_mix(root: &Path, out: &mut Vec<RunConfig>) {
 /// `gleam test`.
 pub(super) fn detect_gleam(root: &Path, out: &mut Vec<RunConfig>) {
     static MAIN: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?m)^pub\s+fn\s+main\s*\(").unwrap());
+        std::sync::LazyLock::new(|| regex::Regex::new(r"(?m)^pub\s+fn\s+main\s*\(").expect("a valid pattern"));
     let name = read_toml(&root.join("gleam.toml")).and_then(|t| t.get("name")?.as_str().map(str::to_owned));
     if let Some(name) = name {
         let source = format!("src/{name}.gleam");
