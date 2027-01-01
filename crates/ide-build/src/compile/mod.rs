@@ -1346,10 +1346,10 @@ pub(crate) fn run_sharing_outputs(
         let per_stream = step.android.is_some() || step.format == Format::Gcc;
         // The folders make (`-w`) and ninja say they work in: their compilers' relative paths start there.
         let mut folders = Folders::new(&step.cwd);
-        let place = |raws: Vec<RawMessage>, below: Option<&str>, folders: &mut Folders, lines: &mut Lines| {
+        let place = |raws: Vec<RawMessage>, folders: &mut Folders, lines: &mut Lines| {
             raws.into_iter()
                 .filter_map(|raw| match step.format {
-                    Format::Gcc => folders.place(raw, below, lines),
+                    Format::Gcc => folders.place(raw, lines),
                     _ => Some((raw, folders.current().to_path_buf())),
                 })
                 .collect::<Vec<_>>()
@@ -1380,16 +1380,16 @@ pub(crate) fn run_sharing_outputs(
                 }
             }
             let stripped = parse::strip_ansi(line);
-            emit(place(parsed.messages, Some(&stripped), &mut folders, &mut lines), &mut messages, &mut lines);
+            emit(place(parsed.messages, &mut folders, &mut lines), &mut messages, &mut lines);
             emit(folders.follow(&stripped, &mut lines), &mut messages, &mut lines);
             if !stripped.trim().is_empty() && !stripped.starts_with('{') {
                 last_error_line = stripped;
             }
         });
         for parser in &mut parsers {
-            emit(place(parser.finish(), None, &mut folders, &mut lines), &mut messages, &mut lines);
+            emit(place(parser.finish(), &mut folders, &mut lines), &mut messages, &mut lines);
         }
-        emit(folders.finish(&mut lines), &mut messages, &mut lines);
+        emit(folders.finish(), &mut messages, &mut lines);
         let out = match out {
             Ok(out) => out,
             Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {
@@ -2580,6 +2580,15 @@ mod tests {
         }
     }
 
+    /// A `main.c` in `a`, `b` and `c`, each with its error on a line of its own.
+    #[cfg(unix)]
+    fn write_files_of_the_same_name(root: &Path) {
+        for (dir, line) in [("a", 1), ("b", 2), ("c", 3)] {
+            let code = format!("{}\tint {dir} = 1 +;\n", "\n".repeat(line));
+            write(root, &format!("{dir}/main.c"), &code);
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn parallel_makes_with_files_of_the_same_name_keep_their_errors_apart() {
@@ -2589,16 +2598,50 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         write(root, "Makefile", "all: a b c\na b c:\n\t-$(MAKE) -C $@\n.PHONY: all a b c\n");
-        for (dir, line) in [("a", 1), ("b", 2), ("c", 3)] {
-            write(root, &format!("{dir}/Makefile"), "main.o: main.c\n\t$(CC) -c main.c\n");
-            let code = format!("{}\tint {dir} = 1 +;\n", "\n".repeat(line));
-            write(root, &format!("{dir}/main.c"), &code);
+        write_files_of_the_same_name(root);
+        // `cat` writes the message at once. clang does so in many small pieces, which the parallel jobs can mix within
+        // a line until no message is left to read; whole lines that are mixed have a test of their own below.
+        let compile = "main.o: main.c\n\t$(CC) -c main.c 2>printed || { cat printed >&2; false; }\n";
+        for dir in ["a", "b", "c"] {
+            write(root, &format!("{dir}/Makefile"), compile);
         }
         // One job at a time still prints all three with `-k`: the order of the folders does not matter.
         for last in [Stream::Stdout, Stream::Stderr] {
             let files = made_files(root, last);
             let expected = [("a/main.c".into(), 1), ("b/main.c".into(), 2), ("c/main.c".into(), 3)];
             assert_eq!(files, expected, "{last:?} read last");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn mixed_lines_of_parallel_makes_go_to_the_folder_that_has_the_source_line() {
+        if !has_make_and_cc() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(root, "Makefile", "all: a b c\n\t@cat printed >&2; false\na b c:\n\t@$(MAKE) -C $@\n.PHONY: all a b c\n");
+        write_files_of_the_same_name(root);
+        for dir in ["a", "b", "c"] {
+            write(root, &format!("{dir}/Makefile"), "all:\n\techo built\n");
+        }
+        // `a` stands for the message of a/main.c, `A` for the source line below it, `?` for one mixed up with another.
+        for order in ["abcABC", "abcCBA", "cabBCA", "baABcC", "cbaBAC", "b?acAC", "ba?Ac?"] {
+            let line = |c: char| match c {
+                'a'..='c' => format!("main.c:{}:13: error: expected expression\n", c as u32 - 'a' as u32 + 2),
+                'A'..='C' => {
+                    let (dir, line) = (c.to_ascii_lowercase(), c as u32 - 'A' as u32 + 2);
+                    format!("    {line} |         int {dir} = 1 +;\n      |                    ^\n")
+                }
+                _ => "    3    2 |  | i        nint t\n".to_owned(),
+            };
+            write(root, "printed", &order.chars().map(line).collect::<String>());
+            for last in [Stream::Stdout, Stream::Stderr] {
+                let files = made_files(root, last);
+                let expected = [("a/main.c".into(), 1), ("b/main.c".into(), 2), ("c/main.c".into(), 3)];
+                assert_eq!(files, expected, "{order}, {last:?} read last");
+            }
         }
     }
 
@@ -3318,41 +3361,59 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn sh_plan(root: &Path, script: &str) -> BuildPlan {
+        BuildPlan {
+            system: BuildSystem::Go,
+            title: "p".into(),
+            steps: vec![BuildStep::new("sh", &["-c", script], root, Format::Go)],
+        }
+    }
+
+    /// Starts a build that runs until `root` has a file `go`, and waits until it has its turn. `log` gets its end.
+    #[cfg(unix)]
+    fn running_build(root: &Path, log: &Arc<Mutex<Vec<&'static str>>>) -> std::thread::JoinHandle<()> {
+        // Gives up after a minute, for a test that fails before it writes `go`.
+        let plan =
+            sh_plan(root, "i=0; while [ ! -e go ] && [ $i -lt 1200 ]; do sleep 0.05; i=$((i+1)); done; touch built");
+        let (root, log) = (root.to_path_buf(), log.clone());
+        let (started, has_turn) = std::sync::mpsc::channel();
+        let build = std::thread::spawn(move || {
+            let result = run(&root, &plan, &CancellationToken::new(), &|e| match e {
+                BuildEvent::Started { .. } => started.send(()).unwrap(),
+                BuildEvent::Output { text, .. } if text.contains("Process finished") => {
+                    log.lock().unwrap().push("first ended")
+                }
+                _ => {}
+            });
+            assert!(result.unwrap().success);
+        });
+        has_turn.recv_timeout(Duration::from_secs(60)).expect("the first build starts");
+        build
+    }
+
+    #[cfg(unix)]
     #[test]
     fn concurrent_builds_of_one_root_wait_for_each_other() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("p");
         std::fs::create_dir_all(&root).unwrap();
-        let long = BuildPlan {
-            system: BuildSystem::Go,
-            title: "p".into(),
-            steps: vec![BuildStep::new("sh", &["-c", "sleep 0.6"], &root, Format::Go)],
-        };
-        let holder_root = root.clone();
-        let holder = std::thread::spawn(move || {
-            run(&holder_root, &long, &CancellationToken::new(), &|_| {}).unwrap();
-        });
-        std::thread::sleep(Duration::from_millis(100));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let first = running_build(&root, &log);
         // The duplicate start of the same project must not compile over the
         // running build's outputs; it waits for the turn.
-        let quick = BuildPlan {
-            system: BuildSystem::Go,
-            title: "p".into(),
-            steps: vec![BuildStep::new("sh", &["-c", "true"], &root, Format::Go)],
-        };
-        let started = Instant::now();
-        let waiting = std::sync::atomic::AtomicBool::new(false);
-        let res = run(&root, &quick, &CancellationToken::new(), &|e| {
-            if matches!(e, BuildEvent::Progress { ref message, .. } if message.starts_with("Waiting for the running build")) {
-                waiting.store(true, std::sync::atomic::Ordering::Relaxed);
+        let second = run(&root, &sh_plan(&root, "test -e built"), &CancellationToken::new(), &|e| match e {
+            // The first build ends only once the second one has said why it has not started.
+            BuildEvent::Progress { message, .. } if message.starts_with("Waiting for the running build") => {
+                log.lock().unwrap().push("second waits");
+                std::fs::write(root.join("go"), "").unwrap();
             }
-        })
-        .unwrap();
-        assert!(res.success);
-        assert!(waiting.load(std::sync::atomic::Ordering::Relaxed), "the waiting build says why it has not started");
-        let waited = started.elapsed();
-        assert!(waited >= Duration::from_millis(450), "the second build waited for the first, took {waited:?}");
-        holder.join().unwrap();
+            BuildEvent::Started { .. } => log.lock().unwrap().push("second starts"),
+            _ => {}
+        });
+        std::fs::write(root.join("go"), "").unwrap();
+        first.join().unwrap();
+        assert_eq!(*log.lock().unwrap(), ["second waits", "first ended", "second starts"]);
+        assert!(second.unwrap().success, "the second build finds what the first one built");
     }
 
     #[cfg(unix)]
@@ -3361,28 +3422,16 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("p");
         std::fs::create_dir_all(&root).unwrap();
-        let long = BuildPlan {
-            system: BuildSystem::Go,
-            title: "p".into(),
-            steps: vec![BuildStep::new("sh", &["-c", "sleep 0.6"], &root, Format::Go)],
-        };
-        let holder_root = root.clone();
-        let holder = std::thread::spawn(move || {
-            run(&holder_root, &long, &CancellationToken::new(), &|_| {}).unwrap();
-        });
-        std::thread::sleep(Duration::from_millis(100));
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let first = running_build(&root, &log);
         let cancel = CancellationToken::new();
         cancel.cancel();
-        let plan = BuildPlan {
-            system: BuildSystem::Go,
-            title: "p".into(),
-            steps: vec![BuildStep::new("sh", &["-c", "true"], &root, Format::Go)],
-        };
-        let started = Instant::now();
-        let error = run(&root, &plan, &cancel, &|_| {}).unwrap_err();
+        let error = run(&root, &sh_plan(&root, "true"), &cancel, &|_| {}).unwrap_err();
         assert_eq!(error.kind, ide_core::error::ErrorKind::Cancelled);
-        assert!(started.elapsed() < Duration::from_millis(450), "cancelled without waiting: {:?}", started.elapsed());
-        holder.join().unwrap();
+        assert!(log.lock().unwrap().is_empty(), "cancelled while the first build still runs");
+        std::fs::write(root.join("go"), "").unwrap();
+        first.join().unwrap();
+        assert_eq!(*log.lock().unwrap(), ["first ended"]);
     }
 
     mod parking_lot_free {

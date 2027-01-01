@@ -1,0 +1,229 @@
+//! Highlighting of dependency and build files: the grammar of the file (JSON, TOML, Kotlin) with the packages, versions
+//! and commands in it coloured on their own. What those parts are is `ide_formats::manifests`'.
+
+use gpui_kit::component::highlighter::input_highlighter_factory;
+use gpui_kit::component::input::{
+    EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, InputHighlighterFactory, Rope,
+    SyntaxNode,
+};
+use gpui_kit::{Context, HighlightStyle, SharedString, Window};
+use ide_formats::manifests::{Manifest, Paints, Role};
+use std::ops::Range;
+use std::path::Path;
+use std::rc::Rc;
+
+/// The editor's highlighter for the file at `path` when it is one of these. Another `language` was chosen by the user.
+pub fn factory(language: &str, path: &Path) -> Option<InputHighlighterFactory> {
+    let manifest = Manifest::of(path)?;
+    let own: &[&str] = match manifest {
+        Manifest::PackageJson => &["json", "jsonc"],
+        Manifest::Cargo | Manifest::Pyproject | Manifest::Catalog => &["toml"],
+        Manifest::GradleKotlin => &["kotlin"],
+        Manifest::GradleGroovy => &["groovy"],
+        Manifest::GoMod => &["go.mod", "go.work"],
+        Manifest::GoSum => &["go.sum"],
+    };
+    if !own.contains(&language) {
+        return None;
+    }
+    Some(Rc::new(move |language| {
+        let base = input_highlighter_factory()(language);
+        let language = SharedString::from(language.to_owned());
+        Some(Box::new(ManifestHighlighter { manifest, language, base, paints: Vec::new() }) as Box<dyn InputHighlighter>)
+    }))
+}
+
+/// The syntax colour of a role. A name has the colour of a key, since it is the key of a table in most of these files;
+/// a command looks as it does in a shell script.
+fn name_of(role: Role) -> &'static str {
+    match role {
+        Role::Package | Role::Variable => "property",
+        Role::Marker => "variable",
+        Role::Text | Role::Source => "string",
+        Role::Version => "number",
+        Role::Range => "operator",
+        Role::Muted => "hint",
+        Role::Keyword | Role::ScopeApi => "keyword",
+        Role::Separator => "punctuation.delimiter",
+        Role::Comment => "comment",
+        Role::Program | Role::Scope => "function",
+        Role::Flag | Role::Extra => "constant",
+        Role::ScopeTest => "attribute",
+    }
+}
+
+struct ManifestHighlighter {
+    manifest: Manifest,
+    language: SharedString,
+    /// `None` for a language without a grammar.
+    base: Option<Box<dyn InputHighlighter>>,
+    /// In order and apart from each other.
+    paints: Paints,
+}
+
+impl InputHighlighter for ManifestHighlighter {
+    fn language(&self) -> SharedString {
+        self.language.clone()
+    }
+
+    fn is_string_or_comment(&self, offset: usize) -> bool {
+        self.base.as_ref().is_some_and(|base| base.is_string_or_comment(offset))
+    }
+
+    fn is_angle_delimiter(&self, offset: usize) -> bool {
+        self.base.as_ref().is_some_and(|base| base.is_angle_delimiter(offset))
+    }
+
+    fn syntax_nodes(&self, ranges: &[Range<usize>], limit: usize) -> Option<Vec<SyntaxNode>> {
+        self.base.as_ref().map_or_else(|| Some(Vec::new()), |base| base.syntax_nodes(ranges, limit))
+    }
+
+    fn update(
+        &mut self,
+        edit: Option<InputEdit>,
+        text: &Rope,
+        folding: bool,
+        window: &mut Window,
+        cx: &mut Context<EditorState>,
+    ) {
+        self.paints = self.manifest.paints(&text.to_string());
+        if let Some(base) = &mut self.base {
+            base.update(edit, text, folding, window, cx);
+        }
+    }
+
+    fn update_batch(
+        &mut self,
+        edits: &[(InputEdit, Rope)],
+        folding: bool,
+        window: &mut Window,
+        cx: &mut Context<EditorState>,
+    ) {
+        let Some((_, text)) = edits.last() else { return };
+        self.paints = self.manifest.paints(&text.to_string());
+        if let Some(base) = &mut self.base {
+            base.update_batch(edits, folding, window, cx);
+        }
+    }
+
+    fn styles(
+        &self,
+        range: &Range<usize>,
+        resolver: &dyn HighlightStyleResolver,
+    ) -> Vec<(Range<usize>, HighlightStyle)> {
+        let base = match &self.base {
+            Some(base) => base.styles(range, resolver),
+            None => vec![(range.clone(), HighlightStyle::default())],
+        };
+        let style = |role| resolver.style_in(&self.language, name_of(role)).unwrap_or_default();
+        over(base, &self.paints, range, style)
+    }
+
+    fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange> {
+        self.base.as_ref().map(|base| base.fold_ranges(text)).unwrap_or_default()
+    }
+
+    fn fold_ranges_for_edit(&self, range: Range<usize>, text: &Rope) -> Vec<FoldRange> {
+        self.base.as_ref().map(|base| base.fold_ranges_for_edit(range, text)).unwrap_or_default()
+    }
+}
+
+/// `base`, ordered runs that cover `range`, with `paints` in their places.
+fn over<S: Clone>(
+    base: Vec<(Range<usize>, S)>,
+    paints: &[(Range<usize>, Role)],
+    range: &Range<usize>,
+    style: impl Fn(Role) -> S,
+) -> Vec<(Range<usize>, S)> {
+    let first = paints.partition_point(|(span, _)| span.end <= range.start);
+    let mut shown = paints[first..].iter().take_while(|(span, _)| span.start < range.end).peekable();
+    if shown.peek().is_none() {
+        return base;
+    }
+    let mut out = Vec::with_capacity(base.len() * 2);
+    // Up to where the text is covered.
+    let mut at = range.start;
+    for (run, plain) in base {
+        at = at.max(run.start);
+        while at < run.end {
+            match shown.peek() {
+                Some((span, role)) if span.start <= at => {
+                    let end = span.end.min(range.end);
+                    if at < end {
+                        out.push((at..end, style(*role)));
+                    }
+                    at = at.max(end);
+                    shown.next();
+                }
+                next => {
+                    let end = next.map_or(run.end, |(span, _)| span.start.min(run.end));
+                    out.push((at..end, plain.clone()));
+                    at = end;
+                }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn paints_replace_what_is_under_them_and_keep_the_rest() {
+        let base = vec![(0..4, "a"), (4..10, "b"), (10..12, "c")];
+        let paints = [(2..6, Role::Version), (6..7, Role::Range), (9..11, Role::Source)];
+        let all = over(base.clone(), &paints, &(0..12), name_of);
+        let expected =
+            [(0..2, "a"), (2..6, "number"), (6..7, "operator"), (7..9, "b"), (9..11, "string"), (11..12, "c")];
+        assert_eq!(all, expected);
+        // A part of the text, whose ends cut two of them.
+        assert_eq!(
+            over(vec![(3..10, "b")], &paints, &(3..10), name_of)[..],
+            [(3..6, "number"), (6..7, "operator"), (7..9, "b"), (9..10, "string"),]
+        );
+        assert_eq!(over(base.clone(), &[], &(0..12), name_of), base);
+    }
+
+    /// A requirement has the same colours in `pyproject.toml` and in `requirements.txt`.
+    #[test]
+    fn python_requirements_look_alike() {
+        let line = "uvicorn[standard,x]>=0.30,!=0.31; python_version < '3.12' and extra == 'a'";
+        let of_pip = ide_language::conf::lines::requirements(line);
+        let text = format!("[project]\ndependencies = [\"{line}\"]");
+        let from = text.find("uvicorn").unwrap();
+        let paints = Manifest::Pyproject.paints(&text);
+        for (at, c) in line.char_indices().filter(|(_, c)| !c.is_whitespace()) {
+            let pip = of_pip.iter().find(|(span, _)| span.contains(&at)).map(|(_, name)| *name);
+            let own = paints.iter().find(|(span, _)| span.contains(&(from + at))).map(|(_, role)| name_of(*role));
+            // Brackets and commas are as plain as each other.
+            let plain =
+                |name: Option<&'static str>| name.map(|n| if n.starts_with("punctuation") { "plain" } else { n });
+            assert_eq!(plain(own), plain(pip), "{c} at {at}");
+        }
+    }
+
+    #[test]
+    fn a_language_chosen_by_the_user_wins() {
+        assert!(factory("json", Path::new("package.json")).is_some());
+        assert!(factory("plaintext", Path::new("package.json")).is_none());
+        assert!(factory("json", Path::new("a.json")).is_none());
+    }
+
+    #[test]
+    fn every_role_has_a_colour_in_every_scheme() {
+        use Role::*;
+        let roles = [
+            Package, Text, Version, Range, Extra, Source, Muted, Keyword, Separator, Comment, Variable, Marker,
+            Program, Flag, Scope, ScopeApi, ScopeTest,
+        ];
+        for id in ["light", "dark", "dark-hc", "solarized-light", "solarized-dark"] {
+            let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
+            for role in roles {
+                assert!(theme.style(name_of(role)).is_some_and(|s| s.color.is_some()), "{role:?} in {id}");
+            }
+        }
+    }
+}

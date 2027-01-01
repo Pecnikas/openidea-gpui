@@ -573,8 +573,10 @@ mod tests {
         assert_eq!(run_count(&counter), 1, "probe_within caches successes like probe");
 
         let slow = dir.path().join(if cfg!(windows) { "slow.cmd" } else { "slow" });
-        let script = if cfg!(windows) { "@echo off\r\nping -n 6 127.0.0.1 >nul\r\n" } else { "#!/bin/sh\nsleep 5\n" };
-        let slow = write_script(&slow, script);
+        // By its path: `cargo test` adds a folder per native library to PATH, and cmd reads none longer than 8191.
+        let ping = r"%SystemRoot%\System32\ping.exe -n 6 127.0.0.1 >nul";
+        let script = if cfg!(windows) { format!("@echo off\r\n{ping}\r\n") } else { "#!/bin/sh\nsleep 5\n".into() };
+        let slow = write_script(&slow, &script);
         assert!(!probe_within(&with_program(&slow, &[]), dir.path(), &config, Duration::from_millis(100)));
     }
 }

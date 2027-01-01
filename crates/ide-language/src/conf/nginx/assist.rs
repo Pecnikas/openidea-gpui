@@ -85,8 +85,9 @@ impl Site {
                     format!("`{name}` is not allowed in `{place}`, only in {}", listed(&contexts))
                 };
                 // The words of a block this version of the table does not know are left alone.
-                // `status_zone` is documented once for all kinds of servers.
-                if self.is_context(place) && name != "status_zone" {
+                // `status_zone` is documented once for all kinds of servers, and `proxy on;` of `mail` not at all.
+                let undocumented = name == "status_zone" || name == "proxy" && context.family == Some(Family::Mail);
+                if self.is_context(place) && !undocumented {
                     out.push(Problem::error(span, "nginx-context", message));
                 }
                 continue;

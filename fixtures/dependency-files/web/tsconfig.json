@@ -1,0 +1,11 @@
+{
+  // The editor and `npm run typecheck` read this file.
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "paths": { "@/*": ["./src/*"] }
+  },
+  "include": ["src"]
+}

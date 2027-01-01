@@ -8,6 +8,7 @@ mod check;
 pub mod ci;
 mod files;
 mod imports;
+mod lines;
 mod names;
 pub mod needs;
 mod schemas;
@@ -62,6 +63,8 @@ struct Open {
     cancel: CancellationToken,
     /// The schemas its last check used.
     uses: Vec<String>,
+    /// What is known of the lines of a JSON Lines file.
+    lines: lines::Known,
 }
 
 struct Service {
@@ -197,12 +200,9 @@ impl Formats {
         Format::of(language.as_str(), &path)?;
         let format = self.serves(&path, &language)?;
         let snapshot = self.documents.text_snapshot(doc).ok()?;
-        (!snapshot.large && snapshot.text.len() <= MAX_BYTES).then_some(Snapshot {
-            path,
-            format,
-            text: snapshot.text,
-            version: snapshot.version,
-        })
+        // Of a JSON Lines file only the line asked about and some around it are read.
+        let fits = snapshot.text.len() <= MAX_BYTES || format == Format::JsonLines;
+        (!snapshot.large && fits).then_some(Snapshot { path, format, text: snapshot.text, version: snapshot.version })
     }
 
     fn format_of(&self, doc: DocId) -> Option<Format> {
@@ -225,11 +225,17 @@ impl Formats {
         if of_ours().is_some() {
             self.seen.lock().insert(doc);
         }
-        let Some(snapshot) = self.snapshot(doc) else { return };
+        let found = || {
+            if let Some(path) = self.path_of_lines(doc) {
+                return Some((path, Format::JsonLines));
+            }
+            self.snapshot(doc).map(|s| (s.path, s.format))
+        };
+        let Some((path, format)) = found() else { return };
         let mut service = self.service.lock();
         let service = self.started(&mut service);
         let open =
-            Open { path: snapshot.path, format: snapshot.format, cancel: CancellationToken::new(), uses: Vec::new() };
+            Open { path, format, cancel: CancellationToken::new(), uses: Vec::new(), lines: lines::Known::default() };
         service.documents.insert(doc, open);
         self.schedule(doc, service, Duration::ZERO);
     }
@@ -289,6 +295,9 @@ impl Formats {
     }
 
     fn check(self: &Arc<Self>, doc: DocId, cancel: &CancellationToken) {
+        if let Some(path) = self.path_of_lines(doc) {
+            return self.check_lines(doc, path, cancel);
+        }
         let Some(snapshot) = self.snapshot(doc) else { return self.forget(doc) };
         let Some(schemas) = self.schemas() else { return };
         // Syntax problems do not wait for a download.
@@ -570,7 +579,9 @@ impl Formats {
                 self_type: None,
             }
         }
-        let format = self.serves(path, language).filter(|f| f.has_schemas() && text.len() <= MAX_BYTES)?;
+        // Of records only the first ones are listed.
+        let fits = |f: &Format| text.len() <= MAX_BYTES || *f == Format::JsonLines;
+        let format = self.serves(path, language).filter(|f| f.has_schemas() && fits(f))?;
         let document = Document::new(text);
         Some(ide_formats::outline(format, text).into_iter().map(|o| item(&document, o)).collect())
     }
@@ -685,10 +696,18 @@ fn completion(document: &Document, text: &str, n: usize, item: Item) -> Completi
 pub(crate) struct FormatsObserver(pub std::sync::Weak<Formats>);
 
 impl DocumentObserver for FormatsObserver {
-    fn changed(&self, id: DocId, path: &Path, _: u32, _: &[AppliedChange], _: &dyn Fn() -> String) {
+    /// JSON Lines files are checked at any size.
+    fn follows_large(&self) -> bool {
+        true
+    }
+
+    fn changed(&self, id: DocId, path: &Path, version: u32, changes: &[AppliedChange], _: &dyn Fn() -> String) {
         let Some(formats) = self.0.upgrade() else { return };
         formats.file_changed(path);
         if let Some(service) = formats.service.lock().as_mut() {
+            if let Some(open) = service.documents.get_mut(&id) {
+                open.lines.edited(version, changes);
+            }
             formats.schedule(id, service, DEBOUNCE);
             // Those that read other files may read this one; code typed elsewhere is not their business.
             let ours = service.documents.contains_key(&id);

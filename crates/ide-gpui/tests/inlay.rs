@@ -157,3 +157,23 @@ fn hints_inside_a_replaced_range_are_dropped_and_the_rest_move(cx: &mut TestAppC
     });
     assert_eq!(hints(&rig, &state), vec![0, 4, 8]);
 }
+
+/// The server is asked for the lines around the visible ones, not around the caret, which a scroll leaves behind.
+#[gpui_kit::test]
+fn a_long_file_gets_the_hints_of_the_lines_that_come_into_view(cx: &mut TestAppContext) {
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", "let x = 1;\n".repeat(5000).as_bytes())]);
+    let state = open(&mut rig, "a.fk");
+    let on = |rig: &Rig, line: usize| hints(rig, &state).iter().filter(|at| **at / 11 == line).count();
+    let s = state.clone();
+    rig.until_clocked("the first hints", move |cx| s.read_with(cx, |s, _| !s.inlay_hints().is_empty()));
+    assert_eq!((on(&rig, 3), on(&rig, 4000)), (1, 0), "only what is near is asked for");
+
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_cursor_position(gpui_kit::component::input::Position::new(4000, 0), window, cx);
+    });
+    let s = state.clone();
+    rig.until_clocked("the hints further down", move |cx| {
+        s.read_with(cx, |s, _| s.inlay_hints().iter().any(|h| h.offset / 11 == 4000))
+    });
+    assert_eq!((on(&rig, 3), on(&rig, 4000)), (1, 1), "the others stay, each once");
+}

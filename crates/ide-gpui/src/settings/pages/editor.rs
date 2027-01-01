@@ -167,6 +167,7 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                     gutter_icon(crate::decor::SPRING_REQUESTS, "Spring request mappings"),
                     gutter_icon(crate::decor::KTOR_ROUTES, "Ktor routes"),
                     gutter_icon(crate::decor::AXUM_ROUTES, "Axum routes"),
+                    gutter_icon(crate::decor::PYTHON_ROUTES, "Python web routes"),
                     gutter_icon(crate::decor::SUSPEND_CALLS, "Kotlin suspend calls"),
                 ],
             ))

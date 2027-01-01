@@ -179,6 +179,12 @@ impl Support for Nginx {
         names(site.names(file.path))
     }
 
+    /// Dockerfiles and Compose files say where a file goes.
+    fn changed(&self, path: &Path) -> bool {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        ["ockerfile", "ontainerfile", "compose"].iter().any(|n| name.contains(n))
+    }
+
     fn reads_others(&self) -> bool {
         true
     }

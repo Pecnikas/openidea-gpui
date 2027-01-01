@@ -198,7 +198,7 @@ async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
     let gutter = targets::config(&target, &lib, "src/lib.rs").unwrap();
     assert!(gutter.id.starts_with("gutter:"));
     let gutter = targets::with_rust_test_runner(gutter, targets::nextest(&host, WINDOW));
-    assert_eq!(gutter.args, ["nextest", "run", "--", "tests::formats_prices", "--exact"]);
+    assert_eq!(gutter.args, ["nextest", "run", "-p", "inventory", "--lib", "--", "tests::formats_prices", "--exact"]);
     let (code, out) = run_to_end(&host, gutter, &events).await;
     println!("{out}");
     assert_eq!(code, Some(0), "{out}");

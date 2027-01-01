@@ -29,6 +29,8 @@ pub enum Kind {
     Just,
     /// The first block of a Terraform or OpenTofu file; `name` is the command to run in its folder.
     Terraform,
+    /// What a build file declares (`buildtargets`): a binary, a command, a task.
+    Entry,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,9 +151,17 @@ static GROUP: LazyLock<Regex> =
 static BENCH_FUNCTION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(?:(\w+)\s*)?\.\s*bench_function\(\s*"([^"]*)""#).unwrap());
 
-/// An attribute that makes its function a test: `#[test]`, `#[tokio::test(…)]`, `#[rstest]`, `#[test_case(…)]`.
-static RUST_TEST_ATTR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^#\[(?:(?:[\w:]+::)?(?:test|rstest)|test_case(?:::\w+)?)\s*[\](]").unwrap());
+/// An attribute that makes its function a test: `#[test]`, `#[tokio::test(…)]`, `#[rstest]`, `#[test_case(…)]`,
+/// `#[quickcheck]`, `#[proptest]`.
+static RUST_TEST_ATTR: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^#\[(?:(?:[\w:]+::)?(?:test|rstest|quickcheck|proptest|property_test)|test_case(?:::\w+)?)\s*[\](]")
+        .unwrap()
+});
+/// An attribute that makes a test of every case, each in a module named like the function: `#[test_case(1)]`, and of
+/// rstest `#[case(1)]` and `#[case::name(1)]` above it, `#[values(1, 2)]` and `#[files("*.txt")]` before a parameter.
+static RUST_TEST_CASES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"#\[(?:test_case(?:::\w+)?|(?:rstest::)?(?:case(?:::\w+)?|values|files))\s*\(").unwrap()
+});
 /// The start of an item, which no line inside an attribute's arguments looks like.
 static RUST_ITEM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -159,6 +169,17 @@ static RUST_ITEM: LazyLock<Regex> = LazyLock::new(|| {
     )
     .unwrap()
 });
+
+/// The module a file is in an integration test of several files: `tests/api/users.rs` is `users` of `tests/api/main.rs`.
+fn tests_module(rel: &str) -> Option<Vec<String>> {
+    let rest = rel.strip_prefix("tests/").or_else(|| rel.split_once("/tests/").map(|(_, r)| r))?;
+    let (_, module) = rest.strip_suffix(".rs")?.split_once('/')?;
+    let mut path: Vec<String> = module.split('/').map(str::to_owned).collect();
+    if path.last().is_some_and(|l| l == "mod") || path == ["main"] {
+        path.pop();
+    }
+    Some(path)
+}
 
 /// `loose`: no Cargo package owns the file, so it is its own crate root: its `main` runs it and its tests have no
 /// module prefix of a `src/` folder.
@@ -182,6 +203,7 @@ fn rust(text: &str, rel: &str, loose: bool) -> Vec<Target> {
             }
             p
         })
+        .or_else(|| tests_module(rel).filter(|_| !loose))
         .unwrap_or_default();
     // Doctests are the library's: its files are under `src/`, outside the binaries.
     let library = !binary && (rel.starts_with("src/") || rel.contains("/src/"));
@@ -194,6 +216,8 @@ fn rust(text: &str, rel: &str, loose: bool) -> Vec<Target> {
     let mut fence: Option<char> = None;
     let mut groups: Vec<(String, String)> = Vec::new();
     let (mut depth, mut attr, mut cfg_test) = (0i32, None::<Kind>, false);
+    // The attributes above make a test of every case.
+    let mut cases = false;
     // Unclosed `[` of an attribute that spans lines.
     let mut brackets = 0usize;
     for (row, raw) in text.lines().enumerate() {
@@ -231,6 +255,7 @@ fn rust(text: &str, rel: &str, loose: bool) -> Vec<Target> {
                     attr = Some(Kind::Bench);
                 }
                 cfg_test |= t.starts_with("#[cfg(test)]");
+                cases |= RUST_TEST_CASES.is_match(t);
             }
             let end = t.char_indices().find_map(|(at, c)| {
                 match c {
@@ -293,6 +318,12 @@ fn rust(text: &str, rel: &str, loose: bool) -> Vec<Target> {
             path.extend(mods.iter().map(|m| m.0.clone()));
             if let Some(kind) = attr {
                 path.push(name.into());
+                let header = text.lines().skip(row).take(40);
+                cases |= header
+                    .scan(true, |open, l| std::mem::replace(open, !l.contains('{')).then_some(l))
+                    .any(|l| RUST_TEST_CASES.is_match(l));
+                // The cases are tests of a module named like the function.
+                let kind = if cases && kind == Kind::Test { Kind::Suite } else { kind };
                 out.push(Target { row: row as u32, kind, name: name.into(), path });
             } else if name == "main" && depth == 0 && binary {
                 out.push(Target { row: row as u32, kind: Kind::Main, name: "main".into(), path: Vec::new() });
@@ -318,6 +349,7 @@ fn rust(text: &str, rel: &str, loose: bool) -> Vec<Target> {
             attr = None;
             cfg_test = false;
         }
+        cases &= attr.is_some();
         for c in line.chars() {
             match c {
                 '{' => {
@@ -1095,6 +1127,7 @@ pub fn has_language(path: &Path) -> bool {
         || is_gleam(path)
         || crate::compose::is_yaml(path)
         || crate::terraform::is_terraform(&name)
+        || crate::buildtargets::has_targets(&name)
     {
         return true;
     }
@@ -1155,7 +1188,7 @@ fn compose(rel: &str, text: &str) -> Vec<Target> {
 }
 
 /// `rel` with `/` separators: the layouts targets are found by are written with them, also on Windows.
-fn slashes(rel: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn slashes(rel: &str) -> std::borrow::Cow<'_, str> {
     if rel.contains('\\') { rel.replace('\\', "/").into() } else { rel.into() }
 }
 
@@ -1225,6 +1258,9 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
     if crate::terraform::is_terraform(rel) {
         return crate::terraform::targets(text);
     }
+    if crate::buildtargets::has_targets(rel) {
+        return crate::buildtargets::targets(rel, text);
+    }
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel, false),
         Some("go") => go(text, rel),
@@ -1266,7 +1302,6 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
             found.sort_by_key(|t| t.row);
             found
         }
-        Some("kts") if rel.ends_with(".gradle.kts") => Vec::new(),
         // A `main` in a script is no entry point: the script itself runs.
         Some("kts") => {
             let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
@@ -1304,7 +1339,7 @@ pub fn title(t: &Target) -> String {
         Kind::Main => "Run 'main'".into(),
         Kind::Generate => "Run 'go generate'".into(),
         Kind::Suite => format!("Run tests of '{}'", t.name),
-        Kind::Test | Kind::Http | Kind::Script | Kind::Make | Kind::Just | Kind::Terraform => {
+        Kind::Test | Kind::Http | Kind::Script | Kind::Make | Kind::Just | Kind::Terraform | Kind::Entry => {
             format!("Run '{}'", t.name)
         }
         Kind::Bench if t.path.is_empty() => format!("Run benchmarks of '{}'", t.name),
@@ -1324,9 +1359,10 @@ pub fn script(rel: &str) -> Option<Target> {
         .then(|| Target { row: 0, kind: Kind::Main, name: name.to_owned(), path: Vec::new() })
 }
 
-/// [`script`] for a file whose text is `text`: a `.tsx` file runs as a script only when it has no JSX.
+/// [`script`] for a file whose text is `text`: a `.tsx` file runs as a script only when it has no JSX. A Python file
+/// runs too, or its tests do (see [`crate::python::whole_file`]).
 pub fn script_in(rel: &str, text: &str) -> Option<Target> {
-    script(rel).filter(|_| !rel.ends_with(".tsx") || !has_jsx(text))
+    script(rel).or_else(|| crate::python::whole_file(rel, text)).filter(|_| !rel.ends_with(".tsx") || !has_jsx(text))
 }
 
 /// Whether `text` has a JSX element: a closing tag (`</div`, `</>`), a self-closing one (`/>`) or a fragment (`<>`).
@@ -1850,7 +1886,7 @@ pub fn can_debug(t: &Target, config: &RunConfig) -> bool {
 /// The command line that starts the nearest wrapper script (`gradlew`, `mvnw`) at or above `file` inside
 /// `project`, from the run directory `cwd`: a POSIX relative path, so a run on another system and a saved
 /// `run.toml` stay portable (`ide-run` maps it to `gradlew.bat` on Windows).
-fn nearest_wrapper(file: &Path, project: &Path, cwd: &Path, name: &'static str) -> Option<String> {
+pub(crate) fn nearest_wrapper(file: &Path, project: &Path, cwd: &Path, name: &'static str) -> Option<String> {
     let script = ide_core::process::wrapper_file(name, cfg!(windows));
     let dir = file.ancestors().take_while(|d| d.starts_with(project)).find(|d| d.join(script).is_file())?;
     Some(match cwd.strip_prefix(dir) {
@@ -2073,7 +2109,13 @@ pub fn with_cargo_options(mut config: RunConfig, features: &[String], profile: &
         }
     }
     let own = &config.args[..config.args.iter().position(|a| a == "--").unwrap_or(config.args.len())];
-    let named = own.iter().any(|a| a == "--release" || a == "--profile" || a.starts_with("--profile="));
+    // `--profile` of nextest is one of its own, for retries and timeouts.
+    let option = if sub == "nextest" { "--cargo-profile" } else { "--profile" };
+    let named = own.iter().any(|a| {
+        a == "--release"
+            || a == "-r"
+            || a.strip_prefix(option).is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
+    });
     if profile == "release" && sub != "bench" && !named {
         config.args.insert(insert, "--release".into());
     }
@@ -2221,6 +2263,23 @@ pub fn default_packages(root: &Path) -> Vec<String> {
     }
 }
 
+/// The target of a program or benchmark whose package is not known, by its folder.
+fn by_folder(file: &Path, rel: &str, kind: Kind) -> Option<crate::cargotargets::Selected> {
+    let option = match kind {
+        Kind::Main if rel.contains("examples/") => "--example",
+        Kind::Main if rel.contains("src/bin/") => "--bin",
+        Kind::Bench => {
+            let args = vec!["--bench".to_owned(), bench_target(rel)?];
+            return Some(crate::cargotargets::Selected { args, features: Vec::new() });
+        }
+        _ => return None,
+    };
+    let stem = file.file_stem()?.to_string_lossy();
+    let folder = file.parent().and_then(Path::file_name).filter(|_| stem == "main");
+    let name = folder.map_or(stem, |f| f.to_string_lossy()).into_owned();
+    Some(crate::cargotargets::Selected { args: vec![option.to_owned(), name], features: Vec::new() })
+}
+
 /// The package of the project's root `Cargo.toml`, `None` for a virtual manifest (or no Cargo project).
 pub fn root_package(root: &Path) -> Option<String> {
     let text = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
@@ -2327,6 +2386,9 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
     if target.kind == Kind::Terraform {
         return crate::terraform::config(target, file, rel);
     }
+    if target.kind == Kind::Entry {
+        return crate::buildtargets::config(target, file, rel);
+    }
     if target.kind == Kind::Compose {
         return crate::compose::config(file, rel, Some(target.name.as_str()).filter(|n| !n.is_empty()));
     }
@@ -2350,16 +2412,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
         match Path::new(rel).extension().map_or(Some(""), |e| e.to_str())? {
             "rs" if is_loose(file) => return loose_config(target, file, rel),
             "rs" => match target.kind {
-                Kind::Main => {
-                    let mut args = vec!["run".to_owned()];
-                    let stem = file.file_stem()?.to_string_lossy().into_owned();
-                    if rel.contains("examples/") {
-                        args.extend(["--example".into(), stem]);
-                    } else if rel.contains("src/bin/") {
-                        args.extend(["--bin".into(), stem]);
-                    }
-                    ("cargo", "cargo", args, false, None)
-                }
+                Kind::Main => ("cargo", "cargo", vec!["run".to_owned()], false, None),
                 Kind::Suite => {
                     ("cargo", "cargo", vec!["test".into(), "--".into(), target.path.join("::") + "::"], true, None)
                 }
@@ -2370,14 +2423,11 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     true,
                     None,
                 ),
-                Kind::Http | Kind::Compose | Kind::Script | Kind::Make | Kind::Just | Kind::Terraform => {
+                Kind::Http | Kind::Compose | Kind::Script | Kind::Make | Kind::Just | Kind::Terraform | Kind::Entry => {
                     return None;
                 }
                 Kind::Bench => {
                     let mut args = vec!["bench".to_owned()];
-                    if let Some(bench) = bench_target(rel) {
-                        args.extend(["--bench".into(), bench]);
-                    }
                     if !target.path.is_empty() {
                         args.extend(["--".into(), target.path.join("::"), "--exact".into()]);
                     }
@@ -2517,10 +2567,27 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
             _ => return None,
         };
     let mut args = args;
-    if kind == "cargo"
-        && let Some(package) = file.ancestors().skip(1).take(Path::new(rel).components().count()).find_map(root_package)
-    {
-        args.splice(1..1, ["-p".to_owned(), package]);
+    if kind == "cargo" {
+        let mut above = file.ancestors().skip(1).take(Path::new(rel).components().count());
+        let owner = above.find_map(|dir| Some((dir, root_package(dir)?)));
+        let selected = match owner.as_ref().and_then(|(dir, _)| file.strip_prefix(dir).ok()) {
+            Some(_) if target.kind == Kind::Doctest => None,
+            Some(own) => crate::cargotargets::of_file(owner.as_ref()?.0, &slashes(&own.to_string_lossy()))
+                .or_else(|| by_folder(file, rel, target.kind)),
+            // No manifest on disk: the folder's name says it.
+            None => by_folder(file, rel, target.kind),
+        };
+        let mut select: Vec<String> = Vec::new();
+        if let Some((_, package)) = &owner {
+            select.extend(["-p".to_owned(), package.clone()]);
+        }
+        if let Some(selected) = selected {
+            select.extend(selected.args);
+            if !selected.features.is_empty() {
+                select.extend(["--features".to_owned(), selected.features.join(",")]);
+            }
+        }
+        args.splice(1..1, select);
     }
     Some(RunConfig {
         id: format!("gutter:{rel}:{}", target.name),
@@ -2937,8 +3004,8 @@ pub mod inner {
             "#[::core::prelude::v1::test]",
             "#[rstest]",
             "#[rstest::rstest]",
-            "#[test_case(1, 2; \"adds\")]",
-            "#[test_case::test_case(1)]",
+            "#[gpui::test(iterations = 10)]",
+            "#[proptest]",
         ] {
             let src = format!("{attr}\nfn x() {{}}");
             assert_eq!(rust_picks(&src, "src/lib.rs"), [(1, Kind::Test, "x".into())], "{attr}");
@@ -2953,9 +3020,9 @@ pub mod inner {
             (2, Kind::Test, "plain/a"),
             (4, Kind::Suite, "checks"),
             (5, Kind::Test, "checks/b"),
-            (6, Kind::Test, "checks/c"),
+            (6, Kind::Suite, "checks/c"),
             (9, Kind::Test, "checks/d"),
-            (12, Kind::Test, "checks/e"),
+            (12, Kind::Suite, "checks/e"),
         ];
         assert_eq!(rust_picks(src, "src/main.rs"), expected.map(|(r, k, n)| (r, k, n.to_owned())));
     }
@@ -2999,7 +3066,7 @@ pub mod inner {
         let expected = [
             (3, Kind::Main, ""),
             (8, Kind::Suite, "checks"),
-            (16, Kind::Test, "checks/b"),
+            (16, Kind::Suite, "checks/b"),
             (20, Kind::Test, "checks/c"),
         ];
         assert_eq!(rust_picks(&src, "src/main.rs"), expected.map(|(r, k, n)| (r, k, n.to_owned())));
@@ -3287,6 +3354,13 @@ criterion_main!(benches);
             ["run", "--features", "core/simd", "-p", "core@0.1.0"]
         );
         assert_eq!(with(&["test", "-p", "a?p"], "dev", None), ["test", "--features", "app/tls", "-p", "a?p"]);
+        assert_eq!(
+            with(&["nextest", "run", "--profile", "ci"], "release", None)[..3],
+            ["nextest", "run", "--release"],
+            "a profile of nextest, not of cargo"
+        );
+        let cargo_profile = ["nextest", "run", "--cargo-profile", "bench"];
+        assert!(!with(&cargo_profile, "release", None).contains(&"--release".to_owned()));
         let members = vec!["app".to_owned(), "core".to_owned()];
         assert_eq!(
             with_cargo_options(cargo(&["test"]), &chosen, "dev", &members).args,
@@ -3396,6 +3470,55 @@ criterion_main!(benches);
         let doc = find(rel, "/// ```\n/// f();\n/// ```\npub fn f() {}\n");
         let c = config(&doc[0], &dir.path().join(rel), rel).unwrap();
         assert_eq!(c.args, ["test", "-p", "worker", "--doc", "--", "f"]);
+    }
+
+    /// Each test binary of a package takes a while to link, and a big package has hundreds.
+    #[test]
+    fn a_gutter_run_builds_only_the_target_of_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        for (rel, text) in [
+            ("Cargo.toml", "[package]\nname = \"app\"\n[[example]]\nname = \"show\"\nrequired-features = [\"ui\"]\n"),
+            ("src/lib.rs", ""),
+            ("src/bin/tool/main.rs", ""),
+            ("tests/it/main.rs", ""),
+        ] {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let test = "#[test]\nfn works() {}\n";
+        let main = "fn main() {}\n";
+        for (rel, text, expected) in [
+            ("src/a.rs", test, "test -p app --lib -- a::works --exact"),
+            ("tests/api.rs", test, "test -p app --test api -- works --exact"),
+            ("tests/it/users.rs", test, "test -p app --test it -- users::works --exact"),
+            ("src/bin/tool/main.rs", main, "run -p app --bin tool"),
+            ("examples/show.rs", main, "run -p app --example show --features ui"),
+            ("examples/big/main.rs", main, "run -p app --example big"),
+        ] {
+            let found = find(rel, text);
+            let c = config(&found[0], &dir.path().join(rel), rel).unwrap();
+            assert_eq!(c.args.join(" "), expected, "{rel}");
+        }
+    }
+
+    #[test]
+    fn a_rust_test_of_several_cases_runs_as_a_group() {
+        for (src, row) in [
+            ("#[rstest]\n#[case(1)]\n#[case::two(2)]\nfn x(#[case] a: u8) {}\n", 3),
+            ("#[rstest]\nfn x(\n    #[values(1, 2)] a: u8,\n) {\n}\n", 1),
+            ("#[rstest]\nfn x(#[files(\"a/*.txt\")] p: PathBuf) {}\n", 1),
+            ("#[test_case(1; \"one\")]\n#[tokio::test]\nasync fn x(a: u8) {}\n", 2),
+            ("#[test_case::test_case(1)]\nfn x(a: u8) {}\n", 1),
+        ] {
+            let found = find("src/lib.rs", src);
+            assert_eq!(rust_picks(src, "src/lib.rs"), [(row, Kind::Suite, "x".into())], "{src}");
+            let c = config(&found[0], Path::new("/p/src/lib.rs"), "src/lib.rs").unwrap();
+            assert_eq!(c.args, ["test", "--", "x::"], "{src}");
+        }
+        let plain = "#[rstest]\nfn x(pool: Pool) { let a = [1]; }\n#[test]\nfn y() {}\n#[quickcheck]\nfn z(a: u8) -> bool { true }\n";
+        let expected = [(1, Kind::Test, "x".to_owned()), (3, Kind::Test, "y".into()), (5, Kind::Test, "z".into())];
+        assert_eq!(rust_picks(plain, "src/lib.rs"), expected);
     }
 
     #[test]
