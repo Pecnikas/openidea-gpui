@@ -1,6 +1,6 @@
 name: Test suites in containers
 # The #[ignore]d tests that need language servers, debuggers, SDKs or databases, each suite in the container that has
-# them (testenv/README.md). One job builds the test binaries of all suites; each suite gets its own as an artifact.
+# them (testenv/README.md). One job builds the test binaries of all suites and hands them on as an artifact.
 # The images are built in every run and not cached: they would push the compiled dependencies of the other workflows
 # out of the repository's 10 GB of caches.
 on:
@@ -65,6 +65,7 @@ jobs:
         with:
           cache-key: nightly-suites
           save-cache: ${{ github.event_name == 'schedule' }}
+          compiler-cache: "true"
       - name: cargo-nextest
         run: |
           file=cargo-nextest-$NEXTEST_VERSION-x86_64-unknown-linux-gnu.tar.gz
@@ -76,6 +77,9 @@ jobs:
         run: |
           read -ra names <<< "$SUITES"
           testenv/build-tests.sh "${names[@]}"
+      - name: What the compiler cache did
+        if: always()
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
       # The suites run with the nextest that described the binaries.
       - name: Pack
         run: |
