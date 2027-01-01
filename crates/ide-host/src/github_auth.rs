@@ -357,8 +357,8 @@ mod tests {
     #[test]
     fn parses_github_owner_repo_across_https_ssh_and_scp_remotes() {
         assert_eq!(
-            parse_github_owner_repo("https://github.com/l0ng-ai/openidea.git"),
-            Some(("l0ng-ai".into(), "openidea".into()))
+            parse_github_owner_repo("https://github.com/Pecnikas/openidea-gpui.git"),
+            Some(("Pecnikas".into(), "openidea-gpui".into()))
         );
         assert_eq!(
             parse_github_owner_repo("git@github.com:acme-corp/payments.git"),
