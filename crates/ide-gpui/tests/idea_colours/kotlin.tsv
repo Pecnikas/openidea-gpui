@@ -113,3 +113,39 @@ kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	<reified K, V>
 kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	it.key is K	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	where K : Any =	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	.firstValue(): V?	V	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	@file:Suppress("unused", 	@file:Suppress	KOTLIN_ANNOTATION	#b3ae60	#9e880d	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	typealias Loader<T>	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	(id: String) -> T	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	typealias Loader<T> = suspend	suspend	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	value class Cents	value	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	Cents(val amount: Long)	amount	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	declared in the constructor
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	Cents(amount + other.amount)	amount	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	data class Box<T : Any, K>	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	data class Box<T : Any, K>	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	(val item: T,	item	KOTLIN_INSTANCE_PROPERTY	#c77dbb	#871094	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	(val item: T,	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	var count: Int = 0	count	KOTLIN_INSTANCE_PROPERTY+KOTLIN_MUTABLE_VARIABLE	#c77dbb underline #84868c	#871094 underline #000000	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	where K : Comparable<K>	where	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	where K : Comparable<K>	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	Int = count compareTo	count	KOTLIN_INSTANCE_PROPERTY+KOTLIN_MUTABLE_VARIABLE	#c77dbb underline #84868c	#871094 underline #000000	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	Box<T, K> = this	this	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	super.toString()	super	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	this@Box.count	this	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	this@Box.count	@Box	KOTLIN_LABEL	#32b8af	#4a86e8	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	<reified T> List	reified	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	<reified T> List	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	crossinline check	crossinline	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	if (it is T &&	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	Loader<R>): Map<String, R>	R	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	mutableMapOf<String, R>()	R	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	outer@{ id ->	outer@	KOTLIN_LABEL	#32b8af	#4a86e8	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	return@outer	@outer	KOTLIN_LABEL	#32b8af	#4a86e8	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	"one" to 1	to	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	1 until 10 step 2	until	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	1 until 10 step 2	step	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	10 downTo 1	downTo	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	numbers zip	zip	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	listOf(3).plus(4)	plus	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	""".trimIndent())	trimIndent	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	this@with.toString()	this	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	this@with.toString()	@with	KOTLIN_LABEL	#32b8af	#4a86e8	

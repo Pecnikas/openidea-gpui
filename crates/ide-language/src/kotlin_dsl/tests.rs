@@ -100,6 +100,7 @@ class Shop(private val cache: Map<String, String>) {
     assert_eq!(
         words(text),
         [
+            "InstanceProperty: cache",
             "InstanceProperty: web",
             "Dsl(1): HttpClient",
             "Dsl(1): install",
@@ -232,6 +233,7 @@ fun use() = "a".label("b", 1) { it }
             "MutablePackageProperty: count",
             "Annotation: @Deprecated",
             "NamedArgument: message =",
+            "InstanceProperty: name",
             "MutableProperty: open",
             "InstanceProperty: all",
             "PackageCall: listOf",
