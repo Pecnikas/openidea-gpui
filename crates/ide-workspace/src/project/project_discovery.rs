@@ -75,7 +75,7 @@ fn discover_with_limit(
                 found = true;
                 if seen_projects.insert(dir.clone()) {
                     result.projects.push(DiscoveredProject {
-                        relative_path: ide_core::ipc_path::to_ipc(dir.strip_prefix(&root).unwrap()),
+                        relative_path: ide_core::ipc_path::to_ipc(dir.strip_prefix(&root).unwrap_or(&dir)),
                         path: dir.into(),
                         root: root.clone().into(),
                     });
