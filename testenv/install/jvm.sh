@@ -26,7 +26,7 @@ central=https://repo1.maven.org/maven2
 # process goes on from what the last one downloaded.
 again() {
   local try
-  for try in {1..40}; do
+  for try in {1..100}; do
     "$@" && return
     echo "Try $try failed: $*" >&2
     sleep 10
