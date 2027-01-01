@@ -26,8 +26,15 @@ const EXCLUDED: [&str; 6] = ["Quit", "OpenFolder", "GitPush", "ShowCharacterPale
 /// Where something was clicked, in whole pixels.
 type Seen = HashSet<[i32; 4]>;
 
-/// Clicks everything on screen that is not in `seen`, with `tool` open, and says how many clicks that took.
-fn click_through(rig: &mut Rig, tool: Option<ToolId>, seen: &mut Seen) -> usize {
+/// Clicks everything on screen that is not in `seen`, with `tool` open, and says how many clicks that took. A click
+/// that closes the window is no end: `reopen` brings a new one in the same state.
+fn click_through(rig: &mut Rig, tool: Option<ToolId>, seen: &mut Seen, reopen: &mut impl FnMut(&mut Rig)) -> usize {
+    // A dialog the clicks before left open would take all of these.
+    let over = rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.covered_by(window, cx)));
+    if over.iter().any(|o| *o != "balloon") {
+        reopen(rig);
+    }
+    let mut window = rig.cx.update(|window, _| window.window_handle());
     for clicks in 0..MOST_CLICKS {
         show_only(rig, tool);
         let mut areas = rig.cx.update(|window, _| window.clickable_areas());
@@ -38,13 +45,20 @@ fn click_through(rig: &mut Rig, tool: Option<ToolId>, seen: &mut Seen) -> usize 
                 [area.origin.x, area.origin.y, area.size.width, area.size.height].map(|n| f32::from(n).round() as i32),
             )
         });
-        let Some((_, place)) = new else { return clicks };
+        let Some((area, place)) = new else { return clicks };
+        // Captured unless the test fails: the last one is the click that did it.
+        println!("{tool:?}: click {place:?} on {area:?}");
         rig.cx.simulate_click(place, Modifiers::none());
+        // Close Project, for one, closes the window.
+        if !rig.cx.windows().contains(&window) {
+            reopen(rig);
+            window = rig.cx.update(|window, _| window.window_handle());
+        }
     }
     MOST_CLICKS
 }
 
-/// Minimize, Maximize or Close, at the right end of the title bar on Linux: the last ends the test.
+/// Minimize, Maximize or Close, at the right end of the title bar on Linux. The test platform cannot do the first two.
 fn is_window_control(area: &Bounds<Pixels>, right: Pixels) -> bool {
     area.top() < px(1.) && area.size.width <= TITLE_BAR_HEIGHT && area.left() > right - TITLE_BAR_HEIGHT * 3.5
 }
@@ -93,27 +107,48 @@ fn focus_editor(rig: &mut Rig) -> bool {
     true
 }
 
-/// What a test does in its state: `actions` or `clicks`.
-type Exercise = fn(&mut Rig, &str);
+/// Opens a window in the state a test is about; `None` where a program it needs is missing.
+type State = fn(&mut TestAppContext) -> Option<Rig>;
 
-fn actions(rig: &mut Rig, state: &str) {
-    focus_workspace(rig);
-    let a = dispatch_all(rig);
-    let b = if focus_editor(rig) { dispatch_all(rig) } else { 0 };
-    println!("{state}: {a} actions on the workspace, {b} on the editor");
+fn actions(cx: &mut TestAppContext, state: State) {
+    let Some(mut rig) = state(cx) else { return };
+    focus_workspace(&mut rig);
+    let a = dispatch_all(&mut rig);
+    let b = if focus_editor(&mut rig) { dispatch_all(&mut rig) } else { 0 };
+    println!("{a} actions on the workspace, {b} on the editor");
+    end_sessions(&mut rig);
 }
 
-fn clicks(rig: &mut Rig, state: &str) {
+fn clicks(cx: &mut TestAppContext, state: State) {
+    let Some(mut rig) = state(cx) else { return };
+    let mut reopen = |rig: &mut Rig| {
+        end_sessions(rig);
+        *rig = state(cx).expect("the state the test began in");
+    };
     let mut around = Seen::new();
-    let mut counts = vec![format!("none {}", click_through(rig, None, &mut around))];
+    let mut counts = vec![format!("none {}", click_through(&mut rig, None, &mut around, &mut reopen))];
     // Without a project every tool window says the same.
-    let tools =
-        if rig.ws.read_with(&rig.cx, |w, _| w.project().is_some()) { &ToolId::ALL[..] } else { &ToolId::ALL[..1] };
-    for tool in tools {
-        let clicks = click_through(rig, Some(*tool), &mut around.clone());
+    let project = rig.ws.read_with(&rig.cx, |w, _| w.project().is_some());
+    for tool in if project { &ToolId::ALL[..] } else { &ToolId::ALL[..1] } {
+        let clicks = click_through(&mut rig, Some(*tool), &mut around.clone(), &mut reopen);
         counts.push(format!("{tool:?} {clicks}"));
     }
-    println!("{state}: clicks by tool window: {}", counts.join(", "));
+    println!("clicks by tool window: {}", counts.join(", "));
+    end_sessions(&mut rig);
+}
+
+/// Ends every debug session, also those a click or an action started.
+fn end_sessions(rig: &mut Rig) {
+    let dbg = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
+    rig.until("the end", |cx| {
+        dbg.update(cx, |d, cx| {
+            for (id, _) in d.sessions() {
+                d.select_session(id, cx);
+                d.stop(cx);
+            }
+            !d.is_live()
+        })
+    });
 }
 
 fn write_project(rig: &Rig) -> PathBuf {
@@ -164,33 +199,32 @@ fn select(rig: &mut Rig, config: RunConfig) {
     });
 }
 
-fn restricted_project(cx: &mut TestAppContext, exercise: Exercise) {
+fn restricted_project(cx: &mut TestAppContext) -> Option<Rig> {
     let mut rig = rig(cx);
     let file = write_project(&rig);
     open(&mut rig, &file);
-    exercise(&mut rig, "restricted");
+    Some(rig)
 }
 
-fn trusted_and_idle(cx: &mut TestAppContext, exercise: Exercise) {
+fn trusted_and_idle(cx: &mut TestAppContext) -> Option<Rig> {
     let mut rig = rig(cx);
     rig.trust();
     let file = write_project(&rig);
     open(&mut rig, &file);
     select(&mut rig, config("idle", "sh", &["-c", "true"], None, "shell"));
-    exercise(&mut rig, "trusted and idle");
+    Some(rig)
 }
 
-fn running(cx: &mut TestAppContext, exercise: Exercise) {
+fn running(cx: &mut TestAppContext) -> Option<Rig> {
     let mut rig = rig(cx);
     rig.trust();
     select(&mut rig, config("sleeper", "sh", &["-c", "sleep 60"], None, "shell"));
     let run = run_entity(&rig);
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.run_selected(cx)));
-    exercise(&mut rig, "running");
-    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.close_tab(0, cx)));
+    Some(rig)
 }
 
-fn dirty_editor(cx: &mut TestAppContext, exercise: Exercise) {
+fn dirty_editor(cx: &mut TestAppContext) -> Option<Rig> {
     let mut rig = rig(cx);
     rig.trust();
     let file = write_project(&rig);
@@ -199,13 +233,13 @@ fn dirty_editor(cx: &mut TestAppContext, exercise: Exercise) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.update(|window, cx| state.update(cx, |s, cx| s.insert("// edited\n".to_owned(), window, cx)));
     rig.cx.run_until_parked();
-    exercise(&mut rig, "dirty editor");
+    Some(rig)
 }
 
-fn debug_session(cx: &mut TestAppContext, stopped: bool, exercise: Exercise) {
+fn debug_session(cx: &mut TestAppContext, stopped: bool) -> Option<Rig> {
     if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
         println!("SKIPPED: lldb-dap is not installed on this machine");
-        return;
+        return None;
     }
     let mut rig = rig(cx);
     rig.trust();
@@ -224,21 +258,10 @@ fn debug_session(cx: &mut TestAppContext, stopped: bool, exercise: Exercise) {
     } else {
         rig.until("a running session", |cx| d.read_with(cx, |d, _| d.is_live() && !d.is_stopped()));
     }
-    exercise(&mut rig, if stopped { "debug stopped" } else { "debug running" });
-    // The exercise may have pressed Debug again: end every session it left.
-    let d = dbg.clone();
-    rig.until("the end", |cx| {
-        d.update(cx, |d, cx| {
-            for (id, _) in d.sessions() {
-                d.select_session(id, cx);
-                d.stop(cx);
-            }
-            !d.is_live()
-        })
-    });
+    Some(rig)
 }
 
-fn no_project(cx: &mut TestAppContext, exercise: Exercise) {
+fn no_project(cx: &mut TestAppContext) -> Option<Rig> {
     use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
     use ide_gpui::backend::{Backend, Dirs};
     use ide_gpui::workspace::Workspace;
@@ -251,8 +274,7 @@ fn no_project(cx: &mut TestAppContext, exercise: Exercise) {
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| cx.new(|cx| Workspace::new(None, window, cx)))
             .unwrap()
     });
-    let mut rig = Rig { dir, ws, cx: VisualTestContext::from_window(handle, cx) };
-    exercise(&mut rig, "no project");
+    Some(Rig { dir, ws, cx: VisualTestContext::from_window(handle, cx) })
 }
 
 mod every_action {
@@ -260,32 +282,32 @@ mod every_action {
 
     #[gpui_kit::test]
     fn in_a_restricted_project(cx: &mut TestAppContext) {
-        restricted_project(cx, actions);
+        actions(cx, restricted_project);
     }
 
     #[gpui_kit::test]
     fn in_a_trusted_project(cx: &mut TestAppContext) {
-        trusted_and_idle(cx, actions);
+        actions(cx, trusted_and_idle);
     }
 
     #[gpui_kit::test]
     fn while_a_program_runs(cx: &mut TestAppContext) {
-        running(cx, actions);
+        actions(cx, running);
     }
 
     #[gpui_kit::test]
     fn with_unsaved_changes(cx: &mut TestAppContext) {
-        dirty_editor(cx, actions);
+        actions(cx, dirty_editor);
     }
 
     #[gpui_kit::test]
     fn without_a_project(cx: &mut TestAppContext) {
-        no_project(cx, actions);
+        actions(cx, no_project);
     }
 
     #[gpui_kit::test]
     fn while_debugging(cx: &mut TestAppContext) {
-        debug_session(cx, false, actions);
+        actions(cx, |cx| debug_session(cx, false));
     }
 
     /// Whether the breakpoint stop reaches the session within the rig's wait depends on the lldb-dap
@@ -294,7 +316,7 @@ mod every_action {
     #[gpui_kit::test]
     #[ignore = "real lldb-dap session: the breakpoint stop arrives late or never with some lldb-dap builds"]
     fn at_a_breakpoint(cx: &mut TestAppContext) {
-        debug_session(cx, true, actions);
+        actions(cx, |cx| debug_session(cx, true));
     }
 }
 
@@ -303,37 +325,37 @@ mod every_click {
 
     #[gpui_kit::test]
     fn in_a_restricted_project(cx: &mut TestAppContext) {
-        restricted_project(cx, clicks);
+        clicks(cx, restricted_project);
     }
 
     #[gpui_kit::test]
     fn in_a_trusted_project(cx: &mut TestAppContext) {
-        trusted_and_idle(cx, clicks);
+        clicks(cx, trusted_and_idle);
     }
 
     #[gpui_kit::test]
     fn while_a_program_runs(cx: &mut TestAppContext) {
-        running(cx, clicks);
+        clicks(cx, running);
     }
 
     #[gpui_kit::test]
     fn with_unsaved_changes(cx: &mut TestAppContext) {
-        dirty_editor(cx, clicks);
+        clicks(cx, dirty_editor);
     }
 
     #[gpui_kit::test]
     fn without_a_project(cx: &mut TestAppContext) {
-        no_project(cx, clicks);
+        clicks(cx, no_project);
     }
 
     #[gpui_kit::test]
     fn while_debugging(cx: &mut TestAppContext) {
-        debug_session(cx, false, clicks);
+        clicks(cx, |cx| debug_session(cx, false));
     }
 
     #[gpui_kit::test]
     #[ignore = "real lldb-dap session: the breakpoint stop arrives late or never with some lldb-dap builds"]
     fn at_a_breakpoint(cx: &mut TestAppContext) {
-        debug_session(cx, true, clicks);
+        clicks(cx, |cx| debug_session(cx, true));
     }
 }
