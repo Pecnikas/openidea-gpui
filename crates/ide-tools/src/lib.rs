@@ -177,6 +177,12 @@ fn bin_dirs_in(root: &Path, platform: Platform) -> Vec<PathBuf> {
 }
 
 /// The lock shared by every tool in the npm prefix, `<tools>/node_modules`.
+/// How long a tool may take to say its version, and whether it is there at all.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+/// The same for Go and Ruby, which read what is installed.
+const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+/// The same for a runtime that is slow to start: the .NET CLI, pip.
+const SLOW_QUERY_TIMEOUT: Duration = Duration::from_secs(20);
 const NPM_LOCK: &str = "npm";
 
 /// How many `npm view` runs an update check has going at once: each is a Node process.
@@ -780,7 +786,7 @@ impl Tools {
                 !is_app_execution_alias(p) || {
                     let mut c = self.python_command(p);
                     c.arg("--version");
-                    run_quiet(c, Duration::from_secs(5)).is_some_and(|(ok, _)| ok)
+                    run_quiet(c, PROBE_TIMEOUT).is_some_and(|(ok, _)| ok)
                 }
             })
     }
@@ -1081,7 +1087,7 @@ impl Tools {
                 // for the toolchain the project selects (`rust-toolchain.toml`).
                 let mut c = self.command_in_project(&path);
                 c.arg("--version");
-                match run_quiet(c, Duration::from_secs(5)) {
+                match run_quiet(c, PROBE_TIMEOUT) {
                     Some((true, out)) => (ToolStatus::Installed, Some(path), parse_version(&out)),
                     _ => (ToolStatus::Missing, None, None),
                 }
@@ -1096,7 +1102,7 @@ impl Tools {
                 let Some(python) = self.python() else { return (ToolStatus::Missing, None, None) };
                 let mut c = self.python_command(&python);
                 c.args(["-c", &format!("import {module}; print({module}.__version__)")]);
-                match run_quiet(c, Duration::from_secs(5)) {
+                match run_quiet(c, PROBE_TIMEOUT) {
                     Some((true, out)) => (ToolStatus::OnPath, Some(python), parse_version(&out)),
                     _ => (ToolStatus::Missing, None, None),
                 }
@@ -1105,7 +1111,7 @@ impl Tools {
                 let Some(python) = self.python() else { return (ToolStatus::Missing, None, None) };
                 let mut c = self.python_command(&python);
                 c.args(["-c", &format!("import {module}; print({module}.__version__)")]);
-                match run_quiet(c, Duration::from_secs(5)) {
+                match run_quiet(c, PROBE_TIMEOUT) {
                     Some((true, out)) => (ToolStatus::Installed, Some(python), parse_version(&out)),
                     _ => (ToolStatus::Missing, None, None),
                 }
@@ -1115,7 +1121,7 @@ impl Tools {
                 let Some(gem_cmd) = self.which("gem") else { return (ToolStatus::Missing, None, None) };
                 let mut c = self.command_in_project(&gem_cmd);
                 c.args(["list", "--exact", gem]);
-                match run_quiet(c, Duration::from_secs(10)) {
+                match run_quiet(c, QUERY_TIMEOUT) {
                     Some((true, out)) if out.contains(&format!("{gem} (")) => {
                         // Homebrew's Ruby keeps its gem bindir off PATH: ask the Ruby where it is.
                         match self.gem_executable(main) {
@@ -1410,7 +1416,7 @@ impl Tools {
         let version = self.which("go").and_then(|go| {
             let mut c = self.command(go);
             c.args(["version", "-m"]).arg(exe);
-            let (_, out) = run_quiet(c, Duration::from_secs(10))?;
+            let (_, out) = run_quiet(c, QUERY_TIMEOUT)?;
             out.lines().find_map(|l| {
                 let mut parts = l.split_whitespace();
                 (parts.next() == Some("mod"))
@@ -1427,7 +1433,7 @@ impl Tools {
         let Some(ruby) = self.which("ruby") else { return Vec::new() };
         let mut c = self.command_in_project(ruby);
         c.args(["-e", ide_core::tool_path::RUBY_GEM_BIN_SCRIPT]);
-        match run_quiet(c, Duration::from_secs(10)) {
+        match run_quiet(c, QUERY_TIMEOUT) {
             Some((true, out)) => ide_core::tool_path::gem_bin_dirs(&out),
             _ => Vec::new(),
         }
@@ -1520,7 +1526,7 @@ impl Tools {
         // `Package Id      Version      Commands` table.
         let mut c = self.command(&dotnet);
         c.args(["tool", "list", "--tool-path"]).arg(&tool);
-        let version = run_quiet(c, Duration::from_secs(20)).and_then(|(_, out)| {
+        let version = run_quiet(c, SLOW_QUERY_TIMEOUT).and_then(|(_, out)| {
             out.lines().find_map(|l| {
                 let mut cols = l.split_whitespace();
                 cols.next().filter(|id| id.eq_ignore_ascii_case(package))?;
@@ -1559,7 +1565,7 @@ impl Tools {
         let mut c = self.command(dotnet);
         c.arg("--list-sdks");
         let DotnetToolOptions { package, prerelease, min_sdk } = options;
-        let Some((true, out)) = run_quiet(c, Duration::from_secs(20)) else { return Ok(None) };
+        let Some((true, out)) = run_quiet(c, SLOW_QUERY_TIMEOUT) else { return Ok(None) };
         let Some(sdk) = dotnet::newest_sdk(&out) else {
             return Err(IdeError::unavailable(format!(
                 "{} needs the .NET SDK, but `dotnet --list-sdks` lists none. Install it from {}",
@@ -1627,7 +1633,7 @@ impl Tools {
     fn dotnet_root(&self, dotnet: &Path) -> Option<PathBuf> {
         let mut c = self.command(dotnet);
         c.arg("--list-runtimes");
-        let (_, out) = run_quiet(c, Duration::from_secs(20))?;
+        let (_, out) = run_quiet(c, SLOW_QUERY_TIMEOUT)?;
         let line = out.lines().find(|l| l.starts_with("Microsoft.NETCore.App "))?;
         let shared = line.rsplit_once('[')?.1.trim_end().strip_suffix(']')?;
         Path::new(shared).parent()?.parent().map(Path::to_path_buf)
@@ -1697,7 +1703,7 @@ impl Tools {
         let has_pip = |python: &Path| {
             let mut c = self.python_command(python);
             c.args(["-m", "pip", "--version"]);
-            run_quiet(c, Duration::from_secs(20)).is_some_and(|(ok, _)| ok)
+            run_quiet(c, SLOW_QUERY_TIMEOUT).is_some_and(|(ok, _)| ok)
         };
         let module = |python: &Path| {
             let mut c = self.python_command(python);

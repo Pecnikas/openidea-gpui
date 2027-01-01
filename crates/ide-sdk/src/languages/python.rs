@@ -173,6 +173,10 @@ impl LocationBefore {
     }
 }
 
+/// For `--version` and `conda env list`.
+const VERSION_TIMEOUT: Duration = Duration::from_secs(15);
+/// For Hatch, Poetry and Pipenv to name the environment of a project.
+const ENVIRONMENT_TIMEOUT: Duration = Duration::from_secs(30);
 const HATCH_MISSING: &str = "Hatch is not installed (install it from https://hatch.pypa.io)";
 const HATCH_SHOW_ARGS: [&str; 5] = ["--no-color", "--no-interactive", "env", "show", "--json"];
 
@@ -263,7 +267,7 @@ pub(crate) fn parse_hatch_envs(out: &str) -> IdeResult<Vec<String>> {
 fn reuse_existing_env(home: &Path, base: &Path, remove: &str) -> IdeResult<()> {
     let short = |version: &str| version.split('.').take(2).collect::<Vec<_>>().join(".");
     let existing = crate::discover::pyvenv_version(&home.join(bin_dir()).join(exe("python")));
-    let wanted = query_in(base, &["--version"], None, &[], Duration::from_secs(15))
+    let wanted = query_in(base, &["--version"], None, &[], VERSION_TIMEOUT)
         .and_then(|v| v.strip_prefix("Python ").map(str::to_owned));
     match (existing.as_deref().map(short), wanted.as_deref().map(short)) {
         (Some(existing), Some(wanted)) if existing != wanted => Err(IdeError::new(
@@ -307,7 +311,7 @@ fn create_hatch_env(
             ["--no-color", "--no-interactive"].iter().chain(args).map(|a| (*a).to_owned()).collect();
         stream(&hatch, &args, Some(&project), &hatch_python, cancel, on_line)
     };
-    let existing = query_in_cancellable(&hatch, &hatch_find_args(&env), &project, &[], Duration::from_secs(30), cancel)
+    let existing = query_in_cancellable(&hatch, &hatch_find_args(&env), &project, &[], ENVIRONMENT_TIMEOUT, cancel)
         .and_then(|out| hatch_output_home(&out));
     if let Some(home) = existing {
         reuse_existing_env(&home, base, &format!("hatch env remove {env}"))?;
@@ -344,7 +348,7 @@ fn create_poetry_env(
         cancel,
         on_line,
     )?;
-    let home = query_in(&poetry, &["env", "info", "--path"], Some(project), &[], Duration::from_secs(30))
+    let home = query_in(&poetry, &["env", "info", "--path"], Some(project), &[], ENVIRONMENT_TIMEOUT)
         .map(PathBuf::from)
         .ok_or_else(|| IdeError::internal("poetry created no environment".to_owned()))?;
     let python = home.join(bin_dir()).join(exe("python"));
@@ -375,7 +379,7 @@ fn create_pipenv_env(
     const ENV: [(&str, &str); 3] = [("PIPENV_YES", "1"), ("PIPENV_NOSPIN", "1"), ("PIPENV_IGNORE_VIRTUALENVS", "1")];
     let env = ENV.map(|(k, v)| (k.to_owned(), v.to_owned()));
     let venv = || {
-        query_in_cancellable(&pipenv, &["--venv"], project, &ENV, Duration::from_secs(30), cancel)
+        query_in_cancellable(&pipenv, &["--venv"], project, &ENV, ENVIRONMENT_TIMEOUT, cancel)
             .map(PathBuf::from)
             .filter(|home| home.join("pyvenv.cfg").is_file())
     };
@@ -432,7 +436,7 @@ fn create_conda_env(
     let env = crate::discover::conda_run_env(&conda);
     let env_refs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let prefixes = || {
-        query_in(&conda, &["env", "list"], None, &env_refs, Duration::from_secs(15))
+        query_in(&conda, &["env", "list"], None, &env_refs, VERSION_TIMEOUT)
             .map(|list| crate::discover::conda_env_list_prefixes(&list))
             .unwrap_or_default()
     };
@@ -448,7 +452,7 @@ fn create_conda_env(
     }
     let version = match bare_version(base) {
         Some(version) => Some(version.to_owned()),
-        None => query_in(base, &["--version"], None, &[], Duration::from_secs(15))
+        None => query_in(base, &["--version"], None, &[], VERSION_TIMEOUT)
             .and_then(|v| v.strip_prefix("Python ").map(str::to_owned)),
     };
     let output = std::cell::RefCell::new(Vec::new());
