@@ -1450,7 +1450,7 @@ mod tests {
         };
         assert_eq!(strip(&blade), strip(&php));
         for server in reg.get(&blade).unwrap().language_servers {
-            // Phoxite has Blade support of its own; the others read the view as PHP, as before.
+            // Phoxite has Blade support of its own; the others read the view as PHP.
             let told = if server.name == "phoxite" { "blade" } else { "php" };
             assert_eq!(reg.server_language_id(&blade, &server.name), told, "{}", server.name);
             assert_eq!(reg.server_language_id(&php, &server.name), "php", "{}", server.name);

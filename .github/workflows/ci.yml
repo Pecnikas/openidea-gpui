@@ -143,6 +143,10 @@ jobs:
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt --targets "$TARGETS"
+      # A test somebody ignored or renamed has to be in one of the lists in testenv/suites.
+      - name: Every ignored test is in a list
+        if: '!cancelled()'
+        run: cargo test --locked -p ide-core --test ignored_tests
 
   linux:
     name: Linux (ide-host and ide-lsp tests)

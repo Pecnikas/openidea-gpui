@@ -52,10 +52,12 @@ pub enum ColumnChange {
 
 /// PostgreSQL's identity columns, which the grammar does not know.
 static IDENTITY: LazyLock<regex_lite::Regex> = LazyLock::new(|| {
-    regex_lite::Regex::new(r"(?i)\bgenerated\s+(?:always|by\s+default)\s+as\s+identity\b(?:\s*\([^()]*\))?").unwrap()
+    regex_lite::Regex::new(r"(?i)\bgenerated\s+(?:always|by\s+default)\s+as\s+identity\b(?:\s*\([^()]*\))?")
+        .expect("a valid pattern")
 });
 /// Flyway's placeholders.
-static PLACEHOLDER: LazyLock<regex_lite::Regex> = LazyLock::new(|| regex_lite::Regex::new(r"\$\{[^{}\n]*\}").unwrap());
+static PLACEHOLDER: LazyLock<regex_lite::Regex> =
+    LazyLock::new(|| regex_lite::Regex::new(r"\$\{[^{}\n]*\}").expect("a valid pattern"));
 
 /// The changes one statement of a script makes to tables; offsets are bytes of `statement`.
 pub fn table_changes(statement: &str) -> Vec<TableDdl> {
