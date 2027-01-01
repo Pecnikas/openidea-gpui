@@ -6,6 +6,7 @@ mod errors;
 pub(crate) mod execution;
 mod git_binary;
 mod index_lock;
+pub(crate) mod index_writes;
 mod restrict;
 mod session;
 mod stream;

@@ -121,7 +121,7 @@ pub(crate) fn replace_staged_blob(
     if index_entry(&repo, rel)? != staged {
         return Err(stale());
     }
-    let scratch = TempIndex::new(r);
+    let scratch = TempIndex::new(&r.git_dir);
     if path_to_index.is_file() {
         fs::copy(&path_to_index, scratch.path())?;
     }
@@ -141,7 +141,7 @@ pub(crate) fn apply_to_index(r: &Repo, paths: &[String], patch: &[u8]) -> IdeRes
     if entries()? != made_for {
         return Err(stale());
     }
-    let scratch = TempIndex::new(r);
+    let scratch = TempIndex::new(&r.git_dir);
     if path_to_index.is_file() {
         fs::copy(&path_to_index, scratch.path())?;
     }
@@ -259,7 +259,7 @@ impl Repo {
 
         // Let Git update the complete index, including its extensions, while its usual
         // lock protects the input version and prevents a concurrent writer from losing edits.
-        let scratch = TempIndex::new(self);
+        let scratch = TempIndex::new(&self.git_dir);
         fs::copy(&path_to_index, scratch.path())?;
         let id = write::write_index_blob(self, &rel, &contents, &scratch.env())?;
         publish_index(lock, &path_to_index, &scratch)?;
@@ -281,7 +281,7 @@ impl Repo {
         let review = self.require_apply_review(checkpoint, cancel)?;
         let mut paths = review.paths.iter().map(|path| self.rel_path(&path.0)).collect::<IdeResult<HashSet<_>>>()?;
         let index = repo.open_index().map_err(gx)?;
-        let scratch = TempIndex::new(self);
+        let scratch = TempIndex::new(&self.git_dir);
         fs::copy(&index_path, scratch.path())?;
         for edit in edits {
             if cancel.is_cancelled() {
