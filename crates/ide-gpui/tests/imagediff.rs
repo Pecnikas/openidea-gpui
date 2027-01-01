@@ -4,8 +4,8 @@ mod common;
 
 use common::{Rig, git_cli, rig};
 use gpui_kit::{AppContext as _, Entity, Modifiers, TestAppContext};
-use ide_gpui::difftab::{ChainFile, DiffTab, ImageDiff, ImageMode};
-use ide_gpui::git::{Git, RepoState};
+use ide_gpui::vcs::difftab::{ChainFile, DiffTab, ImageDiff, ImageMode};
+use ide_gpui::vcs::git::{Git, RepoState};
 use std::path::{Path, PathBuf};
 
 /// A PNG of one colour, `w` × `h`, written with uncompressed deflate blocks.

@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig_fake, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::search::{DEBOUNCE, FUNCTIONS_AFTER, Scope, SearchPanel};
+use ide_gpui::navigate::search::{DEBOUNCE, FUNCTIONS_AFTER, Scope, SearchPanel};
 
 fn popup_panel(rig: &mut Rig, replacing: bool) -> Entity<SearchPanel> {
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.find_in_files(replacing, window, cx)));
@@ -40,7 +40,7 @@ fn the_popup_searches_while_typing_and_a_newer_query_wins(cx: &mut TestAppContex
     rig.cx.update(|window, cx| query.update(cx, |i, cx| i.set_value("needle", window, cx)));
     rig.cx.update(|window, cx| {
         panel.update(cx, |p, cx| {
-            p.set_scope(Scope::Directory, ide_gpui::search::Named::Project, cx);
+            p.set_scope(Scope::Directory, ide_gpui::navigate::search::Named::Project, cx);
             p.start(window, cx)
         })
     });
@@ -189,7 +189,7 @@ fn the_preview_has_syntax_colours_and_the_web_match_colour(cx: &mut TestAppConte
     rig.until("the preview", move |cx| p.read_with(cx, |p, _| !p.preview_lines().is_empty()));
     let styles = panel.read_with(&rig.cx, |p, _| p.preview_styles());
     assert!(styles[0].iter().any(|(_, s)| s.color.is_some()), "{styles:?}");
-    let result = rig.cx.update(|_, cx| ide_gpui::theme::palette(cx).search_result);
+    let result = rig.cx.update(|_, cx| ide_gpui::ui::theme::palette(cx).search_result);
     let on_match = |text: &str| {
         styles[0].iter().any(|(r, s)| &"fn needle() {}"[r.clone()] == text && s.background_color == Some(result))
     };
@@ -257,7 +257,7 @@ fn the_file_mask_checkbox_and_recent_masks_and_pin_window(cx: &mut TestAppContex
 fn the_find_form_after_a_usages_list_has_the_query_field_and_typed_text_goes_to_it(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"one needle\n")]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.txt");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -313,7 +313,7 @@ fn the_find_window_keeps_its_list_above_the_preview(cx: &mut TestAppContext) {
     rig.cx.update(|window, cx| {
         rig.ws.update(cx, |w, cx| {
             w.find_popup().update(cx, |p, cx| p.close(window, cx));
-            w.open_tool(ide_gpui::workspace::ToolId::Search, window, cx)
+            w.open_tool(ide_gpui::shell::workspace::ToolId::Search, window, cx)
         })
     });
     rig.cx.update(|_, cx| main.update(cx, |p, cx| p.select(1, cx)));
@@ -357,13 +357,13 @@ fn the_usages_window_filters_read_and_write_accesses(cx: &mut TestAppContext) {
 
 fn usages(rig: &mut Rig, places: Vec<(std::path::PathBuf, u32)>) -> Entity<SearchPanel> {
     use ide_core::{Pos, Range};
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let main = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
     let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
     let n = places.len();
     let places = places.into_iter().map(|(p, l)| (p, Range::new(Pos::new(l, 0), Pos::new(l, 1)))).collect();
     rig.cx.update(|_, cx| {
-        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Search, cx));
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Search, cx));
         intel.update(cx, |i, cx| i.references_classified("Usages of x".into(), places, None, Vec::new(), cx))
     });
     let p = main.clone();
@@ -457,7 +457,7 @@ fn the_usages_rows_jump_to_source_and_autoscroll_follows_the_arrow_keys(cx: &mut
 #[gpui_kit::test]
 fn the_results_are_exported_to_a_text_file_as_they_are_shown(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("main.txt", b"total\n"), ("src/cart.txt", b"a\n  return total\nb\ntotal = total\n")]);
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Search, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Search, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
     let query = panel.read_with(&rig.cx, |p, _| p.query_input().clone());
     rig.cx.update(|window, cx| {
@@ -484,7 +484,7 @@ fn the_results_are_exported_to_a_text_file_as_they_are_shown(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn the_recent_searches_can_be_cleared(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"needle\n")]);
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Search, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Search, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
     let query = panel.read_with(&rig.cx, |p, _| p.query_input().clone());
     rig.cx.update(|window, cx| {
@@ -599,7 +599,7 @@ fn a_popup_row_names_the_function_its_match_is_in(cx: &mut TestAppContext) {
 fn the_settings_of_find_usages_decide_what_is_listed(cx: &mut TestAppContext) {
     // The server knows one usage: the start of the file asked about.
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"word one\nword two\n"), ("notes.md", b"the word\nwords\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -615,7 +615,7 @@ fn the_settings_of_find_usages_decide_what_is_listed(cx: &mut TestAppContext) {
     };
     let open = |rig: &mut Rig, checks: &[&'static str]| {
         rig.cx.update(|window, cx| {
-            window.dispatch_action(Box::new(ide_gpui::usagesettings::FindUsagesSettings), cx);
+            window.dispatch_action(Box::new(ide_gpui::navigate::usagesettings::FindUsagesSettings), cx);
         });
         rig.cx.run_until_parked();
         for name in checks {
@@ -661,7 +661,7 @@ fn usages_are_listed_while_the_server_searches_on(cx: &mut TestAppContext) {
     let focus = view.read_with(&rig.cx, |v, cx| gpui_kit::Focusable::focus_handle(v.state.read(cx), cx));
     rig.cx.update(|window, cx| {
         focus.focus(window, cx);
-        window.dispatch_action(Box::new(ide_gpui::lsp::FindReferences), cx);
+        window.dispatch_action(Box::new(ide_gpui::code::lsp::FindReferences), cx);
     });
     let main = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
     let lines = |cx: &gpui_kit::VisualTestContext| -> Vec<u32> {
@@ -691,7 +691,7 @@ fn usages_of_a_search_that_broke_off_stay_and_are_marked_incomplete(cx: &mut Tes
     let focus = view.read_with(&rig.cx, |v, cx| gpui_kit::Focusable::focus_handle(v.state.read(cx), cx));
     rig.cx.update(|window, cx| {
         focus.focus(window, cx);
-        window.dispatch_action(Box::new(ide_gpui::lsp::FindReferences), cx);
+        window.dispatch_action(Box::new(ide_gpui::code::lsp::FindReferences), cx);
     });
     let p = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
     let list = |cx: &mut gpui_kit::VisualTestContext| {
@@ -725,7 +725,7 @@ fn cancel_ends_a_search_for_usages_and_keeps_those_listed(cx: &mut TestAppContex
     let focus = view.read_with(&rig.cx, |v, cx| gpui_kit::Focusable::focus_handle(v.state.read(cx), cx));
     rig.cx.update(|window, cx| {
         focus.focus(window, cx);
-        window.dispatch_action(Box::new(ide_gpui::lsp::FindReferences), cx);
+        window.dispatch_action(Box::new(ide_gpui::code::lsp::FindReferences), cx);
     });
     let main = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
     let p = main.clone();
@@ -815,7 +815,7 @@ fn the_preview_edits_the_document_of_the_open_file_and_f4_opens_the_source_at_it
     rig.cx.run_until_parked();
     rig.cx.update(|window, cx| {
         state.update(cx, |s, cx| s.insert("more\n", window, cx));
-        window.dispatch_action(Box::new(ide_gpui::search::ResultOpen), cx);
+        window.dispatch_action(Box::new(ide_gpui::navigate::search::ResultOpen), cx);
     });
     let found = |cx: &gpui_kit::VisualTestContext| tab.read_with(cx, |v, cx| (v.text(cx), v.cursor(cx).line));
     rig.until("the typed line in the tab", |cx| found(cx).0.contains("more"));

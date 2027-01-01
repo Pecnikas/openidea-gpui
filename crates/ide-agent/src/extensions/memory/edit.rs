@@ -9,8 +9,6 @@ use crate::model::{
 use crate::providers::hermes;
 use std::path::{Path, PathBuf};
 
-// ─── File Operations: Create, Promote, Delete & Reset ───────────────────────────────
-
 /// Creates a new instruction or rule file on disk and returns its path.
 pub fn create_memory(
     input: &CreateAgentMemoryInput,
@@ -76,7 +74,7 @@ pub fn create_memory(
                     let always_apply = clean_paths.is_empty() && desc.is_none();
                     (dest, format_cursor_mdc(desc, &clean_paths, always_apply, body))
                 }
-                AgentMemoryCreateTarget::AgentsMd => unreachable!(),
+                AgentMemoryCreateTarget::AgentsMd => unreachable!("handled above"),
             }
         }
     };
@@ -196,8 +194,6 @@ pub fn reset_provider_memory(provider: &str, workspaces: &[PathBuf], home: Optio
     }
     Ok(removed)
 }
-
-// ─── Internal Helpers: Parsing, Validation & Discovery ───────────────────────────────
 
 /// In the home folder, or a folder above it, notes can't be told apart from the user's own files.
 /// Every folder is checked before the first deletion, so a refused reset changes nothing.

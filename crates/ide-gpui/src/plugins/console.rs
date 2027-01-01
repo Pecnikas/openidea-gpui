@@ -2,7 +2,7 @@
 //! validated the patterns; the plugin never sees the output, only the text of a link that was clicked.
 
 use super::ui::{self, RunCommand};
-use crate::links::{self, Link};
+use crate::exec::links::{self, Link};
 use alacritty_terminal::vte::ansi::NamedColor;
 use gpui_kit::*;
 use ide_host::plugins::PluginHost;
