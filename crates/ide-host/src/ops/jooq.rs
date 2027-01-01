@@ -318,8 +318,9 @@ fn apply(tables: &mut Vec<Table>, path: &Path, number: usize, text: &str) -> boo
     whole
 }
 
-/// Reads the migrations under `roots`; `modules` are the folders of the projects the build reported.
-fn read_index(roots: &[(PathBuf, Vec<String>)], modules: &[PathBuf]) -> Index {
+/// Reads the migrations under `roots`, those of `unsaved` from there; `modules` are the folders of the projects the
+/// build reported.
+fn read_index(roots: &[(PathBuf, Vec<String>)], modules: &[PathBuf], unsaved: &HashMap<PathBuf, String>) -> Index {
     let found: Mutex<Vec<(PathBuf, PathBuf)>> = Mutex::default();
     for (root, excludes) in roots {
         ide_vfs::walk_files(root, excludes, |path| {
@@ -361,7 +362,8 @@ fn read_index(roots: &[(PathBuf, Vec<String>)], modules: &[PathBuf]) -> Index {
         let twice = last == this;
         last = this;
         let before = own.tables.iter().map(|t| t.places.len()).sum::<usize>();
-        let whole = read(&path).is_some_and(|text| apply(&mut own.tables, &path, number, &text));
+        let text = unsaved.get(&path).cloned().or_else(|| read(&path));
+        let whole = text.is_some_and(|text| apply(&mut own.tables, &path, number, &text));
         // Of the tests: another database than the one the classes are for.
         let foreign = tests && own.tables.iter().map(|t| t.places.len()).sum::<usize>() != before;
         own.partial |= !whole || twice || computed || foreign;
@@ -495,19 +497,20 @@ fn resolve(reference: &JooqReference, sources: &[PathBuf]) -> (Vec<Query>, Vec<P
     }
 }
 
+fn read_project(project: &Project, modules: &[PathBuf], unsaved: &HashMap<PathBuf, String>) -> Index {
+    let roots = std::iter::once(project.root.clone()).chain(project.content_roots());
+    let roots: Vec<_> = roots.map(|r| (r.clone(), project.search_excludes_in(&r))).collect();
+    read_index(&roots, modules, unsaved)
+}
+
+/// The migrations as they are saved.
 async fn index(host: &Host, project: Arc<Project>, modules: Vec<PathBuf>) -> IdeResult<Arc<Index>> {
     let root = project.root.clone();
     if let Some(found) = CACHE.lock().ok().and_then(|c| c.get(&root).cloned()) {
         return Ok(found);
     }
     let epoch = EPOCH.load(atomic::Ordering::SeqCst);
-    let found = host
-        .blocking(move || {
-            let roots = std::iter::once(project.root.clone()).chain(project.content_roots());
-            let roots: Vec<_> = roots.map(|r| (r.clone(), project.search_excludes_in(&r))).collect();
-            Ok(Arc::new(read_index(&roots, &modules)))
-        })
-        .await?;
+    let found = host.blocking(move || Ok(Arc::new(read_project(&project, &modules, &HashMap::new())))).await?;
     if let Ok(mut cache) = CACHE.lock()
         && EPOCH.load(atomic::Ordering::SeqCst) == epoch
     {
@@ -585,7 +588,14 @@ pub async fn jooq_migrations(
     at: Pos,
 ) -> IdeResult<Vec<JooqMigration>> {
     let Some(found) = referenced(host, window, path, text, at).await? else { return Ok(Vec::new()) };
-    let index = index(host, found.project, found.modules).await?;
+    let is_migration = |p: &Path| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| order_of(n).is_some());
+    let unsaved: HashMap<_, _> = found.project.documents.unsaved_texts(is_migration).into_iter().collect();
+    let index = if unsaved.is_empty() {
+        index(host, found.project, found.modules).await?
+    } else {
+        // Not kept: the next key typed changes it.
+        host.blocking(move || Ok(Arc::new(read_project(&found.project, &found.modules, &unsaved)))).await?
+    };
     host.blocking(move || Ok(find(&index, &found.near, &found.queries))).await
 }
 

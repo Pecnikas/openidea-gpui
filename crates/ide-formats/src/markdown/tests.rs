@@ -93,7 +93,7 @@ impl Folder {
     }
 
     fn used(&self, path: &str, marked: &str) -> Vec<(String, String)> {
-        self.at(path, marked, |f, at, c| self.shown(f.text, references(f, at, c)))
+        self.at(path, marked, |f, at, c| self.shown(f.text, references(f, at, c, false)))
     }
 
     fn hovered(&self, path: &str, marked: &str) -> Option<String> {
@@ -219,7 +219,7 @@ fn names_in_other_alphabets_are_read_whole() {
             complete(file, at, c);
             hover(file, at, c);
             definition(file, at, c);
-            references(file, at, c);
+            references(file, at, c, false);
             Markdown.renamed(file, at, "Новый 名", c);
         }
     });
@@ -442,7 +442,7 @@ fn a_question_given_up_reads_no_more_files() {
             (context.read)(p)
         };
         let context = Context { cancelled: &|| read.get() > 0, read: &count, ..*context };
-        assert_eq!(references(file, GUIDE.find("Set up").unwrap(), &context), []);
+        assert_eq!(references(file, GUIDE.find("Set up").unwrap(), &context, false), []);
     });
     assert_eq!(read.get(), 1);
 }
