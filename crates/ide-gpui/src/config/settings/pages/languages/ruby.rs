@@ -3,8 +3,8 @@
 //! `ruby` on PATH), the language server in use (ruby-lsp, else Solargraph) with Install / Reinstall, and where
 //! RuboCop comes from. Writing the interpreter restarts ruby-lsp on it.
 
-use super::sdk_picker;
 use crate::app::locale::Note;
+use crate::config::settings::pages::sdk_picker;
 use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
@@ -17,7 +17,7 @@ use ide_tools::{ToolInfo, ToolStatus};
 /// The Ruby language servers in preference order.
 pub const SERVERS: [&str; 2] = ["ruby-lsp", "solargraph"];
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("languages.ruby", groups::LANGUAGES, "Ruby")
             .order(70)

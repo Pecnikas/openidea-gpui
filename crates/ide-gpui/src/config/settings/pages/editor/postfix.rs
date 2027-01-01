@@ -13,7 +13,7 @@ use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("editor.postfixCompletion", groups::EDITOR, "Postfix Completion")
             .order(66)

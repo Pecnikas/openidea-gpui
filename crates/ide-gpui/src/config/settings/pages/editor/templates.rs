@@ -18,7 +18,7 @@ use gpui_kit::*;
 /// Rows of the list drawn; the filter narrows it down.
 const MAX_ROWS: usize = 300;
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("editor.liveTemplates", groups::EDITOR, "Live Templates")
             .order(65)

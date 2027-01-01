@@ -3,11 +3,11 @@
 //! set_settings`): rust-analyzer restarts with the new check command, on-save check and rustfmt
 //! arguments.
 
-use super::sdk_picker;
+use crate::config::settings::pages::sdk_picker;
 use crate::config::settings::{Opt, PageSpec, Section, groups};
 use ide_sdk::SdkKind;
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("languages.rust", groups::LANGUAGES, "Rust")
             .order(50)

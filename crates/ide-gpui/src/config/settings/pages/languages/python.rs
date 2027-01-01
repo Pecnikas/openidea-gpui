@@ -4,8 +4,8 @@
 //! `languages.python.interpreter` or an interpreter's paths restarts the Python language servers on the new
 //! interpreter; the status bar item follows the setting.
 
-use super::sdk_picker;
 use crate::app::locale::Note;
+use crate::config::settings::pages::sdk_picker;
 use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
@@ -20,7 +20,7 @@ use std::path::PathBuf;
 const INTERPRETER: &str = "languages.python.interpreter";
 const PATHS: &str = "languages.python.interpreterPaths";
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("languages.python", groups::LANGUAGES, "Python")
             .order(60)

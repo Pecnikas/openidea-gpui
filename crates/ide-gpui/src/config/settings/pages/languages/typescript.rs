@@ -3,7 +3,7 @@
 
 use crate::config::settings::{Opt, PageSpec, Section, groups};
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("languages.typescript", groups::LANGUAGES, "TypeScript")
             .order(60)

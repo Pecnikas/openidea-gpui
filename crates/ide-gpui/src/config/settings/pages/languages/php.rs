@@ -2,8 +2,8 @@
 //! language server indexes, the project's PHPStan and Pint configurations, and the `php` that runs scripts, tests and
 //! tools, on this machine or in a run target. Writing a `languages.php.*` key reconfigures the language servers.
 
-use super::sdk_picker;
 use crate::app::locale::Note;
+use crate::config::settings::pages::sdk_picker;
 use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -18,7 +18,7 @@ use std::path::PathBuf;
 const INTERPRETER: &str = "languages.php.interpreter";
 const RUN_TARGET: &str = "languages.php.runTarget";
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("languages.php", groups::LANGUAGES, "PHP")
             .order(58)

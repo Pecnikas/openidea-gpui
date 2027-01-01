@@ -4,7 +4,7 @@
 //! you type and written by Apply.
 
 use crate::app::locale::{message, text};
-use crate::config::settings::pages::cmake::remember;
+use crate::config::settings::pages::build::cmake::remember;
 use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use crate::exec::run::{join_args, split_args};
 use crate::ui::theme::metrics;
@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 const PAGE: PageScope = PageScope::Global;
 const PREFIX: &str = "languageServers";
 
-pub(super) fn page() -> PageSpec {
+pub(in crate::config::settings::pages) fn page() -> PageSpec {
     PageSpec::new("languages.languageServers", groups::LANGUAGES, "Language Servers")
         .order(5)
         .keywords(&["language server", "lsp", "custom server", "languageServers"])
