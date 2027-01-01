@@ -131,12 +131,14 @@ fn setup_with(make: impl FnOnce(&Path)) -> Env {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs cargo and cargo-nextest"]
 async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
-    // Only a configuration's own backtrace setting may reach the runs: with one set here, the test runs again in a
-    // process without it.
-    if std::env::var_os("RUST_BACKTRACE").is_some() {
+    // Only a configuration's own backtrace setting and profile may reach the runs: with one set here (nextest sets
+    // `NEXTEST_PROFILE` for the tests it runs), the test runs again in a process without them.
+    let own = ["RUST_BACKTRACE", "NEXTEST_PROFILE"];
+    if own.iter().any(|name| std::env::var_os(name).is_some()) {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "cargo_form_and_nextest_runs_of_the_rust_fixture", "--ignored", "--nocapture"])
-            .env_remove("RUST_BACKTRACE")
+            .env_remove(own[0])
+            .env_remove(own[1])
             .status()
             .unwrap();
         assert!(status.success(), "{status}");
@@ -170,6 +172,9 @@ async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
     )
     .unwrap();
     assert!(targets::nextest(&host, WINDOW));
+    // Every test runs, however many others were under way when one failed.
+    std::fs::create_dir_all(root.join(".config")).unwrap();
+    std::fs::write(root.join(".config/nextest.toml"), "[profile.default]\nfail-fast = false\n").unwrap();
     let mut q = config.extras.params.clone();
     q.insert("command".into(), "nextest".into());
     q.insert("backtrace".into(), String::new());
@@ -192,7 +197,6 @@ async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
     assert_eq!(tree(&out).counts(), Counts { passed: 0, failed: 1, skipped: 0, running: 0 }, "{out}");
 
     // A profile of the project, a filter and a test that passes only when it is tried again.
-    std::fs::create_dir_all(root.join(".config")).unwrap();
     std::fs::write(root.join(".config/nextest.toml"), "[profile.ci]\nretries = 1\nfail-fast = false\n").unwrap();
     let flaky = "#[test]\nfn second_time_lucky() {\n    let mark = std::env::temp_dir().join(std::env::var(\"FLAKY\").unwrap());\n    \
                  let tried = mark.exists();\n    std::fs::write(&mark, \"\").unwrap();\n    assert!(tried);\n}\n\n\
