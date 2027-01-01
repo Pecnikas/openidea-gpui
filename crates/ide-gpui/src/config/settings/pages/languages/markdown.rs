@@ -2,7 +2,7 @@
 
 use crate::config::settings::{Opt, PageSpec, Section, groups};
 
-pub(super) fn page() -> PageSpec {
+pub(in crate::config::settings::pages) fn page() -> PageSpec {
     PageSpec::new("languages.markdown", groups::LANGUAGES, "Markdown")
         .order(80)
         .keywords(&["md", "code block", "fence", "shell", "terminal", "gutter"])

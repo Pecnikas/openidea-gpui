@@ -93,7 +93,7 @@ fn sql(page: PageSpec) -> PageSpec {
         ))
 }
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     let mut pages = vec![
         PageSpec::new("editor.codeStyle", groups::EDITOR, "Code Style")
             .order(30)

@@ -38,7 +38,7 @@ pub struct CommitAgentRow {
 
 impl CommitAgentRow {
     fn new(draft: Entity<Draft>, scope: PageScope, cx: &mut Context<Self>) -> Self {
-        super::cmake::remember(cx);
+        crate::config::settings::pages::build::cmake::remember(cx);
         let backend = draft.read(cx).backend().clone();
         let agents = backend.call(cx, |host, w| async move { ops::agent_providers(&host, &w).await });
         let services = backend.call(cx, |host, w| async move { ops::agent_model_services(&host, &w).await });

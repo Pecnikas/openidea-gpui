@@ -1,9 +1,9 @@
 //! Languages & Frameworks › Android: the SDK the project's builds and terminals get as `ANDROID_HOME`,
 //! which one that is now, and what it lacks.
 
-use super::cmake::{PageView, part, remember};
 use crate::app::locale::{message, messages, text};
 use crate::backend::BackendEvent;
+use crate::config::settings::pages::build::cmake::{PageView, part, remember};
 use crate::config::settings::{Draft, Opt, PageSpec, Section, groups};
 use crate::lang::mobile::android::preview;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -16,7 +16,7 @@ use ide_host::ops::android_preview::AndroidPreviewStatus;
 
 const SDK: &str = "languages.android.sdk";
 
-pub(super) fn page() -> PageSpec {
+pub(in crate::config::settings::pages) fn page() -> PageSpec {
     let devices: Vec<_> =
         preview::DEVICES.iter().enumerate().map(|(i, d)| (if i == 0 { "" } else { d.id }, d.name)).collect();
     let themes: Vec<(&str, &str)> =

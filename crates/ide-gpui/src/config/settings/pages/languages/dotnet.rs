@@ -13,7 +13,7 @@ use ide_host::ops;
 use ide_sdk::Sdk;
 use ide_sdk::dotnet::DotnetStatus;
 
-pub(super) fn pages() -> Vec<PageSpec> {
+pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("languages.dotnet", groups::LANGUAGES, ".NET")
             .order(57)
