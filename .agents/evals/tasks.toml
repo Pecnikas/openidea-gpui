@@ -69,9 +69,9 @@ Let the import in ide-run also find the projects up to two levels below the open
   directories stay relative to the opened folder;
 - two projects may have configurations of the same name: each keeps its own id and folder, a compound runs the members of
   its own project, and importing again adds nothing;
-- skip hidden folders, dependencies and build output (node_modules, target, generated, Pods, cmake-build-*), and don't
-  follow symbolic links to folders or files;
-- what is read from the opened folder itself stays as it is.
+- skip hidden folders, dependencies and build output (node_modules, target, generated, Pods, cmake-build-*);
+- a .run or .idea folder, or a file in it, that is a symbolic link is skipped, in the opened folder too;
+- everything else that is read from the opened folder stays as it is.
 Only the import in ide-run is wanted, no user interface."""
 
 [[task]]

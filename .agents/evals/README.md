@@ -33,6 +33,10 @@ python3 .agents/evals/run.py report
   plugin arms, install the plugins there first (`codex plugin marketplace add .`, `codex plugin add superpowers@openidea`).
 - The old commits take SQLx from the address in their own `Cargo.lock`; `verify` needs the network for that.
 
+All six tasks, three arms, three runs are 54 runs for each agent. In a trial of Claude Code on a cloud machine with 4 CPUs the
+easiest task took 2 to 3 minutes and $0.80 to $0.90, a harder one 4 to 6 minutes and about $1.80. So expect three hours or
+more and $50 to $150 for 54 runs, and start with `--runs 1`. Codex was not tried. `--max-usd` and `--minutes` limit one run.
+
 ## Read it
 
 `solved` comes first. `message`, `format` and `own test` say whether the agent kept the rules, `unwraps` counts new ones
