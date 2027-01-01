@@ -13,6 +13,17 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=${TESTENV_REPO:-$(dirname "$here")}
 suite=${1:?suite: python, web, jvm, native, misc or services}
 shift
+# nextest runs what any of its filters selects, so the caller's narrows the suite's own.
+narrow='' args=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    -E | --filterset) narrow=" & ($2)" && shift ;;
+    *) args+=("$1") ;;
+  esac
+  shift
+done
+[ -z "$narrow" ] || args+=(--no-tests=pass)
+set -- "${args[@]}"
 [ -r "$here/suites/$suite.tests" ] || { echo "no suite $suite" >&2; exit 1; }
 meta=$repo/target/testenv
 [ -r "$meta/binaries.json" ] || { echo "build the tests first: testenv/build-tests.sh" >&2; exit 1; }
@@ -66,7 +77,7 @@ while IFS= read -r set; do
   docker exec -u "$user" -e OPENIDEA_SERVER_BINARY="$repo/target/debug/openidea-server" "${env[@]}" -e NEXTEST_HIDE_PROGRESS_BAR=1 "$name" xvfb-run --auto-servernum \
     cargo-nextest nextest run --binaries-metadata "$meta/binaries.json" --cargo-metadata "$meta/cargo.json" \
     --config-file "$meta/nextest.toml" --profile testenv --run-ignored only \
-    --test-threads "$threads" --no-fail-fast -E "$expr" "$@" || failed=$?
+    --test-threads "$threads" --no-fail-fast -E "($expr)$narrow" "$@" || failed=$?
   n=$((n + 1))
   docker exec "$name" sh -c "cp '$meta/store/testenv/junit.xml' '$out/$n.xml' && chmod a+r '$out/$n.xml'" || true
 done < <(list | settings | sort -u)

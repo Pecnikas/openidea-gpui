@@ -11,6 +11,7 @@ CARGO_LLVM_COV=${CARGO_LLVM_COV:-0.9.4}
 GO=${GO:-1.27.5}
 DELVE=${DELVE:-v1.28.0}
 GOLANGCI_LINT=${GOLANGCI_LINT:-2.16.0}
+MESON=${MESON:-1.13.1}
 LLVM=${LLVM:-20} # Ubuntu's package; the remote debug test asks for lldb-server or lldb-server-20
 NODE=${NODE:-26.15.1}
 TSX=${TSX:-4.23.18}
@@ -27,11 +28,17 @@ export TMPDIR=$work
 cd "$work"
 
 # C and C++; what Swift's toolchain links; the .NET runtime of the program netcoredbg attaches to.
-apt_install cmake ninja-build meson valgrind libc6-dbg gdb gdbserver libgtest-dev catch2 \
+apt_install cmake ninja-build valgrind libc6-dbg gdb gdbserver libgtest-dev catch2 \
   "clangd-$LLVM" "lldb-$LLVM" \
   libedit2 libncurses6 libxml2 libsqlite3-0 binutils-gold \
   dotnet-runtime-8.0
 for tool in clangd lldb lldb-dap lldb-server; do ln -sf "/usr/lib/llvm-$LLVM/bin/$tool" "/usr/local/bin/$tool"; done
+
+# Ubuntu's Meson leaves the project out of the names of its tests.
+fetch "$(curl -fsSL --retry 5 "https://pypi.org/pypi/meson/$MESON/json" | jq -r '.urls[] | select(.filename | endswith(".whl")).url')" meson.whl
+unzip -qo meson.whl 'mesonbuild/*' -d /usr/local/lib/python3.12/dist-packages
+printf '#!/usr/bin/python3\nfrom mesonbuild.mesonmain import main\nraise SystemExit(main())\n' > /usr/local/bin/meson
+chmod +x /usr/local/bin/meson
 
 # --- Go, from the module proxy (the files of go.dev/dl as a module: go.mod is _go.mod, no mode bits).
 fetch "https://proxy.golang.org/golang.org/toolchain/@v/v0.0.1-go$GO.linux-amd64.zip" go.zip
