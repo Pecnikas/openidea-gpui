@@ -10,15 +10,19 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_DEV_STRIP: debuginfo
 jobs:
-  seed:
+  warm:
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
-        sccache: ["", "1"]
-        os: [ubuntu-24.04, macos-15]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    steps: &steps
+        include:
+          - { sccache: "", edit: "" }
+          - { sccache: "1", edit: "" }
+          - { sccache: "1", edit: ide-gpui }
+          - { sccache: "1", edit: ide-host }
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Edit
         if: matrix.edit != ''
@@ -49,29 +53,12 @@ jobs:
           echo "MEASURE ${{ runner.os }} sccache='${{ matrix.sccache }}' edit='${{ matrix.edit }}' build $(($(date +%s) - start)) s, $(grep -c Compiling log) crates"
           ! [ -n "$RUSTC_WRAPPER" ] || $RUSTC_WRAPPER --show-stats
           .github/timings.sh
-  warm:
-    needs: seed
-    strategy:
-      fail-fast: false
-      matrix:
-        sccache: ["", "1"]
-        os: [ubuntu-24.04, macos-15]
-        edit: ["", ide-gpui, ide-host, ide-core]
-        exclude:
-          - { sccache: "", edit: ide-gpui }
-          - { sccache: "", edit: ide-host }
-          - { sccache: "", edit: ide-core }
-          - { os: macos-15, edit: ide-gpui }
-          - { os: macos-15, edit: ide-host }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 120
-    steps: *steps
   opt:
-    needs: seed
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
-        opt: [2, 1, 0]
+        opt: [2, 1]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
