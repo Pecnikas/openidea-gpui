@@ -28,7 +28,11 @@ use std::path::Path;
 pub enum Role {
     /// The name of a package, module, crate, plugin or script.
     Package,
-    /// What a package's name is under (`com.squareup.okhttp3`), and other plain values.
+    /// What a package's name is under: `com.squareup.okhttp3`, `@scope/`, `github.com/owner/`.
+    Group,
+    /// What joins a group, a name and a version.
+    Joint,
+    /// Plain values.
     Text,
     Version,
     /// What limits a version: `^`, `~>`, `>=`.

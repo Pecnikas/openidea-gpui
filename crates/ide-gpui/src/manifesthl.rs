@@ -43,7 +43,9 @@ fn name_of(role: Role) -> &'static str {
         Role::Text | Role::Source | Role::Release => "string",
         Role::Version => "number",
         Role::Range => "operator",
-        Role::Muted => "hint",
+        // Quieter than the name that follows it, and no string.
+        Role::Group | Role::Muted => "hint",
+        Role::Joint => "comment.inactive",
         Role::Keyword | Role::Distribution => "keyword",
         Role::Separator => "punctuation.delimiter",
         Role::Comment => "comment",
@@ -311,6 +313,25 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
+    /// The group is no string, no name and no version, and can be read on the editor of Islands.
+    #[test]
+    fn a_group_is_told_from_what_is_beside_it() {
+        for (id, background) in [("dark", 0x191a1c), ("light", 0xffffff)] {
+            let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
+            let colour = |role| theme.style(name_of(role)).and_then(|s| s.color).expect("a colour");
+            let group = colour(Role::Group);
+            for other in [Role::Package, Role::Text, Role::Version, Role::Field, Role::Extension] {
+                assert_ne!(group, colour(other), "{other:?} in {id}");
+            }
+            let light = |c: gpui_kit::Rgba| {
+                let part = |v: f32| if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+                0.2126 * part(c.r) + 0.7152 * part(c.g) + 0.0722 * part(c.b) + 0.05
+            };
+            let (a, b) = (light(group.into()), light(gpui_kit::rgb(background)));
+            assert!(a.max(b) / a.min(b) >= 4.5, "{} in {id}", a.max(b) / a.min(b));
+        }
+    }
+
     #[test]
     fn scripts_keep_their_colours_when_a_server_answers() {
         let painter = painter("kotlin", Path::new("a/build.gradle.kts")).unwrap();
@@ -324,6 +345,8 @@ mod tests {
         use Role::*;
         let roles = [
             Package,
+            Group,
+            Joint,
             Text,
             Version,
             Range,

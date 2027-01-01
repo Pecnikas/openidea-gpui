@@ -17,15 +17,22 @@ pub(crate) fn applies(file: File<'_>) -> bool {
     file.format == Format::Json && file.path.file_name().is_some_and(|name| name == "package.json")
 }
 
+const DEPENDENCIES: &[&str] =
+    &["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "resolutions"];
+
 pub(super) fn paint(text: &str, out: &mut Paints) {
     scan::json(text, &mut |at| value(text, &at, out));
 }
 
 fn value(text: &str, at: &At<'_>, out: &mut Paints) {
+    let (value, start) = (&text[at.span.clone()], at.span.start);
+    let dependency = DEPENDENCIES.iter().any(|table| at.is(&[table, "*"]));
+    if at.kind == Kind::Key && dependency {
+        return out.push((start..start + versions::scope(value), Role::Group));
+    }
     if at.kind != Kind::String {
         return;
     }
-    let (value, start) = (&text[at.span.clone()], at.span.start);
     if at.is(&["scripts", "*"]) {
         return shell::read(&Source::json(value, start), out, &mut Vec::new());
     }
@@ -33,8 +40,7 @@ fn value(text: &str, at: &At<'_>, out: &mut Paints) {
     if value.contains('\\') {
         return;
     }
-    let dependency = ["dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "resolutions"];
-    if dependency.iter().any(|table| at.is(&[table, "*"]))
+    if dependency
         || at.within(&["overrides", "*"])
         || at.is(&["pnpm", "overrides", "*"])
         || at.is(&["catalog", "*"])

@@ -74,7 +74,8 @@ fn a_package_json_tells_names_ranges_and_sources() {
         "Keyword workspace:",
         "Version *",
         "Keyword npm:",
-        "Package @acme/ui",
+        "Group @acme/",
+        "Package ui",
         "Separator @",
         "Range ~",
         "Version 2.0",
@@ -311,17 +312,22 @@ fn a_catalog_splits_its_coordinates() {
         "Separator ,",
         "Version 2",
         "Separator )",
-        "Separator :",
+        "Group com.x",
+        "Joint :",
         "Package core",
-        "Separator :",
+        "Joint :",
         "Version 1.0",
-        "Separator :",
+        "Group com.x",
+        "Joint :",
         "Package b",
+        "Group com.x",
         "Package c",
         "Version 3",
-        "Package org.jvm",
-        "Package org.k",
-        "Separator :",
+        "Group org.",
+        "Package jvm",
+        "Group org.",
+        "Package k",
+        "Joint :",
         "Version 1.1",
     ];
     assert_eq!(parts(Manifest::Catalog, text), expected);
@@ -338,7 +344,8 @@ fn gradle_kotlin_dependencies_and_plugins() {
         "Extension version",
         "Version 2.1.0",
         "Marked id",
-        "Package org.x",
+        "Group org.",
+        "Package x",
         "Extension version",
         "Version 1.2",
         "Extension apply",
@@ -357,23 +364,26 @@ fn gradle_kotlin_dependencies_and_plugins() {
         "Source https://a.b/c",
         "Extension dependencies",
         "Extension implementation",
-        "Separator :",
+        "Group com.x",
+        "Joint :",
         "Package core",
-        "Separator :",
+        "Joint :",
         "Version 1.0",
         "Extension api",
         "Extension project",
         "Source :lib",
         "Extension testImplementation",
-        "Separator :",
+        "Group org.junit",
+        "Joint :",
         "Package bom",
-        "Separator :",
+        "Joint :",
         "Property $junit",
         "Extension ksp",
         "Property libs",
         "Property ktor",
         "Extension debugRuntimeOnly",
-        "Separator :",
+        "Group a.b",
+        "Joint :",
         "Package c",
     ];
     assert_eq!(parts(Manifest::GradleKotlin, text), expected);
@@ -390,9 +400,10 @@ fn gradle_tasks_source_sets_and_publications() {
         "Marked jvmToolchain",
         "Extension getting",
         "Extension implementation",
-        "Separator :",
+        "Group a.b",
+        "Joint :",
         "Package c",
-        "Separator :",
+        "Joint :",
         "Version 1",
         "Package jvmMain",
         "Property jvmTarget",
@@ -491,9 +502,10 @@ fn gradle_settings_with_a_catalog() {
         "Package ktor",
         "Version 3.0",
         "Package core",
-        "Separator :",
+        "Group io.ktor",
+        "Joint :",
         "Package core",
-        "Separator :",
+        "Joint :",
         "Version 3.0",
         "Package cio",
         "Package cio",
@@ -509,18 +521,21 @@ fn a_groovy_script_is_coloured_whole() {
     let text = "plugins {\n    id 'java'\n    id \"org.x\" version '1.2'\n}\n/* й */\ndef v = '3'\next.y = 5\ndependencies {\n    implementation \"com.x:core:${v}\"\n    implementation libs.ktor.client\n    testImplementation group: 'org.j', name: 'junit', version: '4.13'\n    api project(':lib')\n}\ntasks.register('hi') { doLast { println 'a:b:c' } }\n";
     let expected = [
         "Package java",
-        "Package org.x",
+        "Group org.",
+        "Package x",
         "Version 1.2",
         "Comment /* й */",
         "Keyword def",
         "Field y",
         "Version 5",
-        "Separator :",
+        "Group com.x",
+        "Joint :",
         "Package core",
-        "Separator :",
+        "Joint :",
         "Variable ${v}",
         "Field ktor",
         "Field client",
+        "Group org.j",
         "Package junit",
         "Version 4.13",
         "Source :lib",
@@ -536,29 +551,35 @@ fn go_mod_directives_paths_and_versions() {
     let text = "module example.com/shop\n\ngo 1.27.0\ntoolchain go1.27.1\n\nrequire (\n\tgo.uber.org/zap v1.27.0 // indirect\n\tgolang.org/x/y v0.0.0-20230817173708-d852ddb80c63\n\ta.b/c v4.4.0+incompatible\n)\nreplace a.b/c => ../c\nexclude a.b/d v1.0.0\nretract [v1.0.0, v1.9.9] // плохо\n";
     let expected = [
         "Keyword module",
-        "Package example.com/shop",
+        "Group example.com/",
+        "Package shop",
         "Keyword go",
         "Version 1.27.0",
         "Keyword toolchain",
         "Version go1.27.1",
         "Keyword require",
         "Separator (",
-        "Package go.uber.org/zap",
+        "Group go.uber.org/",
+        "Package zap",
         "Version v1.27.0",
         "Comment // indirect",
-        "Package golang.org/x/y",
+        "Group golang.org/x/",
+        "Package y",
         "Version v0.0.0",
         "Muted -20230817173708-d852ddb80c63",
-        "Package a.b/c",
+        "Group a.b/",
+        "Package c",
         "Version v4.4.0",
         "Muted +incompatible",
         "Separator )",
         "Keyword replace",
-        "Package a.b/c",
+        "Group a.b/",
+        "Package c",
         "Range =>",
         "Source ../c",
         "Keyword exclude",
-        "Package a.b/d",
+        "Group a.b/",
+        "Package d",
         "Version v1.0.0",
         "Keyword retract",
         "Separator [",
@@ -575,7 +596,10 @@ fn go_mod_directives_paths_and_versions() {
         assert_eq!(go(&format!("go {version}"))[1], format!("Version {version}"));
     }
     for path in ["1.26rc1.example.com/x", "1.26rc", "3rdparty"] {
-        assert_eq!(go(&format!("tool {path}"))[1], format!("Package {path}"));
+        let (group, name) = path.rsplit_once('/').map_or(("", path), |(group, name)| (group, name));
+        let found = go(&format!("tool {path}"));
+        assert_eq!(found.last(), Some(&format!("Package {name}")));
+        assert!(group.is_empty() || found[1] == format!("Group {group}/"), "{found:?}");
     }
     assert_eq!(go("use (\n\t./a\n\tb\n)")[2..4], ["Source ./a", "Source b"]);
 }
@@ -584,20 +608,51 @@ fn go_mod_directives_paths_and_versions() {
 fn go_sum_names_a_module_once() {
     let text = "a.b/c v1.0.0 h1:x=\na.b/c v1.0.0/go.mod h1:y=\na.b/d v0.1.0/go.mod h1:z=\n";
     let expected = [
-        "Package a.b/c",
+        "Group a.b/",
+        "Package c",
         "Version v1.0.0",
         "Muted h1:x=",
         "Muted a.b/c",
         "Version v1.0.0",
         "Muted /go.mod",
         "Muted h1:y=",
-        "Package a.b/d",
+        "Group a.b/",
+        "Package d",
         "Version v0.1.0",
         "Muted /go.mod",
         "Muted h1:z=",
     ];
     assert_eq!(parts(Manifest::GoSum, text), expected);
     survives(Manifest::GoSum, text);
+}
+
+/// The group of a name is apart from it, the same way in every file.
+#[test]
+fn groups_are_apart_from_names() {
+    for (manifest, text, group, name) in [
+        (Manifest::GradleKotlin, "dependencies { api(\"com.x.y:core:1.0\") }", "com.x.y", "core"),
+        (Manifest::GradleGroovy, "dependencies { api 'com.x.y:core:1.0' }", "com.x.y", "core"),
+        (Manifest::GradleKotlin, "plugins { id(\"com.gradleup.shadow\") }", "com.gradleup.", "shadow"),
+        (Manifest::Catalog, "[libraries]\na = { module = \"com.x:core\" }", "com.x", "core"),
+        (Manifest::Catalog, "[libraries]\na = { group = \"com.x\", name = \"core\" }", "com.x", "core"),
+        (Manifest::Catalog, "[plugins]\na = { id = \"com.x.jvm\" }", "com.x.", "jvm"),
+        (Manifest::GoMod, "require github.com/owner/name/v2 v2.0.0", "github.com/owner/", "name/v2"),
+        (Manifest::GoSum, "go.uber.org/zap v1.0.0 h1:x=", "go.uber.org/", "zap"),
+    ] {
+        let found = parts(manifest, text);
+        assert!(found.contains(&format!("Group {group}")) && found.contains(&format!("Package {name}")), "{found:?}");
+        survives(manifest, text);
+    }
+    // The name after the scope of a key has the colour of the key already.
+    let text = r#"{"dependencies": {"@scope/name": "1", "plain": "1"}, "scripts": {"@a/b": "x"}}"#;
+    let groups: Vec<String> =
+        parts(Manifest::PackageJson, text).into_iter().filter(|part| part.starts_with("Group")).collect();
+    assert_eq!(groups, ["Group @scope/"]);
+    // The group of a task is a word for people.
+    let text = "group = \"org.x\"\ntasks { register(\"a\") { group = \"build\" } }";
+    let groups: Vec<String> =
+        parts(Manifest::GradleKotlin, text).into_iter().filter(|part| part.starts_with("Group")).collect();
+    assert_eq!(groups, ["Group org.x"]);
 }
 
 #[test]
