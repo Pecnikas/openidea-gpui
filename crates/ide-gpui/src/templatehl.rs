@@ -28,8 +28,6 @@ pub fn factory(language: &str) -> Option<InputHighlighterFactory> {
         "hlsl" => ("hlsl", "text", hlsl),
         "shaderlab" => ("shaderlab", "text", shaderlab),
         "unity-yaml" => ("unity-yaml", "yaml", unity_yaml),
-        "go.mod" => ("go.mod", "text", crate::linehl::go_mod),
-        "go.work" => ("go.work", "text", crate::linehl::go_mod),
         "textproto" => ("textproto", "text", crate::linehl::textproto),
         "asciidoc" => ("asciidoc", "text", crate::linehl::asciidoc),
         "gherkin" => ("gherkin", "text", crate::linehl::gherkin),

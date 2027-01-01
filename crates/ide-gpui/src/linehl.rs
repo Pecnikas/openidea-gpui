@@ -1,6 +1,6 @@
-//! Highlighting for languages read line by line, without a grammar: go.mod and go.work, the text format of Protocol
-//! Buffers, AsciiDoc and Gherkin feature files. The rules are those of the web's stream parsers (`core/cm/gomod.ts`,
-//! `textproto.ts`, `asciidoc.ts`, `gherkin.ts`).
+//! Highlighting for languages read line by line, without a grammar: the text format of Protocol Buffers, AsciiDoc and
+//! Gherkin feature files. The rules are those of the web's stream parsers (`core/cm/textproto.ts`, `asciidoc.ts`,
+//! `gherkin.ts`).
 
 use crate::helm::Token;
 use fancy_regex::Regex as Fancy;
@@ -90,65 +90,6 @@ fn is_word(c: char) -> bool {
 /// The length of the characters `rest` starts with that `is` accepts.
 fn run(rest: &str, is: impl Fn(char) -> bool) -> usize {
     rest.find(|c| !is(c)).unwrap_or(rest.len())
-}
-
-/// go.mod and go.work: directives (`tool` since Go 1.24, `ignore` since Go 1.25), module paths and versions.
-pub(crate) fn go_mod(text: &str) -> Parts {
-    const KEYWORDS: &[&str] =
-        &["module", "go", "toolchain", "godebug", "require", "replace", "exclude", "retract", "tool", "ignore", "use"];
-    // v1.2.3, 1.22, v0.0.0-2023…, v4.4.0+incompatible, and Go releases: 1.26rc1.
-    static VERSION: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:v?[0-9]+(?:\.[0-9]+)*(?:[+-][a-zA-Z0-9_.-]+)*|[0-9]+\.[0-9]+(?:\.[0-9]+)?[a-z]+[0-9]+)$")
-            .unwrap()
-    });
-    static STRING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^(?:"(?:[^"\\]|\\.)*"|`[^`]*`)"#).unwrap());
-    let (mut directive, mut block) = (false, false);
-    lines(text, |line, start, out| {
-        directive &= block;
-        // After a module path: a version, not another directive.
-        let mut path = false;
-        let mut at = 0;
-        while at < line.len() {
-            let rest = &line[at..];
-            let (len, name) = match rest.as_bytes()[0] {
-                b' ' | b'\t' => (1, ""),
-                b'/' if rest.starts_with("//") => (rest.len(), "comment"),
-                b'=' if rest.starts_with("=>") => {
-                    path = false;
-                    (2, "operator")
-                }
-                c @ (b'(' | b')') => {
-                    block = c == b'(';
-                    directive &= block;
-                    (1, "punctuation.bracket")
-                }
-                b'[' | b']' => (1, "punctuation.bracket"),
-                b',' => (1, "punctuation.delimiter"),
-                _ => match STRING.find(rest) {
-                    Some(string) => (string.len(), "string"),
-                    None => {
-                        let len = run(rest, |c| !c.is_whitespace() && !"()[],".contains(c)).max(
-                            // Another kind of space.
-                            rest.chars().next().filter(|c| c.is_whitespace()).map_or(1, char::len_utf8),
-                        );
-                        let word = &rest[..len];
-                        if !path && KEYWORDS.contains(&word) {
-                            directive = true;
-                            (len, "keyword")
-                        } else if VERSION.is_match(word) {
-                            path = false;
-                            (len, "number")
-                        } else {
-                            path |= directive;
-                            (len, if directive { "string" } else { "" })
-                        }
-                    }
-                },
-            };
-            out.put(start + at..start + at + len, name);
-            at += len;
-        }
-    })
 }
 
 /// The Protocol Buffers text format, as its specification tokenizes it: field names before `:`, `{` or `<`,
@@ -669,52 +610,6 @@ mod tests {
     fn has(tokens: &[String], names: &str, parts: &[&str]) {
         for part in parts {
             assert!(tokens.contains(&format!("{names}: {part}")), "{part} is not {names}: {tokens:?}");
-        }
-    }
-
-    #[test]
-    fn go_mod_directives_paths_and_versions() {
-        let go = |text: &str| styles(go_mod, text);
-        assert_eq!(
-            go(
-                "module onpay-api\n\ngo 1.27.0\nrequire (\n\tcloud.google.com/go v0.20.0 // indirect\n)\ntool a.org/x\n"
-            ),
-            [
-                "keyword: module",
-                "string: onpay-api",
-                "keyword: go",
-                "number: 1.27.0",
-                "keyword: require",
-                "punctuation.bracket: (",
-                "string: cloud.google.com/go",
-                "number: v0.20.0",
-                "comment: // indirect",
-                "punctuation.bracket: )",
-                "keyword: tool",
-                "string: a.org/x",
-            ]
-        );
-        assert_eq!(
-            go("replace example.com/foo => ../bar\nignore ./node_modules"),
-            [
-                "keyword: replace",
-                "string: example.com/foo",
-                "operator: =>",
-                "string: ../bar",
-                "keyword: ignore",
-                "string: ./node_modules",
-            ]
-        );
-        let range = "keyword: retract|punctuation.bracket: [|number: v1.0.0|punctuation.delimiter: ,|number: v1.9.9|\
-            punctuation.bracket: ]";
-        for line in ["retract [v1.0.0, v1.9.9]", "retract [v1.0.0,v1.9.9]", "retract [ v1.0.0 , v1.9.9 ]"] {
-            assert_eq!(go(line).join("|"), range, "{line}");
-        }
-        for version in ["1.26rc1", "1.9beta2", "1.21.0rc3", "v4.4.0+incompatible", "v0.9.0-rc.1"] {
-            assert_eq!(go(&format!("go {version}"))[1], format!("number: {version}"));
-        }
-        for path in ["1.26rc1.example.com/x", "1.26rc", "3rdparty"] {
-            assert_eq!(go(&format!("use {path}"))[1], format!("string: {path}"));
         }
     }
 

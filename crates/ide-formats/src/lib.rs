@@ -11,6 +11,7 @@ pub mod graphql;
 pub mod json;
 pub mod just;
 mod make;
+pub mod manifests;
 pub mod markdown;
 pub mod names;
 pub mod path_rules;
@@ -350,6 +351,9 @@ pub fn check(file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
                 problems.extend(compose::check(text, document, context));
             }
         }
+        if manifests::npm::applies(file) {
+            problems.extend(manifests::npm::check(file, context));
+        }
     }
     problems.sort_by_key(|p| (p.span.start, p.span.end));
     problems
@@ -380,6 +384,7 @@ pub fn definition(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<T
         Format::Dockerfile => docker::definition(file, offset, context),
         Format::Dockerignore | Format::Ignore | Format::CodeOwners => rules::definition(file, offset, context),
         Format::Yaml => in_compose(file, |d| compose::definition(file, d, offset, context)).unwrap_or_default(),
+        Format::Json if manifests::npm::applies(file) => manifests::npm::definition(file.text, offset),
         format => format.support().map(|s| s.definition(file, offset, context)).unwrap_or_default(),
     }
 }
@@ -405,6 +410,11 @@ pub fn complete(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Ite
         Format::Dotenv | Format::Ini | Format::Properties => {
             plain::complete(file.format, file.path, file.text, offset, &(context.siblings)())
         }
+        Format::Json if manifests::npm::applies(file) => {
+            let mut items = manifests::npm::complete(file.text, offset);
+            items.extend(complete::complete(file.format, file.text, offset, context.schema, context.indent));
+            items
+        }
         format => {
             let mut items = in_compose(file, |d| compose::complete(file.text, d, offset, context)).unwrap_or_default();
             items.extend(complete::complete(format, file.text, offset, context.schema, context.indent));
@@ -429,6 +439,7 @@ pub fn hover(file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Sp
         Format::Dotenv | Format::Ini | Format::Properties => plain::hover(file.format, file.path, file.text, offset),
         format => in_compose(file, |d| compose::hover(file.text, d, offset, context))
             .flatten()
+            .or_else(|| manifests::npm::applies(file).then(|| manifests::npm::hover(file.text, offset))?)
             .or_else(|| complete::hover(format, file.text, offset, context.schema)),
     }
 }
@@ -493,6 +504,7 @@ pub fn names(file: File<'_>) -> Vec<names::Names> {
         Format::Proto => proto::names(file.text),
         Format::Xml => xml::names(file.text),
         Format::Yaml if too_deep(file.text).is_none() => yaml::names(file.text),
+        Format::Json if manifests::npm::applies(file) => manifests::npm::names(file.text),
         Format::Dotenv => plain::names(file.format, file.path, file.text),
         _ => Vec::new(),
     }
