@@ -2,9 +2,9 @@
 //! built on the IRB console's code, with the project's Rust toolchain first on its `PATH`. Restart is View › Restart
 //! Rust Console, the first Stop kills it, and a closed project ends the process. Execute Selection in Rust Console
 //! sends the selection, or the caret's line, as one bracketed paste from a Rust editor, starting the console first.
-use crate::irb;
-use crate::prompt::Level;
-use crate::workspace::Workspace;
+use crate::lang::ruby::irb;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_run::RunConfig;
 use std::ffi::OsStr;
@@ -82,7 +82,7 @@ pub fn bracketed(code: &str) -> String {
 /// toolchain that rustup does not manage is named by its folder in `RUSTUP_TOOLCHAIN`.
 pub fn with_toolchain(mut config: RunConfig, host: &ide_host::Host, window: &str) -> RunConfig {
     let Ok(project) = host.project(window) else { return config };
-    let settings = crate::backend::effective_settings(host, window);
+    let settings = crate::app::backend::effective_settings(host, window);
     config.env.clear();
     ide_sdk::apply::apply_to_run_configs(std::slice::from_mut(&mut config), &project.root, &settings);
     if !config.env.contains_key("RUSTUP_TOOLCHAIN")

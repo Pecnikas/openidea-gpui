@@ -2,8 +2,8 @@
 //! path goes along with the message, never its text.
 
 use super::AgentPanel;
-use crate::editor::EditorArea;
-use crate::theme::{self, metrics};
+use crate::edit::editor::EditorArea;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::*;
 use ide_agent::EditorContext;
 use ide_core::IpcPath;
@@ -98,7 +98,7 @@ impl AgentPanel {
                 .rounded(metrics::control_radius())
                 .bg(p.hover)
                 .text_size(metrics::fs_small())
-                .child(crate::icons::icon(crate::icons::file_icon_name(&name), px(14.), cx))
+                .child(crate::ui::icons::icon(crate::ui::icons::file_icon_name(&name), px(14.), cx))
                 .child(div().min_w_0().truncate().child(name))
                 .tooltip(theme::tooltip_raw(path.display().to_string()))
                 .child(

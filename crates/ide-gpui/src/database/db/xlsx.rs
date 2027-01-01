@@ -2,7 +2,7 @@
 //! other value is text, so nothing is rounded and no value is run as a formula.
 
 use super::{booleans, heatmap::numeric};
-use crate::locale;
+use crate::app::locale;
 use ide_core::{IdeError, IdeResult};
 use ide_db::{DbDriver, QueryResult};
 use std::io::Write;

@@ -3,8 +3,8 @@
 //! pytest or unittest stubs of the functions and methods chosen in a small dialog, written to a new test file or added
 //! to the existing one, and the Minitest or RSpec skeleton of a Ruby class.
 
-use crate::dialog;
-use crate::theme::{self, metrics};
+use crate::ui::dialog;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -28,7 +28,7 @@ impl PyRunner {
         match setting {
             "unittest" => Self::Unittest,
             "pytest" => Self::Pytest,
-            _ if existing.is_some_and(crate::python::is_unittest_module) => Self::Unittest,
+            _ if existing.is_some_and(crate::lang::py::python::is_unittest_module) => Self::Unittest,
             _ if existing.is_some_and(|text| text.contains("def test")) => Self::Pytest,
             _ if ide_run::uses_pytest(project) => Self::Pytest,
             _ if has_unittest_tests(project) => Self::Unittest,
@@ -865,7 +865,7 @@ impl CreateTestDialog {
 impl Render for CreateTestDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
-        let text = |source: &'static str| crate::locale::text(source);
+        let text = |source: &'static str| crate::app::locale::text(source);
         let row = |label: &'static str, control: AnyElement| {
             div()
                 .flex()

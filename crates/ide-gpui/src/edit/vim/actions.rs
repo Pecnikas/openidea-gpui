@@ -1,8 +1,8 @@
 //! The IDE actions `.ideavimrc` and `:action` name: IntelliJ's ids, the ids of the Keymap page and the app's own names.
 
-use crate::chooser::{Item, Picked};
-use crate::keymap::keymap_actions;
-use crate::workspace::Workspace;
+use crate::shell::keymap::keymap_actions;
+use crate::shell::workspace::Workspace;
+use crate::ui::chooser::{Item, Picked};
 use gpui_kit::*;
 
 /// IntelliJ's action ids, sorted: an id of the Keymap page, or the name of an action it does not list.
@@ -214,12 +214,12 @@ pub fn show_list(ws: &Entity<Workspace>, pattern: &str, window: &mut Window, cx:
     for a in keymap_actions() {
         let idea = IDEA.iter().filter(|(_, own)| *own == a.id).map(|(idea, _)| *idea).collect::<Vec<_>>();
         let id = idea.first().copied().unwrap_or(a.id);
-        let mut detail = vec![crate::locale::text(a.label).to_string()];
+        let mut detail = vec![crate::app::locale::text(a.label).to_string()];
         detail.extend(idea.iter().skip(1).map(|s| s.to_string()));
         if !idea.is_empty() {
             detail.push(a.id.to_owned());
         }
-        detail.extend(crate::ctxmenu::shortcut(window, a.action.as_ref(), None));
+        detail.extend(crate::shell::ctxmenu::shortcut(window, a.action.as_ref(), None));
         ids.push(id);
         items.push(Item::new(id).detail(detail.join("  \u{b7}  ")));
     }

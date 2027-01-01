@@ -4,14 +4,14 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 fn files(list: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static [u8])> {
     list.iter().map(|(n, t)| (*n, t.as_bytes())).collect()
 }
 
 fn open(rig: &mut Rig, name: &str) {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -117,7 +117,7 @@ fn ctrl_g_adds_the_next_occurrence(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn shift_f6_renames_and_f2_does_not(cx: &mut TestAppContext) {
-    use ide_gpui::lsp::RenameSymbol;
+    use ide_gpui::code::lsp::RenameSymbol;
     let mut rig = rig_with(cx, &files(&[("a.rs", "foo\n")]));
     open(&mut rig, "a.rs");
     select(&mut rig, 1..1);
@@ -328,13 +328,13 @@ fn a_page_is_an_action_and_shift_selects_it(cx: &mut TestAppContext) {
     press(&mut rig, "pagedown");
     let page = selected(&rig).start;
     assert!(page > 0);
-    rig.cx.dispatch_action(ide_gpui::actions::PageUp);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::PageUp);
     assert_eq!(selected(&rig), 0..0);
-    rig.cx.dispatch_action(ide_gpui::actions::PageDown);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::PageDown);
     assert_eq!(selected(&rig), page..page);
     press(&mut rig, "shift-pageup");
     assert_eq!(selected(&rig), 0..page);
-    rig.cx.dispatch_action(ide_gpui::actions::PageDownWithSelection);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::PageDownWithSelection);
     assert_eq!(selected(&rig), page..page);
 }
 
@@ -462,7 +462,7 @@ fn alt_shift_click_adds_and_removes_a_caret(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_context_menu_lists_the_web_items_in_order_and_each_can_run(cx: &mut TestAppContext) {
-    use ide_gpui::ctxmenu::{Entry, entries};
+    use ide_gpui::shell::ctxmenu::{Entry, entries};
     let mut rig = rig_with(cx, &files(&[("a.rs", "ab\ncd\n")]));
     open(&mut rig, "a.rs");
     let labels = |list: &[Entry]| list.iter().map(|e| e.label().unwrap_or("-")).collect::<Vec<_>>().join("|");
@@ -620,7 +620,7 @@ fn shift_pressed_twice_alone_opens_search_everywhere_on_the_all_tab(cx: &mut Tes
     rig.cx.run_until_parked();
     let everywhere = rig.ws.read_with(&rig.cx, |w, _| w.everywhere().clone());
     assert!(everywhere.read_with(&rig.cx, |e, _| e.is_open()));
-    assert_eq!(everywhere.read_with(&rig.cx, |e, _| e.tab()), ide_gpui::everywhere::Tab::All);
+    assert_eq!(everywhere.read_with(&rig.cx, |e, _| e.tab()), ide_gpui::navigate::everywhere::Tab::All);
 }
 
 #[gpui_kit::test]
@@ -694,7 +694,7 @@ fn java_conversion_keeps_its_warning_and_destination_when_the_watcher_wins(cx: &
     let kotlin = java.with_extension("kt");
     let ws = rig.ws.clone();
     let events = ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::lsp::ConvertJavaToKotlin), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::code::lsp::ConvertJavaToKotlin), cx));
 
     // The host runs on its own runtime. Do not pump GPUI futures until after the removal event
     // has been delivered. Holding a DocView here would mask the dropped weak callback.
@@ -709,7 +709,7 @@ fn java_conversion_keeps_its_warning_and_destination_when_the_watcher_wins(cx: &
         removed: vec![java.clone().into()],
         ignore_rules: vec![],
     };
-    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(event))));
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::app::backend::BackendEvent::Ide(event))));
     assert_eq!(view(&rig).read_with(&rig.cx, |v, _| v.path.clone()), java);
     rig.until("the converted tab", |cx| {
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == kotlin))

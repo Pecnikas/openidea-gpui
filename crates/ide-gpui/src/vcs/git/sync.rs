@@ -1,8 +1,8 @@
 //! The Push dialog (commits that go out, target, options) and the Update dialog (merge or rebase).
 
 use super::{Git, PushOptions, PushPlan};
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -44,7 +44,8 @@ pub struct SyncDialog {
 
 impl SyncDialog {
     pub fn new(git: Entity<Git>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let target = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Branch on the remote")));
+        let target =
+            cx.new(|cx| InputState::new(window, cx).placeholder(crate::app::locale::text("Branch on the remote")));
         let follow = cx.observe(&git, |this: &mut Self, _, cx| {
             if this.mode.is_some() && !this.current(cx) {
                 this.close(cx);
@@ -200,7 +201,7 @@ impl SyncDialog {
         let (dialog, to) = (cx.entity(), format!("{remote}/{}", options.target.as_deref().unwrap_or(&plan.target)));
         let prompt = Prompt {
             title: "Force Push".into(),
-            body: crate::locale::message(
+            body: crate::app::locale::message(
                 "You're going to force push to '{to}'. It may overwrite commits at the remote. Are you sure you want to proceed?",
                 "to",
                 &to,
@@ -252,12 +253,12 @@ impl SyncDialog {
         disabled: bool,
     ) -> impl IntoElement {
         div().debug_selector(move || id.to_owned()).child(
-            Checkbox::new(id).label(crate::locale::text(label)).checked(on).disabled(disabled).on_click(cx.listener(
-                move |this, value: &bool, _, cx| {
+            Checkbox::new(id).label(crate::app::locale::text(label)).checked(on).disabled(disabled).on_click(
+                cx.listener(move |this, value: &bool, _, cx| {
                     set(this, *value);
                     cx.notify();
-                },
-            )),
+                }),
+            ),
         )
     }
 }
@@ -294,11 +295,11 @@ impl Render for SyncDialog {
                     .collect();
                 let protected = self.protected_target(cx);
                 let title = match (&self.plan, self.remote()) {
-                    (Some(plan), Some(remote)) => crate::locale::messages(
+                    (Some(plan), Some(remote)) => crate::app::locale::messages(
                         "Push {count} commit(s) to {remote}",
                         &[("count", &plan.commits.len().to_string()), ("remote", remote)],
                     ),
-                    _ => crate::locale::text("Push").to_string(),
+                    _ => crate::app::locale::text("Push").to_string(),
                 };
                 let remotes = self.plan.as_ref().map(|p| p.remotes.clone()).unwrap_or_default();
                 let picked = self.remote().and_then(|r| remotes.iter().position(|x| x == r));
@@ -325,7 +326,7 @@ impl Render for SyncDialog {
                             .flex_row()
                             .items_center()
                             .gap_2()
-                            .child(crate::locale::text("Target branch"))
+                            .child(crate::app::locale::text("Target branch"))
                             .child(div().flex_1().child(Input::new(&self.target))),
                     )
                     .when(remotes.len() > 1, |d| {
@@ -337,7 +338,7 @@ impl Render for SyncDialog {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(crate::locale::text("Remote"))
+                                .child(crate::app::locale::text("Remote"))
                                 .child(
                                     RadioGroup::horizontal("push-dialog-remote")
                                         .children(
@@ -371,10 +372,10 @@ impl Render for SyncDialog {
                             ))
                             .child(
                                 RadioGroup::horizontal("push-dialog-tag-mode")
-                                    .child(Radio::new("push-dialog-tags-all").label(crate::locale::text("All")))
+                                    .child(Radio::new("push-dialog-tags-all").label(crate::app::locale::text("All")))
                                     .child(
                                         Radio::new("push-dialog-tags-branch")
-                                            .label(crate::locale::text("Current Branch")),
+                                            .label(crate::app::locale::text("Current Branch")),
                                     )
                                     .selected_index(Some(if self.all_tags { 0 } else { 1 }))
                                     .disabled(!self.tags)
@@ -398,14 +399,14 @@ impl Render for SyncDialog {
                             .gap_2()
                             .child(
                                 Button::new("push-dialog-cancel")
-                                    .label(crate::locale::text("Cancel"))
+                                    .label(crate::app::locale::text("Cancel"))
                                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                             )
                             .child(
                                 div().debug_selector(|| "push-dialog-run".to_owned()).child(
                                     Button::new("push-dialog-run")
                                         .primary()
-                                        .label(crate::locale::text("Push"))
+                                        .label(crate::app::locale::text("Push"))
                                         .disabled(busy || self.plan.is_none())
                                         .on_click(cx.listener(|this, _, window, cx| this.run_push(window, cx))),
                                 ),
@@ -420,7 +421,7 @@ impl Render for SyncDialog {
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(p.fg_strong)
-                        .child(crate::locale::text("Update Project")),
+                        .child(crate::app::locale::text("Update Project")),
                 )
                 .child(self.check(
                     "update-dialog-rebase",
@@ -438,13 +439,13 @@ impl Render for SyncDialog {
                         .gap_2()
                         .child(
                             Button::new("update-dialog-cancel")
-                                .label(crate::locale::text("Cancel"))
+                                .label(crate::app::locale::text("Cancel"))
                                 .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                         )
                         .child(
                             div().debug_selector(|| "update-dialog-fetch".to_owned()).child(
                                 Button::new("update-dialog-fetch")
-                                    .label(crate::locale::text("Fetch only"))
+                                    .label(crate::app::locale::text("Fetch only"))
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.git.update(cx, |g, cx| g.fetch(cx));
@@ -456,7 +457,7 @@ impl Render for SyncDialog {
                             div().debug_selector(|| "update-dialog-run".to_owned()).child(
                                 Button::new("update-dialog-run")
                                     .primary()
-                                    .label(crate::locale::text("Update"))
+                                    .label(crate::app::locale::text("Update"))
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, _, cx| this.run_update(cx))),
                             ),
@@ -465,7 +466,7 @@ impl Render for SyncDialog {
         };
         let this = cx.entity();
         let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
-        crate::dialog::shield(div().id("sync-scrim"), close)
+        crate::ui::dialog::shield(div().id("sync-scrim"), close)
             .absolute()
             .size_full()
             .flex()

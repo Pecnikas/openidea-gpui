@@ -9,9 +9,9 @@ pub mod devices;
 pub mod preview;
 pub mod unittests;
 
-use crate::chooser::{Item, Picked};
-use crate::prompt::Level;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::chooser::{Item, Picked};
+use crate::ui::prompt::Level;
 use gpui_kit::{App, Context, Window, actions};
 use ide_build::android::AndroidModule;
 use ide_host::ops;
@@ -137,7 +137,7 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<AppModule>) {
 /// (its wrapper when it has one), installs it and starts its launcher activity.
 pub fn run_config(root: &Path, module: &AppModule) -> Option<ide_run::RunConfig> {
     let package = module.package()?;
-    let mut params = crate::runtypes::Params::new();
+    let mut params = crate::exec::runtypes::Params::new();
     params.insert("module".into(), module.path.clone());
     params.insert("package".into(), package.to_owned());
     params.insert("variant".into(), module.variant.clone().unwrap_or_else(|| "debug".into()));
@@ -162,7 +162,7 @@ pub fn run_config(root: &Path, module: &AppModule) -> Option<ide_run::RunConfig>
         allow_parallel: false,
         extras: Default::default(),
     };
-    Some(crate::runtypes::type_for("android")?.apply(config, params))
+    Some(crate::exec::runtypes::type_for("android")?.apply(config, params))
 }
 
 /// The detected configurations of the app modules under `root`. What the last Gradle sync reported (`synced`) wins over
@@ -220,15 +220,15 @@ pub fn select_variant(ws: &mut Workspace, window: &mut Window, cx: &mut Context<
             let choices = choices(&modules.unwrap_or_default());
             if choices.is_empty() {
                 let text = "No Android build variants. Reload the Gradle projects to read them.";
-                return ws.notify(Level::Info, crate::locale::text(text).to_string(), cx);
+                return ws.notify(Level::Info, crate::app::locale::text(text).to_string(), cx);
             }
             let items = choices.iter().map(|c| {
                 let section = match &c.modules[..] {
                     [module] => module.clone(),
-                    _ => crate::locale::text("All modules").to_string(),
+                    _ => crate::app::locale::text("All modules").to_string(),
                 };
                 let item = Item::new(c.variant.clone()).section(section).any_case();
-                if c.selected { item.icon("check").detail(crate::locale::text("Selected")) } else { item }
+                if c.selected { item.icon("check").detail(crate::app::locale::text("Selected")) } else { item }
             });
             let (items, me) = (items.collect(), cx.weak_entity());
             let pick = move |picked, _: &mut Window, cx: &mut App| {
@@ -236,7 +236,8 @@ pub fn select_variant(ws: &mut Workspace, window: &mut Window, cx: &mut Context<
                 me.update(cx, |ws, cx| save_variant(ws, choices[i].clone(), cx)).ok();
             };
             ws.chooser().clone().update(cx, |c, cx| {
-                let (title, hint) = (crate::locale::text("Select Build Variant"), crate::locale::text("Build variant"));
+                let (title, hint) =
+                    (crate::app::locale::text("Select Build Variant"), crate::app::locale::text("Build variant"));
                 c.show(title, hint, items, false, pick, window, cx)
             });
         })

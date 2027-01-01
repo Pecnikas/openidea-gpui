@@ -1,6 +1,6 @@
 //! One ordered queue of host calls: each runs after the one before has finished.
 
-use crate::backend::Backend;
+use crate::app::backend::Backend;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{App, Task};

@@ -3,9 +3,9 @@
 
 use super::changes::rollback_paths;
 use super::{AgentPanel, busy, icon_button};
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
-use crate::{icons, locale};
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
+use crate::{app::locale, ui::icons};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;

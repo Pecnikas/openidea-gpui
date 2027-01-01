@@ -1,11 +1,11 @@
 //! The Unity Project tab: editor version, installed packages, assembly definitions with their references, and what is
 //! wrong with them.
 
-use crate::backend::Backend;
-use crate::dotnetdiag::{button, failure, header};
-use crate::locale::{message, messages, text};
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::app::backend::Backend;
+use crate::app::locale::{message, messages, text};
+use crate::lang::dotnet::dotnetdiag::{button, failure, header};
+use crate::shell::workspace::Workspace;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::RequestId;
@@ -259,7 +259,7 @@ impl Render for ModelView {
 pub fn show(w: &mut Workspace, cx: &mut Context<Workspace>) -> Entity<ModelView> {
     let backend = w.backend().clone();
     let view = cx.new(|cx| ModelView::new(backend, cx));
-    let tab = crate::editor::ViewTab {
+    let tab = crate::edit::editor::ViewTab {
         key: "unity-project".into(),
         title: text("Unity Project"),
         icon: "unity-connected",

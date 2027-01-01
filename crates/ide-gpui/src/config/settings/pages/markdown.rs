@@ -1,6 +1,6 @@
 //! Languages & Frameworks › Markdown: the run icons of the commands in code blocks.
 
-use crate::settings::{Opt, PageSpec, Section, groups};
+use crate::config::settings::{Opt, PageSpec, Section, groups};
 
 pub(super) fn page() -> PageSpec {
     PageSpec::new("languages.markdown", groups::LANGUAGES, "Markdown")

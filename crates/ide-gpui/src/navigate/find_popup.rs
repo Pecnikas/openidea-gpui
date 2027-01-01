@@ -2,12 +2,12 @@
 //! frame that searches while typing; "Open in Find Window" moves the search to the tool window.
 //! Web source: `src/features/search/find/FindInFiles.tsx`.
 
-use crate::backend::Backend;
-use crate::lsp::Intel;
-use crate::prompt::Overlay;
-use crate::quick::QuickClose;
-use crate::search::{PanelEvent, SearchPanel};
-use crate::theme::{self, metrics};
+use crate::app::backend::Backend;
+use crate::code::lsp::Intel;
+use crate::navigate::search::{PanelEvent, SearchPanel};
+use crate::ui::prompt::Overlay;
+use crate::ui::quick::QuickClose;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::button::ButtonVariants as _;
 use gpui_kit::component::{Selectable as _, Sizable as _};
@@ -142,13 +142,13 @@ impl Render for FindPopup {
                                     .ghost()
                                     .small()
                                     .selected(self.pinned)
-                                    .label(crate::locale::text("Pin Window"))
+                                    .label(crate::app::locale::text("Pin Window"))
                                     .on_click(cx.listener(|this, _, _, cx| this.set_pinned(!this.pinned, cx))),
                             )
                             .child(
                                 Button::new("open-in-window")
                                     .small()
-                                    .label(crate::locale::text("Open in Find Window"))
+                                    .label(crate::app::locale::text("Open in Find Window"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.close(window, cx);
                                         cx.emit(PopupEvent::OpenInWindow);

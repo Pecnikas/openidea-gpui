@@ -4,9 +4,9 @@
 //! `scaffold_create` (the environment inside the project, as `.venv`), its tools' output shows in the dialog, and
 //! the workspace then opens the project, whose interpreter is that environment.
 
-use crate::backend::Backend;
-use crate::theme;
-use crate::venv::chip;
+use crate::app::backend::Backend;
+use crate::lang::py::packages::venv::chip;
+use crate::ui::theme;
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use gpui_kit::component::checkbox::Checkbox;
@@ -108,7 +108,7 @@ impl NewPythonProjectDialog {
         let version = cx.new(|cx| InputState::new(window, cx).placeholder("Latest installed"));
         let shown = location.display().to_string();
         let task = backend.call(cx, move |host, w| async move {
-            let offer = crate::venv::offer(&host, &w).await?;
+            let offer = crate::lang::py::packages::venv::offer(&host, &w).await?;
             let free = ops::scaffold::scaffold_free_name(location, "untitled".into()).await?;
             Ok((offer, free))
         });

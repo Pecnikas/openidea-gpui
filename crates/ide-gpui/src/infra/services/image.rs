@@ -1,6 +1,6 @@
 //! Pull Docker Image in Show Context Actions (Alt+Enter), on an image name in a Dockerfile or a Compose file.
 
-use crate::compose;
+use crate::infra::compose;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use regex::{Captures, Regex};
@@ -268,7 +268,7 @@ impl CodeActionProvider for PullIntention {
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
         let image = range.is_empty().then(|| image_at(&self.path, &state.read(cx).text().to_string(), range.start));
         let action = image.flatten().map(|image| lsp_types::CodeAction {
-            title: crate::locale::text("Pull Docker Image").to_string(),
+            title: crate::app::locale::text("Pull Docker Image").to_string(),
             data: serde_json::to_value(image).ok(),
             ..Default::default()
         });

@@ -1,9 +1,9 @@
 //! Rainbow brackets, rainbow indent guides and method separators, all off by default: the web's
 //! `editor.rainbowBrackets`, `editor.appearance.rainbowIndentGuides` and `editor.appearance.methodSeparators`.
 
-use crate::editor::DocView;
-use crate::outline::Outline;
-use crate::workspace::Workspace;
+use crate::edit::editor::DocView;
+use crate::edit::paint::outline::Outline;
+use crate::shell::workspace::Workspace;
 use gpui_kit::component::input::RopeExt as _;
 use gpui_kit::component::input::{RangeDecoration, RangeDecorationStyle, TextDecoration};
 use gpui_kit::{Context, Window, actions};
@@ -64,7 +64,7 @@ thread_local! {
 }
 
 /// The options the View menu shows: those of the editor focused last. Each editor paints its own project's
-/// ([`crate::decor::Decor::look`]); UI thread only.
+/// ([`crate::edit::paint::decor::Decor::look`]); UI thread only.
 pub fn look() -> Look {
     LOOK.get()
 }
@@ -72,7 +72,7 @@ pub fn look() -> Look {
 /// Takes the options of the focused editor's project; the View menu check marks follow.
 pub fn set_look(look: Look, cx: &mut gpui_kit::App) {
     if LOOK.replace(look) != look {
-        cx.set_menus(crate::menus::menus());
+        cx.set_menus(crate::shell::menus::menus());
     }
 }
 
@@ -148,12 +148,12 @@ pub fn method_rows(outline: &Outline) -> Vec<u32> {
 /// Paints the options into `view` when the text, the theme, the outline or the options changed.
 pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
     let look = view.decor.look;
-    let key = (view.decor.rev, crate::theme::generation(), view.decor.outline_rev, look);
+    let key = (view.decor.rev, crate::ui::theme::generation(), view.decor.outline_rev, look);
     if view.decor.rainbow_seen == Some(key) {
         return;
     }
     view.decor.rainbow_seen = Some(key);
-    let p = *crate::theme::palette(cx);
+    let p = *crate::ui::theme::palette(cx);
     let guides = if look.guides { p.rainbow().to_vec() } else { Vec::new() };
     let fills = if look.fill { guides.iter().map(|c: &gpui_kit::Hsla| c.opacity(FILL)).collect() } else { Vec::new() };
     view.state.update(cx, |s, cx| {

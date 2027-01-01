@@ -2,9 +2,9 @@
 
 use gpui_kit::component::input::InputState;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, WindowOptions};
-use ide_gpui::backend::{Backend, Dirs};
-use ide_gpui::prompt::{Choice, Prompt};
-use ide_gpui::workspace::{CloseTab, NextTab, PrevTab, Save, Workspace};
+use ide_gpui::app::backend::{Backend, Dirs};
+use ide_gpui::shell::workspace::{CloseTab, NextTab, PrevTab, Save, Workspace};
+use ide_gpui::ui::prompt::{Choice, Prompt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -146,7 +146,7 @@ fn an_untrusted_project_stays_restricted_until_asked(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_tree_lists_the_project_lazily(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", "x"), ("sub/b.txt", "y")], |dirs| {
-        ide_gpui::session::ui_store(&dirs.data, "tree", &serde_json::json!({"compact": false}));
+        ide_gpui::app::session::ui_store(&dirs.data, "tree", &serde_json::json!({"compact": false}));
     });
     rig.until("the root listing", |ws, cx| ws.read_with(cx, |w, cx| w.tree().read(cx).visible() == ["sub", "a.txt"]));
     let sub = ide_core::real_path::resolve_real(&rig.project().join("sub"));

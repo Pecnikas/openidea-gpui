@@ -1,9 +1,9 @@
 //! The context actions that do more than edit the text: Explain Shell, Go's struct layout and Inject Language; and the
 //! titles of those that quote the code. `intentions.rs` lists them with the others.
 
-use crate::editor::DocView;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::pyintent::stamp;
+use crate::edit::editor::DocView;
+use crate::lang::py::pyintent::stamp;
+use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult, LanguageId, Pos, RequestId};
 use ide_language::{FieldOrder, FieldOrderUse};
@@ -20,7 +20,7 @@ pub fn supported(language: &str) -> bool {
 
 /// `title` in the interface language; the catalog has `'{0}'` and `'{1}'` for what a title quotes of the code.
 pub fn title(title: &str) -> String {
-    let whole = crate::locale::text(title);
+    let whole = crate::app::locale::text(title);
     if *whole != *title {
         return whole.to_string();
     }
@@ -31,12 +31,12 @@ pub fn title(title: &str) -> String {
         source += &format!("'{{{}}}'{rest}", values.len());
         values.push(value);
     }
-    if *crate::locale::text(&source) == *source {
+    if *crate::app::locale::text(&source) == *source {
         return title.to_owned();
     }
     let names: Vec<String> = (0..values.len()).map(|i| i.to_string()).collect();
     let named: Vec<(&str, &str)> = names.iter().map(String::as_str).zip(values).collect();
-    crate::locale::messages(&source, &named)
+    crate::app::locale::messages(&source, &named)
 }
 
 /// What an action that does more than edit the text carries to [`perform`].
@@ -76,13 +76,13 @@ pub fn find(host: &ide_host::Host, language: &LanguageId, text: &str, range: Ran
 pub fn action(what: Special) -> lsp_types::CodeAction {
     lsp_types::CodeAction {
         title: match &what {
-            Special::ExplainShell(_) => crate::locale::text("Explain shell").to_string(),
-            Special::StructLayout { name, before, after, .. } => crate::locale::messages(
+            Special::ExplainShell(_) => crate::app::locale::text("Explain shell").to_string(),
+            Special::StructLayout { name, before, after, .. } => crate::app::locale::messages(
                 "Update struct '{name}' layout ({before} \u{2192} {after} bytes)",
                 &[("name", name), ("before", &before.to_string()), ("after", &after.to_string())],
             ),
-            Special::MethodToProperty { .. } => crate::locale::text("Convert method to property").to_string(),
-            Special::InjectLanguage => crate::locale::text("Inject language…").to_string(),
+            Special::MethodToProperty { .. } => crate::app::locale::text("Convert method to property").to_string(),
+            Special::InjectLanguage => crate::app::locale::text("Inject language…").to_string(),
         },
         kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),
         data: serde_json::to_value(what).ok(),
@@ -106,10 +106,10 @@ pub fn perform(view: &WeakEntity<DocView>, action: &lsp_types::CodeAction, windo
             }
             Special::MethodToProperty { at, stamp: asked } => {
                 if stamp(&view.text(cx)) == asked {
-                    crate::pyproperty::convert(view, at, window, cx);
+                    crate::lang::py::pyproperty::convert(view, at, window, cx);
                 }
             }
-            Special::InjectLanguage => crate::langcomments::choose(window, cx),
+            Special::InjectLanguage => crate::code::inspect::langcomments::choose(window, cx),
         })
         .ok();
     });
@@ -126,8 +126,12 @@ fn explain_shell(view: &mut DocView, command: String, window: &mut Window, cx: &
         }
     }
     let prompt = Prompt {
-        title: crate::locale::text("Explain shell").into(),
-        body: crate::locale::message("This command will be sent to explainshell.com: {command}", "command", &command),
+        title: crate::app::locale::text("Explain shell").into(),
+        body: crate::app::locale::message(
+            "This command will be sent to explainshell.com: {command}",
+            "command",
+            &command,
+        ),
         input: None,
         choices: vec![
             Choice::new("Open in Browser", move |_, _, cx: &mut App| cx.open_url(&url)).grant(),
@@ -152,7 +156,7 @@ async fn unkeyed_literals(
     let mut queue = vec![(path, start, FieldOrder::Fields)];
     while let Some((path, at, order)) = queue.pop() {
         let doc = ide_host::ops::doc::doc_open(host, window, path).await?.id;
-        let found = crate::hints::references(host, window, RequestId::next(), doc, at, false).await;
+        let found = crate::code::hints::references(host, window, RequestId::next(), doc, at, false).await;
         ide_host::ops::doc::doc_close(host, window, doc).await?;
         let found = found?;
         if found.incomplete.is_some() {
@@ -164,16 +168,16 @@ async fn unkeyed_literals(
             let documents = &host.project(window)?.documents;
             let text = match documents.by_path(&path) {
                 Some(doc) => documents.snapshot(doc)?.text.to_string(),
-                None => crate::backend::read_text(host, &path)?,
+                None => crate::app::backend::read_text(host, &path)?,
             };
             let rope = gpui_kit::component::input::Rope::from(text.as_str());
-            let offset = crate::lsp::offset_of(&rope, usage.range.start);
+            let offset = crate::code::lsp::offset_of(&rope, usage.range.start);
             match host.syntax().go_field_order_use(&text, offset, &order).ok_or_else(incomplete)? {
                 FieldOrderUse::None => {}
                 FieldOrderUse::Breaks => breaking.push((path, usage.range)),
                 FieldOrderUse::Derived(name, order) => {
                     if seen.insert((path.clone(), name, order.clone())) {
-                        queue.push((path, crate::lsp::pos_at(&rope, name), order));
+                        queue.push((path, crate::code::lsp::pos_at(&rope, name), order));
                     }
                 }
             }
@@ -188,20 +192,20 @@ async fn unkeyed_literals(
 fn update_layout(view: &mut DocView, at: usize, window: &mut Window, cx: &mut Context<DocView>) {
     let text = view.text(cx);
     let Some(fix) = view.backend.host.syntax().go_struct_layout(&text, at).filter(|_| !view.read_only) else { return };
-    let start = crate::lsp::pos_at(view.state.read(cx).text(), fix.at);
+    let start = crate::code::lsp::pos_at(view.state.read(cx).text(), fix.at);
     let (path, origin) = (view.path.clone(), (view.path.clone(), start));
     let task = view.backend.call(cx, move |host, w| async move { unkeyed_literals(&host, &w, path, start).await });
     cx.spawn_in(window, async move |this, cx| {
         let found = task.await;
         this.update_in(cx, |view, window, cx| {
             let warn = |view: &DocView, source: &str, cx: &mut Context<DocView>| {
-                view.say(Level::Warning, crate::locale::message(source, "name", &fix.name), cx)
+                view.say(Level::Warning, crate::app::locale::message(source, "name", &fix.name), cx)
             };
             match found {
                 Err(_) => warn(view, "Cannot reorder the fields of '{name}': its usages could not be searched", cx),
                 Ok(literals) if !literals.is_empty() => {
                     warn(view, "Cannot reorder the fields of '{name}': it is created without field names", cx);
-                    let title = crate::locale::message("References to {name}", "name", &fix.name);
+                    let title = crate::app::locale::message("References to {name}", "name", &fix.name);
                     let access = vec![None; literals.len()];
                     let intel = view.intel.clone();
                     intel.update(cx, |i, cx| i.references_classified(title, literals, Some(origin), access, cx));
@@ -223,11 +227,11 @@ fn update_layout(view: &mut DocView, at: usize, window: &mut Window, cx: &mut Co
 mod tests {
     #[test]
     fn titles_are_translated_with_the_code_they_quote() {
-        crate::locale::set("ru");
+        crate::app::locale::set("ru");
         let flip = super::title("Flip '<' to '>'");
         let split = super::title("Split into 2 'if' statements");
         let style = super::title("Change field name style in tags to 'camelCase'");
-        crate::locale::set("en");
+        crate::app::locale::set("en");
         assert_eq!(style, "Изменить стиль имён полей в тегах на 'camelCase'");
         assert_eq!(flip, "Поменять местами операнды: '<' на '>'");
         assert_eq!(split, "Разделить на два оператора 'if'");

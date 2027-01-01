@@ -1,11 +1,11 @@
 //! Export to HTML… of the Project view: one page per selected file and per file under the selected folders, in the
 //! editor's colours. A folder keeps its name in the output directory, its files their relative paths.
 
-use crate::backend::Backend;
-use crate::exporthtml::{OPTIONS_KEY, Options, Page, page};
-use crate::locale::{message, messages, text as tr};
-use crate::prompt::{Level, Overlay};
-use crate::theme;
+use crate::app::backend::Backend;
+use crate::app::locale::{message, messages, text as tr};
+use crate::project::exporthtml::{OPTIONS_KEY, Options, Page, page};
+use crate::ui::prompt::{Level, Overlay};
+use crate::ui::theme;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Rope};
@@ -86,10 +86,10 @@ async fn write(host: &Host, window: &str, file: Export, look: &Look, line_number
     }
     let text = ops::fs::fs_read_text(host, window, file.source.clone()).await?;
     let language = host.languages.detect(&file.source, text.lines().next()).0.clone();
-    let settings = crate::backend::effective_settings(host, window);
-    let known = crate::indent::convention(host, &language);
-    let indent = crate::indent::effective(&settings, &language, known, None, None);
-    crate::syntax::register_grammars();
+    let settings = crate::app::backend::effective_settings(host, window);
+    let known = crate::edit::indent::convention(host, &language);
+    let indent = crate::edit::indent::effective(&settings, &language, known, None, None);
+    crate::edit::paint::syntax::register_grammars();
     let mut highlighter = SyntaxHighlighter::new(&language);
     highlighter.update(None, &Rope::from_str(&text), None);
     let styles = highlighter.styles(&(0..text.len()), look.code.as_ref());
@@ -144,7 +144,7 @@ impl ExportPagesDialog {
             InputEvent::PressEnter { .. } => this.export(window, cx),
             _ => {}
         });
-        let options = crate::session::ui_load(&backend.dirs.data, OPTIONS_KEY).unwrap_or_default();
+        let options = crate::app::session::ui_load(&backend.dirs.data, OPTIONS_KEY).unwrap_or_default();
         Self {
             backend,
             overlay,
@@ -300,7 +300,7 @@ impl Render for ExportPagesDialog {
                     .checked(options.line_numbers)
                     .on_click(cx.listener(move |this, on: &bool, _, cx| {
                         this.options = Options { line_numbers: *on, ..options };
-                        crate::session::ui_store(&this.backend.dirs.data, OPTIONS_KEY, &this.options);
+                        crate::app::session::ui_store(&this.backend.dirs.data, OPTIONS_KEY, &this.options);
                         cx.notify();
                     })),
             )

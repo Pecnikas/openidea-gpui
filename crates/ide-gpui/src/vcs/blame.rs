@@ -8,9 +8,9 @@
 //! Whitespace (the `vcs.git.annotate.ignoreWhitespace` setting), Show Commit Details and Add to
 //! `.git-blame-ignore-revs`.
 
-use crate::backend::{Backend, BackendEvent};
-use crate::git::date;
-use crate::theme::{self, metrics};
+use crate::app::backend::{Backend, BackendEvent};
+use crate::ui::theme::{self, metrics};
+use crate::vcs::git::date;
 use gpui_kit::component::input::{EditorState, RopeExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -127,8 +127,8 @@ pub mod item {
 }
 
 /// The gutter menu of a committed line: `at_revision` adds the way back to the current one.
-pub fn menu_rows(at_revision: bool, ignore_whitespace: bool) -> Vec<crate::ctxpop::Row> {
-    use crate::ctxpop::Row;
+pub fn menu_rows(at_revision: bool, ignore_whitespace: bool) -> Vec<crate::ui::ctxpop::Row> {
+    use crate::ui::ctxpop::Row;
     vec![
         Row::item(item::DETAILS, "Show Commit Details"),
         Row::item(item::COPY, "Copy Revision Number"),
@@ -144,7 +144,7 @@ pub fn menu_rows(at_revision: bool, ignore_whitespace: bool) -> Vec<crate::ctxpo
 }
 
 /// The notice above annotations that come from a shallow clone.
-pub fn banner(blame: &Entity<Blame>, cx: &mut Context<crate::editor::DocView>) -> Option<AnyElement> {
+pub fn banner(blame: &Entity<Blame>, cx: &mut Context<crate::edit::editor::DocView>) -> Option<AnyElement> {
     use gpui_kit::component::button::{Button, ButtonVariants as _};
     use gpui_kit::component::{Disableable as _, Sizable as _};
     let fetching = {
@@ -155,7 +155,7 @@ pub fn banner(blame: &Entity<Blame>, cx: &mut Context<crate::editor::DocView>) -
     let p = *theme::palette(cx);
     let button = |id: &'static str, label: &'static str, run: fn(&mut Blame, &mut Context<Blame>)| {
         let blame = blame.clone();
-        let button = Button::new(id).small().label(crate::locale::text(label));
+        let button = Button::new(id).small().label(crate::app::locale::text(label));
         (button.debug_selector(move || id.to_owned()), move |cx: &mut App| blame.update(cx, run))
     };
     let (fetch, on_fetch) = button("blame-unshallow", "Fetch Full History", |b, cx| b.fetch_history(cx));
@@ -173,7 +173,7 @@ pub fn banner(blame: &Entity<Blame>, cx: &mut Context<crate::editor::DocView>) -
             .px_3()
             .py_1()
             .bg(p.feedback_warning)
-            .child(div().flex_1().child(crate::locale::text(text)))
+            .child(div().flex_1().child(crate::app::locale::text(text)))
             .child(fetch.disabled(fetching).on_click(move |_, _, cx| on_fetch(cx)))
             .child(hide.ghost().on_click(move |_, _, cx| on_hide(cx)))
             .child(close.ghost().on_click(move |_, _, cx| on_close(cx)))
@@ -475,16 +475,17 @@ impl Blame {
     /// The project's shallow clone whose annotations are shown, unless the notice about it was closed or turned off.
     fn shallow_notice(&self) -> Option<&PathBuf> {
         let root = self.shallow.as_ref().filter(|_| self.annotate && !self.shallow_closed && !self.lines.is_empty())?;
-        let hidden: Vec<PathBuf> = crate::session::ui_load(&self.backend.dirs.data, HIDE_SHALLOW).unwrap_or_default();
+        let hidden: Vec<PathBuf> =
+            crate::app::session::ui_load(&self.backend.dirs.data, HIDE_SHALLOW).unwrap_or_default();
         (!hidden.contains(root)).then_some(root)
     }
 
     fn close_shallow(&mut self, for_good: bool, cx: &mut Context<Self>) {
         if let Some(root) = self.shallow.clone().filter(|_| for_good) {
             let data = &self.backend.dirs.data;
-            let mut hidden: Vec<PathBuf> = crate::session::ui_load(data, HIDE_SHALLOW).unwrap_or_default();
+            let mut hidden: Vec<PathBuf> = crate::app::session::ui_load(data, HIDE_SHALLOW).unwrap_or_default();
             hidden.push(root);
-            crate::session::ui_store(data, HIDE_SHALLOW, &hidden);
+            crate::app::session::ui_store(data, HIDE_SHALLOW, &hidden);
         }
         self.shallow_closed = true;
         cx.notify();
@@ -584,7 +585,7 @@ impl Blame {
                 let tint = authors
                     .iter()
                     .position(|a| *a == line.author)
-                    .map_or(p.accent, |i| crate::git::lane_color(i, &p))
+                    .map_or(p.accent, |i| crate::vcs::git::lane_color(i, &p))
                     .opacity(0.22);
                 let entity = this.clone();
                 Some(
@@ -594,7 +595,7 @@ impl Blame {
                         .top(y)
                         .left_0()
                         .w_full()
-                        .h(crate::viewopts::code_line_height())
+                        .h(crate::shell::viewopts::code_line_height())
                         .px(px(6.))
                         .flex()
                         .flex_row()
@@ -703,7 +704,7 @@ impl Render for Blame {
                     .id("inline-blame")
                     .px(px(12.))
                     .when_some(self.room.filter(|(row, _)| *row == caret), |d, (_, room)| d.ml(room))
-                    .h(crate::viewopts::code_line_height())
+                    .h(crate::shell::viewopts::code_line_height())
                     .flex()
                     .items_center()
                     .whitespace_nowrap()
@@ -753,19 +754,19 @@ impl Render for Blame {
                 anchored()
                     .position(popup.at)
                     .snap_to_window_with_margin(px(8.))
-                    .child(crate::ctxpop::frame(vec![body.into_any_element()], cx)),
+                    .child(crate::ui::ctxpop::frame(vec![body.into_any_element()], cx)),
             )
             .with_priority(3)
         });
         let menu = self.menu.map(|(row, at)| {
             let rows = menu_rows(self.revision.is_some(), self.ignore_whitespace());
             let (pick_me, close_me) = (me.clone(), me.clone());
-            let pick = move |id: usize| -> crate::ctxpop::Pick {
+            let pick = move |id: usize| -> crate::ui::ctxpop::Pick {
                 let me = pick_me.clone();
                 Box::new(move |_, _, cx| me.update(cx, |b, cx| b.run_menu(row, id, at, cx)))
             };
             let close = move |_: &mut Window, cx: &mut App| close_me.update(cx, |b, cx| b.close_menu(cx));
-            crate::ctxpop::menu("blame-menu", at, &rows, pick, close, cx).into_any_element()
+            crate::ui::ctxpop::menu("blame-menu", at, &rows, pick, close, cx).into_any_element()
         });
         div().children(inline).children(popup).children(menu)
     }

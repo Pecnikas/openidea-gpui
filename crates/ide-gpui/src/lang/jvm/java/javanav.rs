@@ -1,7 +1,7 @@
 //! Go to Declaration where a Java or Kotlin server answers nothing, as IntelliJ IDEA does: a package segment of a
 //! `package` / `import` line leads to the package's folder, and a string literal that names a property key
 //! (`getProperty("app.mail.host")`, Spring's `${app.mail.host}`) to the key in the project's configuration files. In a
-//! `pom.xml`, a property, artifact, parent or `<module>` leads to its declaration. `crate::javamodule` reads the names of
+//! `pom.xml`, a property, artifact, parent or `<module>` leads to its declaration. `crate::lang::jvm::java::javamodule` reads the names of
 //! a `module-info.java`.
 
 use ide_core::{IdeResult, Location, Pos, Range, RequestId};
@@ -283,11 +283,14 @@ pub async fn definitions(
         let found = ops::build::maven_goto_declaration(host, w, pom, pos).await.ok().flatten();
         return found.into_iter().map(|f| Location { path: f.path.into(), range: f.range, uri: None }).collect();
     }
-    let segment = match crate::javamodule::applies(path).then(|| crate::javamodule::name_at(text, offset)).flatten() {
-        Some(crate::javamodule::Name::Module(name)) => {
-            return crate::javamodule::module(host, w, name, libraries).await.into_iter().collect();
+    let segment = match crate::lang::jvm::java::javamodule::applies(path)
+        .then(|| crate::lang::jvm::java::javamodule::name_at(text, offset))
+        .flatten()
+    {
+        Some(crate::lang::jvm::java::javamodule::Name::Module(name)) => {
+            return crate::lang::jvm::java::javamodule::module(host, w, name, libraries).await.into_iter().collect();
         }
-        Some(crate::javamodule::Name::Package(segment)) => Some(segment),
+        Some(crate::lang::jvm::java::javamodule::Name::Package(segment)) => Some(segment),
         None => package_segment_at(line, col),
     };
     if let Some(segment) = segment

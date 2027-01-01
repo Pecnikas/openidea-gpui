@@ -1,14 +1,14 @@
 //! Reformat File… (IDEA: Ctrl+Alt+Shift+L): asks what to reformat and what else to do with the file, then runs it.
 //! Only VCS changed text, once chosen, is what Reformat Code formats too, until the dialog is told otherwise.
 
-use crate::backend::Backend;
-use crate::dialog;
-use crate::editor::{
+use crate::app::backend::Backend;
+use crate::edit::editor::{
     DocView, SaveStep, apply_format, formatted_lines, formatted_message, is_script_language, save_step,
 };
-use crate::prompt::Level;
-use crate::theme;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::dialog;
+use crate::ui::prompt::Level;
+use crate::ui::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::radio::{Radio, RadioGroup};
@@ -46,7 +46,7 @@ impl Default for Choices {
 }
 
 fn choices(backend: &Backend) -> Choices {
-    crate::session::ui_load(&backend.dirs.data, "reformat").unwrap_or_default()
+    crate::app::session::ui_load(&backend.dirs.data, "reformat").unwrap_or_default()
 }
 
 /// Whether Reformat Code formats only the changed text of a file under version control.
@@ -88,7 +88,7 @@ async fn run(
     scope: Scope,
     mut range: Option<ide_core::Range>,
     steps: Vec<SaveStep>,
-    format: crate::indent::Indent,
+    format: crate::edit::indent::Indent,
     formats: bool,
 ) -> IdeResult<usize> {
     let mut lines = 0;
@@ -135,7 +135,7 @@ impl DocView {
             |this, has_changes, window, cx| {
                 let last = choices(&this.backend);
                 let has_selection = !this.state.read(cx).selected_range().is_empty();
-                let can_rearrange = crate::tree::rearrangeable(&this.path);
+                let can_rearrange = crate::project::tree::rearrangeable(&this.path);
                 let name = this.name();
                 let view = cx.entity();
                 window.defer(cx, move |window, cx| {
@@ -163,7 +163,7 @@ impl DocView {
     }
 
     fn reformat_run(&mut self, scope: Scope, choices: Choices, window: &mut Window, cx: &mut Context<Self>) {
-        crate::session::ui_store(&self.backend.dirs.data, "reformat", &choices);
+        crate::app::session::ui_store(&self.backend.dirs.data, "reformat", &choices);
         let whole = scope == Scope::File;
         let mut steps = Vec::new();
         if choices.optimize_imports {
@@ -174,15 +174,15 @@ impl DocView {
             steps.push(SaveStep::OptimizeImports);
         }
         // Members move as a whole, so only a whole file is rearranged.
-        if choices.rearrange && whole && crate::tree::rearrangeable(&self.path) {
+        if choices.rearrange && whole && crate::project::tree::rearrangeable(&self.path) {
             steps.push(SaveStep::Rearrange);
         }
         let range = (scope == Scope::Selection).then(|| {
             let s = self.state.read(cx);
             let r = s.selected_range();
-            ide_core::Range::new(crate::lsp::pos_at(s.text(), r.start), crate::lsp::pos_at(s.text(), r.end))
+            ide_core::Range::new(crate::code::lsp::pos_at(s.text(), r.start), crate::code::lsp::pos_at(s.text(), r.end))
         });
-        let ktlint = whole && crate::ktlint::applies(&self.path);
+        let ktlint = whole && crate::lang::jvm::kotlin::ktlint::applies(&self.path);
         let (path, format) = (self.path.clone(), self.format_indent());
         self.ask(
             move |host, w, _, doc, _| async move {
@@ -289,7 +289,7 @@ impl ReformatDialog {
 impl Render for ReformatDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
-        let text = |s: &str| crate::locale::text(s);
+        let text = |s: &str| crate::app::locale::text(s);
         let scopes = RadioGroup::vertical("reformat-scope")
             .children(
                 SCOPES

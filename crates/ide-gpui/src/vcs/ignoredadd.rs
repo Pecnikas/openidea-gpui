@@ -1,8 +1,8 @@
 //! Saving a `.gitignore` can cover new files that are already staged: offers to unstage them, once per set of files.
 
-use crate::locale;
-use crate::prompt::Level;
-use crate::workspace::Workspace;
+use crate::app::locale;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_host::ops::vcs;
 use std::collections::HashSet;

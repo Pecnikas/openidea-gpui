@@ -1,11 +1,11 @@
 //! Find Usages Settings… (Ctrl+Alt+Shift+F7): the options of a search for usages, which Find then runs. Cancel and
 //! Escape neither save nor search.
 
-use crate::backend::Backend;
-use crate::dialog;
-use crate::editor::DocView;
-use crate::search::{USAGE_SCOPES, UsageScope};
-use crate::workspace::Workspace;
+use crate::app::backend::Backend;
+use crate::edit::editor::DocView;
+use crate::navigate::search::{USAGE_SCOPES, UsageScope};
+use crate::shell::workspace::Workspace;
+use crate::ui::dialog;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -43,11 +43,11 @@ impl Default for Options {
 }
 
 pub fn options(backend: &Backend) -> Options {
-    crate::session::ui_load(&backend.dirs.data, "find-usages").unwrap_or_default()
+    crate::app::session::ui_load(&backend.dirs.data, "find-usages").unwrap_or_default()
 }
 
 fn store(backend: &Backend, options: &Options) {
-    crate::session::ui_store(&backend.dirs.data, "find-usages", options);
+    crate::app::session::ui_store(&backend.dirs.data, "find-usages", options);
 }
 
 /// The places of `word` in the project's files, as a whole word.
@@ -177,7 +177,7 @@ impl UsagesDialog {
 
 impl Render for UsagesDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let text = |s: &str| crate::locale::text(s);
+        let text = |s: &str| crate::app::locale::text(s);
         let check = |id: &'static str, label: &str, on: bool, set: fn(&mut Options, bool)| {
             let toggle = cx.listener(move |this: &mut Self, on: &bool, _, cx| {
                 set(&mut this.options, *on);

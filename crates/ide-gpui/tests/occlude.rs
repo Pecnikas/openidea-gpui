@@ -5,10 +5,10 @@ use gpui_kit::{
     ParentElement as _, Render, StatefulInteractiveElement as _, Styled as _, TestAppContext, VisualTestContext,
     Window, WindowOptions, div, point, px,
 };
-use ide_gpui::backend::{Backend, Dirs};
-use ide_gpui::ctxpop::{self, Pick, Row};
-use ide_gpui::prompt::{Level, Overlay};
-use ide_gpui::titlebar::{popup_frame, popup_row};
+use ide_gpui::app::backend::{Backend, Dirs};
+use ide_gpui::shell::titlebar::{popup_frame, popup_row};
+use ide_gpui::ui::ctxpop::{self, Pick, Row};
+use ide_gpui::ui::prompt::{Level, Overlay};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -46,7 +46,7 @@ fn click_on_layer(cx: &mut TestAppContext, layer: Layer, hover: Option<&'static 
     let (handle, _stage) = cx.update(|cx| {
         gpui_kit::init(cx);
         Backend::init(cx, Dirs::under(&base)).unwrap();
-        ide_gpui::theme::init(cx);
+        ide_gpui::ui::theme::init(cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Stage { under: seen, layer })).unwrap()
     });
     let mut vcx = VisualTestContext::from_window(handle, cx);

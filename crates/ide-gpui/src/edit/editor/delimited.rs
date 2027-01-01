@@ -37,7 +37,7 @@ fn pref(path: &Path) -> String {
 
 impl State {
     pub fn load(path: &Path, dir: &Path) -> Self {
-        let data = separator(path).is_some() && crate::session::ui_load(dir, &pref(path)).unwrap_or(false);
+        let data = separator(path).is_some() && crate::app::session::ui_load(dir, &pref(path)).unwrap_or(false);
         Self { data, ..Default::default() }
     }
 }
@@ -167,7 +167,7 @@ impl DocView {
                     .selected(self.delimited.data == data)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.delimited.data = data;
-                        crate::session::ui_store(&this.backend.dirs.data, &pref(&this.path), &data);
+                        crate::app::session::ui_store(&this.backend.dirs.data, &pref(&this.path), &data);
                         this.request_focus(cx);
                     })),
             );

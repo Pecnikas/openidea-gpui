@@ -1,9 +1,9 @@
 //! PyCharm's Convert method to property: `@property` above the method, and every call of it in the project without its
 //! parentheses. Nothing changes when one usage is something else.
 
-use crate::editor::DocView;
-use crate::lsp::{offset_of, pos_at};
-use crate::prompt::Level;
+use crate::code::lsp::{offset_of, pos_at};
+use crate::edit::editor::DocView;
+use crate::ui::prompt::Level;
 use gpui_kit::component::input::Rope;
 use gpui_kit::*;
 use ide_core::{FileEdit, IdeResult, Location, Range, RequestId, TextEdit, WorkspaceEdit};
@@ -34,7 +34,7 @@ async fn edit(
     let rope = Rope::from(text);
     let start = pos_at(&rope, method.name_range.start);
     let doc = ide_host::ops::doc::doc_open(host, window, path.clone()).await?.id;
-    let found = crate::hints::references(host, window, RequestId::next(), doc, start, false).await;
+    let found = crate::code::hints::references(host, window, RequestId::next(), doc, start, false).await;
     ide_host::ops::doc::doc_close(host, window, doc).await?;
     let Some(found) = found.ok().filter(|f| f.incomplete.is_none()) else {
         return Ok(Found::Refused(NOT_SEARCHED, None));
@@ -43,7 +43,7 @@ async fn edit(
     usages.sort_by_key(|u| (u.path.to_path_buf(), u.range.start.line, u.range.start.col));
     usages.dedup_by(|a, b| a.path == b.path && a.range == b.range);
     usages.retain(|u| *u.path != *path || offset_of(&rope, u.range.start) != method.name_range.start);
-    if let Some(other) = usages.iter().find(|u| !crate::pyintent::applies(&u.path)) {
+    if let Some(other) = usages.iter().find(|u| !crate::lang::py::pyintent::applies(&u.path)) {
         return Ok(Found::Refused(NOT_PYTHON, Some(other.clone())));
     }
     let line = pos_at(&rope, method.decorator.0);
@@ -55,7 +55,7 @@ async fn edit(
         let documents = &host.project(window)?.documents;
         let other = match documents.by_path(&file) {
             Some(doc) => documents.snapshot(doc).map(|s| s.text.to_string()),
-            None => crate::backend::read_text(host, &file),
+            None => crate::app::backend::read_text(host, &file),
         };
         let Ok(other) = (if file == path { Ok(text.to_owned()) } else { other }) else {
             return Ok(Found::Refused(NOT_READ, Some(usages[0].clone())));
@@ -129,5 +129,5 @@ fn refuse(view: &DocView, why: &str, name: &str, usage: Option<Location>, cx: &m
     let location = usage.map_or_else(String::new, |u| {
         format!("{}:{}:{}", u.path.display(), u.range.start.line + 1, u.range.start.col + 1)
     });
-    view.say(Level::Warning, crate::locale::messages(why, &[("name", name), ("location", &location)]), cx);
+    view.say(Level::Warning, crate::app::locale::messages(why, &[("name", name), ("location", &location)]), cx);
 }

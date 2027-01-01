@@ -2,12 +2,12 @@
 //! The host builds the command and gives it the password (`ide_host::ops::gojet`). The generated code is compared with
 //! the connected databases (`stale.rs`), and its tables are shown in the Database tool window.
 
-use crate::backend::BackendEvent;
-use crate::chooser::{Item, Picked};
-use crate::db::Node;
-use crate::editor::DocView;
-use crate::prompt::Level;
-use crate::workspace::Workspace;
+use crate::app::backend::BackendEvent;
+use crate::database::db::Node;
+use crate::edit::editor::DocView;
+use crate::shell::workspace::Workspace;
+use crate::ui::chooser::{Item, Picked};
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, Pos, Severity};
 use ide_db::{DataSource, DbDriver};
@@ -136,7 +136,7 @@ pub fn on_event(ws: &mut Workspace, event: &BackendEvent, cx: &mut Context<Works
         cx.background_executor().timer(DELAY).await;
         let found = cx.update(|cx| {
             backend.call_trusted(cx, |host, w| async move {
-                let catalogs = crate::sqlstrings::catalogs(&host, &w).await;
+                let catalogs = crate::database::sqlstrings::catalogs(&host, &w).await;
                 if catalogs.is_empty() {
                     return Ok(BTreeMap::new());
                 }
@@ -188,7 +188,11 @@ pub fn show_table(ws: &mut Workspace, cx: &mut Context<Workspace>) {
         let texts = files.iter().map(|f| f.text.as_str());
         let Some((at, column)) = stale::named_at(&text, caret, texts) else { return Ok(None) };
         let (file, table) = (&files[at], stale::table(&files[at].text));
-        let source = crate::sqlstrings::catalogs(&host, &w).await.iter().find(|c| c.database == file.database).cloned();
+        let source = crate::database::sqlstrings::catalogs(&host, &w)
+            .await
+            .iter()
+            .find(|c| c.database == file.database)
+            .cloned();
         Ok(table.map(|t| (file.database.clone(), source.map(|c| c.source.clone()), t, column)))
     });
     cx.spawn(async move |this, cx| {

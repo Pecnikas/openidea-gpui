@@ -6,9 +6,9 @@ pub mod actions;
 pub mod issues;
 pub mod pulls;
 
-use crate::backend::Backend;
-use crate::forge::{Account, AccountStatus, Forge};
-use crate::theme::{self, metrics};
+use crate::app::backend::Backend;
+use crate::ui::theme::{self, metrics};
+use crate::vcs::forge::{Account, AccountStatus, Forge};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
@@ -90,7 +90,7 @@ pub struct AccountsPage {
 }
 
 pub fn open_accounts(backend: Backend, window: &mut Window, cx: &mut App) -> Entity<AccountsPage> {
-    let page = cx.new(|cx| AccountsPage::new(backend, Arc::new(crate::forge::GitHub), window, cx));
+    let page = cx.new(|cx| AccountsPage::new(backend, Arc::new(crate::vcs::forge::GitHub), window, cx));
     let body = page.clone();
     window.open_dialog(cx, move |d, _, _| {
         d.title("GitHub Accounts").w(px(560.)).on_ok(|_, _, _| true).child(body.clone())

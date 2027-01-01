@@ -6,8 +6,8 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::component::input::Position;
 use gpui_kit::{Focusable, TestAppContext};
-use ide_gpui::backend::BackendEvent;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::app::backend::BackendEvent;
+use ide_gpui::shell::workspace::ToolId;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -74,7 +74,7 @@ fn a_connected_database_checks_and_completes_the_sql_of_rust(cx: &mut TestAppCon
             let (request, run) = (ide_core::RequestId::next(), ide_host::ops::db::db_execute);
             let made = run(&host, &w, request, id.clone(), vec![statement], 0, 10, None, None, None, None).await;
             // As a console does after a statement that changes tables.
-            ide_gpui::sqlstrings::forget(&host, &w, &id).await;
+            ide_gpui::database::sqlstrings::forget(&host, &w, &id).await;
             made
         });
         cx.spawn(async move |cx| {

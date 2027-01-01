@@ -1,11 +1,11 @@
 //! The Build tool window: runs Build / Rebuild through the host (`build_run`) and lists the messages it reports;
 //! a click on a message with a place opens the file there.
 
-use crate::backend::Backend;
-use crate::icons;
-use crate::prompt::Level;
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
+use crate::app::backend::Backend;
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::icons;
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::component::ActiveTheme as _;
@@ -264,7 +264,7 @@ pub struct BuildPanel {
 
 impl BuildPanel {
     pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
-        let show_warnings = crate::session::ui_load(&backend.dirs.data, SHOW_WARNINGS_KEY).unwrap_or(true);
+        let show_warnings = crate::app::session::ui_load(&backend.dirs.data, SHOW_WARNINGS_KEY).unwrap_or(true);
         Self {
             workspace,
             backend,
@@ -311,7 +311,7 @@ impl BuildPanel {
     pub fn set_show_warnings(&mut self, on: bool, cx: &mut Context<Self>) {
         self.show_warnings = on;
         self.stale = true;
-        crate::session::ui_store(&self.backend.dirs.data, SHOW_WARNINGS_KEY, &on);
+        crate::app::session::ui_store(&self.backend.dirs.data, SHOW_WARNINGS_KEY, &on);
         cx.notify();
     }
 
@@ -440,7 +440,7 @@ impl BuildPanel {
         self.duration_ms = None;
         let request = RequestId::next();
         self.request = Some(request);
-        self.status = Some(crate::locale::text(job.running()).to_string());
+        self.status = Some(crate::app::locale::text(job.running()).to_string());
         self.progress = Some(Progress::begin(&job, request, &self.backend));
         if requested {
             self.show_by_settings(false, cx);
@@ -516,7 +516,7 @@ impl BuildPanel {
                 }
                 let warnings = result.as_ref().map_or(0, |r| r.warnings);
                 this.status = Some(match result {
-                    Ok(r) => crate::locale::messages(
+                    Ok(r) => crate::app::locale::messages(
                         if r.success {
                             "{title} finished: {errors} errors, {warnings} warnings in {seconds} s"
                         } else {
@@ -688,7 +688,7 @@ impl Render for BuildPanel {
                                     Outcome::Cancelled => "warning",
                                 };
                                 let elapsed = (o != Outcome::Running)
-                                    .then(|| this.duration_ms.map(crate::testtree::format_duration))
+                                    .then(|| this.duration_ms.map(crate::testing::testtree::format_duration))
                                     .flatten();
                                 line.child(icons::icon(icon, px(14.), cx))
                                     .child(

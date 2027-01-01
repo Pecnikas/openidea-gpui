@@ -2,9 +2,9 @@
 //! previous load, the live instances of a class while the program is paused) and the Thread Dump tab.
 
 use super::{DebugPanel, DebugTab, Debugger};
-use crate::ctxpop::{self, Row};
-use crate::icons;
-use crate::theme;
+use crate::ui::ctxpop::{self, Row};
+use crate::ui::icons;
+use crate::ui::theme;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -1153,7 +1153,7 @@ impl DebugPanel {
                 .child(icons::icon(icon, px(14.), cx))
                 .child(div().flex_none().max_w(relative(0.6)).truncate().child(t.name.clone()))
                 .when(similar > 0, |d| {
-                    let text = crate::locale::message("and {similar} similar", "similar", &similar.to_string());
+                    let text = crate::app::locale::message("and {similar} similar", "similar", &similar.to_string());
                     d.child(
                         div()
                             .debug_selector(move || format!("dump-similar-{i}"))
@@ -1182,7 +1182,7 @@ impl DebugPanel {
         let mut lines = shown.first().map_or_else(Vec::new, |i| dump.threads[*i].lines.clone());
         if shown.len() > 1 {
             // Below the stack, so that a long list does not push it away.
-            lines.extend([String::new(), crate::locale::text("Threads with this stack trace:").to_string()]);
+            lines.extend([String::new(), crate::app::locale::text("Threads with this stack trace:").to_string()]);
             lines.extend(shown.iter().map(|i| dump.threads[*i].lines[0].clone()));
         }
         let stack = lines.into_iter().enumerate().map(|(i, line)| {
@@ -1213,7 +1213,7 @@ impl DebugPanel {
                 .cursor_pointer()
                 .text_color(theme.danger)
                 .hover(|d| d.underline())
-                .child(crate::locale::message("Deadlock: {threads}", "threads", &names))
+                .child(crate::app::locale::message("Deadlock: {threads}", "threads", &names))
                 .on_click(move |_, _, cx| debugger.update(cx, |d, cx| d.select_dump_thread(first, cx)))
         });
         let close = self.debugger.clone();

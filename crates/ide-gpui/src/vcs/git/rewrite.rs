@@ -4,7 +4,7 @@
 //! upstream, and asks before it drops.
 
 use super::Git;
-use crate::prompt::{Choice, Level, Prompt};
+use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult, RequestId};
 use ide_host::Host;
@@ -153,7 +153,7 @@ fn in_progress(op: &Option<String>) -> Option<&str> {
 }
 
 async fn protected_problem(host: &Host, w: &str, revision: &str) -> IdeResult<Option<String>> {
-    let patterns = crate::backend::effective_settings(host, w).vcs.git.protected_branches;
+    let patterns = crate::app::backend::effective_settings(host, w).vcs.git.protected_branches;
     let protected: Vec<String> = vcs::vcs_branches(host, w, None)
         .await?
         .into_iter()
@@ -252,7 +252,7 @@ async fn prepare(host: &Host, w: &str, selected: Vec<Commit>, verb: Verb) -> Ide
         branch: info.head,
         tip,
         pushed,
-        confirm_drop: crate::backend::effective_settings(host, w).vcs.confirmation.confirm_drop_commits,
+        confirm_drop: crate::app::backend::effective_settings(host, w).vcs.confirmation.confirm_drop_commits,
         messages,
     }))
 }
@@ -324,9 +324,9 @@ impl Git {
         let git = cx.entity();
         let prompt = Prompt {
             title: what.to_owned(),
-            body: crate::locale::messages(
+            body: crate::app::locale::messages(
                 "The commit is already pushed to {upstream}. {what} rewrites published history; pushing afterwards needs a force push.",
-                &[("upstream", &upstream), ("what", &crate::locale::text(what))],
+                &[("upstream", &upstream), ("what", &crate::app::locale::text(what))],
             ),
             input: None,
             choices: vec![
@@ -350,11 +350,11 @@ impl Git {
             Verb::Drop => {
                 let count = prep.ids.len();
                 let body = match prep.range.commits.iter().find(|c| prep.ids.contains(&c.id)) {
-                    Some(c) if count == 1 => crate::locale::messages(
+                    Some(c) if count == 1 => crate::app::locale::messages(
                         "Drop commit {id} \u{201c}{summary}\u{201d} from the current branch? Its changes are removed.",
                         &[("id", &c.id.chars().take(8).collect::<String>()), ("summary", &c.summary)],
                     ),
-                    _ => crate::locale::message(
+                    _ => crate::app::locale::message(
                         "Drop {count} commits from the current branch? Their changes are removed.",
                         "count",
                         &count.to_string(),
@@ -411,15 +411,15 @@ impl Git {
                 drop_plan(&prep.range, &prep.ids),
                 "Dropping\u{2026}",
                 if prep.ids.len() == 1 {
-                    crate::locale::text("Dropped commit").to_string()
+                    crate::app::locale::text("Dropped commit").to_string()
                 } else {
-                    crate::locale::message("Dropped {count} commits", "count", &prep.ids.len().to_string())
+                    crate::app::locale::message("Dropped {count} commits", "count", &prep.ids.len().to_string())
                 },
             ),
             Verb::Squash => (
                 squash_plan(&prep.range, &prep.ids, message.as_deref().unwrap_or_default()),
                 "Squashing\u{2026}",
-                crate::locale::message("Squashed {count} commits", "count", &prep.ids.len().to_string()),
+                crate::app::locale::message("Squashed {count} commits", "count", &prep.ids.len().to_string()),
             ),
             Verb::Interactive => return,
         };
@@ -488,7 +488,7 @@ impl Git {
         let body = if selected.len() == 1 {
             format!("{} {}", first.short_id, first.summary)
         } else {
-            crate::locale::message("{count} commits", "count", &selected.len().to_string())
+            crate::app::locale::message("{count} commits", "count", &selected.len().to_string())
         };
         let make: super::patch::MakePatch = Rc::new(move |g, file, cx| g.create_patch(ids.clone(), file, cx));
         self.ask_patch_target(body, file, make, window, cx);
@@ -515,7 +515,7 @@ impl Git {
         let git = cx.entity();
         let short: String = id.chars().take(8).collect();
         let prompt = Prompt {
-            title: crate::locale::message("Create New Tag On {commit}", "commit", &short),
+            title: crate::app::locale::message("Create New Tag On {commit}", "commit", &short),
             body: "Enter the name of new tag:".into(),
             input: Some(String::new()),
             choices: vec![
@@ -545,7 +545,7 @@ impl Git {
         });
         self.exec("Creating the tag\u{2026}", task, cx, move |this, (), cx| {
             this.done(
-                crate::locale::messages("Created tag {tag} on {commit}", &[("tag", &tag), ("commit", &short)]),
+                crate::app::locale::messages("Created tag {tag} on {commit}", &[("tag", &tag), ("commit", &short)]),
                 cx,
             );
             this.reload_log(cx);

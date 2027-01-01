@@ -101,8 +101,9 @@ impl Machine {
         parts.extend(self.memory.map(|(used, total)| format!("RAM {:.0}%", used as f64 / total as f64 * 100.)));
         if self.low_disk() {
             parts.extend(
-                self.disk
-                    .map(|(free, _)| crate::locale::message("{size} free", "size", &format_size(free)).to_string()),
+                self.disk.map(|(free, _)| {
+                    crate::app::locale::message("{size} free", "size", &format_size(free)).to_string()
+                }),
             );
         }
         parts.join(" \u{b7} ")
@@ -114,7 +115,8 @@ impl Machine {
         parts.extend(self.cpu.map(|c| format!("CPU {c:.0}%")));
         parts.extend(self.memory.map(|(used, total)| format!("RAM {}", of(used, total))));
         parts.extend(
-            self.disk.map(|(free, total)| format!("{} {}", crate::locale::text("Free disk space:"), of(free, total))),
+            self.disk
+                .map(|(free, total)| format!("{} {}", crate::app::locale::text("Free disk space:"), of(free, total))),
         );
         parts.join(" \u{b7} ")
     }

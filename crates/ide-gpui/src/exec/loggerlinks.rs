@@ -3,9 +3,9 @@
 //! them: looking names up while output streams in would slow a busy console down. A class opens at the line the layout
 //! printed, else at the statement that logged the line.
 
-use crate::backend::Backend;
-use crate::links::Link;
-use crate::workspace::Workspace;
+use crate::app::backend::Backend;
+use crate::exec::links::Link;
+use crate::shell::workspace::Workspace;
 use gpui_kit::{AnyWindowHandle, App, Task, WeakEntity};
 use ide_core::{IdeResult, Pos, RequestId};
 use ide_host::{Host, ops};
@@ -140,7 +140,7 @@ fn places_in(path: PathBuf, text: &str, name: &str, logged: &str) -> Vec<Place> 
     if let Some(line) = printed_line(logged) {
         return vec![Place { path, line, label: None }];
     }
-    let calls = crate::logcalls::lines(text, logged);
+    let calls = crate::exec::logcalls::lines(text, logged);
     if calls.is_empty() {
         return vec![Place { path, line: class_line(text, name), label: None }];
     }
@@ -217,7 +217,7 @@ pub fn open(
         cx.update(|cx| {
             if places.len() == 1 {
                 let Place { path, line, .. } = places.remove(0);
-                return crate::run::show(workspace, window, path, Some(Pos::new(line, 0)), focus, cx);
+                return crate::exec::run::show(workspace, window, path, Some(Pos::new(line, 0)), focus, cx);
             }
             let Some(workspace) = workspace.upgrade().filter(|_| !places.is_empty()) else { return };
             let root = workspace.read(cx).project().map(|p| p.root.clone());
@@ -228,7 +228,7 @@ pub fn open(
                     None => shown.parent().unwrap_or(shown).display().to_string(),
                 };
                 let file = || path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                crate::quick::Item {
+                crate::ui::quick::Item {
                     label: label.unwrap_or_else(file),
                     detail,
                     pos: Some(Pos::new(line, 0)),
@@ -251,7 +251,7 @@ mod tests {
     use super::*;
 
     fn names(text: &str) -> Vec<String> {
-        let links = crate::links::find_links(text);
+        let links = crate::exec::links::find_links(text);
         let chars: Vec<char> = text.chars().collect();
         let found = find(text, &links).into_iter().map(|l| (l.range(), l));
         found
@@ -286,7 +286,7 @@ mod tests {
             ("INFO com.acme.OrderService - [main] 42", None),
             ("INFO com.acme.OrderService:10:42:07 started", None),
         ] {
-            let found = find(text, &crate::links::find_links(text));
+            let found = find(text, &crate::exec::links::find_links(text));
             let [Link::Class { logged, .. }] = found.as_slice() else { panic!("{text}: {found:?}") };
             assert_eq!(printed_line(logged), line, "{text}");
         }

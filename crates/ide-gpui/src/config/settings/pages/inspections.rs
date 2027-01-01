@@ -1,10 +1,10 @@
 //! Editor › Inspections (web: `InspectionsBody.tsx`, `inspectionsModel.ts`): the profile in effect, its copies, import
 //! and export, and the inspections it turns on and off. All of it is staged in the dialog's [`Draft`] until Apply.
 
-use crate::inspections::{self, BUILTINS, Profile};
-use crate::locale::{message, text as tr};
-use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
-use crate::theme::metrics;
+use crate::app::locale::{message, text as tr};
+use crate::code::inspect::inspections::{self, BUILTINS, Profile};
+use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::ui::theme::metrics;
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::DialogFooter;
@@ -601,7 +601,7 @@ impl InspectionsView {
         let project_level = level_of(id) == "project";
         let actions = Button::new("inspection-profile-actions")
             .debug_selector(|| "inspection-profile-actions".into())
-            .child(crate::icons::icon("settings", metrics::ICON, cx))
+            .child(crate::ui::icons::icon("settings", metrics::ICON, cx))
             .tooltip(tr("Profile actions"))
             .small()
             .ghost()
@@ -741,7 +741,7 @@ impl InspectionsView {
             let (view, profile) = (cx.entity(), profile.clone());
             Button::new(("inspection-options", i))
                 .debug_selector(|| format!("inspection-options-{}", builtin.id))
-                .child(crate::icons::icon("settings", metrics::ICON, cx))
+                .child(crate::ui::icons::icon("settings", metrics::ICON, cx))
                 .tooltip(tr("Options"))
                 .small()
                 .ghost()

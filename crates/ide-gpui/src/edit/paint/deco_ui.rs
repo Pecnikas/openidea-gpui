@@ -1,11 +1,11 @@
 //! The pieces the editor draws over its text: right margin, sticky lines, the inspection widget, the change popup,
 //! and the breadcrumb strip under it.
 
-use crate::decor;
-use crate::editor::{DocView, Highlighting};
-use crate::icons;
-use crate::theme::{self, metrics};
-use crate::workspace::ToolId;
+use crate::edit::editor::{DocView, Highlighting};
+use crate::edit::paint::decor;
+use crate::shell::workspace::ToolId;
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{GutterColumn, RopeExt as _};
@@ -18,7 +18,7 @@ use std::path::Path;
 /// Where the right margin is drawn, in columns (the web default `hardWrapAt`).
 pub const MARGIN_COLUMN: f32 = 120.;
 /// Room kept free on the right for the scrollbar and its marks.
-const RAIL: Pixels = crate::lane::WIDTH;
+const RAIL: Pixels = crate::edit::paint::lane::WIDTH;
 const STICKY_MAX: usize = 5;
 
 pub fn symbol_icon(kind: SymbolKind) -> &'static str {
@@ -187,7 +187,7 @@ fn sticky(view: &mut DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                 .flex()
                 .flex_row()
                 .flex_none()
-                .h(crate::viewopts::code_line_height())
+                .h(crate::shell::viewopts::code_line_height())
                 .w_full()
                 .cursor_pointer()
                 .bg(p.island)
@@ -207,7 +207,7 @@ fn sticky(view: &mut DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                             .top_0()
                             .right(columns.code - columns.numbers.0 - columns.numbers.1)
                             .whitespace_nowrap()
-                            .text_size(crate::viewopts::code_size() - px(1.))
+                            .text_size(crate::shell::viewopts::code_size() - px(1.))
                             .text_color(p.line_number)
                             .child((row + 1).to_string()),
                     ),
@@ -232,8 +232,8 @@ fn sticky(view: &mut DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             .flex_col()
             .font_family(theme.mono_font_family.clone())
             .font_features(features)
-            .text_size(crate::viewopts::code_size())
-            .line_height(crate::viewopts::code_line_height())
+            .text_size(crate::shell::viewopts::code_size())
+            .line_height(crate::shell::viewopts::code_line_height())
             .text_color(p.editor_fg)
             .border_b_1()
             .border_color(p.border_gutter)
@@ -251,13 +251,13 @@ pub fn over_sticky(view: &DocView, position: Point<Pixels>, cx: &App) -> bool {
         && position.x >= ib.left()
         && position.x < ib.right() - RAIL
         && position.y >= ib.top()
-        && position.y < ib.top() + crate::viewopts::code_line_height() * n as f32
+        && position.y < ib.top() + crate::shell::viewopts::code_line_height() * n as f32
 }
 
 /// Errors, warnings, weak warnings and typos of the widget. A greyed-out unused symbol and hints never count, as in
 /// the web (`inspectionWidget.ts`).
-pub fn inspection_counts(diags: &[crate::lsp::Diag]) -> [usize; 4] {
-    let count = |f: fn(&crate::lsp::Diag) -> bool| diags.iter().filter(|d| !d.unnecessary && f(d)).count();
+pub fn inspection_counts(diags: &[crate::code::lsp::Diag]) -> [usize; 4] {
+    let count = |f: fn(&crate::code::lsp::Diag) -> bool| diags.iter().filter(|d| !d.unnecessary && f(d)).count();
     [
         count(|d| !d.typo && d.severity == Severity::Error),
         count(|d| !d.typo && d.severity == Severity::Warning),
@@ -325,7 +325,7 @@ fn inspection(view: &DocView, cx: &mut Context<DocView>) -> AnyElement {
             d.child(icons::icon_tinted("check", px(14.), Some(p.success), cx))
         })
         .when(view.highlighting() != Highlighting::All, |d| {
-            let level = crate::locale::text_in_context("highlighting", view.highlighting().label());
+            let level = crate::app::locale::text_in_context("highlighting", view.highlighting().label());
             d.child(div().debug_selector(|| "highlighting-level".into()).text_color(p.fg_muted).child(level))
         })
         .children(counts.into_iter().filter(|(n, _)| *n > 0).map(|(n, color)| {
@@ -343,17 +343,17 @@ fn inspection(view: &DocView, cx: &mut Context<DocView>) -> AnyElement {
         .into_any_element()
 }
 
-type Launch = std::rc::Rc<dyn Fn() -> crate::editor::DocEvent>;
+type Launch = std::rc::Rc<dyn Fn() -> crate::edit::editor::DocEvent>;
 
 /// The menu a play icon opens; the id of a row is its place in `launches`.
 fn launch_menu(
     at: Point<Pixels>,
-    rows: &[crate::ctxpop::Row],
+    rows: &[crate::ui::ctxpop::Row],
     launches: Vec<Launch>,
     cx: &mut Context<DocView>,
 ) -> AnyElement {
     let (me, closing) = (cx.entity().downgrade(), cx.entity().downgrade());
-    let pick = move |id: usize| -> crate::ctxpop::Pick {
+    let pick = move |id: usize| -> crate::ui::ctxpop::Pick {
         let (me, launch) = (me.clone(), launches.get(id).cloned());
         Box::new(move |_, _, cx| {
             me.update(cx, |this, cx| {
@@ -374,7 +374,7 @@ fn launch_menu(
             })
             .ok();
     };
-    crate::ctxpop::menu("run-menu", at, rows, pick, close, cx).into_any_element()
+    crate::ui::ctxpop::menu("run-menu", at, rows, pick, close, cx).into_any_element()
 }
 
 /// The Run / Debug menu a play icon opens.
@@ -384,9 +384,9 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         let s = view.state.read(cx);
         (s.row_bounds(row as usize)?, s.input_bounds())
     };
-    use crate::ctxpop::Row;
-    use crate::editor::DocEvent;
-    let at = point(ib.left() + px(8.), rb.top() + crate::viewopts::code_line_height());
+    use crate::edit::editor::DocEvent;
+    use crate::ui::ctxpop::Row;
+    let at = point(ib.left() + px(8.), rb.top() + crate::shell::viewopts::code_line_height());
     let target = match menu {
         decor::RunMenu::Target(target) => target,
         decor::RunMenu::Commands(commands) => {
@@ -400,7 +400,8 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         }
     };
     let native = decor::native_kotlin(view, &target, cx);
-    let config = crate::decor::target_config(view, row, &target, cx).filter(|_| native.as_ref().is_none_or(|n| n.jvm));
+    let config = crate::edit::paint::decor::target_config(view, row, &target, cx)
+        .filter(|_| native.as_ref().is_none_or(|n| n.jvm));
     if config.is_none() && native.is_none() {
         return None;
     }
@@ -412,42 +413,44 @@ fn run_menu(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
     };
     let note = |key: String, text: String| Row::item(usize::MAX, text).key(key).when(false);
     let name = match target.kind {
-        crate::targets::Kind::Make => target.name.split(' ').next().unwrap_or_default().to_owned(),
-        _ => crate::targets::label(&target),
+        crate::exec::targets::Kind::Make => target.name.split(' ').next().unwrap_or_default().to_owned(),
+        _ => crate::exec::targets::label(&target),
     };
-    let mut goals = crate::makefile::other_goals(&target);
-    goals.extend(crate::terraform::commands(&target));
-    goals.extend(crate::buildtargets::commands(&target));
+    let mut goals = crate::lang::config::makefile::other_goals(&target);
+    goals.extend(crate::lang::config::terraform::commands(&target));
+    goals.extend(crate::exec::buildtargets::commands(&target));
     // Terraform's and Vite's commands are listed in their usual order, the target's own among them.
-    let listed = target.kind == crate::targets::Kind::Terraform || crate::buildtargets::is_listed(&target);
+    let listed = target.kind == crate::exec::targets::Kind::Terraform || crate::exec::buildtargets::is_listed(&target);
     let mut rows = Vec::new();
     for c in native.iter().flat_map(|n| n.native.iter()) {
         rows.push(item(format!("run-native-{}", c.id), format!("Run '{}'", c.name), DocEvent::Run, c.clone()));
     }
-    rows.extend(crate::terraform::not_initialized(&target, &view.path).map(|text| note("run-note".into(), text)));
+    rows.extend(
+        crate::lang::config::terraform::not_initialized(&target, &view.path).map(|text| note("run-note".into(), text)),
+    );
     for goal in goals {
-        if let Some(config) = crate::decor::target_config(view, row, &goal, cx) {
-            let title = crate::targets::title(&goal);
+        if let Some(config) = crate::edit::paint::decor::target_config(view, row, &goal, cx) {
+            let title = crate::exec::targets::title(&goal);
             rows.push(item(format!("run-item-{}", goal.name), title, DocEvent::Run, config));
         }
     }
     if let Some(config) = config.filter(|_| !listed) {
         let title = match target.kind {
-            crate::targets::Kind::Compose => crate::targets::title(&target),
+            crate::exec::targets::Kind::Compose => crate::exec::targets::title(&target),
             _ => format!("Run '{name}'"),
         };
         rows.push(item("run-item".into(), title, DocEvent::Run, config.clone()));
-        if crate::targets::can_debug(&target, &config) {
+        if crate::exec::targets::can_debug(&target, &config) {
             rows.push(item("debug-item".into(), format!("Debug '{name}'"), DocEvent::Debug, config.clone()));
         }
-        if crate::coverage::supports(&config) {
+        if crate::exec::coverage::supports(&config) {
             let title = format!("Run '{name}' with Coverage");
             rows.push(item("coverage-item".into(), title, DocEvent::Coverage, config.clone()));
         }
-        if crate::profiler::supports(&config) {
+        if crate::exec::profiler::supports(&config) {
             rows.push(item("profile-item".into(), format!("Profile '{name}'"), DocEvent::Profile, config.clone()));
         }
-        if let Some(fuzz) = crate::gotargets::with_fuzzing(&target, config) {
+        if let Some(fuzz) = crate::lang::go::gotargets::with_fuzzing(&target, config) {
             rows.push(item("fuzz-item".into(), format!("Run '{name}' with Fuzzing"), DocEvent::Run, fuzz));
         }
     }
@@ -475,7 +478,7 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
     let old: String = hunk.old_text.lines().take(10).collect::<Vec<_>>().join("\n");
     let words = if hunk.kind == ide_vcs::HunkKind::Modified && hunk.old_text.starts_with(&old) {
         let new = view.state.read(cx).text().slice(range.clone()).to_string();
-        crate::difftab::changed_words(&hunk.old_text, &new).0
+        crate::vcs::difftab::changed_words(&hunk.old_text, &new).0
     } else {
         Vec::new()
     };
@@ -488,7 +491,7 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             .id("hunk-popup")
             .occlude()
             .absolute()
-            .top(rb.top() - ib.top() + crate::viewopts::code_line_height())
+            .top(rb.top() - ib.top() + crate::shell::viewopts::code_line_height())
             .left(pad)
             .w(px(380.))
             .flex()
@@ -520,7 +523,7 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                         .rounded(metrics::control_radius())
                         .bg(p.elev)
                         .font_family(theme.mono_font_family.clone())
-                        .text_size(crate::viewopts::code_size())
+                        .text_size(crate::shell::viewopts::code_size())
                         .whitespace_nowrap()
                         .child(
                             div()
@@ -555,7 +558,7 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                                     let hunk = &this.decor.hunks[index];
                                     let (start, lines) = (hunk.start, hunk.lines);
                                     decor::show_popup(this, None, cx);
-                                    cx.emit(crate::editor::DocEvent::StageHunk(this.path.clone(), start, lines));
+                                    cx.emit(crate::edit::editor::DocEvent::StageHunk(this.path.clone(), start, lines));
                                     cx.notify();
                                 })),
                         ),
@@ -565,16 +568,16 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                             Button::new("hunk-commit")
                                 .small()
                                 .ghost()
-                                .label(crate::locale::text("Commit\u{2026}"))
-                                .tooltip(crate::locale::text("Commit This Change"))
+                                .label(crate::app::locale::text("Commit\u{2026}"))
+                                .tooltip(crate::app::locale::text("Commit This Change"))
                                 .disabled(view.read_only)
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let hunk = this.decor.hunks[index].clone();
                                     let text = this.state.read(cx).text().to_string();
-                                    let new_text = crate::git::lines_of(&text, hunk.start, hunk.lines);
-                                    let shown = crate::git::ShownHunk { path: this.path.clone(), hunk, new_text };
+                                    let new_text = crate::vcs::git::lines_of(&text, hunk.start, hunk.lines);
+                                    let shown = crate::vcs::git::ShownHunk { path: this.path.clone(), hunk, new_text };
                                     decor::show_popup(this, None, cx);
-                                    cx.emit(crate::editor::DocEvent::CommitHunk(Box::new(shown)));
+                                    cx.emit(crate::edit::editor::DocEvent::CommitHunk(Box::new(shown)));
                                     cx.notify();
                                 })),
                         ),
@@ -584,7 +587,7 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                             move |this, _, _, cx| {
                                 let line = this.decor.hunks[index].start;
                                 decor::show_popup(this, None, cx);
-                                cx.emit(crate::editor::DocEvent::ShowDiff(this.path.clone(), line));
+                                cx.emit(crate::edit::editor::DocEvent::ShowDiff(this.path.clone(), line));
                                 cx.notify();
                             },
                         )),
@@ -735,7 +738,7 @@ pub struct Crumb {
     pub icon: &'static str,
     pub at: Option<Pos>,
     /// The node of the Database tree a table's path leads to.
-    pub node: Option<crate::db::Node>,
+    pub node: Option<crate::database::db::Node>,
 }
 
 /// The navigation path of the status bar: project, folders, file, then the symbols around the caret.
@@ -750,7 +753,7 @@ pub fn crumbs(view: &DocView, root: Option<&Path>, cx: &App) -> Vec<Crumb> {
             node: None,
         });
     }
-    let parts: Vec<String> = match crate::maven::effective_title(&view.path) {
+    let parts: Vec<String> = match crate::lang::jvm::build::maven::effective_title(&view.path) {
         Some(title) => vec![title],
         None => {
             let path = relative.unwrap_or(&view.path);
@@ -778,7 +781,7 @@ pub fn crumbs(view: &DocView, root: Option<&Path>, cx: &App) -> Vec<Crumb> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lsp::Diag;
+    use crate::code::lsp::Diag;
     use core::prelude::v1::test;
 
     #[test]

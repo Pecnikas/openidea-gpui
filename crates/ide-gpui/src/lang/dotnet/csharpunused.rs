@@ -2,9 +2,9 @@
 //! host decides (`nav_csharp_unused_types`); what it found is kept with the tab until a change could alter it: an
 //! "unused" until any source changes, a "used" until the file that uses it does.
 
-use crate::backend::BackendEvent;
-use crate::editor::DocView;
-use crate::lsp::Slot;
+use crate::app::backend::BackendEvent;
+use crate::code::lsp::Slot;
+use crate::edit::editor::DocView;
 use gpui_kit::*;
 use ide_core::event::ServerStatus;
 use ide_core::{Diagnostic, IdeEvent, Severity};
@@ -131,7 +131,7 @@ fn problem(t: &CsharpTypeUse) -> Diagnostic {
     Diagnostic {
         range: t.at,
         severity: Severity::Info,
-        message: crate::locale::message(message, "name", &t.name),
+        message: crate::app::locale::message(message, "name", &t.name),
         source: Some("C#".into()),
         code: None,
         unnecessary: true,

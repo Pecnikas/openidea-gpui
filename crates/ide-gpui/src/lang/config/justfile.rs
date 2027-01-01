@@ -1,7 +1,7 @@
 //! The run icons of a justfile, `justfile` or `*.just`: its recipes and the configuration that runs one of them.
 //! Problems, completion and Go to Declaration are in `ide-formats`.
 
-use crate::targets::{Kind, Target};
+use crate::exec::targets::{Kind, Target};
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -36,7 +36,8 @@ fn owner(file: &Path) -> Option<(PathBuf, String)> {
         return answer.clone();
     }
     let read = |path: &Path| {
-        let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= crate::targets::MAX_SCAN as u64);
+        let small =
+            std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= crate::exec::targets::MAX_SCAN as u64);
         small.then(|| std::fs::read_to_string(path).ok()).flatten()
     };
     let answer = ide_formats::just::owner(file, &read);

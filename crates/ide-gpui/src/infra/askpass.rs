@@ -2,9 +2,9 @@
 //! active window; prompts that arrive meanwhile wait in order. A password or text field, or Yes / No for a host
 //! key; "Remember for this host" for git's HTTPS passwords, "Save passphrase" for its SSH keys.
 
-use crate::backend::Backend;
-use crate::dialog;
-use crate::theme;
+use crate::app::backend::Backend;
+use crate::ui::dialog;
+use crate::ui::theme;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -189,7 +189,7 @@ impl Render for Askpass {
             Button::new(id)
                 .debug_selector(move || id.to_owned())
                 .small()
-                .label(crate::locale::text(label))
+                .label(crate::app::locale::text(label))
                 .when(primary, |b| b.primary())
         };
         let cancel = button("askpass-cancel", "Cancel", false)
@@ -214,7 +214,7 @@ impl Render for Askpass {
                     d.child(
                         div().debug_selector(|| "askpass-remember".to_owned()).child(
                             Checkbox::new("askpass-remember")
-                                .label(crate::locale::text(if is_passphrase(&p.prompt) {
+                                .label(crate::app::locale::text(if is_passphrase(&p.prompt) {
                                     "Save passphrase"
                                 } else {
                                     "Remember for this host"

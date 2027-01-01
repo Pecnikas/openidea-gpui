@@ -1,7 +1,7 @@
 //! The list Generate opens over the editor to choose fields, properties or methods from: the C / C++ and PHP generators.
 
-use crate::editor::DocView;
-use crate::theme::{self, metrics};
+use crate::edit::editor::DocView;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -112,7 +112,7 @@ pub fn render(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
     });
     let ready = c.ready();
     Some(
-        crate::dialog::card("field-chooser", px(480.), cx)
+        crate::ui::dialog::card("field-chooser", px(480.), cx)
             .key_context("FieldChooser")
             .track_focus(&c.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| key(this, e, window, cx)))

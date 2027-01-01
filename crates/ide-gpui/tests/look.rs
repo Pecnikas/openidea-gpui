@@ -5,9 +5,9 @@ mod common;
 use common::rig;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{AssetSource as _, Modifiers, TestAppContext};
-use ide_gpui::icons::Assets;
-use ide_gpui::theme::{self, Palette, Setting};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
+use ide_gpui::ui::icons::Assets;
+use ide_gpui::ui::theme::{self, Palette, Setting};
 
 #[gpui_kit::test]
 fn the_kit_reads_the_islands_palettes_and_switches_at_run_time(cx: &mut TestAppContext) {
@@ -45,11 +45,11 @@ fn solarized_dark_recolours_chrome_and_editor_and_is_stored(cx: &mut TestAppCont
     });
     // The choice survives a restart: the stored appearance names it.
     rig.until("the stored theme", |cx| {
-        cx.read(|cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| a.theme == "solarized-dark"))
+        cx.read(|cx| ide_gpui::app::backend::Backend::appearance(cx).is_some_and(|a| a.theme == "solarized-dark"))
     });
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.toggle_red_green(window, cx)));
     rig.until("red-green stored", |cx| {
-        cx.read(|cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| a.red_green_vision))
+        cx.read(|cx| ide_gpui::app::backend::Backend::appearance(cx).is_some_and(|a| a.red_green_vision))
     });
     let adjusted = Palette::named("solarized-dark", true);
     rig.cx.read(|cx| assert_eq!(theme::palette(cx).vcs_added, adjusted.vcs_added));
@@ -223,13 +223,15 @@ fn a_background_image_shows_over_the_workbench_and_removing_it_restores_the_plai
     assert!(rig.cx.debug_bounds("background-image").is_some(), "the image layer is drawn");
     let path = image.to_string_lossy().into_owned();
     rig.until("the stored image", |cx| {
-        cx.read(|cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| a.background_image.path == path))
+        cx.read(|cx| ide_gpui::app::backend::Backend::appearance(cx).is_some_and(|a| a.background_image.path == path))
     });
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.set_background_image(None, window, cx)));
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("background-image").is_none(), "removed");
     rig.until("the image removed from the settings", |cx| {
-        cx.read(|cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| a.background_image.path.is_empty()))
+        cx.read(|cx| {
+            ide_gpui::app::backend::Backend::appearance(cx).is_some_and(|a| a.background_image.path.is_empty())
+        })
     });
 }
 
@@ -257,12 +259,12 @@ fn the_splash_screen_closes_when_the_window_paints(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     // Looked at before the project window can paint again, which it does whenever the host reports something.
     rig.cx.update(|_, cx| {
-        ide_gpui::look::show_splash(cx);
-        assert!(ide_gpui::look::splash_open(cx));
+        ide_gpui::ui::look::show_splash(cx);
+        assert!(ide_gpui::ui::look::splash_open(cx));
         assert_eq!(cx.windows().len(), 2);
     });
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
-    assert!(!rig.cx.read(ide_gpui::look::splash_open));
+    assert!(!rig.cx.read(ide_gpui::ui::look::splash_open));
     assert_eq!(rig.cx.read(|cx| cx.windows().len()), 1, "only the project window is left");
 }

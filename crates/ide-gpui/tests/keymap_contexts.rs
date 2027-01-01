@@ -4,7 +4,7 @@ use gpui_kit::{KeyContext, Keystroke, TestAppContext};
 
 fn bound(cx: &mut TestAppContext, key: &'static str, contexts: &[&'static str]) -> Option<String> {
     cx.update(|cx| {
-        ide_gpui::keymap::bind(cx);
+        ide_gpui::shell::keymap::bind(cx);
         let stack: Vec<KeyContext> = contexts.iter().map(|c| KeyContext::parse(c).unwrap()).collect();
         let keymap = cx.key_bindings();
         let (found, _) = keymap.borrow().bindings_for_input(&[Keystroke::parse(key).unwrap()], &stack);
@@ -160,7 +160,7 @@ fn ctrl_f2_stops_the_run_and_the_debugger_and_is_the_key_menus_show(cx: &mut Tes
     use gpui_kit::Action;
     let ctrl_f2 = Keystroke::parse("ctrl-f2").unwrap();
     let (stops, shown) = cx.update(|cx| {
-        ide_gpui::keymap::bind(cx);
+        ide_gpui::shell::keymap::bind(cx);
         let keymap = cx.key_bindings();
         let keymap = keymap.borrow();
         let (found, _) =
@@ -169,7 +169,7 @@ fn ctrl_f2_stops_the_run_and_the_debugger_and_is_the_key_menus_show(cx: &mut Tes
             found.iter().map(|b| b.action().name().rsplit("::").next().unwrap().to_owned()).collect();
         let first =
             |action: &dyn Action| keymap.bindings_for_action(action).next().map(|b| b.keystrokes()[0].inner().clone());
-        (stops, [first(&ide_gpui::menus::StopSelected), first(&ide_gpui::debug::StopDebug)])
+        (stops, [first(&ide_gpui::shell::menus::StopSelected), first(&ide_gpui::debugger::debug::StopDebug)])
     });
     assert!(stops.contains(&"StopSelected".to_owned()) && stops.contains(&"StopDebug".to_owned()), "{stops:?}");
     assert_eq!(shown, [Some(ctrl_f2.clone()), Some(ctrl_f2)]);

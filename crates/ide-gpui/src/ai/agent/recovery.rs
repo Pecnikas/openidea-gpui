@@ -3,8 +3,8 @@
 //! runs when the panel attaches to a project, whose outcome the workspace reports in a balloon.
 
 use super::{AgentPanel, AgentPanelEvent, icon_button, now_ms};
-use crate::ctxpop;
-use crate::theme::{self, metrics};
+use crate::ui::ctxpop;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -166,7 +166,7 @@ impl AgentPanel {
         let intr = task.interrupted.as_deref()?;
         let p = *theme::palette(cx);
         let capacity = intr.reason == InterruptionReason::CursorCapacity;
-        let age = crate::nav::ago(((now_ms() - intr.at_ms).max(0.) / 1000.) as u64);
+        let age = crate::navigate::nav::ago(((now_ms() - intr.at_ms).max(0.) / 1000.) as u64);
         let (resume, dismiss, picker) = (task.id.clone(), task.id.clone(), task.id.clone());
         let resuming = self.resuming.as_deref() == Some(task.id.as_str());
         Some(
@@ -186,7 +186,7 @@ impl AgentPanel {
                 .border_1()
                 .border_color(p.border)
                 .bg(p.feedback_warning)
-                .child(crate::icons::icon("pause", px(14.), cx))
+                .child(crate::ui::icons::icon("pause", px(14.), cx))
                 .child(
                     div()
                         .flex_1()

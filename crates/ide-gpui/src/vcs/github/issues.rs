@@ -1,8 +1,8 @@
 //! Git › GitHub Issues. Every request addresses the selected repository and
 //! goes through the same project-account-aware gh transport as pull requests.
-use crate::backend::Backend;
-use crate::ctxpop::{self, Row};
-use crate::theme::{self, metrics};
+use crate::app::backend::Backend;
+use crate::ui::ctxpop::{self, Row};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, WindowExt as _};
@@ -108,8 +108,8 @@ fn info(issue: &Value) -> String {
     match created {
         None => format!("#{number}"),
         Some(t) => {
-            let date = crate::difftab::stamp(t.as_millisecond() as f64);
-            crate::locale::messages(
+            let date = crate::vcs::difftab::stamp(t.as_millisecond() as f64);
+            crate::app::locale::messages(
                 "#{number} \u{b7} created {date}, by {login}",
                 &[("number", &number), ("date", &date), ("login", by)],
             )
@@ -312,7 +312,7 @@ pub struct Issues {
     choices: Option<Choices>,
     /// The filter whose list is open, and where.
     choosing: Option<(Chip, Point<Pixels>)>,
-    git: Option<Entity<crate::git::Git>>,
+    git: Option<Entity<crate::vcs::git::Git>>,
     /// The issue whose menu is open, and where.
     menu: Option<(u64, Point<Pixels>)>,
     next: Option<u32>,
@@ -424,7 +424,7 @@ impl Issues {
     }
 
     /// The repository New Branch from Issue works on.
-    pub fn set_git(&mut self, git: Entity<crate::git::Git>) {
+    pub fn set_git(&mut self, git: Entity<crate::vcs::git::Git>) {
         self.git = Some(git);
     }
 
@@ -1007,7 +1007,7 @@ impl Render for Issues {
                     .ghost()
                     .selected(self.state == state)
                     .disabled(self.sending || composing)
-                    .label(crate::locale::text(name))
+                    .label(crate::app::locale::text(name))
                     .on_click(cx.listener(move |this, _, _, cx| this.show_state(state, cx)))
             })))
             .child(div().flex().gap_1().children(WHOSE.into_iter().enumerate().map(|(i, (label, whose))| {
@@ -1017,14 +1017,14 @@ impl Render for Issues {
                     .ghost()
                     .selected(self.whose == whose)
                     .disabled(self.sending || composing)
-                    .label(crate::locale::text(label))
+                    .label(crate::app::locale::text(label))
                     .on_click(cx.listener(move |this, _, _, cx| this.show_whose(whose, cx)))
             })))
             .child(div().flex().flex_wrap().gap_1().children(CHIPS.into_iter().enumerate().map(|(i, (chip, name))| {
-                let name = crate::locale::text(name);
+                let name = crate::app::locale::text(name);
                 let label = match self.filters.text(chip) {
                     None => name,
-                    Some(on) if chip == Chip::Sort => format!("{name}: {}", crate::locale::text(on)).into(),
+                    Some(on) if chip == Chip::Sort => format!("{name}: {}", crate::app::locale::text(on)).into(),
                     Some(on) => format!("{name}: {on}").into(),
                 };
                 Button::new(("issues-filter", i))
@@ -1063,8 +1063,8 @@ impl Render for Issues {
                                 .child(div().flex_none().child(info(issue)))
                                 .when_some(issue["comments"].as_u64().filter(|c| *c > 0), |d, count| {
                                     let text = match count {
-                                        1 => crate::locale::text("1 comment").to_string(),
-                                        n => crate::locale::message("{n} comments", "n", &n.to_string()),
+                                        1 => crate::app::locale::text("1 comment").to_string(),
+                                        n => crate::app::locale::message("{n} comments", "n", &n.to_string()),
                                     };
                                     d.child(format!("\u{b7} {text}"))
                                 }),
@@ -1117,11 +1117,13 @@ impl Render for Issues {
                 .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(info(issue)))
                 .when(!names(issue, "assignees", "login").is_empty(), |d| {
                     let who = names(issue, "assignees", "login").join(", ");
-                    d.child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(crate::locale::message(
-                        "Assigned to {names}",
-                        "names",
-                        &who,
-                    )))
+                    d.child(
+                        div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(crate::app::locale::message(
+                            "Assigned to {names}",
+                            "names",
+                            &who,
+                        )),
+                    )
                 })
                 .child(div().my_2().child(issue["body"].as_str().unwrap_or_default().to_owned()))
                 .child(
@@ -1152,7 +1154,7 @@ impl Render for Issues {
                             Button::new("issue-browser")
                                 .small()
                                 .ghost()
-                                .label(crate::locale::text("Open in Browser"))
+                                .label(crate::app::locale::text("Open in Browser"))
                                 .on_click(cx.listener(move |this, _, window, cx| this.run(cmd::OPEN, n, window, cx))),
                         ),
                 );
@@ -1202,7 +1204,7 @@ impl Render for Issues {
             detail = detail.child(
                 div()
                     .text_color(p.fg_muted)
-                    .child(crate::locale::text("Select an issue to read its description and comments")),
+                    .child(crate::app::locale::text("Select an issue to read its description and comments")),
             );
         }
         detail = detail.children(self.comments.iter().map(|v| {

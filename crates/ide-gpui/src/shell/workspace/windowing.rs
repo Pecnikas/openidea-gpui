@@ -75,8 +75,8 @@ impl Workspace {
         let Some(project) = &self.project else { return };
         let ws = cx.weak_entity();
         let prompt = Prompt {
-            title: crate::locale::text("Rename Project").to_string(),
-            body: crate::locale::text("Project name (empty: the folder name):").to_string(),
+            title: crate::app::locale::text("Rename Project").to_string(),
+            body: crate::app::locale::text("Project name (empty: the folder name):").to_string(),
             input: Some(project.name.clone()),
             choices: vec![
                 Choice::new("Rename", move |name, _, cx| {

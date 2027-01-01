@@ -1,9 +1,9 @@
 //! The `{{ end }}` of block actions in Go templates and Helm files: finishing a block's start adds it when the file
 //! lacks one, typing it by hand replaces the added one, and Enter between the two opens a line.
 
-use crate::actions::{Out, Sel};
-use crate::editor::DocView;
-use crate::helm::action_end;
+use crate::edit::actions::{Out, Sel};
+use crate::edit::editor::DocView;
+use crate::edit::paint::helm::action_end;
 use gpui_kit::{Context, Window};
 use std::ops::Range;
 
@@ -76,7 +76,7 @@ fn nested_open(text: &str, from: usize, to: usize) -> Option<usize> {
     let mut i = from;
     while i < to {
         match bytes[i] {
-            b'"' | b'\'' | b'`' => i = crate::helm::string_end(bytes, i),
+            b'"' | b'\'' | b'`' => i = crate::edit::paint::helm::string_end(bytes, i),
             b'{' if bytes.get(i + 1) == Some(&b'{') => return Some(i),
             _ => i += 1,
         }
@@ -213,7 +213,7 @@ fn caret_of(view: &DocView, cx: &Context<DocView>) -> Option<(String, usize)> {
         return None;
     }
     let s = view.state.read(cx);
-    let sels = crate::actions::selections(s);
+    let sels = crate::edit::actions::selections(s);
     (!s.completion_menu_state().open && sels.len() == 1 && sels[0].anchor == sels[0].head)
         .then(|| (s.text().to_string(), sels[0].head))
 }
@@ -223,14 +223,14 @@ pub(crate) fn brace(view: &mut DocView, window: &mut Window, cx: &mut Context<Do
     let Some((text, caret)) = caret_of(view, cx) else { return false };
     let steps = view.state.read(cx).steps_over("}");
     let Some((out, end)) = close_block(&text, caret, steps, &view.added_ends) else { return false };
-    view.state.update(cx, |s, cx| crate::actions::apply(s, out, window, cx));
+    view.state.update(cx, |s, cx| crate::edit::actions::apply(s, out, window, cx));
     view.pending_end = end;
     true
 }
 
 pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) -> bool {
     let Some(out) = caret_of(view, cx).and_then(|(text, caret)| open_line(&text, caret)) else { return false };
-    view.state.update(cx, |s, cx| crate::actions::apply(s, out, window, cx));
+    view.state.update(cx, |s, cx| crate::edit::actions::apply(s, out, window, cx));
     true
 }
 
@@ -256,7 +256,7 @@ mod tests {
                 edited(&mut added, r.start, r.end, r.start + insert.len());
             }
             added.extend(end);
-            text = crate::actions::splice(&text, &out.edits);
+            text = crate::edit::actions::splice(&text, &out.edits);
             caret = out.sels[0].head;
         }
         format!("{}|{}", &text[..caret], &text[caret..])

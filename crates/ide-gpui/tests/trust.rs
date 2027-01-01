@@ -4,7 +4,7 @@ mod common;
 
 use common::rig_undecided;
 use gpui_kit::{Modifiers, TestAppContext};
-use ide_gpui::trust::Decision;
+use ide_gpui::app::trust::Decision;
 
 fn click(rig: &mut common::Rig, selector: &'static str) {
     rig.cx.update(|window, _| window.refresh());
@@ -107,7 +107,7 @@ fn a_restricted_project_of_a_workspace_restricts_its_window_and_the_banner_trust
             restricted: vec![members[0].clone()],
             ..Default::default()
         };
-        let data = ide_gpui::backend::Dirs::under(members[0].parent().unwrap()).data;
+        let data = ide_gpui::app::backend::Dirs::under(members[0].parent().unwrap()).data;
         std::fs::create_dir_all(&data).unwrap();
         std::fs::write(data.join("project-trust.json"), serde_json::to_vec(&decisions).unwrap()).unwrap();
     });

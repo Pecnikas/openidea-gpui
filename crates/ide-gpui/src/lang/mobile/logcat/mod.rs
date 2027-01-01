@@ -9,9 +9,9 @@
 pub mod completion;
 pub mod query;
 
-use crate::backend::Backend;
-use crate::icons;
-use crate::theme::{self, metrics};
+use crate::app::backend::Backend;
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Position};
@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::links::{self, Link};
+use crate::exec::links::{self, Link};
 
 actions!(logcat, [OlderFilter, NewerFilter, CopyLines, SelectAllLines, CompleteFilter, AcceptFilter, CloseCompletion]);
 
@@ -342,8 +342,8 @@ impl LogcatPanel {
         })
         .detach();
         let data = Backend::data_dir(cx);
-        let history = crate::session::ui_load(&data, HISTORY_KEY).unwrap_or_default();
-        let wrap = crate::session::ui_load(&data, WRAP_KEY).unwrap_or(true);
+        let history = crate::app::session::ui_load(&data, HISTORY_KEY).unwrap_or_default();
+        let wrap = crate::app::session::ui_load(&data, WRAP_KEY).unwrap_or(true);
         Self {
             focus: cx.focus_handle(),
             devices: Vec::new(),
@@ -541,8 +541,10 @@ impl LogcatPanel {
         self.mine.clear();
         let Some(root) = root else { return };
         let ids = cx.background_spawn(async move {
-            let mut ids: Vec<String> =
-                crate::android::app_modules(&root).iter().filter_map(|m| m.package().map(str::to_owned)).collect();
+            let mut ids: Vec<String> = crate::lang::mobile::android::app_modules(&root)
+                .iter()
+                .filter_map(|m| m.package().map(str::to_owned))
+                .collect();
             ids.dedup();
             ids
         });
@@ -611,14 +613,14 @@ impl LogcatPanel {
         // Another window may have remembered one since: add to what is stored, not to this window's copy.
         self.reload_history(cx);
         remember(&mut self.history, &text);
-        crate::session::ui_store(&Backend::data_dir(cx), HISTORY_KEY, &self.history);
+        crate::app::session::ui_store(&Backend::data_dir(cx), HISTORY_KEY, &self.history);
         cx.notify();
     }
 
     pub fn forget_filters(&mut self, cx: &mut Context<Self>) {
         self.history.clear();
         self.history_menu = None;
-        crate::session::ui_store(&Backend::data_dir(cx), HISTORY_KEY, &self.history);
+        crate::app::session::ui_store(&Backend::data_dir(cx), HISTORY_KEY, &self.history);
         cx.notify();
     }
 
@@ -650,7 +652,7 @@ impl LogcatPanel {
 
     /// Another window may have remembered a filter since: the history is one for all of them.
     fn reload_history(&mut self, cx: &App) {
-        self.history = crate::session::ui_load(&Backend::data_dir(cx), HISTORY_KEY).unwrap_or_default();
+        self.history = crate::app::session::ui_load(&Backend::data_dir(cx), HISTORY_KEY).unwrap_or_default();
     }
 
     fn pick_history(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -1128,13 +1130,13 @@ impl LogcatPanel {
     /// Soft-Wrap: long messages wrap, or are cut at the edge; remembered across restarts.
     pub fn set_wrap(&mut self, wrap: bool, cx: &mut Context<Self>) {
         self.wrap = wrap;
-        crate::session::ui_store(&Backend::data_dir(cx), WRAP_KEY, &wrap);
+        crate::app::session::ui_store(&Backend::data_dir(cx), WRAP_KEY, &wrap);
         self.list.remeasure();
         cx.notify();
     }
 
-    pub fn picker_rows(&self) -> Vec<crate::ctxpop::Row> {
-        use crate::ctxpop::Row as Item;
+    pub fn picker_rows(&self) -> Vec<crate::ui::ctxpop::Row> {
+        use crate::ui::ctxpop::Row as Item;
         let mut rows: Vec<Item> = self
             .devices
             .iter()
@@ -1551,7 +1553,7 @@ impl Render for LogcatPanel {
         let rows = self.picker_rows();
         let menu = self.picker.map(|at| {
             let (pick, close) = (cx.entity(), cx.entity());
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "logcat-devices",
                 at,
                 &rows,
@@ -1568,14 +1570,14 @@ impl Render for LogcatPanel {
                 cx,
             )
         });
-        let levels: Vec<crate::ctxpop::Row> = LEVELS
+        let levels: Vec<crate::ui::ctxpop::Row> = LEVELS
             .iter()
             .enumerate()
-            .map(|(i, l)| crate::ctxpop::Row::item(i, level_name(*l)).active(*l == self.level))
+            .map(|(i, l)| crate::ui::ctxpop::Row::item(i, level_name(*l)).active(*l == self.level))
             .collect();
         let level_menu = self.level_menu.map(|at| {
             let (pick, close) = (cx.entity(), cx.entity());
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "logcat-levels",
                 at,
                 &levels,
@@ -1592,13 +1594,13 @@ impl Render for LogcatPanel {
                 cx,
             )
         });
-        let mut past: Vec<crate::ctxpop::Row> =
-            self.history.iter().enumerate().map(|(i, q)| crate::ctxpop::Row::data(i, q.clone())).collect();
-        past.push(crate::ctxpop::Row::Sep);
-        past.push(crate::ctxpop::Row::item(usize::MAX, "Clear History"));
+        let mut past: Vec<crate::ui::ctxpop::Row> =
+            self.history.iter().enumerate().map(|(i, q)| crate::ui::ctxpop::Row::data(i, q.clone())).collect();
+        past.push(crate::ui::ctxpop::Row::Sep);
+        past.push(crate::ui::ctxpop::Row::item(usize::MAX, "Clear History"));
         let history_menu = self.history_menu.map(|at| {
             let (pick, close) = (cx.entity(), cx.entity());
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "logcat-history-menu",
                 at,
                 &past,
@@ -1621,22 +1623,22 @@ impl Render for LogcatPanel {
         });
         let selected = self.shown.iter().any(|r| self.is_selected(r.id));
         let row_items = vec![
-            crate::ctxpop::Row::item(0, "Copy").when(selected).hint(if cfg!(target_os = "macos") {
+            crate::ui::ctxpop::Row::item(0, "Copy").when(selected).hint(if cfg!(target_os = "macos") {
                 "\u{2318}C"
             } else {
                 "Ctrl+C"
             }),
-            crate::ctxpop::Row::item(1, "Select All").hint(if cfg!(target_os = "macos") {
+            crate::ui::ctxpop::Row::item(1, "Select All").hint(if cfg!(target_os = "macos") {
                 "\u{2318}A"
             } else {
                 "Ctrl+A"
             }),
-            crate::ctxpop::Row::Sep,
-            crate::ctxpop::Row::item(2, "Clear"),
+            crate::ui::ctxpop::Row::Sep,
+            crate::ui::ctxpop::Row::item(2, "Clear"),
         ];
         let row_menu = self.row_menu.map(|at| {
             let (pick, close) = (cx.entity(), cx.entity());
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "logcat-row-menu",
                 at,
                 &row_items,

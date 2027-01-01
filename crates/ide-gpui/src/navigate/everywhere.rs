@@ -1,10 +1,10 @@
 //! Search Everywhere: one popup over classes, files, symbols, actions and text, with a tab per kind.
 //! Web source: `src/features/search/everywhere/model.ts` (tabs, sections, limits).
 
-use crate::backend::{Backend, BackendEvent};
-use crate::lsp::Intel;
-use crate::quick::{QuickClose, QuickDown, QuickUp};
-use crate::theme::{self, metrics};
+use crate::app::backend::{Backend, BackendEvent};
+use crate::code::lsp::Intel;
+use crate::ui::quick::{QuickClose, QuickDown, QuickUp};
+use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::checkbox::Checkbox;
@@ -316,25 +316,25 @@ pub fn action_titles() -> Vec<(String, &'static str)> {
         }
     }
     let mut out = Vec::new();
-    crate::menus::menus().iter().for_each(|m| walk(m, &mut out));
+    crate::shell::menus::menus().iter().for_each(|m| walk(m, &mut out));
     out
 }
 
 /// The actions of the keymap that no menu has and that do something where the focus is (the editor's refactorings).
 fn focused_titles(window: &Window, cx: &App) -> Vec<(String, &'static str)> {
     let listed: HashSet<_> = action_titles().into_iter().map(|(_, name)| name).collect();
-    crate::keymap::keymap_actions()
+    crate::shell::keymap::keymap_actions()
         .into_iter()
         .filter(|a| !listed.contains(a.action.name()) && window.is_action_available(a.action.as_ref(), cx))
         .filter(|a| cx.build_action(a.action.name(), None).is_ok())
-        .map(|a| (crate::locale::text(a.label.trim_end_matches('\u{2026}')).to_string(), a.action.name()))
+        .map(|a| (crate::app::locale::text(a.label.trim_end_matches('\u{2026}')).to_string(), a.action.name()))
         .collect()
 }
 
 /// [`match_text`] for an action's title in the interface language, or else by its English name, with nothing to mark then.
 fn match_title(title: &str, query: &str) -> Option<(i32, Vec<usize>)> {
     match_text(title, query).or_else(|| {
-        let english = crate::locale::sources(title).iter().filter_map(|t| match_text(t, query));
+        let english = crate::app::locale::sources(title).iter().filter_map(|t| match_text(t, query));
         english.map(|(score, _)| score).max().map(|score| (score, Vec::new()))
     })
 }
@@ -419,7 +419,7 @@ struct Preview {
     first: u32,
     hit: u32,
     lines: Vec<String>,
-    styles: Vec<crate::syntax::LineStyles>,
+    styles: Vec<crate::edit::paint::syntax::LineStyles>,
 }
 
 pub struct Everywhere {
@@ -544,7 +544,7 @@ impl Everywhere {
         let read = cx.background_spawn({
             let (path, host) = (path.clone(), self.backend.host.clone());
             async move {
-                let text = crate::backend::read_text(&host, &path).unwrap_or_default();
+                let text = crate::app::backend::read_text(&host, &path).unwrap_or_default();
                 text.lines()
                     .skip(first as usize)
                     .take((line - first + PREVIEW_AFTER) as usize)
@@ -557,7 +557,7 @@ impl Everywhere {
             this.update(cx, |this, cx| {
                 if this.preview_key.as_ref() == Some(&(path.clone(), line)) {
                     let lang = path.extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-                    let styles = crate::syntax::line_styles(&lang, &lines, cx);
+                    let styles = crate::edit::paint::syntax::line_styles(&lang, &lines, cx);
                     this.preview = Some(Preview { key: (path, line), first, hit: line, lines, styles });
                     cx.notify();
                 }
@@ -752,7 +752,7 @@ impl Everywhere {
             })
             .collect();
         let listing = !section.entries.is_empty();
-        self.result = (self.tab == Tab::All).then(|| crate::calculator::calculate(&query)).flatten();
+        self.result = (self.tab == Tab::All).then(|| crate::navigate::calculator::calculate(&query)).flatten();
         let wanted = if plugins.is_some() {
             vec![Sec::Plugins]
         } else if listing {
@@ -785,7 +785,7 @@ impl Everywhere {
         }
         let backend = self.backend.clone();
         self.sections[i].searching = sec != Sec::Commands && (sec != Sec::Plugins || backend.plugins().is_some());
-        let latin = crate::typedlayout::alternative(&query, cx);
+        let latin = crate::ui::typedlayout::alternative(&query, cx);
         let off_types = self.filters.types.clone();
         let off_kinds = self.filters.kinds[usize::from(self.tab == Tab::Symbols)].clone();
         let mask = self.mask.read(cx).value().to_string();
@@ -849,10 +849,10 @@ impl Everywhere {
                 publish(self, entries, cx);
             }
             Sec::Actions => {
-                let codes = crate::settings::keymap::abbreviated(&query, cx);
+                let codes = crate::config::settings::keymap::abbreviated(&query, cx);
                 let named: HashSet<_> = match codes.is_empty() {
                     true => HashSet::new(),
-                    false => crate::keymap::keymap_actions()
+                    false => crate::shell::keymap::keymap_actions()
                         .into_iter()
                         .filter(|a| codes.contains(a.id))
                         .map(|a| a.action.name())
@@ -881,30 +881,30 @@ impl Everywhere {
                 let title = "Compare with Clipboard";
                 if self.active.is_some()
                     && let Some((score, at)) = match_text(title, &query)
-                    && crate::compare::clipboard_has_text(cx)
+                    && crate::vcs::compare::clipboard_has_text(cx)
                 {
                     let marks = marks_of(title, &at.iter().map(|&a| a as u32).collect::<Vec<_>>());
-                    hits.push((score, action_entry(title, crate::actions::CompareWithClipboard.name(), marks)));
+                    hits.push((score, action_entry(title, crate::edit::actions::CompareWithClipboard.name(), marks)));
                 }
-                for (id, name) in crate::recorder::names(cx) {
+                for (id, name) in crate::edit::recorder::names(cx) {
                     for delete in [false, true] {
                         let title = format!("{} Macro · {name}", if delete { "Delete" } else { "Play" });
-                        let code = !delete && codes.contains(&crate::settings::keymap::macro_id(id));
+                        let code = !delete && codes.contains(&crate::config::settings::keymap::macro_id(id));
                         if let Some((score, at)) = top(code).or_else(|| match_text(&title, &query)) {
                             let marks = marks_of(&title, &at.iter().map(|&a| a as u32).collect::<Vec<_>>());
-                            let action = crate::recorder::NamedMacro { id, delete };
+                            let action = crate::edit::recorder::NamedMacro { id, delete };
                             let mut entry = action_entry(&title, action.name(), marks);
                             entry.args = serde_json::to_value(action).ok();
                             hits.push((score, entry));
                         }
                     }
                 }
-                for list in crate::quicklists::lists(cx) {
-                    let title = format!("{} · {}", crate::locale::text("Quick List"), list.name);
-                    let code = codes.contains(&crate::settings::keymap::quick_list_id(&list.id));
+                for list in crate::shell::quicklists::lists(cx) {
+                    let title = format!("{} · {}", crate::app::locale::text("Quick List"), list.name);
+                    let code = codes.contains(&crate::config::settings::keymap::quick_list_id(&list.id));
                     if let Some((score, at)) = top(code).or_else(|| match_text(&title, &query)) {
                         let marks = marks_of(&title, &at.iter().map(|&a| a as u32).collect::<Vec<_>>());
-                        let action = crate::quicklists::ShowQuickList { id: list.id };
+                        let action = crate::shell::quicklists::ShowQuickList { id: list.id };
                         let mut entry = action_entry(&title, action.name(), marks);
                         entry.args = serde_json::to_value(action).ok();
                         hits.push((score, entry));
@@ -948,7 +948,7 @@ impl Everywhere {
                                 let label = format!("{} {}", e.method, e.url);
                                 Entry {
                                     marks: Vec::new(),
-                                    icon: crate::icons::file_icon_name(&rel),
+                                    icon: crate::ui::icons::file_icon_name(&rel),
                                     detail: format!("{}.{} {rel}", e.controller, e.method_name),
                                     label,
                                     path,
@@ -1002,7 +1002,10 @@ impl Everywhere {
                                     .ranges
                                     .iter()
                                     .map(|&(a, b)| {
-                                        (crate::lsp::utf16_to_byte(&m.text, a), crate::lsp::utf16_to_byte(&m.text, b))
+                                        (
+                                            crate::code::lsp::utf16_to_byte(&m.text, a),
+                                            crate::code::lsp::utf16_to_byte(&m.text, b),
+                                        )
                                     })
                                     .filter(|&(a, b)| a >= cut && b > a)
                                     .map(|(a, b)| a - cut..b - cut)
@@ -1010,7 +1013,7 @@ impl Everywhere {
                                 entries.push(Entry {
                                     label: text.chars().take(200).collect(),
                                     detail: format!("{}:{}", file.rel_path, m.line + 1),
-                                    icon: crate::icons::file_icon_name(&file.rel_path),
+                                    icon: crate::ui::icons::file_icon_name(&file.rel_path),
                                     marks,
                                     path: file.path.to_path_buf(),
                                     pos: Some(Pos::new(m.line, m.text_offset + m.ranges.first().map_or(0, |r| r.0))),
@@ -1048,7 +1051,7 @@ impl Everywhere {
                 let libraries = if outside { self.libraries.clone() } else { Vec::new() };
                 let (query, pos) = match sec {
                     Sec::Files => {
-                        let (name, pos) = crate::quick::split_location(&query);
+                        let (name, pos) = crate::ui::quick::split_location(&query);
                         (name.to_owned(), pos)
                     }
                     _ => (query, None),
@@ -1065,7 +1068,8 @@ impl Everywhere {
                             .collect(),
                         Sec::Files => {
                             let mut found =
-                                crate::quick::find_files(&host, &w, query.clone(), latin, want_files as u32).await?;
+                                crate::ui::quick::find_files(&host, &w, query.clone(), latin, want_files as u32)
+                                    .await?;
                             if !libraries.is_empty() {
                                 let roots = libraries.into_iter().map(Into::into).collect();
                                 let entries =
@@ -1082,13 +1086,13 @@ impl Everywhere {
                         _ => {
                             let filter = if sec == Sec::Classes { SymbolFilter::Types } else { SymbolFilter::All };
                             let over = if sec == Sec::Symbols { want * 2 } else { want };
-                            crate::quick::find_symbols(&host, &w, query, latin, filter, over as u32)
+                            crate::ui::quick::find_symbols(&host, &w, query, latin, filter, over as u32)
                                 .await?
                                 .into_iter()
                                 .filter(|m| (sec == Sec::Classes || !is_type(m.kind)) && !off_kinds.contains(&m.kind))
                                 .map(|m| Entry {
                                     marks: unit_marks(&m.name, &m.indices),
-                                    icon: crate::deco_ui::symbol_icon(m.kind),
+                                    icon: crate::edit::paint::deco_ui::symbol_icon(m.kind),
                                     detail: format!("{} {}", m.container.unwrap_or_default(), m.rel_path)
                                         .trim()
                                         .to_owned(),
@@ -1284,12 +1288,14 @@ impl Everywhere {
 impl Entry {
     fn build_action(&self, cx: &App) -> Option<Box<dyn Action>> {
         let name = self.action?;
-        if name == crate::recorder::NamedMacro::name_for_type() {
-            return Some(Box::new(serde_json::from_value::<crate::recorder::NamedMacro>(self.args.clone()?).ok()?));
-        }
-        if name == crate::quicklists::ShowQuickList::name_for_type() {
+        if name == crate::edit::recorder::NamedMacro::name_for_type() {
             return Some(Box::new(
-                serde_json::from_value::<crate::quicklists::ShowQuickList>(self.args.clone()?).ok()?,
+                serde_json::from_value::<crate::edit::recorder::NamedMacro>(self.args.clone()?).ok()?,
+            ));
+        }
+        if name == crate::shell::quicklists::ShowQuickList::name_for_type() {
+            return Some(Box::new(
+                serde_json::from_value::<crate::shell::quicklists::ShowQuickList>(self.args.clone()?).ok()?,
             ));
         }
         cx.build_action(name, None).ok()
@@ -1316,7 +1322,7 @@ fn file_entry(path: PathBuf, rel: String, indices: &[u32], root: &std::path::Pat
     let in_name: Vec<u32> = indices.iter().filter(|&&i| i as usize >= skip).map(|&i| i - skip as u32).collect();
     Entry {
         marks: unit_marks(&label, &in_name),
-        icon: crate::icons::file_icon_name(&label),
+        icon: crate::ui::icons::file_icon_name(&label),
         label,
         detail: rel,
         path,
@@ -1351,7 +1357,7 @@ impl Render for Everywhere {
                     .cursor_pointer()
                     .when(tab == self.tab, |d| d.bg(p.selected))
                     .when(tab != self.tab, |d| d.hover(|d| d.bg(p.hover)))
-                    .child(crate::locale::text(label))
+                    .child(crate::app::locale::text(label))
                     .on_click(cx.listener(move |this, _, window, cx| this.set_tab(tab, window, cx)))
             })
             .collect::<Vec<_>>();
@@ -1368,7 +1374,7 @@ impl Render for Everywhere {
             .tooltip(theme::tooltip("Preview"))
             .when(self.preview_on, |d| d.bg(p.selected))
             .when(!self.preview_on, |d| d.hover(|d| d.bg(p.hover)))
-            .child(crate::icons::icon("editor-preview", metrics::ICON, cx))
+            .child(crate::ui::icons::icon("editor-preview", metrics::ICON, cx))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_preview(cx)));
         let pane = self.preview_on.then(|| self.preview_pane(cx)).flatten();
         let funnel = matches!(self.tab, Tab::Files | Tab::Classes | Tab::Symbols | Tab::Text).then(|| {
@@ -1384,7 +1390,7 @@ impl Render for Everywhere {
                 .cursor_pointer()
                 .when(on || self.filter_open, |d| d.bg(p.selected))
                 .when(!on && !self.filter_open, |d| d.hover(|d| d.bg(p.hover)))
-                .child(crate::icons::icon("filter", metrics::ICON, cx))
+                .child(crate::ui::icons::icon("filter", metrics::ICON, cx))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.filter_open = !this.filter_open;
                     cx.notify();
@@ -1409,7 +1415,7 @@ impl Render for Everywhere {
                             .items_center()
                             .text_size(metrics::fs_small())
                             .text_color(p.fg_secondary)
-                            .child(crate::locale::text(sec.title()))
+                            .child(crate::app::locale::text(sec.title()))
                             .into_any_element(),
                         Row::Result => div()
                             .id(("result", i))
@@ -1424,16 +1430,16 @@ impl Render for Everywhere {
                             .cursor_pointer()
                             .when(i == this.selected, |d| d.bg(p.selected))
                             .when(i != this.selected, |d| d.hover(|d| d.bg(p.hover)))
-                            .child(crate::icons::icon("evaluate-expression", metrics::ICON, cx))
+                            .child(crate::ui::icons::icon("evaluate-expression", metrics::ICON, cx))
                             .child(
-                                crate::locale::text("Result: {}")
+                                crate::app::locale::text("Result: {}")
                                     .replace("{}", this.result.as_deref().unwrap_or_default()),
                             )
                             .child(
                                 div()
                                     .text_size(metrics::fs_small())
                                     .text_color(p.fg_secondary)
-                                    .child(crate::locale::text("Copy to Clipboard")),
+                                    .child(crate::app::locale::text("Copy to Clipboard")),
                             )
                             .on_click(cx.listener(move |this, _, window, cx| this.choose(i, window, cx)))
                             .into_any_element(),
@@ -1447,7 +1453,7 @@ impl Render for Everywhere {
                             .cursor_pointer()
                             .text_color(p.fg_secondary)
                             .when(i == this.selected, |d| d.bg(p.selected))
-                            .child(crate::locale::text("More\u{2026}"))
+                            .child(crate::app::locale::text("More\u{2026}"))
                             .on_click(cx.listener(move |this, _, window, cx| this.choose(i, window, cx)))
                             .into_any_element(),
                         Row::Entry(sec, n) => {
@@ -1458,8 +1464,9 @@ impl Render for Everywhere {
                                     HighlightStyle { font_weight: Some(FontWeight::BOLD), ..Default::default() },
                                 )
                             });
-                            let keys =
-                                e.build_action(cx).and_then(|a| crate::ctxmenu::shortcut(window, a.as_ref(), None));
+                            let keys = e
+                                .build_action(cx)
+                                .and_then(|a| crate::shell::ctxmenu::shortcut(window, a.as_ref(), None));
                             div()
                                 .id(("entry", i))
                                 .w_full()
@@ -1474,7 +1481,7 @@ impl Render for Everywhere {
                                 .overflow_hidden()
                                 .when(i == this.selected, |d| d.bg(p.selected))
                                 .when(i != this.selected, |d| d.hover(|d| d.bg(p.hover)))
-                                .child(crate::icons::icon(e.icon, metrics::ICON, cx))
+                                .child(crate::ui::icons::icon(e.icon, metrics::ICON, cx))
                                 .child(StyledText::new(e.label.clone()).with_highlights(marks))
                                 .child(
                                     div()
@@ -1574,7 +1581,7 @@ impl Render for Everywhere {
                                         .tooltip(theme::tooltip("\u{2325}N"))
                                         .child(
                                             Checkbox::new("se-non-project-box")
-                                                .label(crate::locale::text("Include non-project items"))
+                                                .label(crate::app::locale::text("Include non-project items"))
                                                 .checked(self.non_project),
                                         )
                                         .on_mouse_down(
@@ -1590,7 +1597,7 @@ impl Render for Everywhere {
                                         .debug_selector(|| "se-hint".to_owned())
                                         .text_size(metrics::fs_small())
                                         .text_color(p.fg_subtle)
-                                        .child(crate::locale::text("Type / to see commands")),
+                                        .child(crate::app::locale::text("Type / to see commands")),
                                 )
                             }),
                     )
@@ -1603,7 +1610,7 @@ impl Render for Everywhere {
                             .flex()
                             .items_center()
                             .text_color(p.fg_muted)
-                            .child(crate::locale::text("Nothing found"))
+                            .child(crate::app::locale::text("Nothing found"))
                     }))
                     .children(pane)
                     .children(popup),
@@ -1619,11 +1626,11 @@ mod tests {
 
     #[test]
     fn an_action_is_found_by_its_russian_and_its_english_name() {
-        crate::locale::set("ru");
-        let title = crate::locale::text("Agent Settings").to_string();
+        crate::app::locale::set("ru");
+        let title = crate::app::locale::text("Agent Settings").to_string();
         let found = |query: &str| match_title(&title, query).map(|(_, marks)| marks.len());
         let hits = (found("настройки"), found("agent sett"), found("nothing"));
-        crate::locale::set("en");
+        crate::app::locale::set("en");
         assert_eq!(hits, (Some(9), Some(0), None));
         assert!(match_title(&title, "agent").is_none());
     }

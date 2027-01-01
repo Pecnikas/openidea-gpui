@@ -2,10 +2,10 @@
 //! variables and the file they go to, the host (`python_move`) computes the edit for the whole project. Its warnings are
 //! confirmed first; Preview lists the changed lines.
 
-use crate::editor::DocView;
-use crate::javadlg::{Next, Preview, card_shell, next, preview_files, preview_list};
-use crate::prompt::{Choice, Level, Prompt};
-use crate::theme::{self, metrics};
+use crate::edit::editor::DocView;
+use crate::lang::jvm::java::javadlg::{Next, Preview, card_shell, next, preview_files, preview_list};
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, RopeExt as _};
@@ -66,7 +66,7 @@ impl MoveCard {
 
     fn problem(&self, cx: &App) -> Option<&'static str> {
         if self.requests {
-            return crate::httpmove::problem(&self.root, &self.file, &self.target(cx), self.chosen().len());
+            return crate::http::httpmove::problem(&self.root, &self.file, &self.target(cx), self.chosen().len());
         }
         problem(&self.file, &self.target(cx), self.chosen().len())
     }
@@ -99,10 +99,10 @@ impl DocView {
             return self.say(Level::Info, "Cannot perform refactoring. The file is read-only".into(), cx);
         }
         self.ask(
-            |host, w, _, doc, _| async move { crate::httpmove::list(&host, &w, doc).await },
+            |host, w, _, doc, _| async move { crate::http::httpmove::list(&host, &w, doc).await },
             |this, blocks, window, cx| {
                 if blocks.is_empty() {
-                    return this.say(Level::Info, crate::locale::text("The file has no requests").to_string(), cx);
+                    return this.say(Level::Info, crate::app::locale::text("The file has no requests").to_string(), cx);
                 }
                 let rows = {
                     let s = this.state.read(cx);
@@ -179,7 +179,7 @@ impl DocView {
         if requests {
             self.ask(
                 move |host, w, _, doc, _| async move {
-                    Ok(crate::httpmove::submit(&host, &w, doc, file, places, target, token).await)
+                    Ok(crate::http::httpmove::submit(&host, &w, doc, file, places, target, token).await)
                 },
                 move |this, answer, window, cx| this.move_answer(answer, preview, window, cx),
                 window,
@@ -347,7 +347,7 @@ impl DocView {
                             .flex_row()
                             .items_center()
                             .gap_1()
-                            .child(crate::icons::icon(icon, metrics::ICON, cx))
+                            .child(crate::ui::icons::icon(icon, metrics::ICON, cx))
                             .child(s.name.clone()),
                     )
                     .on_click(cx.listener(move |this, on: &bool, _, cx| {

@@ -3,7 +3,7 @@
 //! branch widget and from the notice after a push.
 
 use super::GitLab;
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -285,7 +285,7 @@ impl Render for CreateMrDialog {
         };
         let this = cx.entity();
         let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
-        crate::dialog::shield(div().id("gitlab-create-mr-scrim"), close)
+        crate::ui::dialog::shield(div().id("gitlab-create-mr-scrim"), close)
             .absolute()
             .size_full()
             .flex()

@@ -3,8 +3,8 @@
 //! tools, on this machine or in a run target. Writing a `languages.php.*` key reconfigures the language servers.
 
 use super::sdk_picker;
-use crate::locale::Note;
-use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::app::locale::Note;
+use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
@@ -107,8 +107,8 @@ fn text(draft: &Draft, key: &str, scope: PageScope) -> String {
 fn run_target(draft: &Entity<Draft>, scope: PageScope, _: &mut Window, cx: &mut App) -> AnyElement {
     let current = text(draft.read(cx), RUN_TARGET, scope);
     let mut choices = vec![
-        (String::new(), crate::locale::text("Default run target").to_string()),
-        ("local".to_owned(), crate::locale::text("Local machine").to_string()),
+        (String::new(), crate::app::locale::text("Default run target").to_string()),
+        ("local".to_owned(), crate::app::locale::text("Local machine").to_string()),
     ];
     choices.extend(targets(draft.read(cx), scope).into_iter().map(|(id, name, _)| (id, name)));
     let shown = choices.iter().find(|(id, _)| *id == current).map_or(current.clone(), |(_, name)| name.clone());
@@ -202,15 +202,15 @@ fn version(draft: &Entity<Draft>, scope: PageScope, _: &mut Window, cx: &mut App
     let (muted, danger) = (theme.muted_foreground, theme.danger);
     let (shown, color) = match &cx.default_global::<Version>().answer {
         None if matches!(what, Asked::Container(_)) => {
-            (crate::locale::text("Starting the run target's PHP…").to_string(), muted)
+            (crate::app::locale::text("Starting the run target's PHP…").to_string(), muted)
         }
-        None => (crate::locale::text("Detecting…").to_string(), muted),
+        None => (crate::app::locale::text("Detecting…").to_string(), muted),
         Some(Ok((version, Some(xdebug)))) => (
-            crate::locale::messages("PHP {version}, Xdebug {xdebug}", &[("version", version), ("xdebug", xdebug)]),
+            crate::app::locale::messages("PHP {version}, Xdebug {xdebug}", &[("version", version), ("xdebug", xdebug)]),
             muted,
         ),
         Some(Ok((version, None))) => {
-            (crate::locale::message("PHP {version}, Xdebug is not installed", "version", version), muted)
+            (crate::app::locale::message("PHP {version}, Xdebug is not installed", "version", version), muted)
         }
         Some(Err(e)) => (e.show(), danger),
     };
@@ -223,7 +223,7 @@ fn version(draft: &Entity<Draft>, scope: PageScope, _: &mut Window, cx: &mut App
         .child(
             Button::new("php-version-refresh")
                 .debug_selector(|| "php-version-refresh".into())
-                .label(crate::locale::text("Refresh"))
+                .label(crate::app::locale::text("Refresh"))
                 .small()
                 .on_click(move |_, _, cx| load(&draft, what.clone(), true, cx)),
         )

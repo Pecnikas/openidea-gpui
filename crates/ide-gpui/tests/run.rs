@@ -6,8 +6,8 @@ use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use common::{Rig, rig};
 use gpui_kit::{Entity, Modifiers, TestAppContext};
-use ide_gpui::run::Run;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::exec::run::Run;
+use ide_gpui::shell::workspace::ToolId;
 use ide_run::RunConfig;
 
 fn sh(name: &str, script: &str) -> RunConfig {
@@ -284,7 +284,7 @@ fn a_clicked_file_link_in_the_output_opens_the_file_at_its_line(cx: &mut TestApp
     let line = rig.ws.read_with(&rig.cx, |w, cx| {
         let v = w.editors().read(cx).active().unwrap().read(cx);
         let s = v.state.read(cx);
-        ide_gpui::lsp::pos_at(s.text(), s.cursor()).line
+        ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line
     });
     assert_eq!(line, 1);
 }
@@ -336,7 +336,7 @@ fn a_logged_class_links_to_its_source_and_asks_when_several_match(cx: &mut TestA
     let line = rig.ws.read_with(&rig.cx, |w, cx| {
         let v = w.editors().read(cx).active().unwrap().read(cx);
         let s = v.state.read(cx);
-        ide_gpui::lsp::pos_at(s.text(), s.cursor()).line
+        ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line
     });
     assert_eq!(line, 2);
 
@@ -618,7 +618,7 @@ fn rerunning_failed_cargo_tests_and_doctests_keeps_one_tab_and_tree(cx: &mut Tes
         wait_text(&mut rig, &run, 0, "test src/lib.rs - price");
         assert!(text(&rig, &run, 0).contains("test tests::a ... FAILED"));
         if failed == 2 {
-            rig.cx.update(|_, cx| panel.update(cx, |_, cx| cx.emit(ide_gpui::testtree::TestEvt::RerunFailed)));
+            rig.cx.update(|_, cx| panel.update(cx, |_, cx| cx.emit(ide_gpui::testing::testtree::TestEvt::RerunFailed)));
         }
     }
 }
@@ -649,14 +649,14 @@ fn a_test_run_fills_the_tree_and_a_click_shows_the_output_of_one_test(cx: &mut T
 
     let fails = ["math".to_owned(), "fails".to_owned()];
     let state = run.read_with(&rig.cx, |r, cx| r.test_state(&fails, cx));
-    assert_eq!(state, Some(ide_gpui::testtree::Status::Failed));
+    assert_eq!(state, Some(ide_gpui::testing::testtree::Status::Failed));
     assert_eq!(
         run.read_with(&rig.cx, |r, cx| r.test_state(&["adds".to_owned()], cx)),
-        Some(ide_gpui::testtree::Status::Passed)
+        Some(ide_gpui::testing::testtree::Status::Passed)
     );
 
     click(&mut rig, "test-row-fails");
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.simulate_keystrokes("cmd--");
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.row_names().len()), 1, "cmd-- collapses the tree");
     rig.cx.simulate_keystrokes("cmd-=");
@@ -808,7 +808,7 @@ fn a_finished_test_run_recolours_the_play_icons_of_open_files(cx: &mut TestAppCo
         view.read_with(cx, |v, _| v.decor.marks.nth(4, 0).is_some())
     });
     let look = |rig: &Rig, row| rig.cx.read(|cx| view.read(cx).decor.marks.run_look(row, cx).0);
-    assert_eq!(look(&rig, 4), ide_gpui::icons::GUTTER_RUN);
+    assert_eq!(look(&rig, 4), ide_gpui::ui::icons::GUTTER_RUN);
 
     let script = "echo 'test math::adds ... ok'; echo 'test math::fails ... FAILED'; \
         echo 'test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s'; exit 101";
@@ -971,9 +971,9 @@ fn the_form_browses_for_a_folder_and_files_and_writes_them_project_relative(cx: 
     let root = dunce::canonicalize(rig.project()).unwrap();
     rig.cx.update(|window, cx| {
         form.update(cx, |f, cx| {
-            f.picked(ide_gpui::run::Browse::Cwd, &root.join("sub"), window, cx);
-            f.picked(ide_gpui::run::Browse::EnvFiles, &root.join("a.env"), window, cx);
-            f.picked(ide_gpui::run::Browse::EnvFiles, &root.join("b.env"), window, cx);
+            f.picked(ide_gpui::exec::run::Browse::Cwd, &root.join("sub"), window, cx);
+            f.picked(ide_gpui::exec::run::Browse::EnvFiles, &root.join("a.env"), window, cx);
+            f.picked(ide_gpui::exec::run::Browse::EnvFiles, &root.join("b.env"), window, cx);
         });
         let f = form.read(cx);
         assert_eq!(f.cwd.read(cx).value().as_ref(), "sub");
@@ -990,7 +990,7 @@ fn saved(rig: &mut Rig, config: RunConfig) {
     });
 }
 
-fn open_form(rig: &mut Rig, blank: bool) -> Entity<ide_gpui::run::ConfigForm> {
+fn open_form(rig: &mut Rig, blank: bool) -> Entity<ide_gpui::exec::run::ConfigForm> {
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.run_bar().clone());
     rig.cx.update(|window, cx| bar.update(cx, |b, cx| b.edit(blank, window, cx)));
     rig.cx.run_until_parked();
@@ -1141,7 +1141,7 @@ fn run_toml(rig: &Rig) -> String {
     std::fs::read_to_string(rig.project().join(".openidea/run.toml")).unwrap_or_default()
 }
 
-fn rename_and_save(rig: &mut Rig, form: &Entity<ide_gpui::run::ConfigForm>, name: &str) {
+fn rename_and_save(rig: &mut Rig, form: &Entity<ide_gpui::exec::run::ConfigForm>, name: &str) {
     let run = run(rig);
     rig.cx.update(|window, cx| {
         let field = form.read(cx).name.clone();
@@ -1473,7 +1473,7 @@ fn cmd_f9_in_the_editor_builds_the_project(cx: &mut TestAppContext) {
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("cmd-f9");
     let build = rig.ws.read_with(&rig.cx, |w, _| w.build().clone());
@@ -1589,7 +1589,7 @@ fn stop_ends_a_run_of_another_configuration_than_the_selected_one(cx: &mut TestA
     assert!(rig.ws.read_with(&rig.cx, |w, cx| w.run_state(cx).2), "Stop is enabled");
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::menus::StopSelected), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::shell::menus::StopSelected), cx));
     wait_exit(&mut rig, &run, 0);
 }
 
@@ -1658,7 +1658,7 @@ fn a_run_that_only_passes_says_that_passed_tests_are_hidden_until_show_passed(cx
 fn cmd_f_on_a_reused_find_bar_focuses_it_instead_of_typing_into_the_program(cx: &mut TestAppContext) {
     let mut rig = common::rig(cx);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let run = run(&rig);
     start(&mut rig, sh("cat", "cat"));
     show_run(&mut rig);
@@ -1817,7 +1817,7 @@ fn closing_the_tab_of_a_run_that_is_still_starting_stops_its_process(cx: &mut Te
 
 #[gpui_kit::test]
 fn automatic_rerun_coalesces_saves_preserves_the_selection_and_cancels_on_disable(cx: &mut TestAppContext) {
-    use ide_gpui::backend::BackendEvent;
+    use ide_gpui::app::backend::BackendEvent;
     use std::time::Duration;
 
     let mut rig = rig(cx);
@@ -1867,7 +1867,7 @@ fn enable_automatic(rig: &mut Rig) {
 
 #[gpui_kit::test]
 fn stopping_an_automatic_rerun_drops_the_run_a_save_queued_meanwhile(cx: &mut TestAppContext) {
-    use ide_gpui::backend::BackendEvent;
+    use ide_gpui::app::backend::BackendEvent;
     use std::time::Duration;
 
     let mut rig = rig(cx);
@@ -1941,7 +1941,7 @@ fn import_preview_lists_the_settings_each_row_leaves_out(cx: &mut TestAppContext
     rig.trust();
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.cx.run_until_parked();
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::menus::ImportIdeaRuns), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::shell::menus::ImportIdeaRuns), cx));
     rig.until("the import preview", |cx| {
         overlay.read_with(cx, |o, _| o.title() == Some("Import JetBrains Run Configurations"))
     });
@@ -1972,7 +1972,8 @@ fn a_manifest_installs_its_dependencies_from_its_menu_and_the_action(cx: &mut Te
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(root.join("web/a.js"), None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::installdeps::InstallDependencies), cx));
+    rig.cx
+        .update(|window, cx| window.dispatch_action(Box::new(ide_gpui::project::installdeps::InstallDependencies), cx));
     rig.until("npm", |cx| run.read_with(cx, |r, _| (0..3).any(|i| r.tab_name(i) == Some("npm install"))));
 }
 
@@ -2057,7 +2058,7 @@ fn import_preview_can_cancel_and_select_a_sibling_without_launching_it(cx: &mut 
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     for choice in ["Cancel", "Import"] {
         rig.cx.run_until_parked();
-        rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::menus::ImportIdeaRuns), cx));
+        rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::shell::menus::ImportIdeaRuns), cx));
         rig.until("the import preview", |cx| {
             overlay.read_with(cx, |o, _| o.title() == Some("Import JetBrains Run Configurations"))
         });
@@ -2127,7 +2128,7 @@ fn sort_configurations_orders_and_saves_the_list_of_the_chosen_one(cx: &mut Test
 }
 
 /// Runs a `cargo test` whose `math::fails` failed at src/math.rs:2 and returns its tree.
-fn failed_math(rig: &mut Rig) -> Entity<ide_gpui::testtree::TestPanel> {
+fn failed_math(rig: &mut Rig) -> Entity<ide_gpui::testing::testtree::TestPanel> {
     rig.trust();
     let run = run(rig);
     let script = "echo '     Running unittests src/lib.rs (target/debug/deps/app-1)'; echo 'test math::adds ... ok'; \
@@ -2157,7 +2158,7 @@ fn right_click(rig: &mut Rig, selector: &'static str) {
 #[gpui_kit::test]
 fn navigate_with_single_click_opens_the_test_and_keeps_the_focus_in_the_tree(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[("src/math.rs", b"a\nb\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let panel = failed_math(&mut rig);
     let shown = |rig: &Rig| {
         rig.ws.read_with(&rig.cx, |w, cx| {
@@ -2207,14 +2208,14 @@ fn clear_all_in_console_clears_the_run_console_that_has_the_focus(cx: &mut TestA
     start(&mut rig, sh("out", "echo something"));
     wait_exit(&mut rig, &run, 0);
     wait_text(&mut rig, &run, 0, "something");
-    rig.cx.dispatch_action(ide_gpui::run::ClearConsole);
+    rig.cx.dispatch_action(ide_gpui::exec::run::ClearConsole);
     assert!(text(&rig, &run, 0).contains("something"), "the console has no focus");
     show_run(&mut rig);
     let view = run.read_with(&rig.cx, |r, _| r.view(0).cloned().unwrap());
     let focus = view.read_with(&rig.cx, gpui_kit::Focusable::focus_handle);
     rig.cx.update(|window, cx| window.focus(&focus, cx));
     rig.cx.run_until_parked();
-    rig.cx.dispatch_action(ide_gpui::run::ClearConsole);
+    rig.cx.dispatch_action(ide_gpui::exec::run::ClearConsole);
     assert!(!text(&rig, &run, 0).contains("something"));
 }
 
@@ -2238,14 +2239,16 @@ fn a_makefile_rule_runs_from_its_gutter_icon(cx: &mut TestAppContext) {
         cx.update(|window, _| window.refresh());
         view.read_with(cx, |v, _| v.decor.marks.run_rows() == [2])
     });
-    rig.cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::decor::icon_click(v, 2, 0, cx)));
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| ide_gpui::edit::paint::decor::icon_click(v, 2, 0, cx)));
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("run-item").is_some());
     assert!(rig.cx.debug_bounds("debug-item").is_none(), "make has no debugger");
     let lint = rig.cx.debug_bounds("run-item-lint").expect("the second goal").center();
     let config = view.read_with(&rig.cx, |v, cx| {
-        let Some((_, ide_gpui::decor::RunMenu::Target(target))) = v.decor.run_menu.clone() else { panic!("no menu") };
-        ide_gpui::decor::target_config(v, 2, &target, cx).unwrap()
+        let Some((_, ide_gpui::edit::paint::decor::RunMenu::Target(target))) = v.decor.run_menu.clone() else {
+            panic!("no menu")
+        };
+        ide_gpui::edit::paint::decor::target_config(v, 2, &target, cx).unwrap()
     });
     assert_eq!((config.command.as_str(), config.args.join(" ")), ("make", "-f tasks.mk clean".to_owned()));
     // From the keyboard: the second goal is the first row.
@@ -2293,17 +2296,17 @@ fn a_gleam_projects_main_and_tests_run_from_the_gutter(cx: &mut TestAppContext) 
         });
         let config = view.read_with(&rig.cx, |v, cx| {
             let target = v.context_target(cx).unwrap();
-            ide_gpui::decor::target_config(v, target.row, &target, cx)
+            ide_gpui::edit::paint::decor::target_config(v, target.row, &target, cx)
         });
         assert_eq!(config.map(|c| c.args.join(" ")).unwrap_or_default(), args, "{name}");
     }
 }
 
 /// The Run Targets page of the Settings window.
-fn targets_page(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::settings::pages::run_targets::TargetsView> {
-    use ide_gpui::settings::pages::{cmake::current, run_targets::TargetsView};
+fn targets_page(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::config::settings::pages::run_targets::TargetsView> {
+    use ide_gpui::config::settings::pages::{cmake::current, run_targets::TargetsView};
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    rig.cx.update(|window, cx| ide_gpui::settings::open(backend, Some("build.runTargets"), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::config::settings::open(backend, Some("build.runTargets"), window, cx));
     rig.until("the settings page", |cx| {
         cx.update(|window, cx| {
             window.refresh();
@@ -2315,7 +2318,7 @@ fn targets_page(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::settings::pages::ru
 
 #[gpui_kit::test]
 fn a_compose_target_is_added_in_settings_with_a_service_of_its_files(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::cmake::Edit;
+    use ide_gpui::config::settings::pages::cmake::Edit;
     let mut rig = common::rig_with(
         cx,
         &[(
@@ -2354,12 +2357,12 @@ fn a_compose_target_is_added_in_settings_with_a_service_of_its_files(cx: &mut Te
     page.update_in(&mut rig.cx, |v, window, cx| v.type_field("ports", "8000:80 8001:81", window, cx));
     refresh(&mut rig);
 
-    let view = rig.cx.update(|_, cx| ide_gpui::settings::dialog_view(cx)).expect("Settings is open");
+    let view = rig.cx.update(|_, cx| ide_gpui::config::settings::dialog_view(cx)).expect("Settings is open");
     let draft = view.read_with(&rig.cx, |v, _| v.draft.clone());
     let done = std::rc::Rc::new(std::cell::Cell::new(None));
     let flag = done.clone();
     rig.cx.update(|window, cx| {
-        let task = ide_gpui::settings::Draft::apply(&draft, window, cx);
+        let task = ide_gpui::config::settings::Draft::apply(&draft, window, cx);
         window.spawn(cx, async move |_| flag.set(Some(task.await))).detach();
     });
     rig.until("the settings written", |_| done.get().is_some());
@@ -2467,7 +2470,7 @@ fn a_project_detection_does_not_reach_is_loaded_or_skipped_from_its_build_file(c
         });
         view.unwrap()
     };
-    let offered = |v: &Entity<ide_gpui::editor::DocView>, cx: &mut gpui_kit::VisualTestContext| {
+    let offered = |v: &Entity<ide_gpui::edit::editor::DocView>, cx: &mut gpui_kit::VisualTestContext| {
         v.read_with(cx, |v, cx| v.unlinked.as_ref().unwrap().read(cx).offered().map(str::to_owned))
     };
     let click = |rig: &mut common::Rig, name: &'static str| {
@@ -2592,7 +2595,7 @@ fn the_main_class_field_offers_the_projects_classes(cx: &mut TestAppContext) {
     saved(&mut rig, config);
     let form = open_form(&mut rig, false);
     let offered =
-        |form: &Entity<ide_gpui::run::ConfigForm>, cx: &gpui_kit::App| form.read(cx).main_classes.names.clone();
+        |form: &Entity<ide_gpui::exec::run::ConfigForm>, cx: &gpui_kit::App| form.read(cx).main_classes.names.clone();
     // The index may still be scanning the new project: type until it answers.
     let input = form.read_with(&rig.cx, |f, _| f.texts["mainClass"].clone());
     rig.cx.update(|window, cx| {

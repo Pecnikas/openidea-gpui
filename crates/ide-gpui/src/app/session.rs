@@ -75,7 +75,7 @@ impl Session {
 }
 
 fn file(data: &Path, root: &Path) -> PathBuf {
-    data.join("sessions").join(format!("{:016x}.json", crate::recovery::hash(&root.display().to_string())))
+    data.join("sessions").join(format!("{:016x}.json", crate::app::recovery::hash(&root.display().to_string())))
 }
 
 fn check(layout: Layout, root: &Path, depth: usize) -> Option<Layout> {
@@ -173,7 +173,7 @@ pub fn ui_store<T: Serialize>(data: &Path, key: &str, value: &T) {
         let temp = file.with_extension("tmp");
         // Readable by this user only before anything is in it: it holds what was typed in the Python Console.
         std::fs::write(&temp, [])?;
-        crate::runany::owner_only(&temp);
+        crate::exec::runany::owner_only(&temp);
         std::fs::write(&temp, bytes)?;
         std::fs::rename(&temp, &file)
     });

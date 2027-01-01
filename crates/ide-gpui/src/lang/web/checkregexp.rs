@@ -2,7 +2,7 @@
 //! the expression on a sample while either is typed, in a JavaScript engine that stops a match after a time limit. An
 //! edited expression goes back to the file when the dialog closes, as one undo step.
 
-use crate::theme;
+use crate::ui::theme;
 use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -45,7 +45,7 @@ pub fn literal_at(language: &str, text: &str, at: usize) -> Option<Literal> {
         })
     };
     let language = ide_core::LanguageId::new(language);
-    crate::literals::SYNTAX.with_parsed(&language, text, &|| false, |p| find(p.tree.root_node())).ok()?
+    crate::edit::literals::SYNTAX.with_parsed(&language, text, &|| false, |p| find(p.tree.root_node())).ok()?
 }
 
 /// `source` as a literal; `None` while its text would not end where the literal does (`a\`, `[a`).
@@ -207,14 +207,17 @@ impl CheckRegExp {
                 return;
             }
             let caret = range.start + text.len();
-            let out = crate::actions::Out { edits: vec![(range, text)], sels: vec![crate::actions::Sel::caret(caret)] };
-            crate::actions::apply(s, out, window, cx);
+            let out = crate::edit::actions::Out {
+                edits: vec![(range, text)],
+                sels: vec![crate::edit::actions::Sel::caret(caret)],
+            };
+            crate::edit::actions::apply(s, out, window, cx);
         });
     }
 
     /// What the last check says, and how it is coloured.
     pub fn status(&self, p: &theme::Palette) -> (String, Hsla) {
-        use crate::locale::{message, text};
+        use crate::app::locale::{message, text};
         match &self.result {
             None => (String::new(), p.fg_muted),
             Some(Check::Match { whole: true, .. }) => (text("Matches the whole sample").to_string(), p.success),
@@ -241,7 +244,7 @@ impl Render for CheckRegExp {
         let p = *theme::palette(cx);
         let (family, size) = theme::code_font();
         let (status, color) = self.status(&p);
-        let label = |text| div().text_color(p.fg_muted).child(crate::locale::text(text));
+        let label = |text| div().text_color(p.fg_muted).child(crate::app::locale::text(text));
         let code = || div().font_family(family.clone()).text_size(px(size));
         div()
             .flex()
@@ -287,7 +290,7 @@ pub fn open(
     window.open_dialog(cx, move |d, _, _| {
         let closed = shown.clone();
         // Enter is a line of the sample.
-        d.title(crate::locale::text("Check RegExp"))
+        d.title(crate::app::locale::text("Check RegExp"))
             .on_ok(|_, _, _| false)
             .on_close(move |_, window, cx| closed.update(cx, |c, cx| c.write_back(window, cx)))
             .child(shown.clone())

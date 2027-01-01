@@ -4,11 +4,11 @@
 //! branch percentages. Editors show the shown suite as green / yellow / red stripes in the change gutter; Hide
 //! Coverage takes them away. A report collected elsewhere (CI) is imported from disk (`coverage_import`).
 
-use crate::backend::Backend;
-use crate::editor::{DocView, EditorArea};
-use crate::prompt::Level;
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
+use crate::app::backend::Backend;
+use crate::edit::editor::{DocView, EditorArea};
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::input::RopeExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -166,9 +166,9 @@ impl CovNode {
 }
 
 /// The files with local changes that still exist; `None` in a project without version control.
-pub fn changed_files(git: &crate::git::Git) -> Option<HashSet<PathBuf>> {
+pub fn changed_files(git: &crate::vcs::git::Git) -> Option<HashSet<PathBuf>> {
     let deleted = |c: &&ide_vcs::FileStatus| c.unstaged.or(c.staged) == Some(ide_vcs::ChangeKind::Deleted);
-    (git.repo == crate::git::RepoState::Repo)
+    (git.repo == crate::vcs::git::RepoState::Repo)
         .then(|| git.changes.iter().filter(|c| !deleted(c)).map(|c| c.path.0.clone()).collect())
 }
 
@@ -362,11 +362,11 @@ pub struct CoveragePanel {
 
 impl CoveragePanel {
     pub fn new(backend: Backend, editors: Entity<EditorArea>, cx: &mut Context<Self>) -> Self {
-        let sub = cx.subscribe(&editors, |this, _, _: &crate::editor::AreaEvent, cx| {
+        let sub = cx.subscribe(&editors, |this, _, _: &crate::edit::editor::AreaEvent, cx| {
             this.sync_editors(cx);
             this.follow_editor(cx);
         });
-        let option = |key| crate::session::ui_load(&backend.dirs.data, key).unwrap_or(false);
+        let option = |key| crate::app::session::ui_load(&backend.dirs.data, key).unwrap_or(false);
         let (select_opened, single_click) = (option(SELECT_OPENED), option(SINGLE_CLICK));
         Self {
             backend,
@@ -613,13 +613,13 @@ impl CoveragePanel {
         for view in views {
             let path = view.read(cx).path.clone();
             let shown = self.file_coverage(&path).map(|(id, f)| (id, f.lines.clone()));
-            view.update(cx, |v, cx| crate::decor::set_coverage(v, shown, cx));
+            view.update(cx, |v, cx| crate::edit::paint::decor::set_coverage(v, shown, cx));
         }
     }
 
     pub fn toggle_select_opened(&mut self, cx: &mut Context<Self>) {
         self.select_opened = !self.select_opened;
-        crate::session::ui_store(&self.backend.dirs.data, SELECT_OPENED, &self.select_opened);
+        crate::app::session::ui_store(&self.backend.dirs.data, SELECT_OPENED, &self.select_opened);
         self.followed = None;
         self.follow_editor(cx);
         cx.notify();
@@ -627,7 +627,7 @@ impl CoveragePanel {
 
     pub fn toggle_single_click(&mut self, cx: &mut Context<Self>) {
         self.single_click = !self.single_click;
-        crate::session::ui_store(&self.backend.dirs.data, SINGLE_CLICK, &self.single_click);
+        crate::app::session::ui_store(&self.backend.dirs.data, SINGLE_CLICK, &self.single_click);
         cx.notify();
     }
 
@@ -745,7 +745,7 @@ impl CoveragePanel {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(crate::locale::text("Save Report")),
+            prompt: Some(crate::app::locale::text("Save Report")),
         });
         cx.spawn(async move |this, cx| {
             if let Ok(Ok(Some(paths))) = chosen.await
@@ -769,16 +769,19 @@ impl CoveragePanel {
             let result = task.await;
             ws.update(cx, |w, cx| match result {
                 Err(e) => {
-                    let text =
-                        crate::locale::message("Cannot generate the coverage report: {reason}", "reason", &e.message);
+                    let text = crate::app::locale::message(
+                        "Cannot generate the coverage report: {reason}",
+                        "reason",
+                        &e.message,
+                    );
                     w.notify(Level::Error, text, cx)
                 }
                 Ok(index) => {
                     let path = index.0;
                     let shown = path.display().to_string();
-                    let text = crate::locale::message("Coverage report generated: {path}", "path", &shown);
+                    let text = crate::app::locale::message("Coverage report generated: {path}", "path", &shown);
                     let open = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
-                        if let Err(e) = crate::tree::open_with_system(&path, cx) {
+                        if let Err(e) = crate::project::tree::open_with_system(&path, cx) {
                             tracing::warn!("cannot open {}: {e}", path.display());
                         }
                     });
@@ -863,7 +866,7 @@ impl CoveragePanel {
                 .gap_1()
                 .cursor_pointer()
                 .child(label)
-                .children(arrow.map(|a| crate::icons::icon(a, px(12.), cx)))
+                .children(arrow.map(|a| crate::ui::icons::icon(a, px(12.), cx)))
                 .on_click(cx.listener(move |this, _, _, cx| this.sort_by(key, cx)))
         };
         div()
@@ -895,9 +898,9 @@ impl CoveragePanel {
     fn row(&self, n: usize, row: &Row, branches: bool, p: &theme::Palette, cx: &mut Context<Self>) -> AnyElement {
         let selected = self.selected.as_deref() == Some(row.path.as_path());
         let icon = if row.dir {
-            crate::icons::icon("folder", metrics::ICON, cx)
+            crate::ui::icons::icon("folder", metrics::ICON, cx)
         } else {
-            crate::icons::file_icon(&row.name, metrics::ICON, cx)
+            crate::ui::icons::file_icon(&row.name, metrics::ICON, cx)
         };
         let arrow = if !row.dir {
             div().w(px(12.))
@@ -905,7 +908,7 @@ impl CoveragePanel {
             let path = row.path.clone();
             div()
                 .w(px(12.))
-                .child(crate::icons::icon(if row.open { "chevron-down" } else { "chevron-right" }, px(12.), cx))
+                .child(crate::ui::icons::icon(if row.open { "chevron-down" } else { "chevron-right" }, px(12.), cx))
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, _, cx| {
@@ -999,7 +1002,7 @@ fn tool_button(id: &'static str, icon: &'static str, tip: &'static str, p: &them
         .cursor_pointer()
         .hover(|d| d.bg(p.hover))
         .tooltip(theme::tooltip(tip.to_owned()))
-        .child(crate::icons::icon(icon, metrics::ICON, cx))
+        .child(crate::ui::icons::icon(icon, metrics::ICON, cx))
 }
 
 impl Render for CoveragePanel {
@@ -1036,7 +1039,7 @@ impl Render for CoveragePanel {
                             .justify_center()
                             .rounded(metrics::control_radius())
                             .hover(|d| d.bg(p.hover))
-                            .child(crate::icons::icon("close", px(12.), cx))
+                            .child(crate::ui::icons::icon("close", px(12.), cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.close_suite(id, cx)
@@ -1153,7 +1156,7 @@ impl Render for CoveragePanel {
                     .child(measure)
                     .child(self.header(branches, &p, cx))
                     .when(rows.is_empty(), |d| {
-                        d.child(div().p_2().text_color(p.fg_muted).child(crate::locale::text(self.empty_text())))
+                        d.child(div().p_2().text_color(p.fg_muted).child(crate::app::locale::text(self.empty_text())))
                     })
                     .child(
                         div()
@@ -1220,7 +1223,7 @@ pub fn run(ws: &mut Workspace, config: RunConfig, cx: &mut Context<Workspace>) {
     let backend = ws.backend().clone();
     let prepare = config.clone();
     let plan = backend.call_trusted(cx, move |host, w| async move {
-        let config = crate::python::with_project_interpreter(&host, &w, prepare).await;
+        let config = crate::lang::py::python::with_project_interpreter(&host, &w, prepare).await;
         ops::coverage::coverage_prepare(&host, &w, config).await
     });
     cx.spawn(async move |ws, cx| {
@@ -1232,10 +1235,10 @@ pub fn run(ws: &mut Workspace, config: RunConfig, cx: &mut Context<Workspace>) {
             }
             Ok(CoveragePrepared::MissingTool { tool, message, install }) => {
                 let text = missing_text(&tool, &message, install.as_ref());
-                let install = install.map(|i| crate::toolprompt::install_config(&tool, i.command, i.args, i.cwd));
+                let install = install.map(|i| crate::code::toolprompt::install_config(&tool, i.command, i.args, i.cwd));
                 let again =
                     std::rc::Rc::new(move |w: &mut Workspace, cx: &mut Context<Workspace>| run(w, config.clone(), cx));
-                crate::toolprompt::offer_install_then(w, text, install, None, again, cx)
+                crate::code::toolprompt::offer_install_then(w, text, install, None, again, cx)
             }
             Ok(CoveragePrepared::Ready { launch, report, .. }) => {
                 let (panel, weak) = (w.coverage(), cx.entity().downgrade());

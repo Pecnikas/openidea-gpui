@@ -2,7 +2,7 @@
 //! deletion staged, asked first or silently, as the settings say.
 
 use super::Git;
-use crate::prompt::{Choice, Prompt};
+use crate::ui::prompt::{Choice, Prompt};
 use gpui_kit::*;
 use ide_host::ops;
 use ide_vcs::{ChangeKind, VcsKind};
@@ -25,7 +25,7 @@ impl Git {
         }
         let root = self.project_root(cx);
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let confirmation = crate::backend::effective_settings(&host, &w).vcs.confirmation;
+            let confirmation = crate::app::backend::effective_settings(&host, &w).vcs.confirmation;
             let policy = if created { confirmation.on_create } else { confirmation.on_delete };
             if !matches!(policy.as_str(), "ask" | "silently") {
                 return Ok((policy, Vec::new(), Vec::new()));
@@ -139,7 +139,7 @@ impl Git {
         let (title, body, action) = if created {
             ("Add to Git", format!("Add {name} to Git?"), "Add")
         } else if *subversion {
-            let body = crate::locale::message("Remove {name} from Subversion?", "name", &name);
+            let body = crate::app::locale::message("Remove {name} from Subversion?", "name", &name);
             ("Remove from Subversion", body, "Remove")
         } else {
             ("Stage the Deletion", format!("Stage the deletion of {name}?"), "Stage")

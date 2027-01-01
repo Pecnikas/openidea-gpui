@@ -5,7 +5,7 @@
 
 mod table;
 
-use crate::theme;
+use crate::ui::theme;
 use gpui_kit::{
     AnyElement, App, AssetSource, Global, IntoElement, Pixels, RenderOnce, SharedString, Styled, Window, img, px, svg,
 };
@@ -40,12 +40,12 @@ impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
         match Embedded::get(path).or_else(|| Embedded::get(kit_replacement(path)?)) {
             Some(file) => Ok(Some(file.data)),
-            None => crate::breakpoints::Assets.load(path),
+            None => crate::debugger::breakpoints::Assets.load(path),
         }
     }
 
     fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
-        crate::breakpoints::Assets.list(path)
+        crate::debugger::breakpoints::Assets.list(path)
     }
 }
 
@@ -74,7 +74,7 @@ pub struct IconChild(pub String);
 
 impl RenderOnce for IconChild {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        icon(&self.0, crate::theme::metrics::ICON, cx)
+        icon(&self.0, crate::ui::theme::metrics::ICON, cx)
     }
 }
 
@@ -322,13 +322,13 @@ mod tests {
             assert!(Embedded::get(f).is_some(), "{f}");
         }
         let italic = Embedded::get("fonts/InterVariable-Italic.ttf").unwrap().data;
-        let family = crate::theme::UI_ITALIC_FONT.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
+        let family = crate::ui::theme::UI_ITALIC_FONT.encode_utf16().flat_map(u16::to_be_bytes).collect::<Vec<u8>>();
         assert!(italic.windows(family.len()).any(|w| w == family.as_slice()));
     }
 
     #[test]
     fn every_tool_window_has_its_icon() {
-        for tool in crate::workspace::ToolId::ALL {
+        for tool in crate::shell::workspace::ToolId::ALL {
             assert!(known(tool.icon()), "{tool:?}");
         }
     }
@@ -390,14 +390,18 @@ mod tests {
     #[test]
     fn no_kit_icon_path_is_left_in_the_sources() {
         let skip = ["breakpoints.rs", "hints.rs", "icons.rs"];
-        for entry in std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap() {
-            let path = entry.unwrap().path();
-            let name = path.file_name().unwrap().to_string_lossy().to_string();
-            if !name.ends_with(".rs") || skip.contains(&name.as_str()) {
-                continue;
+        let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if name.ends_with(".rs") && !skip.contains(&name.as_str()) {
+                    let text = std::fs::read_to_string(&path).unwrap();
+                    assert!(!text.contains("\"icons/"), "{name} uses a kit icon");
+                }
             }
-            let text = std::fs::read_to_string(&path).unwrap();
-            assert!(!text.contains("\"icons/"), "{name} uses a kit icon");
         }
         for path in [
             GUTTER_IMPLEMENTED,

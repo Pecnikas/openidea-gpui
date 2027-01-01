@@ -3,17 +3,17 @@
 //! tree reads the records; the console hides them. Jest and Vitest print their own JSON report instead
 //! ([`ReportParser`]).
 
-use crate::links::FileTarget;
-use crate::testtree::{ANSI, Event, LineParser, Status};
+use crate::exec::links::FileTarget;
+use crate::testing::testtree::{ANSI, Event, LineParser, Status};
 use base64::Engine as _;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 pub const MARK: &str = "@@openidea:test@@";
 
-const NODE_TEST_REPORTER: &str = include_str!("../data/nodeTestReporter.js");
-const MOCHA_HOOK: &str = include_str!("../data/mochaHook.js");
-const JASMINE_HOOK: &str = include_str!("../data/jasmineHook.js");
+const NODE_TEST_REPORTER: &str = include_str!("../../../data/nodeTestReporter.js");
+const MOCHA_HOOK: &str = include_str!("../../../data/mochaHook.js");
+const JASMINE_HOOK: &str = include_str!("../../../data/jasmineHook.js");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Runner {

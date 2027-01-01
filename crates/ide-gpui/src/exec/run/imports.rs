@@ -11,7 +11,7 @@ impl Run {
     pub fn offer_idea_import(&mut self, cx: &mut Context<Self>) {
         let Some((root, true)) = self.key.clone() else { return };
         let data = self.backend.dirs.data.clone();
-        let mut offered: Vec<PathBuf> = crate::session::ui_load(&data, OFFERED).unwrap_or_default();
+        let mut offered: Vec<PathBuf> = crate::app::session::ui_load(&data, OFFERED).unwrap_or_default();
         if offered.contains(&root) {
             return;
         }
@@ -27,7 +27,7 @@ impl Run {
                 }
                 offered.push(root);
                 offered.drain(..offered.len().saturating_sub(MAX_OFFERED));
-                crate::session::ui_store(&data, OFFERED, &offered);
+                crate::app::session::ui_store(&data, OFFERED, &offered);
                 let run = cx.weak_entity();
                 let import = move |window: &mut Window, cx: &mut App| {
                     run.update(cx, |r, cx| r.import_idea(window, cx)).ok();
@@ -39,7 +39,7 @@ impl Run {
                 r.workspace
                     .update(cx, |w, cx| {
                         let overlay = w.overlay().clone();
-                        overlay.update(cx, |o, cx| o.offer(crate::prompt::Level::Info, text, actions, cx))
+                        overlay.update(cx, |o, cx| o.offer(crate::ui::prompt::Level::Info, text, actions, cx))
                     })
                     .ok();
             })
@@ -206,7 +206,7 @@ impl Run {
         };
         let prompt = Prompt {
             title: "CMake Install".into(),
-            body: crate::locale::message("cmake {args}\nOptional install prefix", "args", &config.args.join(" ")),
+            body: crate::app::locale::message("cmake {args}\nOptional install prefix", "args", &config.args.join(" ")),
             input: Some(prefix.unwrap_or_default()),
             choices: vec![choice(false).primary(), choice(true), Choice::cancel()],
         };

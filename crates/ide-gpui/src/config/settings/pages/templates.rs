@@ -3,10 +3,10 @@
 //! staged in the dialog's [`Draft`] until Apply like every other option; the editor reads the file
 //! again at the next expansion.
 
-use crate::locale::text as tr;
-use crate::settings::{Draft, Opt, PageSpec, Section, groups};
-use crate::templates::{self as t, Live};
-use crate::theme::metrics;
+use crate::app::locale::text as tr;
+use crate::config::settings::{Draft, Opt, PageSpec, Section, groups};
+use crate::edit::templates::templates::{self as t, Live};
+use crate::ui::theme::metrics;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -255,7 +255,7 @@ impl LiveTemplatesView {
 
 impl Render for LiveTemplatesView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = *crate::theme::palette(cx);
+        let p = *crate::ui::theme::palette(cx);
         let (border, muted, selected_bg, hover) = (p.border, p.fg_muted, p.selected, p.hover);
         let needle = self.filter.read(cx).value().to_lowercase();
         let all = self.templates(cx);
@@ -289,7 +289,7 @@ impl Render for LiveTemplatesView {
                             .debug_selector(move || key.clone())
                             .ghost()
                             .xsmall()
-                            .child(crate::icons::icon(
+                            .child(crate::ui::icons::icon(
                                 if folded { "chevron-right" } else { "chevron-down" },
                                 px(12.),
                                 cx,

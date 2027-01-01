@@ -2,13 +2,13 @@
 //! working tree, the selected file's diff below them, and Get, which gives the selected files the content they
 //! have in the revision.
 
-use crate::backend::Backend;
-use crate::difftab::{ChainFile, DiffTab, WORKING_TREE};
-use crate::git::Git;
-use crate::locale;
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::app::backend::Backend;
+use crate::app::locale;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
+use crate::vcs::difftab::{ChainFile, DiffTab, WORKING_TREE};
+use crate::vcs::git::Git;
 use gpui_kit::base::actions::Confirm;
 use gpui_kit::base::input::{MoveDown, MoveUp};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -474,7 +474,7 @@ impl BranchCompareDialog {
             .cursor_pointer()
             .when(on, |d| d.bg(p.selected))
             .when(!on, |d| d.hover(|d| d.bg(p.hover)))
-            .child(crate::icons::file_icon(name, metrics::ICON, cx))
+            .child(crate::ui::icons::file_icon(name, metrics::ICON, cx))
             .child(div().flex_none().text_color(color).child(name.to_owned()))
             .child(div().flex_1().min_w_0().truncate().text_color(p.fg_muted).child(match &row.change.old_path {
                 Some(old) => format!("{dir}  \u{2190} {old}"),

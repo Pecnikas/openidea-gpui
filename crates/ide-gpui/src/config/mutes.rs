@@ -1,8 +1,8 @@
 //! "Don't Show Again" of the balloons that come back with every project or start: the muted ones, everywhere or for one
 //! project. Kept in the app data of this computer, never in the project's shared settings.
 
-use crate::backend::Backend;
-use crate::prompt::{Level, Overlay};
+use crate::app::backend::Backend;
+use crate::ui::prompt::{Level, Overlay};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

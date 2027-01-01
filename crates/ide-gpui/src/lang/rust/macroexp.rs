@@ -2,10 +2,10 @@
 //! popup below it with the code coloured, Copy and Open in Scratch File. The close button, Escape or a move of the
 //! caret closes it; a place without a macro says so instead.
 
-use crate::editor::DocView;
-use crate::prompt::Level;
-use crate::syntax::LineStyles;
-use crate::theme;
+use crate::edit::editor::DocView;
+use crate::edit::paint::syntax::LineStyles;
+use crate::ui::prompt::Level;
+use crate::ui::theme;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::*;
@@ -58,7 +58,7 @@ pub fn expand(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>
                 return this.say(Level::Info, "No macro to expand at the caret".into(), cx);
             };
             let lines: Vec<String> = found.expansion.lines().map(str::to_owned).collect();
-            let styles = crate::syntax::line_styles("rust", &lines, cx);
+            let styles = crate::edit::paint::syntax::line_styles("rust", &lines, cx);
             this.macros.shown = Some(Shown { name: found.name, text: found.expansion, styles, at });
             cx.notify();
         },
@@ -162,7 +162,7 @@ pub fn view(view: &mut DocView, cx: &mut Context<DocView>) -> Option<AnyElement>
                 .rounded(theme::metrics::control_radius())
                 .hover(|d| d.bg(p.toolbar_hover))
                 .tooltip(theme::tooltip("Close"))
-                .child(crate::icons::icon("close", px(12.), cx))
+                .child(crate::ui::icons::icon("close", px(12.), cx))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.macros.close();
                     cx.notify();

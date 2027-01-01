@@ -12,8 +12,8 @@ mod common;
 
 use common::{Rig, rig};
 use gpui_kit::{Entity, Focusable as _, Modifiers, TestAppContext, point, px};
-use ide_gpui::run::Run;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::exec::run::Run;
+use ide_gpui::shell::workspace::ToolId;
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 
@@ -221,8 +221,8 @@ fn debug_session_stopped(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn no_project(cx: &mut TestAppContext) {
     use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
-    use ide_gpui::backend::{Backend, Dirs};
-    use ide_gpui::workspace::Workspace;
+    use ide_gpui::app::backend::{Backend, Dirs};
+    use ide_gpui::shell::workspace::Workspace;
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().to_path_buf();

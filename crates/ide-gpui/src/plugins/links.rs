@@ -3,7 +3,7 @@
 
 use super::ui::{self, RunCommand};
 use super::when;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
 use futures::FutureExt as _;
 use gpui_kit::component::LinkOpener;
 use gpui_kit::*;
@@ -86,7 +86,7 @@ pub fn open(url: &str, workspace: Option<&WeakEntity<Workspace>>, cx: &mut App) 
 }
 
 /// The commands that may open `url`: the closest host first, then the longest path.
-fn handlers(url: &str, backend: &crate::backend::Backend, cx: &App) -> Vec<RunCommand> {
+fn handlers(url: &str, backend: &crate::app::backend::Backend, cx: &App) -> Vec<RunCommand> {
     let declared = ui::declarations(ide_host::plugins::ui_points::URL_HANDLERS, &backend.window, cx);
     let Some(link) = Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https")) else {
         return Vec::new();

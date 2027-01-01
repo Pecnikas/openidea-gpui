@@ -2,10 +2,10 @@
 //! resolves for one configuration, the artifacts that come in different versions marked as conflicts, a search box and a
 //! conflicts-only filter, and a jump to where the build script (or the version catalog) declares a dependency.
 
-use crate::backend::Backend;
-use crate::icons;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::app::backend::Backend;
+use crate::shell::workspace::Workspace;
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -289,7 +289,7 @@ impl DepAnalyzer {
             }
         })
         .detach();
-        let show_group_id = crate::session::ui_load(&backend.dirs.data, SHOW_GROUP_ID_KEY).unwrap_or(true);
+        let show_group_id = crate::app::session::ui_load(&backend.dirs.data, SHOW_GROUP_ID_KEY).unwrap_or(true);
         let mut this = Self {
             workspace,
             backend,
@@ -348,7 +348,7 @@ impl DepAnalyzer {
     /// Show GroupId, on by default: off, the rows leave out the group. Kept for every analyzer.
     pub fn set_show_group_id(&mut self, on: bool, cx: &mut Context<Self>) {
         self.show_group_id = on;
-        crate::session::ui_store(&self.backend.dirs.data, SHOW_GROUP_ID_KEY, &on);
+        crate::app::session::ui_store(&self.backend.dirs.data, SHOW_GROUP_ID_KEY, &on);
         cx.notify();
     }
 
@@ -576,15 +576,15 @@ impl Render for DepAnalyzer {
                 .into_any_element(),
         };
         let menu = self.menu.map(|at| {
-            let rows: Vec<crate::ctxpop::Row> = self
+            let rows: Vec<crate::ui::ctxpop::Row> = self
                 .configurations()
                 .iter()
                 .enumerate()
-                .map(|(i, c)| crate::ctxpop::Row::data(i, c.clone()).active(*c == self.configuration))
+                .map(|(i, c)| crate::ui::ctxpop::Row::data(i, c.clone()).active(*c == self.configuration))
                 .collect();
             let list = self.configurations();
             let (pick, close) = (cx.entity(), cx.entity());
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "deps-configurations",
                 at,
                 &rows,

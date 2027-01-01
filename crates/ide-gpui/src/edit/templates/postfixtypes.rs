@@ -162,7 +162,7 @@ pub fn binds_looser_than_comparison(expression: &str) -> bool {
 /// The kind of `expression`, one of [`KINDS`], when its text tells.
 pub fn kind(expression: &str, language: &str) -> Option<&'static str> {
     if language == "php" {
-        return crate::phppostfix::kind(expression);
+        return crate::lang::php::phppostfix::kind(expression);
     }
     let mut s = expression.trim();
     let shape = loop {
@@ -189,7 +189,7 @@ pub fn kind(expression: &str, language: &str) -> Option<&'static str> {
     if NUMBER.is_match(s) {
         return Some("number");
     }
-    if is_function(s, crate::templates::c_family(language)) {
+    if is_function(s, crate::edit::templates::templates::c_family(language)) {
         return Some("function");
     }
     if s.strip_prefix("new").is_some_and(|r| r.starts_with([' ', '\t', '\n', '['])) && shape.last().is_some() {

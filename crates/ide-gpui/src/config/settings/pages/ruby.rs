@@ -4,8 +4,8 @@
 //! RuboCop comes from. Writing the interpreter restarts ruby-lsp on it.
 
 use super::sdk_picker;
-use crate::locale::Note;
-use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::app::locale::Note;
+use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::*;
@@ -143,10 +143,10 @@ fn servers(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App) ->
     let used = in_use(&tools).map(|t| t.name.clone());
     let rows = SERVERS.iter().filter_map(|n| tools.iter().find(|t| t.name == *n)).enumerate().map(|(i, t)| {
         let status = match t.status {
-            ToolStatus::Missing => crate::locale::text("Not installed").to_string(),
+            ToolStatus::Missing => crate::app::locale::text("Not installed").to_string(),
             _ => match t.version.as_deref() {
-                Some(v) => crate::locale::message("Installed, version {version}", "version", v),
-                None => crate::locale::text("Installed").to_string(),
+                Some(v) => crate::app::locale::message("Installed, version {version}", "version", v),
+                None => crate::app::locale::text("Installed").to_string(),
             },
         };
         let label = if t.status == ToolStatus::Missing { "Install" } else { "Reinstall" };
@@ -158,13 +158,13 @@ fn servers(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App) ->
             .gap_2()
             .child(div().w(px(140.)).child(t.display_name.clone()))
             .child(div().flex_1().text_color(muted).child(if used.as_deref() == Some(t.name.as_str()) {
-                crate::locale::message("{status} · in use", "status", &status)
+                crate::app::locale::message("{status} · in use", "status", &status)
             } else {
                 status
             }))
             .child(
                 Button::new(("ruby-server-install", i))
-                    .label(crate::locale::text(if busy { "Installing…" } else { label }))
+                    .label(crate::app::locale::text(if busy { "Installing…" } else { label }))
                     .small()
                     .ghost()
                     .disabled(installing.is_some() || !t.can_install)
@@ -185,7 +185,7 @@ fn rubocop(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App) ->
     let root = backend.host.project(&backend.window).ok().map(|p| p.root.clone());
     div()
         .text_color(cx.theme().muted_foreground)
-        .child(crate::locale::text(rubocop_source(root.as_deref())))
+        .child(crate::app::locale::text(rubocop_source(root.as_deref())))
         .into_any_element()
 }
 

@@ -3,7 +3,7 @@
 //! own colour (File Color in its menu) is a scope named after the file plus an entry in front, as the
 //! web's `platform/fileColors.ts` keeps them.
 
-use crate::backend::Backend;
+use crate::app::backend::Backend;
 use gpui_kit::{App, Global, Hsla};
 use ide_core::settings::{FileColor, FileColorSettings, NamedScope, Settings};
 use ide_search::{ScopeContext, ScopePattern};
@@ -39,7 +39,7 @@ pub fn css(color: &str) -> Option<Hsla> {
     let name = color.trim().to_lowercase();
     match PALETTE.iter().find(|(n, _)| *n == name) {
         Some((_, rgb)) => Some(gpui_kit::rgb(*rgb).into()),
-        None if name.len() == 7 && name.starts_with('#') => crate::theme::css_color(&name),
+        None if name.len() == 7 && name.starts_with('#') => crate::ui::theme::css_color(&name),
         None => None,
     }
 }

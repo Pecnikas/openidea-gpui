@@ -2,9 +2,9 @@
 //! fits, inserted as a snippet whose tab stops walk the values left to fill. One overload applies at once; several are
 //! listed to pick from.
 
-use crate::editor::DocView;
-use crate::prompt::Level;
-use crate::templates::{Entry, Row};
+use crate::edit::editor::DocView;
+use crate::edit::templates::templates::{Entry, Row};
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_lsp::types::KotlinFill;
 
@@ -40,7 +40,7 @@ impl DocView {
     pub fn apply_fills(&mut self, fills: Vec<KotlinFill>, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.state.read(cx).text().clone();
         // Every overload of one call inserts at the same place, so one end serves them all.
-        let Some(end) = fills.first().map(|f| crate::lsp::offset_of(&text, f.range.end)) else { return };
+        let Some(end) = fills.first().map(|f| crate::code::lsp::offset_of(&text, f.range.end)) else { return };
         let mut rows: Vec<Row> = fills
             .into_iter()
             .map(|f| Row {
@@ -48,7 +48,7 @@ impl DocView {
                 description: String::new(),
                 typed: String::new(),
                 boost: 0,
-                from: end - crate::lsp::offset_of(&text, f.range.start),
+                from: end - crate::code::lsp::offset_of(&text, f.range.start),
                 snippet: f.snippet,
                 postfix: false,
             })
@@ -71,8 +71,8 @@ impl DocView {
                 template: false,
             })
             .collect();
-        crate::ctxpop::preselect(crate::tplui::MENU, 0, cx);
-        self.surround = Some(crate::tplui::Surround {
+        crate::ui::ctxpop::preselect(crate::edit::templates::tplui::MENU, 0, cx);
+        self.surround = Some(crate::edit::templates::tplui::Surround {
             at: point(at.origin.x, at.origin.y + at.size.height),
             entries,
             range: end..end,

@@ -1,6 +1,6 @@
 //! The run configuration chooser's rows and the order of the saved configurations.
 
-use crate::runtypes;
+use crate::exec::runtypes;
 use ide_run::RunConfig;
 
 /// The configurations of one type in the chooser.

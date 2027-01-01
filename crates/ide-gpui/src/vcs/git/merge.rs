@@ -4,13 +4,13 @@
 
 use super::mergesync::Scrolls;
 use super::{Git, RepoState};
-use crate::actions::{Out, Sel};
-use crate::ctxpop;
-use crate::decor::BraceMarks;
-use crate::difftab::{DiffTab, NextChange, PreviousChange};
-use crate::indent::Indent;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::theme::{self, metrics};
+use crate::edit::actions::{Out, Sel};
+use crate::edit::indent::Indent;
+use crate::edit::paint::decor::BraceMarks;
+use crate::ui::ctxpop;
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::theme::{self, metrics};
+use crate::vcs::difftab::{DiffTab, NextChange, PreviousChange};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{
@@ -321,7 +321,7 @@ impl ConflictsDialog {
     pub fn new(git: Entity<Git>, cx: &mut Context<Self>) -> Self {
         cx.observe(&git, |_, _, cx| cx.notify()).detach();
         let data = git.read(cx).backend().dirs.data.clone();
-        let resolve_imports = crate::session::ui_load(&data, RESOLVE_IMPORTS).unwrap_or(false);
+        let resolve_imports = crate::app::session::ui_load(&data, RESOLVE_IMPORTS).unwrap_or(false);
         Self {
             git,
             open: false,
@@ -363,7 +363,7 @@ impl ConflictsDialog {
     pub fn top_lines(&self, cx: &App) -> [usize; 3] {
         let line = |s: &Entity<EditorState>| {
             let s = s.read(cx);
-            crate::difftab::panes::line_at(s, s.target_scroll_y_f64()).0
+            crate::vcs::difftab::panes::line_at(s, s.target_scroll_y_f64()).0
         };
         self.loaded.as_ref().map(|l| [&l.yours, &l.result, &l.theirs].map(line)).unwrap_or_default()
     }
@@ -472,8 +472,8 @@ impl ConflictsDialog {
                             let backend = this.git.read(cx).backend();
                             let settings = ide_host::ops::project::settings_get(&backend.host, &backend.window);
                             let language = language.as_ref().map_or("plaintext", |l| l.as_str());
-                            let known = crate::indent::convention(&backend.host, language);
-                            crate::indent::effective(&settings, language, known, editorconfig.as_ref(), None)
+                            let known = crate::edit::indent::convention(&backend.host, language);
+                            crate::edit::indent::effective(&settings, language, known, editorconfig.as_ref(), None)
                         };
                         let java = path.extension().is_some_and(|e| e == "java");
                         let held = Held::of(&versions);
@@ -608,7 +608,7 @@ impl ConflictsDialog {
             let (range, insert) = difference(&text, next);
             let caret = Sel { anchor: range.start, head: range.start };
             let out = Out { edits: vec![(range, insert.to_owned())], sels: vec![caret] };
-            result.update(cx, |r, cx| crate::actions::apply(r, out, window, cx));
+            result.update(cx, |r, cx| crate::edit::actions::apply(r, out, window, cx));
         }
         // Undo works right after a button of the toolbar.
         result.update(cx, |r, cx| r.focus(window, cx));
@@ -644,7 +644,7 @@ impl ConflictsDialog {
         let Some(from) = found.map(|b| b.from) else { return };
         result.update(cx, |r, cx| {
             r.set_selected_range(from..from, cx);
-            crate::editor::reveal_caret(r, cx);
+            crate::edit::editor::reveal_caret(r, cx);
             r.focus(window, cx);
         });
         cx.notify();
@@ -657,7 +657,7 @@ impl ConflictsDialog {
         let yours = l.versions.ours.clone().unwrap_or_default();
         let theirs = l.versions.theirs.clone().unwrap_or_default();
         let result = self.text(cx);
-        let name = |source: &str| crate::locale::text(source).to_string();
+        let name = |source: &str| crate::app::locale::text(source).to_string();
         let (your, their) = (name("Your version"), name("Their version"));
         let (sides, names) = match what {
             Comparison::YoursResult => ((yours, result), (your, name("Result"))),
@@ -725,7 +725,7 @@ impl ConflictsDialog {
     pub fn optimize_imports(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(l) = &self.loaded else { return };
         if !l.java {
-            self.notice = Some(crate::locale::text("Apply the result to optimize its imports.").to_string());
+            self.notice = Some(crate::app::locale::text("Apply the result to optimize its imports.").to_string());
             return cx.notify();
         }
         let text = self.text(cx);
@@ -733,7 +733,7 @@ impl ConflictsDialog {
             self.replace(&next, window, cx);
         }
         let notice = "Unused imports can be removed only after the result is applied.";
-        self.notice = Some(crate::locale::text(notice).to_string());
+        self.notice = Some(crate::app::locale::text(notice).to_string());
         cx.notify();
     }
 
@@ -744,7 +744,7 @@ impl ConflictsDialog {
     /// Resolve Conflicts in Import Statements, remembered for the next files; on, the shown one follows at once.
     pub fn set_resolve_imports(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.resolve_imports = on;
-        crate::session::ui_store(&self.git.read(cx).backend().dirs.data, RESOLVE_IMPORTS, &on);
+        crate::app::session::ui_store(&self.git.read(cx).backend().dirs.data, RESOLVE_IMPORTS, &on);
         let next = on.then(|| super::javaimports::resolve(&self.text(cx))).flatten();
         if let (Some(next), true) = (next, self.loaded.as_ref().is_some_and(|l| l.java)) {
             self.replace(&next, window, cx);
@@ -762,7 +762,7 @@ impl ConflictsDialog {
         let Some(l) = &self.loaded else { return };
         let text = self.text(cx);
         if !self.blocks(&text).is_empty() {
-            self.notice = Some(crate::locale::text("Resolve the conflicts to reformat the result.").to_string());
+            self.notice = Some(crate::app::locale::text("Resolve the conflicts to reformat the result.").to_string());
             return cx.notify();
         }
         let (path, result, generation) = (l.path.clone(), l.result.clone(), self.generation);
@@ -788,14 +788,14 @@ impl ConflictsDialog {
                     Ok(mut edits) => {
                         result.update(cx, |state, cx| {
                             let selected = state.selected_range();
-                            let at = |pos| crate::lsp::offset_of(state.text(), pos);
+                            let at = |pos| crate::code::lsp::offset_of(state.text(), pos);
                             if !selected.is_empty() {
                                 edits
                                     .retain(|e| at(e.range.start) >= selected.start && at(e.range.end) <= selected.end);
                             }
-                            crate::editor::apply_text_edits(state, &edits, &[], window, cx);
+                            crate::edit::editor::apply_text_edits(state, &edits, &[], window, cx);
                         });
-                        crate::editor::formatted_message(crate::editor::formatted_lines(&edits))
+                        crate::edit::editor::formatted_message(crate::edit::editor::formatted_lines(&edits))
                     }
                     Err(e) => e.message,
                 };
@@ -826,7 +826,7 @@ impl ConflictsDialog {
         let me = cx.entity();
         let prompt = Prompt {
             title: "Apply with Conflict Markers?".into(),
-            body: crate::locale::message(
+            body: crate::app::locale::message(
                 "The result has lines that look like conflict markers: {lines}. Apply saves them in the file and marks it resolved.",
                 "lines",
                 &listed(&leftovers),
@@ -891,14 +891,16 @@ impl ConflictsDialog {
                     .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx))),
             )
         };
-        let text = crate::locale::text;
+        let text = crate::app::locale::text;
         // The keys of the dialog: a diff has others for the same actions.
-        let tip = |label: &str, action: &dyn Action| match crate::ctxmenu::shortcut(window, action, Some(&self.focus)) {
-            Some(keys) => format!("{} ({keys})", text(label)),
-            None => text(label).to_string(),
-        };
+        let tip =
+            |label: &str, action: &dyn Action| match crate::shell::ctxmenu::shortcut(window, action, Some(&self.focus))
+            {
+                Some(keys) => format!("{} ({keys})", text(label)),
+                None => text(label).to_string(),
+            };
         let icon = |id: &'static str, name, tip: String, enabled: bool, run: Run, cx: &mut Context<Self>| {
-            crate::find::icon_button(id, name, tip, false, cx)
+            crate::edit::find::icon_button(id, name, tip, false, cx)
                 .debug_selector(move || id.to_owned())
                 .when(!enabled, |el| el.opacity(0.4))
                 .when(enabled, |el| el.on_click(cx.listener(move |this, _, window, cx| run(this, window, cx))))
@@ -967,7 +969,7 @@ impl ConflictsDialog {
                 d.child(tagged(
                     "merge-optimize-imports",
                     label("merge-optimize-imports", "Optimize Imports")
-                        .tooltip(tip("Optimize Imports", &crate::actions::OptimizeImports)),
+                        .tooltip(tip("Optimize Imports", &crate::edit::actions::OptimizeImports)),
                     true,
                     Self::optimize_imports,
                     cx,
@@ -1011,8 +1013,8 @@ impl ConflictsDialog {
                         .readonly(readonly)
                         .h(relative(1.))
                         .bordered(false)
-                        .text_size(crate::viewopts::code_size())
-                        .line_height(crate::viewopts::code_line_height()),
+                        .text_size(crate::shell::viewopts::code_size())
+                        .line_height(crate::shell::viewopts::code_line_height()),
                 ),
             )
     }
@@ -1047,11 +1049,11 @@ fn comparison(
                         Button::new("merge-compare-back")
                             .ghost()
                             .small()
-                            .label(crate::locale::text("Back to Merge"))
+                            .label(crate::app::locale::text("Back to Merge"))
                             .on_click(cx.listener(|this, _, window, cx| this.stop_comparing(window, cx))),
                     ),
                 )
-                .child(div().text_color(p.fg_muted).child(crate::locale::text(what.label()))),
+                .child(div().text_color(p.fg_muted).child(crate::app::locale::text(what.label()))),
         )
         .child(div().flex_1().min_h_0().child(tab.clone()))
 }
@@ -1095,9 +1097,9 @@ impl Render for ConflictsDialog {
             })
             .collect();
         let summary = match files.len() {
-            0 => crate::locale::text("All conflicts resolved").to_string(),
-            1 => crate::locale::text("1 file with conflicts").to_string(),
-            n => crate::locale::message("{n} files with conflicts", "n", &n.to_string()),
+            0 => crate::app::locale::text("All conflicts resolved").to_string(),
+            1 => crate::app::locale::text("1 file with conflicts").to_string(),
+            n => crate::app::locale::message("{n} files with conflicts", "n", &n.to_string()),
         };
         let text = self.text(cx);
         let blocks = self.blocks(&text);
@@ -1117,13 +1119,13 @@ impl Render for ConflictsDialog {
         }
         let right = match &self.loaded {
             Some(l) if l.versions.binary => {
-                div().p_3().child(crate::locale::text("Binary file: accept one side as a whole."))
+                div().p_3().child(crate::app::locale::text("Binary file: accept one side as a whole."))
             }
             Some(l) => {
                 let sides = &l.versions.sides;
                 let version = |source: &str, branch: &Option<String>| match branch {
-                    Some(b) => crate::locale::message(&format!("{source} ({{branch}})"), "branch", b),
-                    None => crate::locale::text(source).to_string(),
+                    Some(b) => crate::app::locale::message(&format!("{source} ({{branch}})"), "branch", b),
+                    None => crate::app::locale::text(source).to_string(),
                 };
                 let yours = version("Your version", &sides.branch);
                 let theirs = version("Their version", &sides.other_branch);
@@ -1132,7 +1134,7 @@ impl Render for ConflictsDialog {
                     .enumerate()
                     .map(|(i, _)| {
                         let button = |id: &'static str, label: &'static str, how: How, cx: &mut Context<Self>| {
-                            Button::new((id, i)).ghost().small().label(crate::locale::text(label)).on_click(
+                            Button::new((id, i)).ghost().small().label(crate::app::locale::text(label)).on_click(
                                 cx.listener(move |this, _, window, cx| this.resolve(Some(i), how, window, cx)),
                             )
                         };
@@ -1141,7 +1143,7 @@ impl Render for ConflictsDialog {
                             .flex_row()
                             .items_center()
                             .gap_1()
-                            .child(div().text_color(p.fg_muted).child(crate::locale::message(
+                            .child(div().text_color(p.fg_muted).child(crate::app::locale::message(
                                 "Conflict {number}",
                                 "number",
                                 &(i + 1).to_string(),
@@ -1185,11 +1187,11 @@ impl Render for ConflictsDialog {
                                         d.child(match leftovers.as_slice() {
                                             [] => div()
                                                 .text_color(p.success)
-                                                .child(crate::locale::text("All changes have been processed.")),
+                                                .child(crate::app::locale::text("All changes have been processed.")),
                                             lines => div()
                                                 .debug_selector(|| "merge-leftovers".to_owned())
                                                 .text_color(p.warning)
-                                                .child(crate::locale::message(
+                                                .child(crate::app::locale::message(
                                                     "Lines that look like conflict markers: {lines}",
                                                     "lines",
                                                     &listed(lines),
@@ -1206,7 +1208,7 @@ impl Render for ConflictsDialog {
                                     .child(self.pane("conflict-yours-pane", yours, &l.yours, true, cx))
                                     .child(self.pane(
                                         "conflict-result-pane",
-                                        crate::locale::text("Result").to_string(),
+                                        crate::app::locale::text("Result").to_string(),
                                         &l.result,
                                         false,
                                         cx,
@@ -1221,20 +1223,20 @@ impl Render for ConflictsDialog {
                 .flex_col()
                 .items_start()
                 .gap_2()
-                .child(crate::locale::message("{name} resolves the conflicts of this file.", "name", name))
+                .child(crate::app::locale::message("{name} resolves the conflicts of this file.", "name", name))
                 .child(
                     div().debug_selector(|| "conflict-plugin".to_owned()).child(
                         Button::new("conflict-plugin")
-                            .label(crate::locale::text("Merge\u{2026}"))
+                            .label(crate::app::locale::text("Merge\u{2026}"))
                             .on_click(cx.listener(|this, _, _, cx| this.merge_in_plugin(cx))),
                     ),
                 ),
             None => div().p_3().text_color(p.fg_muted).child(
-                self.error.as_deref().map(|e| crate::locale::text(e).to_string()).unwrap_or_else(|| {
+                self.error.as_deref().map(|e| crate::app::locale::text(e).to_string()).unwrap_or_else(|| {
                     if files.is_empty() {
-                        crate::locale::text("No conflicts").to_string()
+                        crate::app::locale::text("No conflicts").to_string()
                     } else {
-                        crate::locale::text("Loading\u{2026}").to_string()
+                        crate::app::locale::text("Loading\u{2026}").to_string()
                     }
                 }),
             ),
@@ -1242,13 +1244,13 @@ impl Render for ConflictsDialog {
         let can_apply = self.loaded.as_ref().is_some_and(|l| !l.versions.binary) && blocks.is_empty() && !busy;
         let whole = |id: &'static str, label: &'static str, side: ConflictSide, cx: &mut Context<Self>| {
             Button::new(id)
-                .label(crate::locale::text(label))
+                .label(crate::app::locale::text(label))
                 .disabled(busy || self.selected.is_none())
                 .on_click(cx.listener(move |this, _, _, cx| this.accept(side, cx)))
         };
         let this = cx.entity();
         let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
-        crate::dialog::shield_in("MergeEditor Modal", div().id("conflicts-scrim"), close)
+        crate::ui::dialog::shield_in("MergeEditor Modal", div().id("conflicts-scrim"), close)
             .absolute()
             .size_full()
             .flex()
@@ -1264,10 +1266,10 @@ impl Render for ConflictsDialog {
                     this.apply(window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::lsp::FormatDocument, window, cx| this.format(window, cx)))
-            .on_action(
-                cx.listener(|this, _: &crate::actions::OptimizeImports, window, cx| this.optimize_imports(window, cx)),
-            )
+            .on_action(cx.listener(|this, _: &crate::code::lsp::FormatDocument, window, cx| this.format(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::edit::actions::OptimizeImports, window, cx| {
+                this.optimize_imports(window, cx)
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
                 "escape" if this.comparing.is_some() => this.stop_comparing(window, cx),
                 "escape" => this.close(cx),
@@ -1302,25 +1304,25 @@ impl Render for ConflictsDialog {
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(p.fg_strong)
-                                    .child(crate::locale::text("Conflicts")),
+                                    .child(crate::app::locale::text("Conflicts")),
                             )
                             .child(div().flex_1().text_color(p.fg_muted).child(summary))
                             .children(
                                 self.error
                                     .clone()
                                     .filter(|_| self.loaded.is_some())
-                                    .map(|e| div().text_color(p.danger).child(crate::locale::text(&e))),
+                                    .map(|e| div().text_color(p.danger).child(crate::app::locale::text(&e))),
                             )
                             .children(
                                 self.notice
                                     .clone()
-                                    .map(|n| div().text_color(p.fg_muted).child(crate::locale::text(&n))),
+                                    .map(|n| div().text_color(p.fg_muted).child(crate::app::locale::text(&n))),
                             )
                             .when(self.loaded.as_ref().is_some_and(|l| l.java), |d| {
                                 d.child(
                                     div().debug_selector(|| "conflict-imports".to_owned()).child(
                                         Checkbox::new("conflict-imports")
-                                            .label(crate::locale::text("Resolve Conflicts in Import Statements"))
+                                            .label(crate::app::locale::text("Resolve Conflicts in Import Statements"))
                                             .checked(self.resolve_imports)
                                             .on_click(cx.listener(|this, on: &bool, window, cx| {
                                                 this.set_resolve_imports(*on, window, cx)
@@ -1333,13 +1335,13 @@ impl Render for ConflictsDialog {
                             .child(
                                 Button::new("conflict-apply")
                                     .primary()
-                                    .label(crate::locale::text("Apply"))
+                                    .label(crate::app::locale::text("Apply"))
                                     .disabled(!can_apply)
                                     .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
                             )
                             .child(
                                 Button::new("conflict-close")
-                                    .label(crate::locale::text("Close"))
+                                    .label(crate::app::locale::text("Close"))
                                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                             ),
                     )

@@ -7,7 +7,7 @@ use gpui_kit::component::input::EditorState;
 use gpui_kit::{Entity, TestAppContext};
 use ide_core::event::{LspRefreshKind, ServerStatus};
 use ide_core::{IdeEvent, ServerId};
-use ide_gpui::backend::BackendEvent;
+use ide_gpui::app::backend::BackendEvent;
 use std::time::Duration;
 
 fn open(rig: &mut Rig, name: &str) -> Entity<EditorState> {

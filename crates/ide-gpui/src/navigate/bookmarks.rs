@@ -1,11 +1,11 @@
 //! The Bookmarks tool window and the bookmark keys, as `search/bookmarks`: line bookmarks in named lists (one is the
 //! default), each with an optional digit mnemonic (unique), kept per project in the data folder.
 
-use crate::breakpoints::{Bp, Breakpoints};
-use crate::editor::EditorArea;
-use crate::prompt::{Choice, Level, Overlay, Prompt};
-use crate::theme::{self, metrics};
-use crate::{ctxpop, icons};
+use crate::debugger::breakpoints::{Bp, Breakpoints};
+use crate::edit::editor::EditorArea;
+use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
+use crate::ui::theme::{self, metrics};
+use crate::{ui::ctxpop, ui::icons};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::Pos;
@@ -188,7 +188,7 @@ fn known_in(lists: &[BookmarkList], id: &str) -> bool {
 }
 
 fn file(data: &Path, root: &Path) -> PathBuf {
-    data.join("bookmarks").join(format!("{:016x}.json", crate::recovery::hash(&root.display().to_string())))
+    data.join("bookmarks").join(format!("{:016x}.json", crate::app::recovery::hash(&root.display().to_string())))
 }
 
 fn write((file, bytes): (PathBuf, Vec<u8>)) {
@@ -474,7 +474,7 @@ impl Bookmarks {
         if old == new || !self.items.iter().any(|b| b.path == path) {
             return;
         }
-        let rows = crate::breakpoints::carried_rows(old, new);
+        let rows = crate::debugger::breakpoints::carried_rows(old, new);
         let mut taken = HashSet::new();
         let mut hash = None;
         for b in self.items.iter_mut().filter(|b| b.path == path && b.gone.is_none()) {
@@ -489,14 +489,14 @@ impl Bookmarks {
     }
 
     /// Bookmarks follow their lines through an edit; one whose line is removed goes away with it.
-    pub fn shift(&mut self, path: &Path, edit: crate::breakpoints::RowEdit, cx: &mut Context<Self>) {
+    pub fn shift(&mut self, path: &Path, edit: crate::debugger::breakpoints::RowEdit, cx: &mut Context<Self>) {
         if !self.items.iter().any(|b| b.path == path && b.gone.is_none()) {
             return;
         }
         let before: Vec<(PathBuf, u32)> = self.items.iter().map(|b| (b.path.clone(), b.line)).collect();
         let (mut mine, others): (Vec<_>, Vec<_>) =
             std::mem::take(&mut self.items).into_iter().partition(|b| b.path == path && b.gone.is_none());
-        crate::breakpoints::shift_by(&mut mine, edit, |b| &mut b.line);
+        crate::debugger::breakpoints::shift_by(&mut mine, edit, |b| &mut b.line);
         self.items = sorted(others.into_iter().chain(mine).collect());
         if self.items.iter().map(|b| (b.path.clone(), b.line)).ne(before) {
             self.save(cx);
@@ -597,7 +597,7 @@ impl BookmarksPanel {
                 cx.notify();
             }),
         ];
-        let autoscroll = crate::session::ui_load(&store.read(cx).data, "bookmarks-autoscroll").unwrap_or(false);
+        let autoscroll = crate::app::session::ui_load(&store.read(cx).data, "bookmarks-autoscroll").unwrap_or(false);
         Self {
             editors,
             store,
@@ -648,7 +648,7 @@ impl BookmarksPanel {
         let store = self.store.clone();
         let prompt = Prompt {
             title: "Bookmark with Mnemonic".into(),
-            body: crate::locale::message(
+            body: crate::app::locale::message(
                 "{location}  Type 0-9 or A-Z",
                 "location",
                 &format!("{}:{}", path.display(), line + 1),
@@ -761,7 +761,7 @@ impl BookmarksPanel {
 
     pub fn toggle_autoscroll(&mut self, cx: &mut Context<Self>) {
         self.autoscroll = !self.autoscroll;
-        crate::session::ui_store(&self.store.read(cx).data, "bookmarks-autoscroll", &self.autoscroll);
+        crate::app::session::ui_store(&self.store.read(cx).data, "bookmarks-autoscroll", &self.autoscroll);
         cx.notify();
     }
 
@@ -895,7 +895,7 @@ impl BookmarksPanel {
         }
         let prompt = Prompt {
             title: "Delete Bookmark List".into(),
-            body: crate::locale::messages(
+            body: crate::app::locale::messages(
                 if count == 1 {
                     "Delete the list '{name}' with its {count} bookmark?"
                 } else {
@@ -970,7 +970,7 @@ impl BookmarksPanel {
             .font_weight(FontWeight::SEMIBOLD)
             .hover(|d| d.bg(p.hover))
             .child(if folded { "\u{25b8}" } else { "\u{25be}" })
-            .child(format!("{} ({})", crate::locale::text("Breakpoints"), all.len()))
+            .child(format!("{} ({})", crate::app::locale::text("Breakpoints"), all.len()))
             .on_click(cx.listener(|this, _, window, cx| {
                 window.focus(&this.focus, cx);
                 if !this.folded.remove(BREAKPOINTS) {
@@ -1014,7 +1014,7 @@ impl BookmarksPanel {
                     .when(selected, |d| d.bg(p.selected))
                     .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
                     .when(!bp.enabled || muted, |d| d.text_color(p.fg_muted))
-                    .tooltip(theme::tooltip(crate::locale::text(state)))
+                    .tooltip(theme::tooltip(crate::app::locale::text(state)))
                     .child(div().w(px(16.)).flex_none().child(icons::icon(icon, metrics::ICON, cx)))
                     .child(div().flex_none().child(format!("{}", bp.line + 1)))
                     .child(div().flex_1().min_w_0().truncate().text_color(p.fg_muted).child(breakpoint_text(bp)))
@@ -1140,7 +1140,7 @@ impl Render for BookmarksPanel {
                     .when(selected, |d| d.bg(p.selected))
                     .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
                     .when_some(away, |d, why| {
-                        d.text_color(p.fg_muted).tooltip(theme::tooltip(crate::locale::text(why)))
+                        d.text_color(p.fg_muted).tooltip(theme::tooltip(crate::app::locale::text(why)))
                     })
                     .child(lead)
                     .child(div().flex_1().min_w_0().truncate().child(label))

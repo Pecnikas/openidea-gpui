@@ -6,9 +6,9 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
-use ide_gpui::everywhere::{Everywhere, Sec, Tab};
+use ide_gpui::navigate::everywhere::{Everywhere, Sec, Tab};
 use ide_gpui::plugins::{self, PluginsPage};
-use ide_gpui::theme;
+use ide_gpui::ui::theme;
 use std::path::PathBuf;
 
 const STRING_TOOLS: &str = "openidea.string-tools";
@@ -130,7 +130,7 @@ fn a_plugin_installs_runs_from_find_action_and_disables(cx: &mut TestAppContext)
     needed.enabled = true;
     needed.dependents =
         vec![ide_host::plugins::DependentInfo { id: "other".into(), name: "Other".into(), enabled: true }];
-    e.update(&mut rig.cx, |_, cx| cx.emit(ide_gpui::everywhere::TogglePlugin(Box::new(needed))));
+    e.update(&mut rig.cx, |_, cx| cx.emit(ide_gpui::navigate::everywhere::TogglePlugin(Box::new(needed))));
     rig.cx.run_until_parked();
     overlay.read_with(&rig.cx, |o, _| {
         assert_eq!(o.title(), Some("Disable plugin"));
@@ -156,7 +156,7 @@ fn an_intellij_theme_imports_and_becomes_the_theme(cx: &mut TestAppContext) {
         assert_eq!(theme::palette(cx).island, theme::css_color("#102e4a").unwrap());
         assert_eq!(theme::palette(cx).fg, theme::css_color("#d6deeb").unwrap());
     });
-    let appearance = rig.cx.read(ide_gpui::backend::Backend::appearance).unwrap();
+    let appearance = rig.cx.read(ide_gpui::app::backend::Backend::appearance).unwrap();
     assert_eq!(appearance.theme, "plugin:intellij.harbor-owl/harbor-owl", "the appearance setting names it");
     let syntax = rig.cx.read(|cx| format!("{:?}", theme::highlight(cx).style.syntax));
     rig.cx.update(|_, cx| {
@@ -191,7 +191,7 @@ fn an_imported_theme_wins_over_sync_with_os(cx: &mut TestAppContext) {
     });
     rig.until("Sync with OS on", |cx| {
         done.load(std::sync::atomic::Ordering::SeqCst)
-            && cx.read(|cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| a.sync_with_os))
+            && cx.read(|cx| ide_gpui::app::backend::Backend::appearance(cx).is_some_and(|a| a.sync_with_os))
     });
     rig.cx.update(|_, cx| {
         let setting = theme::Setting { sync_with_os: true, ..theme::Setting::default() };
@@ -204,7 +204,7 @@ fn an_imported_theme_wins_over_sync_with_os(cx: &mut TestAppContext) {
     let ws = rig.ws.clone();
     rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.import_intellij_theme(file, cx)));
     rig.until("the imported colours", |cx| cx.read(|cx| theme::palette(cx).frame == deep));
-    let appearance = rig.cx.read(ide_gpui::backend::Backend::appearance).unwrap();
+    let appearance = rig.cx.read(ide_gpui::app::backend::Backend::appearance).unwrap();
     assert!(!appearance.sync_with_os, "the explicit choice ends Sync with OS");
 }
 

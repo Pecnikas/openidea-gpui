@@ -33,7 +33,7 @@ fn gshop_layout(project: &Path) {
 #[gpui_kit::test]
 fn the_gutter_run_of_a_module_test_goes_through_the_wrapper_of_the_build(cx: &mut TestAppContext) {
     let mut rig = rig_fake_with(cx, &[], gshop_layout).0;
-    let data = rig.cx.update(|_, cx| ide_gpui::backend::Backend::data_dir(cx));
+    let data = rig.cx.update(|_, cx| ide_gpui::app::backend::Backend::data_dir(cx));
     let home = ide_tools::jdk::jdks_dir(&data).join("jdk-21");
     std::fs::create_dir_all(home.join("bin")).unwrap();
     std::fs::write(home.join("release"), "JAVA_VERSION=\"21.0.1\"\n").unwrap();

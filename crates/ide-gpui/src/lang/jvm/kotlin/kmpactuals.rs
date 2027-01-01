@@ -2,11 +2,11 @@
 //! that have no `actual` yet are listed in the edit preview, each as the source set a stub would go to. Applying writes
 //! the stubs (new files, or appended to the file of the same name) as one workspace edit that Undo takes back whole.
 
-use crate::editor::DocView;
-use crate::editpreview::{self, Handlers, Row, Spec};
-use crate::kmp::{self, Dest, Landing};
-use crate::prompt::Level;
-use crate::workspace::Workspace;
+use crate::edit::editor::DocView;
+use crate::lang::jvm::kotlin::kmp::{self, Dest, Landing};
+use crate::shell::workspace::Workspace;
+use crate::ui::editpreview::{self, Handlers, Row, Spec};
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::{FileEdit, IdeError, LanguageId, Pos, Range, TextEdit, WorkspaceEdit};
 use ide_host::ops;
@@ -58,7 +58,7 @@ fn plan(ctx: &Ctx, overlay: &HashMap<PathBuf, String>) -> Result<Plan, String> {
     let read = |p: &Path| read_with(overlay, p);
     let text = read(&ctx.path).ok_or("The file is gone")?;
     let lang = LanguageId::new("kotlin");
-    let stub = match crate::literals::SYNTAX.kotlin_actual_stub(&lang, &text, ctx.caret) {
+    let stub = match crate::edit::literals::SYNTAX.kotlin_actual_stub(&lang, &text, ctx.caret) {
         Ok(Some(stub)) => stub,
         Ok(None) => return Err(NOT_EXPECT.into()),
         Err(why) => return Err(format!("Cannot generate actuals: {why}")),
@@ -69,7 +69,7 @@ fn plan(ctx: &Ctx, overlay: &HashMap<PathBuf, String>) -> Result<Plan, String> {
         &ctx.set,
         &stub,
         &read,
-        &crate::literals::SYNTAX,
+        &crate::edit::literals::SYNTAX,
         modelled.as_ref().map(|g| g.sets.as_slice()),
     )?;
     let from_folders = modelled.is_none();
@@ -98,7 +98,7 @@ impl Plan {
             }
         }
         if !self.from_folders {
-            parts.push(crate::locale::text("The list comes from the last Gradle sync.").to_string());
+            parts.push(crate::app::locale::text("The list comes from the last Gradle sync.").to_string());
         }
         parts.extend(self.stub.warning.clone());
         (!parts.is_empty()).then(|| parts.join(" "))
@@ -228,7 +228,7 @@ fn show(ws: Entity<Workspace>, ctx: Ctx, result: Result<Plan, IdeError>, window:
                     "No existing source set folder lacks an actual for '{name}'. The Gradle project is not loaded, so targets without a folder were not checked.{unknown}"
                 )
             } else {
-                crate::locale::message(
+                crate::app::locale::message(
                     "Every target has an actual for '{name}', as of the last Gradle sync.",
                     "name",
                     name,

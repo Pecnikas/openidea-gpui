@@ -4,9 +4,9 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Action, Entity, TestAppContext};
-use ide_gpui::actions::*;
-use ide_gpui::editor::DocView;
-use ide_gpui::workspace as ws;
+use ide_gpui::edit::actions::*;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::shell::workspace as ws;
 
 fn open(rig: &mut Rig, name: &str) -> Entity<DocView> {
     let file = rig.project().join(name);
@@ -90,7 +90,7 @@ fn a_tab_is_selected_by_its_position(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_highlighting_level_takes_problems_then_colours_out_of_the_editor(cx: &mut TestAppContext) {
-    use ide_gpui::editor::Highlighting;
+    use ide_gpui::edit::editor::Highlighting;
     let (mut rig, _) = common::rig_fake(cx, &[("a.fk", b"let z = UnresolvedOther;\n")]);
     let view = open(&mut rig, "a.fk");
     let v = view.clone();
@@ -98,10 +98,10 @@ fn the_highlighting_level_takes_problems_then_colours_out_of_the_editor(cx: &mut
         |v: &Entity<DocView>, cx: &gpui_kit::VisualTestContext| v.read_with(cx, |v, cx| v.diagnostics_shown(cx));
     rig.until("the problem", |cx| problems(&v, cx) > 0);
     let pick = |rig: &mut Rig, name: &str| {
-        run(rig, ide_gpui::inspect::ConfigureCurrentFile);
+        run(rig, ide_gpui::code::inspect::inspect::ConfigureCurrentFile);
         rig.cx.simulate_input(name);
         rig.cx.run_until_parked();
-        rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+        rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
         rig.cx.simulate_keystrokes("enter");
         rig.cx.run_until_parked();
     };
@@ -174,7 +174,7 @@ fn context_actions_edit_css_editorconfig_and_json(cx: &mut TestAppContext) {
     let files: &[(&str, &[u8])] = &[("a.css", css), (".editorconfig", config), ("a.json", b"{ \"a\": 1 }")];
     let mut rig = rig_with(cx, files);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(&mut rig, "a.css");
     assert_eq!(first_action(&mut rig, &view, 22), "a {\n  color: red;\n}\n\na {\n  top: 0;\n}\n");
 
@@ -205,7 +205,7 @@ fn context_actions_edit_css_editorconfig_and_json(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn lines_pasted_into_a_yaml_list_become_items(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.yaml", b"k:\n  - x\n  - "), ("a.txt", b"k:\n  - x\n  - ")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     for (name, want) in [("a.yaml", "k:\n  - x\n  - one\n  - two"), ("a.txt", "k:\n  - x\n  - one\n  two")] {
         let view = open(&mut rig, name);
         let state = view.read_with(&rig.cx, |v, _| v.state.clone());

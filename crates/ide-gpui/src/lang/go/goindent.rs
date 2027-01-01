@@ -1,9 +1,9 @@
 //! Enter in a Go file where gofmt indents by more than the bracket at the end of the line: inside a list that goes on
 //! (`query(ctx,`), before the first `case` of a `switch` and after a `case`.
 
-use crate::actions::{Out, Sel};
-use crate::editor::DocView;
-use crate::literals::literal_at;
+use crate::edit::actions::{Out, Sel};
+use crate::edit::editor::DocView;
+use crate::edit::literals::literal_at;
 use gpui_kit::{Context, Window};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -44,7 +44,8 @@ fn enter(text: &str, caret: usize, unit: &str) -> Option<Out> {
     if !switch && !deeper {
         return None;
     }
-    let inert = crate::smartkeys::parsed("go", text, |root| literal_at(root, caret.checked_sub(1)?).map(|_| ()));
+    let inert =
+        crate::edit::typing::smartkeys::parsed("go", text, |root| literal_at(root, caret.checked_sub(1)?).map(|_| ()));
     if inert.is_some() {
         return None;
     }
@@ -60,19 +61,19 @@ pub(crate) fn enter_key(view: &mut DocView, window: &mut Window, cx: &mut Contex
     if view.read_only || view.language != "go" || view.snippet.is_some() {
         return false;
     }
-    if !crate::actions::smart(view, |s| s.editor.smart_keys.smart_indent) {
+    if !crate::edit::actions::smart(view, |s| s.editor.smart_keys.smart_indent) {
         return false;
     }
     let (text, caret) = {
         let s = view.state.read(cx);
-        let sels = crate::actions::selections(s);
+        let sels = crate::edit::actions::selections(s);
         if s.completion_menu_state().open || sels.len() != 1 || sels[0].anchor != sels[0].head {
             return false;
         }
         (s.text().to_string(), sels[0].head)
     };
     let Some(out) = enter(&text, caret, &view.indent.unit()) else { return false };
-    view.state.update(cx, |s, cx| crate::actions::apply(s, out, window, cx));
+    view.state.update(cx, |s, cx| crate::edit::actions::apply(s, out, window, cx));
     true
 }
 
@@ -86,7 +87,7 @@ mod tests {
         let caret = marked.find('|').unwrap();
         let text = marked.replacen('|', "", 1);
         let out = enter(&text, caret, "\t")?;
-        let mut text = crate::actions::splice(&text, &out.edits);
+        let mut text = crate::edit::actions::splice(&text, &out.edits);
         text.insert(out.sels[0].head, '|');
         Some(text["package p\n\n".len()..text.len() - 1].to_owned())
     }

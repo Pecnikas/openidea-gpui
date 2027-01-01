@@ -1,9 +1,9 @@
 //! Show Context Actions (Alt+Enter) of the HTTP client: a request for the URL in a string or a configuration file, and
 //! in an `.http` file, the parameters of a request on lines of their own.
 
-use crate::backend::Backend;
-use crate::editor::{DocEvent, DocView};
-use crate::pyintent::{Carried, stamp};
+use crate::app::backend::Backend;
+use crate::edit::editor::{DocEvent, DocView};
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState, RopeExt as _};
 use gpui_kit::*;
 use ide_core::LanguageId;
@@ -183,7 +183,7 @@ impl CodeActionProvider for UrlRequest {
         cx.spawn(async move |_| {
             let url = task.await.ok().flatten();
             let action = url.map(|url| lsp_types::CodeAction {
-                title: crate::locale::text("Generate Request in HTTP Client").to_string(),
+                title: crate::app::locale::text("Generate Request in HTTP Client").to_string(),
                 kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),
                 data: Some(url.into()),
                 ..Default::default()
@@ -241,7 +241,7 @@ fn target_end(text: &str, from: usize) -> usize {
         let goes_on = line.starts_with([' ', '\t'])
             && !trimmed.is_empty()
             && (open || trimmed.starts_with(['?', '&', '/']))
-            && crate::templatehl::script_open(trimmed).is_none();
+            && crate::edit::paint::templatehl::script_open(trimmed).is_none();
         if i > 0 && !goes_on {
             break;
         }
@@ -373,10 +373,10 @@ impl CodeActionProvider for Separate {
         cx.background_spawn(async move {
             let stamp = stamp(&text);
             let action = |(title, edits): (&str, Edits)| {
-                let caret = crate::phpintent::moved(range.start, &edits);
+                let caret = crate::lang::php::phpintent::moved(range.start, &edits);
                 let carried = Carried { stamp, edits, select: (caret, caret), also: None };
                 lsp_types::CodeAction {
-                    title: crate::locale::text(title).to_string(),
+                    title: crate::app::locale::text(title).to_string(),
                     kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),
                     data: serde_json::to_value(carried).ok(),
                     ..Default::default()
@@ -394,7 +394,7 @@ impl CodeActionProvider for Separate {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        crate::pyintent::perform(state, action, window, cx);
+        crate::lang::py::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }

@@ -2,7 +2,7 @@
 //! settings change, without prompts. A change that does not touch the synced settings stays off the
 //! network; a repository that asks how to combine its settings waits for Sync Now, and says so once.
 
-use crate::backend::Backend;
+use crate::app::backend::Backend;
 use gpui_kit::*;
 use std::time::Duration;
 
@@ -83,7 +83,7 @@ pub fn synced(cx: &mut App) {
 
 /// Automatic syncs stop until the user answers in Settings › Settings Sync.
 fn ask(backend: &Backend, cx: &mut App) {
-    let windows = crate::workspace::Workspace::open_windows(cx);
+    let windows = crate::shell::workspace::Workspace::open_windows(cx);
     let Some(ws) = windows
         .iter()
         .filter_map(|w| w.upgrade())
@@ -94,12 +94,12 @@ fn ask(backend: &Backend, cx: &mut App) {
     };
     let backend = ws.read(cx).backend().clone();
     let open = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
-        crate::settings::open(backend.clone(), Some("tools.settingsSync"), window, cx)
+        crate::config::settings::open(backend.clone(), Some("tools.settingsSync"), window, cx)
     });
     let overlay = ws.read(cx).overlay().clone();
     overlay.update(cx, |o, cx| {
         o.notify_with(
-            crate::prompt::Level::Warning,
+            crate::ui::prompt::Level::Warning,
             "Settings Sync is paused: choose how to combine local and remote settings.",
             vec![("Open Settings", open as _)],
             cx,

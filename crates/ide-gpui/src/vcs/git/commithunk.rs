@@ -2,7 +2,7 @@
 //! staged files and the draft of the Commit window stay as they are.
 
 use super::{Git, submodules};
-use crate::prompt::{Choice, Prompt};
+use crate::ui::prompt::{Choice, Prompt};
 use gpui_kit::*;
 use ide_core::error::ErrorKind;
 use ide_core::{IdeError, IdeResult, IpcPath, RequestId};
@@ -20,7 +20,7 @@ pub struct ShownHunk {
 }
 
 fn refused(text: &str) -> IdeError {
-    IdeError::new(ErrorKind::Unavailable, crate::locale::text(text).to_string())
+    IdeError::new(ErrorKind::Unavailable, crate::app::locale::text(text).to_string())
 }
 
 fn stale() -> IdeError {
@@ -69,7 +69,7 @@ impl Git {
         let body = "Only this change of {name} is committed; other changes and staged files stay as they are.";
         let prompt = Prompt {
             title: "Commit This Change".into(),
-            body: crate::locale::message(body, "name", &name),
+            body: crate::app::locale::message(body, "name", &name),
             input: Some(String::new()),
             choices: vec![
                 Choice::new("Commit", move |text, _, cx| {
@@ -85,7 +85,7 @@ impl Git {
 
     pub fn commit_hunk(&mut self, shown: ShownHunk, message: String, cx: &mut Context<Self>) {
         if let Some(why) = self.commit_block_for(&message, false, 1) {
-            return self.fail(crate::locale::text(why).to_string(), cx);
+            return self.fail(crate::app::locale::text(why).to_string(), cx);
         }
         self.after_saving(move |this, cx| this.do_commit_hunk(shown, message, cx), cx);
     }
@@ -111,9 +111,9 @@ impl Git {
             this.remember(text);
             this.log_wanted.then(|| this.reload_log(cx));
             this.before_commit = vec![path];
-            this.done(crate::locale::text("Change committed").to_string(), cx);
+            this.done(crate::app::locale::text("Change committed").to_string(), cx);
             if let Some(why) = lost {
-                let title = crate::locale::text("Change committed, but could not restore staged changes");
+                let title = crate::app::locale::text("Change committed, but could not restore staged changes");
                 this.fail(format!("{title}\n\n{why}"), cx);
             }
         });
@@ -137,7 +137,7 @@ async fn commit(
     on_output: Channel<String>,
 ) -> IdeResult<Option<String>> {
     let ShownHunk { path, hunk, new_text } = shown;
-    if crate::backend::effective_settings(host, w).vcs.git.staging_area {
+    if crate::app::backend::effective_settings(host, w).vcs.git.staging_area {
         return Err(refused("With the staging area, stage the change and commit it"));
     }
     let status = ide_host::ops::vcs::vcs_status(host, w).await?;
@@ -153,7 +153,7 @@ async fn commit(
         return Err(refused("A renamed file is committed as a whole"));
     }
     let base = vcs::vcs_file_at(host, w, path.clone(), Some("HEAD".into())).await?.ok_or_else(stale)?;
-    let (head, disk) = (lf(&base), lf(&crate::backend::read_text(host, &path)?));
+    let (head, disk) = (lf(&base), lf(&crate::app::backend::read_text(host, &path)?));
     let same = |h: &LineHunk| {
         (h.start, h.lines, h.old_start, h.old_lines) == (hunk.start, hunk.lines, hunk.old_start, hunk.old_lines)
             && lf(&h.old_text) == lf(&hunk.old_text)

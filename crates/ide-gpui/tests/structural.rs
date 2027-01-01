@@ -4,8 +4,8 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
 use ide_core::Severity;
-use ide_gpui::inspect::{Node, Scope};
-use ide_gpui::structural::{self, Panel};
+use ide_gpui::code::inspect::inspect::{Node, Scope};
+use ide_gpui::code::inspect::structural::{self, Panel};
 use std::time::{Duration, Instant};
 
 fn wait(rig: &mut Rig, what: &str, done: impl Fn(&Rig) -> bool) {
@@ -47,7 +47,7 @@ fn open(rig: &mut Rig, panel: &Entity<Panel>, i: usize, text: &str) {
 }
 
 fn replace(rig: &mut Rig) -> Entity<Panel> {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.dispatch_action(structural::ReplaceStructurally);
     rig.cx.run_until_parked();
     let panel = current(rig);
@@ -110,7 +110,7 @@ fn replace_structurally_honours_selection_and_undoes_two_files_at_once(cx: &mut 
 #[gpui_kit::test]
 fn results_stay_on_their_code_while_the_file_is_edited(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.rs", A.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.dispatch_action(structural::SearchStructurally);
     rig.cx.run_until_parked();
     let panel = current(&rig);
@@ -181,7 +181,9 @@ fn duplicate_scan_replaces_cancelled_results_and_navigates_both_fragments(cx: &m
 
 fn inspect(rig: &mut Rig) {
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.inspection());
-    rig.cx.update(|w, cx| rig.ws.update(cx, |ws, cx| ide_gpui::inspect::start(ws, Scope::Project, None, w, cx)));
+    rig.cx.update(|w, cx| {
+        rig.ws.update(cx, |ws, cx| ide_gpui::code::inspect::inspect::start(ws, Scope::Project, None, w, cx))
+    });
     wait(rig, "Inspect Code", |r| panel.read_with(&r.cx, |p, _| !p.running()));
     panel.read_with(&rig.cx, |p, _| assert_eq!(p.error(), None));
 }
@@ -316,7 +318,7 @@ fn typed_search_and_data_flow_follow_java_values_from_the_editor(cx: &mut TestAp
 
 #[test]
 fn analysis_commands_appear_in_find_action() {
-    let actions = ide_gpui::everywhere::action_titles();
+    let actions = ide_gpui::navigate::everywhere::action_titles();
     for title in [
         "Search Structurally",
         "Replace Structurally",

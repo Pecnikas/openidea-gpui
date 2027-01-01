@@ -1,13 +1,13 @@
 //! Tools › Generate Javadoc…: builds a Java module, runs its JDK's `javadoc` on the module's sources in the Run window
 //! and opens the pages it wrote. The choices are kept per project.
 
-use crate::dialog;
-use crate::jshell::{jdk_hint, no_tool};
-use crate::jvmmodules::{self, JvmModule};
-use crate::locale::{message, text};
-use crate::prompt::Level;
-use crate::theme;
-use crate::workspace::{ToolId, Workspace};
+use crate::app::locale::{message, text};
+use crate::lang::jvm::java::jshell::{jdk_hint, no_tool};
+use crate::lang::jvm::jvmmodules::{self, JvmModule};
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::dialog;
+use crate::ui::prompt::Level;
+use crate::ui::theme;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -50,7 +50,7 @@ const OPTIONS_KEY: &str = "javadoc-options";
 
 /// The options the project's documentation was last generated with.
 pub fn load_options(data: &Path, root: &Path) -> Options {
-    let mut all: BTreeMap<String, Options> = crate::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
+    let mut all: BTreeMap<String, Options> = crate::app::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
     let mut options = all.remove(&root.display().to_string()).unwrap_or_default();
     if !VISIBILITIES.iter().any(|(v, _)| *v == options.visibility) {
         options.visibility = Options::default().visibility;
@@ -59,9 +59,9 @@ pub fn load_options(data: &Path, root: &Path) -> Options {
 }
 
 fn store_options(data: &Path, root: &Path, options: &Options) {
-    let mut all: BTreeMap<String, Options> = crate::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
+    let mut all: BTreeMap<String, Options> = crate::app::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
     all.insert(root.display().to_string(), options.clone());
-    crate::session::ui_store(data, OPTIONS_KEY, &all);
+    crate::app::session::ui_store(data, OPTIONS_KEY, &all);
 }
 
 pub enum JavadocEvent {
@@ -386,7 +386,9 @@ fn generate(ws: &mut Workspace, module: JvmModule, options: Options, cx: &mut Co
             // Starting reads the workspace, which is being updated here.
             cx.defer(move |cx| {
                 run.update(cx, |r, cx| {
-                    let then = move |_: &mut crate::run::Run, exit: Option<crate::run::Exit>, cx: &mut Context<_>| {
+                    let then = move |_: &mut crate::exec::run::Run,
+                                     exit: Option<crate::exec::run::Exit>,
+                                     cx: &mut Context<_>| {
                         if exit.is_some_and(|e| e.code == Some(0))
                             && let Some(page) = page
                         {

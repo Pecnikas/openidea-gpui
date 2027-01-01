@@ -6,7 +6,7 @@ use ide_dap::attach::{AttachKind, AttachableProcess};
 use std::cell::RefCell;
 
 /// Stops the test run a session belongs to; the sessions of one run share it.
-pub(super) type StopTests = Rc<RefCell<Option<crate::run::StopAndroidRun>>>;
+pub(super) type StopTests = Rc<RefCell<Option<crate::exec::run::StopAndroidRun>>>;
 
 impl Debugger {
     pub(super) fn start_dotnet_tests(
@@ -84,11 +84,11 @@ impl Debugger {
             host: None,
             port: None,
         };
-        let mut launch = crate::attachdlg::launch(&process, Some(root));
+        let mut launch = crate::debugger::attachdlg::launch(&process, Some(root));
         let files = self.breakpoints.read(cx).for_host();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let settings = crate::backend::effective_settings(&host, &w).debugger;
-            crate::python::apply_debugger_settings(&mut launch, &settings);
+            let settings = crate::app::backend::effective_settings(&host, &w).debugger;
+            crate::lang::py::python::apply_debugger_settings(&mut launch, &settings);
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
             Ok(Started::Session(ops::debug::debug_start(&host, &w, launch).await?, None, None))
         });

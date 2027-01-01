@@ -38,7 +38,7 @@ impl Console {
     pub(super) fn load_model(&mut self, cx: &mut Context<Self>) {
         let (task, id) = (self.read_model(false, cx), self.source.id.clone());
         let forgotten = self.backend.call_trusted(cx, move |host, w| async move {
-            crate::sqlstrings::forget(&host, &w, &id).await;
+            crate::database::sqlstrings::forget(&host, &w, &id).await;
             Ok(())
         });
         cx.spawn(async move |this, cx| match task.await {
@@ -47,7 +47,7 @@ impl Console {
                 this.update(cx, |this, cx| {
                     this.model = Some(model);
                     this.update_hints(cx);
-                    this.backend.events.update(cx, |_, cx| cx.emit(crate::backend::BackendEvent::DatabaseRead));
+                    this.backend.events.update(cx, |_, cx| cx.emit(crate::app::backend::BackendEvent::DatabaseRead));
                 })
                 .ok();
             }
@@ -120,9 +120,10 @@ impl Console {
     }
 
     /// What is selected in the editor, as the string helpers want it.
-    fn string_selections(&self, cx: &App) -> (SharedString, Vec<crate::actions::Sel>) {
+    fn string_selections(&self, cx: &App) -> (SharedString, Vec<crate::edit::actions::Sel>) {
         let editor = self.editor.read(cx);
-        let sels = editor.selections().into_iter().map(|(r, _)| crate::actions::Sel { anchor: r.start, head: r.end });
+        let sels =
+            editor.selections().into_iter().map(|(r, _)| crate::edit::actions::Sel { anchor: r.start, head: r.end });
         (editor.value(), sels.collect())
     }
 
@@ -130,7 +131,9 @@ impl Console {
     pub(super) fn paste_in_string(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) else { return false };
         let (text, sels) = self.string_selections(cx);
-        let Some(out) = crate::strclip::sql_paste(&text, &sels, &pasted, self.source.driver) else { return false };
+        let Some(out) = crate::lang::web::strclip::sql_paste(&text, &sels, &pasted, self.source.driver) else {
+            return false;
+        };
         self.editor.update(cx, |e, cx| {
             e.replace_text_in_ranges(&out.edits, window, cx);
             if let Some(caret) = out.sels.last() {
@@ -143,7 +146,7 @@ impl Console {
     /// Copy inside a `'…'`: the text it stands for. Whether there was one to read.
     pub(super) fn copy_from_string(&mut self, cx: &mut Context<Self>) -> bool {
         let (text, sels) = self.string_selections(cx);
-        let copied = crate::strclip::sql_copied(&text, &sels, self.source.driver);
+        let copied = crate::lang::web::strclip::sql_copied(&text, &sels, self.source.driver);
         copied.map(|text| cx.write_to_clipboard(ClipboardItem::new_string(text))).is_some()
     }
 

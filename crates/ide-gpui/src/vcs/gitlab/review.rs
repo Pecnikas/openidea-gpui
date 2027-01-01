@@ -4,7 +4,7 @@
 
 use super::GitLab;
 use super::mr::{Details, file_mark};
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};

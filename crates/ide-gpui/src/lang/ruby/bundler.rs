@@ -2,7 +2,7 @@
 //! is saved, a banner with Install gems (`bundle install`, a cancellable status bar task) and Ignore when gems
 //! are missing, and the version Gemfile.lock resolved for the gem on each `gem` line.
 
-use crate::backend::{Backend, BackendEvent};
+use crate::app::backend::{Backend, BackendEvent};
 use gpui_kit::*;
 use ide_core::{IdeEvent, TaskId};
 use std::collections::BTreeMap;
@@ -159,7 +159,7 @@ impl Bundle {
         let gemfile = self.gemfile.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let root = host.project(&w)?.root.clone();
-            let settings = crate::backend::effective_settings(&host, &w);
+            let settings = crate::app::backend::effective_settings(&host, &w);
             tokio::task::spawn_blocking(move || {
                 if !in_project(&gemfile, &root) {
                     return Ok(Check::default());
@@ -208,7 +208,7 @@ impl Bundle {
         let gemfile = self.gemfile.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let root = host.project(&w)?.root.clone();
-            let settings = crate::backend::effective_settings(&host, &w);
+            let settings = crate::app::backend::effective_settings(&host, &w);
             let sink = host.window_sink(&w);
             tokio::task::spawn_blocking(move || {
                 if !in_project(&gemfile, &root) {
@@ -297,11 +297,11 @@ impl Bundle {
 }
 
 /// The banner above a Gemfile whose gems are not installed.
-pub fn banner(bundle: &Entity<Bundle>, cx: &mut Context<crate::editor::DocView>) -> Option<AnyElement> {
+pub fn banner(bundle: &Entity<Bundle>, cx: &mut Context<crate::edit::editor::DocView>) -> Option<AnyElement> {
     use gpui_kit::component::Sizable as _;
     use gpui_kit::component::button::Button;
     let missing = bundle.read(cx).banner()?.to_owned();
-    let p = *crate::theme::palette(cx);
+    let p = *crate::ui::theme::palette(cx);
     let (install, ignore) = (bundle.clone(), bundle.clone());
     Some(
         div()
@@ -313,13 +313,13 @@ pub fn banner(bundle: &Entity<Bundle>, cx: &mut Context<crate::editor::DocView>)
             .px_3()
             .py_1()
             .bg(p.feedback_warning)
-            .child(crate::icons::icon("warning", px(16.), cx))
+            .child(crate::ui::icons::icon("warning", px(16.), cx))
             .child(
                 div()
                     .id("bundler-banner-text")
                     .flex_1()
                     .child("Gems required by the project are not installed")
-                    .tooltip(crate::theme::tooltip(missing)),
+                    .tooltip(crate::ui::theme::tooltip(missing)),
             )
             .child(
                 Button::new("bundler-install")

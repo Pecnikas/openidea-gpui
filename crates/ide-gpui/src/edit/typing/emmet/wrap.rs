@@ -43,14 +43,14 @@ fn balanced(text: &str) -> bool {
 pub fn syntax(language: &str, text: &str, range: Range<usize>, whole: bool) -> Option<&'static str> {
     static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{(?s:.*?)(?:\}\}|$)").unwrap());
     static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{(?:[#:/]|%)").unwrap());
-    if crate::jsxtags::is_jsx(language) {
-        return crate::jsxtags::is_part(language, text, range).then_some("jsx");
+    if crate::lang::web::jsxtags::is_jsx(language) {
+        return crate::lang::web::jsxtags::is_part(language, text, range).then_some("jsx");
     }
     if !is_markup(language) {
         return None;
     }
     let code: Vec<Range<usize>> = if language == "svelte" {
-        crate::blocktags::svelte_expressions(text)
+        crate::edit::typing::blocktags::svelte_expressions(text)
     } else {
         CODE.find_iter(text).map(|m| m.range()).collect()
     };
@@ -103,7 +103,7 @@ mod tests {
     #[test]
     fn the_text_is_not_read_as_a_snippet() {
         let text = "${1:x} \\ $y";
-        assert_eq!(crate::snippet::parse(&html("p", text).unwrap()).text, format!("<p>{text}</p>"));
+        assert_eq!(crate::edit::templates::snippet::parse(&html("p", text).unwrap()).text, format!("<p>{text}</p>"));
     }
 
     #[test]

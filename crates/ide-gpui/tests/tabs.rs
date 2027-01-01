@@ -3,8 +3,8 @@
 use gpui_kit::{
     AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, WindowOptions,
 };
-use ide_gpui::backend::{Backend, Dirs};
-use ide_gpui::workspace::Workspace;
+use ide_gpui::app::backend::{Backend, Dirs};
+use ide_gpui::shell::workspace::Workspace;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -75,7 +75,7 @@ fn rig(cx: &mut TestAppContext, names: &[String]) -> Rig {
     }
     let project = dunce::canonicalize(&project).unwrap();
     let (start, base) = (project.clone(), dir.path().to_path_buf());
-    ide_gpui::trust::record_restricted(&Dirs::under(&base).data, &project);
+    ide_gpui::app::trust::record_restricted(&Dirs::under(&base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         Backend::init(cx, Dirs::under(&base)).unwrap();
@@ -170,7 +170,7 @@ fn a_pinned_tab_moves_first_and_survives_close_others_and_a_closed_tab_comes_bac
     rig.right_click("tab-1");
     rig.click("tab-menu-0");
     assert_eq!(order(&rig), [all[2].clone()]);
-    rig.cx.dispatch_action(ide_gpui::workspace::ReopenClosedTab);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::ReopenClosedTab);
     rig.until("the closed tab", |r| order(r).len() == 2);
     assert_eq!(rig.active_name().as_deref(), Some(all[3].as_str()));
 }
@@ -268,12 +268,12 @@ fn the_empty_editor_lists_six_hints_and_the_strip_has_split_and_menu_buttons(cx:
 fn the_empty_editor_hints_run_their_actions_and_a_dropped_file_opens(cx: &mut TestAppContext) {
     let all = names(1);
     let mut rig = rig(cx, &all);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.click("empty-hint-3");
     assert!(rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).is_open()), "Recent Files");
     rig.cx.simulate_keystrokes("escape");
     assert!(!rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).is_open()), "Escape closes it");
-    rig.ws.update(&mut rig.cx, |w, cx| w.toggle_tool(ide_gpui::workspace::ToolId::Project, cx));
+    rig.ws.update(&mut rig.cx, |w, cx| w.toggle_tool(ide_gpui::shell::workspace::ToolId::Project, cx));
     rig.click("empty-hint-1");
     assert!(rig.cx.debug_bounds("empty-hint-1").is_none(), "Project opened its window and left the list");
     let at = rig.bounds("empty-hint-0").center();
@@ -324,7 +324,7 @@ fn a_file_of_the_open_project_opens_in_the_new_window_and_a_modified_tab_cannot_
     assert_eq!(rig.tabs(), 1, "the tab did not come back in the first window");
     let saved = |r: &Rig| {
         let data = r.ws.read_with(&r.cx, |w, _| w.backend().dirs.data.clone());
-        serde_json::to_string(&ide_gpui::session::load(&data, &r.project).unwrap()).unwrap()
+        serde_json::to_string(&ide_gpui::app::session::load(&data, &r.project).unwrap()).unwrap()
     };
     rig.ws.update(&mut rig.cx, |w, cx| w.save_session(cx));
     rig.cx.update(|_, cx| other.update(cx, |w, cx| w.save_session(cx))).unwrap();
@@ -343,24 +343,24 @@ fn a_file_of_the_open_project_opens_in_the_new_window_and_a_modified_tab_cannot_
 fn the_empty_editor_hints_find_their_shortcuts_with_nothing_focused(cx: &mut TestAppContext) {
     let all = names(1);
     let mut rig = rig(cx, &all);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.run_until_parked();
     let label = |rig: &mut Rig, action: &dyn gpui_kit::Action| {
-        rig.cx.update(|window, _| ide_gpui::ctxmenu::shortcut(window, action, None))
+        rig.cx.update(|window, _| ide_gpui::shell::ctxmenu::shortcut(window, action, None))
     };
     let (recent, nav, open_file) =
         if cfg!(target_os = "macos") { ("⌘E", "⌘↑", "⇧⌘O") } else { ("Ctrl+E", "Alt+Home", "Ctrl+Shift+N") };
-    assert_eq!(label(&mut rig, &ide_gpui::quick::RecentFiles).as_deref(), Some(recent));
-    assert_eq!(label(&mut rig, &ide_gpui::quick::NavigationBar).as_deref(), Some(nav));
-    assert_eq!(label(&mut rig, &ide_gpui::quick::OpenFile).as_deref(), Some(open_file));
+    assert_eq!(label(&mut rig, &ide_gpui::ui::quick::RecentFiles).as_deref(), Some(recent));
+    assert_eq!(label(&mut rig, &ide_gpui::ui::quick::NavigationBar).as_deref(), Some(nav));
+    assert_eq!(label(&mut rig, &ide_gpui::ui::quick::OpenFile).as_deref(), Some(open_file));
 }
 
 fn area<R>(
     rig: &mut Rig,
     f: impl FnOnce(
-        &mut ide_gpui::editor::EditorArea,
+        &mut ide_gpui::edit::editor::EditorArea,
         &mut gpui_kit::Window,
-        &mut gpui_kit::Context<ide_gpui::editor::EditorArea>,
+        &mut gpui_kit::Context<ide_gpui::edit::editor::EditorArea>,
     ) -> R,
 ) -> R {
     rig.cx.update(|window, cx| {
@@ -389,7 +389,7 @@ fn dragging_a_tab_reorders_it_moves_it_to_another_group_or_splits_at_an_edge(cx:
     area(&mut rig, |a, _, cx| a.move_tab(g, 1, g, usize::MAX, cx));
     assert_eq!(names_of(&rig)[0], [all[3].clone(), all[2].clone(), all[0].clone(), all[1].clone()]);
 
-    area(&mut rig, |a, _, cx| a.split_tab(g, 1, g, ide_gpui::groups::Dir::Row, true, cx));
+    area(&mut rig, |a, _, cx| a.split_tab(g, 1, g, ide_gpui::shell::groups::Dir::Row, true, cx));
     assert_eq!(rig.groups(), 2);
     assert_eq!(names_of(&rig), [vec![all[2].clone()], vec![all[3].clone(), all[0].clone(), all[1].clone()]]);
 
@@ -498,7 +498,7 @@ fn a_file_deleted_on_disk_closes_its_unmodified_tab(cx: &mut TestAppContext) {
         removed: vec![gone.into()],
         ignore_rules: vec![],
     };
-    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(event))));
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::app::backend::BackendEvent::Ide(event))));
     rig.until("the tab of the deleted file closed", |r| r.tabs() == 1);
     assert_eq!(rig.active_name().as_deref(), Some(all[1].as_str()));
 }
@@ -513,7 +513,7 @@ fn a_file_deleted_in_an_ignored_folder_closes_its_unmodified_tab(cx: &mut TestAp
     let report = |rig: &mut Rig| {
         let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
         let event = ide_core::IdeEvent::ExcludedDirsChanged { dirs: vec![rig.project.clone().into()] };
-        rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(event))));
+        rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::app::backend::BackendEvent::Ide(event))));
         rig.cx.run_until_parked();
     };
     report(&mut rig);
@@ -533,7 +533,7 @@ fn fs_removed(rig: &mut Rig, created: &[&PathBuf], removed: &[&PathBuf]) {
         removed: list(removed),
         ignore_rules: vec![],
     };
-    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(event))));
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::app::backend::BackendEvent::Ide(event))));
     rig.cx.run_until_parked();
 }
 
@@ -563,7 +563,7 @@ fn deleted_files_keep_dirty_tabs_and_recreated_ones_keep_theirs(cx: &mut TestApp
     let doc = dirty.read_with(&rig.cx, |v, _| v.doc);
     let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
     let conflict = ide_core::IdeEvent::DocDiskConflict { doc, path: gone.display().to_string(), deleted: true };
-    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(conflict))));
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::app::backend::BackendEvent::Ide(conflict))));
     rig.until("the deleted on disk bar", |r| dirty.read_with(&r.cx, |v, _| v.conflict == Some(true)));
     assert_eq!(rig.tabs(), 5);
 
@@ -591,7 +591,7 @@ fn an_open_file_follows_the_write_permission_of_the_file(cx: &mut TestAppContext
     assert!(!view.read_with(&rig.cx, |v, _| v.read_only));
     for read_only in [true, false] {
         let event = ide_core::IdeEvent::DocReadOnly { doc, read_only };
-        rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(event))));
+        rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::app::backend::BackendEvent::Ide(event))));
         rig.until("the editor to follow", |r| view.read_with(&r.cx, |v, _| v.read_only == read_only));
     }
 }
@@ -642,9 +642,9 @@ fn named_context_restores_split_caret_and_keeps_unsaved_tab(cx: &mut TestAppCont
     rig.open(&files[0]);
     rig.open(&files[1]);
     let before = area(&mut rig, |a, _, cx| {
-        a.split(ide_gpui::groups::Dir::Row, true, cx);
+        a.split(ide_gpui::shell::groups::Dir::Row, true, cx);
         let view = a.active().unwrap().clone();
-        view.update(cx, |v, cx| v.set_view_state(ide_gpui::session::View { anchor: 1, head: 3, top_line: 0 }, cx));
+        view.update(cx, |v, cx| v.set_view_state(ide_gpui::app::session::View { anchor: 1, head: 3, top_line: 0 }, cx));
         a.snapshot(cx).unwrap()
     });
     assert_eq!(rig.groups(), 2);

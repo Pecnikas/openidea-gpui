@@ -3,10 +3,10 @@
 //! unlocked) and prunes them; New Worktree from the branch menu checks a branch out in a folder of its own.
 
 use super::{Git, RepoState};
-use crate::ctxpop::{self, Row};
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::ctxpop::{self, Row};
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
@@ -31,25 +31,25 @@ pub fn default_location(root: &Path, branch: &str) -> PathBuf {
 pub fn worktree_problem(root: &Path, location: &str, new_branch: Option<&str>, branches: &[String]) -> Option<String> {
     let location = location.trim();
     if location.is_empty() {
-        return Some(crate::locale::text("Choose a location").to_string());
+        return Some(crate::app::locale::text("Choose a location").to_string());
     }
     let path = Path::new(location);
     if !ide_core::host_path::is_absolute(path, root) {
-        return Some(crate::locale::text("The location must be an absolute path").to_string());
+        return Some(crate::app::locale::text("The location must be an absolute path").to_string());
     }
     if path.read_dir().is_ok_and(|mut d| d.next().is_some()) {
-        return Some(crate::locale::text("The location is not an empty folder").to_string());
+        return Some(crate::app::locale::text("The location is not an empty folder").to_string());
     }
     if let Some(name) = new_branch {
         let name = name.trim();
         if name.is_empty() {
-            return Some(crate::locale::text("Enter a branch name").to_string());
+            return Some(crate::app::locale::text("Enter a branch name").to_string());
         }
         if name.starts_with('-') || name.chars().any(|c| c.is_whitespace() || "~^:?*[\\".contains(c)) {
-            return Some(crate::locale::text("Not a valid branch name").to_string());
+            return Some(crate::app::locale::text("Not a valid branch name").to_string());
         }
         if branches.iter().any(|b| b == name) {
-            return Some(crate::locale::message("Branch '{name}' already exists", "name", name));
+            return Some(crate::app::locale::message("Branch '{name}' already exists", "name", name));
         }
     }
     None
@@ -99,7 +99,10 @@ impl Git {
             vcs::vcs_add_worktree(&host, &w, None, at, commitish, new_branch, None, None).await
         });
         self.exec("Creating the worktree\u{2026}", task, cx, move |this, created, cx| {
-            this.done(crate::locale::message("Created worktree at {path}", "path", &path.display().to_string()), cx);
+            this.done(
+                crate::app::locale::message("Created worktree at {path}", "path", &path.display().to_string()),
+                cx,
+            );
             if let Some(warning) = created.copy_warning.or(created.setup_warning) {
                 this.fail(warning, cx);
             }
@@ -124,7 +127,7 @@ impl Git {
         let path = tree.path.to_path_buf();
         let prompt = Prompt {
             title: "Remove Worktree".into(),
-            body: crate::locale::message(
+            body: crate::app::locale::message(
                 "Remove the worktree at {path}? Its folder is deleted.",
                 "path",
                 &path.display().to_string(),
@@ -154,14 +157,14 @@ impl Git {
                 this.busy = None;
                 match result {
                     Ok(()) => this.done(
-                        crate::locale::message("Removed worktree {path}", "path", &path.display().to_string()),
+                        crate::app::locale::message("Removed worktree {path}", "path", &path.display().to_string()),
                         cx,
                     ),
                     Err(e) if !force => {
                         let git = cx.entity();
                         let prompt = Prompt {
                             title: "Remove Worktree".into(),
-                            body: crate::locale::message(
+                            body: crate::app::locale::message(
                                 "{error}\n\nRemove it anyway, discarding its changes?",
                                 "error",
                                 &e.message,
@@ -206,7 +209,7 @@ impl Git {
         let git = cx.entity();
         let prompt = Prompt {
             title: "Prune Worktrees".into(),
-            body: crate::locale::message(
+            body: crate::app::locale::message(
                 "Remove Git records for these missing worktrees?\n{paths}",
                 "paths",
                 &gone.join("\n"),
@@ -387,7 +390,7 @@ impl Render for WorktreesView {
         };
         let locked = current.as_ref().is_some_and(|w| w.locked);
         let button = |id: &'static str, label: &'static str| {
-            Button::new(id).ghost().small().label(crate::locale::text(label)).disabled(busy)
+            Button::new(id).ghost().small().label(crate::app::locale::text(label)).disabled(busy)
         };
         let toolbar = div()
             .flex_none()
@@ -436,7 +439,7 @@ impl Render for WorktreesView {
                     .pl_2()
                     .text_size(metrics::fs_small())
                     .text_color(p.fg_muted)
-                    .child(crate::locale::text("Unlock the worktree to remove it"))
+                    .child(crate::app::locale::text("Unlock the worktree to remove it"))
             }));
         let menu = self.menu_view(cx);
         div()
@@ -476,7 +479,9 @@ pub fn open_new_worktree(
 ) -> Entity<NewWorktreeDialog> {
     let dialog = cx.new(|cx| NewWorktreeDialog::new(git, branch, window, cx));
     let body = dialog.clone();
-    window.open_dialog(cx, move |d, _, _| d.title(crate::locale::text("New Worktree")).w(px(560.)).child(body.clone()));
+    window.open_dialog(cx, move |d, _, _| {
+        d.title(crate::app::locale::text("New Worktree")).w(px(560.)).child(body.clone())
+    });
     dialog
 }
 
@@ -580,7 +585,7 @@ impl Render for NewWorktreeDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
         let label = |text: &'static str| {
-            div().w(px(110.)).flex_none().text_color(p.fg_secondary).child(crate::locale::text(text))
+            div().w(px(110.)).flex_none().text_color(p.fg_secondary).child(crate::app::locale::text(text))
         };
         let row = || div().flex().flex_row().items_center().gap_2();
         let shown = self.error.clone().or_else(|| self.problem(cx));
@@ -593,7 +598,7 @@ impl Render for NewWorktreeDialog {
                 row()
                     .child(
                         Checkbox::new("worktree-new-branch")
-                            .label(crate::locale::text("Create a new branch"))
+                            .label(crate::app::locale::text("Create a new branch"))
                             .checked(self.create_branch)
                             .on_click(cx.listener(|this, on: &bool, _, cx| {
                                 this.create_branch = *on;
@@ -609,12 +614,12 @@ impl Render for NewWorktreeDialog {
                     .min_h(px(20.))
                     .text_size(metrics::fs_small())
                     .text_color(if self.error.is_some() { p.danger } else { p.fg_muted })
-                    .children(shown.map(|e| crate::locale::text(&e))),
+                    .children(shown.map(|e| crate::app::locale::text(&e))),
             )
             .child(
                 row()
                     .justify_end()
-                    .child(Button::new("worktree-cancel").small().label(crate::locale::text("Cancel")).on_click(
+                    .child(Button::new("worktree-cancel").small().label(crate::app::locale::text("Cancel")).on_click(
                         |_, window, cx| {
                             window.close_dialog(cx);
                         },
@@ -622,14 +627,14 @@ impl Render for NewWorktreeDialog {
                     .child(
                         Button::new("worktree-create")
                             .small()
-                            .label(crate::locale::text("Create"))
+                            .label(crate::app::locale::text("Create"))
                             .on_click(cx.listener(|this, _, window, cx| this.create(false, window, cx))),
                     )
                     .child(
                         Button::new("worktree-create-open")
                             .small()
                             .primary()
-                            .label(crate::locale::text("Create and Open"))
+                            .label(crate::app::locale::text("Create and Open"))
                             .on_click(cx.listener(|this, _, window, cx| this.create(true, window, cx))),
                     ),
             )

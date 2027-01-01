@@ -1,8 +1,8 @@
 //! Caret moves with options in Settings › Editor: "When moving by words" and "End on blank line moves caret to indent
 //! position".
 
-use crate::actions::{Out, Sel, apply, selections, set_selections, smart};
-use crate::editor::DocView;
+use crate::edit::actions::{Out, Sel, apply, selections, set_selections, smart};
+use crate::edit::editor::DocView;
 use gpui_kit::{Context, Window};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -62,7 +62,7 @@ pub(crate) fn by_word(
                         r.start
                     }
                 }
-                (true, _) => crate::humps::stop(&text, sel.head, forward, stops),
+                (true, _) => crate::edit::humps::stop(&text, sel.head, forward, stops),
                 (false, _) => word_stop(&text, sel.head, forward, stops),
             };
             Sel { anchor: if select { sel.anchor } else { head }, head }
@@ -86,7 +86,7 @@ pub(crate) fn delete_word(
         return false;
     }
     view.state.clone().update(cx, |s, cx| {
-        let out = crate::humps::delete(&s.text().to_string(), &selections(s), forward, camel);
+        let out = crate::edit::humps::delete(&s.text().to_string(), &selections(s), forward, camel);
         if let Some(out) = out {
             apply(s, out, window, cx);
         }
@@ -96,7 +96,7 @@ pub(crate) fn delete_word(
 
 /// End on a blank line indents it as Enter would have; false when it only moves the caret.
 pub(crate) fn end(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) -> bool {
-    let vim_moves = matches!(crate::vim::mode(cx), Some(mode) if mode != crate::vim::engine::Mode::Insert);
+    let vim_moves = matches!(crate::edit::vim::mode(cx), Some(mode) if mode != crate::edit::vim::engine::Mode::Insert);
     if view.read_only || vim_moves || !smart(view, |s| s.editor.smart_keys.end_on_blank_line) {
         return false;
     }
@@ -108,7 +108,7 @@ pub(crate) fn end(view: &mut DocView, window: &mut Window, cx: &mut Context<DocV
             let end = text[start..].find('\n').map_or(text.len(), |i| start + i);
             let line = &text[start..end];
             let above = text[..start].trim_end().len();
-            if sel.anchor != sel.head || above == 0 || !line.trim().is_empty() || !crate::lsp::in_code(s, start) {
+            if sel.anchor != sel.head || above == 0 || !line.trim().is_empty() || !crate::code::lsp::in_code(s, start) {
                 return false;
             }
             let indent = s.indent_of_next_line_at(above);

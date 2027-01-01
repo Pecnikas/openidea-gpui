@@ -73,8 +73,8 @@ fn a_generator_creates_and_opens_the_project_and_missing_programs_are_listed(cx:
 #[gpui_kit::test]
 fn the_welcome_screen_shows_the_new_project_dialog(cx: &mut TestAppContext) {
     use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
-    use ide_gpui::backend::{Backend, Dirs};
-    use ide_gpui::workspace::Workspace;
+    use ide_gpui::app::backend::{Backend, Dirs};
+    use ide_gpui::shell::workspace::Workspace;
     cx.executor().allow_parking();
     let dir = tempfile::Builder::new().prefix("gpui-test-").tempdir().unwrap();
     let base = dir.path().to_path_buf();
@@ -264,7 +264,7 @@ fn a_choice_with_thousands_of_options_is_filtered_by_typing(cx: &mut TestAppCont
         dialog.read_with(&rig.cx, |d, cx| {
             let (fields, values) = (d.fields(), d.collect(cx));
             let group = fields.iter().find(|f| f.id == "archetype-group").unwrap();
-            ide_gpui::newproject::visible(group, &fields, &values)
+            ide_gpui::project::newproject::visible(group, &fields, &values)
         })
     };
     assert!(!shown(&rig));

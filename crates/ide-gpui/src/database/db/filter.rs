@@ -1,7 +1,7 @@
 //! The WHERE and ORDER BY fields above a table's rows, with the conditions used before for the same table.
 
 use super::*;
-use crate::ctxpop::{self, Row as MenuRow};
+use crate::ui::ctxpop::{self, Row as MenuRow};
 use serde::{Deserialize, Serialize};
 
 const KEY: &str = "db-filter-history";
@@ -56,7 +56,7 @@ pub(super) struct Filter {
 impl Filter {
     /// `table` names the table across projects.
     pub(super) fn new(backend: &Backend, table: String, window: &mut Window, cx: &mut Context<TableView>) -> Self {
-        let stored: Vec<History> = crate::session::ui_load(&backend.dirs.data, KEY).unwrap_or_default();
+        let stored: Vec<History> = crate::app::session::ui_load(&backend.dirs.data, KEY).unwrap_or_default();
         let history =
             stored.into_iter().find(|h| h.table == table).unwrap_or_else(|| History { table, ..Default::default() });
         let mut field = |hint: &'static str| {
@@ -123,11 +123,11 @@ impl TableView {
 
     fn store_history(&self) {
         let data = &self.backend.dirs.data;
-        let mut all: Vec<History> = crate::session::ui_load(data, KEY).unwrap_or_default();
+        let mut all: Vec<History> = crate::app::session::ui_load(data, KEY).unwrap_or_default();
         all.retain(|h| h.table != self.filter.history.table);
         all.insert(0, self.filter.history.clone());
         all.truncate(TABLES);
-        crate::session::ui_store(data, KEY, &all);
+        crate::app::session::ui_store(data, KEY, &all);
     }
 
     pub fn set_filter(&mut self, field: Field, text: &str, window: &mut Window, cx: &mut Context<Self>) {

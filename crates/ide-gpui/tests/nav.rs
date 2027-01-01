@@ -21,7 +21,7 @@ fn open(rig: &mut Rig, name: &str) {
 #[gpui_kit::test]
 fn cmd_brackets_go_back_and_forward_across_files(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"    x\n"), ("b.fk", b"y\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.fk");
     open(&mut rig, "b.fk");
     let (a, b) = (rig.project().join("a.fk"), rig.project().join("b.fk"));
@@ -48,7 +48,7 @@ fn a_click_far_away_leaves_its_place_for_back(cx: &mut TestAppContext) {
     use gpui_kit::{Modifiers, point, px};
     let text: String = (0..30).map(|i| format!("line {i}\n")).collect();
     let (mut rig, _) = rig_fake(cx, &[("a.fk", text.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.fk");
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -67,7 +67,7 @@ fn a_click_far_away_leaves_its_place_for_back(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn cmd_u_goes_to_the_super_method_and_cmd_alt_f7_lists_usages(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"class Base\n  fn run()\nclass Derived < Base\n  fn run()\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.fk");
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -107,7 +107,7 @@ fn a_method_with_a_super_method_gets_an_up_arrow_that_leads_there(cx: &mut TestA
     view.read_with(&rig.cx, |v, _| {
         assert!(v.decor.marks.nth(1, 0).is_none(), "the base method overrides nothing");
         match v.decor.marks.nth(3, 0).unwrap().kind {
-            ide_gpui::decor::MarkKind::Overrides(places) => assert_eq!(places.len(), 1),
+            ide_gpui::edit::paint::decor::MarkKind::Overrides(places) => assert_eq!(places.len(), 1),
             other => panic!("{other:?}"),
         }
     });
@@ -116,7 +116,7 @@ fn a_method_with_a_super_method_gets_an_up_arrow_that_leads_there(cx: &mut TestA
 #[gpui_kit::test]
 fn the_usages_popup_shows_the_code_around_the_selected_usage(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"class Base\n  fn run()\nclass Derived < Base\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.fk");
     let state =
         rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap().read_with(&rig.cx, |v, _| v.state.clone());
@@ -154,7 +154,7 @@ fn find_usages_of_a_file_lists_the_files_that_import_it(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn the_usages_list_filters_groups_by_file_and_previews_the_unsaved_text(cx: &mut TestAppContext) {
-    use ide_gpui::quick::Item;
+    use ide_gpui::ui::quick::Item;
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"one\ntwo\n"), ("b.fk", b"red\nblue\n")]);
     open(&mut rig, "a.fk");
     let state =
@@ -194,7 +194,7 @@ fn the_usages_list_filters_groups_by_file_and_previews_the_unsaved_text(cx: &mut
 #[gpui_kit::test]
 fn references_open_without_the_find_form_and_rerun_in_place(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"class Base\n  fn run()\nclass Derived < Base\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.fk");
     let state =
         rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap().read_with(&rig.cx, |v, _| v.state.clone());
@@ -224,10 +224,10 @@ fn references_open_without_the_find_form_and_rerun_in_place(cx: &mut TestAppCont
 
 #[gpui_kit::test]
 fn cmd_e_opens_recent_files_with_the_tool_windows_at_the_left(cx: &mut TestAppContext) {
-    use ide_gpui::quick::Mode;
-    use ide_gpui::workspace::ToolId;
+    use ide_gpui::shell::workspace::ToolId;
+    use ide_gpui::ui::quick::Mode;
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"x\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.fk");
     let state =
         rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap().read_with(&rig.cx, |v, _| v.state.clone());
@@ -247,7 +247,7 @@ fn cmd_e_opens_recent_files_with_the_tool_windows_at_the_left(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn the_ligature_setting_reaches_open_tabs_and_empty_hints_are_looked_up_only_when_shown(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"x\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.run_until_parked();
     rig.cx.update(|window, _| window.refresh());
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
@@ -276,7 +276,7 @@ fn the_ligature_setting_reaches_open_tabs_and_empty_hints_are_looked_up_only_whe
 fn mouse_buttons_4_and_5_go_back_and_forward(cx: &mut TestAppContext) {
     use gpui_kit::{Modifiers, MouseButton, NavigationDirection, point, px};
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"    x\n"), ("b.fk", b"y\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.fk");
     open(&mut rig, "b.fk");
     let (a, b) = (rig.project().join("a.fk"), rig.project().join("b.fk"));
@@ -333,8 +333,8 @@ fn until_active(rig: &mut Rig, name: &str) {
 fn rig_for_swipes(cx: &mut TestAppContext, b: &[u8]) -> Rig {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"x\n"), ("b.fk", b), ("c.fk", b"z\n")]);
     rig.cx.update(|_, cx| {
-        ide_gpui::keymap::bind(cx);
-        ide_gpui::swipe::set_enabled(true, cx);
+        ide_gpui::shell::keymap::bind(cx);
+        ide_gpui::navigate::swipe::set_enabled(true, cx);
     });
     ["a.fk", "b.fk", "c.fk"].iter().for_each(|name| open(&mut rig, name));
     rig
@@ -359,7 +359,7 @@ fn a_two_finger_swipe_right_goes_back_and_left_goes_forward(cx: &mut TestAppCont
     swipe(&mut rig, -20., 1.);
     assert_eq!(active(&rig), rig.project().join("c.fk"), "nothing is left to go forward to");
 
-    rig.cx.update(|_, cx| ide_gpui::swipe::set_enabled(false, cx));
+    rig.cx.update(|_, cx| ide_gpui::navigate::swipe::set_enabled(false, cx));
     swipe(&mut rig, 20., 1.);
     assert_eq!(active(&rig), rig.project().join("c.fk"), "the system setting is off");
     rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
@@ -439,7 +439,7 @@ fn a_swipe_over_long_lines_scrolls_them_and_navigates_only_from_their_edge(cx: &
     assert_eq!(text_of(&rig).1, px(0.));
 
     // Soft wrap leaves nothing to scroll.
-    rig.cx.dispatch_action(ide_gpui::viewopts::ToggleSoftWrap);
+    rig.cx.dispatch_action(ide_gpui::shell::viewopts::ToggleSoftWrap);
     rig.cx.run_until_parked();
     swipe(&mut rig, -20., 0.);
     until_active(&mut rig, "c.fk");
@@ -449,7 +449,7 @@ fn a_swipe_over_long_lines_scrolls_them_and_navigates_only_from_their_edge(cx: &
 #[gpui_kit::test]
 fn cmd_shift_e_lists_the_recent_places_newest_first(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"    x\n"), ("b.fk", b"y\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.fk");
     open(&mut rig, "b.fk");
     let quick = rig.ws.read_with(&rig.cx, |w, _| w.quick().clone());
@@ -467,7 +467,7 @@ fn cmd_shift_e_lists_the_recent_places_newest_first(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn cmd_shift_e_works_with_the_focus_outside_the_editor(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"    x\n"), ("b.fk", b"y\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.fk");
     open(&mut rig, "b.fk");
     let quick = rig.ws.read_with(&rig.cx, |w, _| w.quick().clone());
@@ -482,7 +482,7 @@ fn cmd_shift_e_works_with_the_focus_outside_the_editor(cx: &mut TestAppContext) 
 fn go_to_line_leaves_context_below_the_target(cx: &mut TestAppContext) {
     let text: String = (0..300).map(|i| format!("line {i}\n")).collect();
     let (mut rig, _) = rig_fake(cx, &[("a.fk", text.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(500.)));
     open(&mut rig, "a.fk");
     rig.cx.run_until_parked();
@@ -515,8 +515,9 @@ fn a_jump_into_a_background_tab_is_visible_above_a_tool_window_opened_meanwhile(
     let line = visible(&mut rig).end - 6;
     open(&mut rig, "b.fk");
     rig.cx.run_until_parked();
-    rig.cx
-        .update(|window, cx| rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::workspace::ToolId::Problems, window, cx)));
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.open_tool(ide_gpui::shell::workspace::ToolId::Problems, window, cx))
+    });
     rig.cx.run_until_parked();
     let file = rig.project().join("a.fk");
     let at = Some(ide_core::Pos::new(line as u32, 0));
@@ -546,7 +547,7 @@ fn cmd_b_on_a_catalog_accessor_of_a_build_without_settings_opens_its_alias(cx: &
     let catalog: &[u8] = b"[libraries]\nktor-client = { module = \"io.ktor:ktor-client-core\", version = \"2.3.4\" }\n";
     let script: &[u8] = b"dependencies {\n    implementation(libs.ktor.client)\n}\n";
     let mut rig = common::rig_with(cx, &[("build.gradle.kts", script), ("gradle/libs.versions.toml", catalog)]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "build.gradle.kts");
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let at = "dependencies {\n    implementation(libs.ktor.cl".len();
@@ -573,7 +574,7 @@ fn cmd_b_on_a_library_symbol_opens_its_source_read_only_with_the_banner(cx: &mut
         let made = std::process::Command::new("python3").args(["-c", script]).arg(project.join("lib.jar")).status();
         assert!(made.unwrap().success());
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.fk");
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     rig.cx.update(|window, cx| view.update(cx, |v, cx| v.state.update(cx, |s, cx| s.focus(window, cx))));
@@ -600,7 +601,7 @@ fn cmd_b_on_a_library_symbol_opens_its_source_read_only_with_the_banner(cx: &mut
 
 #[test]
 fn the_library_banner_offers_download_and_choose_as_the_web_does() {
-    use ide_gpui::editor::Library;
+    use ide_gpui::edit::editor::Library;
     let both = Library { download: true, choose: true, ..Default::default() };
     assert_eq!(both.links(), ["Download Sources", "Choose Sources\u{2026}"]);
     let busy = Library { busy: Some(ide_core::RequestId::next()), ..both.clone() };
@@ -612,7 +613,7 @@ fn the_library_banner_offers_download_and_choose_as_the_web_does() {
 fn last_edit_location_walks_back_until_the_caret_moves(cx: &mut TestAppContext) {
     let lines = "word\n".repeat(30);
     let (mut rig, _) = rig_fake(cx, &[("a.fk", lines.as_bytes()), ("b.fk", lines.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let type_at = |rig: &mut Rig, line: usize| {
         let state = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).state.clone());
         state.update_in(&mut rig.cx, |s, window, cx| {
@@ -655,7 +656,7 @@ fn last_edit_location_walks_back_until_the_caret_moves(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn close_tab_closes_the_focused_dialog(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let ws = rig.ws.clone();
     let file = rig.project().join("a.txt");
@@ -674,8 +675,8 @@ fn close_tab_closes_the_focused_dialog(cx: &mut TestAppContext) {
     assert_eq!(tabs(&rig.cx), 1);
 
     let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
-    let choices = vec![ide_gpui::prompt::Choice::cancel()];
-    let prompt = ide_gpui::prompt::Prompt { title: "Sure?".into(), body: String::new(), input: None, choices };
+    let choices = vec![ide_gpui::ui::prompt::Choice::cancel()];
+    let prompt = ide_gpui::ui::prompt::Prompt { title: "Sure?".into(), body: String::new(), input: None, choices };
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask(prompt, window, cx)));
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("cmd-w");
@@ -691,7 +692,7 @@ fn close_tab_closes_the_focused_dialog(cx: &mut TestAppContext) {
 fn an_edit_is_remembered_where_it_was_made(cx: &mut TestAppContext) {
     let lines = "word\n".repeat(60);
     let (mut rig, _) = rig_fake(cx, &[("a.fk", lines.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.fk");
     let state = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| {

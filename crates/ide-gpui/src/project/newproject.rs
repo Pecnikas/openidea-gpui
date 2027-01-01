@@ -2,10 +2,10 @@
 //! one's name, location and options on the right with the programs it needs; Create writes the project (trusted) and
 //! opens it.
 
-use crate::backend::Backend;
-use crate::dialog;
-use crate::icons;
-use crate::theme::{self, metrics};
+use crate::app::backend::Backend;
+use crate::ui::dialog;
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -115,7 +115,7 @@ impl NewProjectDialog {
             })
             .collect();
         let dependency_filter =
-            cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Search dependencies")));
+            cx.new(|cx| InputState::new(window, cx).placeholder(crate::app::locale::text("Search dependencies")));
         let filter_subscription = cx.subscribe_in(&dependency_filter, window, |_, _, event: &InputEvent, _, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.notify();
@@ -311,7 +311,7 @@ impl NewProjectDialog {
             return cx.notify();
         }
         if ide_scaffold::target_taken(&location.join(&name)) {
-            self.error = Some(crate::locale::message(
+            self.error = Some(crate::app::locale::message(
                 "{path} already exists and is not empty",
                 "path",
                 &location.join(&name).display().to_string(),
@@ -340,7 +340,7 @@ impl NewProjectDialog {
         cx.spawn(async move |this, cx| {
             while let Some(event) = rx.next().await {
                 let text = match event {
-                    ScaffoldEvent::Step { text } => crate::locale::text(&text).to_string(),
+                    ScaffoldEvent::Step { text } => crate::app::locale::text(&text).to_string(),
                     ScaffoldEvent::Line { text } => text,
                 };
                 if this
@@ -369,7 +369,7 @@ impl NewProjectDialog {
 
     fn field_row(&self, f: &Field, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = *theme::palette(cx);
-        let label = div().w(px(150.)).flex_none().text_color(p.fg_secondary).child(crate::locale::text(&f.label));
+        let label = div().w(px(150.)).flex_none().text_color(p.fg_secondary).child(crate::app::locale::text(&f.label));
         let control: AnyElement = match &f.kind {
             FieldKind::Text { readonly: true, .. } => {
                 let mut values = self.collect(cx);
@@ -440,7 +440,10 @@ impl NewProjectDialog {
                 .child(div().flex_1().min_w_0().child(control))
                 .when(!f.hint.is_empty(), |d| {
                     d.child(
-                        div().text_color(p.fg_muted).text_size(metrics::fs_small()).child(crate::locale::text(&f.hint)),
+                        div()
+                            .text_color(p.fg_muted)
+                            .text_size(metrics::fs_small())
+                            .child(crate::app::locale::text(&f.hint)),
                     )
                 })
                 .into_any_element(),
@@ -490,7 +493,11 @@ impl Render for NewProjectDialog {
                         Some(own) => img(own.clone()).size(px(16.)).flex_none().into_any_element(),
                         None => icons::icon(if icons::known(&g.icon) { &g.icon } else { "folder" }, px(16.), cx),
                     })
-                    .child(if template { crate::locale::text("Xcode Project").to_string() } else { g.name.clone() })
+                    .child(if template {
+                        crate::app::locale::text("Xcode Project").to_string()
+                    } else {
+                        g.name.clone()
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
                     .into_any_element(),
             );
@@ -510,13 +517,13 @@ impl Render for NewProjectDialog {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().w(px(150.)).flex_none().text_color(p.fg_secondary).child(crate::locale::text(label)))
+                .child(div().w(px(150.)).flex_none().text_color(p.fg_secondary).child(crate::app::locale::text(label)))
                 .child(div().flex_1().min_w_0().child(control))
         };
         let requirements = match &self.requirements {
             None => div()
                 .text_color(p.fg_muted)
-                .child(crate::locale::text("Checking the programs it needs\u{2026}"))
+                .child(crate::app::locale::text("Checking the programs it needs\u{2026}"))
                 .into_any_element(),
             Some(list) if list.is_empty() => div().into_any_element(),
             Some(list) => div()
@@ -528,7 +535,7 @@ impl Render for NewProjectDialog {
                     let program = r.program.clone();
                     let text = match (&r.found, r.satisfied) {
                         (Some(v), true) => format!("{} {v}", r.program),
-                        (Some(v), false) => crate::locale::messages(
+                        (Some(v), false) => crate::app::locale::messages(
                             if r.min.is_some() {
                                 "{program} {version} is too old (needs {min})"
                             } else {
@@ -536,7 +543,7 @@ impl Render for NewProjectDialog {
                             },
                             &[("program", &r.program), ("version", v), ("min", r.min.as_deref().unwrap_or_default())],
                         ),
-                        (None, _) => crate::locale::message("{program} is not installed", "program", &r.program),
+                        (None, _) => crate::app::locale::message("{program} is not installed", "program", &r.program),
                     };
                     div()
                         .debug_selector(move || format!("np-req-{program}"))
@@ -547,7 +554,7 @@ impl Render for NewProjectDialog {
                         .child(icons::icon(if r.satisfied { "success" } else { "error" }, px(14.), cx))
                         .child(div().text_color(if r.satisfied { p.fg } else { p.danger }).child(text))
                         .when(!r.satisfied && !r.hint.is_empty(), |d| {
-                            d.child(div().text_color(p.fg_muted).child(crate::locale::text(&r.hint)))
+                            d.child(div().text_color(p.fg_muted).child(crate::app::locale::text(&r.hint)))
                         })
                 }))
                 .into_any_element(),
@@ -562,7 +569,7 @@ impl Render for NewProjectDialog {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(div().text_color(p.fg_muted).child(crate::locale::text(&g.description)))
+                .child(div().text_color(p.fg_muted).child(crate::app::locale::text(&g.description)))
                 .child(row(
                     if xcode { "Product name:" } else { "Name:" },
                     Input::new(&self.name).small().into_any_element(),
@@ -572,7 +579,7 @@ impl Render for NewProjectDialog {
                     d.child(row(
                         "",
                         Checkbox::new("np-git")
-                            .label(crate::locale::text("Create Git repository"))
+                            .label(crate::app::locale::text("Create Git repository"))
                             .checked(self.git)
                             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                 this.git = *checked;
@@ -583,13 +590,13 @@ impl Render for NewProjectDialog {
                 })
                 .children(fields)
                 .when(self.options_request.is_some(), |d| {
-                    d.child(div().text_color(p.fg_muted).child(crate::locale::text("Loading project options…")))
+                    d.child(div().text_color(p.fg_muted).child(crate::app::locale::text("Loading project options…")))
                 })
                 .when_some(self.options_error.clone(), |d, error| {
                     d.child(div().text_color(p.danger).child(error)).child(
                         Button::new("np-retry")
                             .small()
-                            .label(crate::locale::text("Retry"))
+                            .label(crate::app::locale::text("Retry"))
                             .on_click(cx.listener(|this, _, window, cx| this.load_options(false, window, cx))),
                     )
                 })
@@ -630,14 +637,14 @@ impl Render for NewProjectDialog {
         let cancel = Button::new("np-cancel")
             .debug_selector(|| "np-cancel".into())
             .small()
-            .label(crate::locale::text("Cancel"))
+            .label(crate::app::locale::text("Cancel"))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(NewProjectEvent::Close)))
             .into_any_element();
         let create = Button::new("np-create")
             .debug_selector(|| "np-create".into())
             .small()
             .primary()
-            .label(crate::locale::text(if self.running { "Creating\u{2026}" } else { "Create" }))
+            .label(crate::app::locale::text(if self.running { "Creating\u{2026}" } else { "Create" }))
             .disabled(self.running || blocked || (xcode && self.requirements.is_none()))
             .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
             .into_any_element();
@@ -675,15 +682,15 @@ mod tests {
 
     #[test]
     fn generator_text_is_translated_and_icons_exist() {
-        crate::locale::set("ru");
+        crate::app::locale::set("ru");
         let names = ["TypeScript", "Vue Router", "Pinia", "Vitest", "ESLint", "JDK:", "Tailwind CSS"];
         for g in ide_scaffold::catalog() {
             assert!(icons::known(&g.icon), "{}: {}", g.id, g.icon);
             let texts = g.fields.iter().flat_map(|f| [&f.label, &f.hint]).chain([&g.description]);
             for text in texts.filter(|t| !t.is_empty() && !names.contains(&t.as_str())) {
-                assert_ne!(crate::locale::text(text).as_ref(), text, "{}", g.id);
+                assert_ne!(crate::app::locale::text(text).as_ref(), text, "{}", g.id);
             }
         }
-        crate::locale::set("en");
+        crate::app::locale::set("en");
     }
 }

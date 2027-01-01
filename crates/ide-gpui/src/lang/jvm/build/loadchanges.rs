@@ -1,6 +1,6 @@
 //! Load Maven Changes, Load Gradle Changes and Load sbt Changes above a build file whose change left the imported project behind.
 
-use crate::editor::DocView;
+use crate::edit::editor::DocView;
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -149,7 +149,7 @@ impl LoadChanges {
 /// runs when one is not.
 pub fn save_then<T: 'static>(
     this: &mut T,
-    workspace: &WeakEntity<crate::workspace::Workspace>,
+    workspace: &WeakEntity<crate::shell::workspace::Workspace>,
     unsaved: HashSet<PathBuf>,
     then: impl FnOnce(&mut T, &mut Context<T>) + 'static,
     cx: &mut Context<T>,
@@ -159,7 +159,7 @@ pub fn save_then<T: 'static>(
     }
     let workspace = workspace.clone();
     cx.spawn(async move |this, cx| {
-        let save = |w: &mut crate::workspace::Workspace, cx: &mut Context<_>| {
+        let save = |w: &mut crate::shell::workspace::Workspace, cx: &mut Context<_>| {
             w.editors().clone().update(cx, |e, cx| e.save_files(&unsaved, cx))
         };
         let Ok(saves) = workspace.update(cx, save) else { return };
@@ -190,7 +190,7 @@ pub fn banner(changes: &Entity<LoadChanges>, path: &Path, cx: &mut Context<DocVi
         LoadTool::Gradle => ("gradle-load-changes", "Load Gradle Changes"),
         LoadTool::Sbt => ("sbt-load-changes", "Load sbt Changes"),
     };
-    let p = *crate::theme::palette(cx);
+    let p = *crate::ui::theme::palette(cx);
     let changes = changes.clone();
     Some(
         div()
@@ -202,7 +202,7 @@ pub fn banner(changes: &Entity<LoadChanges>, path: &Path, cx: &mut Context<DocVi
             .px_3()
             .py_1()
             .bg(p.feedback_warning)
-            .child(crate::icons::icon(icon, crate::theme::metrics::ICON, cx))
+            .child(crate::ui::icons::icon(icon, crate::ui::theme::metrics::ICON, cx))
             .child(div().flex_1().child("Build files changed since the last reload"))
             .child(
                 Button::new("load-changes")

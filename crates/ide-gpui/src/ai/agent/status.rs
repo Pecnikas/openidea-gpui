@@ -3,7 +3,7 @@
 //! cost, the account's usage limits, and the agent's background tasks with Stop.
 
 use super::{AgentPanel, busy, now_ms};
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_agent::{
@@ -74,7 +74,7 @@ fn subagent_context(context: ide_agent::AgentSubagentContext) -> (String, u32) {
             let percent = ((f64::from(context.used) / f64::from(size)) * 100.).round().min(100.) as u32;
             (format!("{}/{} ({percent}%)", tokens(context.used), tokens(size)), percent)
         }
-        None => (crate::locale::message("{tokens} tokens", "tokens", &tokens(context.used)).to_string(), 0),
+        None => (crate::app::locale::message("{tokens} tokens", "tokens", &tokens(context.used)).to_string(), 0),
     }
 }
 
@@ -385,7 +385,7 @@ impl AgentPanel {
                                 .hover(|d| d.bg(p.hover))
                                 .tab_index(0)
                                 .focus_visible(|d| d.bg(p.hover))
-                                .child(crate::icons::icon(
+                                .child(crate::ui::icons::icon(
                                     if shown.is_some() { "chevron-down" } else { "chevron-right" },
                                     px(12.),
                                     cx,
@@ -397,7 +397,7 @@ impl AgentPanel {
                 )
                 .child(div().flex_none().text_color(p.fg_muted).child(match runs {
                     true => super::timeline::elapsed(now - b.started_ms).into(),
-                    false => crate::locale::text("Finished"),
+                    false => crate::app::locale::text("Finished"),
                 }))
                 .children(runs.then(|| {
                     div()
@@ -438,7 +438,7 @@ impl AgentPanel {
                             d.cursor_pointer()
                                 .rounded(metrics::control_radius())
                                 .hover(|d| d.bg(p.hover))
-                                .child(crate::icons::icon(
+                                .child(crate::ui::icons::icon(
                                     if open { "chevron-down" } else { "chevron-right" },
                                     px(12.),
                                     cx,
@@ -448,7 +448,7 @@ impl AgentPanel {
                                     cx.notify();
                                 }))
                         })
-                        .child(crate::locale::message(
+                        .child(crate::app::locale::message(
                             "Background tasks \u{b7} {count} running",
                             "count",
                             &task.background.len().to_string(),

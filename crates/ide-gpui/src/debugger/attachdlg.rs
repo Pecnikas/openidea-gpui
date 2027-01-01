@@ -1,8 +1,8 @@
 //! Run › Attach to Process: the user's processes a debugger can attach to, filtered by what is typed, with the ones
 //! attached to before at the top. The list is read again every two seconds, so a process that exits leaves it.
 
-use crate::backend::Backend;
-use crate::debug::Debugger;
+use crate::app::backend::Backend;
+use crate::debugger::debug::Debugger;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Sizable as _, WindowExt as _};
@@ -85,7 +85,7 @@ pub fn with_debug_server(launch: LaunchConfig, server: u16, project: Option<Stri
 
 /// `launch` for a JVM through the Java analyzer's adapter, which finds its project by the root.
 pub fn with_analyzer(mut launch: LaunchConfig, root: &Path) -> LaunchConfig {
-    launch.adapter = crate::javadebug::JAVA_ANALYZER.into();
+    launch.adapter = crate::lang::jvm::java::javadebug::JAVA_ANALYZER.into();
     with_extra(launch, json!({"projectRoot": root, "timeout": 30_000}))
 }
 

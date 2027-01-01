@@ -1,9 +1,9 @@
 //! Koin: Navigate › Related Symbol goes from a place that asks for a dependency to its definitions, and from a
 //! definition to the places that ask for it. The gutter icons (`decor.rs`) lead there too.
 
-use crate::editor::DocView;
-use crate::prompt::Level;
-use crate::quick::Item;
+use crate::edit::editor::DocView;
+use crate::ui::prompt::Level;
+use crate::ui::quick::Item;
 use gpui_kit::*;
 use ide_host::ops::koin::{KoinPlace, koin_related};
 

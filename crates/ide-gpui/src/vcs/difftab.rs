@@ -2,10 +2,10 @@
 //! unified, with word emphasis, collapsed unchanged parts and a jump from change to change. Reading
 //! the two sides, diffing and parsing run off the UI thread; an answer that is late is dropped.
 
-use crate::editor::EditorArea;
-use crate::git::{Git, Staging, renamed_from};
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::edit::editor::EditorArea;
+use crate::shell::workspace::Workspace;
+use crate::ui::theme::{self, metrics};
+use crate::vcs::git::{Git, Staging, renamed_from};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::diff::{Diff, DiffFile, DiffGutterMarker, DiffLinePosition, DiffMode, DiffSide, DiffState};
 use gpui_kit::component::{Selectable as _, Sizable as _};
@@ -450,7 +450,7 @@ pub struct DiffTab {
     /// The comment threads of a review.
     review: Option<review::Review>,
     /// The task's change it shows, whose lines take review comments.
-    pub agent_diff: Option<crate::agent::diffcomments::DiffOf>,
+    pub agent_diff: Option<crate::ai::agent::diffcomments::DiffOf>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -685,7 +685,7 @@ impl DiffTab {
     /// Where the shown file is among those of the change, `2/5 files`.
     pub fn file_counter(&self) -> String {
         let (at, count) = ((self.at + 1).to_string(), self.chain.len().to_string());
-        crate::locale::messages("{at}/{count} files", &[("at", &at), ("count", &count)])
+        crate::app::locale::messages("{at}/{count} files", &[("at", &at), ("count", &count)])
     }
 
     pub fn show_file(&mut self, at: usize, cx: &mut Context<Self>) {
@@ -777,7 +777,7 @@ impl DiffTab {
 
     fn notice(&self, text: &'static str, cx: &mut Context<Self>) {
         if let Ok(overlay) = self.workspace.update(cx, |w, _| w.overlay().clone()) {
-            overlay.update(cx, |o, cx| o.notify(crate::prompt::Level::Info, text, cx));
+            overlay.update(cx, |o, cx| o.notify(crate::ui::prompt::Level::Info, text, cx));
         }
     }
 
@@ -789,7 +789,7 @@ impl DiffTab {
     /// What the tab is called: a diff opened from the Commit window says so.
     pub fn tab_name(&self) -> String {
         match self.from_commit {
-            true => crate::locale::message("Commit: {name}", "name", self.title()),
+            true => crate::app::locale::message("Commit: {name}", "name", self.title()),
             false => format!("{} (diff)", self.title()),
         }
     }
@@ -1386,7 +1386,7 @@ impl DiffTab {
         cx: &mut Context<Self>,
         run: fn(&mut Self, &mut Context<Self>),
     ) -> impl IntoElement {
-        crate::find::icon_button(id, icon, tip.into(), false, cx)
+        crate::edit::find::icon_button(id, icon, tip.into(), false, cx)
             .debug_selector(move || id.to_owned())
             .on_click(cx.listener(move |this, _, _, cx| run(this, cx)))
     }
@@ -1473,7 +1473,7 @@ impl DiffTab {
         mode: DiffMode,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        crate::find::icon_button(id, icon, tip.into(), self.mode == mode, cx)
+        crate::edit::find::icon_button(id, icon, tip.into(), self.mode == mode, cx)
             .debug_selector(move || id.to_owned())
             .on_click(cx.listener(move |this, _, _, cx| this.set_mode(mode, cx)))
     }
@@ -1548,11 +1548,11 @@ impl Render for DiffTab {
             })
             .on_action(cx.listener(|this, _: &NextChange, _, cx| this.next_change(cx)))
             .on_action(cx.listener(|this, _: &PreviousChange, _, cx| this.previous_change(cx)))
-            .on_action(cx.listener(|this, _: &crate::workspace::Save, _, cx| match this.doc().cloned() {
+            .on_action(cx.listener(|this, _: &crate::shell::workspace::Save, _, cx| match this.doc().cloned() {
                 Some(doc) => doc.update(cx, |d, cx| d.save(cx)),
                 None => cx.propagate(),
             }))
-            .on_action(cx.listener(|this, _: &crate::workspace::SaveAll, _, cx| {
+            .on_action(cx.listener(|this, _: &crate::shell::workspace::SaveAll, _, cx| {
                 if let Some(doc) = this.doc().cloned() {
                     doc.update(cx, |d, cx| d.save(cx));
                 }
@@ -1640,7 +1640,7 @@ impl Render for DiffTab {
                     })
                     .when(text, |d| {
                         d.child(
-                            crate::find::icon_button(
+                            crate::edit::find::icon_button(
                                 "diff-fold",
                                 "collapse-all",
                                 "Collapse Unchanged Fragments".into(),
@@ -1653,7 +1653,7 @@ impl Render for DiffTab {
                     })
                     .when(text && !self.embedded, |d| {
                         d.child(
-                            crate::find::icon_button(
+                            crate::edit::find::icon_button(
                                 "diff-options",
                                 "settings",
                                 "Diff Options".into(),
@@ -1745,8 +1745,8 @@ impl Render for DiffTab {
                                         d.child(
                                             Diff::new(&self.state)
                                                 .soft_wrap(self.options.soft_wrap)
-                                                .bg(crate::theme::code_background(cx))
-                                                .code_size(crate::viewopts::code_size())
+                                                .bg(crate::ui::theme::code_background(cx))
+                                                .code_size(crate::shell::viewopts::code_size())
                                                 .when_some(annotations, |d, (list, render)| {
                                                     d.annotations(list)
                                                         .render_annotation(move |a, w, cx| render(a, w, cx))
@@ -1759,7 +1759,7 @@ impl Render for DiffTab {
                                                     };
                                                     let (me, k) = (me.clone(), k as usize);
                                                     let tip = if unstage { "Unstage Change" } else { "Stage Change" };
-                                                    crate::find::icon_button(
+                                                    crate::edit::find::icon_button(
                                                         "diff-stage",
                                                         if unstage { "minus" } else { "plus" },
                                                         tip.into(),

@@ -2,7 +2,7 @@
 //! a lifecycle `test` that takes no `--tests`, so a launch takes the task of the variant chosen now. A Gradle
 //! configuration the user wrote runs the tasks written in it.
 
-use crate::locale::message;
+use crate::app::locale::message;
 use ide_build::android::AndroidModule;
 use ide_build::{GradleModel, GradleProject};
 use ide_run::RunConfig;

@@ -3,12 +3,12 @@
 //! conversation), its review diff with the comment threads in the diff tab, a submitted review, checkout, merge, and
 //! a new pull request from the current branch. Everything goes through `gh` as the project's account.
 
-use crate::backend::Backend;
-use crate::difftab::{ChainFile, DiffTab, Poster, ReviewPost, ReviewThread, threads_of};
-use crate::git::Git;
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::app::backend::Backend;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
+use crate::vcs::difftab::{ChainFile, DiffTab, Poster, ReviewPost, ReviewThread, threads_of};
+use crate::vcs::git::Git;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -914,7 +914,7 @@ impl PullRequestsPanel {
             .child(div().flex_1().min_w_0().child(Input::new(&self.search).small()))
             .child(
                 div().debug_selector(|| "gh-prs-refresh".into()).child(
-                    crate::find::icon_button(
+                    crate::edit::find::icon_button(
                         "gh-prs-refresh",
                         "refresh",
                         "Refresh Pull Requests List".into(),
@@ -926,7 +926,7 @@ impl PullRequestsPanel {
             )
             .child(
                 div().debug_selector(|| "gh-prs-new".into()).child(
-                    crate::find::icon_button("gh-prs-new", "plus", "New Pull Request".into(), false, cx)
+                    crate::edit::find::icon_button("gh-prs-new", "plus", "New Pull Request".into(), false, cx)
                         .on_click(cx.listener(|this, _, window, cx| this.start_create(window, cx))),
                 ),
             );
@@ -987,7 +987,7 @@ impl PullRequestsPanel {
             .gap_1()
             .child(
                 div().debug_selector(|| "gh-pr-back".into()).child(
-                    crate::find::icon_button("gh-pr-back", "chevron-left", "Back to the list".into(), false, cx)
+                    crate::edit::find::icon_button("gh-pr-back", "chevron-left", "Back to the list".into(), false, cx)
                         .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
                 ),
             )
@@ -996,8 +996,14 @@ impl PullRequestsPanel {
             )
             .child(
                 div().debug_selector(|| "gh-pr-browser".into()).child(
-                    crate::find::icon_button("gh-pr-browser", "external-link", "Open on GitHub".into(), false, cx)
-                        .on_click(cx.listener(|this, _, _, cx| this.open_url(cx))),
+                    crate::edit::find::icon_button(
+                        "gh-pr-browser",
+                        "external-link",
+                        "Open on GitHub".into(),
+                        false,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.open_url(cx))),
                 ),
             );
         let state = match s.state {
@@ -1160,7 +1166,7 @@ impl PullRequestsPanel {
                     .flex_row()
                     .gap_1()
                     .items_center()
-                    .child(crate::icons::icon(check_icon(c.status), metrics::ICON, cx))
+                    .child(crate::ui::icons::icon(check_icon(c.status), metrics::ICON, cx))
                     .child(match &c.workflow {
                         Some(w) if !w.is_empty() => format!("{w} / {}", c.name),
                         _ => c.name.clone(),

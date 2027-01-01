@@ -2,8 +2,8 @@
 //! does not have the usual layout.
 
 use super::Git;
-use crate::locale;
-use crate::theme::{self, metrics};
+use crate::app::locale;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
@@ -120,7 +120,7 @@ impl BranchesDialog {
         let (layout, root) = (self.layout(cx), self.root.clone());
         self.loading = true;
         let task = self.git.read(cx).backend().call_trusted(cx, move |host, w| async move {
-            let mut all = crate::backend::effective_settings(&host, &w).vcs.svn.branch_configurations;
+            let mut all = crate::app::backend::effective_settings(&host, &w).vcs.svn.branch_configurations;
             let key = root.to_string_lossy().replace('\\', "/");
             if layout == SvnBranchConfig::default() {
                 all.remove(&key);

@@ -6,9 +6,9 @@ use super::{
     KeepAgentFile, KeepAllAgentChanges, NextAgentChange, NextAgentFile, PreviousAgentChange, PreviousAgentFile,
     UndoAgentFile, UndoAllAgentChanges, WORKING,
 };
-use crate::ctxpop;
-use crate::editor::DocView;
-use crate::theme::{self, metrics};
+use crate::edit::editor::DocView;
+use crate::ui::ctxpop;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{EditorState, RopeExt as _};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
@@ -56,7 +56,7 @@ fn removed_word(cx: &App) -> Hsla {
 
 /// The width a wrapped line has; `None` where lines run on.
 pub(super) fn wrap_width(state: &Entity<EditorState>, cx: &App) -> Option<Pixels> {
-    let [wrap, _] = crate::viewopts::shown(state, cx);
+    let [wrap, _] = crate::shell::viewopts::shown(state, cx);
     let bounds = state.read(cx).text_bounds().filter(|_| wrap)?;
     Some((bounds.size.width - LANE).max(px(1.)))
 }
@@ -113,7 +113,7 @@ fn shape(
         at = w.end;
     }
     runs.push(run(line.len() - at, None));
-    text.shape_text(line.into(), crate::viewopts::code_size(), &runs, wrap, None).ok()?.pop()
+    text.shape_text(line.into(), crate::shell::viewopts::code_size(), &runs, wrap, None).ok()?.pop()
 }
 
 /// The visual row after each line of `old` when lines wrap at `wrap`.
@@ -224,7 +224,7 @@ pub fn draw(view: &DocView, cx: &App) -> impl IntoElement + use<> {
                     let mut right = area.right() - LANE;
                     for (label, answer) in [("Keep", Answer::Keep), ("Undo", Answer::Undo)] {
                         let blocked = answer == Answer::Undo && shown.working;
-                        let label = crate::locale::text(label);
+                        let label = crate::app::locale::text(label);
                         let shaped = |color: Hsla, window: &Window| {
                             let run = TextRun {
                                 len: label.len(),
@@ -312,10 +312,14 @@ pub fn banner(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
     let (wide, medium) = (width >= WIDE, width >= MEDIUM);
     let count_of = |long: &str, at: usize, of: usize| -> SharedString {
         let (at, of) = (at.to_string(), of.to_string());
-        if wide { crate::locale::messages(long, &[("n", &at), ("m", &of)]).into() } else { format!("{at}/{of}").into() }
+        if wide {
+            crate::app::locale::messages(long, &[("n", &at), ("m", &of)]).into()
+        } else {
+            format!("{at}/{of}").into()
+        }
     };
     let step = |id: &'static str, icon: &'static str, label: &str, action: Box<dyn Action>, on: bool, cx: &App| {
-        crate::find::icon_button(id, icon, crate::ctxmenu::tip(label, &*action, cx), false, cx)
+        crate::edit::find::icon_button(id, icon, crate::shell::ctxmenu::tip(label, &*action, cx), false, cx)
             .debug_selector(move || id.to_owned())
             .when(!on, |d| d.opacity(0.4))
             .on_click(move |_, window, cx| {
@@ -325,8 +329,11 @@ pub fn banner(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             })
     };
     let answer = |id: &'static str, label: &str, action: Box<dyn Action>, on: bool, why: Option<&str>, cx: &App| {
-        let label = crate::locale::text(label);
-        let tip = why.map_or_else(|| crate::ctxmenu::tip(&label, &*action, cx), |w| crate::locale::text(w).to_string());
+        let label = crate::app::locale::text(label);
+        let tip = why.map_or_else(
+            || crate::shell::ctxmenu::tip(&label, &*action, cx),
+            |w| crate::app::locale::text(w).to_string(),
+        );
         Button::new(id)
             .small()
             .label(label)
@@ -385,10 +392,10 @@ pub fn banner(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         .child(answer("review-keep-file", "Keep File", Box::new(KeepAgentFile), !pending, None, cx).primary())
         .when(!wide, |d| {
             d.child(
-                crate::find::icon_button(
+                crate::edit::find::icon_button(
                     "review-more",
                     "more",
-                    crate::locale::text("More Agent Review Actions").to_string(),
+                    crate::app::locale::text("More Agent Review Actions").to_string(),
                     false,
                     cx,
                 )

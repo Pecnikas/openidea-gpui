@@ -2,8 +2,8 @@
 //! PyPI, the Go proxy): a hint on the version ("Newer version available") and an Alt+Enter fix that writes the newer
 //! one. A version the requirement already allows is no news: installing again brings it.
 
-use crate::editor::DocView;
-use crate::lsp::Slot;
+use crate::code::lsp::Slot;
+use crate::edit::editor::DocView;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::Severity;
@@ -47,11 +47,11 @@ pub fn message(update: &Update) -> String {
 }
 
 /// The hints as problems of the file, shown with its diagnostics.
-pub fn diags(updates: &Updates) -> Vec<crate::lsp::Diag> {
+pub fn diags(updates: &Updates) -> Vec<crate::code::lsp::Diag> {
     updates
         .items
         .iter()
-        .map(|u| crate::lsp::Diag {
+        .map(|u| crate::code::lsp::Diag {
             range: u.range.clone(),
             severity: if updates.quiet { Severity::Info } else { Severity::Warning },
             message: message(u),

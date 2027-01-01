@@ -1,7 +1,7 @@
 //! Background indexing for plugins with `documentIndexers`: an opened project's files are found once, then edits and
 //! changes on disk hand over only the paths they touch. Go to Declaration, usages and gutter icons read the indexes.
 
-use crate::backend::{Backend, BackendEvent};
+use crate::app::backend::{Backend, BackendEvent};
 use gpui_kit::*;
 use ide_core::{IdeError, IdeEvent, IpcPath, RequestId};
 use ide_host::plugins::PluginEvent;
@@ -139,7 +139,7 @@ impl Navigation {
         let wait = CRASH_RETRY.get(self.crashes).copied();
         self.crashes += 1;
         if wait.is_none() {
-            self.tell(crate::locale::text("a plugin keeps crashing on a file").to_string(), cx);
+            self.tell(crate::app::locale::text("a plugin keeps crashing on a file").to_string(), cx);
         }
         self.retry = Some(cx.spawn(async move |this, cx| {
             let Some(wait) = wait else { return std::future::pending().await };
@@ -154,7 +154,7 @@ impl Navigation {
 
     fn tell(&mut self, why: String, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.told, true) {
-            let text = crate::locale::message("Plugin navigation indexing is incomplete: {why}", "why", &why);
+            let text = crate::app::locale::message("Plugin navigation indexing is incomplete: {why}", "why", &why);
             cx.emit(NavigationEvent::Told(text));
         }
     }
@@ -180,7 +180,7 @@ impl Navigation {
                         let fresh = fresh.into_iter().filter(|p| this.known.insert(p.clone())).collect::<Vec<_>>();
                         this.queue.extend(fresh);
                         if found.truncated {
-                            let why = crate::locale::messages(
+                            let why = crate::app::locale::messages(
                                 "only {count} of {total} files are indexed. Mark folders you don't need as Excluded",
                                 &[("count", &count.to_string()), ("total", &found.total.to_string())],
                             );
@@ -258,7 +258,7 @@ impl Navigation {
     }
 }
 
-impl crate::workspace::Workspace {
+impl crate::shell::workspace::Workspace {
     pub(crate) fn on_navigation(&mut self, event: &NavigationEvent, cx: &mut Context<Self>) {
         match event {
             NavigationEvent::Indexed => {
@@ -269,7 +269,7 @@ impl crate::workspace::Workspace {
                     }
                 }
             }
-            NavigationEvent::Told(text) => self.notify(crate::prompt::Level::Warning, text.clone(), cx),
+            NavigationEvent::Told(text) => self.notify(crate::ui::prompt::Level::Warning, text.clone(), cx),
         }
     }
 }

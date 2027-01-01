@@ -3,8 +3,8 @@
 //! Presentation Mode adds a larger editor font and the Presentation Assistant, which shows the name and
 //! shortcut of each action run (`PresentationAssistant.tsx`). Leaving a mode restores what it hid.
 
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::*;
 use std::time::Duration;
 
@@ -51,12 +51,15 @@ pub fn humanize(name: &str) -> String {
 
 /// The title of an action: its menu label, else its name in words.
 pub fn title_of(name: &str) -> String {
-    crate::everywhere::action_titles().into_iter().find(|(_, n)| *n == name).map_or_else(|| humanize(name), |(t, _)| t)
+    crate::navigate::everywhere::action_titles()
+        .into_iter()
+        .find(|(_, n)| *n == name)
+        .map_or_else(|| humanize(name), |(t, _)| t)
 }
 
 /// The text width of the centred column: `columns` characters of the code font and the gutter.
 pub fn column_width(columns: u32) -> Pixels {
-    px(columns.clamp(20, 500) as f32 * f32::from(crate::viewopts::code_size()) * 0.6 + 72.)
+    px(columns.clamp(20, 500) as f32 * f32::from(crate::shell::viewopts::code_size()) * 0.6 + 72.)
 }
 
 impl Workspace {
@@ -69,7 +72,7 @@ impl Workspace {
         if MODE.get() != self.view_mode || ASSISTANT.get() != self.assistant_on {
             MODE.set(self.view_mode);
             ASSISTANT.set(self.assistant_on);
-            cx.set_menus(crate::menus::menus());
+            cx.set_menus(crate::shell::menus::menus());
         }
     }
 
@@ -91,13 +94,13 @@ impl Workspace {
         }
         if next == Mode::DistractionFree {
             self.notify(
-                crate::prompt::Level::Info,
+                crate::ui::prompt::Level::Info,
                 "To exit Distraction Free Mode, use View | Exit Distraction Free Mode.",
                 cx,
             );
         }
         MODE.set(next);
-        cx.set_menus(crate::menus::menus());
+        cx.set_menus(crate::shell::menus::menus());
         cx.refresh_windows();
     }
 
@@ -119,7 +122,7 @@ impl Workspace {
                 .map(drop)
             })
             .detach();
-        cx.set_menus(crate::menus::menus());
+        cx.set_menus(crate::shell::menus::menus());
         cx.notify();
     }
 
@@ -204,9 +207,9 @@ pub(crate) fn presenting() -> bool {
 
 fn enter_presentation() -> i32 {
     let (windows, saved) = PRESENTING.get();
-    let saved = if windows == 0 { crate::viewopts::editor_zoom() } else { saved };
+    let saved = if windows == 0 { crate::shell::viewopts::editor_zoom() } else { saved };
     if windows == 0 {
-        crate::viewopts::set_editor_zoom(saved + PRESENTATION_STEP);
+        crate::shell::viewopts::set_editor_zoom(saved + PRESENTATION_STEP);
     }
     PRESENTING.set((windows + 1, saved));
     saved
@@ -216,7 +219,7 @@ pub(crate) fn leave_presentation() {
     let (windows, saved) = PRESENTING.get();
     PRESENTING.set((windows.saturating_sub(1), saved));
     if windows == 1 {
-        crate::viewopts::set_editor_zoom(saved);
+        crate::shell::viewopts::set_editor_zoom(saved);
     }
 }
 
@@ -265,14 +268,14 @@ mod tests {
 
     #[test]
     fn the_zoom_comes_back_after_the_last_presenting_window_leaves() {
-        crate::viewopts::set_editor_zoom(0);
+        crate::shell::viewopts::set_editor_zoom(0);
         enter_presentation();
         enter_presentation();
-        assert_eq!(crate::viewopts::editor_zoom(), PRESENTATION_STEP);
+        assert_eq!(crate::shell::viewopts::editor_zoom(), PRESENTATION_STEP);
         leave_presentation();
-        assert_eq!(crate::viewopts::editor_zoom(), PRESENTATION_STEP);
+        assert_eq!(crate::shell::viewopts::editor_zoom(), PRESENTATION_STEP);
         leave_presentation();
-        assert_eq!(crate::viewopts::editor_zoom(), 0);
+        assert_eq!(crate::shell::viewopts::editor_zoom(), 0);
     }
 
     #[test]

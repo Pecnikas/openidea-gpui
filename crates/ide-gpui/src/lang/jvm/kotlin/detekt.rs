@@ -2,12 +2,12 @@
 //! file is checked alone, in a trusted project. The findings are problems of their files under the source `detekt`.
 //! "Add to Detekt Baseline…" (Problems) previews and writes one `<ID>` into the project's baseline (detekt 1.x).
 
-use crate::backend::Backend;
-use crate::editor::DocView;
-use crate::editpreview::{self, Handlers, Row, Spec};
-use crate::lsp::Intel;
-use crate::prompt::Level;
-use crate::workspace::{ToolId, Workspace};
+use crate::app::backend::Backend;
+use crate::code::lsp::Intel;
+use crate::edit::editor::DocView;
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::editpreview::{self, Handlers, Row, Spec};
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::settings::DetektSettings;
 use ide_core::{
@@ -710,7 +710,7 @@ fn publish(
 }
 
 /// The texts of the open Kotlin files, by hash.
-fn open_hashes(editors: &Entity<crate::editor::EditorArea>, cx: &App) -> HashMap<PathBuf, u64> {
+fn open_hashes(editors: &Entity<crate::edit::editor::EditorArea>, cx: &App) -> HashMap<PathBuf, u64> {
     let views = editors.read(cx).views();
     views.iter().map(|v| v.read(cx)).filter(|v| kotlin(&v.path)).map(|v| (v.path.clone(), hash(&v.text(cx)))).collect()
 }
@@ -896,7 +896,7 @@ impl Workspace {
                         this.notify(Level::Info, LIGHT, cx);
                     }
                     if shown > 0 {
-                        this.problems().update(cx, |p, cx| p.set_tab(crate::problems::Tab::Project, cx));
+                        this.problems().update(cx, |p, cx| p.set_tab(crate::code::inspect::problems::Tab::Project, cx));
                         this.show_tool(ToolId::Problems, cx);
                     } else if skipped == 0 {
                         this.notify(Level::Info, "detekt found no issues", cx);
@@ -1065,8 +1065,10 @@ async fn write(host: &ide_host::Host, window: &str, p: Prepared) -> IdeResult<()
     if source_hash != p.hash {
         return Err(IdeError::invalid(CHANGED));
     }
-    let range =
-        Range::new(crate::ktlint::pos_of(&p.text, p.insertion.start), crate::ktlint::pos_of(&p.text, p.insertion.end));
+    let range = Range::new(
+        crate::lang::jvm::kotlin::ktlint::pos_of(&p.text, p.insertion.start),
+        crate::lang::jvm::kotlin::ktlint::pos_of(&p.text, p.insertion.end),
+    );
     let edit = WorkspaceEdit {
         files: vec![FileEdit::Edit {
             path: p.baseline.clone().into(),

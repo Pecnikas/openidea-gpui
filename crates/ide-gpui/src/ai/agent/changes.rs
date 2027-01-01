@@ -3,8 +3,8 @@
 //! accepted into the project's checkout.
 
 use super::{AgentPanel, AgentPanelEvent};
-use crate::prompt::{Choice, Level, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -322,9 +322,9 @@ impl AgentPanel {
             AgentChangesView::Group => "in the last commit",
         };
         let files = if count == 1 {
-            crate::locale::text("1 file goes").to_string()
+            crate::app::locale::text("1 file goes").to_string()
         } else {
-            crate::locale::message("{count} files go", "count", &count.to_string())
+            crate::app::locale::message("{count} files go", "count", &count.to_string())
         };
         let panel = cx.entity();
         let run = move |_: Option<String>, _: &mut Window, cx: &mut App| {
@@ -344,13 +344,13 @@ impl AgentPanel {
         };
         let prompt = Prompt {
             title: "Roll Back Changes".into(),
-            body: crate::locale::messages(
+            body: crate::app::locale::messages(
                 if count == 1 {
                     "{files} back to how it was {since}."
                 } else {
                     "{files} back to how they were {since}."
                 },
-                &[("files", &files), ("since", &crate::locale::text(since))],
+                &[("files", &files), ("since", &crate::app::locale::text(since))],
             ) + &lost.as_ref().map(|text| format!("\n\n{text}")).unwrap_or_default(),
             input: None,
             // Another task's work is not lost by the button that stands out.
@@ -434,8 +434,8 @@ impl AgentPanel {
                         .id(SharedString::from(selector.clone()))
                         .debug_selector(move || selector)
                         .flex_none()
-                        .tooltip(theme::tooltip(crate::locale::text("Kept").to_string()))
-                        .child(crate::icons::icon("check", px(14.), cx)),
+                        .tooltip(theme::tooltip(crate::app::locale::text("Kept").to_string()))
+                        .child(crate::ui::icons::icon("check", px(14.), cx)),
                 )
             })
             .child(
@@ -517,8 +517,8 @@ impl AgentPanel {
                         .debug_selector(|| "agent-changes-keep".into())
                         .small()
                         .ghost()
-                        .label(crate::locale::text(label))
-                        .tooltip(crate::locale::text("Check these files off until the agent changes them again"))
+                        .label(crate::app::locale::text(label))
+                        .tooltip(crate::app::locale::text("Check these files off until the agent changes them again"))
                         .disabled(state.files.is_empty() || state.loading)
                         .on_click(cx.listener(|this, _, _, cx| this.keep_changes(cx))),
                 )
@@ -652,7 +652,7 @@ pub fn overlap_text(names: &[&str], files: usize) -> Option<String> {
         _ => "{names} also changed one or more of these files. Rolling back loses those tasks' edits too.",
     };
     let names: Vec<_> = names.iter().map(|name| format!("\u{201c}{name}\u{201d}")).collect();
-    Some(crate::locale::message(source, "names", &names.join(", ")))
+    Some(crate::app::locale::message(source, "names", &names.join(", ")))
 }
 
 /// The files a Roll Back acts on: the selected ones, else every listed one.

@@ -5,9 +5,9 @@ use super::{
     Extras, Listed, Slot, insertion, lsp_hover, lsp_item, offset_of, pos_at, rank, uri_of, without_duplicates,
     word_start,
 };
-use crate::backend::Backend;
-use crate::lsp::Intel;
-use crate::notebook::NotebookView;
+use crate::app::backend::Backend;
+use crate::code::lsp::Intel;
+use crate::lang::py::notebook::NotebookView;
 use futures::future::Future;
 use gpui_kit::component::input::{
     CompletionProvider, DefinitionProvider, EditorState, HoverProvider, InputEditsEvent, Rope, RopeExt as _,
@@ -67,7 +67,8 @@ impl CellProvider {
                 .borrow()
                 .iter()
                 .map(|l| {
-                    let shown = crate::notebook::cell_target(&l.path).map_or_else(|| l.path.to_path_buf(), |(p, _)| p);
+                    let shown = crate::lang::py::notebook::cell_target(&l.path)
+                        .map_or_else(|| l.path.to_path_buf(), |(p, _)| p);
                     (format!("{}:{}", shown.display(), l.range.start.line + 1), l.path.to_path_buf(), l.range.start)
                 })
                 .collect();

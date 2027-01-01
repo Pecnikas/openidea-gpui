@@ -4,9 +4,9 @@
 
 use super::review::{Changed, Review};
 use super::{GitLab, ago, status_icon, status_label};
-use crate::git::Git;
-use crate::theme::{self, metrics};
-use crate::workspace::ToolId;
+use crate::shell::workspace::ToolId;
+use crate::ui::theme::{self, metrics};
+use crate::vcs::git::Git;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::Selectable as _;
@@ -483,12 +483,14 @@ impl MrPanel {
             .child(div().w(px(110.)).child(Input::new(&self.author).small().cleanable(true)))
             .child(div().w(px(110.)).child(Input::new(&self.reviewer).small().cleanable(true)))
             .child(div().w(px(110.)).child(Input::new(&self.label).small().cleanable(true)))
-            .child(crate::find::icon_button("gitlab-mr-refresh", "refresh", "Refresh".into(), false, cx).on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.reload(cx);
-                    this.load_details(cx);
-                }),
-            ))
+            .child(
+                crate::edit::find::icon_button("gitlab-mr-refresh", "refresh", "Refresh".into(), false, cx).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.reload(cx);
+                        this.load_details(cx);
+                    }),
+                ),
+            )
     }
 
     fn details_view(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -659,7 +661,7 @@ impl MrPanel {
                 .gap(px(6.))
                 .items_center()
                 .cursor_pointer()
-                .child(crate::icons::icon_tinted(icon, px(14.), Some(color), cx))
+                .child(crate::ui::icons::icon_tinted(icon, px(14.), Some(color), cx))
                 .child(format!("Pipeline #{} {}", pl.id, status_label(&pl.status).to_lowercase()))
                 .on_click(move |_, _, cx| cx.open_url(&url))
         });

@@ -1,10 +1,10 @@
 //! Version Control (web: `pages/vcs/*.tsx`): Directory Mappings, Commit, Confirmation, Issue
 //! Navigation and Git, with the options the native Git integration reads when it runs.
 
-use crate::locale::text as tr;
-use crate::settings::rows::rows;
-use crate::settings::{Opt, PageSpec, Section, groups};
-use crate::theme::{self, metrics};
+use crate::app::locale::text as tr;
+use crate::config::settings::rows::rows;
+use crate::config::settings::{Opt, PageSpec, Section, groups};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::prelude::FluentBuilder as _;

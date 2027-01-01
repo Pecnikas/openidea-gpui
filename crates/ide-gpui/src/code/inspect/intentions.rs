@@ -2,9 +2,9 @@
 //! actions. What there is per language is `ide_language`'s `syntax/intentions`, `cssactions.rs` for style sheets, and
 //! `langactions.rs` for those that do more than edit the text; this shows and applies it.
 
-use crate::backend::Backend;
-use crate::editor::DocView;
-use crate::pyintent::{Carried, stamp};
+use crate::app::backend::Backend;
+use crate::edit::editor::DocView;
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::LanguageId;
@@ -15,7 +15,7 @@ const CHECK_REGEXP: &str = "checkRegExp";
 pub struct Intentions {
     pub backend: Backend,
     pub language: String,
-    pub provider: std::rc::Rc<crate::lsp::Provider>,
+    pub provider: std::rc::Rc<crate::code::lsp::Provider>,
     pub view: WeakEntity<DocView>,
 }
 
@@ -28,9 +28,9 @@ fn action(found: ide_language::Intention, stamp: u64) -> lsp_types::CodeAction {
         also: found.also.map(|r| (r.start, r.end)),
     };
     let title = if values.is_empty() {
-        crate::langactions::title(&found.title)
+        crate::code::inspect::langactions::title(&found.title)
     } else {
-        crate::locale::messages(&found.title, &values)
+        crate::app::locale::messages(&found.title, &values)
     };
     lsp_types::CodeAction {
         title,
@@ -54,8 +54,8 @@ fn table_of_contents(host: &ide_host::Host, text: &str, caret: usize) -> Vec<ide
 /// Whether there is any action in `language`.
 pub fn supported(backend: &Backend, language: &str) -> bool {
     backend.host.syntax().has_intentions(&LanguageId::new(language))
-        || crate::cssactions::supported(language)
-        || crate::langactions::supported(language)
+        || crate::lang::web::cssactions::supported(language)
+        || crate::code::inspect::langactions::supported(language)
 }
 
 impl CodeActionProvider for Intentions {
@@ -74,7 +74,7 @@ impl CodeActionProvider for Intentions {
         // Generate lists what it can generate; the refactoring menus have actions of their own.
         let generate = match self.provider.limited.get() {
             None => false,
-            Some(crate::hints::Only::Generate) if self.language == "markdown" => true,
+            Some(crate::code::hints::Only::Generate) if self.language == "markdown" => true,
             Some(_) => return Task::ready(Ok(Vec::new())),
         };
         let (view, backend, language) = (self.view.clone(), self.backend.clone(), LanguageId::new(&self.language));
@@ -93,45 +93,46 @@ impl CodeActionProvider for Intentions {
                     }
                     let level = host.project(&w)?.settings.effective().languages.php.language_level;
                     let python = match language.as_str() {
-                        "python" => crate::pyintent::file(&host, &w, &path, &text).await,
+                        "python" => crate::lang::py::pyintent::file(&host, &w, &path, &text).await,
                         _ => ide_language::PythonFile::default(),
                     };
                     let php_level = Some(level).filter(|l| !l.is_empty());
                     let style = ide_language::IntentionStyle { unit, php_level, python };
-                    let special = crate::langactions::find(&host, &language, &text, range.clone());
+                    let special = crate::code::inspect::langactions::find(&host, &language, &text, range.clone());
                     let mut found = host.syntax().intentions(&language, &text, range.clone(), &style);
                     if language.as_str() == "python"
-                        && !crate::pyintent::has_templates(&host, &w, &path, &style.python, &found).await
+                        && !crate::lang::py::pyintent::has_templates(&host, &w, &path, &style.python, &found).await
                     {
-                        found.retain(|i| !crate::pyintent::TEMPLATE_TITLES.contains(&i.title.as_ref()));
+                        found.retain(|i| !crate::lang::py::pyintent::TEMPLATE_TITLES.contains(&i.title.as_ref()));
                     }
-                    if language.0 == crate::langactions::CARGO && range.is_empty() {
+                    if language.0 == crate::code::inspect::langactions::CARGO && range.is_empty() {
                         found.extend(ide_language::cargo_specification(&text, at).map(Into::into));
                     }
                     if range.is_empty() {
                         let removed = host.syntax().uninject_language(&language, &text, at);
                         found.extend(removed.map(|change| ("Uninject language", change).into()));
                     }
-                    if crate::cssactions::supported(language.as_str()) {
-                        found.extend(crate::cssactions::find(language.as_str(), &text, range.clone()));
+                    if crate::lang::web::cssactions::supported(language.as_str()) {
+                        found.extend(crate::lang::web::cssactions::find(language.as_str(), &text, range.clone()));
                     }
                     if range.is_empty() && language.as_str() == "markdown" {
-                        found.extend(crate::mdreference::find(&text, at));
+                        found.extend(crate::lang::markup::mdreference::find(&text, at));
                     }
                     // A read-only file has nothing to edit; what copies still works.
                     found.retain(|i| !read_only || i.copy.is_some());
-                    let regexp =
-                        crate::checkregexp::literal_at(language.as_str(), &text, at).filter(|_| !read_only).map(|_| at);
+                    let regexp = crate::lang::web::checkregexp::literal_at(language.as_str(), &text, at)
+                        .filter(|_| !read_only)
+                        .map(|_| at);
                     Ok((found, stamp(&text), regexp, special))
                 })
             });
             let Ok((found, stamp, regexp, special)) = task.await else { return Ok(Vec::new()) };
             let mut actions: Vec<_> = cx.update(|_| {
-                let special = special.into_iter().map(crate::langactions::action);
+                let special = special.into_iter().map(crate::code::inspect::langactions::action);
                 found.into_iter().map(|i| action(i, stamp)).chain(special).collect()
             });
             actions.extend(regexp.map(|at| lsp_types::CodeAction {
-                title: crate::locale::text("Check RegExp").to_string(),
+                title: crate::app::locale::text("Check RegExp").to_string(),
                 kind: Some(lsp_types::CodeActionKind::EMPTY),
                 data: Some(serde_json::json!({ CHECK_REGEXP: at })),
                 ..Default::default()
@@ -152,18 +153,18 @@ impl CodeActionProvider for Intentions {
             // The menu gives the focus back to the editor first; the dialog takes it after that.
             let language = self.language.clone();
             window.defer(cx, move |window, cx| {
-                crate::checkregexp::open(&state, &language, at as usize, window, cx);
+                crate::lang::web::checkregexp::open(&state, &language, at as usize, window, cx);
             });
             return Task::ready(Ok(()));
         }
-        if crate::langactions::perform(&self.view, &action, window, cx) {
+        if crate::code::inspect::langactions::perform(&self.view, &action, window, cx) {
             return Task::ready(Ok(()));
         }
         if let Some(serde_json::Value::String(text)) = action.data {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             return Task::ready(Ok(()));
         }
-        crate::pyintent::perform(state, action, window, cx);
+        crate::lang::py::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }

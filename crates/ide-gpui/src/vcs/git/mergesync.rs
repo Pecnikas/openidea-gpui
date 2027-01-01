@@ -1,7 +1,7 @@
 //! Synchronized scrolling of the three panes of the conflict resolver: they keep the lines level that are the same.
 
-use crate::difftab::panes::{line_at, y_of};
-use crate::difftab::{Hunk, Ignore, hunk_ranges, level};
+use crate::vcs::difftab::panes::{line_at, y_of};
+use crate::vcs::difftab::{Hunk, Ignore, hunk_ranges, level};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 

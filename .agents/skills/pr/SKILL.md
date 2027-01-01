@@ -76,7 +76,7 @@ How to capture:
 For any change users can see, review it against `DESIGN.md` and `PRODUCT.md`
 before taking the "after" screenshots:
 
-- Colours and metrics from the theme (`crates/ide-gpui/src/theme.rs`); icons from the bundled icon set; no emoji.
+- Colours and metrics from the theme (`crates/ide-gpui/src/ui/theme.rs`); icons from the bundled icon set; no emoji.
 - Built from the existing `gpui-kit` components; it looks like its neighbours
   (same row height, font size, padding, hover/selection, empty state) rather than new.
 - Same action, same name, place and shortcut as elsewhere in the IDE.

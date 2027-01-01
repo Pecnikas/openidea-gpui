@@ -5,8 +5,8 @@
 use super::cmake::{
     Edit, PageView, Toolbar, args, free_name, list_rows, new_input, note, part, remember, row, text, toolbar,
 };
-use crate::locale::{message, text as tr};
-use crate::settings::{Draft, PageScope, PageSpec, Section, groups};
+use crate::app::locale::{message, text as tr};
+use crate::config::settings::{Draft, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -70,7 +70,7 @@ fn compose_services(root: &Path, files: &[String]) -> Vec<String> {
         files => files.iter().filter_map(|f| read(f)).collect(),
     };
     let mut names: Vec<String> = Vec::new();
-    for name in texts.iter().flat_map(|t| crate::compose::targets(t)).filter_map(|t| t.service) {
+    for name in texts.iter().flat_map(|t| crate::infra::compose::targets(t)).filter_map(|t| t.service) {
         if !names.contains(&name) {
             names.push(name);
         }

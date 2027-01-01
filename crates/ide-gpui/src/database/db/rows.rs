@@ -3,7 +3,7 @@
 
 use super::paste::{self, Pasted};
 use super::*;
-use crate::ctxpop::{self, Row as MenuRow};
+use crate::ui::ctxpop::{self, Row as MenuRow};
 
 /// A cell of an added row: `None` is left to the database (its default).
 pub type NewCell = Option<Option<String>>;

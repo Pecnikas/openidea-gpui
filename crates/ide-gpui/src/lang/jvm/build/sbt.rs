@@ -2,11 +2,11 @@
 //! other projects. A task runs in the Run window; Reload asks sbt for the projects, their folders and their libraries;
 //! builds in other folders can be linked and unlinked.
 
-use crate::backend::{Backend, BackendEvent};
-use crate::icons;
-use crate::loadchanges::{LoadChanges, LoadTool};
-use crate::theme::{self, metrics};
-use crate::workspace::{ToolId, Workspace};
+use crate::app::backend::{Backend, BackendEvent};
+use crate::lang::jvm::build::loadchanges::{LoadChanges, LoadTool};
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -187,7 +187,7 @@ pub struct SbtPanel {
     selected: Option<String>,
     sync: Sync,
     error: Option<String>,
-    output: Entity<crate::syncoutput::SyncOutput>,
+    output: Entity<crate::lang::jvm::build::syncoutput::SyncOutput>,
     load_changes: Entity<LoadChanges>,
     /// Reloads that ended: a model read before the last one is out of date.
     reloads: usize,
@@ -222,7 +222,7 @@ impl SbtPanel {
             }
             _ => {}
         });
-        let output = cx.new(|_| crate::syncoutput::SyncOutput::new());
+        let output = cx.new(|_| crate::lang::jvm::build::syncoutput::SyncOutput::new());
         // Its close button changes the toolbar.
         cx.observe(&output, |_, _, cx| cx.notify()).detach();
         Self {
@@ -271,7 +271,7 @@ impl SbtPanel {
     }
 
     /// What sbt printed during the last reload.
-    pub fn output(&self) -> &Entity<crate::syncoutput::SyncOutput> {
+    pub fn output(&self) -> &Entity<crate::lang::jvm::build::syncoutput::SyncOutput> {
         &self.output
     }
 
@@ -396,7 +396,7 @@ impl SbtPanel {
     }
 
     fn ask_unlink(&mut self, build: usize, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::prompt::{Choice, Prompt};
+        use crate::ui::prompt::{Choice, Prompt};
         let Some(ws) = self.workspace.upgrade() else { return };
         let Some(dir) = self.builds.as_ref().and_then(|b| b.get(build)).map(|b| b.dir.clone()) else { return };
         // A build outside the project isn't in the Project view.
@@ -422,7 +422,7 @@ impl SbtPanel {
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let unsaved = self.load_changes.read(cx).unsaved(LoadTool::Sbt, None);
         let workspace = self.workspace.clone();
-        crate::loadchanges::save_then(self, &workspace, unsaved, Self::reload_saved, cx);
+        crate::lang::jvm::build::loadchanges::save_then(self, &workspace, unsaved, Self::reload_saved, cx);
     }
 
     fn reload_saved(&mut self, cx: &mut Context<Self>) {
@@ -580,8 +580,8 @@ impl SbtPanel {
         cx.notify();
     }
 
-    fn menu_rows(&self, key: &str, cx: &App) -> Vec<crate::ctxpop::Row> {
-        use crate::ctxpop::Row as R;
+    fn menu_rows(&self, key: &str, cx: &App) -> Vec<crate::ui::ctxpop::Row> {
+        use crate::ui::ctxpop::Row as R;
         match self.row(key, cx).map(|r| r.node) {
             Some(Node::Task { .. } | Node::Run(_)) => {
                 vec![R::item(MENU_RUN, "Run"), R::item(MENU_EDIT, "Edit Run Configuration\u{2026}")]
@@ -608,7 +608,7 @@ impl SbtPanel {
         let name = row.label.clone();
         // Folder names are the window's own words, everything else is data.
         let label = match row.node {
-            Node::Folder => crate::locale::text(&row.label).to_string(),
+            Node::Folder => crate::app::locale::text(&row.label).to_string(),
             _ => row.label.clone(),
         };
         let (fold, click, menu) = (key.clone(), key.clone(), key.clone());
@@ -779,7 +779,9 @@ impl Render for SbtPanel {
             .child(button("sbt-settings", "settings", "sbt Settings\u{2026}", false, true).on_click(cx.listener(
                 |this, _, window, cx| {
                     let backend = this.backend.clone();
-                    window.defer(cx, move |window, cx| crate::settings::open(backend, Some("build.sbt"), window, cx));
+                    window.defer(cx, move |window, cx| {
+                        crate::config::settings::open(backend, Some("build.sbt"), window, cx)
+                    });
                 },
             )));
         let banner = match &self.sync {
@@ -819,7 +821,7 @@ impl Render for SbtPanel {
         let menu = self.menu.clone().map(|(key, at)| {
             let rows = self.menu_rows(&key, cx);
             let (panel, close) = (cx.entity(), cx.entity());
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "sbt-menu",
                 at,
                 &rows,

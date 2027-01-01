@@ -297,7 +297,7 @@ pub fn inline_watch(expression: &str, value: &str) -> String {
 pub fn inline_lines(text: &str, at: usize, path: &Path, locals: &[(String, String)]) -> Vec<(u32, String)> {
     let dollar = dollar_names(path);
     let captured = match path.extension().is_some_and(|e| e == "rs") {
-        true if !locals.is_empty() => crate::rustformat::captured(text),
+        true if !locals.is_empty() => crate::lang::rust::rustformat::captured(text),
         _ => Vec::new(),
     };
     text.split('\n')

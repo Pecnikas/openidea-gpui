@@ -4,9 +4,9 @@
 //! already exists on the account is refused before anything changes.
 
 use super::Git;
-use crate::forge::{Account, Forge, RemoteRepo, Visibility, repo_name_problem, suggested_name};
-use crate::prompt::Level;
-use crate::theme::{self, metrics};
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
+use crate::vcs::forge::{Account, Forge, RemoteRepo, Visibility, repo_name_problem, suggested_name};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
@@ -226,7 +226,7 @@ async fn share_steps(
         None => {
             let (create, new) = (forge.clone(), form.clone());
             let repo = ide_host::ops::blocking(move || {
-                let repo = crate::forge::NewRepo {
+                let repo = crate::vcs::forge::NewRepo {
                     owner: new.owner.clone(),
                     name: new.name.trim().to_owned(),
                     visibility: new.visibility,

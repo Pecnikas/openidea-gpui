@@ -1,9 +1,9 @@
 //! A plugin's content tab: a text it wrote, with buttons that hand the text back to it.
 
-use crate::backend::Backend;
-use crate::editor::TabMark;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::app::backend::Backend;
+use crate::edit::editor::TabMark;
+use crate::shell::workspace::Workspace;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, RopeExt as _};
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -68,7 +68,7 @@ fn write_output(e: &mut EditorState, shown: &str, next: String, window: &mut Win
     e.set_readonly(true, cx);
     e.clear_history();
     let dropped = if gone > 0 { (rows + added).saturating_sub(e.display_map().display_row_count()) } else { 0 };
-    e.set_scroll_y_f64((y + dropped as f64 * f64::from(crate::viewopts::code_line_height())).min(0.), cx);
+    e.set_scroll_y_f64((y + dropped as f64 * f64::from(crate::shell::viewopts::code_line_height())).min(0.), cx);
 }
 
 pub struct ContentView {
@@ -107,7 +107,7 @@ impl ContentView {
             .language
             .clone()
             .unwrap_or_else(|| backend.host.languages.detect(std::path::Path::new(&name), None).0.clone());
-        let grammar = crate::syntax::grammar_of(&backend.host, &language);
+        let grammar = crate::edit::paint::syntax::grammar_of(&backend.host, &language);
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(window, cx)
                 .line_number(true)
@@ -199,7 +199,8 @@ impl ContentView {
 
     fn shows_end(&self, cx: &App) -> bool {
         let e = self.editor.read(cx);
-        let (count, line) = (e.display_map().display_row_count(), f64::from(crate::viewopts::code_line_height()));
+        let (count, line) =
+            (e.display_map().display_row_count(), f64::from(crate::shell::viewopts::code_line_height()));
         // A scroll that is not on screen yet counts too.
         let below = |rows: usize| rows as f64 - e.scroll_y_f64() / line >= count as f64;
         e.visible_row_range().is_none_or(|rows| rows.end >= count || below(rows.len()))
@@ -209,12 +210,12 @@ impl ContentView {
         self.editor.update(cx, |e, cx| {
             // The rows are laid out with the first frame; until then the lines count.
             let rows = e.display_map().display_row_count().max(e.text().lines_len()) as f64;
-            e.set_scroll_y_f64(-rows * f64::from(crate::viewopts::code_line_height()), cx)
+            e.set_scroll_y_f64(-rows * f64::from(crate::shell::viewopts::code_line_height()), cx)
         });
     }
 
     fn mark(&self, cx: &mut Context<Self>) {
-        let mark = self.is_dirty(cx).then(|| (TabMark::Warning, crate::locale::text("Modified")));
+        let mark = self.is_dirty(cx).then(|| (TabMark::Warning, crate::app::locale::text("Modified")));
         let (workspace, key) = (self.workspace.clone(), tab_key(&self.plugin, &self.key));
         cx.defer(move |cx| {
             workspace.update(cx, |w, cx| w.editors().update(cx, |a, cx| a.set_extra_mark(&key, mark, cx))).ok();
@@ -246,7 +247,7 @@ impl ContentView {
             this.update(cx, |this, cx| {
                 if this.waiting.as_ref().is_some_and(|(_, s, _)| *s == serial) {
                     this.waiting = None;
-                    this.error = crate::locale::text("The plugin did not answer").into();
+                    this.error = crate::app::locale::text("The plugin did not answer").into();
                     cx.notify();
                 }
             })
@@ -329,7 +330,7 @@ impl Render for ContentView {
                 )
         });
         div()
-            .on_action(cx.listener(|this, _: &crate::workspace::SaveAll, _, cx| {
+            .on_action(cx.listener(|this, _: &crate::shell::workspace::SaveAll, _, cx| {
                 this.save(cx);
                 cx.propagate();
             }))
@@ -343,7 +344,7 @@ impl Render for ContentView {
                     .flex_1()
                     .min_h_0()
                     .font_family(theme::CODE_FONT)
-                    .text_size(crate::viewopts::code_size())
+                    .text_size(crate::shell::viewopts::code_size())
                     .child(Editor::new(&self.editor).h_full()),
             )
     }
@@ -362,7 +363,7 @@ impl Workspace {
     ) {
         let tab = ContentTab {
             key: output_key(channel),
-            title: crate::locale::message("Output: {channel}", "channel", channel),
+            title: crate::app::locale::message("Output: {channel}", "channel", channel),
             file_name: None,
             language: Some("plaintext".into()),
             content: text.to_owned(),
@@ -407,7 +408,7 @@ impl Workspace {
         let (backend, me) = (self.backend.clone(), cx.weak_entity());
         let plugin = plugin.to_owned();
         self.editors.update(cx, |area, cx| {
-            let make = |cx: &mut Context<crate::editor::EditorArea>| {
+            let make = |cx: &mut Context<crate::edit::editor::EditorArea>| {
                 cx.new(|cx| ContentView::new(backend, me, plugin, tab, window, cx)).into()
             };
             area.open_extra(&key, title, "ft-text", make, cx);
@@ -462,10 +463,10 @@ impl Workspace {
         name: &str,
         at: Option<ide_plugin::DiffPosition>,
         cx: &mut Context<Self>,
-    ) -> Entity<crate::difftab::DiffTab> {
+    ) -> Entity<crate::vcs::difftab::DiffTab> {
         let (base, sides, names) = diff_parts(diff, name);
         let (git, weak) = (self.git(cx), cx.weak_entity());
-        let tab = cx.new(|cx| crate::difftab::DiffTab::texts(git, weak, PathBuf::from(base), sides, names, cx));
+        let tab = cx.new(|cx| crate::vcs::difftab::DiffTab::texts(git, weak, PathBuf::from(base), sides, names, cx));
         self.editors().clone().update(cx, |a, cx| a.open_diff(tab.clone(), cx));
         if let Some(at) = at {
             let side = super::change_review::side(at.side);
@@ -479,8 +480,8 @@ impl Workspace {
 pub(super) fn diff_parts(diff: &ide_plugin::FileDiff, name: &str) -> (String, (String, String), (String, String)) {
     let base = name.rsplit(['/', '\\']).next().filter(|n| !n.is_empty()).unwrap_or("diff").to_owned();
     let names = (
-        diff.left_label.clone().unwrap_or_else(|| crate::locale::text("Before").into()),
-        diff.right_label.clone().unwrap_or_else(|| crate::locale::text("After").into()),
+        diff.left_label.clone().unwrap_or_else(|| crate::app::locale::text("Before").into()),
+        diff.right_label.clone().unwrap_or_else(|| crate::app::locale::text("After").into()),
     );
     let sides = (diff.left.clone().unwrap_or_default(), diff.right.clone().unwrap_or_default());
     (base, sides, names)

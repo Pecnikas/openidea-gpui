@@ -3,7 +3,7 @@
 //! debugger and ruby-lsp), the detected Rubies to choose from, and the choice written to
 //! `languages.ruby.interpreter`. The host restarts ruby-lsp on that change.
 
-use crate::backend::{Backend, BackendEvent};
+use crate::app::backend::{Backend, BackendEvent};
 use gpui_kit::*;
 use ide_core::IdeEvent;
 use ide_host::ops;
@@ -255,7 +255,7 @@ impl Rubies {
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
             }
-            let settings = crate::backend::effective_settings(&host, &w);
+            let settings = crate::app::backend::effective_settings(&host, &w);
             let configured = settings.languages.ruby.interpreter.clone();
             let visible = is_ruby_project(&root);
             if !visible && configured.trim().is_empty() {

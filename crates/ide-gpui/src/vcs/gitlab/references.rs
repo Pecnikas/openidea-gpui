@@ -2,7 +2,7 @@
 //! (the server and project of the account that serves a remote); hovering one shows its title.
 
 use super::GitLab;
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::*;
 use ide_gitlab::{RefKind, Reference, Titled};
 use ide_host::gitlab::ProjectKey;
@@ -109,11 +109,11 @@ pub fn linked_text(
     cx: &App,
 ) -> AnyElement {
     let Some(link) = gitlab.read(cx).link.as_ref() else {
-        return crate::issuelinks::linked_text(id, text, issue_links, cx);
+        return crate::vcs::issuelinks::linked_text(id, text, issue_links, cx);
     };
     let found = links(&text, &link.account.server, &link.project);
     if found.is_empty() {
-        return crate::issuelinks::linked_text(id, text, issue_links, cx);
+        return crate::vcs::issuelinks::linked_text(id, text, issue_links, cx);
     }
     let p = theme::palette(cx);
     let style = HighlightStyle {
@@ -122,7 +122,7 @@ pub fn linked_text(
         ..Default::default()
     };
     let own: Vec<_> = found.iter().map(|l| (l.reference.range.clone(), l.url.clone())).collect();
-    let all = crate::issuelinks::beside(&text, own, issue_links);
+    let all = crate::vcs::issuelinks::beside(&text, own, issue_links);
     let ranges: Vec<_> = all.iter().map(|(r, _)| r.clone()).collect();
     let styled = StyledText::new(text.clone()).with_highlights(ranges.iter().map(|r| (r.clone(), style)));
     let urls: Vec<String> = all.into_iter().map(|(_, u)| u).collect();

@@ -2,8 +2,8 @@
 //! it has the style; a caret starts an empty pair, and takes it away again. Every line, and every cell of a table, is
 //! styled on its own.
 
-use crate::actions::{Out, Sel};
-use crate::editor::DocView;
+use crate::edit::actions::{Out, Sel};
+use crate::edit::editor::DocView;
 use gpui_kit::*;
 use std::ops::Range;
 
@@ -571,8 +571,10 @@ pub(crate) fn apply(view: &mut DocView, style: Style, window: &mut Window, cx: &
         return false;
     }
     view.state.clone().update(cx, |s, cx| {
-        let Some(out) = toggle(&s.text().to_string(), &crate::actions::selections(s), style) else { return false };
-        crate::actions::apply(s, out, window, cx);
+        let Some(out) = toggle(&s.text().to_string(), &crate::edit::actions::selections(s), style) else {
+            return false;
+        };
+        crate::edit::actions::apply(s, out, window, cx);
         true
     })
 }

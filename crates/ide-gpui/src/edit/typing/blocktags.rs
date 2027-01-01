@@ -2,8 +2,8 @@
 //! file lacks one, typing that by hand replaces the added one, and Enter between the two opens a line. In Svelte `{/`
 //! is completed to the closing tag of the innermost block that lacks one.
 
-use crate::actions::{Out, Sel};
-use crate::editor::DocView;
+use crate::edit::actions::{Out, Sel};
+use crate::edit::editor::DocView;
 use gpui_kit::{Context, Window};
 
 mod svelte;
@@ -213,7 +213,7 @@ fn caret_of(view: &DocView, cx: &Context<DocView>) -> Option<(String, usize)> {
         return None;
     }
     let s = view.state.read(cx);
-    let sels = crate::actions::selections(s);
+    let sels = crate::edit::actions::selections(s);
     (sels.len() == 1 && sels[0].anchor == sels[0].head).then(|| (s.text().to_string(), sels[0].head))
 }
 
@@ -226,12 +226,12 @@ pub(crate) fn key(view: &mut DocView, ch: char, window: &mut Window, cx: &mut Co
     let steps = ch == '}' && view.state.read(cx).steps_over("}");
     let Some(out) = typed(&view.language, &text, caret, ch, steps) else { return false };
     if ch == '/' {
-        let (text, to) = (crate::actions::splice(&text, &out.edits), out.sels[0].head);
+        let (text, to) = (crate::edit::actions::splice(&text, &out.edits), out.sels[0].head);
         view.closing.completes(to, &text[text[..to].rfind("{/").map_or(to, |i| i + 2)..to]);
     }
     view.state.update(cx, |s, cx| {
         s.dismiss_completion_overlay(cx);
-        crate::actions::apply(s, out, window, cx)
+        crate::edit::actions::apply(s, out, window, cx)
     });
     true
 }
@@ -240,10 +240,10 @@ pub(crate) fn enter_key(view: &mut DocView, window: &mut Window, cx: &mut Contex
     if view.snippet.is_some() || view.state.read(cx).completion_menu_state().open {
         return false;
     }
-    let smart = crate::actions::smart(view, |s| s.editor.smart_keys.smart_indent);
+    let smart = crate::edit::actions::smart(view, |s| s.editor.smart_keys.smart_indent);
     let Some((text, caret)) = caret_of(view, cx).filter(|_| smart) else { return false };
     let Some(out) = enter(&view.language, &text, caret, &view.indent.unit()) else { return false };
-    view.state.update(cx, |s, cx| crate::actions::apply(s, out, window, cx));
+    view.state.update(cx, |s, cx| crate::edit::actions::apply(s, out, window, cx));
     true
 }
 
@@ -264,7 +264,7 @@ mod tests {
             };
             let plain = Out { edits: vec![(caret..caret, key.to_string())], sels: vec![Sel::caret(caret + 1)] };
             let out = out.unwrap_or(plain);
-            text = crate::actions::splice(&text, &out.edits);
+            text = crate::edit::actions::splice(&text, &out.edits);
             caret = out.sels[0].head;
         }
         format!("{}|{}", &text[..caret], &text[caret..])

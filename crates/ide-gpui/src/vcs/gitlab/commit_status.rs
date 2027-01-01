@@ -2,8 +2,8 @@
 //! the rows on screen) and the pipeline badge of the current branch in the branch widget.
 
 use super::{GitLab, status_icon, status_label};
-use crate::git::Git;
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
+use crate::vcs::git::Git;
 use gpui_kit::*;
 use ide_core::IdeResult;
 use ide_gitlab::{CommitPipeline, Pipeline};
@@ -115,7 +115,7 @@ pub fn cell(i: usize, width: f32, pipeline: Option<&CommitPipeline>, cx: &App) -
     base.id(("gitlab-commit-pipeline", i))
         .debug_selector(move || format!("gitlab-commit-pipeline-{i}-{status}"))
         .cursor_pointer()
-        .child(crate::icons::icon_tinted(icon, metrics::ICON, Some(color), cx))
+        .child(crate::ui::icons::icon_tinted(icon, metrics::ICON, Some(color), cx))
         .tooltip(theme::tooltip(stages_tooltip(&pipeline.status, &pipeline.stages)))
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
@@ -214,7 +214,7 @@ impl Render for PipelineBadge {
                 cx.stop_propagation();
                 cx.open_url(&pipeline.web_url);
             })
-            .child(crate::icons::icon_tinted(icon, px(12.), Some(color), cx))
+            .child(crate::ui::icons::icon_tinted(icon, px(12.), Some(color), cx))
             .into_any_element()
     }
 }

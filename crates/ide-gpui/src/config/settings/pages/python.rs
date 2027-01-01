@@ -5,8 +5,8 @@
 //! interpreter; the status bar item follows the setting.
 
 use super::sdk_picker;
-use crate::locale::Note;
-use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::app::locale::Note;
+use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _};
 use gpui_kit::*;
@@ -197,10 +197,10 @@ fn packages(draft: &Entity<Draft>, scope: PageScope, _: &mut Window, cx: &mut Ap
     }
     let state = cx.default_global::<Packages>();
     match (&state.list, state.loading) {
-        (_, true) => div().text_color(muted).child(crate::locale::text("Loading packages…")).into_any_element(),
+        (_, true) => div().text_color(muted).child(crate::app::locale::text("Loading packages…")).into_any_element(),
         (Err(e), _) => div().text_color(danger).child(e.show()).into_any_element(),
         (Ok(list), _) if list.is_empty() => {
-            div().text_color(muted).child(crate::locale::text("No packages installed.")).into_any_element()
+            div().text_color(muted).child(crate::app::locale::text("No packages installed.")).into_any_element()
         }
         (Ok(list), _) => div()
             .id("python-packages")
@@ -259,7 +259,7 @@ fn interpreter_paths(draft: &Entity<Draft>, scope: PageScope, _: &mut Window, cx
     let Some(owner) = paths_owner(draft.read(cx), scope) else {
         return div()
             .text_color(muted)
-            .child(crate::locale::text("Choose an interpreter on the Python page to give it extra folders."))
+            .child(crate::app::locale::text("Choose an interpreter on the Python page to give it extra folders."))
             .into_any_element();
     };
     let all = draft.read(cx).get(PATHS, scope);
@@ -302,45 +302,49 @@ fn interpreter_paths(draft: &Entity<Draft>, scope: PageScope, _: &mut Window, cx
             .child(div().flex_1().min_w_0().truncate().child(folder.clone()))
             .children(problem.map(|p| div().text_color(danger).child(p.show())))
             .child(
-                Button::new(("python-path-remove", i)).label(crate::locale::text("Remove")).small().ghost().on_click(
-                    move |_, _, cx| {
+                Button::new(("python-path-remove", i))
+                    .label(crate::app::locale::text("Remove"))
+                    .small()
+                    .ghost()
+                    .on_click(move |_, _, cx| {
                         let mut rest = folders.clone();
                         rest.remove(i);
                         let value = with_folders(&all, &owner, rest);
                         draft.update(cx, |d, cx| d.set(PATHS, value, scope, cx));
-                    },
-                ),
+                    }),
             )
     });
     let add = {
         let (draft, owner, all, folders) = (draft.clone(), owner.clone(), all.clone(), folders.clone());
-        Button::new("python-path-add").label(crate::locale::text("Add Folder…")).small().on_click(move |_, _, cx| {
-            let chosen = cx.prompt_for_paths(PathPromptOptions {
-                files: false,
-                directories: true,
-                multiple: false,
-                prompt: Some(crate::locale::text("Add")),
-            });
-            let (draft, owner, all, folders) = (draft.clone(), owner.clone(), all.clone(), folders.clone());
-            cx.spawn(async move |cx| {
-                let Ok(Ok(Some(paths))) = chosen.await else { return };
-                let Some(dir) = paths.into_iter().next() else { return };
-                let mut next = folders;
-                let dir = dir.to_string_lossy().into_owned();
-                if !next.contains(&dir) {
-                    next.push(dir);
-                }
-                let value = with_folders(&all, &owner, next);
-                cx.update(|cx| draft.update(cx, |d, cx| d.set(PATHS, value, scope, cx)));
-            })
-            .detach();
-        })
+        Button::new("python-path-add").label(crate::app::locale::text("Add Folder…")).small().on_click(
+            move |_, _, cx| {
+                let chosen = cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: Some(crate::app::locale::text("Add")),
+                });
+                let (draft, owner, all, folders) = (draft.clone(), owner.clone(), all.clone(), folders.clone());
+                cx.spawn(async move |cx| {
+                    let Ok(Ok(Some(paths))) = chosen.await else { return };
+                    let Some(dir) = paths.into_iter().next() else { return };
+                    let mut next = folders;
+                    let dir = dir.to_string_lossy().into_owned();
+                    if !next.contains(&dir) {
+                        next.push(dir);
+                    }
+                    let value = with_folders(&all, &owner, next);
+                    cx.update(|cx| draft.update(cx, |d, cx| d.set(PATHS, value, scope, cx)));
+                })
+                .detach();
+            },
+        )
     };
     div()
         .flex()
         .flex_col()
         .gap_1()
-        .child(div().text_color(muted).child(crate::locale::message(
+        .child(div().text_color(muted).child(crate::app::locale::message(
             "Added to sys.path of {interpreter}",
             "interpreter",
             &owner,

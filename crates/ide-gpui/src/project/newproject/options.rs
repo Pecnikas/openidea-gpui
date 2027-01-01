@@ -1,6 +1,6 @@
 //! Provider metadata, SDK and dependency inputs of File › New Project.
 use super::*;
-use crate::settings::pages::{detected, sdk_label};
+use crate::config::settings::pages::{detected, sdk_label};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::searchable_list::SearchableVec;
 use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
@@ -166,9 +166,9 @@ impl NewProjectDialog {
         let kind = match sdk {
             "jdk" => SdkKind::Jdk,
             "dotnet" => SdkKind::Dotnet,
-            _ => return div().child(crate::locale::text("Automatic")).into_any_element(),
+            _ => return div().child(crate::app::locale::text("Automatic")).into_any_element(),
         };
-        let mut choices = vec![(crate::locale::text("Automatic").to_string(), String::new())];
+        let mut choices = vec![(crate::app::locale::text("Automatic").to_string(), String::new())];
         let found = detected(kind, None, cx);
         for sdk in found.iter().flatten() {
             if let Some(value) = sdk_value(sdk, version, min) {
@@ -257,7 +257,7 @@ impl NewProjectDialog {
         let selector = format!("np-list-{id}");
         let list = Select::new(&self.lists.get(id)?.state)
             .small()
-            .search_placeholder(crate::locale::text("Search"))
+            .search_placeholder(crate::app::locale::text("Search"))
             .menu_max_h(px(320.));
         Some(div().debug_selector(move || selector.clone()).w_full().child(list).into_any_element())
     }
@@ -324,7 +324,10 @@ impl NewProjectDialog {
         }
         if items.is_empty() {
             items.push(
-                div().text_color(p.fg_muted).child(crate::locale::text("No matching dependencies")).into_any_element(),
+                div()
+                    .text_color(p.fg_muted)
+                    .child(crate::app::locale::text("No matching dependencies"))
+                    .into_any_element(),
             );
         }
         div()

@@ -1,7 +1,7 @@
 //! The frame of a modal dialog with content of its own (Trusted Locations, Data Source, Connect over SSH):
-//! the scrim, the card, the title and the button row, drawn the way the questions of [`crate::prompt`] are.
+//! the scrim, the card, the title and the button row, drawn the way the questions of [`crate::ui::prompt`] are.
 
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -19,7 +19,7 @@ pub fn shield_in<E: InteractiveElement>(
 ) -> E {
     scrim
         .key_context(context)
-        .on_action(move |_: &crate::workspace::CloseTab, window, cx| close(window, cx))
+        .on_action(move |_: &crate::shell::workspace::CloseTab, window, cx| close(window, cx))
         .on_modifiers_changed(|_, _, cx| cx.stop_propagation())
 }
 
@@ -42,7 +42,7 @@ pub fn modal(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(p.fg_strong)
-                    .child(crate::locale::text(&title.into())),
+                    .child(crate::app::locale::text(&title.into())),
             )
             .child(div().flex_1().min_h_0().flex().flex_col().child(body))
             .when(!buttons.is_empty(), |d| d.child(div().flex().flex_row().justify_end().gap_2().children(buttons))),
@@ -120,10 +120,10 @@ pub fn list_row(
 /// A muted line of text under a heading of a dialog.
 pub fn hint(text: impl Into<SharedString>, cx: &App) -> Div {
     let p = *theme::palette(cx);
-    div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(crate::locale::text(&text.into()))
+    div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(crate::app::locale::text(&text.into()))
 }
 
 pub fn heading(text: impl Into<SharedString>, cx: &App) -> Div {
     let p = *theme::palette(cx);
-    div().pt_2().font_weight(FontWeight::MEDIUM).text_color(p.fg_strong).child(crate::locale::text(&text.into()))
+    div().pt_2().font_weight(FontWeight::MEDIUM).text_color(p.fg_strong).child(crate::app::locale::text(&text.into()))
 }

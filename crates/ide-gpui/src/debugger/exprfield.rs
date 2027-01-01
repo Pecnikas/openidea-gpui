@@ -1,10 +1,10 @@
 //! A debugger expression field: an input with the adapter's completions (120 ms after typing, as the web `ExpressionCompletion`)
 //! and the history of what was typed. Enter submits, cmd-shift-Enter asks for a watch; with the list open Enter and Tab insert.
 
-use crate::dbgdata;
-use crate::debug::Debugger;
-use crate::icons;
-use crate::theme;
+use crate::debugger::dbgdata;
+use crate::debugger::debug::Debugger;
+use crate::ui::icons;
+use crate::ui::theme;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Position, TextDecoration};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -112,11 +112,14 @@ impl ExprField {
             // An expression has no `<?php` before it.
             Some(language) if language == "php" => {
                 const OPEN: &str = "<?php ";
-                let styles = crate::syntax::line_styles(language, &[format!("{OPEN}{text}")], cx).remove(0);
+                let styles =
+                    crate::edit::paint::syntax::line_styles(language, &[format!("{OPEN}{text}")], cx).remove(0);
                 let own = styles.into_iter().filter(|(r, _)| r.end > OPEN.len());
                 own.map(|(r, style)| (r.start.saturating_sub(OPEN.len())..r.end - OPEN.len(), style)).collect()
             }
-            Some(language) => crate::syntax::line_styles(language, std::slice::from_ref(&text), cx).remove(0),
+            Some(language) => {
+                crate::edit::paint::syntax::line_styles(language, std::slice::from_ref(&text), cx).remove(0)
+            }
             None => Vec::new(),
         };
         let styles = styles.into_iter().map(|(range, style)| TextDecoration::new(range, style)).collect();

@@ -123,9 +123,9 @@ impl InputHighlighter for LayeredHighlighter {
 
     fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange> {
         match self.language {
-            "textproto" => crate::linehl::textproto_folds(&text.to_string(), &self.tokens),
-            "gherkin" => crate::linehl::gherkin_folds(&text.to_string()),
-            "hocon" | "nginx" | "systemd" => crate::linehl::conf_folds(self.language, &text.to_string()),
+            "textproto" => crate::edit::paint::linehl::textproto_folds(&text.to_string(), &self.tokens),
+            "gherkin" => crate::edit::paint::linehl::gherkin_folds(&text.to_string()),
+            "hocon" | "nginx" | "systemd" => crate::edit::paint::linehl::conf_folds(self.language, &text.to_string()),
             _ => Vec::new(),
         }
     }
@@ -328,16 +328,19 @@ mod tests {
     #[test]
     fn the_runs_of_line_formats_cover_the_text() {
         let formats: [(Split, &str); 10] = [
-            (crate::linehl::textproto, "# c\npet {\n  name: \"é\" kind: DOG\n}\n"),
-            (crate::linehl::asciidoc, "= Title\n\n* a *b* `c` é\n\n----\nx\n----\n"),
-            (crate::linehl::gherkin, "@a\nFeature: b\n  Scenario: c\n    Given \"d\" is <e>\n      | f | g |\n"),
-            (crate::linehl::hocon, "# é\na.b = ${?C} \"d\"\r\ne = [1, \"\"\"f\ng\"\"\"]\n"),
-            (crate::linehl::systemd, "[Unit]\r\n# é\nAfter=a.service \\\n b%i\n"),
-            (crate::linehl::nginx, "http { # é\n  gzip on;\r\n  root \"/$a\";\n}\n"),
-            (crate::linehl::dotenv, "# é\r\nexport A=\"${B:-c}\"\n"),
-            (crate::linehl::codeowners, "^[é][2] @a\r\n!/b/*.c\n"),
-            (crate::linehl::ignore, "# é\r\n!/b/**/*.c\n"),
-            (crate::linehl::requirements, "a[b]>=1 # é\r\n-r c.txt\n"),
+            (crate::edit::paint::linehl::textproto, "# c\npet {\n  name: \"é\" kind: DOG\n}\n"),
+            (crate::edit::paint::linehl::asciidoc, "= Title\n\n* a *b* `c` é\n\n----\nx\n----\n"),
+            (
+                crate::edit::paint::linehl::gherkin,
+                "@a\nFeature: b\n  Scenario: c\n    Given \"d\" is <e>\n      | f | g |\n",
+            ),
+            (crate::edit::paint::linehl::hocon, "# é\na.b = ${?C} \"d\"\r\ne = [1, \"\"\"f\ng\"\"\"]\n"),
+            (crate::edit::paint::linehl::systemd, "[Unit]\r\n# é\nAfter=a.service \\\n b%i\n"),
+            (crate::edit::paint::linehl::nginx, "http { # é\n  gzip on;\r\n  root \"/$a\";\n}\n"),
+            (crate::edit::paint::linehl::dotenv, "# é\r\nexport A=\"${B:-c}\"\n"),
+            (crate::edit::paint::linehl::codeowners, "^[é][2] @a\r\n!/b/*.c\n"),
+            (crate::edit::paint::linehl::ignore, "# é\r\n!/b/**/*.c\n"),
+            (crate::edit::paint::linehl::requirements, "a[b]>=1 # é\r\n-r c.txt\n"),
         ];
         for (split, text) in formats {
             let (masked, actions, tokens) = split(text);

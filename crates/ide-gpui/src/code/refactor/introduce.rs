@@ -2,7 +2,7 @@
 //! name it picked (`var_name`, `x`, `newMethod`…); the name is found by comparing the text before and after the edit
 //! (a server may apply it through a command, so the edit itself is not always known) and renamed in place at once.
 
-use crate::editor::DocView;
+use crate::edit::editor::DocView;
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -261,7 +261,7 @@ pub fn rename_introduced(view: &mut DocView, before: &str, cx: &mut Context<DocV
     let at = spans.iter().position(|s| s.start <= caret && caret <= s.end).unwrap_or(0);
     let mut others = spans;
     let primary = others.remove(at);
-    crate::rename::begin_spans(view, primary, others, cx);
+    crate::code::refactor::rename::begin_spans(view, primary, others, cx);
     true
 }
 

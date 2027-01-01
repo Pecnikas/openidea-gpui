@@ -4,7 +4,7 @@
 
 use super::composer::{self, token_at};
 use super::{AgentPanel, Picker};
-use crate::theme::{self, metrics};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -219,8 +219,8 @@ impl AgentPanel {
             return;
         }
         let hint = match &next {
-            Some(text) => crate::locale::message("{suggestion} (Tab to accept)", "suggestion", text),
-            None => crate::locale::text(HINT).to_string(),
+            Some(text) => crate::app::locale::message("{suggestion} (Tab to accept)", "suggestion", text),
+            None => crate::app::locale::text(HINT).to_string(),
         };
         self.suggested = next;
         self.composer.update(cx, |state, cx| state.set_placeholder(hint, window, cx));
@@ -559,8 +559,8 @@ impl AgentPanel {
                             .id(SharedString::from(format!("agent-queued-waiting-{i}")))
                             .debug_selector(move || format!("agent-queued-waiting-{i}"))
                             .flex_none()
-                            .child(crate::icons::icon("clock", metrics::fs_small(), cx))
-                            .tooltip(theme::tooltip(crate::locale::text("Waiting for the agent to pick it up"))),
+                            .child(crate::ui::icons::icon("clock", metrics::fs_small(), cx))
+                            .tooltip(theme::tooltip(crate::app::locale::text("Waiting for the agent to pick it up"))),
                     )
                 })
                 .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(q.prompt.text.clone()))
@@ -610,15 +610,15 @@ impl AgentPanel {
                 if o.boolean == Some(true) {
                     let on = current == Some("true");
                     let selector = format!("agent-config-{}", o.id);
-                    let state = crate::locale::text(if on { "On" } else { "Off" });
+                    let state = crate::app::locale::text(if on { "On" } else { "Off" });
                     let id = o.id.clone();
                     return Button::new(SharedString::from(selector.clone()))
                         .debug_selector(move || selector)
                         .small()
                         .ghost()
                         .selected(on)
-                        .label(format!("{}: {state}", crate::locale::text(&o.name)))
-                        .tooltip(crate::locale::text(o.description.as_deref().unwrap_or(&o.name)))
+                        .label(format!("{}: {state}", crate::app::locale::text(&o.name)))
+                        .tooltip(crate::app::locale::text(o.description.as_deref().unwrap_or(&o.name)))
                         .on_click(cx.listener(move |this, _, _, cx| this.choose_config(&id, (!on).to_string(), cx)))
                         .into_any_element();
                 }

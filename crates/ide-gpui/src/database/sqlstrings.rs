@@ -2,9 +2,9 @@
 //! columns, and the inspection of the ones no database has. `ide_language`'s `embedded_sql` finds the texts whatever
 //! the language, `ide_db`'s `names` reads them. Nothing here connects a data source.
 
-use crate::backend::BackendEvent;
-use crate::editor::DocView;
-use crate::inspections;
+use crate::app::backend::BackendEvent;
+use crate::code::inspect::inspections;
+use crate::edit::editor::DocView;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, LanguageId, Pos, Severity};
 use ide_db::names::{self, Name, NameKind, Unresolved};
@@ -189,7 +189,7 @@ fn diagnostic(problem: Unresolved, text: &str) -> Diagnostic {
     Diagnostic {
         range: ide_core::Range { start: at(problem.range.start), end: at(problem.range.end) },
         severity: Severity::Warning,
-        message: crate::langactions::title(&problem.message),
+        message: crate::code::inspect::langactions::title(&problem.message),
         source: Some("SQL".into()),
         code: None,
         unnecessary: false,

@@ -1,11 +1,11 @@
 //! The Database tool window (`features/database`): data sources with their schemas and tables, a query console per
 //! source whose results show in a grid, a table editor whose cells are edited in place, and CSV export of a result.
 
-use crate::backend::Backend;
-use crate::icons;
-use crate::locale;
-use crate::prompt::{Choice, Level, Overlay, Prompt};
-use crate::theme::{self, metrics};
+use crate::app::backend::Backend;
+use crate::app::locale;
+use crate::ui::icons;
+use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Copy, Input, InputEvent, InputState, Paste, Textarea, TextareaState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -597,7 +597,7 @@ impl Render for Console {
             .on_action(cx.listener(|this, _: &StopQuery, _, _| this.stop()))
             .on_action(cx.listener(|this, _: &LoadAllRows, _, cx| this.load_all(cx)))
             .on_action(cx.listener(|this, _: &ExpandColumnList, window, cx| this.expand_columns(window, cx)))
-            .on_action(cx.listener(|this, _: &crate::lsp::FormatDocument, window, cx| this.reformat(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::code::lsp::FormatDocument, window, cx| this.reformat(window, cx)))
             .size_full()
             .flex()
             .flex_col()
@@ -872,9 +872,10 @@ impl TableView {
     }
 
     /// The table's path in the Database tree, for the status bar.
-    pub fn crumbs(&self) -> Vec<crate::deco_ui::Crumb> {
+    pub fn crumbs(&self) -> Vec<crate::edit::paint::deco_ui::Crumb> {
         let node = Node::Table(self.source.id.clone(), self.schema.clone(), self.table.clone());
-        let crumb = |label: &str, icon, node| crate::deco_ui::Crumb { label: label.into(), icon, at: None, node };
+        let crumb =
+            |label: &str, icon, node| crate::edit::paint::deco_ui::Crumb { label: label.into(), icon, at: None, node };
         let mut path =
             vec![crumb(&self.source.name, tree::source_icon(&self.source), node.parent().and_then(|n| n.parent()))];
         if !self.schema.is_empty() {
@@ -1316,7 +1317,7 @@ impl DatabasePanel {
         let key = id.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             ops::db::db_connect(&host, &w, key.clone()).await?;
-            crate::sqlstrings::forget(&host, &w, &key).await;
+            crate::database::sqlstrings::forget(&host, &w, &key).await;
             ops::db::db_schemas(&host, &w, key).await
         });
         let generation = self.generation;
@@ -1337,7 +1338,9 @@ impl DatabasePanel {
                         }
                         this.schemas.insert(id.clone(), schemas);
                         this.listed(&Node::Source(id), cx);
-                        this.backend.events.update(cx, |_, cx| cx.emit(crate::backend::BackendEvent::DatabaseRead));
+                        this.backend
+                            .events
+                            .update(cx, |_, cx| cx.emit(crate::app::backend::BackendEvent::DatabaseRead));
                     }
                     Err(e) => {
                         this.expanded.remove(&Node::Source(id));

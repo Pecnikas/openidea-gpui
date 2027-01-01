@@ -4,9 +4,9 @@ mod common;
 
 use common::{Rig, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, point, px};
-use ide_gpui::breakpoints::{self, Breakpoints};
-use ide_gpui::debug::Debugger;
-use ide_gpui::run::Run;
+use ide_gpui::debugger::breakpoints::{self, Breakpoints};
+use ide_gpui::debugger::debug::Debugger;
+use ide_gpui::exec::run::Run;
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 
@@ -292,7 +292,7 @@ fn a_real_session_stops_steps_evaluates_and_ends(cx: &mut TestAppContext) {
     assert_eq!(location, Some((file.clone(), LOOP_LINE)), "{frames:?}");
     assert!(frames[0].0.contains("main"), "{frames:?}");
     let (states, list) = dbg.read_with(&rig.cx, |d, _| (d.thread_states(), d.frame_list()));
-    assert!(states.iter().any(|t| t.2 == ide_gpui::debug::ThreadState::AtBreakpoint), "{states:?}");
+    assert!(states.iter().any(|t| t.2 == ide_gpui::debugger::debug::ThreadState::AtBreakpoint), "{states:?}");
     assert!(!list[0].library, "the program's own frame is not library code");
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.copy_stack(cx)));
     let copied = rig.cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
@@ -567,7 +567,7 @@ fn run_to_cursor_stops_at_the_cursor_line(cx: &mut TestAppContext) {
     });
     let vars = dbg.read_with(&rig.cx, |d, _| d.variable_rows());
     assert_eq!(vars.iter().find(|v| v.1 == "total").map(|v| v.2.as_str()), Some("20"), "{vars:?}");
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.simulate_keystrokes("alt-f8");
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("evaluate-box").is_some(), "alt-F8 opens the Evaluate box");
@@ -693,9 +693,9 @@ fn one_test_of_the_library_or_of_tests_is_debugged_from_the_gutter(cx: &mut Test
     rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&called, 1, cx)));
     let dbg = debugger(&mut rig);
     for (rel, text, option) in [("src/lib.rs", lib, "--lib"), ("tests/api.rs", api, "--test")] {
-        let found = ide_gpui::targets::find(rel, text);
+        let found = ide_gpui::exec::targets::find(rel, text);
         let target = found.iter().find(|t| t.name == "second").unwrap();
-        let mut one = ide_gpui::targets::config(target, &root.join(rel), rel).unwrap();
+        let mut one = ide_gpui::exec::targets::config(target, &root.join(rel), rel).unwrap();
         assert!(one.args.iter().any(|a| a == option), "{:?}", one.args);
         one.debug_adapter = Some("lldb-dap".into());
         select(&mut rig, one);
@@ -776,7 +776,7 @@ fn a_launch_the_adapter_rejects_returns_to_not_started_with_the_full_reason(cx: 
 
 #[gpui_kit::test]
 fn debug_menu_items_are_available_only_when_they_can_run(cx: &mut TestAppContext) {
-    use ide_gpui::debug::{PauseDebug, Resume, StartDebug, StepOver, StopDebug, ToggleBreakpoint};
+    use ide_gpui::debugger::debug::{PauseDebug, Resume, StartDebug, StepOver, StopDebug, ToggleBreakpoint};
     fn available(rig: &mut Rig, action: &dyn gpui_kit::Action) -> bool {
         rig.cx.run_until_parked();
         rig.cx.update(|window, cx| window.is_action_available(action, cx))
@@ -891,8 +891,8 @@ fn cmd_r_in_the_debug_window_reruns_a_session_that_has_ended(cx: &mut TestAppCon
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
     let d = dbg.clone();
     rig.until("the session to end", |cx| d.read_with(cx, |d, _| !d.is_live()));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Debug, cx)));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Debug, cx)));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.run_until_parked();
     let tab = rig.cx.debug_bounds("dbg-tab-console").expect("the Console tab").center();
     rig.cx.simulate_click(tab, Modifiers::default());
@@ -912,7 +912,7 @@ fn the_breakpoints_list_has_an_edit_button_that_opens_the_editor(cx: &mut TestAp
     open(&mut rig, &file);
     let bps = breakpoints(&mut rig);
     rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&file, LOOP_LINE, cx)));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Debug, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Debug, cx)));
     rig.cx.run_until_parked();
     let view = rig.cx.debug_bounds("dbg-view-bps").expect("the View Breakpoints button");
     rig.cx.simulate_click(view.center(), Modifiers::default());
@@ -932,7 +932,7 @@ fn the_toolbar_has_icon_buttons_in_the_web_order_and_mute_reaches_the_breakpoint
     open(&mut rig, &file);
     let bps = breakpoints(&mut rig);
     rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&file, LOOP_LINE, cx)));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Debug, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Debug, cx)));
     rig.cx.run_until_parked();
     let order = [
         "dbg-rerun",
@@ -960,7 +960,7 @@ fn the_toolbar_has_icon_buttons_in_the_web_order_and_mute_reaches_the_breakpoint
     assert!(bps.read_with(&rig.cx, |b, _| b.is_muted() && b.for_host().is_empty() && b.all().count() == 1));
     rig.cx.simulate_click(mute, Modifiers::default());
     assert!(bps.read_with(&rig.cx, |b, _| !b.is_muted() && b.for_host().len() == 1));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.simulate_keystrokes("cmd-shift-f8");
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("bpd-lines").is_some(), "cmd-shift-F8 opens the Breakpoints dialog");
@@ -985,7 +985,7 @@ fn watches_are_edited_removed_and_kept_for_the_project(cx: &mut TestAppContext) 
     assert_eq!(names(&rig, &dbg), ["x + 2", "y"]);
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.remove_watch(1, cx)));
     let root = rig.ws.read_with(&rig.cx, |w, _| w.project().unwrap().root.clone());
-    let saved = ide_gpui::dbgdata::load(&rig.dir.path().join("config/debugger.json"), &root);
+    let saved = ide_gpui::debugger::dbgdata::load(&rig.dir.path().join("config/debugger.json"), &root);
     assert_eq!(saved.watches, ["x + 2"]);
 }
 
@@ -1027,7 +1027,7 @@ fn the_evaluate_field_shows_its_result_in_the_variables_tree(cx: &mut TestAppCon
     open(&mut rig, &file);
     let dbg = debugger(&mut rig);
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stand_at(file.clone(), 0, cx)));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Debug, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Debug, cx)));
     rig.cx.run_until_parked();
     let field = rig.cx.debug_bounds("dbg-eval-field").expect("the Evaluate field");
     rig.cx.simulate_click(field.center(), Modifiers::default());
@@ -1042,7 +1042,7 @@ fn the_evaluate_field_shows_its_result_in_the_variables_tree(cx: &mut TestAppCon
 fn the_more_button_opens_the_menu_of_force_and_smart_steps(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Debug, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Debug, cx)));
     rig.cx.run_until_parked();
     let more = rig.cx.debug_bounds("dbg-more").expect("more button").center();
     rig.cx.simulate_click(more, Modifiers::default());
@@ -1057,16 +1057,16 @@ fn the_more_button_opens_the_menu_of_force_and_smart_steps(cx: &mut TestAppConte
 fn up_and_down_in_the_console_field_walk_the_typed_expressions(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let dbg = debugger(&mut rig);
     rig.cx.update(|_, cx| {
         dbg.update(cx, |d, cx| {
             d.remember(true, "one");
             d.remember(true, "two");
-            d.show_tab(ide_gpui::debug::DebugTab::Console, cx);
+            d.show_tab(ide_gpui::debugger::debug::DebugTab::Console, cx);
         })
     });
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Debug, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Debug, cx)));
     rig.cx.run_until_parked();
     let field = rig.cx.debug_bounds("dbg-console-field").expect("the console field").center();
     rig.cx.simulate_click(field, Modifiers::default());
@@ -1087,7 +1087,7 @@ fn enter_in_the_evaluate_dialog_keeps_it_open_for_the_result(cx: &mut TestAppCon
     open(&mut rig, &file);
     let dbg = debugger(&mut rig);
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stand_at(file.clone(), 0, cx)));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.simulate_keystrokes("alt-f8");
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("evaluate-box").is_some(), "alt-F8 opens the Evaluate box");
@@ -1193,8 +1193,8 @@ fn a_click_in_the_debug_window_moves_the_key_focus_into_it(cx: &mut TestAppConte
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Debug, cx)));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Debug, cx)));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.run_until_parked();
     let in_panel =
         |rig: &mut Rig| rig.cx.update(|window, _| window.context_stack().iter().any(|c| c.contains("DebugPanel")));
@@ -1216,8 +1216,8 @@ fn cmd_r_with_the_key_focus_in_the_debug_window_runs_the_session_again(cx: &mut 
     select(&mut rig, config(&["run", "--target-dir", "target"]));
     let dbg = debugger(&mut rig);
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.end_session_for_test("dbgtest", config(&[]), cx)));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Debug, cx)));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Debug, cx)));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.run_until_parked();
     let tab = rig.cx.debug_bounds("dbg-tab-console").expect("the Console tab").center();
     rig.cx.simulate_click(tab, Modifiers::default());
@@ -1287,7 +1287,7 @@ fn leak(s: String) -> &'static str {
 }
 
 fn show_debug(rig: &mut Rig) {
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Debug, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Debug, cx)));
     rig.cx.run_until_parked();
 }
 
@@ -1338,7 +1338,7 @@ fn the_breakpoints_dialog_lists_line_breakpoints_above_the_exception_filters(cx:
     });
     assert!(given.get(), "a note is not sent to the debugger");
     let dbg = debugger(&mut rig);
-    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::debugger::debug::open_breakpoints(dbg.clone(), window, cx));
     rig.cx.run_until_parked();
     let (heading, exceptions) = (at(&mut rig, "bpd-lines"), at(&mut rig, "bpd-exceptions"));
     assert!(
@@ -1360,7 +1360,7 @@ fn java_exception_breakpoints_are_added_with_class_filters_toggled_kept_and_remo
     write_project(&rig);
     let bps = breakpoints(&mut rig);
     let dbg = debugger(&mut rig);
-    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::debugger::debug::open_breakpoints(dbg.clone(), window, cx));
     rig.cx.run_until_parked();
     let heading = at(&mut rig, "bpd-classes");
     assert!(heading.origin.y < at(&mut rig, "bpd-exceptions").origin.y, "above the adapter's filters");
@@ -1409,7 +1409,7 @@ fn saving_the_edit_of_a_removed_exception_breakpoint_adds_it_again(cx: &mut Test
     let bps = breakpoints(&mut rig);
     rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.add_exception("java.lang.NullPointerException", "", cx)));
     let dbg = debugger(&mut rig);
-    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::debugger::debug::open_breakpoints(dbg.clone(), window, cx));
     rig.cx.run_until_parked();
 
     let edit = at(&mut rig, "bpd-class-edit-0").center();
@@ -1451,7 +1451,7 @@ fn a_live_adapter_offers_exception_filters_and_accepts_a_choice(cx: &mut TestApp
         common::skipped(&format!("debugging is refused by the host: {message}"));
         return;
     }
-    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::debugger::debug::open_breakpoints(dbg.clone(), window, cx));
     rig.until("the filters of the adapter", |cx| cx.debug_bounds("bpd-filter-0").is_some());
     let filter = rig.cx.debug_bounds("bpd-filter-0").unwrap().center();
     rig.cx.simulate_click(filter, Modifiers::default());
@@ -1489,7 +1489,7 @@ fn main() {
 }
 ";
 
-fn row(d: &Debugger, name: &str) -> Option<ide_gpui::debug::VarRow> {
+fn row(d: &Debugger, name: &str) -> Option<ide_gpui::debugger::debug::VarRow> {
     d.current_rows().into_iter().find(|r| r.name == name)
 }
 
@@ -1614,7 +1614,7 @@ fn a_function_breakpoint_and_a_watchpoint_from_variables_stop_where_they_should_
     let bps = breakpoints(&mut rig);
 
     // A function breakpoint typed into the Breakpoints dialog.
-    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::debugger::debug::open_breakpoints(dbg.clone(), window, cx));
     rig.cx.run_until_parked();
     let field = at(&mut rig, "bpd-function-field").center();
     rig.cx.simulate_click(field, Modifiers::default());
@@ -1686,7 +1686,7 @@ fn a_function_breakpoint_and_a_watchpoint_from_variables_stop_where_they_should_
     assert!((6..=8).contains(&line), "at or just after `p.x += 10`: {line}");
 
     // Both are listed in the dialog; removing the watchpoint there lets the program run to its end.
-    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::debugger::debug::open_breakpoints(dbg.clone(), window, cx));
     rig.cx.run_until_parked();
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
@@ -1823,7 +1823,8 @@ fn the_memory_tab_shows_a_slice_and_follows_a_pointer_and_disassembly_steps_an_i
     memory_bytes(&mut rig, &dbg, "the bytes of the slice", b"hello memory");
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
-    let first = dbg.read_with(&rig.cx, |d, _| ide_gpui::memview::rows(d.memory.block.as_ref().unwrap())[0].clone());
+    let first =
+        dbg.read_with(&rig.cx, |d, _| ide_gpui::debugger::memview::rows(d.memory.block.as_ref().unwrap())[0].clone());
     println!("{} | {} | {}", first.0, first.1, first.2);
     assert!(first.1.starts_with("68 65 6C 6C 6F 20 6D 65 6D 6F 72 79") && first.2.starts_with("hello memory"));
     assert!(rig.cx.debug_bounds("dbg-mem-row-0").is_some(), "the Memory tab shows");
@@ -1902,7 +1903,7 @@ impl Drop for Killed {
 /// Waits, polling the process list, until the rows of the Attach to Process `dialog` satisfy `done`.
 fn attach_rows(
     rig: &mut Rig,
-    dialog: &Entity<ide_gpui::attachdlg::AttachDialog>,
+    dialog: &Entity<ide_gpui::debugger::attachdlg::AttachDialog>,
     what: &str,
     done: impl Fn(&[ide_dap::attach::AttachableProcess]) -> bool,
 ) -> Vec<ide_dap::attach::AttachableProcess> {
@@ -1918,7 +1919,7 @@ fn attach_and_stop(rig: &mut Rig, pid: u32, name: &str, file: &Path, line: u32, 
     let bps = breakpoints(rig);
     rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(file, line, cx)));
     let dbg = debugger(rig);
-    let dialog = rig.cx.update(|window, cx| ide_gpui::attachdlg::open(dbg.clone(), window, cx));
+    let dialog = rig.cx.update(|window, cx| ide_gpui::debugger::attachdlg::open(dbg.clone(), window, cx));
     let all = attach_rows(rig, &dialog, "the process listed", |rows| rows.iter().any(|p| p.pid == pid));
     rig.cx.simulate_input(name);
     let typed = dialog.read_with(&rig.cx, |d, cx| d.query(cx));
@@ -1983,7 +1984,7 @@ fn attach_to_process_lists_filters_and_stops_a_running_rust_program_and_drops_on
 
     // Listed again, the recent one first; once it exits, it leaves the open list.
     let dbg = debugger(&mut rig);
-    let dialog = rig.cx.update(|window, cx| ide_gpui::attachdlg::open(dbg.clone(), window, cx));
+    let dialog = rig.cx.update(|window, cx| ide_gpui::debugger::attachdlg::open(dbg.clone(), window, cx));
     let rows = attach_rows(&mut rig, &dialog, "the process again", |rows| rows.iter().any(|p| p.pid == pid));
     assert_eq!(rows[0].pid, pid, "the program attached to before comes first");
     rig.cx.update(|window, _| window.refresh());
@@ -2034,7 +2035,7 @@ fn attach_to_process_tags_a_go_program_and_stops_it_with_delve(cx: &mut TestAppC
     let pid = child.0.id();
     let list = ide_dap::attach::attachable_processes().unwrap();
     let listed = list.iter().find(|p| p.pid == pid).expect("listed");
-    let tagged = (listed.kind, ide_gpui::attachdlg::tag(listed.kind), listed.adapter.as_str());
+    let tagged = (listed.kind, ide_gpui::debugger::attachdlg::tag(listed.kind), listed.adapter.as_str());
     assert_eq!(tagged, (ide_dap::attach::AttachKind::Go, "Go", "delve"));
     attach_and_stop(&mut rig, pid, "goserve", &file, 5, "tick");
 }
@@ -2167,7 +2168,7 @@ fn goroutines_are_listed_filtered_and_switch_the_frames(cx: &mut TestAppContext)
 }
 
 fn go_config(id: &str, params: &[(&str, &str)]) -> RunConfig {
-    let ty = ide_gpui::runtypes::type_for("go").unwrap();
+    let ty = ide_gpui::exec::runtypes::type_for("go").unwrap();
     let mut q = ty.new_params();
     q.extend(params.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())));
     let mut config = config(&[]);
@@ -2401,7 +2402,7 @@ fn coroutine(
 
 #[gpui_kit::test]
 fn the_coroutines_tab_lists_a_kotlin_stops_coroutines_and_opens_where_one_is_suspended(cx: &mut TestAppContext) {
-    use ide_gpui::debug::DebugTab;
+    use ide_gpui::debugger::debug::DebugTab;
     use ide_jvm_inspect::CoroutineState;
     let mut rig = rig(cx);
     rig.trust();
@@ -2507,14 +2508,14 @@ fn set(rig: &mut Rig, key: &str, value: &str) {
 
 fn debug_shown(rig: &mut Rig) -> bool {
     rig.cx.run_until_parked();
-    rig.ws.read_with(&rig.cx, |w, _| w.tool_shown(ide_gpui::workspace::ToolId::Debug))
+    rig.ws.read_with(&rig.cx, |w, _| w.tool_shown(ide_gpui::shell::workspace::ToolId::Debug))
 }
 
 /// Debugger › Breakpoints: Show debug window on breakpoint and Hide debug window on process termination.
 #[gpui_kit::test]
 fn the_debug_window_follows_the_breakpoint_and_termination_options(cx: &mut TestAppContext) {
     use ide_core::event::DebugEvent as E;
-    use ide_gpui::workspace::ToolId;
+    use ide_gpui::shell::workspace::ToolId;
     let mut rig = rig(cx);
     let dbg = debugger(&mut rig);
     let stop = E::Stopped { thread_id: 1, reason: "breakpoint".into(), description: None, all_threads_stopped: true };
@@ -2683,7 +2684,7 @@ fn editing_a_local_over_dap_refreshes_the_watch_and_keeps_the_old_value_on_rejec
     let edit = |rig: &mut Rig, text: &str| {
         dbg.update(&mut rig.cx, |d, cx| {
             let path = row(d, "x").unwrap().path;
-            d.open_menu(point(px(300.), px(300.)), ide_gpui::debug::DbgMenu::Variable(path), cx);
+            d.open_menu(point(px(300.), px(300.)), ide_gpui::debugger::debug::DbgMenu::Variable(path), cx);
         });
         rig.until("the Set Value action", |cx| cx.debug_bounds("dbg-menu-17").is_some());
         let button = at(rig, "dbg-menu-17").center();
@@ -2784,7 +2785,7 @@ fn the_frame_and_variables_of_a_stop_are_read_before_its_threads(cx: &mut TestAp
 fn a_value_is_evaluated_and_watched_from_its_menu_and_watches_move(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let dbg = debugger(&mut rig);
     dbg.update(&mut rig.cx, |d, cx| d.add_watch("x + 1".into(), cx));
     let asked = common::dap::scripted(&mut rig, order_frame);
@@ -2795,7 +2796,7 @@ fn a_value_is_evaluated_and_watched_from_its_menu_and_watches_move(cx: &mut Test
         rig.until("the variable", |cx| dbg.read_with(cx, |d, _| row(d, name).is_some()));
         dbg.update(&mut rig.cx, |d, cx| {
             let path = row(d, name).unwrap().path;
-            d.open_menu(point(px(300.), px(300.)), ide_gpui::debug::DbgMenu::Variable(path), cx);
+            d.open_menu(point(px(300.), px(300.)), ide_gpui::debugger::debug::DbgMenu::Variable(path), cx);
         });
         rig.cx.run_until_parked();
     };
@@ -2941,7 +2942,7 @@ fn a_logged_class_in_the_debug_console_opens_its_source(cx: &mut TestAppContext)
     let dbg = debugger(&mut rig);
     common::dap::scripted(&mut rig, order_frame);
     rig.until("the stop", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
-    dbg.update(&mut rig.cx, |d, cx| d.show_tab(ide_gpui::debug::DebugTab::Console, cx));
+    dbg.update(&mut rig.cx, |d, cx| d.show_tab(ide_gpui::debugger::debug::DebugTab::Console, cx));
     show_debug(&mut rig);
     let session = dbg.read_with(&rig.cx, |d, _| d.active()).expect("a session");
     let output = E::Output { category: "stdout".into(), output: "INFO c.a.OrderService - saved\n".into() };
@@ -2974,18 +2975,18 @@ fn a_logged_class_in_the_debug_console_opens_its_source(cx: &mut TestAppContext)
 fn clear_all_in_console_empties_the_debug_console(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let dbg = debugger(&mut rig);
     common::dap::scripted(&mut rig, order_frame);
     rig.until("the stop", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
-    dbg.update(&mut rig.cx, |d, cx| d.show_tab(ide_gpui::debug::DebugTab::Console, cx));
+    dbg.update(&mut rig.cx, |d, cx| d.show_tab(ide_gpui::debugger::debug::DebugTab::Console, cx));
     show_debug(&mut rig);
     let field = at(&mut rig, "dbg-console-field").center();
     rig.cx.simulate_click(field, Modifiers::default());
     rig.cx.simulate_input("x + 1");
     rig.cx.simulate_keystrokes("enter");
     rig.until("the value", |cx| dbg.read_with(cx, |d, _| d.console_text().contains("x + 1")));
-    rig.cx.dispatch_action(ide_gpui::run::ClearConsole);
+    rig.cx.dispatch_action(ide_gpui::exec::run::ClearConsole);
     assert_eq!(dbg.read_with(&rig.cx, |d, _| d.console_text()), "");
     dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
     rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
@@ -2996,7 +2997,7 @@ fn exception_filters_are_offered_before_a_session_and_kept_for_the_project(cx: &
     let mut rig = rig(cx);
     rig.trust();
     let dbg = debugger(&mut rig);
-    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::debugger::debug::open_breakpoints(dbg.clone(), window, cx));
     rig.cx.run_until_parked();
     for filter in ["java-debug:caught", "debugpy:raised", "js-debug:all", "codelldb:rust_panic"] {
         assert!(rig.cx.debug_bounds(leak(format!("bpd-filter-{filter}"))).is_some(), "{filter}");
@@ -3005,7 +3006,7 @@ fn exception_filters_are_offered_before_a_session_and_kept_for_the_project(cx: &
     rig.cx.run_until_parked();
     let root = rig.project().to_path_buf();
     let store = rig.dir.path().join("config/debugger.json");
-    let kept = ide_gpui::dbgdata::load(&store, &root).exceptions;
+    let kept = ide_gpui::debugger::dbgdata::load(&store, &root).exceptions;
     assert_eq!(kept, [("js-debug:all".to_owned(), true)].into());
 }
 
@@ -3032,14 +3033,14 @@ fn a_session_starts_with_the_exception_filters_chosen_before_it(cx: &mut TestApp
     rig.until("the stop", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
     let sent: Vec<_> = asked.try_iter().filter(|(command, _)| command == "setExceptionBreakpoints").collect();
     assert_eq!(sent[0].1["filters"], serde_json::json!(["even"]));
-    rig.cx.update(|window, cx| ide_gpui::debug::open_breakpoints(dbg.clone(), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::debugger::debug::open_breakpoints(dbg.clone(), window, cx));
     rig.until("the adapter's filters", |cx| cx.debug_bounds("bpd-filter-fixture:even").is_some());
     dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
     rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
 }
 
-fn value(name: &str, value: &str, type_name: &str) -> ide_gpui::debug::Node {
-    ide_gpui::debug::Node {
+fn value(name: &str, value: &str, type_name: &str) -> ide_gpui::debugger::debug::Node {
+    ide_gpui::debugger::debug::Node {
         name: name.into(),
         value: value.into(),
         type_name: Some(type_name.into()),
@@ -3056,7 +3057,7 @@ fn value(name: &str, value: &str, type_name: &str) -> ide_gpui::debug::Node {
 
 #[gpui_kit::test]
 fn a_pinned_field_comes_first_in_every_object_of_its_type(cx: &mut TestAppContext) {
-    use ide_gpui::debug::Node;
+    use ide_gpui::debugger::debug::Node;
     let mut rig = rig(cx);
     rig.trust();
     let file = write_project(&rig);
@@ -3079,7 +3080,7 @@ fn a_pinned_field_comes_first_in_every_object_of_its_type(cx: &mut TestAppContex
     let menu = |rig: &mut Rig, row: usize| {
         dbg.update(&mut rig.cx, |d, cx| {
             let path = d.current_rows()[row].path.clone();
-            d.open_menu(point(px(300.), px(300.)), ide_gpui::debug::DbgMenu::Variable(path), cx);
+            d.open_menu(point(px(300.), px(300.)), ide_gpui::debugger::debug::DbgMenu::Variable(path), cx);
         });
         rig.cx.run_until_parked();
     };
@@ -3168,13 +3169,14 @@ fn set_next_statement_moves_the_program_to_the_caret_only_in_the_file_it_stands_
 fn a_marked_jvm_object_shows_its_label_wherever_it_appears_until_it_is_unmarked(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = write_project(&rig);
     open(&mut rig, &file);
     let dbg = debugger(&mut rig);
     show_debug(&mut rig);
     let locals = vec![value("order", "Order@31", "Order"), value("same", "Order@31", "Object"), value("n", "3", "int")];
-    let scope = ide_gpui::debug::Node { reference: 1, children: Some(locals), open: true, ..value("Local", "", "") };
+    let scope =
+        ide_gpui::debugger::debug::Node { reference: 1, children: Some(locals), open: true, ..value("Local", "", "") };
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stand_in_jvm(file.clone(), 0, vec![scope], cx)));
 
     // From the row's menu.
@@ -3222,7 +3224,7 @@ fn inline_frame(command: &str, args: &serde_json::Value) -> serde_json::Value {
 fn inline_watches_show_at_their_lines_follow_edits_and_are_edited_in_variables(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = write_project(&rig);
     INLINE_SOURCE.set(file.clone()).unwrap();
     open(&mut rig, &file);
@@ -3248,14 +3250,14 @@ fn inline_watches_show_at_their_lines_follow_edits_and_are_edited_in_variables(c
         })
     });
     rig.cx.run_until_parked();
-    rig.cx.dispatch_action(ide_gpui::debug::AddInlineWatch);
+    rig.cx.dispatch_action(ide_gpui::debugger::debug::AddInlineWatch);
     rig.until("its value", |cx| hints(cx).iter().any(|(l, t)| *l == 4 && t.ends_with("total: <total>")));
 
     // A value of Variables goes to the execution line; the other watch is not evaluated again.
     while asked.try_recv().is_ok() {}
     dbg.update(&mut rig.cx, |d, cx| {
         let path = row(d, "order").unwrap().path;
-        d.open_menu(point(px(300.), px(300.)), ide_gpui::debug::DbgMenu::Variable(path), cx);
+        d.open_menu(point(px(300.), px(300.)), ide_gpui::debugger::debug::DbgMenu::Variable(path), cx);
     });
     rig.cx.run_until_parked();
     let add = at(&mut rig, "dbg-menu-32").center();
@@ -3321,7 +3323,7 @@ fn the_ide_stays_usable_beside_the_evaluate_box(cx: &mut TestAppContext) {
     use ide_core::event::DebugEvent as E;
     let mut rig = rig(cx);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = write_project(&rig);
     EVALUATE_SOURCE.set(file.clone()).unwrap();
     open(&mut rig, &file);

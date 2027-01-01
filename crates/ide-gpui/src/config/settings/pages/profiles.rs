@@ -1,7 +1,7 @@
 //! Local, portable OpenIDEA bundles. Validate the existing bundle format against a scratch
 //! SettingsStore. Only an explicit confirmation writes selected global keys to the real store.
-use crate::locale::text;
-use crate::settings::{Draft, PageScope};
+use crate::app::locale::text;
+use crate::config::settings::{Draft, PageScope};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::{Disableable as _, Sizable as _};

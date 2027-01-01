@@ -3,13 +3,14 @@
 Rust desktop IDE with full-featured, multi-language code intelligence. The only app is the native
 GPUI one (`crates/ide-gpui`, binary `openidea-gpui`); the old Tauri app and its web frontend were removed.
 Visual style: rounded content islands on a grey frame, low-contrast greys, one cool accent;
-Islands Light is the default theme. `crates/ide-gpui/src/theme.rs` holds the colours and metrics;
+Islands Light is the default theme. `crates/ide-gpui/src/ui/theme.rs` holds the colours and metrics;
 `DESIGN.md` and `PRODUCT.md` describe the design system and who the product is for.
 
 ## Layout
 
-- `crates/ide-gpui` — the native app: GPUI windows, views and dialogs, one module per feature in
-  `src/` (`main.rs` starts it, `lib.rs` lists the modules). UI built on the vendored `gpui-kit`.
+- `crates/ide-gpui` — the native app: GPUI windows, views and dialogs. `src/` has one folder per feature
+  area (`edit`, `code`, `vcs`, `exec`, `lang/<ecosystem>`, …) with one module per feature in it; `<area>.rs`
+  says what the area holds, `lib.rs` lists the areas, `main.rs` starts the app. UI built on the vendored `gpui-kit`.
 - `crates/ide-*` — backend crates; one domain each. Depend on `ide-core` for shared
   types; never reach into another crate's internals. `ide-gpui` calls them directly.
 - `crates/ide-host` — the `ops` the app and the server share, the `openidea-server` binary for
@@ -39,9 +40,9 @@ Islands Light is the default theme. `crates/ide-gpui/src/theme.rs` holds the col
   notifications go through `EventSink`.
 - Long work never blocks the UI thread: use `spawn_blocking`/rayon or a background task,
   honour `CancellationToken`.
-- All user-invocable behaviour is an action with a stable id (`ide-gpui/src/actions.rs`); default
+- All user-invocable behaviour is an action with a stable id (`ide-gpui/src/edit/actions.rs`); default
   shortcuts live in `keymap.rs`.
-- Colours and metrics come from `theme.rs`, never literals in views. Icons come from `ide-gpui/src/icons`,
+- Colours and metrics come from `theme.rs`, never literals in views. Icons come from `ide-gpui/src/ui/icons`,
   never emoji.
 - Keep comments sparse and purposeful; match surrounding style.
 - Tests that open GPUI windows need a display; on Linux run them under `xvfb-run`.

@@ -375,7 +375,7 @@ fn a_test_runs_in_the_project_of_its_folder() {
     let text = source("AnyFlatSpec", FLAT);
     let run = |module: &str| {
         let rel = format!("{module}{REL}");
-        let c = crate::targets::config_in(&targets(&text)[1], &root.join(&rel), &rel, Some(&text)).unwrap();
+        let c = crate::exec::targets::config_in(&targets(&text)[1], &root.join(&rel), &rel, Some(&text)).unwrap();
         assert_eq!((c.kind.as_str(), c.cwd.unwrap().as_ref()), ("sbt", root));
         assert_eq!(c.command, "sbt");
         c.args
@@ -395,7 +395,7 @@ fn gradle_runs_only_what_it_can_select() {
     let kept = |text: &str| {
         let mut found = targets(text);
         retain_runnable(&mut found, &file, REL, text);
-        let args = |t: &Target| crate::targets::config_in(t, &file, REL, Some(text)).unwrap().args.pop().unwrap();
+        let args = |t: &Target| crate::exec::targets::config_in(t, &file, REL, Some(text)).unwrap().args.pop().unwrap();
         found.iter().map(args).collect::<Vec<_>>()
     };
     assert_eq!(kept(&source("AnyFlatSpec", FLAT)), ["com.acme.StackSpec"]);

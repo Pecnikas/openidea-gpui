@@ -9,9 +9,9 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::component::input::RopeExt as _;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::coverage::{LineState, format_percent};
-use ide_gpui::editor::DocView;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::exec::coverage::{LineState, format_percent};
+use ide_gpui::shell::workspace::ToolId;
 use std::time::{Duration, Instant};
 
 const BUILD: &[u8] = br#"plugins { java }
@@ -90,8 +90,8 @@ fn gradle_test_with_coverage_fills_the_window_and_the_gutter(cx: &mut TestAppCon
         allow_parallel: false,
         extras: Default::default(),
     };
-    assert!(ide_gpui::coverage::supports(&config));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| ide_gpui::coverage::run(w, config, cx)));
+    assert!(ide_gpui::exec::coverage::supports(&config));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| ide_gpui::exec::coverage::run(w, config, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.coverage());
     let p = panel.clone();
     wait_for(&mut rig, "the coverage suite", Duration::from_secs(400), |r| {

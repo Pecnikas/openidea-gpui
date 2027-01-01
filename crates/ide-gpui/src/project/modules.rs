@@ -75,10 +75,10 @@ pub fn module_dirs(
         dirs.extend(build.gradle.iter().flat_map(|g| g.projects.iter().map(|p| join_clean(root, &p.dir))));
         dirs.extend(build.maven.iter().flat_map(|m| m.projects.iter().map(|p| join_clean(root, &p.dir))));
     }
-    if let Ok(manifest) = crate::backend::read_text(host, &root.join("Cargo.toml")) {
+    if let Ok(manifest) = crate::app::backend::read_text(host, &root.join("Cargo.toml")) {
         dirs.extend(cargo_members(&manifest).iter().map(|m| join_clean(root, m)));
     }
-    if let Ok(work) = crate::backend::read_text(host, &root.join("go.work")) {
+    if let Ok(work) = crate::app::backend::read_text(host, &root.join("go.work")) {
         dirs.extend(go_work_uses(&work).iter().map(|m| join_clean(root, m)));
     }
     outside_roots(root, dirs)

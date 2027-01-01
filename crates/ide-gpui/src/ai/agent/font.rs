@@ -1,8 +1,8 @@
 //! The text size and fonts of a conversation (`fontZoom.ts`): the chat font settings, and a zoom of the panel's own.
 
 use super::AgentPanel;
-use crate::theme::metrics;
-use crate::viewopts::{DecreaseFontSize, IncreaseFontSize, ResetFontSize, stepped};
+use crate::shell::viewopts::{DecreaseFontSize, IncreaseFontSize, ResetFontSize, stepped};
+use crate::ui::theme::metrics;
 use gpui_kit::component::text::TextViewStyle;
 use gpui_kit::*;
 

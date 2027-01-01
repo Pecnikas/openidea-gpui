@@ -4,9 +4,9 @@
 //! `sdk_python_create_venv` as a background task after the dialog has closed, and the new interpreter becomes the
 //! project interpreter.
 
-use crate::backend::Backend;
-use crate::python::{Interpreters, InterpretersEvent};
-use crate::theme;
+use crate::app::backend::Backend;
+use crate::lang::py::python::{Interpreters, InterpretersEvent};
+use crate::ui::theme;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;

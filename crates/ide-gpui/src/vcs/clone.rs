@@ -3,9 +3,9 @@
 //! (the account's repositories, with search); the folder follows the URL until it is edited by hand. A failed or
 //! cancelled clone leaves no folder behind (`ide_vcs::clone_with`).
 
-use crate::backend::Backend;
-use crate::forge::{Account, Forge, RemoteRepo};
-use crate::theme::{self, metrics};
+use crate::app::backend::Backend;
+use crate::ui::theme::{self, metrics};
+use crate::vcs::forge::{Account, Forge, RemoteRepo};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
@@ -169,7 +169,7 @@ pub fn open_clone(
     let (body, closing) = (dialog.clone(), dialog.clone());
     window.open_dialog(cx, move |d, _, _| {
         let closing = closing.clone();
-        d.title(crate::locale::text("Get from Version Control"))
+        d.title(crate::app::locale::text("Get from Version Control"))
             .w(px(720.))
             .on_close(move |_, _, cx| closing.update(cx, |c, cx| c.cancel(cx)))
             .child(body.clone())
@@ -183,9 +183,10 @@ impl CloneDialog {
     pub fn new(backend: Backend, forges: Vec<Arc<dyn Forge>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let url = cx.new(|cx| InputState::new(window, cx).placeholder("https://github.com/user/repository.git"));
         let dir = cx.new(|cx| InputState::new(window, cx));
-        let branch = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Default branch")));
+        let branch = cx.new(|cx| InputState::new(window, cx).placeholder(crate::app::locale::text("Default branch")));
         let depth = cx.new(|cx| InputState::new(window, cx).default_value("1"));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Search repositories")));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(crate::app::locale::text("Search repositories")));
         let parent = cx.try_global::<LastParent>().map(|p| p.0.clone()).unwrap_or_else(|| {
             let recent = backend.recent.list_live();
             recent
@@ -341,7 +342,7 @@ impl CloneDialog {
 
     pub fn set_subversion(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.subversion = on;
-        let hint = crate::locale::text(if on { "Latest revision" } else { "Default branch" });
+        let hint = crate::app::locale::text(if on { "Latest revision" } else { "Default branch" });
         self.branch.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
         let url = self.url(cx);
         self.follow_url(&url, window, cx);
@@ -406,7 +407,7 @@ impl CloneDialog {
                 match result {
                     Ok((accounts, chosen, repos)) => {
                         if accounts.is_empty() {
-                            source.error = Some(crate::locale::messages(
+                            source.error = Some(crate::app::locale::messages(
                                 "No {forge} account. {hint}",
                                 &[("forge", source.forge.name()), ("hint", source.forge.sign_in_hint())],
                             ));
@@ -546,7 +547,7 @@ impl CloneDialog {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some(crate::locale::text("Choose").to_string().into()),
+            prompt: Some(crate::app::locale::text("Choose").to_string().into()),
         });
         cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = chosen.await
@@ -595,7 +596,7 @@ impl CloneDialog {
                             div()
                                 .text_color(p.fg_faint)
                                 .text_size(metrics::fs_small())
-                                .child(crate::locale::text("private")),
+                                .child(crate::app::locale::text("private")),
                         )
                     })
                     .children(repo.description.clone().map(|text| {
@@ -613,11 +614,11 @@ impl CloneDialog {
             })
             .collect();
         let empty = if source.loading {
-            Some(crate::locale::message("Reading the {forge} repositories\u{2026}", "forge", source.forge.name()))
+            Some(crate::app::locale::message("Reading the {forge} repositories\u{2026}", "forge", source.forge.name()))
         } else if let Some(e) = &source.error {
-            Some(crate::locale::text(e).to_string())
+            Some(crate::app::locale::text(e).to_string())
         } else if rows.is_empty() {
-            Some(crate::locale::text("No repositories").to_string())
+            Some(crate::app::locale::text("No repositories").to_string())
         } else {
             None
         };
@@ -649,7 +650,7 @@ impl CloneDialog {
                     .child(
                         Button::new("clone-source-refresh")
                             .small()
-                            .label(crate::locale::text("Refresh"))
+                            .label(crate::app::locale::text("Refresh"))
                             .disabled(busy || source.loading)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 let account = this.sources.get(i).map(|s| s.account);
@@ -695,7 +696,7 @@ impl Render for CloneDialog {
         let busy = self.running();
         let problem = self.problem(cx);
         let retry = if busy { None } else { self.https_retry(cx) };
-        let tabs = std::iter::once(crate::locale::text("Repository URL").to_string())
+        let tabs = std::iter::once(crate::app::locale::text("Repository URL").to_string())
             .chain(self.sources.iter().map(|s| s.forge.name().to_owned()));
         let sidebar =
             div().w(px(150.)).flex_none().flex().flex_col().gap_1().children(tabs.enumerate().map(|(i, label)| {
@@ -713,7 +714,7 @@ impl Render for CloneDialog {
                     .when(!busy, |d| d.on_click(cx.listener(move |this, _, window, cx| this.select_tab(i, window, cx))))
             }));
         let label = |text: &'static str| {
-            div().w(px(110.)).flex_none().text_color(p.fg_secondary).child(crate::locale::text(text))
+            div().w(px(110.)).flex_none().text_color(p.fg_secondary).child(crate::app::locale::text(text))
         };
         let row = || div().flex().flex_row().items_center().gap_2();
         let subversion = self.is_subversion();
@@ -749,7 +750,7 @@ impl Render for CloneDialog {
                     .child(
                         Button::new("clone-browse")
                             .small()
-                            .label(crate::locale::text("Browse\u{2026}"))
+                            .label(crate::app::locale::text("Browse\u{2026}"))
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
                     ),
@@ -763,7 +764,7 @@ impl Render for CloneDialog {
                 row()
                     .child(
                         Checkbox::new("clone-shallow")
-                            .label(crate::locale::text("Shallow clone with a history truncated to"))
+                            .label(crate::app::locale::text("Shallow clone with a history truncated to"))
                             .checked(self.shallow)
                             .disabled(busy)
                             .on_click(cx.listener(|this, on: &bool, _, cx| {
@@ -772,11 +773,11 @@ impl Render for CloneDialog {
                             })),
                     )
                     .child(div().w(px(64.)).child(Input::new(&self.depth).small().disabled(busy || !self.shallow)))
-                    .child(crate::locale::text("commits"))
+                    .child(crate::app::locale::text("commits"))
             }))
             .children((!subversion).then(|| {
                 Checkbox::new("clone-submodules")
-                    .label(crate::locale::text("Clone submodules"))
+                    .label(crate::app::locale::text("Clone submodules"))
                     .checked(self.submodules)
                     .disabled(busy)
                     .on_click(cx.listener(|this, on: &bool, _, cx| this.set_submodules(*on, cx)))
@@ -785,11 +786,11 @@ impl Render for CloneDialog {
                 div()
                     .min_h(px(20.))
                     .text_size(metrics::fs_small())
-                    .when(busy, |d| d.text_color(p.fg_muted).truncate().child(crate::locale::text(&self.progress)))
+                    .when(busy, |d| d.text_color(p.fg_muted).truncate().child(crate::app::locale::text(&self.progress)))
                     .when(!busy, |d| match (&self.error, problem) {
-                        (Some(e), _) => d.text_color(p.danger).child(crate::locale::text(e)),
+                        (Some(e), _) => d.text_color(p.danger).child(crate::app::locale::text(e)),
                         (None, Some(problem)) if !self.url(cx).trim().is_empty() => {
-                            d.text_color(p.fg_muted).child(crate::locale::text(problem))
+                            d.text_color(p.fg_muted).child(crate::app::locale::text(problem))
                         }
                         _ => d,
                     }),
@@ -800,21 +801,21 @@ impl Render for CloneDialog {
                     .flex_col()
                     .items_start()
                     .gap_2()
-                    .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(crate::locale::text(
+                    .child(div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(crate::app::locale::text(
                         "The SSH key may belong to another account. HTTPS uses the credentials of your Git credential helper, such as GitHub CLI.",
                     )))
                     .child(
                         Button::new("clone-https")
                             .debug_selector(|| "clone-https".to_owned())
                             .small()
-                            .label(crate::locale::text("Clone with HTTPS"))
+                            .label(crate::app::locale::text("Clone with HTTPS"))
                             .on_click(cx.listener(move |this, _, _, cx| this.start_from(url.clone(), cx))),
                     )
             }))
             .child(
                 row()
                     .justify_end()
-                    .child(Button::new("clone-cancel").small().label(crate::locale::text("Cancel")).on_click(
+                    .child(Button::new("clone-cancel").small().label(crate::app::locale::text("Cancel")).on_click(
                         cx.listener(|this, _, window, cx| {
                             if this.running() {
                                 this.cancel(cx);
@@ -827,7 +828,7 @@ impl Render for CloneDialog {
                         Button::new("clone-run")
                             .small()
                             .primary()
-                            .label(crate::locale::text(if subversion { "Check Out" } else { "Clone" }))
+                            .label(crate::app::locale::text(if subversion { "Check Out" } else { "Clone" }))
                             .disabled(busy || problem.is_some())
                             .on_click(cx.listener(|this, _, _, cx| this.start(cx))),
                     ),

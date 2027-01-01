@@ -2,10 +2,10 @@
 //! package for the file's interpreter (`uv add` in a uv project, else as the Python Packages tool window does) as a
 //! background task; the type checkers then restart and the error goes away.
 
-use crate::backend::Backend;
-use crate::editor::DocView;
-use crate::lsp::Intel;
-use crate::prompt::Level;
+use crate::app::backend::Backend;
+use crate::code::lsp::Intel;
+use crate::edit::editor::DocView;
+use crate::ui::prompt::Level;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::{IdeEvent, RequestId, TaskId};
@@ -216,7 +216,7 @@ fn is_project_module(module: &str, file: &Path, root: &Path) -> bool {
 }
 
 fn title(package: &str) -> String {
-    crate::locale::message("Install package {name}", "name", package)
+    crate::app::locale::message("Install package {name}", "name", package)
 }
 
 pub struct Fixes {
@@ -241,7 +241,8 @@ impl CodeActionProvider for Fixes {
         let text = state.read(cx).text().clone();
         let mut packages: Vec<(String, String)> = Vec::new();
         for d in self.intel.read(cx).diagnostics_for(&self.path) {
-            let (from, to) = (crate::lsp::offset_of(&text, d.range.start), crate::lsp::offset_of(&text, d.range.end));
+            let (from, to) =
+                (crate::code::lsp::offset_of(&text, d.range.start), crate::code::lsp::offset_of(&text, d.range.end));
             if to < range.start || from > range.end {
                 continue;
             }
@@ -327,7 +328,7 @@ fn install(view: &mut DocView, package: String, cx: &mut Context<DocView>) {
         installing.push(package.clone());
     }
     let (path, name) = (view.path.clone(), package.clone());
-    let heading = crate::locale::message("Installing package {name}", "name", &package);
+    let heading = crate::app::locale::message("Installing package {name}", "name", &package);
     let overlay = view.overlay.downgrade();
     let task = view.backend.call_trusted(cx, move |host, w| async move {
         let (sink, id, request) = (host.window_sink(&w), TaskId::next(), RequestId::next());
@@ -359,10 +360,10 @@ fn install(view: &mut DocView, package: String, cx: &mut Context<DocView>) {
         let done = task.await;
         INSTALLING.lock().unwrap().retain(|p| *p != package);
         let (level, text) = match done {
-            Ok(()) => (Level::Info, crate::locale::message("Package {name} installed", "name", &package)),
+            Ok(()) => (Level::Info, crate::app::locale::message("Package {name} installed", "name", &package)),
             Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => return,
             Err(e) => {
-                let head = crate::locale::message("Cannot install package {name}", "name", &package);
+                let head = crate::app::locale::message("Cannot install package {name}", "name", &package);
                 (Level::Error, format!("{head}:\n{}", e.message))
             }
         };

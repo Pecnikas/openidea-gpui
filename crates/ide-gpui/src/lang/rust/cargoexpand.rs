@@ -1,8 +1,8 @@
 //! Expand Macros in File and in Module (Rust): a whole module as `cargo expand` shows it, in a read-only tab. One call
-//! or derive is [`crate::macroexp`]. cargo-expand is used when it is installed; nothing is installed or changed.
+//! or derive is [`crate::lang::rust::macroexp`]. cargo-expand is used when it is installed; nothing is installed or changed.
 
-use crate::prompt::Level;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::{IdeError, IdeEvent, IdeResult, TaskId};
 use ide_run::RunConfig;
@@ -54,11 +54,11 @@ pub fn request(path: &Path, inline: &[String], tests: bool, chosen: &[String]) -
         return Err("The file is in no Cargo package".into());
     };
     let rel = path.strip_prefix(dir).unwrap_or(path).to_string_lossy().replace('\\', "/");
-    let target = match crate::cargotargets::of_file(dir, &rel) {
+    let target = match crate::lang::rust::packages::cargotargets::of_file(dir, &rel) {
         Some(target) => target,
         // A module of the library and of a program.
         None if rel.starts_with("src/") => {
-            crate::cargotargets::Selected { args: vec!["--lib".into()], ..Default::default() }
+            crate::lang::rust::packages::cargotargets::Selected { args: vec!["--lib".into()], ..Default::default() }
         }
         None => return Err("The file is in no target of its Cargo package".into()),
     };
@@ -174,16 +174,16 @@ pub fn expand(ws: &mut Workspace, module: bool, cx: &mut Context<Workspace>) {
         true => backend.host.syntax().rust_modules_at(&text, caret),
         false => Default::default(),
     };
-    let features = crate::backend::effective_settings(&backend.host, &backend.window).languages.rust.features;
+    let features = crate::app::backend::effective_settings(&backend.host, &backend.window).languages.rust.features;
     let request = match request(&path, &inline, tests, &features) {
         Ok(request) => request,
-        Err(why) => return ws.notify(Level::Error, crate::locale::text(&why).to_string(), cx),
+        Err(why) => return ws.notify(Level::Error, crate::app::locale::text(&why).to_string(), cx),
     };
-    let config = crate::evcxr::console_config(&request.package, Path::new("cargo"));
-    let config = crate::evcxr::with_toolchain(config, &backend.host, &backend.window);
+    let config = crate::lang::rust::evcxr::console_config(&request.package, Path::new("cargo"));
+    let config = crate::lang::rust::evcxr::with_toolchain(config, &backend.host, &backend.window);
     if !installed(&config, &root) {
         let text = "Not installed: {tools}. Install with: cargo install --locked {tools}";
-        return ws.notify(Level::Info, crate::locale::message(text, "tools", TOOL), cx);
+        return ws.notify(Level::Info, crate::app::locale::message(text, "tools", TOOL), cx);
     }
     // cargo reads the files on disk.
     let editors = ws.editors().clone();
@@ -197,11 +197,11 @@ pub fn expand(ws: &mut Workspace, module: bool, cx: &mut Context<Workspace>) {
     cx.defer(move |cx| editors.update(cx, |e, cx| e.save_all_then(start, cx)));
 }
 
-fn start(backend: crate::backend::Backend, request: Request, config: RunConfig, cx: &mut Context<Workspace>) {
+fn start(backend: crate::app::backend::Backend, request: Request, config: RunConfig, cx: &mut Context<Workspace>) {
     let task = backend.call_trusted(cx, move |host, window| async move {
         let sink = host.window_sink(&window);
         let id = TaskId::next();
-        let title = crate::locale::message("Expanding {name}", "name", &request.name);
+        let title = crate::app::locale::message("Expanding {name}", "name", &request.name);
         let report = move |done| {
             let (message, fraction) = (None, None);
             sink.emit(IdeEvent::Task { id, title: title.clone(), message, fraction, done, cancellable: true });

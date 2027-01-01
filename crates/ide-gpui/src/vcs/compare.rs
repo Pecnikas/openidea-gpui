@@ -1,7 +1,7 @@
 //! A read-only comparison of arbitrary files, or of clipboard text with a live editor selection.
-use crate::difftab::{DiffTab, ThreeWay};
-use crate::prompt::Level;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::Level;
+use crate::vcs::difftab::{DiffTab, ThreeWay};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 
@@ -90,12 +90,12 @@ impl Workspace {
     pub(crate) fn compare_test_values(
         &mut self,
         path: PathBuf,
-        values: crate::testcompare::Comparison,
+        values: crate::testing::testcompare::Comparison,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (left, right) = values.labels.unwrap_or(("Expected", "Actual"));
-        let name = |label| crate::locale::text(label).to_string();
+        let name = |label| crate::app::locale::text(label).to_string();
         self.open_texts_diff(path, (values.expected, values.actual), (name(left), name(right)), cx);
         self.focus_comparison(window, cx);
     }

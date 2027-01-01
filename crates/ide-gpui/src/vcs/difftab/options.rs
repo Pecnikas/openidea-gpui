@@ -2,7 +2,7 @@
 //! choice is remembered for the next diff.
 
 use super::DiffTab;
-use crate::ctxpop::{self, Row};
+use crate::ui::ctxpop::{self, Row};
 use gpui_kit::component::diff::DiffInlineUnit;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
@@ -85,7 +85,7 @@ impl Default for Options {
 
 impl Options {
     pub(super) fn load(data: &Path) -> Self {
-        crate::session::ui_load(data, KEY).unwrap_or_default()
+        crate::app::session::ui_load(data, KEY).unwrap_or_default()
     }
 }
 
@@ -101,7 +101,7 @@ impl DiffTab {
 
     pub fn set_options(&mut self, options: Options, window: &mut Window, cx: &mut Context<Self>) {
         let before = std::mem::replace(&mut self.options, options);
-        crate::session::ui_store(&self.git.read(cx).backend().dirs.data, KEY, &options);
+        crate::app::session::ui_store(&self.git.read(cx).backend().dirs.data, KEY, &options);
         if before.highlight != options.highlight {
             self.state.update(cx, |s, cx| s.set_inline_unit(options.highlight.unit(), cx));
         }

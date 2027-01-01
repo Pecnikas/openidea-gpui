@@ -106,15 +106,16 @@ fn golangci_lint_issues_reach_problems_and_nolint_silences_them(cx: &mut TestApp
     let (problems_open, project_tab) = rig.ws.read_with(&rig.cx, |w, cx| (w.open_tools(), w.problems().read(cx).tab()));
     assert!(matches!(
         problems_open,
-        (Some(ide_gpui::workspace::ToolId::Problems), _) | (_, Some(ide_gpui::workspace::ToolId::Problems))
+        (Some(ide_gpui::shell::workspace::ToolId::Problems), _)
+            | (_, Some(ide_gpui::shell::workspace::ToolId::Problems))
     ));
-    assert_eq!(project_tab, ide_gpui::problems::Tab::Project);
+    assert_eq!(project_tab, ide_gpui::code::inspect::problems::Tab::Project);
 
     // The suppress action of the issue writes `//nolint:errcheck` on its line.
     let text = std::fs::read_to_string(&file).unwrap();
     let row = text.lines().position(|l| l.contains("errors.New")).unwrap() as u32;
     let at = ide_core::Range::new(ide_core::Pos::new(row, 3), ide_core::Pos::new(row, 3));
-    let actions = ide_gpui::golint::suppress_actions(&file, &text, at, None);
+    let actions = ide_gpui::lang::go::golint::suppress_actions(&file, &text, at, None);
     assert_eq!(actions.len(), 1, "{:?}", actions.iter().map(|a| &a.title).collect::<Vec<_>>());
     let Some(ide_core::FileEdit::Edit { edits, .. }) = actions[0].edit.as_ref().map(|e| e.files[0].clone()) else {
         panic!()

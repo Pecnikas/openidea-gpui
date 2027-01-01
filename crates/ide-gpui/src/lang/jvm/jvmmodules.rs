@@ -1,6 +1,6 @@
 //! The Maven and Gradle modules a Java tool (JShell Console, Generate Javadoc) can work on.
 
-use crate::backend::Backend;
+use crate::app::backend::Backend;
 use gpui_kit::*;
 use ide_build::BuildModel;
 use ide_core::IdeResult;
@@ -60,7 +60,7 @@ pub fn load(
     backend.call_trusted(cx, move |host, w| async move {
         let modules = jvm_modules(&ops::build::build_model(&host, &w).await?);
         if modules.is_empty() {
-            let dir = file.as_deref().and_then(crate::javarun::module_of).unwrap_or_default();
+            let dir = file.as_deref().and_then(crate::lang::jvm::java::javarun::module_of).unwrap_or_default();
             let name = dir.rsplit('/').next().filter(|n| !n.is_empty()).map_or(project, str::to_owned);
             let module = JvmModule { dir, name };
             return Ok((vec![module.clone()], Some(module)));

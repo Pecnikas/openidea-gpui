@@ -1,8 +1,8 @@
 //! Non-Vim editing macros. Input is observed only in a focused document, never in a generic input or password field.
 mod library;
-use crate::editor::DocView;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::workspace::Workspace;
+use crate::edit::editor::DocView;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::base::input;
 use gpui_kit::component::input::InputEditsEvent;
 use gpui_kit::component::input::{Rope, RopeExt as _};
@@ -68,7 +68,7 @@ fn edit_library(cx: &mut App, edit: impl FnOnce(&mut Library) -> Result<(), Stri
     edit(&mut library)?;
     library.save(&recorder.file)?;
     recorder.saved = library;
-    crate::settings::keymap::sync(cx);
+    crate::config::settings::keymap::sync(cx);
     Ok(())
 }
 
@@ -76,7 +76,7 @@ fn capturing(view: &DocView, window: &Window, cx: &App) -> bool {
     cx.try_global::<Recorder>()
         .is_some_and(|r| !r.playing && r.recording.as_ref().is_some_and(|rec| rec.window == window.window_handle()))
         && !view.read_only
-        && !crate::vim::enabled(cx)
+        && !crate::edit::vim::enabled(cx)
         && view.focused(window, cx)
 }
 
@@ -244,7 +244,7 @@ pub(crate) fn release(window: AnyWindowHandle, cx: &mut App) {
 
 impl Workspace {
     pub(crate) fn start_macro(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if crate::vim::enabled(cx) {
+        if crate::edit::vim::enabled(cx) {
             return self.notify(Level::Info, "Turn off Vim before recording an editor macro", cx);
         }
         let Some(doc) = self.active_editor(cx) else { return };
@@ -329,7 +329,7 @@ impl Workspace {
         let Some((_, name)) = names(cx).into_iter().find(|(n, _)| *n == id) else { return };
         let prompt = Prompt {
             title: "Delete Macro".into(),
-            body: crate::locale::message("Delete “{name}” and its shortcut?", "name", &name),
+            body: crate::app::locale::message("Delete “{name}” and its shortcut?", "name", &name),
             input: None,
             choices: vec![
                 Choice::new("Delete", move |_, _, cx| {
@@ -352,7 +352,7 @@ impl Workspace {
 
     pub(crate) fn play_macro(&mut self, id: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.active_editor(cx) else { return };
-        if doc.read(cx).read_only || crate::vim::enabled(cx) {
+        if doc.read(cx).read_only || crate::edit::vim::enabled(cx) {
             return self.notify(Level::Info, "Macro playback needs a writable editor with Vim off", cx);
         }
         let recorder = cx.global::<Recorder>();

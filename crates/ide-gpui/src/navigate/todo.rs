@@ -1,11 +1,11 @@
 //! The TODO tool window (`features/todo`): the TODO, FIXME, HACK and XXX comments of the project or of the current file,
 //! grouped by file. The list comes from the project search with a keyword regexp; a match counts when it stands in a comment.
 
-use crate::backend::{Backend, BackendEvent};
-use crate::editor::EditorArea;
-use crate::lsp;
-use crate::theme::{self, metrics};
-use crate::{ctxpop, icons};
+use crate::app::backend::{Backend, BackendEvent};
+use crate::code::lsp;
+use crate::edit::editor::EditorArea;
+use crate::ui::theme::{self, metrics};
+use crate::{ui::ctxpop, ui::icons};
 use futures::StreamExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -390,7 +390,7 @@ impl TodoPanel {
                 }
             }),
         ];
-        let by_directory = crate::session::ui_load(&backend.dirs.data, "todo-by-directory").unwrap_or(false);
+        let by_directory = crate::app::session::ui_load(&backend.dirs.data, "todo-by-directory").unwrap_or(false);
         Self {
             backend,
             editors,
@@ -478,7 +478,7 @@ impl TodoPanel {
 
     pub fn toggle_by_directory(&mut self, cx: &mut Context<Self>) {
         self.by_directory = !self.by_directory;
-        crate::session::ui_store(&self.backend.dirs.data, "todo-by-directory", &self.by_directory);
+        crate::app::session::ui_store(&self.backend.dirs.data, "todo-by-directory", &self.by_directory);
         cx.notify();
     }
 
@@ -643,8 +643,11 @@ impl TodoPanel {
         }
         let path = file.path.to_path_buf();
         let root = self.backend.host.project_root(&self.backend.window).ok();
-        let rel =
-            if file.rel_path.starts_with('/') { crate::problems::shown(&path, root.as_deref()) } else { file.rel_path };
+        let rel = if file.rel_path.starts_with('/') {
+            crate::code::inspect::problems::shown(&path, root.as_deref())
+        } else {
+            file.rel_path
+        };
         Some(Group { rel, path, items })
     }
 
@@ -758,7 +761,7 @@ impl TodoPanel {
         let first = line.saturating_sub(4);
         let host = self.backend.host.clone();
         let read = cx.background_spawn(async move {
-            let text = crate::backend::read_text(&host, &path).unwrap_or_default();
+            let text = crate::app::backend::read_text(&host, &path).unwrap_or_default();
             text.lines().skip(first as usize).take((line - first + 8) as usize).map(str::to_owned).collect::<Vec<_>>()
         });
         self.preview_task = Some(cx.spawn(async move |this, cx| {
@@ -784,7 +787,7 @@ fn button(id: &'static str, name: &'static str, pressed: bool, p: &theme::Palett
         .cursor_pointer()
         .when(pressed, |d| d.bg(p.selected))
         .hover(|d| d.bg(p.hover))
-        .child(crate::icons::icon(name, metrics::ICON, cx))
+        .child(crate::ui::icons::icon(name, metrics::ICON, cx))
 }
 
 impl TodoPanel {
@@ -1040,7 +1043,7 @@ impl Render for TodoPanel {
                             .when(selected, |d| d.bg(p.selected))
                             .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
                             .items_center()
-                            .child(crate::icons::icon(icon_of(&item.icon), metrics::ICON, cx))
+                            .child(crate::ui::icons::icon(icon_of(&item.icon), metrics::ICON, cx))
                             .child(div().flex_1().min_w_0().truncate().child(item.text.clone()))
                             .child(div().flex_none().text_color(p.fg_muted).child(format!("{}:{}", line + 1, col + 1)))
                             .on_click(cx.listener(move |this, _, window, cx| {

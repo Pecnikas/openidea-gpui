@@ -3,12 +3,12 @@
 //! build script declares and the Gradle run configurations of the build. A task runs in the Run window; the toolbar reloads
 //! the build, links and unlinks builds, and keeps the Offline and Skip Tests toggles of the project.
 
-use crate::backend::Backend;
-use crate::icons;
-use crate::loadchanges::LoadTool;
+use crate::app::backend::Backend;
+use crate::lang::jvm::build::loadchanges::LoadTool;
 use crate::plugins::buildtools::{self, BuildNode};
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -33,14 +33,14 @@ pub struct Options {
 const OPTIONS_KEY: &str = "gradle-options";
 
 pub fn load_options(data: &Path, root: &Path) -> Options {
-    let all: BTreeMap<String, Options> = crate::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
+    let all: BTreeMap<String, Options> = crate::app::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
     all.get(&root.display().to_string()).copied().unwrap_or_default()
 }
 
 pub fn store_options(data: &Path, root: &Path, options: Options) {
-    let mut all: BTreeMap<String, Options> = crate::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
+    let mut all: BTreeMap<String, Options> = crate::app::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
     all.insert(root.display().to_string(), options);
-    crate::session::ui_store(data, OPTIONS_KEY, &all);
+    crate::app::session::ui_store(data, OPTIONS_KEY, &all);
 }
 
 /// What a row of the tree stands for; `build` and `project` index the models and their projects.
@@ -160,7 +160,7 @@ fn build_scripts(model: &GradleModel) -> impl Iterator<Item = PathBuf> {
 /// Every file of the build a sync reads: its scripts, properties and version catalog, and those of its nested builds.
 fn build_inputs(model: &GradleModel) -> impl Iterator<Item = PathBuf> {
     let wrapper = "gradle/wrapper/gradle-wrapper.properties";
-    let catalog = format!("gradle/{}", crate::loadchanges::CATALOG);
+    let catalog = format!("gradle/{}", crate::lang::jvm::build::loadchanges::CATALOG);
     let own = ["gradle.properties", wrapper, &catalog].map(|name| Path::new(&model.dir).join(name));
     let nested = model.projects.iter().filter(|p| p.build.as_ref() == Some(&p.path));
     let nested = nested.flat_map(|p| {
@@ -415,7 +415,8 @@ pub fn task_config(
     let is_test = !options.skip_tests
         && names.iter().any(|t| {
             let last = t.rsplit(':').next().unwrap_or(t);
-            matches!(last, "test" | "check" | "build" | "integrationTest") || crate::android::unittests::is_task(last)
+            matches!(last, "test" | "check" | "build" | "integrationTest")
+                || crate::lang::mobile::android::unittests::is_task(last)
         });
     let id = serde_json::to_string(&[&model.dir, &project.path]).unwrap_or_default();
     RunConfig {
@@ -523,8 +524,8 @@ pub struct GradlePanel {
     options: Options,
     sync: Sync,
     error: Option<String>,
-    output: Entity<crate::syncoutput::SyncOutput>,
-    load_changes: Entity<crate::loadchanges::LoadChanges>,
+    output: Entity<crate::lang::jvm::build::syncoutput::SyncOutput>,
+    load_changes: Entity<crate::lang::jvm::build::loadchanges::LoadChanges>,
     /// Reloads that ended: a model read before the last one is out of date.
     reloads: usize,
     /// Changes of build files outside the editors that no reload was considered for yet.
@@ -547,24 +548,27 @@ impl GradlePanel {
     pub fn new(
         workspace: WeakEntity<Workspace>,
         backend: Backend,
-        load_changes: Entity<crate::loadchanges::LoadChanges>,
+        load_changes: Entity<crate::lang::jvm::build::loadchanges::LoadChanges>,
         cx: &mut Context<Self>,
     ) -> Self {
         let events =
-            cx.subscribe(&backend.events.clone(), |this, _, event: &crate::backend::BackendEvent, cx| match event {
-                crate::backend::BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => this.load(cx),
-                crate::backend::BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. })
-                    if created.iter().chain(modified).chain(removed).any(|p| is_build_file(p)) =>
-                {
-                    let mut files = created.iter().chain(modified).chain(removed).filter(|p| is_build_file(p));
-                    let changes = this.load_changes.read(cx);
-                    this.outside += usize::from(files.any(|p| changes.from_outside(p)));
-                    this.load(cx)
-                }
-                crate::backend::BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => cx.notify(),
-                _ => {}
-            });
-        let output = cx.new(|_| crate::syncoutput::SyncOutput::new());
+            cx.subscribe(
+                &backend.events.clone(),
+                |this, _, event: &crate::app::backend::BackendEvent, cx| match event {
+                    crate::app::backend::BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => this.load(cx),
+                    crate::app::backend::BackendEvent::Ide(IdeEvent::FsChanged {
+                        created, modified, removed, ..
+                    }) if created.iter().chain(modified).chain(removed).any(|p| is_build_file(p)) => {
+                        let mut files = created.iter().chain(modified).chain(removed).filter(|p| is_build_file(p));
+                        let changes = this.load_changes.read(cx);
+                        this.outside += usize::from(files.any(|p| changes.from_outside(p)));
+                        this.load(cx)
+                    }
+                    crate::app::backend::BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => cx.notify(),
+                    _ => {}
+                },
+            );
+        let output = cx.new(|_| crate::lang::jvm::build::syncoutput::SyncOutput::new());
         // Its close button changes the toolbar.
         cx.observe(&output, |_, _, cx| cx.notify()).detach();
         Self {
@@ -618,7 +622,7 @@ impl GradlePanel {
     }
 
     /// What the build tool printed during the last reload.
-    pub fn output(&self) -> &Entity<crate::syncoutput::SyncOutput> {
+    pub fn output(&self) -> &Entity<crate::lang::jvm::build::syncoutput::SyncOutput> {
         &self.output
     }
 
@@ -752,7 +756,7 @@ impl GradlePanel {
         let unsaved = self.load_changes.read(cx).unsaved(LoadTool::Gradle, build_dir.as_deref());
         let workspace = self.workspace.clone();
         let reload = move |this: &mut Self, cx: &mut Context<Self>| this.reload_saved(build_dir, cx);
-        crate::loadchanges::save_then(self, &workspace, unsaved, reload, cx);
+        crate::lang::jvm::build::loadchanges::save_then(self, &workspace, unsaved, reload, cx);
     }
 
     fn reload_saved(&mut self, build_dir: Option<String>, cx: &mut Context<Self>) {
@@ -807,7 +811,7 @@ impl GradlePanel {
                             run.update(cx, |r, cx| r.set_kotlin(&models, cx));
                         }
                         let events = this.backend.events.clone();
-                        events.update(cx, |_, cx| cx.emit(crate::backend::BackendEvent::BuildLoaded));
+                        events.update(cx, |_, cx| cx.emit(crate::app::backend::BackendEvent::BuildLoaded));
                     }
                     Err(_) if cancelled => {}
                     Err(e) => this.error = Some(e.message),
@@ -964,12 +968,12 @@ impl GradlePanel {
         let Some(ws) = self.workspace.upgrade() else { return };
         let run = ws.read(cx).run_bar().read(cx).run().clone();
         run.update(cx, |r, cx| r.start(config, cx));
-        ws.update(cx, |w, cx| w.show_tool(crate::workspace::ToolId::Run, cx));
+        ws.update(cx, |w, cx| w.show_tool(crate::shell::workspace::ToolId::Run, cx));
     }
 
     /// The configuration of `line` (`build --info`) in the selected project, as Execute Gradle Task runs it.
     pub fn line_config(&self, line: &str, cx: &App) -> Option<RunConfig> {
-        let tasks = crate::run::split_args(line);
+        let tasks = crate::exec::run::split_args(line);
         if tasks.is_empty() {
             return None;
         }
@@ -1031,7 +1035,7 @@ impl GradlePanel {
     fn analyze_project(&mut self, build: usize, project: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(model) = self.models.get(build) else { return };
         let Some(p) = model.projects.get(project) else { return };
-        let target = crate::depanalyzer::Target {
+        let target = crate::lang::jvm::build::depanalyzer::Target {
             build_dir: model.dir.clone(),
             gradle_path: p.path.clone(),
             name: p.name.clone(),
@@ -1123,7 +1127,7 @@ impl GradlePanel {
         cx.notify();
     }
 
-    fn menu_rows(&self, key: &str, cx: &App) -> Vec<crate::ctxpop::Row> {
+    fn menu_rows(&self, key: &str, cx: &App) -> Vec<crate::ui::ctxpop::Row> {
         let mut rows = self.own_rows(key, cx);
         buildtools::extend_menu(&mut rows, self.build_node(key, cx).as_ref(), &self.backend, cx);
         rows
@@ -1152,8 +1156,8 @@ impl GradlePanel {
         })
     }
 
-    fn own_rows(&self, key: &str, cx: &App) -> Vec<crate::ctxpop::Row> {
-        use crate::ctxpop::Row as R;
+    fn own_rows(&self, key: &str, cx: &App) -> Vec<crate::ui::ctxpop::Row> {
+        use crate::ui::ctxpop::Row as R;
         let Some(row) = self.rows(cx).into_iter().find(|r| r.key == key) else { return Vec::new() };
         match row.node {
             Node::Task { .. } | Node::Run { .. } => {
@@ -1423,7 +1427,7 @@ impl Render for GradlePanel {
             let rows = self.menu_rows(&key, cx);
             let panel = cx.entity();
             let close = cx.entity();
-            crate::ctxpop::menu(
+            crate::ui::ctxpop::menu(
                 "gradle-menu",
                 at,
                 &rows,

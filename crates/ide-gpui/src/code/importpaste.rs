@@ -1,10 +1,10 @@
 //! Imports on paste (`editor/lsp/importsOnPaste.ts`): after a paste, the unresolved names inside the pasted text get the
 //! import fix the language server offers. The fixes are applied at once or offered in a list, by `editor.autoImport.importsOnPaste`.
 
-use crate::actions::smart;
-use crate::editor::DocView;
-use crate::lsp::{self, Slot};
-use crate::prompt::Level;
+use crate::code::lsp::{self, Slot};
+use crate::edit::actions::smart;
+use crate::edit::editor::DocView;
+use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::editor_settings::ImportsOnPaste;
 use ide_core::{DocId, FileEdit, IdeResult, Pos, Range as PosRange, RequestId, TextEdit, WorkspaceEdit};
@@ -395,7 +395,7 @@ fn import_title(name: &str, fix: &CodeAction) -> String {
         _ => &[],
     });
     let added: Vec<&str> = added.map(|e| e.new_text.as_str()).collect();
-    match crate::jvmimports::imported_names(&added.join("\n"), name, None).as_slice() {
+    match crate::lang::jvm::jvmimports::imported_names(&added.join("\n"), name, None).as_slice() {
         [class] => class.clone(),
         _ => fix.title.clone(),
     }
@@ -444,7 +444,7 @@ pub fn choose(view: &mut DocView, name: Range<usize>, found: Vec<Fix>, cx: &mut 
         return apply(view, &[0], cx);
     }
     let at = point(bounds.origin.x, bounds.origin.y + bounds.size.height);
-    view.menu = Some(crate::ctxmenu::Menu::Imports(at));
+    view.menu = Some(crate::shell::ctxmenu::Menu::Imports(at));
 }
 
 /// A later edit of the pasted text drops the pending import.
@@ -472,13 +472,13 @@ fn finish(view: &mut DocView, id: u64, found: Vec<Fix>, cx: &mut Context<DocView
     let at = s.cursor();
     let b = s.range_to_bounds(&(at..at)).unwrap_or_default();
     view.pasted.as_mut().unwrap().found = found;
-    view.menu = Some(crate::ctxmenu::Menu::Imports(point(b.origin.x, b.origin.y + b.size.height)));
+    view.menu = Some(crate::shell::ctxmenu::Menu::Imports(point(b.origin.x, b.origin.y + b.size.height)));
     cx.notify();
 }
 
 /// Whether the list of imports is open.
 pub fn listed(view: &DocView) -> bool {
-    matches!(view.menu, Some(crate::ctxmenu::Menu::Imports(_)))
+    matches!(view.menu, Some(crate::shell::ctxmenu::Menu::Imports(_)))
 }
 
 /// The titles the list shows: each import, and all of them when there are several.

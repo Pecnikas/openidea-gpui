@@ -2,8 +2,8 @@
 //! compaction of the conversation, and the context menu of a file a row names.
 
 use super::{AgentPanel, AgentPanelEvent, timeline};
-use crate::theme::{self, metrics};
-use crate::{ctxpop, locale};
+use crate::ui::theme::{self, metrics};
+use crate::{app::locale, ui::ctxpop};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_agent::{AgentCompaction, AgentPlanItem, AgentToolStatus};
@@ -75,7 +75,7 @@ impl AgentPanel {
                     .rounded(metrics::control_radius())
                     .hover(|d| d.bg(p.hover))
                     .text_color(p.fg_muted)
-                    .child(crate::icons::icon(if expanded { "chevron-down" } else { "chevron-right" }, px(12.), cx))
+                    .child(crate::ui::icons::icon(if expanded { "chevron-down" } else { "chevron-right" }, px(12.), cx))
                     .child(div().flex_none().text_color(p.fg_secondary).child(label))
                     .children(headline.map(|h| div().flex_1().min_w_0().truncate().child(format!("\u{b7} {h}"))))
                     .tooltip(theme::tooltip(tip))
@@ -139,7 +139,7 @@ impl AgentPanel {
                     .items_center()
                     .gap_1()
                     .text_color(p.fg_secondary)
-                    .child(crate::icons::icon(icon, px(12.), cx))
+                    .child(crate::ui::icons::icon(icon, px(12.), cx))
                     .child(div().min_w_0().truncate().child(locale::text(title)))
                     .children(tokens.map(|t| div().flex_none().text_color(p.fg_muted).child(t)))
                     .children(took.filter(|ms| *ms >= 1000.).map(|ms| {
@@ -153,7 +153,7 @@ impl AgentPanel {
                     .when(details.is_some(), |d| {
                         d.cursor_pointer()
                             .hover(|d| d.bg(p.hover))
-                            .child(crate::icons::icon(
+                            .child(crate::ui::icons::icon(
                                 if expanded { "chevron-down" } else { "chevron-right" },
                                 px(12.),
                                 cx,
@@ -188,7 +188,7 @@ impl AgentPanel {
             .items_start()
             .gap_1()
             .text_size(metrics::fs_small())
-            .child(div().flex_none().pt_0p5().child(crate::icons::icon(icon, px(12.), cx)))
+            .child(div().flex_none().pt_0p5().child(crate::ui::icons::icon(icon, px(12.), cx)))
             .child(
                 div()
                     .flex_1()
@@ -227,7 +227,7 @@ impl AgentPanel {
         let there = path.exists();
         let rows = [
             ctxpop::Row::item(OPEN, "Open").when(there),
-            ctxpop::Row::item(REVEAL, crate::ctxmenu::REVEAL).when(there),
+            ctxpop::Row::item(REVEAL, crate::shell::ctxmenu::REVEAL).when(there),
             ctxpop::Row::item(COPY_PATH, "Copy Path"),
         ];
         let (pick, close) = (cx.entity(), cx.entity());
@@ -282,7 +282,7 @@ mod tests {
     #[test]
     fn icons_are_bundled() {
         for icon in ["layers", "check", "minus", "error", "warning", "info", "revert"] {
-            assert!(crate::icons::known(icon), "{icon}");
+            assert!(crate::ui::icons::known(icon), "{icon}");
         }
     }
 }

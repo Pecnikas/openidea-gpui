@@ -1,10 +1,10 @@
 //! The inputs a language server's interactive command asks for before it runs (gopls: Implement Interface, Move
 //! Declaration, Modify Tags): one question per field, asked again while the server rejects the answer.
 
-use crate::chooser::{Item, Picked};
-use crate::lsp::{Provider, Slot};
-use crate::prompt::{Choice, Prompt};
-use crate::workspace::Workspace;
+use crate::code::lsp::{Provider, Slot};
+use crate::shell::workspace::Workspace;
+use crate::ui::chooser::{Item, Picked};
+use crate::ui::prompt::{Choice, Prompt};
 use futures::channel::oneshot;
 use gpui_kit::*;
 use ide_host::{Host, ops};
@@ -48,7 +48,7 @@ pub async fn run(
     while let Some(field) = next_field(&form) {
         rounds += 1;
         if rounds > MAX_ROUNDS || (previous.as_ref() == Some(&field.id) && field.error.is_none()) {
-            let message = crate::locale::text("The language server did not accept the answers").to_string();
+            let message = crate::app::locale::text("The language server did not accept the answers").to_string();
             return Err(ide_core::IdeError::internal(message).into());
         }
         let given = form.form_answers.iter().find(|a| a.id == field.id).map(|a| a.value.clone());
@@ -146,7 +146,7 @@ async fn answer(
                 })
             };
             let (reply, rx) = Reply::new();
-            let (title, hint) = (title(field), crate::locale::text("Type to search"));
+            let (title, hint) = (title(field), crate::app::locale::text("Type to search"));
             window.update(cx, |_, window, cx| {
                 let Some(ws) = Workspace::of_window(window, cx) else { return };
                 let chooser = ws.read(cx).chooser().clone();
@@ -183,7 +183,7 @@ async fn answer(
                 .iter()
                 .map(|p| {
                     let name = relative(&root, p);
-                    Item::new(name.clone()).icon(crate::icons::file_icon_name(&name))
+                    Item::new(name.clone()).icon(crate::ui::icons::file_icon_name(&name))
                 })
                 .collect();
             let (reply, rx) = Reply::new();
@@ -234,7 +234,7 @@ fn choose(
 ) -> Result<()> {
     let title = title(field);
     let hint = match free_text {
-        true => crate::locale::text("Choose a file, or type the path of a new one"),
+        true => crate::app::locale::text("Choose a file, or type the path of a new one"),
         false => SharedString::default(),
     };
     window.update(cx, |_, window, cx| {
@@ -274,7 +274,7 @@ async fn text(
         if !field.required || !value.trim().is_empty() {
             return Ok(Some(value));
         }
-        body = crate::locale::text("Value must not be empty").to_string();
+        body = crate::app::locale::text("Value must not be empty").to_string();
         input = String::new();
     }
 }

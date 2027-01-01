@@ -2,10 +2,10 @@
 //! to, in an editor tab, at the method around the caret. The project is built first when the classes are missing or
 //! older than the file. Decompile shows the same classes as Java (jdtls's decompiler); Show Bytecode goes back.
 
-use crate::backend::Backend;
-use crate::prompt::Level;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::app::backend::Backend;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::input::{Editor, EditorState, Position};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -20,7 +20,7 @@ actions!(bytecode, [ShowBytecode]);
 const JVM_SOURCES: [&str; 4] = ["kt", "java", "groovy", "scala"];
 
 /// What runs once the build Show Bytecode started ends.
-type AfterBuild = Box<dyn FnOnce(bool, &mut Context<crate::build::BuildPanel>)>;
+type AfterBuild = Box<dyn FnOnce(bool, &mut Context<crate::exec::build::BuildPanel>)>;
 
 /// The classes of `source` and their listing.
 pub struct Listing {
@@ -72,7 +72,7 @@ pub fn bare_name(name: &str) -> String {
 }
 
 /// The innermost function or method around `row` in `view`'s outline.
-fn method_at(view: &crate::editor::DocView, row: u32) -> Option<String> {
+fn method_at(view: &crate::edit::editor::DocView, row: u32) -> Option<String> {
     let outline = &view.decor.outline;
     outline.chain(row).into_iter().rev().map(|i| outline.node(i)).find_map(|n| {
         matches!(n.kind, SymbolKind::Method | SymbolKind::Function | SymbolKind::Constructor)
@@ -163,7 +163,7 @@ fn open(
     let key = format!("bytecode:{}", source.display());
     let backend = ws.backend().clone();
     let view = cx.new(|cx| BytecodeView::new(backend, source, listing, method, window, cx));
-    let tab = crate::editor::ViewTab {
+    let tab = crate::edit::editor::ViewTab {
         key,
         title: format!("{name} Bytecode").into(),
         icon: "file-binary",
@@ -353,8 +353,8 @@ impl Render for BytecodeView {
                     .readonly(true)
                     .h(relative(1.))
                     .bordered(false)
-                    .text_size(crate::viewopts::code_size())
-                    .line_height(crate::viewopts::code_line_height())
+                    .text_size(crate::shell::viewopts::code_size())
+                    .line_height(crate::shell::viewopts::code_line_height())
                     .gutter_style(theme::gutter_style(theme::palette(cx))),
             ),
         )

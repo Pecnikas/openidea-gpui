@@ -107,7 +107,7 @@ pub fn suggest<'a>(
         let suggestion = |label: String, insert: String, detail: &str| Suggestion {
             typed: typed_in(&label, &prefix),
             label,
-            detail: crate::locale::text(detail).to_string(),
+            detail: crate::app::locale::text(detail).to_string(),
             insert,
             key: true,
             range: word.clone(),

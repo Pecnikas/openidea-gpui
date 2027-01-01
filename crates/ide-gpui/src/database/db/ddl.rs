@@ -28,7 +28,7 @@ impl DdlView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let grammar = crate::syntax::grammar_of(&backend.host, "sql");
+        let grammar = crate::edit::paint::syntax::grammar_of(&backend.host, "sql");
         let editor = cx.new(|cx| {
             let mut state =
                 EditorState::new(window, cx).line_number(true).gutter_order(theme::GUTTER_ORDER).language(grammar);

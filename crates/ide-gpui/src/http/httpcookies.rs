@@ -1,9 +1,9 @@
 //! The project's cookie jar (Cookies in the HTTP Client's response tab): the cookies kept between requests, with a way
 //! to delete them.
 
-use crate::backend::Backend;
-use crate::locale::{message, text as tr};
-use crate::theme::{self, metrics};
+use crate::app::backend::Backend;
+use crate::app::locale::{message, text as tr};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -125,7 +125,7 @@ impl Render for CookiesDialog {
                             .debug_selector(move || format!("http-cookie-delete-{i}"))
                             .xsmall()
                             .ghost()
-                            .child(crate::icons::icon("close", metrics::ICON, cx))
+                            .child(crate::ui::icons::icon("close", metrics::ICON, cx))
                             .tooltip(message("Delete {name}", "name", &cookie.name))
                             .on_click(cx.listener(move |this, _, window, cx| this.delete(gone.clone(), window, cx))),
                     )

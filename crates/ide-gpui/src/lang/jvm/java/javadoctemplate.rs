@@ -2,7 +2,7 @@
 //! `code` entries of `file-templates.json` (Edit File Templates…) replace. Their syntax is the part of Velocity those
 //! defaults use: `#foreach`, `#if`, `#else`, `#end` on lines of their own, and variables.
 
-use crate::doccomment::{JavaDecl, JavaKind};
+use crate::edit::typing::doccomment::{JavaDecl, JavaKind};
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -179,7 +179,7 @@ fn fill(line: &str, variables: &Variables) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doccomment::{java_declaration, java_doc_tags};
+    use crate::edit::typing::doccomment::{java_declaration, java_doc_tags};
     use core::prelude::v1::test;
 
     fn written(code: &str, custom: &[(&str, &str)]) -> Vec<String> {

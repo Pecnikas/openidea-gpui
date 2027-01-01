@@ -110,7 +110,8 @@ impl Target {
 
 impl<'t> Source<'t> {
     fn read(text: &'t str) -> Self {
-        let mut source = Self { text, tree: crate::mdexport::parse(text), links: Vec::new(), definitions: Vec::new() };
+        let mut source =
+            Self { text, tree: crate::lang::markup::mdexport::parse(text), links: Vec::new(), definitions: Vec::new() };
         let tree = std::mem::replace(
             &mut source.tree,
             Node::Root(markdown::mdast::Root { children: Vec::new(), position: None }),
@@ -263,7 +264,7 @@ impl<'t> Source<'t> {
             Some(Node::Definition(_)) => return (end, format!("\n{written}")),
             Some(last @ (Node::Code(_) | Node::Html(_))) => {
                 let from = text[..span(last).start].rfind('\n').map_or(0, |i| i + 1);
-                let probe = crate::mdexport::parse(&format!("{}\n\n{written}", &text[from..]));
+                let probe = crate::lang::markup::mdexport::parse(&format!("{}\n\n{written}", &text[from..]));
                 if !matches!(probe.children().and_then(|c| c.last()), Some(Node::Definition(_))) {
                     let above = text[..from].strip_suffix('\n').map(|t| &t[t.rfind('\n').map_or(0, |i| i + 1)..]);
                     let gap = if above.is_some_and(|l| !l.trim().is_empty()) { "\n" } else { "" };
@@ -392,7 +393,7 @@ mod tests {
         let caret = marked.find('¦').expect("a caret");
         let text = marked.replacen('¦', "", 1);
         let found = find(&text, caret).into_iter().find(|i| i.title == title)?;
-        let mut out = crate::actions::splice(&text, &found.edits);
+        let mut out = crate::edit::actions::splice(&text, &found.edits);
         out.insert(found.select.start, '¦');
         Some(out)
     }

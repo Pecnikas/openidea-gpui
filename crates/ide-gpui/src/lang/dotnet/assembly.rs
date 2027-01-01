@@ -2,12 +2,12 @@
 //! ILSpy's `ilspycmd`. Enter or a double click on a type or member opens it decompiled to read-only C#, Show IL opens
 //! its IL. A forwarded type opens the assembly it lives in when that one sits in the same folder.
 
-use crate::backend::Backend;
-use crate::ctxpop::{self, Row};
-use crate::icons;
-use crate::theme::{self, metrics};
-use crate::toolprompt::ToolPrompts;
-use crate::workspace::Workspace;
+use crate::app::backend::Backend;
+use crate::code::toolprompt::ToolPrompts;
+use crate::shell::workspace::Workspace;
+use crate::ui::ctxpop::{self, Row};
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -105,7 +105,7 @@ impl Node {
             Node::Namespace(name) => name.clone(),
             Node::Type(t) => type_label(own_name(&t.name)),
             Node::Member(ty, m) => member_label(ty, m),
-            Node::Loading => crate::locale::text("Loading\u{2026}").to_string(),
+            Node::Loading => crate::app::locale::text("Loading\u{2026}").to_string(),
         }
     }
 
@@ -367,7 +367,7 @@ impl AssemblyView {
                         this.state = State::Missing;
                     } else {
                         this.report(
-                            crate::locale::message("Cannot list the members of {name}", "name", &name),
+                            crate::app::locale::message("Cannot list the members of {name}", "name", &name),
                             &e.message,
                             cx,
                         );
@@ -384,7 +384,7 @@ impl AssemblyView {
 
     fn report(&self, title: String, detail: &str, cx: &mut Context<Self>) {
         let text = if detail.is_empty() { title } else { format!("{title}: {detail}") };
-        self.workspace.update(cx, |w, cx| w.notify(crate::prompt::Level::Error, text, cx)).ok();
+        self.workspace.update(cx, |w, cx| w.notify(crate::ui::prompt::Level::Error, text, cx)).ok();
     }
 
     /// Opens `node` decompiled, or its IL.
@@ -396,11 +396,11 @@ impl AssemblyView {
             let beside = self.path.with_file_name(format!("{target}.dll"));
             let file = self.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
             let text =
-                crate::locale::messages("{target} is not next to {file}", &[("target", target), ("file", &file)]);
+                crate::app::locale::messages("{target} is not next to {file}", &[("target", target), ("file", &file)]);
             self.workspace
                 .update(cx, |w, cx| match ops::is_assembly(&beside) {
                     true => w.open_file(beside, None, window, cx),
-                    false => w.notify(crate::prompt::Level::Info, text, cx),
+                    false => w.notify(crate::ui::prompt::Level::Info, text, cx),
                 })
                 .ok();
             return;
@@ -433,7 +433,7 @@ impl AssemblyView {
                     Err(e) if is_missing(&e) => this.state = State::Missing,
                     Err(e) => {
                         let title = if il { "Cannot show the IL of {name}" } else { "Cannot decompile {name}" };
-                        this.report(crate::locale::message(title, "name", &label), &e.message, cx);
+                        this.report(crate::app::locale::message(title, "name", &label), &e.message, cx);
                     }
                 }
                 cx.notify();
@@ -507,7 +507,7 @@ impl AssemblyView {
         let selected = !key.is_empty() && self.selected.as_ref() == Some(&key);
         let open = self.open.contains(&key);
         let label = node.label();
-        let forwarded = node.forwarded().map(|to| crate::locale::message("forwarded to {name}", "name", to));
+        let forwarded = node.forwarded().map(|to| crate::app::locale::message("forwarded to {name}", "name", to));
         let selector = label.clone();
         div()
             .id(("assembly-row", i))
@@ -583,8 +583,8 @@ impl AssemblyView {
 impl Render for AssemblyView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
-        let text = |s: &str| crate::locale::text(s);
-        let button = |id: &'static str, label: &str| Button::new(id).small().label(crate::locale::text(label));
+        let text = |s: &str| crate::app::locale::text(s);
+        let button = |id: &'static str, label: &str| Button::new(id).small().label(crate::app::locale::text(label));
         let body = match &self.state {
             State::Loading => {
                 let cancel =
@@ -636,7 +636,7 @@ impl Render for AssemblyView {
                 .py(px(4.))
                 .border_t_1()
                 .border_color(p.border)
-                .child(div().flex_1().min_w_0().truncate().text_color(p.fg_muted).child(crate::locale::message(
+                .child(div().flex_1().min_w_0().truncate().text_color(p.fg_muted).child(crate::app::locale::message(
                     "Decompiling {name}\u{2026}",
                     "name",
                     label,

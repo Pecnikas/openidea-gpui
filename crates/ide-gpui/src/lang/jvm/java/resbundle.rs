@@ -1,8 +1,8 @@
 //! New › Resource Bundle: `<base name>.properties` and one `<base name>_<locale>.properties` per locale, made together.
 
-use crate::prompt::Level;
-use crate::theme;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::Level;
+use crate::ui::theme;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::dialog::DialogFooter;
@@ -95,12 +95,12 @@ fn toggled(input: &str, locale: &str) -> String {
 /// The files of the bundle `input` (a base name, possibly with folders) in `dir`: the default one, then one per
 /// locale. None when it is not a name.
 pub fn plan(dir: &Path, input: &str, locales: &[String], xml: bool) -> Option<Vec<PathBuf>> {
-    use crate::newfile::{Kind, Needs, Style, Template};
+    use crate::project::newfile::{Kind, Needs, Style, Template};
     let extension = if xml { "xml" } else { "properties" };
     let kind = Kind { label: "", body: "", extension: None };
     // Not a JVM template: a dot in the name isn't a package (`app.messages`).
     let template = Template { name: "", extension, style: Style::AsIs, needs: Needs::Anywhere, kinds: &[] };
-    let (folders, name, file) = crate::newfile::plan(&template, &kind, input)?;
+    let (folders, name, file) = crate::project::newfile::plan(&template, &kind, input)?;
     let dir = folders.iter().fold(dir.to_path_buf(), |p, s| p.join(s));
     let mut files = vec![dir.join(file)];
     files.extend(locales.iter().map(|locale| dir.join(format!("{name}_{locale}.{extension}"))));
@@ -167,7 +167,7 @@ impl ResourceBundleDialog {
         me: WeakEntity<Workspace>,
     ) -> Self {
         let name = cx.new(|cx| InputState::new(window, cx));
-        let example = crate::locale::text("For example: en, de, pt_BR");
+        let example = crate::app::locale::text("For example: en, de, pt_BR");
         let locales = cx.new(|cx| InputState::new(window, cx).placeholder(example));
         let subscriptions = [&name, &locales]
             .map(|input| {
@@ -231,13 +231,13 @@ impl ResourceBundleDialog {
         let (_, invalid) = parse_locales(&self.locales.read(cx).value());
         let plan = self.plan(cx);
         self.error = if self.name.read(cx).value().trim().is_empty() {
-            Some(crate::locale::text("Enter a name").to_string())
+            Some(crate::app::locale::text("Enter a name").to_string())
         } else if plan.is_none() {
-            Some(crate::locale::text("Not a valid file name").to_string())
+            Some(crate::app::locale::text("Not a valid file name").to_string())
         } else if !invalid.is_empty() {
-            Some(crate::locale::message("Not a locale: {entries}", "entries", &invalid.join(", ")))
+            Some(crate::app::locale::message("Not a locale: {entries}", "entries", &invalid.join(", ")))
         } else if self.files.iter().all(|(_, exists)| *exists) {
-            Some(crate::locale::text("All files of this resource bundle already exist").to_string())
+            Some(crate::app::locale::text("All files of this resource bundle already exist").to_string())
         } else {
             None
         };
@@ -278,7 +278,7 @@ impl Render for ResourceBundleDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
         let field = |label: &'static str, input: &Entity<InputState>| {
-            div().flex().flex_col().gap_1().child(crate::locale::text(label)).child(Input::new(input))
+            div().flex().flex_col().gap_1().child(crate::app::locale::text(label)).child(Input::new(input))
         };
         let chosen = parse_locales(&self.locales.read(cx).value()).0;
         let known = (!self.known.is_empty()).then(|| {
@@ -290,12 +290,16 @@ impl Render for ResourceBundleDialog {
                     .label(locale.clone())
                     .on_click(cx.listener(move |this, _, window, cx| this.toggle(&name, window, cx)))
             });
-            let label = div().text_color(p.fg_muted).child(crate::locale::text("Project locales"));
+            let label = div().text_color(p.fg_muted).child(crate::app::locale::text("Project locales"));
             div().flex().flex_row().flex_wrap().items_center().gap_1().child(label).children(chips)
         });
         let files = self.files.iter().map(|(path, exists)| {
             let rel = path.strip_prefix(&self.root).unwrap_or(path).display().to_string();
-            div().child(if *exists { crate::locale::message("{path} (already exists)", "path", &rel) } else { rel })
+            div().child(if *exists {
+                crate::app::locale::message("{path} (already exists)", "path", &rel)
+            } else {
+                rel
+            })
         });
         let below = match &self.error {
             Some(error) => div().debug_selector(|| "bundle-error".into()).text_color(p.danger).child(error.clone()),
@@ -314,7 +318,7 @@ impl Render for ResourceBundleDialog {
             .children(known)
             .child(
                 Checkbox::new("bundle-xml")
-                    .label(crate::locale::text("Use XML-based properties files"))
+                    .label(crate::app::locale::text("Use XML-based properties files"))
                     .checked(self.xml)
                     .on_click(cx.listener(|this, on: &bool, _, cx| {
                         this.xml = *on;
@@ -338,18 +342,18 @@ pub fn open(
     window.open_dialog(cx, move |d, _, cx| {
         let (create, busy) = (shown.clone(), shown.read(cx).busy);
         // Enter in a field makes the files; it must not confirm and close the dialog.
-        d.title(crate::locale::text("Create Resource Bundle")).on_ok(|_, _, _| false).child(shown.clone()).footer(
+        d.title(crate::app::locale::text("Create Resource Bundle")).on_ok(|_, _, _| false).child(shown.clone()).footer(
             DialogFooter::new()
                 .child(
                     Button::new("bundle-cancel")
-                        .label(crate::locale::text("Cancel"))
+                        .label(crate::app::locale::text("Cancel"))
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 )
                 .child(
                     Button::new("bundle-create")
                         .primary()
                         .disabled(busy)
-                        .label(crate::locale::text("Create"))
+                        .label(crate::app::locale::text("Create"))
                         .on_click(move |_, window, cx| create.update(cx, |d, cx| d.submit(window, cx))),
                 ),
         )

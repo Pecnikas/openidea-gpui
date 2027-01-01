@@ -3,7 +3,7 @@
 //! Agent window. Closing the tab only ends the subscription; the task keeps running.
 
 use super::{AgentPanel, busy, recovery, status_label};
-use crate::editor::TabMark;
+use crate::edit::editor::TabMark;
 use gpui_kit::*;
 use ide_agent::{AgentStatus, AgentTask};
 
@@ -33,8 +33,8 @@ pub fn tab_mark(task: &AgentTask, unread: bool) -> Option<TabMark> {
 impl AgentPanel {
     /// A panel that shows only `task`, for an editor tab. Call [`AgentPanel::attach`] once it is an entity.
     pub fn pinned(
-        backend: crate::backend::Backend,
-        overlay: Entity<crate::prompt::Overlay>,
+        backend: crate::app::backend::Backend,
+        overlay: Entity<crate::ui::prompt::Overlay>,
         task: String,
         window: &mut Window,
         cx: &mut Context<Self>,

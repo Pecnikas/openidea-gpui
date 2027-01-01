@@ -2,7 +2,7 @@
 //! and `provides`, and the modules a dependency JAR without a descriptor makes (an automatic module, named by its
 //! manifest or its file name).
 
-use crate::javanav::{PackageSegment, segment_in};
+use crate::lang::jvm::java::javanav::{PackageSegment, segment_in};
 use ide_core::{Location, Pos, Range};
 use ide_host::Host;
 use ide_host::ops;

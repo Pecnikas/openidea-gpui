@@ -1,7 +1,7 @@
 //! The view shown when no project is open: open a folder or pick a recent project.
 
-use crate::backend::Backend;
-use crate::theme::{self, metrics};
+use crate::app::backend::Backend;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -134,9 +134,9 @@ impl Render for Welcome {
                     .flex_row()
                     .gap(px(10.))
                     .text_color(p.fg_faint)
-                    .child(crate::locale::text("Open a folder"))
+                    .child(crate::app::locale::text("Open a folder"))
                     .children(
-                        crate::ctxmenu::keys(&crate::workspace::OpenFolder, cx)
+                        crate::shell::ctxmenu::keys(&crate::shell::workspace::OpenFolder, cx)
                             .map(|keys| div().font_family(theme::CODE_FONT).text_size(metrics::fs_small()).child(keys)),
                     ),
             )

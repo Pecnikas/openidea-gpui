@@ -2,7 +2,7 @@
 //! columns differ, with Regenerate jOOQ Sources and Ignore. The host compares them (`ide_host::ops::jooq`).
 
 use super::RegenerateJooqSources;
-use crate::backend::{Backend, BackendEvent};
+use crate::app::backend::{Backend, BackendEvent};
 use gpui_kit::*;
 use ide_core::IdeEvent;
 use ide_host::ops::jooq::{JooqDifference, jooq_stale};
@@ -95,7 +95,7 @@ impl Stale {
                         return Ok(None);
                     }
                     let root = host.project(&w)?.root.clone();
-                    let ignored: Ignored = crate::session::ui_load(&data, IGNORED).unwrap_or_default();
+                    let ignored: Ignored = crate::app::session::ui_load(&data, IGNORED).unwrap_or_default();
                     let ignored = ignored.get(&root);
                     let names: Vec<String> =
                         found.iter().map(name).filter(|n| !ignored.is_some_and(|i| i.contains(n))).collect();
@@ -117,19 +117,19 @@ impl Stale {
     fn ignore(&mut self, cx: &mut Context<Self>) {
         let Some((root, names)) = self.found.take() else { return };
         let data = &self.backend.dirs.data;
-        let mut ignored: Ignored = crate::session::ui_load(data, IGNORED).unwrap_or_default();
+        let mut ignored: Ignored = crate::app::session::ui_load(data, IGNORED).unwrap_or_default();
         ignored.entry(root).or_default().extend(names);
-        crate::session::ui_store(data, IGNORED, &ignored);
+        crate::app::session::ui_store(data, IGNORED, &ignored);
         cx.notify();
     }
 }
 
-pub fn banner(stale: &Entity<Stale>, cx: &mut Context<crate::editor::DocView>) -> Option<AnyElement> {
+pub fn banner(stale: &Entity<Stale>, cx: &mut Context<crate::edit::editor::DocView>) -> Option<AnyElement> {
     use gpui_kit::component::Sizable as _;
     use gpui_kit::component::button::Button;
     let names = names(stale.read(cx).found()?);
-    let text = crate::locale::message("Generated jOOQ sources are out of date: {names}", "names", &names);
-    let p = *crate::theme::palette(cx);
+    let text = crate::app::locale::message("Generated jOOQ sources are out of date: {names}", "names", &names);
+    let p = *crate::ui::theme::palette(cx);
     let stale = stale.clone();
     Some(
         div()
@@ -141,20 +141,20 @@ pub fn banner(stale: &Entity<Stale>, cx: &mut Context<crate::editor::DocView>) -
             .px_3()
             .py_1()
             .bg(p.feedback_warning)
-            .child(crate::icons::icon("warning", px(16.), cx))
+            .child(crate::ui::icons::icon("warning", px(16.), cx))
             .child(div().flex_1().min_w_0().truncate().child(text))
             .child(
                 Button::new("jooq-stale-regenerate")
                     .debug_selector(|| "jooq-stale-regenerate".into())
                     .small()
-                    .label(crate::locale::text("Regenerate jOOQ Sources"))
+                    .label(crate::app::locale::text("Regenerate jOOQ Sources"))
                     .on_click(|_, window, cx| window.dispatch_action(Box::new(RegenerateJooqSources), cx)),
             )
             .child(
                 Button::new("jooq-stale-ignore")
                     .debug_selector(|| "jooq-stale-ignore".into())
                     .small()
-                    .label(crate::locale::text("Ignore"))
+                    .label(crate::app::locale::text("Ignore"))
                     .on_click(move |_, _, cx| stale.update(cx, |s, cx| s.ignore(cx))),
             )
             .into_any_element(),

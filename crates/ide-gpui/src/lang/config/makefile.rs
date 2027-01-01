@@ -4,7 +4,7 @@
 
 pub mod names;
 
-use crate::targets::{Kind, Target};
+use crate::exec::targets::{Kind, Target};
 use ide_run::RunConfig;
 use std::path::Path;
 use std::sync::LazyLock;

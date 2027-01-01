@@ -1,7 +1,7 @@
 //! Export Test Results as run/testing/export.ts does: a self-contained HTML report or IDEA's `<testrun>` XML.
 
-use crate::testcompare;
-use crate::testtree::{Results, Status, format_duration};
+use crate::testing::testcompare;
+use crate::testing::testtree::{Results, Status, format_duration};
 use std::fmt::Write as _;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -253,7 +253,7 @@ pub fn date(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testtree::Event;
+    use crate::testing::testtree::Event;
     use core::prelude::v1::test;
 
     fn results() -> Results {
@@ -295,8 +295,12 @@ mod tests {
         std::fs::write(&file, "").unwrap();
         let mut r = Results::default();
         let path = vec!["MoneyTest".to_owned(), "adds".to_owned()];
-        let target =
-            crate::links::FileTarget { path: "shop/MoneyTest.kt".into(), line: Some(9), col: None, by_name: true };
+        let target = crate::exec::links::FileTarget {
+            path: "shop/MoneyTest.kt".into(),
+            line: Some(9),
+            col: None,
+            by_name: true,
+        };
         r.apply(vec![
             Event::Result { path: path.clone(), status: Status::Failed, ms: None },
             Event::Location { path, target },

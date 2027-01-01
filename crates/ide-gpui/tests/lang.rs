@@ -5,14 +5,14 @@ mod common;
 use common::rig_with;
 use gpui_kit::TestAppContext;
 use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};
-use ide_gpui::backend::BackendEvent;
+use ide_gpui::app::backend::BackendEvent;
 
 #[gpui_kit::test]
 fn ctrl_j_shows_the_diagnostic_under_the_caret(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"let x = bad;\n")]);
     rig.trust();
     let file = dunce::canonicalize(rig.project()).unwrap().join("a.txt");
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let target = file.clone();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(target, None, window, cx)));
     let ws = rig.ws.clone();

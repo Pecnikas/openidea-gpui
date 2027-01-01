@@ -3,10 +3,10 @@
 //! repository, with the history and the text of what is selected.
 
 use super::Git;
-use crate::ctxpop::{self, Row};
-use crate::locale;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::app::locale;
+use crate::shell::workspace::Workspace;
+use crate::ui::ctxpop::{self, Row};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, WindowExt as _};
@@ -1326,7 +1326,7 @@ impl Browser {
                     "{} \u{b7} {} \u{b7} {}",
                     c.short_id,
                     c.author,
-                    crate::difftab::stamp(c.time_ms)
+                    crate::vcs::difftab::stamp(c.time_ms)
                 )),
             )
         }))
@@ -1429,7 +1429,7 @@ impl Render for Browser {
                         .size(px(16.))
                         .flex_none()
                         .when(dir, |d| {
-                            d.child(crate::icons::icon(
+                            d.child(crate::ui::icons::icon(
                                 if open { "chevron-down" } else { "chevron-right" },
                                 px(16.),
                                 cx,

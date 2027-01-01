@@ -6,16 +6,16 @@ mod common;
 
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};
-use ide_gpui::backend::BackendEvent;
-use ide_gpui::settings::{Draft, PageScope};
+use ide_gpui::app::backend::BackendEvent;
+use ide_gpui::config::settings::{Draft, PageScope};
 use serde_json::{Value as Json, json};
 use std::path::Path;
 
-fn open(rig: &mut common::Rig, name: &str) -> Entity<ide_gpui::editor::DocView> {
+fn open(rig: &mut common::Rig, name: &str) -> Entity<ide_gpui::edit::editor::DocView> {
     let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let (ws, path) = (rig.ws.clone(), rig.project().join(name));
-    let is_it = move |w: &ide_gpui::workspace::Workspace, cx: &gpui_kit::App| {
+    let is_it = move |w: &ide_gpui::shell::workspace::Workspace, cx: &gpui_kit::App| {
         w.active_editor(cx).is_some_and(|v| v.read(cx).path == path)
     };
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| is_it(w, cx)));
@@ -200,14 +200,14 @@ fn soft_wrap_and_the_editor_font_reach_open_editors(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let view = open(&mut rig, "a.txt");
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
-    let wraps = |rig: &mut common::Rig| rig.cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx)[0]);
+    let wraps = |rig: &mut common::Rig| rig.cx.update(|_, cx| ide_gpui::shell::viewopts::shown(&state, cx)[0]);
     assert!(wraps(&mut rig));
     apply(&mut rig, &[("editor.softWrap", json!(false))]);
-    rig.until("no soft wrap", |cx| !cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx)[0]));
+    rig.until("no soft wrap", |cx| !cx.update(|_, cx| ide_gpui::shell::viewopts::shown(&state, cx)[0]));
 
     apply(&mut rig, &[("editor.fontFamily", json!("DejaVu Sans Mono")), ("editor.fontSize", json!(17.0))]);
     rig.until("the code font", |_| {
-        let (family, size) = ide_gpui::theme::code_font();
+        let (family, size) = ide_gpui::ui::theme::code_font();
         family.as_ref() == "DejaVu Sans Mono" && size == 17.0
     });
     let text = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
@@ -225,8 +225,8 @@ fn the_parameter_info_delay_is_read_when_the_popup_is_due(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn the_rows_editor_writes_scopes_and_file_type_patterns(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::files::{FILE_TYPE_COLUMNS, FILE_TYPES};
-    use ide_gpui::settings::rows::{RECORDS, RowsView};
+    use ide_gpui::config::settings::pages::files::{FILE_TYPE_COLUMNS, FILE_TYPES};
+    use ide_gpui::config::settings::rows::{RECORDS, RowsView};
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     // A field the rows do not show, which the file type codec has to keep.
     apply(&mut rig, &[("files.fileTypes", json!({ "rust": { "hashbangs": ["rust-script"] } }))]);
@@ -258,7 +258,7 @@ fn the_rows_editor_writes_scopes_and_file_type_patterns(cx: &mut TestAppContext)
     assert_eq!(shown.1, [["rust", "*.foo"]]);
     apply_draft(&mut rig, &draft);
 
-    let settings = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
+    let settings = rig.cx.update(|_, cx| ide_gpui::app::backend::Backend::settings(cx)).unwrap();
     assert_eq!(settings.scopes.len(), 1);
     assert_eq!((settings.scopes[0].name.as_str(), settings.scopes[0].pattern.as_str()), ("Generated", "file:gen//*"));
     let rust = &settings.files.file_types["rust"];
@@ -311,30 +311,33 @@ fn project_dictionary_and_profile_choice_go_to_the_project_file(cx: &mut TestApp
 fn the_color_scheme_and_its_attribute_overrides_recolor_the_editor(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let keyword = |rig: &mut common::Rig| {
-        rig.cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color))
+        rig.cx.update(|_, cx| ide_gpui::ui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color))
     };
-    let background = |rig: &mut common::Rig| rig.cx.update(|_, cx| ide_gpui::theme::code_background(cx));
+    let background = |rig: &mut common::Rig| rig.cx.update(|_, cx| ide_gpui::ui::theme::code_background(cx));
     let light = (keyword(&mut rig), background(&mut rig));
 
     apply(&mut rig, &[("editor.colorScheme", json!("solarized-dark"))]);
     rig.until("the Solarized keyword colour", |cx| {
-        cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color)) != light.0
+        cx.update(|_, cx| ide_gpui::ui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color))
+            != light.0
     });
     assert_ne!(background(&mut rig), light.1, "the scheme brings its editor background");
 
     let overrides = json!({ "solarized-dark": { "keyword": { "foreground": "#ff0000", "bold": true } } });
     apply(&mut rig, &[("editor.colorOverrides", overrides)]);
-    let red = ide_gpui::theme::css_color("#ff0000");
+    let red = ide_gpui::ui::theme::css_color("#ff0000");
     rig.until("the overridden keyword", |cx| {
-        cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color)) == red
+        cx.update(|_, cx| ide_gpui::ui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color)) == red
     });
-    let bold =
-        rig.cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.font_weight));
+    let bold = rig
+        .cx
+        .update(|_, cx| ide_gpui::ui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.font_weight));
     assert_eq!(bold, Some(gpui_kit::FontWeight::BOLD));
 
     apply(&mut rig, &[("editor.colorScheme", json!("theme-default"))]);
     rig.until("the theme's own scheme", |cx| {
-        cx.update(|_, cx| ide_gpui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color)) == light.0
+        cx.update(|_, cx| ide_gpui::ui::theme::highlight(cx).style.syntax.style("keyword").and_then(|s| s.color))
+            == light.0
     });
 }
 
@@ -391,7 +394,7 @@ fn this_project_only_gives_the_project_its_own_background_image(cx: &mut TestApp
     apply_draft(&mut rig, &draft);
     rig.cx.run_until_parked();
     assert_eq!(shown(&mut rig), "/own.png");
-    let user = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
+    let user = rig.cx.update(|_, cx| ide_gpui::app::backend::Backend::settings(cx)).unwrap();
     assert_eq!(user.appearance.background_image.path, "/all.png", "other projects keep the user's");
 
     rig.cx.update(|_, cx| {
@@ -408,8 +411,8 @@ fn this_project_only_gives_the_project_its_own_background_image(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn a_file_type_of_ones_own_colours_its_open_files(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::files::{CUSTOM_TYPE_COLUMNS, CUSTOM_TYPES};
-    use ide_gpui::settings::rows::RowsView;
+    use ide_gpui::config::settings::pages::files::{CUSTOM_TYPE_COLUMNS, CUSTOM_TYPES};
+    use ide_gpui::config::settings::rows::RowsView;
     let mut rig = common::rig_with(cx, &[("a.acme", b"rule x ;; note\n(* a *) 12\n")]);
     let view = open(&mut rig, "a.acme");
     let draft = draft(&mut rig);
@@ -432,7 +435,7 @@ fn a_file_type_of_ones_own_colours_its_open_files(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| types.update(cx, |v, cx| v.remove(2, cx)));
     assert_eq!(ids(&mut rig), ["custom-acme", "custom-acme-2"]);
     apply_draft(&mut rig, &draft);
-    let settings = rig.cx.update(|_, cx| ide_gpui::backend::Backend::settings(cx)).unwrap();
+    let settings = rig.cx.update(|_, cx| ide_gpui::app::backend::Backend::settings(cx)).unwrap();
     let acme = &settings.files.custom_file_types["custom-acme"];
     assert_eq!(acme.keywords, [vec!["rule", "end rule"], vec!["on"]]);
     assert!(acme.ignore_case);
@@ -454,7 +457,8 @@ fn a_file_type_of_ones_own_colours_its_open_files(cx: &mut TestAppContext) {
 fn a_todo_pattern_of_the_settings_shows_its_matches_in_the_todo_window(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[("a.rs", b"// TODO: one\n// NOTE: two\n")]);
     let (backend, editors) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.editors().clone()));
-    let panel = rig.cx.update(|window, cx| cx.new(|cx| ide_gpui::todo::TodoPanel::new(backend, editors, window, cx)));
+    let panel =
+        rig.cx.update(|window, cx| cx.new(|cx| ide_gpui::navigate::todo::TodoPanel::new(backend, editors, window, cx)));
     let scan_keywords = |rig: &mut common::Rig| {
         rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.refresh(cx)));
         let p = panel.clone();
@@ -469,8 +473,8 @@ fn a_todo_pattern_of_the_settings_shows_its_matches_in_the_todo_window(cx: &mut 
 
 #[gpui_kit::test]
 fn an_edited_live_template_expands_with_its_new_text_after_apply(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::templates::LiveTemplatesView;
-    use ide_gpui::templates as t;
+    use ide_gpui::config::settings::pages::templates::LiveTemplatesView;
+    use ide_gpui::edit::templates::templates as t;
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let draft = draft(&mut rig);
     let view = rig.cx.update(|window, cx| cx.new(|cx| LiveTemplatesView::new(draft.clone(), window, cx)));
@@ -509,8 +513,8 @@ fn an_edited_live_template_expands_with_its_new_text_after_apply(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn a_postfix_template_of_the_user_is_added_edited_and_deleted(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::postfix::PostfixView;
-    use ide_gpui::templates::CustomPostfix;
+    use ide_gpui::config::settings::pages::postfix::PostfixView;
+    use ide_gpui::edit::templates::templates::CustomPostfix;
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let draft = draft(&mut rig);
     let view = rig.cx.update(|window, cx| cx.new(|cx| PostfixView::new(draft.clone(), window, cx)));
@@ -542,8 +546,8 @@ fn a_postfix_template_of_the_user_is_added_edited_and_deleted(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn a_built_in_postfix_template_is_edited_copied_and_restored(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::postfix::{PostfixView, builtin};
-    use ide_gpui::templates::CustomPostfix;
+    use ide_gpui::config::settings::pages::postfix::{PostfixView, builtin};
+    use ide_gpui::edit::templates::templates::CustomPostfix;
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let draft = draft(&mut rig);
     let view = rig.cx.update(|window, cx| cx.new(|cx| PostfixView::new(draft.clone(), window, cx)));
@@ -575,7 +579,7 @@ fn a_built_in_postfix_template_is_edited_copied_and_restored(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn a_folded_live_template_group_hides_its_rows_until_a_template_is_saved_into_it(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::templates::LiveTemplatesView;
+    use ide_gpui::config::settings::pages::templates::LiveTemplatesView;
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let draft = draft(&mut rig);
     let (view, window) = {
@@ -613,7 +617,7 @@ fn a_folded_live_template_group_hides_its_rows_until_a_template_is_saved_into_it
 #[gpui_kit::test]
 fn switching_tabs_saves_the_edited_file_only_with_save_on_tab_switch(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n"), ("b.txt", b"b\n"), ("c.txt", b"c\n")]);
-    let edit = |rig: &mut common::Rig, view: &Entity<ide_gpui::editor::DocView>| {
+    let edit = |rig: &mut common::Rig, view: &Entity<ide_gpui::edit::editor::DocView>| {
         let state = view.read_with(&rig.cx, |v, _| v.state.clone());
         rig.cx.update(|window, cx| state.update(cx, |s, cx| s.insert("x".to_owned(), window, cx)));
         rig.until("the edit", |cx| view.read_with(cx, |v, _| v.is_dirty()));
@@ -638,7 +642,7 @@ fn shell_integration_is_opt_in_for_new_terminal_tabs(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[]);
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let root = rig.project();
-    let tab = || ide_gpui::term::tab_options(&backend.effective().terminal, &root, None, None, 80, 24);
+    let tab = || ide_gpui::terminal::term::tab_options(&backend.effective().terminal, &root, None, None, 80, 24);
     let config = rig.dir.path().join("config");
     let persisted = || ide_workspace::SettingsStore::load(&config, Some(&root)).effective().terminal.shell_integration;
     let first = tab();
@@ -653,7 +657,7 @@ fn shell_integration_is_opt_in_for_new_terminal_tabs(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_actions_on_save_page_writes_the_options_the_save_reads(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[]);
-    let pages = rig.cx.update(|_, cx| ide_gpui::settings::pages(cx));
+    let pages = rig.cx.update(|_, cx| ide_gpui::config::settings::pages(cx));
     let page = pages.iter().find(|page| page.id == "tools.actionsOnSave").unwrap();
     let keys =
         ["editor.formatOnSave", "actionsOnSave.optimizeImports", "actionsOnSave.rearrange", "actionsOnSave.cleanup"];
@@ -690,7 +694,7 @@ fn choosing_xcode_restarts_sourcekit_and_sets_the_project_developer_dir(cx: &mut
         let config = config.replacen("command = \"python3\"", &format!("command = {:?}", python.trim()), 1);
         std::fs::write(language, config).unwrap();
     });
-    let pages = rig.cx.update(|_, cx| ide_gpui::settings::pages(cx));
+    let pages = rig.cx.update(|_, cx| ide_gpui::config::settings::pages(cx));
     let swift = pages.iter().find(|page| page.id == "languages.swift").unwrap();
     let key = "languages.swift.xcode";
     assert!(swift.keys().iter().any(|k| k == key));
@@ -743,7 +747,7 @@ fn debugger_launches(cx: &mut TestAppContext) -> Vec<Json> {
             env: Default::default(),
             extra_json: None,
         };
-        ide_gpui::python::apply_debugger_settings(&mut launch, &settings.debugger);
+        ide_gpui::lang::py::python::apply_debugger_settings(&mut launch, &settings.debugger);
         let args: Json = serde_json::from_str(launch.extra_json.as_deref().unwrap()).unwrap();
         assert_eq!(args["stepFilters"]["skipClasses"], if enabled { json!(["Worker"]) } else { json!([]) });
         launches.push(args);
@@ -790,7 +794,7 @@ fn adding_jdk_homes_in_a_project_updates_the_global_sdk_registry(cx: &mut TestAp
 /// `local.properties` written while the page is open once the backend says the SDK changed.
 #[gpui_kit::test]
 fn the_android_page_shows_the_sdk_and_follows_its_changes(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::{android::SdkView, cmake::current};
+    use ide_gpui::config::settings::pages::{android::SdkView, cmake::current};
     let mut rig = common::rig_with(cx, &[("settings.gradle", b"")]);
     let root = rig.project();
     let (first, second) = (root.join("sdk-a"), root.join("sdk-b"));
@@ -807,7 +811,7 @@ fn the_android_page_shows_the_sdk_and_follows_its_changes(cx: &mut TestAppContex
     properties(&first).unwrap();
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let b = backend.clone();
-    rig.cx.update(|window, cx| ide_gpui::settings::open(b, Some("languages.android"), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::config::settings::open(b, Some("languages.android"), window, cx));
     let shown = |cx: &mut gpui_kit::VisualTestContext| {
         cx.update(|window, cx| {
             window.refresh();
@@ -853,15 +857,15 @@ fn choose(rig: &mut common::Rig, selector: &'static str, n: usize) {
 fn inspection_profiles_are_managed_on_their_page(cx: &mut TestAppContext) {
     const GEAR: &str = "inspection-profile-actions";
     let mut rig = common::rig_with(cx, &[("a.py", b"x = 1\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    rig.cx.update(|window, cx| ide_gpui::settings::open(backend, Some("editor.inspections"), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::config::settings::open(backend, Some("editor.inspections"), window, cx));
     rig.until("the page", |cx| {
         cx.update(|window, _| window.refresh());
         cx.debug_bounds(GEAR).is_some()
     });
-    let view = rig.cx.update(|_, cx| ide_gpui::settings::dialog_view(cx)).expect("Settings is open");
+    let view = rig.cx.update(|_, cx| ide_gpui::config::settings::dialog_view(cx)).expect("Settings is open");
     let draft = view.read_with(&rig.cx, |v, _| v.draft.clone());
     let staged = |rig: &common::Rig, key: &str, scope| {
         draft.read_with(&rig.cx, |d, _| d.get(&format!("inspections.{key}"), scope))
@@ -944,11 +948,11 @@ fn inspection_profiles_are_managed_on_their_page(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn sql_files_and_consoles_are_reformatted_as_the_sql_code_style_says(cx: &mut TestAppContext) {
-    use ide_gpui::db::Console;
+    use ide_gpui::database::db::Console;
     let sql = b"select id,name from people where id in (select id from pets) order by id;\n";
     let mut rig = common::rig_with(cx, &[("a.sql", sql), ("app.db", b"")]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(&mut rig, "a.sql");
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let s = state.clone();

@@ -15,7 +15,7 @@ fn open(rig: &mut Rig) -> Entity<EditorState> {
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     state
 }
 
@@ -115,7 +115,7 @@ fn a_tab_switched_before_the_postfix_answer_leaves_both_editors_alone(cx: &mut T
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     type_postfix_key(&mut rig, &state);
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
     // simulate_keystrokes would drain the executor, letting a fast reply expand before the tab switch.
@@ -306,7 +306,7 @@ fn open_named(rig: &mut Rig, name: &str) -> Entity<EditorState> {
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     state
 }
 
@@ -391,7 +391,7 @@ fn open_html(cx: &mut TestAppContext, options: Option<&'static str>) -> (Rig, En
         s.focus(window, cx);
         s.set_selected_range(11..11, cx);
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     (rig, state)
 }
 
@@ -455,7 +455,7 @@ fn answer(rig: &mut Rig, abbreviation: &str) {
 #[gpui_kit::test]
 fn update_tag_with_emmet_changes_both_tags_in_one_step(cx: &mut TestAppContext) {
     let (mut rig, state) = open_html(cx, None);
-    rig.cx.dispatch_action(ide_gpui::actions::UpdateTag);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::UpdateTag);
     rig.cx.run_until_parked();
     answer(&mut rig, "main.page#top");
     assert_eq!(text(&rig, &state).0, "<main class=\"page\" id=\"top\">\n    \n</main>\n");
@@ -472,7 +472,7 @@ fn surround_with_emmet_asks_until_the_text_has_a_place(cx: &mut TestAppContext) 
         s.set_selected_range(11..22, cx);
     });
     rig.cx.run_until_parked();
-    rig.cx.dispatch_action(ide_gpui::templates::SurroundWithLiveTemplate);
+    rig.cx.dispatch_action(ide_gpui::edit::templates::templates::SurroundWithLiveTemplate);
     rig.cx.run_until_parked();
     // Emmet is the last row.
     let row = |i: usize| Box::leak(format!("surround-menu-{i}").into_boxed_str());

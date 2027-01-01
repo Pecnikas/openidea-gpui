@@ -2,13 +2,13 @@
 //! project › namespace › class › test › case. Any node runs, debugs or covers through the project's `dotnet test`
 //! configuration, and the last result of every .NET test run stays on its node.
 
-use crate::backend::Backend;
-use crate::ctxpop::{self, Row as MenuRow};
-use crate::icons;
-use crate::links::FileTarget;
-use crate::run::{Run, TestsEnded};
-use crate::testtree::{Results, Status, format_duration};
-use crate::theme::{self, metrics};
+use crate::app::backend::Backend;
+use crate::exec::links::FileTarget;
+use crate::exec::run::{Run, TestsEnded};
+use crate::testing::testtree::{Results, Status, format_duration};
+use crate::ui::ctxpop::{self, Row as MenuRow};
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{Pos, RequestId};
@@ -227,10 +227,11 @@ impl Tests {
             let Some(names) = names else { return Some(project.config.clone()) };
             let failed: Vec<NodePath> =
                 names.iter().map(|(class, method)| vec![String::new(), class.clone(), method.clone()]).collect();
-            let args = crate::dotnettests::rerun_args(&project.config.args, &failed.iter().collect::<Vec<_>>())?;
+            let args =
+                crate::lang::dotnet::dotnettests::rerun_args(&project.config.args, &failed.iter().collect::<Vec<_>>())?;
             let title = match names.as_slice() {
                 [(_, method)] => method.clone(),
-                _ => crate::locale::message("{n} tests", "n", &names.len().to_string()),
+                _ => crate::app::locale::message("{n} tests", "n", &names.len().to_string()),
             };
             let keys: Vec<String> = names.iter().map(|(class, method)| format!("{class}.{method}")).collect();
             Some(RunConfig {
@@ -274,7 +275,7 @@ impl Tests {
             let short = |name: &str| name.split(" (").next().unwrap_or(name).to_owned();
             let named = |same: &dyn Fn(&str) -> bool| {
                 let known = self.projects.iter().filter(|p| !p.target.is_empty());
-                known.clone().find(|p| same(&crate::dotnettests::assembly_name(&p.target)))
+                known.clone().find(|p| same(&crate::lang::dotnet::dotnettests::assembly_name(&p.target)))
             };
             let project = named(&|n| n == assembly).or_else(|| named(&|n| short(n) == short(assembly)));
             let Some((name, file)) = project.map(|p| (p.name.clone(), p.file.clone())).or_else(|| of_run.clone())
@@ -349,7 +350,7 @@ fn declared_in(dir: &Path, class: &str, method: Option<&str>) -> Option<(PathBuf
                 }
             } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("cs"))
                 && let Ok(text) = std::fs::read_to_string(&path)
-                && let Some(t) = crate::targets::find(&name, &text).into_iter().find(|t| t.path == wanted)
+                && let Some(t) = crate::exec::targets::find(&name, &text).into_iter().find(|t| t.path == wanted)
             {
                 return Some((path, t.row));
             }
@@ -652,7 +653,7 @@ impl UnitTestsPanel {
                     Some((path, row)) => UnitTestsEvent::Open(path, Some(Pos::new(row, 0))),
                     None => {
                         let text = "The source of '{name}' was not found.";
-                        UnitTestsEvent::Tell(crate::locale::message(text, "name", &name))
+                        UnitTestsEvent::Tell(crate::app::locale::message(text, "name", &name))
                     }
                 })
             })
@@ -766,7 +767,7 @@ impl UnitTestsPanel {
                     },
                 ))
             }))
-            .child(icons::icon(crate::testtree::TestPanel::status_icon(status), px(14.), cx))
+            .child(icons::icon(crate::testing::testtree::TestPanel::status_icon(status), px(14.), cx))
             .child(
                 div()
                     .flex_1()
@@ -776,7 +777,7 @@ impl UnitTestsPanel {
                     .child(node.name.clone()),
             )
             .when(failed, |d| {
-                d.child(div().flex_none().text_color(p.danger).child(crate::locale::text("build failed")))
+                d.child(div().flex_none().text_color(p.danger).child(crate::app::locale::text("build failed")))
             })
             .children(r.duration(i).map(|ms| div().flex_none().text_color(p.fg_muted).child(format_duration(ms))))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
@@ -852,7 +853,9 @@ impl UnitTestsPanel {
                     .on_click(cx.listener(|this, _, _, cx| this.fold_all(false, cx))),
             )
             .when(discovering, |d| {
-                d.child(div().pl_2().text_color(p.fg_muted).child(crate::locale::text("Discovering tests\u{2026}")))
+                d.child(
+                    div().pl_2().text_color(p.fg_muted).child(crate::app::locale::text("Discovering tests\u{2026}")),
+                )
             })
     }
 
@@ -913,7 +916,7 @@ impl Render for UnitTestsPanel {
                 .debug_selector(|| "unit-tests-empty".into())
                 .p(px(12.))
                 .text_color(p.fg_muted)
-                .child(crate::locale::text(text))
+                .child(crate::app::locale::text(text))
                 .into_any_element()
         } else {
             uniform_list(
@@ -931,7 +934,7 @@ impl Render for UnitTestsPanel {
         let lines = self.output();
         let output = if lines.is_empty() {
             let text = if self.lead.is_some() { "No output" } else { "Select a test to see its output" };
-            div().p(px(12.)).text_color(p.fg_muted).child(crate::locale::text(text)).into_any_element()
+            div().p(px(12.)).text_color(p.fg_muted).child(crate::app::locale::text(text)).into_any_element()
         } else {
             div()
                 .id("unit-tests-output")
@@ -992,7 +995,7 @@ impl Render for UnitTestsPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testtree::Event;
+    use crate::testing::testtree::Event;
     use core::prelude::v1::test;
 
     fn config(project: &str) -> RunConfig {

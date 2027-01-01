@@ -1,10 +1,10 @@
 //! A CSV or TSV file too large for the editor, as a read-only table: rows are read as they are asked for, a page at a
 //! time, and the pages before the one shown are kept.
 
-use crate::backend::Backend;
-use crate::db::Grid;
-use crate::locale;
-use crate::theme::{self, metrics};
+use crate::app::backend::Backend;
+use crate::app::locale;
+use crate::database::db::Grid;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;

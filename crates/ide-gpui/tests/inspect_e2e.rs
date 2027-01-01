@@ -10,7 +10,7 @@ mod common;
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;
 use ide_core::Severity;
-use ide_gpui::inspect::{Node, Scope};
+use ide_gpui::code::inspect::inspect::{Node, Scope};
 use std::time::{Duration, Instant};
 
 const PRICES: &str = "package shop;\n\nimport java.util.UUID;\nimport java.io.File;\nimport java.util.List;\n\npublic class Prices {\n    public int total(List<Integer> prices) {\n        int unused = 42;\n        return prices.stream().mapToInt(Integer::intValue).sum();\n    }\n}\n";
@@ -35,7 +35,9 @@ fn inspect_module(rig: &mut Rig) {
     let end = Instant::now() + Duration::from_secs(400);
     loop {
         let scope = Scope::Module(module.clone());
-        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::inspect::start(w, scope, None, window, cx)));
+        rig.cx.update(|window, cx| {
+            rig.ws.update(cx, |w, cx| ide_gpui::code::inspect::inspect::start(w, scope, None, window, cx))
+        });
         let p = panel.clone();
         let limit = Duration::from_secs(300);
         wait_for(rig, "the inspection", limit, |r| p.read_with(&r.cx, |p, _| !p.running() && p.summary().is_some()));
@@ -60,7 +62,7 @@ fn inspect_code_with_jdtls_opens_fixes_and_cleans_up(cx: &mut TestAppContext) {
     ];
     let mut rig = rig_prepared(cx, files, false, |_| {});
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     inspect_module(&mut rig);
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.inspection());
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.title().to_owned()), "Module 'project'");
@@ -114,7 +116,7 @@ fn inspect_code_with_jdtls_opens_fixes_and_cleans_up(cx: &mut TestAppContext) {
     let s = state.clone();
     wait_for(&mut rig, "the text", Duration::from_secs(30), |r| s.read_with(&r.cx, |s, _| s.text().len() > 0));
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-    rig.cx.dispatch_action(ide_gpui::inspect::CodeCleanup);
+    rig.cx.dispatch_action(ide_gpui::code::inspect::inspect::CodeCleanup);
     let v = view.clone();
     wait_for(&mut rig, "the cleanup", Duration::from_secs(60), |r| {
         !v.read_with(&r.cx, |v, cx| v.text(cx)).contains("import java.util.Map;")

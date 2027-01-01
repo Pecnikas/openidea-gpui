@@ -4,7 +4,7 @@ mod common;
 
 use common::rig;
 use gpui_kit::{Modifiers, TestAppContext};
-use ide_gpui::workspace::Workspace;
+use ide_gpui::shell::workspace::Workspace;
 
 #[gpui_kit::test]
 fn the_project_widget_opens_its_popup_and_new_window_opens_a_window(cx: &mut TestAppContext) {
@@ -39,7 +39,7 @@ fn the_run_chooser_and_more_menu_open_as_popups(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_window_has_one_transparent_bar_that_leaves_room_for_the_traffic_lights(cx: &mut TestAppContext) {
-    let options = ide_gpui::titlebar::window_options(gpui_kit::Bounds::default());
+    let options = ide_gpui::shell::titlebar::window_options(gpui_kit::Bounds::default());
     let bar = options.titlebar.expect("title bar options");
     assert!(bar.appears_transparent && bar.traffic_light_position.is_some());
     assert!(options.app_owns_titlebar_drag);
@@ -70,7 +70,8 @@ fn the_build_button_left_of_the_run_widget_starts_a_build(cx: &mut TestAppContex
 fn the_gear_menu_switches_the_theme_and_stores_it(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.cx.run_until_parked();
-    let dark = |rig: &mut common::Rig| rig.cx.update(|_, cx| cx.global::<ide_gpui::theme::Setting>().is_dark(false));
+    let dark =
+        |rig: &mut common::Rig| rig.cx.update(|_, cx| cx.global::<ide_gpui::ui::theme::Setting>().is_dark(false));
     let before = dark(&mut rig);
     let other = if before { "gear-menu-0-0" } else { "gear-menu-0-1" };
     let gear = rig.cx.debug_bounds("title-gear").expect("the gear button");
@@ -86,7 +87,7 @@ fn the_gear_menu_switches_the_theme_and_stores_it(cx: &mut TestAppContext) {
     assert_ne!(dark(&mut rig), before);
     let want = if before { "light" } else { "dark" };
     rig.until("the stored theme", |cx| {
-        cx.update(|_, cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| a.theme == want))
+        cx.update(|_, cx| ide_gpui::app::backend::Backend::appearance(cx).is_some_and(|a| a.theme == want))
     });
 }
 
@@ -125,7 +126,7 @@ fn the_theme_submenu_stays_inside_the_window(cx: &mut TestAppContext) {
 fn the_theme_submenu_checks_the_current_theme(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.cx.run_until_parked();
-    let dark = rig.cx.update(|_, cx| cx.global::<ide_gpui::theme::Setting>().is_dark(false));
+    let dark = rig.cx.update(|_, cx| cx.global::<ide_gpui::ui::theme::Setting>().is_dark(false));
     let gear = rig.cx.debug_bounds("title-gear").expect("the gear button");
     rig.cx.simulate_click(gear.center(), Modifiers::default());
     rig.cx.run_until_parked();
@@ -169,13 +170,13 @@ fn script_project(cx: &mut TestAppContext) -> common::Rig {
 
 fn build_project(rig: &mut common::Rig) {
     let build = rig.ws.read_with(&rig.cx, |w, _| w.build().clone());
-    rig.cx.dispatch_action(ide_gpui::menus::BuildProject);
+    rig.cx.dispatch_action(ide_gpui::shell::menus::BuildProject);
     rig.until("the build", |cx| build.read_with(cx, |b, _| !b.is_running() && b.outcome().is_some()));
     rig.cx.run_until_parked();
 }
 
 fn build_shown(rig: &common::Rig) -> bool {
-    rig.ws.read_with(&rig.cx, |w, _| w.tool_shown(ide_gpui::workspace::ToolId::Build))
+    rig.ws.read_with(&rig.cx, |w, _| w.tool_shown(ide_gpui::shell::workspace::ToolId::Build))
 }
 
 fn set_build(rig: &common::Rig, key: &str, value: &str) {
@@ -207,7 +208,7 @@ fn a_build_opens_its_window_only_when_it_fails_and_offers_its_output(cx: &mut Te
     rig.cx.run_until_parked();
     assert!(build_shown(&rig));
 
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_tool(ide_gpui::workspace::ToolId::Build, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_tool(ide_gpui::shell::workspace::ToolId::Build, cx)));
     std::fs::write(rig.project().join("fail"), "").unwrap();
     build_project(&mut rig);
     assert!(build_shown(&rig), "a failure opens the window");
@@ -219,7 +220,7 @@ fn the_saved_choice_of_when_the_build_window_opens_wins(cx: &mut TestAppContext)
     set_build(&rig, "build.openToolWindow", "always");
     build_project(&mut rig);
     assert!(build_shown(&rig), "always: opened by a build that succeeds");
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_tool(ide_gpui::workspace::ToolId::Build, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_tool(ide_gpui::shell::workspace::ToolId::Build, cx)));
 
     set_build(&rig, "build.openToolWindow", "never");
     std::fs::write(rig.project().join("fail"), "").unwrap();

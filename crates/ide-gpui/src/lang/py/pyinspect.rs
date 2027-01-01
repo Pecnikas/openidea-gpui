@@ -1,10 +1,10 @@
 //! PyCharm's Python inspections in a Python tab (`ide_language`'s `syntax/python_inspections`): their problems, and in
 //! Show Context Actions what fixes the problem at the caret or silences it with a `# noinspection` comment.
 
-use crate::backend::BackendEvent;
-use crate::editor::DocView;
-use crate::inspections;
-use crate::pyintent::{Carried, stamp};
+use crate::app::backend::BackendEvent;
+use crate::code::inspect::inspections;
+use crate::edit::editor::DocView;
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, LanguageId, Severity};
@@ -79,7 +79,7 @@ fn diagnostic(problem: &PythonProblem) -> Diagnostic {
     Diagnostic {
         range: problem.range,
         severity: Severity::Warning,
-        message: crate::langactions::title(&problem.message),
+        message: crate::code::inspect::langactions::title(&problem.message),
         source: Some("Python".into()),
         code: None,
         unnecessary: false,
@@ -169,7 +169,7 @@ impl CodeActionProvider for Fixes {
             // Titles are put into the interface language here: its catalog belongs to this thread.
             let mut shown: Vec<lsp_types::CodeAction> = Vec::new();
             for mut action in actions {
-                action.title = crate::langactions::title(&action.title);
+                action.title = crate::code::inspect::langactions::title(&action.title);
                 if !shown.iter().any(|s| s.title == action.title) {
                     shown.push(action);
                 }
@@ -188,7 +188,7 @@ impl CodeActionProvider for Fixes {
     ) -> Task<Result<()>> {
         let rename = action.data.as_ref().and_then(|d| serde_json::from_value(d.get(RENAME)?.clone()).ok());
         let Some((at, asked)): Option<(usize, String)> = rename else {
-            crate::pyintent::perform(state, action, window, cx);
+            crate::lang::py::pyintent::perform(state, action, window, cx);
             return Task::ready(Ok(()));
         };
         let view = self.view.clone();
@@ -196,7 +196,7 @@ impl CodeActionProvider for Fixes {
             view.update(cx, |v, cx| {
                 if stamp(&v.text(cx)).to_string() == asked {
                     v.state.update(cx, |s, cx| s.set_selected_range(at..at, cx));
-                    crate::rename::start(v, window, cx);
+                    crate::code::refactor::rename::start(v, window, cx);
                 }
             })
             .ok();

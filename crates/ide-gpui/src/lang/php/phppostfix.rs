@@ -1,7 +1,7 @@
 //! The PHP expressions before a postfix key. In `$a && $b.if` PHP reads the dot as a concatenation that goes on into
 //! the next line, so the text is parsed only up to the dot, with what is still open closed.
 
-use crate::postfixscan::Target;
+use crate::edit::templates::postfixscan::Target;
 use tree_sitter::Node;
 
 const EXPRESSIONS: [&str; 41] = [
@@ -73,7 +73,7 @@ fn completed<R>(text: &str, f: impl FnOnce(Node, &str, usize) -> Option<R>) -> O
     let cut = !text.contains("<?") && text.len() > 19_000;
     let mut code = if cut { format!("<?php {text}") } else { text.to_owned() };
     let end = code.len();
-    let open = crate::smartkeys::parsed("php", &code, |root| {
+    let open = crate::edit::typing::smartkeys::parsed("php", &code, |root| {
         let (mut open, mut cursor) = (Vec::new(), root.walk());
         loop {
             if cursor.goto_first_child() {
@@ -97,7 +97,7 @@ fn completed<R>(text: &str, f: impl FnOnce(Node, &str, usize) -> Option<R>) -> O
     })?;
     code.extend(open.into_iter().rev());
     code.push(';');
-    crate::smartkeys::parsed("php", &code, |root| f(root, &code, end))
+    crate::edit::typing::smartkeys::parsed("php", &code, |root| f(root, &code, end))
 }
 
 /// The key after the last dot of `before` and where the dot is.
@@ -150,14 +150,14 @@ pub fn targets(before: &str) -> Vec<Target> {
 /// `f` on the node of the expression `text`.
 fn of_expression<R>(text: &str, f: impl FnOnce(Node, &str) -> Option<R>) -> Option<R> {
     let code = format!("<?php {text};");
-    crate::smartkeys::parsed("php", &code, |root| {
+    crate::edit::typing::smartkeys::parsed("php", &code, |root| {
         let mut cursor = root.walk();
         let statement = root.named_children(&mut cursor).find(|n| n.kind() == "expression_statement")?;
         f(statement.named_child(0)?, &code)
     })
 }
 
-/// The kind of the value of `text` ([`crate::postfixtypes::KINDS`]), where it can be told.
+/// The kind of the value of `text` ([`crate::edit::templates::postfixtypes::KINDS`]), where it can be told.
 pub fn kind(text: &str) -> Option<&'static str> {
     of_expression(text, |mut node, code| {
         while node.kind() == "parenthesized_expression" {

@@ -2,7 +2,7 @@
 //! usable beside it: it evaluates in the frame selected at that moment, and closes with the last session.
 
 use super::*;
-use crate::theme::metrics;
+use crate::ui::theme::metrics;
 
 /// Where an expression is evaluated: another one makes a shown result outdated.
 pub(super) type Place = (DebugSessionId, u64, Option<i64>);
@@ -241,7 +241,7 @@ impl Render for EvaluateBox {
             .flex_row()
             .items_center()
             .justify_between()
-            .child(div().font_weight(FontWeight::SEMIBOLD).child(crate::locale::text("Evaluate")))
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(crate::app::locale::text("Evaluate")))
             .child(
                 div()
                     .id("evaluate-close")
@@ -253,7 +253,7 @@ impl Render for EvaluateBox {
                     .rounded(metrics::control_radius())
                     .hover(|d| d.bg(p.toolbar_hover))
                     .tooltip(theme::tooltip("Close".to_owned()))
-                    .child(crate::icons::icon("close", px(16.), cx))
+                    .child(crate::ui::icons::icon("close", px(16.), cx))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
             )
@@ -283,7 +283,9 @@ impl Render for EvaluateBox {
             .text_color(p.fg)
             .text_size(metrics::fs_ui())
             // The field takes Escape first, to close its list.
-            .on_action(cx.listener(|this, _: &crate::exprfield::ExprClose, window, cx| this.close(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::debugger::exprfield::ExprClose, window, cx| this.close(window, cx)),
+            )
             .child(title)
             .child(self.field.clone())
             .child(div().id("eval-tree").min_h(px(120.)).max_h(px(320.)).overflow_y_scroll().children(rows));

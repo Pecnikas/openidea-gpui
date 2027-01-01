@@ -80,11 +80,11 @@ fn the_title_bar_controls_the_unity_editor(cx: &mut TestAppContext) {
     }
 
     // Nothing is unsaved: the refresh is sent at once.
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::unity::RefreshUnityAssets), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::lang::dotnet::unity::RefreshUnityAssets), cx));
     rig.until("the refresh", |_| received.recv_timeout(Duration::from_millis(10)) == Ok(8));
 
     assert!(bar.read_with(&rig.cx, |b, _| b.can_add_package()));
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::unity::AddUnityPackage), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::lang::dotnet::unity::AddUnityPackage), cx));
     let manifest = root.join("Packages/manifest.json");
     rig.until("the package", |_| std::fs::read_to_string(&manifest).unwrap().contains("\"com.openidea.ide\""));
     let b = bar.clone();
@@ -123,13 +123,14 @@ fn the_tree_and_the_project_model_show_assemblies_and_missing_meta_files(cx: &mu
     let t = tree.clone();
     rig.until("the new .meta file", |cx| t.read_with(cx, |t, _| t.unity_marks(&player)) == (false, None));
 
-    let view = rig.ws.update_in(&mut rig.cx, |w, _, cx| ide_gpui::unitymodel::show(w, cx));
+    let view = rig.ws.update_in(&mut rig.cx, |w, _, cx| ide_gpui::lang::dotnet::unitymodel::show(w, cx));
     let v = view.clone();
     rig.until("the project model", |cx| v.read_with(cx, |v, _| v.model.is_some()));
     assert!(rig.cx.debug_bounds("unity-model").is_some());
     let (version, name, wrong) = view.read_with(&rig.cx, |v, _| {
         let m = v.model.as_ref().unwrap();
-        let wrong: Vec<String> = m.diagnostics.iter().map(ide_gpui::unitymodel::diagnostic_text).collect();
+        let wrong: Vec<String> =
+            m.diagnostics.iter().map(ide_gpui::lang::dotnet::unitymodel::diagnostic_text).collect();
         (m.editor_version.clone(), m.assemblies[0].name.clone(), wrong)
     });
     assert_eq!((version.as_deref(), name.as_str()), (Some("6000.7.0f1"), "My.Game"));
@@ -226,13 +227,17 @@ fn recompiling_scripts_lists_the_compiler_errors(cx: &mut TestAppContext) {
     let found = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let (sink, events) = (found.clone(), rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone()));
     let _events = rig.cx.update(|_, cx| {
-        cx.subscribe(&events, move |_, event: &ide_gpui::backend::BackendEvent, _| {
-            if let ide_gpui::backend::BackendEvent::Ide(ide_core::IdeEvent::Diagnostics { path, items, .. }) = event {
+        cx.subscribe(&events, move |_, event: &ide_gpui::app::backend::BackendEvent, _| {
+            if let ide_gpui::app::backend::BackendEvent::Ide(ide_core::IdeEvent::Diagnostics { path, items, .. }) =
+                event
+            {
                 sink.borrow_mut().extend(items.iter().map(|d| (path.to_path_buf(), d.message.clone())));
             }
         })
     });
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::unity::RecompileUnityScripts), cx));
+    rig.cx.update(|window, cx| {
+        window.dispatch_action(Box::new(ide_gpui::lang::dotnet::unity::RecompileUnityScripts), cx)
+    });
     rig.until("the compiler error", |_| !found.borrow().is_empty());
     let (path, message) = found.borrow()[0].clone();
     assert!(path.ends_with("Assets/Player.cs"), "{path:?}");
@@ -242,7 +247,7 @@ fn recompiling_scripts_lists_the_compiler_errors(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_test_runner_and_the_console_of_unity_fill_run_tabs(cx: &mut TestAppContext) {
-    use ide_gpui::testtree::Status;
+    use ide_gpui::testing::testtree::Status;
     let tests = "namespace Game.Tests;\npublic class PlayerTests {\n  [UnityTest]\n  public IEnumerator Dies() {}\n}\n";
     let mut rig = rig_with(
         cx,
@@ -265,7 +270,9 @@ fn the_test_runner_and_the_console_of_unity_fill_run_tabs(cx: &mut TestAppContex
 
     bar.update(&mut rig.cx, |b, cx| b.set_test_filter(" Player ", cx));
     rig.cx.run_until_parked();
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::unity::RunUnityEditModeTests), cx));
+    rig.cx.update(|window, cx| {
+        window.dispatch_action(Box::new(ide_gpui::lang::dotnet::unity::RunUnityEditModeTests), cx)
+    });
     let r = run.clone();
     rig.until_clocked("the end of the tests", |cx| {
         r.read_with(cx, |r, _| r.config_state("unity-test:editMode")) == Some(Status::Failed)
@@ -279,15 +286,15 @@ fn the_test_runner_and_the_console_of_unity_fill_run_tabs(cx: &mut TestAppContex
 
     // The gutter's run asks the Editor for that test only.
     let rel = "Assets/Tests/PlayerTests.cs";
-    let target = ide_gpui::targets::find(rel, tests).pop().unwrap();
-    let config = ide_gpui::targets::config(&target, &root.join(rel), rel).unwrap();
+    let target = ide_gpui::exec::targets::find(rel, tests).pop().unwrap();
+    let config = ide_gpui::exec::targets::config(&target, &root.join(rel), rel).unwrap();
     let id = config.id.clone();
     run.update(&mut rig.cx, |r, cx| r.start(config, cx));
     let r = run.clone();
     rig.until_clocked("the end of the test", |cx| r.read_with(cx, |r, _| r.config_state(&id)) == Some(Status::Failed));
     assert!(asked().contains("\"filter\":\"Game.Tests.PlayerTests.Dies\""), "{}", asked());
 
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::unity::ShowUnityConsole), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::lang::dotnet::unity::ShowUnityConsole), cx));
     let r = run.clone();
     rig.until_clocked("the console", |cx| r.read_with(cx, |r, _| r.is_running("unity-console")));
     let entry = serde_json::json!([{

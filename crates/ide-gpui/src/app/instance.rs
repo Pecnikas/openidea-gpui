@@ -49,7 +49,7 @@ fn paths(dir: &Path) -> (PathBuf, PathBuf) {
 /// `runtime` is the folder for a socket whose path in `dir` is too long; the system temp folder without one.
 fn paths_in(dir: &Path, runtime: impl FnOnce() -> Option<PathBuf>) -> (PathBuf, PathBuf) {
     let exe = std::env::current_exe().ok().and_then(|e| e.canonicalize().ok()).unwrap_or_default();
-    let key = format!("{:08x}", crate::recovery::hash(&exe.to_string_lossy()) as u32);
+    let key = format!("{:08x}", crate::app::recovery::hash(&exe.to_string_lossy()) as u32);
     let sock = format!("instance-{key}.sock");
     let socket = dir.join(&sock);
     if socket.as_os_str().len() < SUN_PATH_LIMIT {

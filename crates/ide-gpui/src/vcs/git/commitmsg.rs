@@ -377,7 +377,7 @@ pub async fn generate(
     if patch.trim().is_empty() {
         return Err(IdeError::invalid("No changes to describe: include changes in the commit first."));
     }
-    let settings = crate::backend::effective_settings(&host, &window).vcs.commit;
+    let settings = crate::app::backend::effective_settings(&host, &window).vcs.commit;
     if let Some(service) = provider_of(&settings.agent) {
         let (protocol, model) = model_parts(&settings.agent_model)
             .ok_or_else(|| failed("This model is no longer available. Choose another one in Settings."))?;

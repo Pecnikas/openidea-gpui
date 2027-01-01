@@ -4,11 +4,11 @@
 //! script. The play icon of a `run` line sends the requests it names, one after the other. What the tab shows can
 //! be copied, an HTML response opened in the browser, and the cookies kept between requests listed and deleted.
 
-use crate::backend::Backend;
-use crate::prompt::Level;
-use crate::syntax::LineStyles;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::app::backend::Backend;
+use crate::edit::paint::syntax::LineStyles;
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::Level;
+use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -109,7 +109,7 @@ pub fn summary(exchange: &HttpExchange) -> String {
     let Some(r) = &exchange.response else { return String::new() };
     let size = if r.size_at_least {
         let mb = (r.size / (1024.0 * 1024.0)) as u64;
-        crate::locale::message("more than {size} MB", "size", &mb.to_string())
+        crate::app::locale::message("more than {size} MB", "size", &mb.to_string())
     } else if r.size >= 1024.0 {
         format!("{:.1} KB", r.size / 1024.0)
     } else {
@@ -372,7 +372,7 @@ impl ResponseView {
                 .and_then(|e| e.response.as_ref()?.content_type.as_deref())
                 .and_then(body_language)
                 .filter(|_| text.len() <= MAX_COLOURED);
-            let styles = language.map(|l| crate::syntax::line_styles(l, &lines, cx)).unwrap_or_default();
+            let styles = language.map(|l| crate::edit::paint::syntax::line_styles(l, &lines, cx)).unwrap_or_default();
             self.list.set_follow_mode(FollowMode::Normal);
             self.list.reset(lines.len());
             self.body = Some(Body { exchange: id, lines, styles });
@@ -444,8 +444,8 @@ fn tool(id: &'static str, icon: &'static str, tip: &'static str, cx: &App) -> Bu
         .debug_selector(move || id.into())
         .small()
         .ghost()
-        .child(crate::icons::icon(icon, metrics::ICON, cx))
-        .tooltip(crate::locale::text(tip))
+        .child(crate::ui::icons::icon(icon, metrics::ICON, cx))
+        .tooltip(crate::app::locale::text(tip))
 }
 
 impl Render for ResponseView {
@@ -456,12 +456,12 @@ impl Render for ResponseView {
             Some(request) => Button::new("http-stop")
                 .debug_selector(|| "http-stop".into())
                 .small()
-                .label(crate::locale::text("Stop"))
+                .label(crate::app::locale::text("Stop"))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(ResponseEvent::Stop(request)))),
             None => Button::new("http-rerun")
                 .debug_selector(|| "http-rerun".into())
                 .small()
-                .label(crate::locale::text("Run Again"))
+                .label(crate::app::locale::text("Run Again"))
                 .disabled(self.source.is_none())
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ResponseEvent::Rerun))),
         };
@@ -539,7 +539,7 @@ impl Render for ResponseView {
                     .debug_selector(|| "http-cookies".into())
                     .small()
                     .ghost()
-                    .label(crate::locale::text("Cookies"))
+                    .label(crate::app::locale::text("Cookies"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ResponseEvent::ShowCookies))),
             )
             .child(view);
@@ -617,7 +617,7 @@ impl Render for ResponseView {
                                 div()
                                     .debug_selector(|| "http-ending".into())
                                     .text_color(if ending == "Incomplete" { p.danger } else { p.fg_muted })
-                                    .child(crate::locale::text(ending))
+                                    .child(crate::app::locale::text(ending))
                             })),
                     )
                     .children(
@@ -636,7 +636,7 @@ impl Render for ResponseView {
                             .flex_wrap()
                             .gap_1()
                             .text_color(p.fg_secondary)
-                            .child(crate::locale::text("Saved to"))
+                            .child(crate::app::locale::text("Saved to"))
                             .child(
                                 div()
                                     .id("http-saved-to")
@@ -655,7 +655,7 @@ impl Render for ResponseView {
                         .debug_selector(|| "http-body".into())
                         .px_3()
                         .text_color(p.fg_muted)
-                        .child(crate::locale::text("Receiving binary response"))
+                        .child(crate::app::locale::text("Receiving binary response"))
                         .into_any_element(),
                     Pane::Body => {
                         let this = cx.entity();
@@ -717,7 +717,7 @@ impl Render for ResponseView {
                                 .overflow_y_scroll()
                                 .px_3()
                                 .text_color(p.fg_muted)
-                                .child(crate::locale::text("Session only \u{b7} excluded from history"))
+                                .child(crate::app::locale::text("Session only \u{b7} excluded from history"))
                                 .children(script_lines(exchange).into_iter().map(|(failed, s)| {
                                     div().text_color(if failed { p.danger } else { p.fg }).child(s)
                                 })),
@@ -893,7 +893,7 @@ impl Workspace {
         if std::mem::take(&mut self.http.cookies_pending) {
             let backend = self.backend().clone();
             window.defer(cx, move |window, cx| {
-                crate::httpcookies::open(backend, window, cx);
+                crate::http::httpcookies::open(backend, window, cx);
             });
         }
         if let Some(path) = self.http.open_pending.take() {
@@ -908,7 +908,7 @@ impl Workspace {
     /// The response tab of the HTTP client, opened (and brought to the front) on first use.
     fn http_view(&mut self, cx: &mut Context<Self>) -> Entity<ResponseView> {
         let (env, remote) = (self.http.env.clone(), self.backend().is_remote());
-        let make = |cx: &mut Context<crate::editor::EditorArea>| {
+        let make = |cx: &mut Context<crate::edit::editor::EditorArea>| {
             cx.new(|_| {
                 let mut v = ResponseView::new();
                 (v.env, v.remote) = (env, remote);
@@ -947,7 +947,7 @@ impl Workspace {
                 ResponseEvent::Copy(text, truncated) => {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                     if *truncated {
-                        this.notify(Level::Info, crate::locale::text("Copied the response body (truncated)"), cx);
+                        this.notify(Level::Info, crate::app::locale::text("Copied the response body (truncated)"), cx);
                     }
                 }
                 ResponseEvent::Save => this.http_save(&view, cx),
@@ -999,12 +999,15 @@ impl Workspace {
             let written = write.await;
             this.update(cx, |this, cx| match written {
                 Ok(()) => {
-                    let text =
-                        crate::locale::message("The response is saved to {path}", "path", &path.display().to_string());
+                    let text = crate::app::locale::message(
+                        "The response is saved to {path}",
+                        "path",
+                        &path.display().to_string(),
+                    );
                     this.notify(Level::Info, text, cx);
                 }
                 Err(e) => {
-                    let text = crate::locale::message("Cannot save the response: {error}", "error", &e.message);
+                    let text = crate::app::locale::message("Cannot save the response: {error}", "error", &e.message);
                     this.notify(Level::Error, text, cx);
                 }
             })
@@ -1129,8 +1132,10 @@ impl Workspace {
                     this.notify(Level::Warning, format!("{}: {e}", s.label), cx);
                 }
                 let choices = env_choices(&sources);
-                let mut items = vec![crate::chooser::Item::new("No Environment")];
-                items.extend(choices.iter().map(|c| crate::chooser::Item::new(c.env.clone()).detail(c.file.clone())));
+                let mut items = vec![crate::ui::chooser::Item::new("No Environment")];
+                items.extend(
+                    choices.iter().map(|c| crate::ui::chooser::Item::new(c.env.clone()).detail(c.file.clone())),
+                );
                 let me = cx.weak_entity();
                 this.chooser().clone().update(cx, |c, cx| {
                     c.show(
@@ -1139,7 +1144,7 @@ impl Workspace {
                         items,
                         false,
                         move |picked, _, cx| {
-                            let crate::chooser::Picked::Item(i) = picked else { return };
+                            let crate::ui::chooser::Picked::Item(i) = picked else { return };
                             let choice = i.checked_sub(1).and_then(|i| choices.get(i).cloned());
                             me.update(cx, |this, cx| {
                                 if let Some(path) = &path {
@@ -1199,7 +1204,7 @@ impl Workspace {
         };
         match request_above(&text, line) {
             Ok(Some(index)) => self.http_send(Source { path, text, index }, window, cx),
-            Ok(None) => self.notify(Level::Info, crate::locale::text("No HTTP request at the caret"), cx),
+            Ok(None) => self.notify(Level::Info, crate::app::locale::text("No HTTP request at the caret"), cx),
             Err(e) => self.notify(Level::Error, e.message, cx),
         }
     }
@@ -1212,7 +1217,7 @@ impl Workspace {
         };
         let index = match request_at(&text, line) {
             Ok(Some(index)) => index,
-            Ok(None) => return self.notify(Level::Info, crate::locale::text("No HTTP request at the caret"), cx),
+            Ok(None) => return self.notify(Level::Info, crate::app::locale::text("No HTTP request at the caret"), cx),
             Err(e) => return self.notify(Level::Error, e.message, cx),
         };
         let env = self.http.env.clone();
@@ -1225,7 +1230,7 @@ impl Workspace {
             this.update(cx, |this, cx| match result {
                 Ok(command) => {
                     cx.write_to_clipboard(ClipboardItem::new_string(command));
-                    this.notify(Level::Info, crate::locale::text("The cURL command is in the clipboard"), cx);
+                    this.notify(Level::Info, crate::app::locale::text("The cURL command is in the clipboard"), cx);
                 }
                 Err(e) => this.notify(Level::Error, e.message, cx),
             })
@@ -1245,7 +1250,7 @@ impl Workspace {
                     .map(|e| {
                         let status = e.grpc_status.clone().or_else(|| e.status.map(|s| s.to_string()));
                         let status = status.or_else(|| e.error.clone()).unwrap_or_default();
-                        crate::chooser::Item::new(format!("{} {}", e.method, e.url)).detail(status)
+                        crate::ui::chooser::Item::new(format!("{} {}", e.method, e.url)).detail(status)
                     })
                     .collect();
                 let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
@@ -1257,7 +1262,7 @@ impl Workspace {
                         items,
                         false,
                         move |picked, window, cx| {
-                            if let crate::chooser::Picked::Item(i) = picked {
+                            if let crate::ui::chooser::Picked::Item(i) = picked {
                                 let id = ids[i].clone();
                                 me.update(cx, |this, cx| this.http_show_history(id, window, cx)).ok();
                             }

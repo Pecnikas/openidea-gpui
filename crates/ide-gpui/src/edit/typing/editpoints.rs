@@ -1,7 +1,7 @@
 //! Next / Previous Emmet Edit Point: the places in markup still to be filled in, which are an empty attribute value
 //! (`class="|"`), the spot between two adjacent tags (`<li>|</li>`) and a blank line in the content.
 
-use crate::actions::{Sel, line_end, line_start};
+use crate::edit::actions::{Sel, line_end, line_start};
 use tree_sitter::Node;
 
 /// Languages with HTML, XML or JSX tags.
@@ -142,7 +142,7 @@ mod tests {
 
     /// `text` with `|` at every edit point, found going forward; going back must find the same ones.
     fn marked(language: &str, text: &str) -> String {
-        crate::smartkeys::parsed(language, text, |root| {
+        crate::edit::typing::smartkeys::parsed(language, text, |root| {
             let walk = |from, forward| {
                 std::iter::successors(next(text, root, from, forward), |p| next(text, root, *p, forward))
                     .collect::<Vec<_>>()
@@ -167,7 +167,7 @@ mod tests {
             Sel::caret(at)
         });
         let carets: Vec<Sel> = carets.collect();
-        let mut after = crate::smartkeys::parsed("html", &doc, |root| step(&doc, root, &carets, forward))
+        let mut after = crate::edit::typing::smartkeys::parsed("html", &doc, |root| step(&doc, root, &carets, forward))
             .unwrap_or(carets)
             .iter()
             .map(|s| s.head)

@@ -1,7 +1,7 @@
 //! The editor's colours against those of IntelliJ IDEA, word by word: the tables of `tests/idea_colours`.
 
-use crate::hints::{FileKind, TOKEN_TYPES, Token, token_name};
-use crate::theme;
+use crate::code::hints::{FileKind, TOKEN_TYPES, Token, token_name};
+use crate::ui::theme;
 use gpui_kit::component::highlighter::{HighlightTheme, HighlightThemeStyle, SyntaxHighlighter};
 use gpui_kit::component::input::Rope;
 use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Hsla, Rgba};
@@ -43,8 +43,8 @@ fn styles(language: &str, text: &str, theme: &HighlightThemeStyle) -> Vec<(std::
     let mut own = (*HighlightTheme::default_dark()).clone();
     own.style = theme.clone();
     if language == "properties" {
-        let tokens = crate::linehl::properties(text).2;
-        return crate::helm::token_styles(language, &tokens, &(0..text.len()), &own);
+        let tokens = crate::edit::paint::linehl::properties(text).2;
+        return crate::edit::paint::helm::token_styles(language, &tokens, &(0..text.len()), &own);
     }
     let mut highlighter = SyntaxHighlighter::new(language);
     highlighter.update(None, &Rope::from_str(text), None);
@@ -62,7 +62,7 @@ fn of_token(language: &str, word: &str, token: &str, theme: &HighlightThemeStyle
 }
 
 fn differences(language: &str, table: &str) -> Vec<String> {
-    crate::syntax::register_grammars();
+    crate::edit::paint::syntax::register_grammars();
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
     let mut out = Vec::new();
     for row in table.lines().filter(|l| !l.starts_with('#')) {
@@ -109,7 +109,7 @@ fn differences(language: &str, table: &str) -> Vec<String> {
 
 /// The colour of `word` in a text of `language` in Islands Dark.
 fn dark(language: &str, text: &str, word: &str) -> String {
-    crate::syntax::register_grammars();
+    crate::edit::paint::syntax::register_grammars();
     let theme = theme::config(true).highlight.unwrap();
     let at = text.find(word).unwrap();
     let found = styles(language, text, &theme).into_iter().find(|(r, _)| r.contains(&at));
@@ -154,7 +154,7 @@ macro_rules! tables {
     ($($name:ident $grammar:literal $file:literal;)*) => {$(
         #[test]
         fn $name() {
-            let found = differences($grammar, include_str!(concat!("../tests/idea_colours/", $file, ".tsv")));
+            let found = differences($grammar, include_str!(concat!("../../../tests/idea_colours/", $file, ".tsv")));
             assert!(found.is_empty(), "{}", found.join("\n"));
         }
     )*};

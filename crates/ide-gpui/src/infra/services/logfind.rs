@@ -1,9 +1,9 @@
 //! Find in Log of a container: the bar above the log, its matches and the one gone to.
 
 use super::ServicesPanel;
-use crate::find::icon_button;
-use crate::quick::QuickClose;
-use crate::theme::{self, metrics};
+use crate::edit::find::icon_button;
+use crate::ui::quick::QuickClose;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -80,11 +80,11 @@ impl LogFind {
 
     fn status(&self) -> String {
         if self.invalid {
-            crate::locale::text("Bad regex").to_string()
+            crate::app::locale::text("Bad regex").to_string()
         } else if self.query.text.is_empty() {
             String::new()
         } else if self.found.is_empty() {
-            crate::locale::text("0 results").to_string()
+            crate::app::locale::text("0 results").to_string()
         } else {
             format!("{}/{}", self.current + 1, self.found.len())
         }
@@ -103,7 +103,7 @@ impl ServicesPanel {
             return;
         }
         if self.find.input.is_none() {
-            let input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Find")));
+            let input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::app::locale::text("Find")));
             let events = cx.subscribe_in(&input, window, |this, input, event: &InputEvent, _, cx| match event {
                 InputEvent::Change => {
                     let text = input.read(cx).value().to_string();
@@ -172,7 +172,7 @@ impl ServicesPanel {
         let p = *theme::palette(cx);
         let q = &self.find.query;
         let none = self.find.invalid || (!q.text.is_empty() && self.find.found.is_empty());
-        let tip = |text: &'static str| crate::locale::text(text).to_string();
+        let tip = |text: &'static str| crate::app::locale::text(text).to_string();
         let button = |id: &'static str, icon: &'static str, text: &'static str, on: bool, cx: &App| {
             icon_button(id, icon, tip(text), on, cx).debug_selector(move || id.to_owned())
         };

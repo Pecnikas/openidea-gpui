@@ -1,7 +1,7 @@
 //! The editor of the preview below search results and usages: a second view of the file's document, so unsaved
 //! text, undo and save are those of its tab. Until it is ready, and for what has no document, the panel shows a copy.
 
-use crate::editor::{DocView, EditorArea};
+use crate::edit::editor::{DocView, EditorArea};
 use gpui_kit::component::input::{RangeDecoration, RangeDecorationCollection, RangeDecorationStyle};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -139,10 +139,10 @@ impl FindPreview {
     fn reveal(&mut self, cx: &mut Context<Self>) {
         let (Some(m), Some(place)) = (&self.mounted, &self.place) else { return };
         let text = m.view.read(cx).state.read(cx).text().clone();
-        let color = crate::theme::palette(cx).search_result;
+        let color = crate::ui::theme::palette(cx).search_result;
         let marks = place.ranges.iter().map(|&(a, b)| {
-            let range = crate::lsp::offset_of(&text, Pos::new(place.line, a))
-                ..crate::lsp::offset_of(&text, Pos::new(place.line, b));
+            let range = crate::code::lsp::offset_of(&text, Pos::new(place.line, a))
+                ..crate::code::lsp::offset_of(&text, Pos::new(place.line, b));
             RangeDecoration::new(range).with_style(RangeDecorationStyle::Fill).with_color(color)
         });
         m.marks.set(marks.collect(), cx);

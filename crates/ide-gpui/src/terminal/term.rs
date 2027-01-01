@@ -10,15 +10,15 @@ mod replay;
 
 pub use replay::{replayed, without_queries};
 
-use crate::backend::{Backend, BackendEvent};
-use crate::ctxpop;
-use crate::findbar::{Closed, FindBar};
-use crate::icons;
-use crate::links::{self, Link};
+use crate::app::backend::{Backend, BackendEvent};
+use crate::app::serial::Serial;
+use crate::exec::links::{self, Link};
 use crate::plugins::console::Look;
-use crate::serial::Serial;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::terminal::findbar::{Closed, FindBar};
+use crate::ui::ctxpop;
+use crate::ui::icons;
+use crate::ui::theme::{self, metrics};
 use alacritty_terminal::event::{Event, EventListener, WindowSize};
 use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
 use alacritty_terminal::index::{Column, Line, Point as GridPoint, Side};
@@ -660,7 +660,7 @@ impl TermView {
 
     pub fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = self.term.selection_to_string().filter(|t| !t.is_empty()) {
-            cx.default_global::<crate::actions::ClipHistory>().record(text.clone(), false);
+            cx.default_global::<crate::edit::actions::ClipHistory>().record(text.clone(), false);
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         } else if !cfg!(target_os = "macos") && self.term.mode().intersects(TermMode::MOUSE_MODE) {
             // A program that tracks the mouse keeps its own selection and copies it on ^C.
@@ -780,7 +780,7 @@ impl TermView {
             return;
         }
         self.classes = (line.text.clone(), Vec::new());
-        let found = crate::loggerlinks::find(&line.text, &links::find_links(&line.text));
+        let found = crate::exec::loggerlinks::find(&line.text, &links::find_links(&line.text));
         if found.is_empty() {
             return;
         }
@@ -823,9 +823,9 @@ impl TermView {
             next = line.first;
             Some(line.text)
         };
-        let grouped = crate::termlinks::grouped(&line.text, &mut above)
+        let grouped = crate::terminal::termlinks::grouped(&line.text, &mut above)
             .filter(|g| found.iter().all(|l| l.range().0 >= g.range().1));
-        let located = crate::termlinks::located(&line.text, found).into_iter();
+        let located = crate::terminal::termlinks::located(&line.text, found).into_iter();
         let located = located.filter(|l| matches!(l, Link::File { target, .. } if is_file(&target.path)));
         grouped.into_iter().chain(located).collect()
     }
@@ -1305,7 +1305,7 @@ impl Render for TermView {
             .track_focus(&self.focus)
             .size_full()
             .overflow_hidden()
-            .bg(crate::theme::code_background(cx))
+            .bg(crate::ui::theme::code_background(cx))
             .on_key_down(cx.listener(|this, event, _, cx| this.on_key(event, cx)))
             .on_action(cx.listener(|this, _: &Tab, _, cx| this.write("\t".into(), cx)))
             .on_action(cx.listener(|this, _: &BackTab, _, cx| this.write("\x1b[Z".into(), cx)))
@@ -1326,12 +1326,12 @@ impl Render for TermView {
             }))
             .on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx)))
-            .on_action(cx.listener(|_, _: &crate::actions::PasteFromHistory, window, cx| {
+            .on_action(cx.listener(|_, _: &crate::edit::actions::PasteFromHistory, window, cx| {
                 let view = cx.weak_entity();
                 let paste = move |text: String, _: &mut Window, cx: &mut App| {
                     view.update(cx, |v, cx| v.paste_text(&text, cx)).ok();
                 };
-                crate::pastehistory::choose(paste, window, cx);
+                crate::terminal::pastehistory::choose(paste, window, cx);
             }))
             .on_mouse_down_out(cx.listener(|this, _, _, _| this.selecting = false))
             .on_mouse_down(
@@ -1345,7 +1345,9 @@ impl Render for TermView {
             .on_mouse_move(cx.listener(|this, e, _, cx| this.on_mouse_move(e, cx)))
             .on_mouse_up(MouseButton::Left, cx.listener(|this, e, _, cx| this.on_mouse_up(e, cx)))
             .on_scroll(cx.listener(|this, e, _, cx| this.on_wheel(e, cx)))
-            .when_some(self.hover.as_ref().and_then(|h| h.3.clone()), |d, tip| d.tooltip(crate::theme::tooltip(tip)))
+            .when_some(self.hover.as_ref().and_then(|h| h.3.clone()), |d, tip| {
+                d.tooltip(crate::ui::theme::tooltip(tip))
+            })
             .child(
                 canvas(
                     {
@@ -1385,7 +1387,7 @@ impl TermView {
         window.handle_input(&self.focus, ElementInputHandler::new(bounds, cx.entity()), cx);
         let theme = cx.theme();
         let (family, size) = self.prefs.font(theme);
-        let (background, foreground) = (crate::theme::code_background(cx), theme.foreground);
+        let (background, foreground) = (crate::ui::theme::code_background(cx), theme.foreground);
         let selection_bg = theme.selection;
         let content = self.term.renderable_content();
         let offset = content.display_offset as i32;
@@ -1663,7 +1665,7 @@ impl Run {
         cx: &mut App,
     ) {
         let (family, size, line_height, cell_width) = font;
-        let features = crate::theme::code_features(false);
+        let features = crate::ui::theme::code_features(false);
         for (row, col, text, style, wide) in std::mem::take(&mut self.done) {
             let font = Font {
                 family: family.clone(),
@@ -1724,7 +1726,7 @@ pub(crate) fn default_color(index: usize, cx: &App) -> Hsla {
             let v = 8 + (index as u32 - 232) * 10;
             gpui_kit::rgb(v << 16 | v << 8 | v).into()
         }
-        257 => crate::theme::code_background(cx),
+        257 => crate::ui::theme::code_background(cx),
         259..=266 => default_color(index - 259, cx).opacity(0.66),
         268 => theme.foreground.opacity(0.66),
         _ => theme.foreground,
@@ -2442,7 +2444,7 @@ impl TermPanel {
         let spawn: Spawn = Box::new(move |cols, rows, sink, cx| {
             backend.call(cx, move |host, w| async move {
                 // The host drops the shell and the project environment of an untrusted project.
-                let settings = crate::backend::effective_settings(&host, &w).terminal;
+                let settings = crate::app::backend::effective_settings(&host, &w).terminal;
                 let options = tab_options(&settings, &root, shell, dir, cols, rows);
                 let channel = Channel::new(move |chunk: String| sink.send(chunk));
                 ops::term::term_spawn(&host, &w, options, channel).await
@@ -2473,7 +2475,7 @@ impl TermPanel {
         let backend = self.backend.clone();
         let spawn: Spawn = Box::new(move |cols, rows, sink, cx| {
             backend.call_trusted(cx, move |host, w| async move {
-                let settings = crate::backend::effective_settings(&host, &w).terminal;
+                let settings = crate::app::backend::effective_settings(&host, &w).terminal;
                 let mut options = tab_options(&settings, &root, Some(program), Some(root.clone()), cols, rows);
                 (options.args, options.shell_integration) = (args, false);
                 let channel = Channel::new(move |chunk: String| sink.send(chunk));
@@ -2574,7 +2576,7 @@ impl TermPanel {
             view.check_files(Rc::new(move |path| files_backend.is_file(&links::join_path(&files_base, path))));
             view.completes_with(Rc::new(move |lookup, cx| complete(&complete_backend, complete_id.get(), lookup, cx)));
             view.on_link(Rc::new(move |link, cx| {
-                crate::run::open_link(link, &workspace, handle.get(), &link_backend, cwd.clone(), cx)
+                crate::exec::run::open_link(link, &workspace, handle.get(), &link_backend, cwd.clone(), cx)
             }));
             view
         });

@@ -7,9 +7,9 @@ mod steps;
 #[cfg(test)]
 mod tests;
 
-use crate::backend::BackendEvent;
-use crate::editor::DocView;
-use crate::lsp::{Intel, IntelEvent, Slot, pos_at};
+use crate::app::backend::BackendEvent;
+use crate::code::lsp::{Intel, IntelEvent, Slot, pos_at};
+use crate::edit::editor::DocView;
 use gpui_kit::component::input::{CodeActionProvider, EditorState, Rope};
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, IdeResult, Location, Severity};
@@ -211,7 +211,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
         }
         let asked = this.update(cx, |v, cx| {
             let text = v.text(cx);
-            let of = crate::pyintent::stamp(&text);
+            let of = crate::lang::py::pyintent::stamp(&text);
             let index = v.intel.read(cx).cucumber.clone();
             let task = provider.ask(&slot, text.len(), cx, |host, w, _, _| async move {
                 let sources = index.sources(&host, &w).await?;
@@ -232,7 +232,9 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
         let Ok((of, task)) = asked else { return };
         let Ok(found) = task.await else { return };
         this.update(cx, |v, cx| {
-            if crate::pyintent::stamp(&v.text(cx)) != of || (found.is_empty() && v.cucumber.found.1.is_empty()) {
+            if crate::lang::py::pyintent::stamp(&v.text(cx)) != of
+                || (found.is_empty() && v.cucumber.found.1.is_empty())
+            {
                 return;
             }
             let problems = found
@@ -352,20 +354,20 @@ impl CodeActionProvider for Fix {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
-        let of = crate::pyintent::stamp(&state.read(cx).text().to_string());
+        let of = crate::lang::py::pyintent::stamp(&state.read(cx).text().to_string());
         let view = self.view.clone();
         cx.spawn(async move |cx| {
             // Show Quick Fixes asks from inside the view's own update: it is read once that is over.
             let found = cx.update(|cx| {
                 let v = view.upgrade()?.read(cx);
-                let profile = crate::inspections::profile_of(&v.backend.effective());
+                let profile = crate::code::inspect::inspections::profile_of(&v.backend.effective());
                 let off = profile.get(INSPECTION).is_some_and(|o| o.enabled == Some(false));
                 (!off && v.cucumber.found.0 == of).then(|| v.cucumber.found.1.clone())
             });
             let here = found.into_iter().flatten().filter(|(s, _)| s.from <= range.end && range.start <= s.to);
             Ok(here
                 .map(|(step, _)| lsp_types::CodeAction {
-                    title: crate::locale::messages("Create step definition '{step}'", &[("step", &step.text)])
+                    title: crate::app::locale::messages("Create step definition '{step}'", &[("step", &step.text)])
                         .to_string(),
                     kind: Some(lsp_types::CodeActionKind::QUICKFIX),
                     is_preferred: Some(true),

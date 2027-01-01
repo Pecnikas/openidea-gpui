@@ -11,9 +11,9 @@ mod view;
 mod windows;
 mod wsl;
 
-use crate::backend::Backend;
-use crate::locale;
-use crate::workspace::Workspace;
+use crate::app::backend::Backend;
+use crate::app::locale;
+use crate::shell::workspace::Workspace;
 pub(crate) use client::check_trust;
 #[cfg(test)]
 pub(crate) use client::testing;
@@ -58,7 +58,7 @@ fn open_window(start: Option<Target>, cx: &mut App) -> Option<(AnyWindowHandle, 
     let height = px(if start.is_some() { 220. } else { 500. });
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(560.), height), cx))),
-        app_id: crate::titlebar::app_id(),
+        app_id: crate::shell::titlebar::app_id(),
         ..Default::default()
     };
     gpui_kit::open_window(options, cx, |window, cx| {
@@ -451,8 +451,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         cx.update(|cx| {
             gpui_kit::init(cx);
-            Backend::init(cx, crate::backend::Dirs::under(tmp.path())).unwrap();
-            crate::theme::init(cx);
+            Backend::init(cx, crate::app::backend::Dirs::under(tmp.path())).unwrap();
+            crate::ui::theme::init(cx);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
                 let dialog = cx.new(|cx| ConnectWindow::new(window, cx));
                 dialog.update(cx, |this, cx| {
@@ -478,8 +478,8 @@ mod tests {
         std::fs::write(folder.join(".devcontainer/devcontainer.json"), r#"{"image":"debian"}"#).unwrap();
         let (dialog, window) = cx.update(|cx| {
             gpui_kit::init(cx);
-            Backend::init(cx, crate::backend::Dirs::under(tmp.path())).unwrap();
-            crate::theme::init(cx);
+            Backend::init(cx, crate::app::backend::Dirs::under(tmp.path())).unwrap();
+            crate::ui::theme::init(cx);
             let (handle, dialog) = open_window(None, cx).unwrap();
             dialog.update(cx, |this, _| this.container = true);
             (dialog, handle)

@@ -2,9 +2,9 @@
 //! declares. The host reads the model and its bases (`nav_pydantic_check`); the warnings go to the problems
 //! of the file under their own inspection.
 
-use crate::backend::BackendEvent;
-use crate::editor::DocView;
-use crate::lsp::{Intel, Slot};
+use crate::app::backend::BackendEvent;
+use crate::code::lsp::{Intel, Slot};
+use crate::edit::editor::DocView;
 use gpui_kit::*;
 use ide_core::IdeEvent;
 use std::cell::RefCell;

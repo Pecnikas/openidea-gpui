@@ -87,7 +87,7 @@ impl Destinations {
             None => DestinationRow {
                 pin: pin.clone(),
                 usable: false,
-                state: crate::locale::text("Not connected").to_string(),
+                state: crate::app::locale::text("Not connected").to_string(),
             },
         });
         let others = |of: fn(&IosSimulator) -> bool| {
@@ -323,7 +323,7 @@ impl RunBar {
                         },
                     ));
                     for (title, rows) in state.ios.groups() {
-                        menu = menu.separator().label(crate::locale::text(title));
+                        menu = menu.separator().label(crate::app::locale::text(title));
                         for row in rows {
                             let (run, id) = (run.clone(), row.pin.udid.clone());
                             menu = menu.item(
@@ -339,7 +339,7 @@ impl RunBar {
                     menu = menu.separator();
                     for (title, act, pins) in state.ios.actions() {
                         let run = run.clone();
-                        menu = menu.submenu(crate::locale::text(title), window, cx, move |mut sub, _, _| {
+                        menu = menu.submenu(crate::app::locale::text(title), window, cx, move |mut sub, _, _| {
                             for pin in &pins {
                                 let (run, chosen) = (run.clone(), pin.clone());
                                 sub = sub.item(PopupMenuItem::new(pin.label()).on_click(move |_, _, cx| {
@@ -458,7 +458,7 @@ impl Run {
         };
         overlay.update(cx, |o, cx| {
             o.notify_with(
-                crate::prompt::Level::Warning,
+                crate::ui::prompt::Level::Warning,
                 message,
                 vec![(
                     label,
@@ -479,7 +479,7 @@ impl Run {
     fn check_xcode(&self, cx: &mut Context<Self>) {
         let key = self.key.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let enabled = crate::backend::effective_settings(&host, &w).build.xcode_index_build;
+            let enabled = crate::app::backend::effective_settings(&host, &w).build.xcode_index_build;
             let mut step = setup_step(ops::xcode_bsp::xcode_bsp_setup(&host, &w).await?, enabled);
             if let Setup::Generate(tool, container) = step {
                 ops::xcode_bsp::xcode_bsp_generate(&host, &w, tool, container).await?;
@@ -679,7 +679,11 @@ impl Run {
             }
             let prompt = Prompt {
                 title: "Delete DerivedData".into(),
-                body: crate::locale::message("Move these folders to the Trash?\n{paths}", "paths", &paths.join("\n")),
+                body: crate::app::locale::message(
+                    "Move these folders to the Trash?\n{paths}",
+                    "paths",
+                    &paths.join("\n"),
+                ),
                 input: None,
                 choices: vec![
                     Choice::new("Move to Trash", move |_, _, cx| {
@@ -826,7 +830,7 @@ mod tests {
         }
         assert_eq!(KINDS.contains(&"xcode"), cfg!(target_os = "macos"));
         assert_eq!(runtypes::type_for("xcode").is_some(), cfg!(target_os = "macos"));
-        let actions = crate::keymap::keymap_actions();
+        let actions = crate::shell::keymap::keymap_actions();
         for name in [
             "xcode.cleanBuildFolder",
             "xcode.deleteDerivedData",

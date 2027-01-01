@@ -1,9 +1,9 @@
 //! `language=` comments (`ide_language`'s `langcomment.rs`) in the editor: the list Inject Language picks from, and the
 //! completion of the id in the comment.
 
-use crate::actions::{Out, Sel};
-use crate::chooser::{Item, Picked};
-use crate::editor::DocView;
+use crate::edit::actions::{Out, Sel};
+use crate::edit::editor::DocView;
+use crate::ui::chooser::{Item, Picked};
 use gpui_kit::component::input::Rope;
 use gpui_kit::*;
 use ide_core::LanguageId;
@@ -16,12 +16,15 @@ pub(crate) fn complete(
     language: &str,
     text: &Rope,
     offset: usize,
-) -> Option<(Range<usize>, Vec<crate::compose::Item>)> {
-    if !ide_language::takes_language_comments(language) || !crate::lsp::line_before(text, offset).contains("language") {
+) -> Option<(Range<usize>, Vec<crate::infra::compose::Item>)> {
+    if !ide_language::takes_language_comments(language)
+        || !crate::code::lsp::line_before(text, offset).contains("language")
+    {
         return None;
     }
     let from = host.syntax().language_id_at(&LanguageId::new(language), &text.to_string(), offset)?;
-    let item = |id: &&str| crate::compose::Item { label: (*id).to_owned(), insert: (*id).to_owned(), detail: "" };
+    let item =
+        |id: &&str| crate::infra::compose::Item { label: (*id).to_owned(), insert: (*id).to_owned(), detail: "" };
     Some((from..offset, INJECTED_LANGUAGES.iter().map(item).collect()))
 }
 
@@ -29,7 +32,7 @@ pub(crate) fn complete(
 pub(crate) fn choose(window: &mut Window, cx: &mut Context<DocView>) {
     let view = cx.entity();
     window.defer(cx, move |window, cx| {
-        let Some(ws) = crate::workspace::Workspace::of_window(window, cx) else { return };
+        let Some(ws) = crate::shell::workspace::Workspace::of_window(window, cx) else { return };
         let chooser = ws.read(cx).chooser().clone();
         let items = INJECTED_LANGUAGES.iter().map(|id| Item::new(*id).any_case()).collect();
         let pick = move |picked: Picked, window: &mut Window, cx: &mut App| {
@@ -49,5 +52,5 @@ fn inject(view: &mut DocView, id: &str, window: &mut Window, cx: &mut Context<Do
     let language = LanguageId::new(&view.language);
     let Some(change) = view.backend.host.syntax().inject_language(&language, &text, caret, id) else { return };
     let out = Out { edits: change.edits, sels: vec![Sel::caret(change.caret)] };
-    view.state.update(cx, |s, cx| crate::actions::apply(s, out, window, cx));
+    view.state.update(cx, |s, cx| crate::edit::actions::apply(s, out, window, cx));
 }

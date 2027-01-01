@@ -4,9 +4,9 @@
 //! the index and working tree separately and Commit takes the index as-is.
 
 use super::{CommitRequest, Git, GitEvent, RepoState, Staging, list_of, message};
-use crate::ctxpop::{self, Row as MenuRow};
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::ui::ctxpop::{self, Row as MenuRow};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -63,7 +63,7 @@ pub(crate) struct ChangesDrag {
 
 impl Render for ChangesDrag {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::tree::drag_label(&self.label, cx)
+        crate::project::tree::drag_label(&self.label, cx)
     }
 }
 
@@ -212,13 +212,13 @@ pub fn message_problems(text: &str, c: &ide_core::workflow_settings::CommitSetti
     let Some(subject) = lines.first() else { return found };
     let len = |l: &str| l.encode_utf16().count();
     if c.limit_subject && c.subject_limit > 0 && len(subject) > c.subject_limit as usize {
-        found.push(crate::locale::messages(
+        found.push(crate::app::locale::messages(
             "Subject is {length} characters long; the limit is {limit}",
             &[("length", &len(subject).to_string()), ("limit", &c.subject_limit.to_string())],
         ));
     }
     if c.blank_line_after_subject && lines.get(1).is_some_and(|l| !l.trim().is_empty()) {
-        found.push(crate::locale::text("Leave a blank line between the subject and the body").to_string());
+        found.push(crate::app::locale::text("Leave a blank line between the subject and the body").to_string());
     }
     if c.limit_body && c.body_limit > 0 {
         let long: Vec<usize> = lines
@@ -230,11 +230,11 @@ pub fn message_problems(text: &str, c: &ide_core::workflow_settings::CommitSetti
             .collect();
         match long.as_slice() {
             [] => {}
-            [one] => found.push(crate::locale::messages(
+            [one] => found.push(crate::app::locale::messages(
                 "Line {line} is longer than {limit} characters",
                 &[("line", &one.to_string()), ("limit", &c.body_limit.to_string())],
             )),
-            more => found.push(crate::locale::messages(
+            more => found.push(crate::app::locale::messages(
                 "{count} body lines are longer than {limit} characters",
                 &[("count", &more.len().to_string()), ("limit", &c.body_limit.to_string())],
             )),
@@ -245,9 +245,9 @@ pub fn message_problems(text: &str, c: &ide_core::workflow_settings::CommitSetti
 
 pub(super) fn file_count(n: usize) -> String {
     if n == 1 {
-        crate::locale::text("1 file").to_string()
+        crate::app::locale::text("1 file").to_string()
     } else {
-        crate::locale::message("{n} files", "n", &n.to_string())
+        crate::app::locale::message("{n} files", "n", &n.to_string())
     }
 }
 
@@ -339,11 +339,11 @@ struct Generating {
 }
 
 impl CommitPanel {
-    fn sign_off_default(backend: &crate::backend::Backend) -> bool {
+    fn sign_off_default(backend: &crate::app::backend::Backend) -> bool {
         backend.effective().vcs.git.sign_off
     }
 
-    fn agent_button_shown(backend: &crate::backend::Backend) -> bool {
+    fn agent_button_shown(backend: &crate::app::backend::Backend) -> bool {
         backend.effective().vcs.commit.agent_button
     }
 
@@ -353,8 +353,10 @@ impl CommitPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let message = cx.new(|cx| TextareaState::new(window, cx).placeholder(crate::locale::text("Commit message")));
-        let author = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Author: Name <email>")));
+        let message =
+            cx.new(|cx| TextareaState::new(window, cx).placeholder(crate::app::locale::text("Commit message")));
+        let author =
+            cx.new(|cx| InputState::new(window, cx).placeholder(crate::app::locale::text("Author: Name <email>")));
         let backend = git.read(cx).backend().clone();
         let sign_off = Self::sign_off_default(&backend);
         let agent_button = Self::agent_button_shown(&backend);
@@ -375,8 +377,8 @@ impl CommitPanel {
                 _ => {}
             }),
             // Settings › Version Control › Git: the Sign-off default follows the setting.
-            cx.subscribe(&backend.events, |this, _, event: &crate::backend::BackendEvent, cx| {
-                if let crate::backend::BackendEvent::Ide(ide_core::IdeEvent::SettingsChanged { .. }) = event {
+            cx.subscribe(&backend.events, |this, _, event: &crate::app::backend::BackendEvent, cx| {
+                if let crate::app::backend::BackendEvent::Ide(ide_core::IdeEvent::SettingsChanged { .. }) = event {
                     let backend = this.git.read(cx).backend().clone();
                     let default = Self::sign_off_default(&backend);
                     // Only a change of the default itself resets the choice made for the pending commit.
@@ -507,16 +509,16 @@ impl CommitPanel {
             .px_2()
             .child(tab(
                 "commit-tab-commit",
-                crate::locale::text_in_context("tab", "Commit").to_string(),
+                crate::app::locale::text_in_context("tab", "Commit").to_string(),
                 CommitTab::Commit,
                 cx,
             ))
             .child(tab(
                 "commit-tab-shelf",
                 if shelves > 0 {
-                    crate::locale::message("Shelf {count}", "count", &shelves.to_string())
+                    crate::app::locale::message("Shelf {count}", "count", &shelves.to_string())
                 } else {
-                    crate::locale::text("Shelf").to_string()
+                    crate::app::locale::text("Shelf").to_string()
                 },
                 CommitTab::Shelf,
                 cx,
@@ -525,9 +527,9 @@ impl CommitPanel {
                 tab(
                     "commit-tab-stash",
                     if stashes > 0 {
-                        crate::locale::message("Stash {count}", "count", &stashes.to_string())
+                        crate::app::locale::message("Stash {count}", "count", &stashes.to_string())
                     } else {
-                        crate::locale::text_in_context("tab", "Stash").to_string()
+                        crate::app::locale::text_in_context("tab", "Stash").to_string()
                     },
                     CommitTab::Stash,
                     cx,
@@ -710,16 +712,16 @@ impl CommitPanel {
         let panel = cx.entity();
         let warning = "This commit message was loaded from {sources}. Amending with it replaces the last commit message in {targets}.";
         let instead = "To load the message of {targets} instead, cancel, then clear and select Amend again.";
-        let prompt = crate::prompt::Prompt {
-            title: crate::locale::text("Commit Message from Another Repository").to_string(),
+        let prompt = crate::ui::prompt::Prompt {
+            title: crate::app::locale::text("Commit Message from Another Repository").to_string(),
             body: format!(
                 "{}\n\n{}",
-                crate::locale::messages(warning, &[("sources", &sources), ("targets", &names)]),
-                crate::locale::message(instead, "targets", &names)
+                crate::app::locale::messages(warning, &[("sources", &sources), ("targets", &names)]),
+                crate::app::locale::message(instead, "targets", &names)
             ),
             input: None,
             choices: vec![
-                crate::prompt::Choice::new("Amend Anyway", move |_, window, cx| {
+                crate::ui::prompt::Choice::new("Amend Anyway", move |_, window, cx| {
                     panel.update(cx, |p, cx| {
                         // A refresh meanwhile may have ended Amend or changed what it goes to.
                         let same =
@@ -727,11 +729,12 @@ impl CommitPanel {
                         if same {
                             return p.commit_now(push, window, cx);
                         }
-                        let text = crate::locale::text("The repository for the amend target has changed.").to_string();
-                        p.workspace.update(cx, |w, cx| w.notify(crate::prompt::Level::Warning, text, cx)).ok();
+                        let text =
+                            crate::app::locale::text("The repository for the amend target has changed.").to_string();
+                        p.workspace.update(cx, |w, cx| w.notify(crate::ui::prompt::Level::Warning, text, cx)).ok();
                     })
                 }),
-                crate::prompt::Choice::cancel(),
+                crate::ui::prompt::Choice::cancel(),
             ],
         };
         if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
@@ -813,14 +816,18 @@ impl CommitPanel {
                         return;
                     }
                     Ok(_) => (
-                        crate::prompt::Level::Info,
-                        crate::locale::text("Commit message not replaced: the message was edited meanwhile")
+                        crate::ui::prompt::Level::Info,
+                        crate::app::locale::text("Commit message not replaced: the message was edited meanwhile")
                             .to_string(),
                     ),
                     Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => return cx.notify(),
                     Err(e) => (
-                        crate::prompt::Level::Error,
-                        crate::locale::message("Couldn't generate the commit message: {error}", "error", &e.message),
+                        crate::ui::prompt::Level::Error,
+                        crate::app::locale::message(
+                            "Couldn't generate the commit message: {error}",
+                            "error",
+                            &e.message,
+                        ),
                     ),
                 };
                 if let Some(ws) = this.workspace.upgrade() {
@@ -1127,9 +1134,12 @@ impl CommitPanel {
         }
         if let Some(busy) = self.git.read(cx).busy.clone() {
             if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
-                let text =
-                    crate::locale::message("{busy} Try again when it finishes.", "busy", &crate::locale::text(&busy));
-                overlay.update(cx, |o, cx| o.notify(crate::prompt::Level::Warning, text, cx));
+                let text = crate::app::locale::message(
+                    "{busy} Try again when it finishes.",
+                    "busy",
+                    &crate::app::locale::text(&busy),
+                );
+                overlay.update(cx, |o, cx| o.notify(crate::ui::prompt::Level::Warning, text, cx));
             }
             return;
         }
@@ -1433,12 +1443,12 @@ impl CommitPanel {
             }
             cmd::ASSOCIATED_APP => {
                 for path in self.selected_files(menu.staging) {
-                    if let Err(e) = crate::tree::open_with_system(&path, cx) {
-                        let text = crate::locale::messages(
+                    if let Err(e) = crate::project::tree::open_with_system(&path, cx) {
+                        let text = crate::app::locale::messages(
                             "Cannot open {file} with its application: {error}",
                             &[("file", &path.display().to_string()), ("error", &e.to_string())],
                         );
-                        self.workspace.update(cx, |w, cx| w.notify(crate::prompt::Level::Error, text, cx)).ok();
+                        self.workspace.update(cx, |w, cx| w.notify(crate::ui::prompt::Level::Error, text, cx)).ok();
                         break;
                     }
                 }
@@ -1521,12 +1531,12 @@ impl CommitPanel {
         cx: &mut Context<Self>,
     ) {
         let git = self.git.clone();
-        let prompt = crate::prompt::Prompt {
+        let prompt = crate::ui::prompt::Prompt {
             title: title.to_owned(),
             body: String::new(),
             input: Some(name),
             choices: vec![
-                crate::prompt::Choice::new("OK", move |text, _, cx| {
+                crate::ui::prompt::Choice::new("OK", move |text, _, cx| {
                     let name = text.unwrap_or_default().trim().to_owned();
                     if name.is_empty() {
                         return;
@@ -1547,7 +1557,7 @@ impl CommitPanel {
                     });
                 })
                 .primary(),
-                crate::prompt::Choice::cancel(),
+                crate::ui::prompt::Choice::cancel(),
             ],
         };
         if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
@@ -1589,11 +1599,11 @@ impl CommitPanel {
         let (label, hint, tone, sel) = match &row.item {
             Item::List { id, name, active } => {
                 let shown = if id == UNVERSIONED || id == "staged" || id == "unstaged" {
-                    crate::locale::text(name).to_string()
+                    crate::app::locale::text(name).to_string()
                 } else {
                     name.clone()
                 };
-                let text = if *active { crate::locale::message("{name} (active)", "name", &shown) } else { shown };
+                let text = if *active { crate::app::locale::message("{name} (active)", "name", &shown) } else { shown };
                 (text, file_count(row.files.len()), p.fg_strong, format!("commit-group-{name}"))
             }
             Item::Dir { name } => (name.clone(), file_count(row.files.len()), p.fg, format!("commit-dir-{name}")),
@@ -1619,9 +1629,9 @@ impl CommitPanel {
                 let mut hint = dir.map(|d| d.display().to_string()).unwrap_or_default();
                 if git.is_submodule(path) {
                     hint = if hint.is_empty() {
-                        crate::locale::text("submodule").to_string()
+                        crate::app::locale::text("submodule").to_string()
                     } else {
-                        crate::locale::message("{hint} \u{b7} submodule", "hint", &hint)
+                        crate::app::locale::message("{hint} \u{b7} submodule", "hint", &hint)
                     };
                 } else if let Some(repo) = git.repository_of(path) {
                     hint = if hint.is_empty() { repo } else { format!("{repo}/{hint}") };
@@ -1637,9 +1647,11 @@ impl CommitPanel {
         };
         let icon = match &row.item {
             Item::File { path, .. } => {
-                crate::icons::file_icon(&path.file_name().unwrap_or_default().to_string_lossy(), metrics::ICON, cx)
+                crate::ui::icons::file_icon(&path.file_name().unwrap_or_default().to_string_lossy(), metrics::ICON, cx)
             }
-            _ => crate::icons::icon(if row.collapsed { "chevron-right" } else { "chevron-down" }, metrics::ICON, cx),
+            _ => {
+                crate::ui::icons::icon(if row.collapsed { "chevron-right" } else { "chevron-down" }, metrics::ICON, cx)
+            }
         };
         let (click_key, menu_key, check_key) = (key.clone(), key.clone(), key.clone());
         let action = if row.staging == Staging::All {
@@ -1664,7 +1676,7 @@ impl CommitPanel {
                 .tooltip(theme::tooltip(label))
                 .rounded(metrics::TAB_RADIUS)
                 .hover(|d| d.bg(p.toolbar_hover))
-                .child(crate::icons::icon(icon, metrics::ICON, cx))
+                .child(crate::ui::icons::icon(icon, metrics::ICON, cx))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
                     this.toggle_row(&check_key, cx);
@@ -1827,16 +1839,16 @@ impl CommitPanel {
         let git = self.git.read(cx);
         let conflicts = git.changes.iter().filter(|c| c.unstaged == Some(ChangeKind::Conflicted)).count();
         let text = match git.branch_name() {
-            Some(b) => crate::locale::message("Merging into '{branch}'", "branch", b),
-            None => crate::locale::text("Merging").to_string(),
+            Some(b) => crate::app::locale::message("Merging into '{branch}'", "branch", b),
+            None => crate::app::locale::text("Merging").to_string(),
         };
         let text = if conflicts > 0 {
-            crate::locale::messages(
+            crate::app::locale::messages(
                 "{text} \u{b7} {count} conflicts",
                 &[("text", &text), ("count", &conflicts.to_string())],
             )
         } else {
-            crate::locale::message("{text} \u{b7} commit to conclude", "text", &text)
+            crate::app::locale::message("{text} \u{b7} commit to conclude", "text", &text)
         };
         div()
             .id("commit-merge-banner")
@@ -1854,11 +1866,17 @@ impl CommitPanel {
             .border_color(p.border)
             .text_size(metrics::fs_small())
             .child(div().flex_auto().max_w_full().child(text))
-            .child(div().debug_selector(|| "commit-abort-merge".to_owned()).child(
-                Button::new("commit-abort-merge").ghost().small().label(crate::locale::text("Abort Merge")).on_click(
-                    cx.listener(|this, _, window, cx| this.git.update(cx, |g, cx| g.abort_merge(window, cx))),
+            .child(
+                div().debug_selector(|| "commit-abort-merge".to_owned()).child(
+                    Button::new("commit-abort-merge")
+                        .ghost()
+                        .small()
+                        .label(crate::app::locale::text("Abort Merge"))
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.git.update(cx, |g, cx| g.abort_merge(window, cx))),
+                        ),
                 ),
-            ))
+            )
     }
 
     /// The rebase that stopped on a conflict or to edit a commit: Continue, Skip or Abort.
@@ -1867,20 +1885,20 @@ impl CommitPanel {
         let git = self.git.read(cx);
         let conflicts = git.changes.iter().filter(|c| c.unstaged == Some(ChangeKind::Conflicted)).count();
         let text = match git.branch_name() {
-            Some(b) => crate::locale::message("Rebasing '{branch}'", "branch", b),
-            None => crate::locale::text("Rebasing").to_string(),
+            Some(b) => crate::app::locale::message("Rebasing '{branch}'", "branch", b),
+            None => crate::app::locale::text("Rebasing").to_string(),
         };
         let text = if conflicts > 0 {
-            crate::locale::messages(
+            crate::app::locale::messages(
                 "{text} \u{b7} {count} conflicts",
                 &[("text", &text), ("count", &conflicts.to_string())],
             )
         } else {
-            crate::locale::message("{text} \u{b7} stopped", "text", &text)
+            crate::app::locale::message("{text} \u{b7} stopped", "text", &text)
         };
         let step = |id: &'static str, label: &'static str, op: fn() -> GitOperation| {
             div().debug_selector(move || id.to_owned()).child(
-                Button::new(id).ghost().small().label(crate::locale::text(label)).on_click(cx.listener(
+                Button::new(id).ghost().small().label(crate::app::locale::text(label)).on_click(cx.listener(
                     move |this, _, window, cx| this.git.update(cx, |g, cx| g.confirm_rebase_step(op(), window, cx)),
                 )),
             )
@@ -1949,7 +1967,7 @@ impl CommitPanel {
                 Button::new(id)
                     .small()
                     .when(!push, |b| b.primary())
-                    .label(crate::locale::text(label))
+                    .label(crate::app::locale::text(label))
                     .disabled(block.is_some())
                     .on_click(cx.listener(move |this, _, window, cx| this.commit_then(push, window, cx))),
             )
@@ -1968,7 +1986,7 @@ impl CommitPanel {
                 div()
                     .debug_selector(move || format!("commit-message-problem-{i}"))
                     .text_size(metrics::fs_small())
-                    .text_color(crate::theme::palette(cx).warning)
+                    .text_color(crate::ui::theme::palette(cx).warning)
                     .child(problem)
             }))
             .when(long_body(&text, &self.settings.commit), |d| {
@@ -1978,8 +1996,8 @@ impl CommitPanel {
                             Button::new("commit-reformat")
                                 .ghost()
                                 .small()
-                                .label(crate::locale::text("Reformat"))
-                                .tooltip(crate::locale::text("Reformat Commit Message"))
+                                .label(crate::app::locale::text("Reformat"))
+                                .tooltip(crate::app::locale::text("Reformat Commit Message"))
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.reformat_message(window, cx);
                                     this.focus_message(window, cx);
@@ -1989,7 +2007,7 @@ impl CommitPanel {
                 )
             })
             .children(self.workspace.upgrade().and_then(|w| {
-                crate::gitlab::references::reference_row("git-commit-references", &text, w.read(cx).gitlab(), cx)
+                crate::vcs::gitlab::references::reference_row("git-commit-references", &text, w.read(cx).gitlab(), cx)
             }))
             .child(
                 div()
@@ -2002,7 +2020,7 @@ impl CommitPanel {
                         d.child(
                             div().debug_selector(|| "git-amend".to_owned()).child(
                                 Checkbox::new("git-amend")
-                                    .label(crate::locale::text("Amend"))
+                                    .label(crate::app::locale::text("Amend"))
                                     .checked(self.amend)
                                     .on_click(cx.listener(|this, checked: &bool, window, cx| {
                                         this.set_amend(*checked, window, cx)
@@ -2029,7 +2047,7 @@ impl CommitPanel {
                             Button::new("commit-history-toggle")
                                 .ghost()
                                 .small()
-                                .label(crate::locale::text("History"))
+                                .label(crate::app::locale::text("History"))
                                 .disabled(git.history.is_empty())
                                 .selected(self.history_open)
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx))),
@@ -2041,7 +2059,7 @@ impl CommitPanel {
                                 Button::new("commit-options-toggle")
                                     .ghost()
                                     .small()
-                                    .label(crate::locale::text("Options"))
+                                    .label(crate::app::locale::text("Options"))
                                     .selected(self.options_open)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.options_open = !this.options_open;
@@ -2062,17 +2080,16 @@ impl CommitPanel {
                         .text_sm()
                         .text_color(theme.muted_foreground)
                         .child(
-                            div()
-                                .flex_1()
-                                .truncate()
-                                .child(crate::locale::text("Generating the commit message with the agent\u{2026}")),
+                            div().flex_1().truncate().child(crate::app::locale::text(
+                                "Generating the commit message with the agent\u{2026}",
+                            )),
                         )
                         .child(
                             div().debug_selector(|| "commit-generate-cancel".to_owned()).child(
                                 Button::new("commit-generate-cancel")
                                     .ghost()
                                     .small()
-                                    .label(crate::locale::text("Cancel"))
+                                    .label(crate::app::locale::text("Cancel"))
                                     .on_click(cx.listener(|this, _, _, cx| this.cancel_generation(cx))),
                             ),
                         ),
@@ -2092,7 +2109,7 @@ impl CommitPanel {
                                 .child(
                                     div().debug_selector(|| "commit-sign-off".to_owned()).child(
                                         Checkbox::new("commit-sign-off")
-                                            .label(crate::locale::text("Sign-off commit"))
+                                            .label(crate::app::locale::text("Sign-off commit"))
                                             .checked(self.sign_off)
                                             .on_click(cx.listener(|this, on: &bool, _, cx| {
                                                 this.sign_off = *on;
@@ -2103,7 +2120,7 @@ impl CommitPanel {
                                 .child(
                                     div().debug_selector(|| "commit-hooks".to_owned()).child(
                                         Checkbox::new("commit-hooks")
-                                            .label(crate::locale::text("Run Git hooks"))
+                                            .label(crate::app::locale::text("Run Git hooks"))
                                             .checked(self.hooks)
                                             .on_click(cx.listener(|this, on: &bool, _, cx| {
                                                 this.hooks = *on;
@@ -2124,11 +2141,9 @@ impl CommitPanel {
                     .child(button("commit-button", "Commit", false))
                     .when(!svn, |d| d.child(button("commit-push-button", "Commit and Push", true))),
             )
-            .children(
-                block.map(|reason| {
-                    div().text_sm().text_color(theme.muted_foreground).child(crate::locale::text(reason))
-                }),
-            )
+            .children(block.map(|reason| {
+                div().text_sm().text_color(theme.muted_foreground).child(crate::app::locale::text(reason))
+            }))
             .children(git.busy.clone().map(|b| {
                 div()
                     .flex()
@@ -2136,13 +2151,23 @@ impl CommitPanel {
                     .items_center()
                     .gap_2()
                     .text_sm()
-                    .child(div().flex_1().truncate().child(format!("{} {}", crate::locale::text(&b), git.progress)))
+                    .child(div().flex_1().truncate().child(format!(
+                        "{} {}",
+                        crate::app::locale::text(&b),
+                        git.progress
+                    )))
                     .when(git.committing(), |d| {
-                        d.child(div().debug_selector(|| "commit-cancel".to_owned()).child(
-                            Button::new("commit-cancel").ghost().small().label(crate::locale::text("Cancel")).on_click(
-                                cx.listener(|this, _, _, cx| this.git.update(cx, |g, cx| g.cancel_commit(cx))),
+                        d.child(
+                            div().debug_selector(|| "commit-cancel".to_owned()).child(
+                                Button::new("commit-cancel")
+                                    .ghost()
+                                    .small()
+                                    .label(crate::app::locale::text("Cancel"))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.git.update(cx, |g, cx| g.cancel_commit(cx))),
+                                    ),
                             ),
-                        ))
+                        )
                     })
             }))
             .when(!git.output.is_empty(), |d| {
@@ -2179,7 +2204,7 @@ impl Focusable for CommitPanel {
 
 impl Render for CommitPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::vim::tick_message(&self.message, window, cx);
+        crate::edit::vim::tick_message(&self.message, window, cx);
         self.git.update(cx, |g, cx| g.sync(cx));
         let (repo, busy) = {
             let g = self.git.read(cx);
@@ -2191,7 +2216,7 @@ impl Render for CommitPanel {
             return root
                 .p_3()
                 .gap_2()
-                .child(crate::locale::text("This project is not a git repository."))
+                .child(crate::app::locale::text("This project is not a git repository."))
                 .child(
                     div()
                         .flex()
@@ -2202,17 +2227,17 @@ impl Render for CommitPanel {
                             Button::new("commit-init")
                                 .primary()
                                 .small()
-                                .label(crate::locale::text("Initialize repository"))
+                                .label(crate::app::locale::text("Initialize repository"))
                                 .disabled(busy)
                                 .on_click(move |_, _, cx| git.update(cx, |g, cx| g.init_repository(cx))),
                         )
                         .child(
                             Button::new("commit-share")
                                 .small()
-                                .label(crate::locale::text("Share Project on GitHub\u{2026}"))
+                                .label(crate::app::locale::text("Share Project on GitHub\u{2026}"))
                                 .disabled(busy)
                                 .on_click(|_, window, cx| {
-                                    window.dispatch_action(Box::new(crate::menus::GitShareGitHub), cx)
+                                    window.dispatch_action(Box::new(crate::shell::menus::GitShareGitHub), cx)
                                 }),
                         ),
                 )
@@ -2328,7 +2353,7 @@ impl Render for CommitPanel {
                     .flex_col()
                     .child(list)
                     .when(empty, |d| {
-                        d.child(div().p_2().text_color(p.fg_muted).child(crate::locale::text("No changes")))
+                        d.child(div().p_2().text_color(p.fg_muted).child(crate::app::locale::text("No changes")))
                     }),
             )
             .children(self.git.read(cx).merging().then(|| self.merge_banner(cx)))
@@ -2355,7 +2380,7 @@ pub(crate) fn tool(id: &'static str, name: &'static str, tip: &'static str, on: 
         .when(on, |d| d.bg(p.selected))
         .hover(|d| d.bg(p.toolbar_hover))
         .tooltip(theme::tooltip(tip))
-        .child(crate::icons::icon(name, metrics::ICON, cx))
+        .child(crate::ui::icons::icon(name, metrics::ICON, cx))
 }
 
 #[cfg(test)]

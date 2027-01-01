@@ -7,8 +7,8 @@ use common::{Rig, rig_fake_with};
 use gpui_kit::TestAppContext;
 use ide_core::IdeEvent;
 use ide_core::event::NotifyLevel;
-use ide_gpui::backend::Backend;
-use ide_gpui::targets::{Kind, Target};
+use ide_gpui::app::backend::Backend;
+use ide_gpui::exec::targets::{Kind, Target};
 use ide_host::ops;
 use ide_run::OutputChunk;
 use std::path::Path;
@@ -109,7 +109,8 @@ fn a_gutter_gradle_test_runs_on_the_jdk_gradle_supports(cx: &mut TestAppContext)
     ide_sdk::java::rescan_jdks();
     let project = rig.project();
     let target = Target { row: 0, kind: Kind::Test, name: "t".into(), path: vec!["MoneyTest".into(), "t".into()] };
-    let config = ide_gpui::targets::config(&target, &project.join("src/MoneyTest.kt"), "src/MoneyTest.kt").unwrap();
+    let config =
+        ide_gpui::exec::targets::config(&target, &project.join("src/MoneyTest.kt"), "src/MoneyTest.kt").unwrap();
     assert_eq!(config.kind, "gradle");
 
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
@@ -174,7 +175,8 @@ fn a_toolchain_the_build_asks_for_is_offered_and_gradle_sees_the_app_jdks(cx: &m
 
     let project = rig.project();
     let target = Target { row: 0, kind: Kind::Test, name: "t".into(), path: vec!["MoneyTest".into(), "t".into()] };
-    let mut config = ide_gpui::targets::config(&target, &project.join("src/MoneyTest.kt"), "src/MoneyTest.kt").unwrap();
+    let mut config =
+        ide_gpui::exec::targets::config(&target, &project.join("src/MoneyTest.kt"), "src/MoneyTest.kt").unwrap();
     ide_sdk::apply::apply_to_run_configs_in(std::slice::from_mut(&mut config), &project, None, &Default::default());
     let jdk = dunce::canonicalize(&data).unwrap().join("tools").join("jdks").join("jdk-8");
     assert!(config.args.iter().any(|a| a.starts_with("-Porg.gradle.java.installations.fromEnv=")), "{:?}", config.args);
@@ -219,9 +221,9 @@ fn a_gutter_run_in_a_module_uses_the_wrapper_of_the_build(cx: &mut TestAppContex
     let project = rig.project();
     std::fs::write(project.join("feature/billing/build.gradle.kts"), "").unwrap();
     let rel = "feature/billing/src/test/kotlin/MoneyTest.kt";
-    let found = ide_gpui::targets::find(rel, "class MoneyTest {\n  @Test fun adds() {}\n}\n");
+    let found = ide_gpui::exec::targets::find(rel, "class MoneyTest {\n  @Test fun adds() {}\n}\n");
     let test = found.iter().find(|t| t.kind == Kind::Test).unwrap();
-    let config = ide_gpui::targets::config(test, &project.join(rel), rel).unwrap();
+    let config = ide_gpui::exec::targets::config(test, &project.join(rel), rel).unwrap();
 
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let out = Arc::new(Mutex::new(String::new()));

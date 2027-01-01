@@ -1,9 +1,9 @@
 //! Editor › General, Code Completion, Font, Color Scheme, Inlay Hints and Natural Languages › Spelling
 //! (web: `pages/editor/general.tsx`, `font.tsx`, `colorScheme.tsx`, `InlayHintsPanel.tsx`, `spelling.tsx`).
 
-use crate::settings::rows::{Codec, Column, rows_with};
-use crate::settings::{Opt, PageSpec, Section, groups};
-use crate::viewopts::MAX_SCROLL_OFFSET;
+use crate::config::settings::rows::{Codec, Column, rows_with};
+use crate::config::settings::{Opt, PageSpec, Section, groups};
+use crate::shell::viewopts::MAX_SCROLL_OFFSET;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::{App, IntoElement as _, ParentElement as _, Styled as _, div};
@@ -76,7 +76,7 @@ fn gutter_icon(group: &'static str, label: &'static str) -> Opt {
         let shown = !off(draft.read(cx).get(KEY, page)).iter().any(|g| g == group);
         let draft = draft.clone();
         Checkbox::new(group)
-            .label(crate::locale::text(label))
+            .label(crate::app::locale::text(label))
             .checked(shown)
             .on_click(move |on: &bool, _, cx| {
                 draft.update(cx, |d, cx| {
@@ -93,15 +93,15 @@ fn gutter_icon(group: &'static str, label: &'static str) -> Opt {
 }
 
 fn schemes(cx: &App) -> Vec<(gpui_kit::SharedString, gpui_kit::SharedString)> {
-    let mut out = vec![(crate::theme::THEME_SCHEME.into(), "Same as the IDE theme".into())];
-    out.extend(crate::theme::BUILTIN_THEMES.iter().map(|(id, label, _)| ((*id).into(), (*label).into())));
-    out.extend(crate::theme::plugin_schemes(cx).into_iter().map(|(id, name)| (id.into(), name.into())));
+    let mut out = vec![(crate::ui::theme::THEME_SCHEME.into(), "Same as the IDE theme".into())];
+    out.extend(crate::ui::theme::BUILTIN_THEMES.iter().map(|(id, label, _)| ((*id).into(), (*label).into())));
+    out.extend(crate::ui::theme::plugin_schemes(cx).into_iter().map(|(id, name)| (id.into(), name.into())));
     out
 }
 
 pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
-    let font = crate::backend::Backend::settings(cx).map(|s| s.editor.font_family).unwrap_or_default();
-    let fonts = super::font_families(cx, &[crate::theme::CODE_FONT, &font]);
+    let font = crate::app::backend::Backend::settings(cx).map(|s| s.editor.font_family).unwrap_or_default();
+    let fonts = super::font_families(cx, &[crate::ui::theme::CODE_FONT, &font]);
     vec![
         PageSpec::new("editor.general", groups::EDITOR, "General")
             .order(0)
@@ -164,12 +164,12 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
             .section(Section::new(
                 "Gutter Icons",
                 vec![
-                    gutter_icon(crate::decor::SPRING_REQUESTS, "Spring request mappings"),
-                    gutter_icon(crate::decor::KTOR_ROUTES, "Ktor routes"),
-                    gutter_icon(crate::decor::KOIN_LINKS, "Koin definitions and requests"),
-                    gutter_icon(crate::decor::AXUM_ROUTES, "Axum routes"),
-                    gutter_icon(crate::decor::PYTHON_ROUTES, "Python web routes"),
-                    gutter_icon(crate::decor::SUSPEND_CALLS, "Kotlin suspend calls"),
+                    gutter_icon(crate::edit::paint::decor::SPRING_REQUESTS, "Spring request mappings"),
+                    gutter_icon(crate::edit::paint::decor::KTOR_ROUTES, "Ktor routes"),
+                    gutter_icon(crate::edit::paint::decor::KOIN_LINKS, "Koin definitions and requests"),
+                    gutter_icon(crate::edit::paint::decor::AXUM_ROUTES, "Axum routes"),
+                    gutter_icon(crate::edit::paint::decor::PYTHON_ROUTES, "Python web routes"),
+                    gutter_icon(crate::edit::paint::decor::SUSPEND_CALLS, "Kotlin suspend calls"),
                 ],
             ))
             .section(Section::new(
@@ -271,11 +271,11 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                 Opt::float(
                     "editor.fontSize",
                     "Size",
-                    f64::from(*crate::theme::CODE_FONT_SIZES.start()),
-                    f64::from(*crate::theme::CODE_FONT_SIZES.end()),
+                    f64::from(*crate::ui::theme::CODE_FONT_SIZES.start()),
+                    f64::from(*crate::ui::theme::CODE_FONT_SIZES.end()),
                     1.,
                 ),
-                Opt::float("editor.lineSpacing", "Line height", 0., f64::from(*crate::theme::LINE_SPACINGS.end()), 0.1)
+                Opt::float("editor.lineSpacing", "Line height", 0., f64::from(*crate::ui::theme::LINE_SPACINGS.end()), 0.1)
                     .hint("A multiple of the font height; it follows the font, its size and the zoom. 0 is automatic."),
                 Opt::toggle("editor.ligatures", "Enable ligatures"),
             ])),
@@ -297,9 +297,9 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                         OVERRIDES,
                     ),
                     Opt::custom("Attribute ids", &["keyword", "string", "comment", "number"], |_, _, _, cx| {
-                        let names = crate::theme::ATTRIBUTES
+                        let names = crate::ui::theme::ATTRIBUTES
                             .iter()
-                            .map(|(id, name, _)| format!("{id} ({})", crate::locale::text(name)))
+                            .map(|(id, name, _)| format!("{id} ({})", crate::app::locale::text(name)))
                             .collect::<Vec<_>>()
                             .join(", ");
                         div().text_color(cx.theme().muted_foreground).child(names).into_any_element()
@@ -308,9 +308,9 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                         "Attribute ids of one language",
                         &["JSON", "C#", "Rust", "Java", "Kotlin", "JavaScript", "type parameter", "macro"],
                         |_, _, _, cx| {
-                            let names = crate::theme::LANGUAGE_ATTRIBUTES
+                            let names = crate::ui::theme::LANGUAGE_ATTRIBUTES
                                 .iter()
-                                .map(|(id, name, ..)| format!("{id} ({})", crate::locale::text(name)))
+                                .map(|(id, name, ..)| format!("{id} ({})", crate::app::locale::text(name)))
                                 .collect::<Vec<_>>()
                                 .join(", ");
                             div().text_color(cx.theme().muted_foreground).child(names).into_any_element()

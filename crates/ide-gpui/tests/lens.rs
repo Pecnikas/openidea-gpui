@@ -4,9 +4,9 @@ mod common;
 
 use common::{Rig, rig_fake, rig_fake_with};
 use gpui_kit::{Entity, Modifiers, TestAppContext};
-use ide_gpui::editor::DocView;
-use ide_gpui::lens::Part;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::edit::paint::lens::Part;
+use ide_gpui::shell::workspace::ToolId;
 use std::path::Path;
 use std::time::Duration;
 
@@ -197,7 +197,7 @@ fn the_pinned_lines_painted_in_a_frame_follow_a_scroll_requested_in_it(cx: &mut 
         rig.cx.update(|window, cx| window.draw(cx).clear(cx));
         let drawn = painted(&mut rig);
         rig.cx.run_until_parked();
-        let wanted = view.update(&mut rig.cx, |v, cx| ide_gpui::deco_ui::pinned(v, cx).len());
+        let wanted = view.update(&mut rig.cx, |v, cx| ide_gpui::edit::paint::deco_ui::pinned(v, cx).len());
         assert_eq!(drawn, wanted.min(2), "pinned rows painted at scroll {y}");
         frames += usize::from(drawn > 0);
     }
@@ -225,7 +225,7 @@ fn a_server_becoming_ready_recounts_the_usages(cx: &mut TestAppContext) {
         status: ide_core::event::ServerStatus::Ready,
         message: None,
     };
-    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(ready))));
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::app::backend::BackendEvent::Ide(ready))));
     let v = view.clone();
     wait(&mut rig, "the recount", |cx| rows(cx, &v)[0].1 == Some(1));
     assert!(rig.asked("textDocument/references") > before);
@@ -261,7 +261,7 @@ fn inheritors_the_server_did_not_know_are_asked_again_with_new_lenses(cx: &mut T
         server: ide_core::ServerId(7),
         kind: ide_core::event::LspRefreshKind::CodeLens,
     };
-    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(refresh))));
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::app::backend::BackendEvent::Ide(refresh))));
     wait(&mut rig, "the inheritors", |cx| inheritors(cx).as_deref() == Some("1 inheritor"));
     rig.cx.executor().advance_clock(Duration::from_secs(1));
 }
@@ -385,7 +385,7 @@ fn lens_at(
     view.read_with(cx, |v, _| {
         let rows = v.lens.rows.borrow();
         v.lens.hits.borrow().iter().find_map(|h| {
-            let ide_gpui::lens::Part::Server(n) = h.part else { return None };
+            let ide_gpui::edit::paint::lens::Part::Server(n) = h.part else { return None };
             let lens = rows.get(h.row)?.server.get(n)?;
             (lens.at.line == line && lens.title == title).then(|| h.bounds.center())
         })
@@ -434,8 +434,8 @@ fn rust_analyzer_lenses_show_run_debug_and_implementations_and_code_vision_turns
     let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
     let p = picked.clone();
     rig.cx.update(|_, cx| {
-        cx.subscribe(&intel, move |_, e: &ide_gpui::lsp::IntelEvent, _| {
-            if let ide_gpui::lsp::IntelEvent::Pick(title, items) = e {
+        cx.subscribe(&intel, move |_, e: &ide_gpui::code::lsp::IntelEvent, _| {
+            if let ide_gpui::code::lsp::IntelEvent::Pick(title, items) = e {
                 p.borrow_mut().push((title.clone(), items.iter().map(|(_, _, pos)| pos.line).collect::<Vec<_>>()));
             }
         })
@@ -454,9 +454,9 @@ fn rust_analyzer_lenses_show_run_debug_and_implementations_and_code_vision_turns
     let started = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let s = started.clone();
     rig.cx.update(|_, cx| {
-        cx.subscribe(&view, move |_, e: &ide_gpui::editor::DocEvent, _| match e {
-            ide_gpui::editor::DocEvent::Run(c) => s.borrow_mut().push(("run", c.args.clone())),
-            ide_gpui::editor::DocEvent::Debug(c) => s.borrow_mut().push(("debug", c.args.clone())),
+        cx.subscribe(&view, move |_, e: &ide_gpui::edit::editor::DocEvent, _| match e {
+            ide_gpui::edit::editor::DocEvent::Run(c) => s.borrow_mut().push(("run", c.args.clone())),
+            ide_gpui::edit::editor::DocEvent::Debug(c) => s.borrow_mut().push(("debug", c.args.clone())),
             _ => {}
         })
         .detach()
@@ -483,7 +483,7 @@ fn rust_analyzer_lenses_show_run_debug_and_implementations_and_code_vision_turns
     let noted = |cx: &gpui_kit::VisualTestContext| {
         v.read_with(cx, |v, _| {
             let rows = v.lens.rows.borrow();
-            let of = |h: &&ide_gpui::lens::Hit| rows.get(h.row).is_some_and(|r| r.anchor == 32);
+            let of = |h: &&ide_gpui::edit::paint::lens::Hit| rows.get(h.row).is_some_and(|r| r.anchor == 32);
             v.lens.hits.borrow().iter().filter(of).map(|h| (h.row, h.bounds)).collect::<Vec<_>>()
         })
     };

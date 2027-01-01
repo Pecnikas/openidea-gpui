@@ -1,7 +1,7 @@
 //! Swift packages: the gutter targets of a Swift file and the `swift run` / `swift test` lines they run,
 //! as the web version finds them (`features/run/targets.ts` `swiftTargets`, `producers.ts` `swiftTest`).
 
-use crate::targets::{Kind, Target};
+use crate::exec::targets::{Kind, Target};
 use ide_run::RunConfig;
 use regex::Regex;
 use std::path::{Path, PathBuf};
@@ -21,14 +21,14 @@ pub fn package_of(rel: &str) -> Option<(String, String, bool)> {
 /// LLDB's function breakpoint spelling for the declaration on a zero-based line. Qualify methods
 /// with their enclosing types, including extensions, to avoid stopping in a different type.
 pub fn method_at(path: &Path, text: &str, row: u32) -> Option<String> {
-    if path.extension()? != "swift" || text.len() > crate::targets::MAX_SCAN {
+    if path.extension()? != "swift" || text.len() > crate::exec::targets::MAX_SCAN {
         return None;
     }
     let line = text.lines().nth(row as usize)?;
     if !line.contains("func") {
         return None;
     }
-    crate::literals::SYNTAX
+    crate::edit::literals::SYNTAX
         .with_parsed(&ide_core::LanguageId::new("swift"), text, &|| false, |p| {
             line.match_indices("func").find_map(|(col, _)| {
                 let point = tree_sitter::Point::new(row as usize, col);
@@ -115,7 +115,7 @@ pub fn targets(text: &str, rel: &str) -> Vec<Target> {
             return out;
         }
         let mut main = false;
-        for (row, (line, raw)) in crate::swiftsource::blank(text).lines().zip(text.lines()).enumerate() {
+        for (row, (line, raw)) in crate::lang::native::swiftsource::blank(text).lines().zip(text.lines()).enumerate() {
             if word_at(line, "@main").is_some() || line.trim_start().starts_with("@main") {
                 main = true;
             }
@@ -145,7 +145,7 @@ pub fn targets(text: &str, rel: &str) -> Vec<Target> {
     let mut types: Vec<Open> = Vec::new();
     let (mut depth, mut test_attr, mut suite_attr) = (0i32, false, false);
     // Braces outside literals and comments decide nesting.
-    for (row, (line, raw)) in crate::swiftsource::blank(text).lines().zip(text.lines()).enumerate() {
+    for (row, (line, raw)) in crate::lang::native::swiftsource::blank(text).lines().zip(text.lines()).enumerate() {
         let row = row as u32;
         if line.contains("@Test") && word_at(&line.replace('@', " "), "Test").is_some() {
             test_attr = true;
@@ -392,7 +392,7 @@ fn build_flags(args: &[String]) -> Vec<String> {
 /// A flag as one shell word: quoted only when it holds more than path-safe characters.
 fn quote_flag(flag: &str) -> String {
     let plain = !flag.is_empty() && flag.chars().all(|c| c.is_ascii_alphanumeric() || "-_./=:+@%,".contains(c));
-    if plain { flag.to_owned() } else { crate::testtree::shell_quote(flag) }
+    if plain { flag.to_owned() } else { crate::testing::testtree::shell_quote(flag) }
 }
 
 /// The package name in `Package.swift`: the test bundle is `<name>PackageTests.xctest`.
@@ -404,7 +404,7 @@ fn package_name(manifest: &str) -> Option<String> {
 
 /// Debug of a `swift test` configuration: its tests are built first (`swift build --build-tests`).
 pub fn for_debug(mut config: RunConfig) -> RunConfig {
-    if !crate::swifttest::is_test_run(&config) || config.extras.params.contains_key(DEBUG_BUILD) {
+    if !crate::lang::native::swifttest::is_test_run(&config) || config.extras.params.contains_key(DEBUG_BUILD) {
         return config;
     }
     let mut line = vec!["swift".to_owned(), "build".to_owned(), "--build-tests".to_owned()];
@@ -608,8 +608,9 @@ func launch() {}"#;
         assert_eq!(PackageOperation::Resolve.title(), "Resolve Swift Packages");
     }
 
-    const SWIFT_TESTS: &str = include_str!("../../../fixtures/swiftpm-app/Tests/TallyTests/TallySwiftTests.swift");
-    const XC_TESTS: &str = include_str!("../../../fixtures/swiftpm-app/Tests/TallyTests/TallyXCTests.swift");
+    const SWIFT_TESTS: &str =
+        include_str!("../../../../../fixtures/swiftpm-app/Tests/TallyTests/TallySwiftTests.swift");
+    const XC_TESTS: &str = include_str!("../../../../../fixtures/swiftpm-app/Tests/TallyTests/TallyXCTests.swift");
 
     fn summary(t: &[Target]) -> Vec<(u32, Kind, String)> {
         t.iter().map(|t| (t.row, t.kind, t.path.join("/"))).collect()

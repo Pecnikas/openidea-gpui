@@ -1,7 +1,7 @@
 //! The variable name a template suggests for an expression, IDEA-style: `getUserName()` gives `userName`.
 
-use crate::postfixscan::c_family;
-use crate::templates::{camel_case, decapitalize, snake_case};
+use crate::edit::templates::postfixscan::c_family;
+use crate::edit::templates::templates::{camel_case, decapitalize, snake_case};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -175,7 +175,7 @@ pub fn suggest_variable_name(expr: &str, language: &str, fallback: &str) -> Stri
     let taken = |n: &str| {
         // `$class` is a name like any other; `$user = $user["id"]` loses the variable it reads.
         if php {
-            return n == "this" || crate::phppostfix::uses(expr, n);
+            return n == "this" || crate::lang::php::phppostfix::uses(expr, n);
         }
         listed(KEYWORDS, n)
             || listed(language_keywords(language), n)

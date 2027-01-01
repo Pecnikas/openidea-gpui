@@ -21,7 +21,7 @@ pub fn tag() -> &'static str {
 fn catalog() -> &'static BTreeMap<String, String> {
     static RU: OnceLock<BTreeMap<String, String>> = OnceLock::new();
     RU.get_or_init(|| {
-        serde_json::from_str(include_str!("../data/ru.json")).expect("bundled Russian translation catalog")
+        serde_json::from_str(include_str!("../../data/ru.json")).expect("bundled Russian translation catalog")
     })
 }
 
@@ -131,13 +131,13 @@ mod tests {
     #[test]
     fn locale_changes_only_display_text_and_restores_the_english_fallback() {
         set("en");
-        let actions = || crate::keymap::keymap_actions().into_iter().map(|a| a.id).collect::<Vec<_>>();
+        let actions = || crate::shell::keymap::keymap_actions().into_iter().map(|a| a.id).collect::<Vec<_>>();
         let original = actions();
         set("ru-RU");
         assert_eq!(text("Settings…").as_ref(), "Настройки…");
         assert_eq!(text("Trusted Locations…").as_ref(), "Доверенные каталоги…");
         assert_eq!(text("Set Background Image…").as_ref(), "Выбрать фон…");
-        for &(_, label, _) in &crate::toolbar::WIDGETS {
+        for &(_, label, _) in &crate::shell::toolbar::WIDGETS {
             assert_ne!(text(label).as_ref(), label);
         }
         assert_eq!(text("Unmapped entry").as_ref(), "Unmapped entry");
@@ -145,10 +145,10 @@ mod tests {
             message("Save changes to {file}?", "file", "ёж-{file}.rs"),
             "Сохранить изменения в файле «ёж-{file}.rs»?"
         );
-        let menus = crate::menus::menus();
+        let menus = crate::shell::menus::menus();
         let file = menus.iter().find(|m| m.name.as_ref() == "Файл").unwrap();
         assert!(file.items.iter().any(|i| matches!(i, MenuItem::Action { name, action, .. }
-            if name.as_ref() == "Сохранить всё" && action.as_any().is::<crate::workspace::SaveAll>())));
+            if name.as_ref() == "Сохранить всё" && action.as_any().is::<crate::shell::workspace::SaveAll>())));
         assert_eq!(actions(), original);
         set("en");
         assert_eq!(text("Settings…").as_ref(), "Settings…");
@@ -175,7 +175,7 @@ mod tests {
         }
         set("en");
         let mut all = Vec::new();
-        crate::menus::menus().iter().for_each(|m| labels(m, &mut all));
+        crate::shell::menus::menus().iter().for_each(|m| labels(m, &mut all));
         set("ru");
         let missing: Vec<_> =
             all.iter().filter(|t| text(t).as_ref() == t.as_str() && !SAME_IN_RUSSIAN.contains(&t.as_str())).collect();
@@ -188,8 +188,8 @@ mod tests {
         const SAME_IN_RUSSIAN: &[&str] =
             &["Git", "TODO", "GitHub Actions", "Gradle", "Maven", "sbt", "Cargo", "Logcat"];
         set("ru");
-        let tools = crate::workspace::ToolId::ALL.into_iter().map(|t| (t.label(), t.title()));
-        let tabs = crate::everywhere::TABS.into_iter().map(|(_, label)| (label, text(label)));
+        let tools = crate::shell::workspace::ToolId::ALL.into_iter().map(|t| (t.label(), t.title()));
+        let tabs = crate::navigate::everywhere::TABS.into_iter().map(|(_, label)| (label, text(label)));
         let missing: Vec<_> = tools
             .chain(tabs)
             .filter(|(english, shown)| shown.as_ref() == *english && !SAME_IN_RUSSIAN.contains(english))

@@ -1,7 +1,7 @@
 //! The whole path of a Ktor route behind its line, where the line does not have it: `get("/{id}") {` in
 //! `route("/orders")` shows `/orders/{id}`. The paths are those of the project's endpoint list, which follows the saved files.
 
-use crate::editor::DocView;
+use crate::edit::editor::DocView;
 use gpui_kit::component::input::{InlayHint, RopeExt as _};
 use gpui_kit::*;
 use ide_lsp::types::InlayKind;
@@ -11,7 +11,7 @@ const SHOWN: usize = 2;
 
 /// Shows `urls`, each with the row of its route, or nothing when the hints are off.
 pub fn refresh(view: &mut DocView, urls: Vec<(u32, String)>, cx: &mut Context<DocView>) {
-    let on = crate::hints::shown(&view.backend.effective().editor, InlayKind::Other);
+    let on = crate::code::hints::shown(&view.backend.effective().editor, InlayKind::Other);
     let state = view.state.clone();
     let hints = if on && !urls.is_empty() {
         let text = state.read(cx).text().clone();

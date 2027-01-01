@@ -2,10 +2,10 @@
 //! Table, a tab that reads the part shown of NumPy, pandas, polars and PyTorch values from the program.
 
 use super::{DbgMenu, Debugger, Node, node_at, node_in};
-use crate::db::Grid;
-use crate::locale;
-use crate::theme::{self, metrics};
-use crate::workspace::Workspace;
+use crate::app::locale;
+use crate::database::db::Grid;
+use crate::shell::workspace::Workspace;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -16,7 +16,7 @@ use ide_host::ops;
 use serde::Deserialize;
 
 /// What runs in the program.
-const SOURCE: &str = include_str!("../../data/arrayView.py");
+const SOURCE: &str = include_str!("../../../data/arrayView.py");
 /// Types with a table, by their last name: asking any other object for its shape could run its code.
 const TYPES: [&str; 11] = [
     "ndarray",
@@ -501,7 +501,7 @@ impl Render for ArrayView {
 impl Node {
     /// The type with the shape of an array behind it: `ndarray (3, 4) float64`.
     pub(super) fn shaped_type(&self) -> Option<String> {
-        let name = crate::dbgdata::short_type(self.type_name.as_deref()?);
+        let name = crate::debugger::dbgdata::short_type(self.type_name.as_deref()?);
         Some(match self.shape.as_deref().filter(|s| !s.is_empty()) {
             Some(shape) => format!("{name} {shape}"),
             None => name,

@@ -3,8 +3,8 @@
 //! exported as a patch or imported from one.
 
 use super::Git;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::WindowExt as _;
@@ -144,7 +144,7 @@ impl Git {
             if let Some(path) = target {
                 vcs::vcs_write_patch(&host, &w, path, patch.clone(), None, Some(!replace)).await?;
             }
-            let after = crate::backend::effective_settings(&host, &w).vcs.confirmation.on_patch_created;
+            let after = crate::app::backend::effective_settings(&host, &w).vcs.confirmation.on_patch_created;
             Ok((patch, after))
         });
         self.exec("Creating the patch\u{2026}", task, cx, move |this, (patch, after), cx| match file {
@@ -165,7 +165,7 @@ impl Git {
                 let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) else { return };
                 let reveal = Rc::new(move |_: &mut Window, cx: &mut App| cx.reveal_path(&path));
                 overlay.update(cx, |o, cx| {
-                    o.notify_with(Level::Info, text, vec![(crate::ctxmenu::FILE_MANAGER, reveal)], cx)
+                    o.notify_with(Level::Info, text, vec![(crate::shell::ctxmenu::FILE_MANAGER, reveal)], cx)
                 });
             }
             "reveal" => {
@@ -320,7 +320,7 @@ impl ApplyPatchDialog {
             InputEvent::Change => this.invalidate(cx),
             _ => {}
         });
-        let by_directory = crate::session::ui_load(&git.read(cx).backend.dirs.data, BY_DIRECTORY).unwrap_or(false);
+        let by_directory = crate::app::session::ui_load(&git.read(cx).backend.dirs.data, BY_DIRECTORY).unwrap_or(false);
         Self {
             git,
             path,
@@ -407,7 +407,7 @@ impl ApplyPatchDialog {
 
     pub fn group_by_directory(&mut self, on: bool, cx: &mut Context<Self>) {
         self.by_directory = on;
-        crate::session::ui_store(&self.git.read(cx).backend.dirs.data, BY_DIRECTORY, &on);
+        crate::app::session::ui_store(&self.git.read(cx).backend.dirs.data, BY_DIRECTORY, &on);
         cx.notify();
     }
 
@@ -550,7 +550,7 @@ impl ApplyPatchDialog {
         let ask = cx.new(|_| OverwriteDialog { dialog, chosen: existing.iter().cloned().collect(), files: existing });
         window.open_dialog(cx, move |d, _, _| {
             // Enter does not answer: overwriting takes a press of the button.
-            d.title(crate::locale::text("Overwrite Existing Files"))
+            d.title(crate::app::locale::text("Overwrite Existing Files"))
                 .w(px(460.))
                 .on_ok(|_, _, _| false)
                 .child(ask.clone())
@@ -668,7 +668,7 @@ impl Render for OverwriteDialog {
             .flex()
             .flex_col()
             .gap_2()
-            .child(crate::locale::text(question))
+            .child(crate::app::locale::text(question))
             .child(div().id("overwrite-files").max_h(px(220.)).overflow_y_scroll().children(
                 self.files.iter().enumerate().map(|(i, path)| {
                     let (name, dir) = split(path);
@@ -694,7 +694,7 @@ impl Render for OverwriteDialog {
                                     cx.notify();
                                 })),
                         )
-                        .child(crate::icons::file_icon(name, metrics::ICON, cx))
+                        .child(crate::ui::icons::file_icon(name, metrics::ICON, cx))
                         .child(div().flex_none().text_color(p.vcs_added).child(name.to_owned()))
                         .child(div().flex_1().min_w_0().truncate().text_color(p.fg_muted).child(dir.to_owned()))
                 }),
@@ -708,7 +708,7 @@ impl Render for OverwriteDialog {
                     .child(
                         Button::new("overwrite-cancel")
                             .small()
-                            .label(crate::locale::text("Cancel"))
+                            .label(crate::app::locale::text("Cancel"))
                             .on_click(cx.listener(|_, _, window, cx| window.close_dialog(cx))),
                     )
                     .child(
@@ -716,7 +716,7 @@ impl Render for OverwriteDialog {
                             Button::new("overwrite-apply")
                                 .small()
                                 .danger()
-                                .label(crate::locale::text("Overwrite"))
+                                .label(crate::app::locale::text("Overwrite"))
                                 .disabled(nothing)
                                 .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),
                         ),
@@ -811,7 +811,7 @@ impl Render for ApplyPatchDialog {
                             this.include(std::slice::from_ref(&path), *on, cx);
                         })),
                 )
-                .child(crate::icons::file_icon(name, metrics::ICON, cx))
+                .child(crate::ui::icons::file_icon(name, metrics::ICON, cx))
                 .child(div().flex_none().child(name.to_owned()))
                 .child(div().flex_1().min_w_0().truncate().text_color(p.fg_muted).child(shown.to_owned()))
                 .when(!f.binary, |d| {
@@ -819,7 +819,7 @@ impl Render for ApplyPatchDialog {
                         div().flex_none().text_color(p.fg_muted).child(format!("+{} \u{2212}{}", f.added, f.removed)),
                     )
                 })
-                .child(div().flex_none().w(px(110.)).text_color(color).child(crate::locale::text(state)))
+                .child(div().flex_none().w(px(110.)).text_color(color).child(crate::app::locale::text(state)))
         };
         let dir_row = |n: usize, dir: String, own: Vec<usize>| {
             let below: Vec<&PatchFile> = own.iter().map(|&i| &self.files[i]).filter(|f| self.available(f)).collect();
@@ -839,16 +839,16 @@ impl Render for ApplyPatchDialog {
                         .accessibility_label(dir.clone())
                         .on_click(cx.listener(move |this, _: &bool, _, cx| this.include(&paths, !all, cx))),
                 )
-                .child(crate::icons::icon("folder", metrics::ICON, cx))
+                .child(crate::ui::icons::icon("folder", metrics::ICON, cx))
                 .child(div().min_w_0().truncate().child(dir))
                 .child(div().flex_none().text_color(p.fg_muted).child(super::commit::file_count(own.len())))
         };
         let toolbar = (!self.files.is_empty()).then(|| {
             row().justify_end().child(
-                crate::find::icon_button(
+                crate::edit::find::icon_button(
                     "patch-by-directory",
                     "folder",
-                    crate::locale::text("Group by Directory").into(),
+                    crate::app::locale::text("Group by Directory").into(),
                     self.by_directory,
                     cx,
                 )

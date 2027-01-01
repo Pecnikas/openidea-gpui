@@ -2,11 +2,11 @@
 //! YAML servers report them but offer no fix. A property is added the way the server completes its name in that object:
 //! with quotes, the brackets of its type, its default, the properties it requires.
 
-use crate::editor::DocView;
-use crate::literals::SYNTAX;
-use crate::lsp::{Intel, Provider, offset_of, pos_at};
-use crate::pyintent::stamp;
-use crate::snippet;
+use crate::code::lsp::{Intel, Provider, offset_of, pos_at};
+use crate::edit::editor::DocView;
+use crate::edit::literals::SYNTAX;
+use crate::edit::templates::snippet;
+use crate::lang::py::pyintent::stamp;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_lsp::types::CompletionItem;
@@ -382,7 +382,7 @@ fn title(names: &[String]) -> String {
         shown.push_str(", …");
     }
     let source = if names.len() == 1 { "Add missing property {names}" } else { "Add missing properties {names}" };
-    crate::locale::message(source, "names", &shown)
+    crate::app::locale::message(source, "names", &shown)
 }
 
 /// What an action carries: the object the server marked in the text it was listed for, and the names to add.

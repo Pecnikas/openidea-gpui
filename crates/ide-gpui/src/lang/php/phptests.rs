@@ -2,9 +2,9 @@
 //! test event. Tests are named `[...suites, test]`: the configured suite (`Unit`), the class, then the method (with
 //! its data set under it). The console hides the messages.
 
-use crate::cpptests::service_message;
-use crate::links::FileTarget;
-use crate::testtree::{Event, LineParser, Status, escape_regex};
+use crate::exec::links::FileTarget;
+use crate::lang::native::cpptests::service_message;
+use crate::testing::testtree::{Event, LineParser, Status, escape_regex};
 use ide_run::RunConfig;
 use regex::Regex;
 use std::collections::HashMap;
@@ -90,7 +90,7 @@ impl LineParser for PhpParser {
                 let mut text = get("message").unwrap_or_default().to_owned();
                 if let (Some(expected), Some(actual)) = (get("expected"), get("actual")) {
                     text.push_str(&format!("\nExpected: {expected}\nActual: {actual}"));
-                    let comparison = crate::testcompare::Comparison::new(expected, actual);
+                    let comparison = crate::testing::testcompare::Comparison::new(expected, actual);
                     events.push(Event::Comparison { path: test.path.clone(), comparison });
                 }
                 text.push('\n');
@@ -198,7 +198,7 @@ pub fn rerun_args(command: &str, args: &[String], failed: &[&Vec<String>]) -> Op
     if parts.is_empty() {
         return None;
     }
-    let mut out = crate::testtree::drop_flag(args, &["--filter"]);
+    let mut out = crate::testing::testtree::drop_flag(args, &["--filter"]);
     let at = runner_len(command, &out);
     out.splice(at..at, ["--filter".to_owned(), format!("/({})$/", parts.join("|"))]);
     Some(out)

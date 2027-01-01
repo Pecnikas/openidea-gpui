@@ -5,8 +5,8 @@
 //! Agent Settings' tabs and their switching live here too.
 
 use super::AgentPanel;
-use crate::prompt::{Choice, Prompt};
-use crate::theme::{self, metrics};
+use crate::ui::prompt::{Choice, Prompt};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
@@ -254,19 +254,23 @@ pub fn endpoint(server: &McpServer) -> String {
 /// Everything a server would run or send, for the approval prompt.
 pub fn definition_text(server: &McpServer) -> String {
     let pairs = |label: &str, items: &[McpKeyValue]| {
-        let label = crate::locale::text(label);
+        let label = crate::app::locale::text(label);
         items.iter().map(|kv| format!("\n{label} {}={}", kv.name, kv.value)).collect::<String>()
     };
-    let mut text = crate::locale::message(
+    let mut text = crate::app::locale::message(
         "\u{201c}{name}\u{201d} comes from this project's files and has not been approved.\n",
         "name",
         &server.name,
     );
     match server.transport {
         McpTransport::Stdio => {
-            text += &format!("\n{} {}", crate::locale::text("Command:"), server.command.as_deref().unwrap_or_default());
+            text += &format!(
+                "\n{} {}",
+                crate::app::locale::text("Command:"),
+                server.command.as_deref().unwrap_or_default()
+            );
             for arg in &server.args {
-                text += &format!("\n{} {arg}", crate::locale::text("Arg:"));
+                text += &format!("\n{} {arg}", crate::app::locale::text("Arg:"));
             }
             text += &pairs("Env:", &server.env);
         }
@@ -517,7 +521,7 @@ impl AgentPanel {
         self.mcp_read = read;
         let call = self.backend.call(cx, |host, w| async move {
             let servers = ops::agent::agent_mcp_list(&host, &w)?;
-            Ok((servers, crate::backend::effective_settings(&host, &w).mcp_server.enabled))
+            Ok((servers, crate::app::backend::effective_settings(&host, &w).mcp_server.enabled))
         });
         cx.spawn(async move |this, cx| {
             let result = call.await.map_err(|e| e.message);
@@ -643,7 +647,7 @@ impl AgentPanel {
         };
         let prompt = Prompt {
             title: "Delete MCP Server".into(),
-            body: crate::locale::messages(
+            body: crate::app::locale::messages(
                 "Delete \u{201c}{name}\u{201d} from {file}?",
                 &[("name", &self.mcp_name(id)), ("file", file)],
             ),
@@ -1250,7 +1254,7 @@ impl AgentPanel {
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let Some(page) = this.mcp.as_mut().filter(|p| !p.saving_tool) else { return };
                             page.saving_tool = true;
-                            let call = crate::mcp::set_tool_enabled(&this.backend, name.clone(), !on, cx);
+                            let call = crate::ai::mcp::set_tool_enabled(&this.backend, name.clone(), !on, cx);
                             cx.spawn(async move |this, cx| {
                                 let result = call.await;
                                 this.update(cx, |this, cx| {

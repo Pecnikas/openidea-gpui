@@ -5,11 +5,11 @@
 //! A link of Go documentation and a type name in a Go signature lead to that symbol's documentation in the same window
 //! (`godoc`); Back returns, and cmd-click opens the link in the browser.
 
-use crate::editor::DocView;
-use crate::godoc::{Name, Place};
-use crate::lsp::Provider;
-use crate::syntax::LineStyles;
-use crate::theme;
+use crate::code::lsp::Provider;
+use crate::edit::editor::DocView;
+use crate::edit::paint::syntax::LineStyles;
+use crate::lang::go::godoc::{Name, Place};
+use crate::ui::theme;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -217,9 +217,9 @@ impl QuickDoc {
         state: &Entity<EditorState>,
         cx: &mut App,
     ) {
-        if !crate::lsp::is_c_family(&view.read(cx).path) {
+        if !crate::code::lsp::is_c_family(&view.read(cx).path) {
             let text = "Macro expansion is shown in C, C++ and Objective-C files".to_owned();
-            return view.update(cx, |v, cx| v.say(crate::prompt::Level::Info, text, cx));
+            return view.update(cx, |v, cx| v.say(crate::ui::prompt::Level::Info, text, cx));
         }
         Self::ask(view, provider, state, Part::MacroExpansion, cx);
     }
@@ -256,7 +256,7 @@ impl QuickDoc {
                         }
                         None => Some("No macro to expand at the caret"),
                     },
-                    Part::Type => match crate::typeinfo::of_hover(&blocks) {
+                    Part::Type => match crate::code::typeinfo::of_hover(&blocks) {
                         Some((language, code)) => {
                             blocks = vec![Block::Code(language, code)];
                             None
@@ -265,10 +265,10 @@ impl QuickDoc {
                     },
                 };
                 if let Some(text) = missing {
-                    this.say(crate::prompt::Level::Info, text.into(), cx);
+                    this.say(crate::ui::prompt::Level::Info, text.into(), cx);
                     return;
                 }
-                let place = (this.path.clone(), crate::lsp::pos_at(now.text(), at.1));
+                let place = (this.path.clone(), crate::code::lsp::pos_at(now.text(), at.1));
                 this.quick.back.clear();
                 this.quick.shown = Some(Shown::new(blocks, &this.language, pinned, at, place, cx));
                 if this.language == "python" {
@@ -286,11 +286,11 @@ impl QuickDoc {
         let Some(at) = view.quick.shown.as_ref().map(|s| s.at) else { return };
         let found = view.backend.call_trusted(cx, move |host, w| async move {
             let place = match &link {
-                Link::Symbol(path, name) => crate::godoc::find(&host, &w, path, name).await,
-                Link::Name(name, at) => crate::godoc::resolve(&host, &w, name, at).await,
+                Link::Symbol(path, name) => crate::lang::go::godoc::find(&host, &w, path, name).await,
+                Link::Name(name, at) => crate::lang::go::godoc::resolve(&host, &w, name, at).await,
             };
             let Some(place) = place else { return Ok(None) };
-            let text = crate::godoc::documentation(&host, &w, &place).await?;
+            let text = crate::lang::go::godoc::documentation(&host, &w, &place).await?;
             Ok(Some((place, text)))
         });
         view.quick.task = Some(cx.spawn(async move |view, cx| {
@@ -343,7 +343,7 @@ impl QuickDoc {
                 .rounded(theme::metrics::control_radius())
                 .when(on, |d| d.bg(p.tab_selected))
                 .hover(|d| d.bg(p.toolbar_hover))
-                .child(crate::icons::icon(icon, px(12.), cx))
+                .child(crate::ui::icons::icon(icon, px(12.), cx))
         };
         let copy = shown.import.clone();
         let page = shown.page.clone();
@@ -373,7 +373,7 @@ impl QuickDoc {
                         d.child(
                             button("quick-doc-back", "chevron-left", false)
                                 .debug_selector(|| "quick-doc-back".into())
-                                .tooltip(crate::theme::tooltip("Back"))
+                                .tooltip(crate::ui::theme::tooltip("Back"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.quick.go_back();
                                     cx.notify();
@@ -383,7 +383,7 @@ impl QuickDoc {
                     .when_some(page, |d, page| {
                         d.child(
                             button("quick-doc-external", "external-link", false)
-                                .tooltip(crate::theme::tooltip("External Documentation"))
+                                .tooltip(crate::ui::theme::tooltip("External Documentation"))
                                 .on_click(move |_, _, cx| cx.open_url(&page)),
                         )
                     })
@@ -428,7 +428,8 @@ impl QuickDoc {
                         .child(TextView::markdown(("quick-doc-text", i), t).selectable(true).on_link_click({
                             let view = view.clone();
                             move |url, event, _, cx| {
-                                let symbol = crate::godoc::pkg_go_dev(url).filter(|_| !event.modifiers().secondary(cx));
+                                let symbol = crate::lang::go::godoc::pkg_go_dev(url)
+                                    .filter(|_| !event.modifiers().secondary(cx));
                                 let Some((path, name)) = symbol else { return cx.open_url(url) };
                                 let (link, url) = (Link::Symbol(path, name), Some(url.to_string()));
                                 view.update(cx, |v, cx| QuickDoc::follow_link(v, link, url, cx)).ok();
@@ -460,7 +461,7 @@ impl QuickDoc {
                         .child(
                             button("quick-doc-copy-import", "copy", false)
                                 .debug_selector(|| "quick-doc-copy-import".into())
-                                .tooltip(crate::theme::tooltip("Copy Import Statement"))
+                                .tooltip(crate::ui::theme::tooltip("Copy Import Statement"))
                                 .on_click(move |_, _, cx| {
                                     cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
                                 }),
@@ -500,13 +501,13 @@ impl Shown {
             .map(|b| match b {
                 Block::Code(lang, text) => {
                     let lines: Vec<String> = text.lines().map(str::to_owned).collect();
-                    crate::syntax::line_styles(&of(lang), &lines, cx)
+                    crate::edit::paint::syntax::line_styles(&of(lang), &lines, cx)
                 }
                 Block::Prose(_) => Vec::new(),
             })
             .collect();
         let names = match blocks.first() {
-            Some(Block::Code(lang, text)) if of(lang) == "go" => crate::godoc::type_names(text),
+            Some(Block::Code(lang, text)) if of(lang) == "go" => crate::lang::go::godoc::type_names(text),
             _ => Vec::new(),
         };
         Self { blocks, place, names, styles, pinned, at, import: None, page: None }
@@ -536,8 +537,8 @@ fn signature_line(
 fn python_extra(view: &DocView, at: (usize, usize), cx: &mut Context<DocView>) -> Task<()> {
     let asked = view.asked_python(cx);
     let task = view.backend.call(cx, move |host, w| async move {
-        let page = crate::pydoc::page(&host, &w, &asked);
-        Ok((crate::pydoc::import_statement(&host, &w, &asked).await.ok().flatten(), page))
+        let page = crate::lang::py::pydoc::page(&host, &w, &asked);
+        Ok((crate::lang::py::pydoc::import_statement(&host, &w, &asked).await.ok().flatten(), page))
     });
     cx.spawn(async move |view, cx| {
         let Ok((import, page)) = task.await else { return };

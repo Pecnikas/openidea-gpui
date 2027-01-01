@@ -2,9 +2,9 @@
 //! The built-in tables are `data/templates.json`, the source of truth. A template expands to a snippet (`snippet.rs`): variables become tab stops,
 //! repeated ones mirrors, `$END$` the final stop. User changes come from the files named in [`User::load`].
 
-pub use crate::postfixscan::{Target, c_family, is_compound, postfix_target, text_targets, widen};
-use crate::snippet::{self, Snippet};
-pub use crate::varname::suggest_variable_name;
+pub use crate::edit::templates::postfixscan::{Target, c_family, is_compound, postfix_target, text_targets, widen};
+use crate::edit::templates::snippet::{self, Snippet};
+pub use crate::edit::templates::varname::suggest_variable_name;
 use gpui_kit::actions;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -86,8 +86,8 @@ impl Wrap {
     fn needs_parentheses(self, expr: &str, language: &str) -> bool {
         match self {
             Self::Never => false,
-            Self::Compound => is_compound(expr) || (language == "php" && crate::phppostfix::joined(expr)),
-            Self::Loose => crate::postfixtypes::binds_looser_than_comparison(expr),
+            Self::Compound => is_compound(expr) || (language == "php" && crate::lang::php::phppostfix::joined(expr)),
+            Self::Loose => crate::edit::templates::postfixtypes::binds_looser_than_comparison(expr),
         }
     }
 }
@@ -169,7 +169,7 @@ struct Data {
 
 fn data() -> &'static Data {
     static DATA: OnceLock<Data> = OnceLock::new();
-    DATA.get_or_init(|| serde_json::from_str(include_str!("../data/templates.json")).expect("templates.json"))
+    DATA.get_or_init(|| serde_json::from_str(include_str!("../../../data/templates.json")).expect("templates.json"))
 }
 
 // ---------------------------------------------------------------------------
@@ -425,7 +425,7 @@ pub const CONTEXTS: &[(&str, &[(&str, &str)])] = &[
     ),
     ("Web", &[("jsx", "JSX")]),
     ("Python", &[(PYTHON_STATEMENT, "Statement"), (PYTHON_EXPRESSION, "Expression")]),
-    ("HTTP Client", &[(crate::httpedit::REQUEST, "HTTP request")]),
+    ("HTTP Client", &[(crate::http::httpedit::REQUEST, "HTTP request")]),
     (
         "Unity",
         &[
@@ -442,7 +442,7 @@ pub fn python_context(text: &str, offset: usize) -> Option<&'static str> {
     let word = before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
     let line = word.rfind('\n').map_or(0, |i| i + 1);
     let head = word[line..].trim();
-    let in_expression = crate::smartkeys::parsed("python", text, |root| {
+    let in_expression = crate::edit::typing::smartkeys::parsed("python", text, |root| {
         let mut open = 0usize;
         let mut cursor = root.walk();
         // The tokens before the word, in order: a bracket still open holds an expression, also over lines.
@@ -1020,7 +1020,7 @@ fn call(f: &str, a: &[String], env: &Env) -> String {
         "user" => env.user.clone(),
         "clipboard" => env.clipboard.clone(),
         "suggestVariableName" => suggest_variable_name(&env.expression, &env.language, ""),
-        "unusedVariable" => crate::phppostfix::unused_variable(&env.before, &env.expression, a),
+        "unusedVariable" => crate::lang::php::phppostfix::unused_variable(&env.before, &env.expression, a),
         "expressionText" => env.expression.clone(),
         "commentStart" => {
             let (line, block) = comment_tokens(&env.language);
@@ -1250,7 +1250,7 @@ pub struct Site<'a> {
     pub language: &'a str,
     pub path: &'a str,
     pub in_code: bool,
-    /// What the caret's place adds to the language ([`crate::httpedit::REQUEST`]).
+    /// What the caret's place adds to the language ([`crate::http::httpedit::REQUEST`]).
     pub context: Option<&'static str>,
     pub unit: &'a str,
     /// Go: how the function around the caret returns an error, `\0` for the error's name.
@@ -1303,7 +1303,8 @@ pub fn live_rows(site: &Site, user: &User, only_exact: bool) -> Vec<Row> {
 fn usable<'a>(t: &'a Postfix, targets: &'a [Target], language: &'a str) -> impl Iterator<Item = &'a Target> {
     let fits = move |expr: &str| {
         t.expression_types.is_empty()
-            || crate::postfixtypes::kind(expr, language).is_some_and(|k| t.expression_types.iter().any(|t| t == k))
+            || crate::edit::templates::postfixtypes::kind(expr, language)
+                .is_some_and(|k| t.expression_types.iter().any(|t| t == k))
     };
     targets.iter().filter(move |c| (c.statement || !t.statement) && fits(&c.expr))
 }
@@ -1377,7 +1378,7 @@ fn postfix_row(t: &Postfix, target: &Target, site: &Site) -> Row {
     // `=` binds tighter than these.
     let words = target.expr.to_ascii_lowercase();
     let word = words.split_whitespace().any(|w| matches!(w, "and" | "or" | "xor"));
-    if source == "php.var" && word && crate::phppostfix::joined(&target.expr) {
+    if source == "php.var" && word && crate::lang::php::phppostfix::joined(&target.expr) {
         predefined.insert("EXPR".to_owned(), format!("({})", target.expr));
     }
     let fill = Fill { predefined, selection: None };
@@ -1648,9 +1649,9 @@ mod tests {
         assert!(rows("Game/Assets/Core/Game.asmref", "jsonc", "asmdef").is_empty());
         let offers = |dir: &str| {
             let dir = root.join(dir);
-            crate::newfile::offered(&dir, root, false, false)
+            crate::project::newfile::offered(&dir, root, false, false)
                 .into_iter()
-                .any(|i| crate::newfile::TEMPLATES[i].extension == "asmdef")
+                .any(|i| crate::project::newfile::TEMPLATES[i].extension == "asmdef")
         };
         assert!(offers("Game/Assets/Core") && !offers("Other"));
     }

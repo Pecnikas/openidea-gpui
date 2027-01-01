@@ -3,10 +3,10 @@
 //! the window's [`Draft`] for Apply; secrets and permissions take effect at once, as they are no settings.
 
 use super::ui;
-use crate::backend::Backend;
-use crate::locale::{message, messages, text as tr};
-use crate::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
-use crate::theme::{self, metrics};
+use crate::app::backend::Backend;
+use crate::app::locale::{message, messages, text as tr};
+use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::color_picker::{ColorPicker, ColorPickerEvent, ColorPickerState};
@@ -132,7 +132,7 @@ pub fn open_page(
         None => (Some(p), None),
     });
     let id = page_id(plugin, page, permissions, cx)?;
-    crate::settings::open(backend.clone(), Some(&id), window, cx);
+    crate::config::settings::open(backend.clone(), Some(&id), window, cx);
     cx.set_global(Wanted(key.map(|key| (plugin.to_owned(), key.to_owned()))));
     Some(())
 }
@@ -821,7 +821,7 @@ impl PluginSettings {
             });
             let subscription = cx.subscribe(&state, move |this, _, e: &ColorPickerEvent, cx| {
                 let ColorPickerEvent::Change(Some(color)) = e else { return };
-                let hex = crate::tokeninfo::hex(*color).to_lowercase();
+                let hex = crate::edit::paint::tokeninfo::hex(*color).to_lowercase();
                 this.put(path, Some(Json::String(hex)), cx);
             });
             (Control::Color(state), subscription)
@@ -1007,7 +1007,7 @@ impl PluginSettings {
                     .debug_selector(move || id)
                     .xsmall()
                     .ghost()
-                    .child(crate::icons::icon_tinted(icon, metrics::ICON, off.then_some(p.fg_muted), cx))
+                    .child(crate::ui::icons::icon_tinted(icon, metrics::ICON, off.then_some(p.fg_muted), cx))
                     .tooltip(tr(tip))
                     .accessibility_label(tr(tip))
                     .disabled(off)

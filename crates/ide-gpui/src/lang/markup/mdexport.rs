@@ -2,7 +2,7 @@
 //! into it, links to other files lead there from the page's folder. The page runs no scripts; formulas and diagrams,
 //! which the IDE does not draw, stay as their source.
 
-use crate::theme;
+use crate::ui::theme;
 use base64::Engine as _;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::highlighter::HighlightTheme;
@@ -47,7 +47,7 @@ pub struct Exported {
 }
 
 fn escaped(s: &str) -> String {
-    crate::exporthtml::escaped(s)
+    crate::project::exporthtml::escaped(s)
 }
 
 /// `text` as GitHub reads it.
@@ -79,7 +79,7 @@ pub fn export(text: &str, file: &Path, page: &Path, look: &Look) -> Exported {
 
 fn style(look: &Look) -> String {
     let p = &look.palette;
-    let css = crate::exporthtml::css;
+    let css = crate::project::exporthtml::css;
     format!(
         "body {{ margin: 0; background: {bg}; color: {fg}; font: 15px/1.6 system-ui, sans-serif; \
          -webkit-print-color-adjust: exact; print-color-adjust: exact; }}\n\
@@ -308,7 +308,7 @@ impl<'a> Render<'a> {
 
     fn coloured(&mut self, lang: &str, code: &str) {
         let lines: Vec<String> = code.split('\n').map(str::to_owned).collect();
-        let styles = crate::syntax::line_styles_in(lang, &lines, &self.look.code);
+        let styles = crate::edit::paint::syntax::line_styles_in(lang, &lines, &self.look.code);
         for (i, (line, styles)) in lines.iter().zip(styles).enumerate() {
             if i > 0 {
                 self.html.push('\n');
@@ -318,7 +318,7 @@ impl<'a> Render<'a> {
                 let range = range.start.max(at)..range.end;
                 let Some(part) = line.get(range.clone()).filter(|p| !p.is_empty()) else { continue };
                 self.html.push_str(&escaped(&line[at..range.start]));
-                match crate::exporthtml::declarations(&style) {
+                match crate::project::exporthtml::declarations(&style) {
                     css if css.is_empty() => self.html.push_str(&escaped(part)),
                     css => drop(write!(self.html, "<span style=\"{css}\">{}</span>", escaped(part))),
                 }

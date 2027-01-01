@@ -5,7 +5,7 @@ mod common;
 use common::{rig_fake, rig_with};
 use gpui_kit::{Focusable as _, TestAppContext};
 use ide_core::{IdeEvent, Pos, Range};
-use ide_gpui::backend::BackendEvent;
+use ide_gpui::app::backend::BackendEvent;
 
 #[gpui_kit::test]
 fn a_shown_document_opens_with_its_range_selected(cx: &mut TestAppContext) {

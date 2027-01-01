@@ -4,9 +4,9 @@ use gpui_kit::{
     AppContext as _, Entity, Modifiers, MouseButton, ParentElement as _, Styled as _, TestAppContext,
     VisualTestContext, WindowOptions,
 };
-use ide_gpui::backend::{Backend, Dirs};
-use ide_gpui::ctxpop::{self, Row};
-use ide_gpui::workspace::Workspace;
+use ide_gpui::app::backend::{Backend, Dirs};
+use ide_gpui::shell::workspace::Workspace;
+use ide_gpui::ui::ctxpop::{self, Row};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -68,10 +68,10 @@ fn rig(cx: &mut TestAppContext) -> Rig {
     }
     let project: PathBuf = project.canonicalize().unwrap();
     let base = dir.path().to_path_buf();
-    ide_gpui::trust::record_restricted(&Dirs::under(&base).data, &project);
+    ide_gpui::app::trust::record_restricted(&Dirs::under(&base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
-        ide_gpui::keymap::bind(cx);
+        ide_gpui::shell::keymap::bind(cx);
         Backend::init(cx, Dirs::under(&base)).unwrap();
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| Workspace::new(Some(project), window, cx))
@@ -139,7 +139,8 @@ impl gpui_kit::Render for Menu {
 fn a_shortcut_shown_in_the_open_menu_runs_its_row(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let picked = std::rc::Rc::new(std::cell::Cell::new(0));
-    let label = |keys: &'static str| ide_gpui::ctxmenu::keystroke_label(&gpui_kit::Keystroke::parse(keys).unwrap());
+    let label =
+        |keys: &'static str| ide_gpui::shell::ctxmenu::keystroke_label(&gpui_kit::Keystroke::parse(keys).unwrap());
     let inner = vec![Row::item(3, "Inner").hint(&label("ctrl-alt-9"))];
     let rows = vec![
         Row::item(1, "Rename").hint(&label("f2")),

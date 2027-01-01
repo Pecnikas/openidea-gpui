@@ -1,11 +1,11 @@
 //! The inspections that need only the text of a file (`ide_language`'s `syntax/inspections`): checked again once the
 //! text has rested, with their fixes in Show Context Actions (Alt+Enter).
 
-use crate::backend::{Backend, BackendEvent};
-use crate::editor::DocView;
-use crate::inspections::{is_on, is_shown, producer_name, profile_of};
-use crate::lsp::{Intel, pos_at};
-use crate::pyintent::{Carried, stamp};
+use crate::app::backend::{Backend, BackendEvent};
+use crate::code::inspect::inspections::{is_on, is_shown, producer_name, profile_of};
+use crate::code::lsp::{Intel, pos_at};
+use crate::edit::editor::DocView;
+use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, LanguageId, Severity};
@@ -45,7 +45,7 @@ pub fn install(
         return;
     }
     for rule in backend.host.syntax().inspection_rules(&LanguageId::new(language)) {
-        crate::pydantic::track(path.to_path_buf(), rule.producer, intel.clone(), cx);
+        crate::lang::py::pydantic::track(path.to_path_buf(), rule.producer, intel.clone(), cx);
     }
     let fixes = Fixes { view: cx.weak_entity() };
     state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(std::rc::Rc::new(fixes)));
@@ -58,10 +58,10 @@ fn style_of(unit: String, settings: &ide_core::settings::Settings) -> IntentionS
 
 fn translated(text: &str, values: &[(&'static str, String)]) -> String {
     if values.is_empty() {
-        return crate::langactions::title(text);
+        return crate::code::inspect::langactions::title(text);
     }
     let values: Vec<(&str, &str)> = values.iter().map(|(n, v)| (*n, v.as_str())).collect();
-    crate::locale::messages(text, &values)
+    crate::app::locale::messages(text, &values)
 }
 
 /// Whether a JSON schema covers the file. `None` while the server that knows is starting.
@@ -100,7 +100,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
             let of = stamp(&text);
             let (language, unit) = (LanguageId::new(&v.language), v.indent.unit());
             let may_block =
-                v.language == "rust" && may_block(&crate::targets::slashes(&v.rel_path().to_string_lossy()));
+                v.language == "rust" && may_block(&crate::exec::targets::slashes(&v.rel_path().to_string_lossy()));
             let task = v.backend.call(cx, move |host, w| async move {
                 let settings = host.project(&w)?.settings.effective();
                 let (profile, style) = (profile_of(&settings), style_of(unit, &settings));
@@ -253,7 +253,7 @@ impl CodeActionProvider for Fixes {
         window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<()>> {
-        crate::pyintent::perform(state, action, window, cx);
+        crate::lang::py::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }

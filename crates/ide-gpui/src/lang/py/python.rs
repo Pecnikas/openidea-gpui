@@ -4,8 +4,8 @@
 //! applies the interpreter to runs and terminals. Also the run targets of a Python file (its tests by
 //! pytest node id or unittest name, and the `__main__` guard) and the configurations that run them.
 
-use crate::backend::{Backend, BackendEvent};
-use crate::targets::{Kind, Target};
+use crate::app::backend::{Backend, BackendEvent};
+use crate::exec::targets::{Kind, Target};
 use gpui_kit::*;
 use ide_core::IdeEvent;
 use ide_core::settings::DebuggerSettings;
@@ -102,10 +102,10 @@ pub fn missing_interpreter(status: &Status, root: &Path, path: &Path) -> Option<
     })
 }
 
-pub fn banner(text: &'static str, cx: &mut Context<crate::editor::DocView>) -> AnyElement {
+pub fn banner(text: &'static str, cx: &mut Context<crate::edit::editor::DocView>) -> AnyElement {
     use gpui_kit::component::Sizable as _;
     use gpui_kit::component::button::Button;
-    let p = *crate::theme::palette(cx);
+    let p = *crate::ui::theme::palette(cx);
     div()
         .debug_selector(|| "python-interpreter-banner".into())
         .flex()
@@ -115,7 +115,7 @@ pub fn banner(text: &'static str, cx: &mut Context<crate::editor::DocView>) -> A
         .px_3()
         .py_1()
         .bg(p.feedback_warning)
-        .child(crate::icons::icon("warning", px(16.), cx))
+        .child(crate::ui::icons::icon("warning", px(16.), cx))
         .child(div().flex_1().min_w_0().truncate().child(text))
         .child(
             div().debug_selector(|| "python-interpreter-configure".into()).child(
@@ -317,7 +317,7 @@ impl Interpreters {
         let Some((root, _)) = self.key.clone() else { return };
         let detected = self.detected.clone();
         let call = move |host: std::sync::Arc<ide_host::Host>, w: std::sync::Arc<str>| async move {
-            let configured = crate::backend::effective_settings(&host, &w).languages.python.interpreter;
+            let configured = crate::app::backend::effective_settings(&host, &w).languages.python.interpreter;
             let visible = has_python_files(&host, &w, &root).await;
             if !visible && configured.trim().is_empty() {
                 return Ok(Status { root, configured, visible, ..Default::default() });
@@ -692,7 +692,7 @@ pub async fn with_project_interpreter(
     if !ide_run::is_python_kind(&config.kind) || names_an_interpreter(&config) {
         return config;
     }
-    let runner = crate::backend::effective_settings(host, window).languages.python.test_runner;
+    let runner = crate::app::backend::effective_settings(host, window).languages.python.test_runner;
     let config = with_test_runner(config, &runner);
     match ops::run::run_apply_settings(host, window, vec![config.clone()]).await {
         Ok(mut applied) if applied.len() == 1 => applied.pop().unwrap_or(config),
@@ -727,7 +727,7 @@ pub fn pytest_verbose(mut config: RunConfig) -> RunConfig {
 
 /// Where the test (or class) at `path` of a pytest tree is declared: `[file.py, Class…, test, [case]]`
 /// opens the `def` in the file, `[file.py]` the file. `cwd` is the run's folder the paths are relative to.
-pub fn pytest_declaration(path: &[String], cwd: &str) -> Option<crate::links::FileTarget> {
+pub fn pytest_declaration(path: &[String], cwd: &str) -> Option<crate::exec::links::FileTarget> {
     let file = path.first().filter(|f| f.ends_with(".py"))?;
     let names: Vec<&str> = path[1..].iter().map(String::as_str).filter(|p| !p.starts_with('[')).collect();
     let line = (!names.is_empty())
@@ -737,7 +737,7 @@ pub fn pytest_declaration(path: &[String], cwd: &str) -> Option<crate::links::Fi
             targets(&text).into_iter().find(|t| t.path.iter().map(String::as_str).eq(names.iter().copied()))
         })
         .map(|t| t.row + 1);
-    Some(crate::links::FileTarget { path: file.clone(), line, col: None, by_name: false })
+    Some(crate::exec::links::FileTarget { path: file.clone(), line, col: None, by_name: false })
 }
 
 /// Whether the pytest result at `leaf` belongs to the gutter target `path` as one of its tests: a class
@@ -768,8 +768,8 @@ pub fn result_of_target(leaf: &[String], file: &str, path: &[String]) -> bool {
 
 /// What the IDE's reporters print before each record; the test tree reads these lines, the console hides them.
 pub const RECORD_MARK: &str = "@@openidea:test@@";
-const UNITTEST_REPORTER: &str = include_str!("../data/unittestReporter.py");
-const DOCTEST_REPORTER: &str = include_str!("../data/doctestReporter.py");
+const UNITTEST_REPORTER: &str = include_str!("../../../data/unittestReporter.py");
+const DOCTEST_REPORTER: &str = include_str!("../../../data/doctestReporter.py");
 const UNITTEST_VAR: &str = "OPENIDEA_UNITTEST_REPORTER";
 const DOCTEST_VAR: &str = "OPENIDEA_DOCTEST_REPORTER";
 
@@ -821,9 +821,9 @@ struct Record {
 #[derive(Default)]
 pub struct RecordsParser;
 
-impl crate::testtree::LineParser for RecordsParser {
-    fn feed(&mut self, line: &str) -> Vec<crate::testtree::Event> {
-        use crate::testtree::{Event, Status};
+impl crate::testing::testtree::LineParser for RecordsParser {
+    fn feed(&mut self, line: &str) -> Vec<crate::testing::testtree::Event> {
+        use crate::testing::testtree::{Event, Status};
         let Some(at) = line.find(RECORD_MARK) else { return Vec::new() };
         let Ok(r) = serde_json::from_str::<Record>(&line[at + RECORD_MARK.len()..]) else { return Vec::new() };
         if r.path.is_empty() {
@@ -837,7 +837,7 @@ impl crate::testtree::LineParser for RecordsParser {
         let mut events = vec![Event::Result { path: r.path.clone(), status, ms: r.ms }];
         let file = r.file.or_else(|| (r.path.len() > 1).then(|| r.path[0].clone()));
         if let (Some(line), Some(file)) = (r.line, file) {
-            let target = crate::links::FileTarget { path: file, line: Some(line), col: r.col, by_name: false };
+            let target = crate::exec::links::FileTarget { path: file, line: Some(line), col: r.col, by_name: false };
             events.push(Event::Location { path: r.path.clone(), target });
         }
         for text in r.error.iter().flat_map(|e| e.split('\n')) {
@@ -949,7 +949,7 @@ fn is_plain_python(command: &str) -> bool {
 /// The Interpreter field's value: `""` (Project default), an interpreter's path, or
 /// [`CUSTOM_INTERPRETER`]. The command is what runs; `interpreter` only records a choice the command
 /// cannot tell, so configurations made before the field open with the choice their command means.
-pub fn interpreter_choice(params: &crate::runtypes::Params) -> String {
+pub fn interpreter_choice(params: &crate::exec::runtypes::Params) -> String {
     let command = params.get("command").map_or("", |c| c.trim());
     let chosen = params.get("interpreter").map_or("", String::as_str);
     if chosen == CUSTOM_INTERPRETER || (!chosen.is_empty() && chosen == command) {
@@ -967,7 +967,7 @@ pub fn interpreter_choice(params: &crate::runtypes::Params) -> String {
 
 /// `params` after choosing `choice`: Project default runs a plain `python3`, which the host swaps for the
 /// project interpreter at launch; an interpreter runs as itself.
-pub fn choose_interpreter(choice: &str, params: &crate::runtypes::Params) -> crate::runtypes::Params {
+pub fn choose_interpreter(choice: &str, params: &crate::exec::runtypes::Params) -> crate::exec::runtypes::Params {
     let mut out = params.clone();
     out.remove("interpreter");
     match choice {
@@ -986,7 +986,7 @@ pub fn choose_interpreter(choice: &str, params: &crate::runtypes::Params) -> cra
 }
 
 /// The Command field shows for the Custom command choice.
-pub fn custom_command_visible(params: &crate::runtypes::Params) -> bool {
+pub fn custom_command_visible(params: &crate::exec::runtypes::Params) -> bool {
     interpreter_choice(params) == CUSTOM_INTERPRETER
 }
 
@@ -998,7 +998,7 @@ pub async fn interpreter_options(
     window: &str,
     chosen: &str,
 ) -> Vec<(String, String)> {
-    let python = crate::backend::effective_settings(host, window).languages.python;
+    let python = crate::app::backend::effective_settings(host, window).languages.python;
     if python.interpreter.trim().starts_with("target:") {
         return Vec::new();
     }
@@ -1043,7 +1043,9 @@ pub async fn interpreter_options(
 /// left alone.
 pub fn apply_debugger_settings(launch: &mut LaunchConfig, settings: &DebuggerSettings) {
     match launch.adapter.as_str() {
-        crate::javadebug::JAVA_ADAPTER => return crate::javadebug::apply_step_filters(launch, &settings.stepping),
+        crate::lang::jvm::java::javadebug::JAVA_ADAPTER => {
+            return crate::lang::jvm::java::javadebug::apply_step_filters(launch, &settings.stepping);
+        }
         "js-debug" => return skip_library_files(launch, settings.skip_library_code),
         "netcoredbg" => {
             let extra = launch.extra_json.as_deref().and_then(|e| serde_json::from_str(e).ok());
@@ -1215,7 +1217,7 @@ pub async fn references(
         Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => return Err(e),
         _ => {}
     }
-    crate::hints::references_so_far(host, window, id, doc, pos, include_declaration, partial).await
+    crate::code::hints::references_so_far(host, window, id, doc, pos, include_declaration, partial).await
 }
 
 const KEYWORDS: [&str; 35] = [
@@ -1332,7 +1334,7 @@ mod tests {
 
     #[test]
     fn the_interpreter_choice_follows_the_command_and_a_choice_sets_it() {
-        let params = |pairs: &[(&str, &str)]| -> crate::runtypes::Params {
+        let params = |pairs: &[(&str, &str)]| -> crate::exec::runtypes::Params {
             pairs.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()
         };
         assert_eq!(interpreter_choice(&params(&[("command", "python3")])), "");
@@ -1480,7 +1482,8 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn a_windows_interpreter_path_is_an_interpreter_choice() {
-        let params: crate::runtypes::Params = [("command".to_owned(), r"C:\Python312\python.exe".to_owned())].into();
+        let params: crate::exec::runtypes::Params =
+            [("command".to_owned(), r"C:\Python312\python.exe".to_owned())].into();
         assert_eq!(interpreter_choice(&params), r"C:\Python312\python.exe");
     }
 
@@ -1669,7 +1672,7 @@ mod tests {
 
     #[test]
     fn records_fill_the_tree_and_leave_the_console() {
-        use crate::testtree::{Event, LineParser, Status};
+        use crate::testing::testtree::{Event, LineParser, Status};
         let mut p = RecordsParser;
         let line = format!(
             r#"{RECORD_MARK}{{"path":["tests.test_a","ATest","test_x"],"status":"failed","ms":1.5,"file":"tests/test_a.py","line":7,"error":"Traceback\nAssertionError"}}"#

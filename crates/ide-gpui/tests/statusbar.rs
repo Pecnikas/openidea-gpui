@@ -5,8 +5,8 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, TestAppContext};
 use ide_core::{IdeEvent, TaskId};
-use ide_gpui::backend::BackendEvent;
-use ide_gpui::editor::DocView;
+use ide_gpui::app::backend::BackendEvent;
+use ide_gpui::edit::editor::DocView;
 use std::time::Duration;
 
 fn open(cx: &mut TestAppContext) -> (Rig, Entity<DocView>) {
@@ -31,7 +31,7 @@ fn the_indent_popup_changes_the_indent_of_the_file(cx: &mut TestAppContext) {
     let (mut rig, view) = open(cx);
     click(&mut rig, "status-indent");
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
-    assert_eq!(bar.read_with(&rig.cx, |b, _| b.open_item()), Some(ide_gpui::statusbar::Item::Indent));
+    assert_eq!(bar.read_with(&rig.cx, |b, _| b.open_item()), Some(ide_gpui::shell::statusbar::Item::Indent));
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
     click(&mut rig, "indent-s-8");
@@ -43,7 +43,7 @@ fn the_indent_popup_changes_the_indent_of_the_file(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_measured_widths_follow_the_interface_font(cx: &mut TestAppContext) {
-    use ide_gpui::theme::{Setting, set_setting};
+    use ide_gpui::ui::theme::{Setting, set_setting};
     let (mut rig, _) = open(cx);
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
     let width = |rig: &mut Rig| {
@@ -100,7 +100,7 @@ fn a_background_task_shows_its_progress_and_leaves_when_done(cx: &mut TestAppCon
     rig.cx.run_until_parked();
     assert!(bar.read_with(&rig.cx, |b, _| b.tasks().contains(&("Test job".to_string(), false))));
     click(&mut rig, "status-tasks");
-    assert_eq!(bar.read_with(&rig.cx, |b, _| b.open_item()), Some(ide_gpui::statusbar::Item::Tasks));
+    assert_eq!(bar.read_with(&rig.cx, |b, _| b.open_item()), Some(ide_gpui::shell::statusbar::Item::Tasks));
     send(&mut rig, Some(1.0), true);
     rig.cx.executor().advance_clock(Duration::from_secs(1));
     rig.cx.run_until_parked();
@@ -166,8 +166,8 @@ fn notifications_are_balloons_that_fade_and_a_log_behind_the_bell(cx: &mut TestA
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.cx.update(|_, cx| {
         overlay.update(cx, |o, cx| {
-            o.notify(ide_gpui::prompt::Level::Info, "saved", cx);
-            o.notify(ide_gpui::prompt::Level::Error, "broken", cx);
+            o.notify(ide_gpui::ui::prompt::Level::Info, "saved", cx);
+            o.notify(ide_gpui::ui::prompt::Level::Error, "broken", cx);
         })
     });
     rig.cx.run_until_parked();
@@ -236,12 +236,12 @@ fn the_log_clears_per_entry_and_all_shows_the_time_and_the_balloon_clock_waits_f
         overlay.update(cx, |o, cx| {
             o.set_window_active(false);
             o.notify_with(
-                ide_gpui::prompt::Level::Info,
+                ide_gpui::ui::prompt::Level::Info,
                 "one",
                 vec![("Undo", std::rc::Rc::new(move |_, _| again.set(again.get() + 1)))],
                 cx,
             );
-            o.notify(ide_gpui::prompt::Level::Info, "two", cx);
+            o.notify(ide_gpui::ui::prompt::Level::Info, "two", cx);
         })
     });
     rig.cx.executor().advance_clock(std::time::Duration::from_millis(11_000));
@@ -272,9 +272,9 @@ fn the_log_clears_per_entry_and_all_shows_the_time_and_the_balloon_clock_waits_f
 #[gpui_kit::test]
 fn the_notification_log_closes_on_escape_and_on_a_click_elsewhere(cx: &mut TestAppContext) {
     let (mut rig, _) = open(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
-    rig.cx.update(|_, cx| overlay.update(cx, |o, cx| o.notify(ide_gpui::prompt::Level::Info, "saved", cx)));
+    rig.cx.update(|_, cx| overlay.update(cx, |o, cx| o.notify(ide_gpui::ui::prompt::Level::Info, "saved", cx)));
     rig.cx.run_until_parked();
     let is_open = |rig: &Rig| overlay.read_with(&rig.cx, |o, _| o.log_open());
     click(&mut rig, "notifications-bell");
@@ -299,7 +299,7 @@ fn the_x_of_a_long_balloon_closes_it(cx: &mut TestAppContext) {
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let long =
         "jdtls: Security Warning! The gradle wrapper could be malicious and runs code from the network ".repeat(3);
-    rig.cx.update(|_, cx| overlay.update(cx, |o, cx| o.notify(ide_gpui::prompt::Level::Error, long, cx)));
+    rig.cx.update(|_, cx| overlay.update(cx, |o, cx| o.notify(ide_gpui::ui::prompt::Level::Error, long, cx)));
     rig.cx.run_until_parked();
     let id = overlay.read_with(&rig.cx, |o, _| o.balloons()[0].id);
     let x = rig.cx.debug_bounds(Box::leak(format!("balloon-close-{id}").into_boxed_str())).expect("the x").center();
@@ -317,7 +317,7 @@ fn an_offer_that_was_taken_loses_its_button_in_the_log(cx: &mut TestAppContext) 
     let run = std::rc::Rc::new(move |_: &mut gpui_kit::Window, _: &mut gpui_kit::App| r.set(r.get() + 1));
     rig.cx.update(|_, cx| {
         overlay.update(cx, |o, cx| {
-            o.offer(ide_gpui::prompt::Level::Info, "gopls is not installed", vec![("Install", run)], cx)
+            o.offer(ide_gpui::ui::prompt::Level::Info, "gopls is not installed", vec![("Install", run)], cx)
         })
     });
     let id = overlay.read_with(&rig.cx, |o, _| o.log()[0].id);
@@ -351,8 +351,8 @@ fn the_memory_indicator_is_shown_from_the_status_bar_menu_and_a_click_frees_memo
     assert!(first.label().starts_with("OpenIDEA "));
     rig.until("the stored widget", |cx| {
         cx.read(|cx| {
-            ide_gpui::backend::Backend::appearance(cx)
-                .is_some_and(|a| a.status_bar_widgets.get(ide_gpui::memory::WIDGET) == Some(&true))
+            ide_gpui::app::backend::Backend::appearance(cx)
+                .is_some_and(|a| a.status_bar_widgets.get(ide_gpui::shell::memory::WIDGET) == Some(&true))
         })
     });
     // A click releases free memory and reads again.
@@ -371,8 +371,8 @@ fn the_memory_indicator_is_shown_from_the_status_bar_menu_and_a_click_frees_memo
         cx.run_until_parked();
         cx.debug_bounds("status-memory").is_none()
             && cx.read(|cx| {
-                ide_gpui::backend::Backend::appearance(cx)
-                    .is_some_and(|a| a.status_bar_widgets.get(ide_gpui::memory::WIDGET) != Some(&true))
+                ide_gpui::app::backend::Backend::appearance(cx)
+                    .is_some_and(|a| a.status_bar_widgets.get(ide_gpui::shell::memory::WIDGET) != Some(&true))
             })
             // Shown by such a report it has nothing to draw before its first reading, so ask the bar too.
             && !bar.read_with(cx, |b, _| b.memory_shown())

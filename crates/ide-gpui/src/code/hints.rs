@@ -4,8 +4,8 @@
 //! Every request waits for its debounce, then for DocSync (`Provider::ask`), and its answer is
 //! dropped when the text or the caret moved on meanwhile. Edits never wait for an answer.
 
-use crate::editor::DocView;
-use crate::lsp::{Provider, Slot, offset_of, pos_at, utf16_to_byte};
+use crate::code::lsp::{Provider, Slot, offset_of, pos_at, utf16_to_byte};
+use crate::edit::editor::DocView;
 use gpui_kit::component::input::{
     CodeActionProvider, DocumentRangeSemanticTokensProvider, EditorState, InlayHint, Rope, RopeExt as _,
 };
@@ -27,7 +27,7 @@ pub struct Look {
 
 impl Look {
     pub fn of(cx: &App) -> Self {
-        let p = crate::theme::palette(cx);
+        let p = crate::ui::theme::palette(cx);
         Self { bulb: p.warning, popup: p.popup, popup_text: p.fg, border: p.border_popup }
     }
 }
@@ -123,7 +123,7 @@ pub(crate) const TOKEN_TYPES: [&str; 43] = [
 /// What the highlighting knows of a file besides the server's tokens.
 #[derive(Clone, Default)]
 pub struct FileKind {
-    /// The editor's grammar (`crate::syntax::grammar_of`).
+    /// The editor's grammar (`crate::edit::paint::syntax::grammar_of`).
     pub grammar: String,
     /// `comment` tokens are inactive code.
     pub c_family: bool,
@@ -411,7 +411,7 @@ fn without_comments(types: &[String]) -> Vec<String> {
 pub struct Semantic {
     provider: Rc<Provider>,
     slot: Slot,
-    answer: crate::tokeninfo::Answer,
+    answer: crate::edit::paint::tokeninfo::Answer,
 }
 
 impl DocumentRangeSemanticTokensProvider for Semantic {
@@ -436,23 +436,25 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
         let dim = provider.dims_inactive();
         let painter = provider.view().upgrade().and_then(|v| {
             let v = v.read(cx);
-            crate::paintedhl::painter(&v.language, &v.path).or_else(|| crate::manifesthl::painter(&v.language, &v.path))
+            crate::edit::paint::paintedhl::painter(&v.language, &v.path)
+                .or_else(|| crate::edit::paint::manifesthl::painter(&v.language, &v.path))
         });
         cx.spawn(async move |cx| {
             let len = text.len();
             let off = cx.update(|cx| {
                 let level = provider.view().upgrade().map(|v| v.read(cx).highlighting());
-                level == Some(crate::editor::Highlighting::None)
+                level == Some(crate::edit::editor::Highlighting::None)
             });
             if off {
                 return Ok(lsp_types::SemanticTokens::default());
             }
             let custom = language
                 .as_ref()
-                .and_then(|l| crate::customtype::of(&provider.backend().effective().files, l.as_str()));
+                .and_then(|l| crate::config::customtype::of(&provider.backend().effective().files, l.as_str()));
             if let Some(custom) = custom {
-                let data =
-                    cx.background_spawn(async move { crate::customtype::tokens(&custom, &text.to_string()) }).await;
+                let data = cx
+                    .background_spawn(async move { crate::config::customtype::tokens(&custom, &text.to_string()) })
+                    .await;
                 return Ok(lsp_types::SemanticTokens { result_id: None, data });
             }
             let known = answer.borrow().as_ref().filter(|l| l.by_range() && l.text == text).and_then(|l| {
@@ -478,12 +480,12 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
                                 // A request cancelled for the same text was not superseded by an edit: nothing newer will answer.
                                 let current = view.as_ref().is_some_and(|v| *v.read(cx).state.read(cx).text() == text);
                                 if failure.kind != ide_core::error::ErrorKind::Cancelled || current {
-                                    let last = crate::tokeninfo::Last {
+                                    let last = crate::edit::paint::tokeninfo::Last {
                                         text: text.clone(),
                                         answer: Err(failure),
                                         ..Default::default()
                                     };
-                                    crate::tokeninfo::publish(&answer, view, last, cx);
+                                    crate::edit::paint::tokeninfo::publish(&answer, view, last, cx);
                                 }
                                 current
                             });
@@ -530,7 +532,7 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
                     let embedded = if java { embedded_tokens(&host.syntax(), &text) } else { Vec::new() };
                     let file = file.unwrap_or_else(|| match (&tokens, &language) {
                         (Some(_), Some(language)) => FileKind {
-                            grammar: crate::syntax::grammar_of(&host, language.as_str()),
+                            grammar: crate::edit::paint::syntax::grammar_of(&host, language.as_str()),
                             c_family,
                             roles: std::sync::Arc::new(host.syntax().variable_roles(language, &text.to_string())),
                         },
@@ -544,15 +546,20 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
                         let types =
                             if c_family && !dim { without_comments(&t.token_types) } else { t.token_types.clone() };
                         let data = delta_tokens(&t.data, &types, &t.token_modifiers, &file, line);
-                        let painted =
-                            painter.map(|p| crate::paintedhl::places(&crate::paintedhl::paints(&p, &text), &text));
+                        let painted = painter.map(|p| {
+                            crate::edit::paint::paintedhl::places(
+                                &crate::edit::paint::paintedhl::paints(&p, &text),
+                                &text,
+                            )
+                        });
                         without_painted(data, &painted.unwrap_or_default())
                     });
                     (with_embedded(data, &embedded), tokens, text, file)
                 })
                 .await;
-            let last = crate::tokeninfo::Last { text, answer: Ok(tokens), servers: Vec::new(), file, asked };
-            cx.update(|cx| crate::tokeninfo::publish(&answer, provider.view().upgrade(), last, cx));
+            let last =
+                crate::edit::paint::tokeninfo::Last { text, answer: Ok(tokens), servers: Vec::new(), file, asked };
+            cx.update(|cx| crate::edit::paint::tokeninfo::publish(&answer, provider.view().upgrade(), last, cx));
             Ok(lsp_types::SemanticTokens { result_id: None, data })
         })
     }
@@ -637,7 +644,7 @@ static GENERATE_TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::
 impl Only {
     /// Why the list is empty when no server says so.
     pub(crate) fn missing(self) -> String {
-        crate::locale::text(match self {
+        crate::app::locale::text(match self {
             Only::Generate => "Nothing to generate here",
             Only::Refactor => "No refactoring applies here",
             _ => "The language server does not offer it here",
@@ -708,11 +715,11 @@ pub struct Fixes {
     slot: Slot,
     cache: Rc<RefCell<Vec<ide_lsp::types::CodeAction>>>,
     /// The `Cargo.toml` version updates of the last list.
-    updates: Rc<RefCell<Vec<crate::manifest::Outdated>>>,
+    updates: Rc<RefCell<Vec<crate::lang::rust::packages::manifest::Outdated>>>,
     /// The Rust derives of the last list.
-    derives: Rc<RefCell<Vec<crate::derive::Derive>>>,
+    derives: Rc<RefCell<Vec<crate::lang::rust::derive::Derive>>>,
     /// The Rust struct the last Generate list was for.
-    rust: Rc<RefCell<Option<crate::rustgenerate::Plan>>>,
+    rust: Rc<RefCell<Option<crate::lang::rust::rustgenerate::Plan>>>,
 }
 
 impl Fixes {
@@ -748,7 +755,7 @@ fn judged_by(severities: impl Iterator<Item = ide_core::Severity>, line_error: b
 
 fn action_icon(action: &lsp_types::CodeAction, cx: &App) -> gpui::AnyElement {
     let fix = repairs_error(action);
-    crate::icons::icon(if fix { "bulb-fix" } else { "bulb" }, crate::theme::metrics::ICON, cx)
+    crate::ui::icons::icon(if fix { "bulb-fix" } else { "bulb" }, crate::ui::theme::metrics::ICON, cx)
 }
 
 impl CodeActionProvider for Fixes {
@@ -773,14 +780,14 @@ impl CodeActionProvider for Fixes {
         self.provider.limited.set(only);
         let updates = match only {
             None if !self.provider.outdated.borrow().items.is_empty() => {
-                crate::manifest::fixes_at(&self.provider, &text.to_string(), range.clone())
+                crate::lang::rust::packages::manifest::fixes_at(&self.provider, &text.to_string(), range.clone())
             }
             _ => Vec::new(),
         };
         // Generate lists every derive the item lacks, Alt+Enter only `Debug`.
         let derives = match only {
             Some(Only::Generate) | None if self.provider.rust.get() => {
-                let mut found = crate::derive::derives_at(&text.to_string(), range.start);
+                let mut found = crate::lang::rust::derive::derives_at(&text.to_string(), range.start);
                 found.retain(|d| only.is_some() || d.name == "Debug");
                 found
             }
@@ -792,7 +799,7 @@ impl CodeActionProvider for Fixes {
         let php = self.provider.view().upgrade().filter(|_| only == Some(Only::Generate)).and_then(|v| {
             let v = v.read(cx);
             let syntax = (v.language == "php").then(|| v.backend.host.syntax())?;
-            Some(crate::phpgenerate::entries(&syntax.php_class(&text.to_string(), range.start)?))
+            Some(crate::lang::php::phpgenerate::entries(&syntax.php_class(&text.to_string(), range.start)?))
         });
         let php = php.unwrap_or_default();
         let source = text.to_string();
@@ -817,16 +824,16 @@ impl CodeActionProvider for Fixes {
         let ask = self.provider.ask(&self.slot, text.len(), cx, move |host, w, _, doc| async move {
             let mut found = ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, range, kinds).await;
             if let (Some(item), Ok(actions)) = (rust, found.as_mut()) {
-                let plan = crate::rustgenerate::plan(&host, &w, doc, source, item, actions).await?;
+                let plan = crate::lang::rust::rustgenerate::plan(&host, &w, doc, source, item, actions).await?;
                 *plan_slot.lock().unwrap() = Some(plan);
             }
             let suppress = match ide_host::ops::doc::doc_snapshot(&host, &w, doc).await {
                 Ok(snap) => {
                     let version = Some(snap.version as i32);
-                    let mut own = crate::golint::suppress_actions(&snap.path, &snap.text, range, version);
+                    let mut own = crate::lang::go::golint::suppress_actions(&snap.path, &snap.text, range, version);
                     if !rust_problems.is_empty() {
                         let syntax = host.syntax();
-                        own.extend(crate::rustlint::actions(
+                        own.extend(crate::lang::rust::rustlint::actions(
                             &syntax,
                             &snap.path,
                             &snap.text,
@@ -836,9 +843,13 @@ impl CodeActionProvider for Fixes {
                         ));
                         let project = host.project(&w)?;
                         let read = |path: &std::path::Path| project.text_of(path).ok();
-                        let levels = crate::rustlint::levels(&snap.path, &snap.text, &rust_problems, range, &read);
+                        let levels =
+                            crate::lang::rust::rustlint::levels(&snap.path, &snap.text, &rust_problems, range, &read);
                         // The pages stay last.
-                        let pages = own.iter().position(|a| crate::rustlint::opens(a).is_some()).unwrap_or(own.len());
+                        let pages = own
+                            .iter()
+                            .position(|a| crate::lang::rust::rustlint::opens(a).is_some())
+                            .unwrap_or(own.len());
                         own.splice(pages..pages, levels);
                     }
                     own
@@ -869,7 +880,7 @@ impl CodeActionProvider for Fixes {
                 .collect();
             let mut actions = match ask.await {
                 Ok(mut actions) => {
-                    crate::mdproblems::tidy(provider.backend(), &mut actions);
+                    crate::lang::markup::mdproblems::tidy(provider.backend(), &mut actions);
                     Self::order(actions)
                 }
                 Err(_) if !updates.is_empty() || !derives.is_empty() || !cpp.is_empty() || !php.is_empty() => {
@@ -878,7 +889,7 @@ impl CodeActionProvider for Fixes {
                 Err(e) => return Err(e),
             };
             if let Some(only) = only {
-                actions.retain(|a| only.keeps(a) && !(native && crate::memberchooser::replaced(&a.title)));
+                actions.retain(|a| only.keeps(a) && !(native && crate::ui::memberchooser::replaced(&a.title)));
             }
             if only.is_some() {
                 *provider.refusal.borrow_mut() = actions.iter().find_map(|a| a.disabled_reason.clone());
@@ -886,7 +897,7 @@ impl CodeActionProvider for Fixes {
             }
             *cache.borrow_mut() = actions.clone();
             let local = updates.iter().map(|u| lsp_types::CodeAction {
-                title: crate::manifest::title(u),
+                title: crate::lang::rust::packages::manifest::title(u),
                 kind: Some(lsp_types::CodeActionKind::QUICKFIX),
                 is_preferred: Some(true),
                 diagnostics: Some(judged_by(std::iter::empty(), line_error)),
@@ -897,7 +908,7 @@ impl CodeActionProvider for Fixes {
             let derived: Vec<_> = derives
                 .iter()
                 .map(|d| lsp_types::CodeAction {
-                    title: crate::derive::title(d.name),
+                    title: crate::lang::rust::derive::title(d.name),
                     kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),
                     ..Default::default()
                 })
@@ -910,9 +921,12 @@ impl CodeActionProvider for Fixes {
                 diagnostics: Some(judged_by(a.diagnostics.iter().map(|d| d.severity), line_error)),
                 ..Default::default()
             });
-            let first = if native { crate::memberchooser::generate_entries() } else { Vec::new() };
+            let first = if native { crate::ui::memberchooser::generate_entries() } else { Vec::new() };
             let plan = planned.lock().unwrap().take();
-            let first = first.into_iter().chain(plan.iter().flat_map(crate::rustgenerate::entries)).collect::<Vec<_>>();
+            let first = first
+                .into_iter()
+                .chain(plan.iter().flat_map(crate::lang::rust::rustgenerate::entries))
+                .collect::<Vec<_>>();
             *plan_cache.borrow_mut() = plan;
             Ok(first.into_iter().chain(cpp).chain(php).chain(local).chain(listed).chain(derived).collect())
         })
@@ -930,11 +944,11 @@ impl CodeActionProvider for Fixes {
             let view = self.provider.view();
             // The kit calls this inside `state.update`; the tab acts once it is free.
             window.defer(cx, move |window, cx| {
-                view.update(cx, |v, cx| crate::cppcode::run(v, local, window, cx)).ok();
+                view.update(cx, |v, cx| crate::lang::native::cppcode::run(v, local, window, cx)).ok();
             });
             return Task::ready(Ok(()));
         }
-        if let Some(what) = crate::memberchooser::entry(&action) {
+        if let Some(what) = crate::ui::memberchooser::entry(&action) {
             // The kit calls this inside `state.update`: the chooser opens once that is over.
             let view = self.provider.view();
             window.defer(cx, move |window, cx| {
@@ -942,33 +956,39 @@ impl CodeActionProvider for Fixes {
             });
             return Task::ready(Ok(()));
         }
-        if let Some(what) = crate::phpgenerate::entry(&action) {
+        if let Some(what) = crate::lang::php::phpgenerate::entry(&action) {
             let view = self.provider.view();
             window.defer(cx, move |window, cx| {
-                view.update(cx, |v, cx| crate::phpgenerate::run(v, what, window, cx)).ok();
+                view.update(cx, |v, cx| crate::lang::php::phpgenerate::run(v, what, window, cx)).ok();
             });
             return Task::ready(Ok(()));
         }
-        if crate::rustgenerate::is_entry(&action) {
+        if crate::lang::rust::rustgenerate::is_entry(&action) {
             let (view, plan) = (self.provider.view(), self.rust.borrow().clone());
             window.defer(cx, move |window, cx| {
                 let Some(plan) = plan else { return };
-                view.update(cx, |v, cx| crate::rustgenerate::run(v, plan, &action.title, window, cx)).ok();
+                view.update(cx, |v, cx| crate::lang::rust::rustgenerate::run(v, plan, &action.title, window, cx)).ok();
             });
             return Task::ready(Ok(()));
         }
-        let update = self.updates.borrow().iter().find(|u| crate::manifest::title(u) == action.title).cloned();
+        let update = self
+            .updates
+            .borrow()
+            .iter()
+            .find(|u| crate::lang::rust::packages::manifest::title(u) == action.title)
+            .cloned();
         if let Some(update) = update {
             // The kit calls this inside `state.update`: the edit waits until that is over.
             return window.spawn(cx, async move |cx| {
-                cx.update(|window, cx| crate::manifest::apply(&update, &state, window, cx))?;
+                cx.update(|window, cx| crate::lang::rust::packages::manifest::apply(&update, &state, window, cx))?;
                 Ok(())
             });
         }
-        let derive = self.derives.borrow().iter().find(|d| crate::derive::title(d.name) == action.title).cloned();
+        let derive =
+            self.derives.borrow().iter().find(|d| crate::lang::rust::derive::title(d.name) == action.title).cloned();
         if let Some(derive) = derive {
             return window.spawn(cx, async move |cx| {
-                cx.update(|window, cx| crate::derive::apply(&derive, &state, window, cx))?;
+                cx.update(|window, cx| crate::lang::rust::derive::apply(&derive, &state, window, cx))?;
                 Ok(())
             });
         }
@@ -977,12 +997,12 @@ impl CodeActionProvider for Fixes {
         let failed = {
             let (view, title) = (view.clone(), action.title.clone());
             move |error: Option<String>, cx: &mut App| {
-                let error = error.unwrap_or_else(|| crate::locale::text("the text has changed").to_string());
-                let text = crate::locale::messages(
+                let error = error.unwrap_or_else(|| crate::app::locale::text("the text has changed").to_string());
+                let text = crate::app::locale::messages(
                     "Cannot apply \u{201c}{action}\u{201d}: {error}",
                     &[("action", &title), ("error", &error)],
                 );
-                view.update(cx, |v, cx| v.say(crate::prompt::Level::Warning, text, cx)).ok();
+                view.update(cx, |v, cx| v.say(crate::ui::prompt::Level::Warning, text, cx)).ok();
             }
         };
         let Some(wanted) = wanted else {
@@ -990,7 +1010,7 @@ impl CodeActionProvider for Fixes {
             window.defer(cx, move |_, cx| failed(None, cx));
             return Task::ready(Ok(()));
         };
-        if let Some(args) = crate::javamove::left_to_the_editor(wanted.command.as_ref()) {
+        if let Some(args) = crate::lang::jvm::java::javamove::left_to_the_editor(wanted.command.as_ref()) {
             // The kit calls this inside `state.update`: the pick list opens once that is over.
             window.defer(cx, move |window, cx| {
                 view.update(cx, |v, cx| v.start_java_refactoring(args, window, cx)).ok();
@@ -999,25 +1019,25 @@ impl CodeActionProvider for Fixes {
         }
         // A slot of its own: the list, asked again as the caret moves, must not cancel what was chosen from it.
         let (provider, slot) = (self.provider.clone(), Slot::default());
-        if let Some(url) = crate::rustlint::opens(&wanted) {
+        if let Some(url) = crate::lang::rust::rustlint::opens(&wanted) {
             cx.open_url(url);
             return Task::ready(Ok(()));
         }
-        if let Some(command) = crate::tsmove::needs_target(wanted.command.as_ref()) {
+        if let Some(command) = crate::lang::web::tsmove::needs_target(wanted.command.as_ref()) {
             // The kit calls this inside `state.update`: the chooser opens once that is over.
             window.defer(cx, move |window, cx| {
                 let len = state.read(cx).text().len();
-                crate::tsmove::choose(provider, slot, len, command, window, cx);
+                crate::lang::web::tsmove::choose(provider, slot, len, command, window, cx);
             });
             return Task::ready(Ok(()));
         }
         // An extraction's new name is renamed in place once the server's edit is in, as IDEA does.
         let naming = [Only::Variable, Only::Constant, Only::Method].into_iter().any(|o| o.keeps(&wanted));
-        let suppressed = crate::golint::suppressing(&wanted);
+        let suppressed = crate::lang::go::golint::suppressing(&wanted);
         let handle = window.window_handle();
         // The kit calls this inside `state.update`, so the state is read only once the task runs.
         cx.spawn(async move |cx| {
-            match crate::cmdform::run(&provider, &slot, &state, &wanted, handle, cx).await {
+            match crate::code::cmdform::run(&provider, &slot, &state, &wanted, handle, cx).await {
                 Ok(None) => {}
                 Ok(Some(_)) => return Ok(()),
                 Err(e) => {
@@ -1025,8 +1045,10 @@ impl CodeActionProvider for Fixes {
                         .downcast_ref::<ide_core::IdeError>()
                         .is_some_and(|e| e.kind == ide_core::error::ErrorKind::Cancelled);
                     if !cancelled {
-                        view.update(cx, |v, cx| v.say(crate::prompt::Level::Error, failure(e.as_ref()).message, cx))
-                            .ok();
+                        view.update(cx, |v, cx| {
+                            v.say(crate::ui::prompt::Level::Error, failure(e.as_ref()).message, cx)
+                        })
+                        .ok();
                     }
                     return Ok(());
                 }
@@ -1040,7 +1062,7 @@ impl CodeActionProvider for Fixes {
                         wanted = ide_host::ops::lsp::lsp_resolve_code_action(&host, &w, doc, wanted).await?;
                         // jdtls answers a refactoring it refuses with no edit and no reason.
                         if does_nothing(&wanted) && wanted.disabled_reason.is_none() {
-                            let why = crate::locale::text(
+                            let why = crate::app::locale::text(
                                 "the language server did not do the refactoring and gave no reason",
                             );
                             return Err(ide_core::IdeError::invalid(why));
@@ -1060,8 +1082,8 @@ impl CodeActionProvider for Fixes {
                 return Err(e);
             }
             // The `//nolint` comment silences the issue: it leaves Problems and the editor until the next run.
-            if let Some((path, items)) = suppressed.map(|(path, d)| crate::golint::forget(&path, &d)) {
-                cx.update(|cx| provider.publish(path, crate::golint::SOURCE, items, cx));
+            if let Some((path, items)) = suppressed.map(|(path, d)| crate::lang::go::golint::forget(&path, &d)) {
+                cx.update(|cx| provider.publish(path, crate::lang::go::golint::SOURCE, items, cx));
             }
             let Some(before) = before else { return Ok(()) };
             // The edit reaches the editor through the host's sync, possibly in more than one step.
@@ -1072,7 +1094,7 @@ impl CodeActionProvider for Fixes {
                 cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
             }
             cx.background_executor().timer(std::time::Duration::from_millis(30)).await;
-            view.update(cx, |v, cx| crate::introduce::rename_introduced(v, &before, cx)).ok();
+            view.update(cx, |v, cx| crate::code::refactor::introduce::rename_introduced(v, &before, cx)).ok();
             Ok(())
         })
     }
@@ -1086,7 +1108,7 @@ fn does_nothing(action: &ide_lsp::types::CodeAction) -> bool {
 /// The signature popup that is open: the answer and the text it was asked on.
 struct Shown {
     help: SignatureHelp,
-    picked: Option<crate::overloads::Picked>,
+    picked: Option<crate::code::overloads::Picked>,
 }
 
 /// Per-tab state of the extras; ticked from the tab's render, which runs after every caret or text change.
@@ -1103,7 +1125,7 @@ pub struct Hints {
     inlay_task: Option<Task<()>>,
     /// The lines whose hints were asked for last.
     inlaid: Option<ide_core::Range>,
-    answer: crate::tokeninfo::Answer,
+    answer: crate::edit::paint::tokeninfo::Answer,
     /// The lines last asked for because they came into view.
     wanted: Option<(u32, u32)>,
     /// The last answer of the language server and the values of a stopped debug session; both share the kit's one slot.
@@ -1136,7 +1158,7 @@ pub fn shown(editor: &ide_core::settings::EditorSettings, kind: ide_lsp::types::
 /// The lines around the visible `rows`; the end never passes the document, rust-analyzer rejects such a range.
 fn inlay_range(text: &Rope, rows: Range<u32>) -> ide_core::Range {
     let end = if rows.end.saturating_add(INLAY_LINES) >= text.lines_len().saturating_sub(1) as u32 {
-        crate::lsp::pos_at(text, text.len())
+        crate::code::lsp::pos_at(text, text.len())
     } else {
         Pos::new(rows.end + INLAY_LINES, 0)
     };
@@ -1151,9 +1173,9 @@ fn shorten(label: &str) -> String {
 }
 
 /// A plugin has other inlay hints now.
-pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, cx: &mut Context<DocView>) {
+pub fn backend_event(view: &mut DocView, event: &crate::app::backend::BackendEvent, cx: &mut Context<DocView>) {
     use ide_host::plugins::PluginEvent;
-    let crate::backend::BackendEvent::Plugin(event) = event else { return };
+    let crate::app::backend::BackendEvent::Plugin(event) = event else { return };
     let PluginEvent::InlayHintsChanged { root, path, languages, .. } = &**event else { return };
     if !crate::plugins::markers::covers(view, root, path.as_deref(), languages) {
         return;
@@ -1232,7 +1254,7 @@ impl Hints {
         }
     }
 
-    pub fn answer(&self) -> crate::tokeninfo::Answer {
+    pub fn answer(&self) -> crate::edit::paint::tokeninfo::Answer {
         self.answer.clone()
     }
 
@@ -1269,7 +1291,7 @@ impl Hints {
                 if window
                     .paint_svg(
                         bounds,
-                        crate::icons::GUTTER_BULB.into(),
+                        crate::ui::icons::GUTTER_BULB.into(),
                         None,
                         TransformationMatrix::default(),
                         color,
@@ -1287,10 +1309,10 @@ impl Hints {
 
     /// The sizes the menus read once; called again when compact mode changes.
     pub fn set_density(state: &mut EditorState) {
-        state.lsp_mut().code_action_menu.row_height = crate::theme::metrics::row();
+        state.lsp_mut().code_action_menu.row_height = crate::ui::theme::metrics::row();
     }
 
-    pub fn install(provider: &Rc<Provider>, answer: crate::tokeninfo::Answer, state: &mut EditorState) {
+    pub fn install(provider: &Rc<Provider>, answer: crate::edit::paint::tokeninfo::Answer, state: &mut EditorState) {
         Self::set_density(state);
         let lsp = state.lsp_mut();
         lsp.semantic_tokens_provider =
@@ -1307,11 +1329,11 @@ impl Hints {
         lsp.completion_menu.max_width = px(720.);
         // web: max(--h-list-row 24 px, 1.7 x the 13 px editor font)
         lsp.completion_menu.row_height = px(24.);
-        lsp.set_completion_highlighter(Rc::new(crate::lsp::highlight));
-        lsp.completion_menu.kind_icon = Some(crate::lsp::kind_icon);
-        lsp.completion_menu.match_color = Some(|cx| crate::theme::palette(cx).completion_match);
-        lsp.code_action_menu.font_family = Some(crate::theme::UI_FONT);
-        lsp.code_action_menu.text_size = crate::theme::metrics::fs_ui();
+        lsp.set_completion_highlighter(Rc::new(crate::code::lsp::highlight));
+        lsp.completion_menu.kind_icon = Some(crate::code::lsp::kind_icon);
+        lsp.completion_menu.match_color = Some(|cx| crate::ui::theme::palette(cx).completion_match);
+        lsp.code_action_menu.font_family = Some(crate::ui::theme::UI_FONT);
+        lsp.code_action_menu.text_size = crate::ui::theme::metrics::fs_ui();
         lsp.code_action_menu.icon = Some(action_icon);
     }
 
@@ -1372,7 +1394,7 @@ impl Hints {
             let ask = cx.update(|cx| {
                 provider.ask(&slot, text.len(), cx, move |host, w, _, doc| async move {
                     let hints = ide_host::ops::lsp::lsp_inlay_hints(&host, &w, doc, range).await?;
-                    let editor = crate::backend::effective_settings(&host, &w).editor;
+                    let editor = crate::app::backend::effective_settings(&host, &w).editor;
                     Ok(hints.into_iter().filter(|h| shown(&editor, h.kind)).collect::<Vec<_>>())
                 })
             });
@@ -1434,9 +1456,9 @@ impl Hints {
     ) {
         let shown = self.cron && shown(editor, ide_lsp::types::InlayKind::Other);
         let text = if shown { state.read(cx).text().to_string() } else { String::new() };
-        let words = |c: &crate::cron::Literal| crate::cron::describe(c.expression, c.dialect);
+        let words = |c: &crate::lang::jvm::cron::Literal| crate::lang::jvm::cron::describe(c.expression, c.dialect);
         let hint = |c| words(&c).map(|w| InlayHint { offset: c.end, label: format!(" {w}").into(), color: None });
-        let crons: Vec<InlayHint> = crate::cron::scheduled(&text).into_iter().filter_map(hint).collect();
+        let crons: Vec<InlayHint> = crate::lang::jvm::cron::scheduled(&text).into_iter().filter_map(hint).collect();
         if self.crons != crons {
             self.crons = crons;
             self.push(state, cx);
@@ -1518,7 +1540,12 @@ impl Hints {
             (provider.clone(), self.bulb_slot.clone(), state.clone(), self.bulb.clone());
         let at = pos_at(state.read(cx).text(), cursor);
         let update = !provider.outdated.borrow().items.is_empty()
-            && !crate::manifest::fixes_at(&provider, &state.read(cx).text().to_string(), cursor..cursor).is_empty();
+            && !crate::lang::rust::packages::manifest::fixes_at(
+                &provider,
+                &state.read(cx).text().to_string(),
+                cursor..cursor,
+            )
+            .is_empty();
         self.bulb_task = Some(cx.spawn(async move |_, cx| {
             cx.background_executor().timer(BULB_DELAY).await;
             let ask = cx.update(|cx| {
@@ -1563,8 +1590,8 @@ impl Hints {
                     let language = this.language.clone();
                     let picked = this.hints_mut().shown.take().and_then(|s| s.picked);
                     this.hints_mut().shown = help.map(|mut help| {
-                        let before = crate::overloads::Before { text: &before, language: &language };
-                        let picked = crate::overloads::keep(picked, &mut help, before);
+                        let before = crate::code::overloads::Before { text: &before, language: &language };
+                        let picked = crate::code::overloads::keep(picked, &mut help, before);
                         Shown { help, picked }
                     });
                     cx.notify();
@@ -1596,15 +1623,15 @@ impl Hints {
     /// Next / Previous Method Overload; false when there is no other one.
     pub fn switch_overload(&mut self, before: &str, language: &str, forward: bool) -> bool {
         let Some(shown) = &mut self.shown else { return false };
-        let before = crate::overloads::Before { text: before, language };
-        crate::overloads::switch(&mut shown.picked, &mut shown.help, before, forward)
+        let before = crate::code::overloads::Before { text: before, language };
+        crate::code::overloads::switch(&mut shown.picked, &mut shown.help, before, forward)
     }
 
     /// The signature Parameter Info has as the active one.
     #[cfg(feature = "test-support")]
     pub fn active_signature(&self) -> Option<String> {
         let help = &self.shown.as_ref()?.help;
-        help.signatures.get(crate::overloads::shown(help).1).map(|s| s.label.clone())
+        help.signatures.get(crate::code::overloads::shown(help).1).map(|s| s.label.clone())
     }
 
     /// The popup above the caret: the signatures, of the active one the active parameter bold.
@@ -1613,8 +1640,8 @@ impl Hints {
         let cursor = state.cursor();
         let caret = state.range_to_bounds(&(cursor..cursor))?;
         let look = Look::of(cx);
-        let (rows, current) = crate::overloads::shown(help);
-        let muted = crate::theme::palette(cx).fg_muted;
+        let (rows, current) = crate::code::overloads::shown(help);
+        let muted = crate::ui::theme::palette(cx).fg_muted;
         let several = help.signatures.len() > 1;
         let row = |i: usize| {
             let sig = &help.signatures[i];
@@ -1665,7 +1692,7 @@ pub fn goto_items(found: &[ide_core::Location]) -> Vec<(String, std::path::PathB
 }
 
 /// The usages as chooser rows: the text of the line, then file and line; the files are read once each.
-pub fn usage_items(host: &ide_host::Host, found: &[ide_core::Location]) -> Vec<crate::quick::Item> {
+pub fn usage_items(host: &ide_host::Host, found: &[ide_core::Location]) -> Vec<crate::ui::quick::Item> {
     let mut files: std::collections::HashMap<std::path::PathBuf, Vec<String>> = Default::default();
     found
         .iter()
@@ -1673,13 +1700,13 @@ pub fn usage_items(host: &ide_host::Host, found: &[ide_core::Location]) -> Vec<c
         .map(|l| {
             let path = l.path.to_path_buf();
             let lines = files.entry(path.clone()).or_insert_with(|| {
-                crate::backend::read_text(host, &path)
+                crate::app::backend::read_text(host, &path)
                     .map(|t| t.lines().map(str::to_owned).collect())
                     .unwrap_or_default()
             });
             let label = lines.get(l.range.start.line as usize).map_or(String::new(), |t| t.trim().to_owned());
             let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            crate::quick::Item {
+            crate::ui::quick::Item {
                 label,
                 detail: format!("{name}:{}", l.range.start.line + 1),
                 path,
@@ -1700,7 +1727,7 @@ pub fn method_in(
 ) -> Option<(String, std::path::PathBuf, Pos)> {
     // jdtls names a method with its parameter types (`charge(String, Money)`).
     let method = method.split('(').next().unwrap_or(method).trim();
-    let text = crate::backend::read_text(host, &s.path).ok()?;
+    let text = crate::app::backend::read_text(host, &s.path).ok()?;
     let (from, to) = (s.range.start.line as usize, s.range.end.line as usize);
     text.lines().enumerate().skip(from).take(to + 1 - from).find_map(|(row, line)| {
         let col = line.match_indices(method).find_map(|(i, _)| {
@@ -1741,7 +1768,7 @@ pub async fn references_so_far(
 ) -> ide_core::IdeResult<ide_lsp::types::References> {
     // The usages of a Maven property, which no server knows; anything else in a POM is asked as usual.
     let path = host.project(window)?.documents.identity(doc)?.0;
-    if crate::javanav::is_pom(&path) {
+    if crate::lang::jvm::java::javanav::is_pom(&path) {
         let pom = path.to_string_lossy().into_owned();
         if let Some(locations) = ide_host::ops::build::maven_property_usages(host, window, pom, pos, id).await? {
             return Ok(ide_lsp::types::References { locations, ..Default::default() });
@@ -1855,7 +1882,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _guard = runtime.enter();
-        let (host, _) = crate::remote::testing::server_host(dir.path());
+        let (host, _) = crate::infra::remote::testing::server_host(dir.path());
         let file = dir.path().join("PaymentGateway.kt");
         std::fs::write(&file, "interface PaymentGateway {\n    fun charge(orderId: String, amount: Money): Int\n}\n")
             .unwrap();
@@ -1966,8 +1993,9 @@ mod tests {
             token_modifiers_bitset: 0,
         };
         let text = Rope::from("import io.ktor.server.routing.routing\nval é = routing { trim() }\nval b = 1");
-        let painter = crate::paintedhl::painter("kotlin", std::path::Path::new("A.kt")).unwrap();
-        let painted = crate::paintedhl::places(&crate::paintedhl::paints(&painter, &text), &text);
+        let painter = crate::edit::paint::paintedhl::painter("kotlin", std::path::Path::new("A.kt")).unwrap();
+        let painted =
+            crate::edit::paint::paintedhl::places(&crate::edit::paint::paintedhl::paints(&painter, &text), &text);
         assert_eq!(painted, [[1, 4, 1], [1, 8, 7], [1, 16, 1], [1, 25, 1], [2, 4, 1]]);
         let tokens = vec![token(1, 4, 1), token(0, 4, 7), token(0, 10, 4), token(1, 4, 1)];
         assert_eq!(without_painted(tokens.clone(), &painted), [token(1, 18, 4)]);

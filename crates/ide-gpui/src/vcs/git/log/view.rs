@@ -201,7 +201,7 @@ impl LogPanel {
         let now = if user { filter.authors() } else { filter.branches() };
         let (known, others): (Vec<String>, Vec<String>) = now.into_iter().partition(|n| options.contains(n));
         let field = |hint: &str, value: String, window: &mut Window, cx: &mut Context<Self>| {
-            let hint = crate::locale::text(hint);
+            let hint = crate::app::locale::text(hint);
             cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(value))
         };
         let find = field("Filter", String::new(), window, cx);
@@ -304,7 +304,7 @@ impl LogPanel {
                     div()
                         .h(px(24.))
                         .text_color(p.fg_muted)
-                        .child(crate::locale::text("Nothing found"))
+                        .child(crate::app::locale::text("Nothing found"))
                         .into_any_element()
                 } else {
                     list.into_any_element()
@@ -318,7 +318,7 @@ impl LogPanel {
                         div().debug_selector(|| "git-choose-cancel".to_owned()).child(
                             Button::new("git-choose-cancel")
                                 .small()
-                                .label(crate::locale::text("Cancel"))
+                                .label(crate::app::locale::text("Cancel"))
                                 .on_click(cx.listener(|this, _, window, cx| this.close_chooser(window, cx))),
                         ),
                     )
@@ -327,7 +327,7 @@ impl LogPanel {
                             Button::new("git-choose-ok")
                                 .small()
                                 .primary()
-                                .label(crate::locale::text("OK"))
+                                .label(crate::app::locale::text("OK"))
                                 .on_click(cx.listener(|this, _, window, cx| this.accept_chooser(window, cx))),
                         ),
                     )
@@ -385,13 +385,13 @@ impl LogPanel {
 
     pub(super) fn containing(&self, commit: &str, cx: &mut Context<Self>) -> Div {
         let p = *theme::palette(cx);
-        let title = crate::locale::text("Containing branches");
+        let title = crate::app::locale::text("Containing branches");
         let line = div().flex().flex_row().items_center().gap(px(4.)).text_color(p.fg_secondary);
         let Some(names) = self.containing_branches(cx) else {
             return line.child(format!("{title}: \u{2026}"));
         };
         if names.is_empty() {
-            return line.child(format!("{title}: {}", crate::locale::text("None")));
+            return line.child(format!("{title}: {}", crate::app::locale::text("None")));
         }
         let (count, all) = (names.len(), self.containing_open.as_deref() == Some(commit));
         let commit = commit.to_owned();
@@ -416,10 +416,10 @@ impl LogPanel {
                         .on_click(cx.listener(move |this, _, _, cx| this.go_to_branch(go.clone(), cx))),
                 )
                 .child(
-                    crate::find::icon_button(
+                    crate::edit::find::icon_button(
                         "git-containing-copy",
                         "copy",
-                        crate::locale::text("Copy Branch Name").into(),
+                        crate::app::locale::text("Copy Branch Name").into(),
                         false,
                         cx,
                     )
@@ -437,10 +437,10 @@ impl LogPanel {
                 line.child(format!("{title} ({count}):"))
                     .when(count > 1, |d| {
                         d.child(
-                            crate::find::icon_button(
+                            crate::edit::find::icon_button(
                                 "git-containing-sort",
                                 "more",
-                                crate::locale::text("Sort Containing Branches").into(),
+                                crate::app::locale::text("Sort Containing Branches").into(),
                                 false,
                                 cx,
                             )
@@ -458,7 +458,7 @@ impl LogPanel {
                                 .debug_selector(|| "git-containing-all".to_owned())
                                 .cursor_pointer()
                                 .text_color(p.link)
-                                .child(crate::locale::text(if all { "Show less" } else { "Show all" }))
+                                .child(crate::app::locale::text(if all { "Show less" } else { "Show all" }))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.containing_open = (!all).then(|| commit.clone());
                                     cx.notify();
