@@ -71,7 +71,7 @@ jobs:
           printf 'own=%s\nrunner=%s\n' "$own" "$runner" | tee -a "$GITHUB_OUTPUT"
 
   linux:
-    name: Linux (build, ide-host and ide-lsp tests)
+    name: Linux (ide-host and ide-lsp tests)
     needs: where
     runs-on: ${{ fromJSON(needs.where.outputs.runner) }}
     timeout-minutes: 150
@@ -92,8 +92,6 @@ jobs:
         with:
           cache-key: ci-linux
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build
-        run: cargo build --locked -p ide-gpui
       - uses: ./.github/actions/maven-mirror
       # Saved by the job below.
       - name: Restore the Maven repository
@@ -187,46 +185,26 @@ jobs:
       - name: Test ide-gpui
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard ${{ matrix.shard }} --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
+          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard ${{ matrix.shard }} --skips .github/linux-test-skips.txt ide-gpui
 
-  # tests/everything.rs takes longer than all the other targets of a shard together.
-  linux-everything:
-    name: Linux (ide-gpui tests everything.rs ${{ matrix.part }})
+  # The tests turn on features of 15 packages (`testing` of ide-core among them), so they do not show whether the
+  # program that ships compiles. Checked, not built: nothing runs it here.
+  app:
+    name: Linux (the app without test features)
     needs: where
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1/2, 2/2]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: ci-linux-gpui
-          save-cache: "false"
-      - uses: ./.github/actions/maven-mirror
-      - name: rust-analyzer
-        run: rustup component add rust-analyzer rust-src
-      # The debug test attaches lldb-dap to the program it starts; Ubuntu's default (1) lets only a parent attach.
-      - name: Allow ptrace
-        run: sudo sysctl -w kernel.yama.ptrace_scope=0
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
-      # GPUI tests need an X server. The macOS job covers the remaining Linux exclusions.
-      - name: Test ide-gpui
-        run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard alone:${{ matrix.part }} --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
+          cache-key: ci-linux-app
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check
+        run: cargo check --locked -p ide-gpui -p ide-host --bins
 
   macos:
-    name: macOS arm64 (build and Linux exclusions)
+    name: macOS arm64 (Linux exclusions)
     needs: where
     runs-on: macos-15
     timeout-minutes: 150
@@ -236,8 +214,6 @@ jobs:
         with:
           cache-key: ci-macos
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build
-        run: cargo build --locked -p ide-gpui
       # In this checkout's config and not in the environment, which the programs the debug tests build would
       # inherit: lldb needs their debug info.
       - name: Keep the dev profile to this checkout
@@ -265,7 +241,7 @@ jobs:
   # it has waited for an hour, and is given up; the run ends as cancelled, never as passed.
   own-runner-limit:
     name: Give up on an absent runner
-    needs: [where, linux-rest, linux-gpui, linux-everything, macos]
+    needs: [where, linux-rest, linux-gpui, macos]
     if: always() && needs.where.outputs.own == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -277,7 +253,7 @@ jobs:
           RUN: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
-          status=$(gh api "$RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "Linux (build, ide-host and ide-lsp tests)").status')
+          status=$(gh api "$RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "Linux (ide-host and ide-lsp tests)").status')
           echo "ide-host and ide-lsp: $status"
           [ "$status" = queued ] || exit 0
           echo "::error::The project's runner has not taken the tests of ide-host and ide-lsp. To run them on GitHub: gh workflow run ci.yml --ref $BRANCH -f runner=github"

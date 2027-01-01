@@ -76,10 +76,11 @@ A workflow (`.github/workflows/pr-check.yml`) reads each PR's description when i
 
 `.github/workflows/ci.yml` runs on every push and pull request to `main`. While the pull request of a `release/*` branch is a draft, its pushes start nothing: run **CI** by hand on the branch, or mark the pull request as ready for review.
 
-- **Linux**: `cargo build -p ide-gpui`, then the `ide-host` and `ide-lsp` tests, one test binary at a time.
+- **Linux (ide-host and ide-lsp tests)**
 - **Linux (rest of the workspace)**: the tests of all the other crates except `ide-gpui`.
-- **Linux (ide-gpui tests)**: the `ide-gpui` tests under `xvfb-run`; the ones that fail on Linux are listed in `.github/linux-test-skips.txt`. Two jobs share them, and two more share the tests of `everything.rs`, the longest.
-- **macOS arm64**: `cargo build -p ide-gpui`.
+- **Linux (ide-gpui tests)**: the `ide-gpui` tests under `xvfb-run`; the ones that fail on Linux are listed in `.github/linux-test-skips.txt`. Two jobs share them.
+- **Linux (the app without test features)**: `cargo check`, because the tests turn on features the app does not have.
+- **macOS arm64**: the `ide-gpui` tests listed in `.github/linux-test-skips.txt`.
 
 The first Linux job can run on the project's own runner; pull requests from forks always run on GitHub's. See [`scripts/selfhost-runner/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/scripts/selfhost-runner/README.md).
 
