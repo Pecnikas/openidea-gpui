@@ -25,7 +25,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
 
+pub mod fixes;
 mod govet;
+pub use fixes::*;
 pub use govet::{GoVetFinding, GoVetModule, GoVetReport};
 
 /// Files of `scope`, minus excluded roots and ignored names.

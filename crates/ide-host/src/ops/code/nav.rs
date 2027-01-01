@@ -585,6 +585,13 @@ fn inheritance(path: &Path, class: ide_language::ClassBases) -> ClassInheritance
     }
 }
 
+/// Index symbols named exactly `name` anywhere in the project, `limit` of them at most.
+#[command(trust = always)]
+pub async fn nav_symbols_named(host: &Host, window: &str, name: String, limit: u32) -> IdeResult<Vec<SymbolMatch>> {
+    let project = host.project(window)?;
+    blocking(move || Ok(project.index.symbols_named(&name, None, limit as usize))).await
+}
+
 /// Index definitions named `name` within the roots `from` may navigate into (its own root
 /// plus its configured dependencies).
 #[command(trust = always)]
@@ -1091,6 +1098,7 @@ ide_command::domain!(
     mark_recent,
     nav_document_file,
     nav_index_definitions,
+    nav_symbols_named,
     nav_inheritance,
     nav_csharp_unused_types,
     nav_pydantic_check,
