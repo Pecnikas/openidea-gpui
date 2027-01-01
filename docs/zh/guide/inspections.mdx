@@ -64,6 +64,13 @@ description: "编辑器和问题工具窗口中的问题、快速修复与意图
 
 所选的配置文件决定编辑器、问题工具窗口和“检查代码”显示哪些问题。
 
+## CI 文件
+
+GitLab CI 和 GitHub Actions 文件会检查没有对应声明的名称。这些检查不需要语言服务器，也不访问网络；**显示上下文操作** 会提供最接近的已有名称。每项检查都是单独的检查项，位于 **GitLab CI** 和 **GitHub Actions** 分组。
+
+- **GitLab CI**：`stages` 中没有的 `stage`；`needs`、`dependencies`、`extends` 或 `!reference` 中流水线没有的作业；`!reference` 找不到的键；`needs` 和 `extends` 的循环。流水线指仓库根目录的 `.gitlab-ci.yml` 及其本地 include，被包含的文件作为流水线的一部分检查。如果包含了其他项目、URL、模板或组件，名称可能来自那里，因此不会报告。
+- **GitHub Actions**：`needs` 中不存在的作业，以及互相等待的作业；仓库中没有对应 action 或工作流的 `uses: ./…`；表达式中上下文的未知属性，例如 `github.repositry`、`needs.build.outputs.x` 或 `matrix.x`。只有运行时才能知道的内容不会报告，例如其他 action 的输出、写入 `$GITHUB_ENV` 的变量，以及用 `fromJSON` 生成的矩阵。
+
 ## 分析整个范围
 
 | 操作             | macOS | Windows / Linux |

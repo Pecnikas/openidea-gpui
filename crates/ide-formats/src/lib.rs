@@ -3,6 +3,7 @@
 //! Nothing here keeps state: a document is parsed for a check or a completion and dropped afterwards. The only thing
 //! worth keeping is a [`schema::Schema`], which the caller owns.
 
+pub mod ci;
 mod complete;
 pub mod compose;
 mod conf;
