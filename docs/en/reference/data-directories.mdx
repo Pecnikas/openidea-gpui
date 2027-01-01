@@ -1,20 +1,16 @@
 ---
 title: "Data directories and logs"
-description: "Where OpenIDEA keeps its settings, user data, caches, downloaded tools and logs, and how to move the rebuildable data to another drive."
+description: "Where OpenIDEA keeps its settings, your data, caches, downloaded tools and logs, and how to move them."
 ---
-
-OpenIDEA's application id is `io.github.pecnikas.openidea-gpui`, and every directory below is named after it.
 
 ## Locations
 
-|                          | macOS                                            | Windows                                | Linux                                  |
-| ------------------------ | ------------------------------------------------ | -------------------------------------- | -------------------------------------- |
-| Configuration            | `~/Library/Application Support/io.github.pecnikas.openidea-gpui` | `%APPDATA%\io.github.pecnikas.openidea-gpui`           | `~/.config/io.github.pecnikas.openidea-gpui`           |
-| User data                | `~/Library/Application Support/io.github.pecnikas.openidea-gpui` | `%APPDATA%\io.github.pecnikas.openidea-gpui`           | `~/.local/share/io.github.pecnikas.openidea-gpui`      |
-| Local data (rebuildable) | `~/Library/Application Support/io.github.pecnikas.openidea-gpui` | `%LOCALAPPDATA%\io.github.pecnikas.openidea-gpui`      | `~/.local/share/io.github.pecnikas.openidea-gpui`      |
-| Logs                     | `~/Library/Logs/io.github.pecnikas.openidea-gpui`                | `%LOCALAPPDATA%\io.github.pecnikas.openidea-gpui\logs` | `~/.local/share/io.github.pecnikas.openidea-gpui/logs` |
+| | macOS | Windows | Linux |
+| --- | --- | --- | --- |
+| Configuration | `~/Library/Application Support/io.github.pecnikas.openidea-gpui` | `%APPDATA%\io.github.pecnikas.openidea-gpui` | `~/.config/io.github.pecnikas.openidea-gpui` |
+| Data | `~/Library/Application Support/io.github.pecnikas.openidea-gpui` | `%APPDATA%\io.github.pecnikas.openidea-gpui` | `~/.local/share/io.github.pecnikas.openidea-gpui` |
 
-On macOS and Linux some of these are the same folder. **About OpenIDEA** shows the configuration directory and has **Open Configuration Folder**.
+On Linux, `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` replace `~/.config` and `~/.local/share`.
 
 ### Configuration
 
@@ -22,26 +18,22 @@ On macOS and Linux some of these are the same folder. **About OpenIDEA** shows t
 - `recent.json`, `recent-groups.json`: recent projects and their groups.
 - `languages/`: language definitions you added or overrode.
 
-### User data
+### Data
+
+Keep these:
 
 - `plugins/`: installed plugins.
 - `scratches/`: scratch files.
 - `history/`: Local History of every project.
 - `project-trust.json`: trusted projects and locations.
 
-### Local data
-
-Everything here can be downloaded or rebuilt, so it is safe to delete while OpenIDEA is closed:
+These can be downloaded or built again. Delete them only while OpenIDEA is closed:
 
 - `tools/`: language servers, debug adapters, formatters and JDKs that OpenIDEA installed.
-- `language-server-runtimes/`: runtimes the language servers run on.
 - `index/`: the symbol index of each project.
-- `cache/`: build tool sync results (Maven, Gradle) and other caches.
-- `lsp/`: language server workspaces, such as the Java server's import data.
-- `notebook-runtime/`, `server/`: the notebook runtime and remote-development server downloads.
-- `agents/tools/`, `agents/registry.json`: agent tools and the agent registry.
-
-To clear caches from inside the IDE, use **File › Invalidate Caches…**. The symbol index and syntax caches are always rebuilt; you can also check **Clear file system cache and Local History**, **Clear language server workspaces (Java import data and indexes)** and **Clear build tool caches (Maven / Gradle sync results)**. Choose **Invalidate and Restart**: the caches are removed at the next start, before any project opens.
+- `cache/`: results of build tools (Maven, Gradle) and other caches.
+- `lsp/`: workspaces of language servers, such as the import data of the Java server.
+- `server/`: downloads of the remote development server.
 
 ## Project folder
 
@@ -51,57 +43,30 @@ Each project keeps its own files in `.openidea/` at the project root:
 - `run.toml`: run configurations stored as project files, meant to be committed.
 - `run.local.toml`: run configurations kept to yourself. OpenIDEA adds it to `.openidea/.gitignore`.
 - `data-source-folders.toml`: Database data source folders, saved with the project.
-- `workspace.json`: the projects of a workspace.
 
-## Move the local data
+## Move the folders
 
-The local data can grow large (JDKs, language servers, indexes). To keep it on another drive, set `OPENIDEA_LOCAL_DATA_DIR` to an absolute path before starting OpenIDEA. The IDE then uses `<OPENIDEA_LOCAL_DATA_DIR>/io.github.pecnikas.openidea-gpui` and creates it if missing.
+Set these in the environment OpenIDEA starts from:
 
-On Windows, for example:
+| Variable | Effect |
+| --- | --- |
+| `OPENIDEA_GPUI_CONFIG_DIR` | The configuration folder |
+| `OPENIDEA_GPUI_DATA_DIR` | The data folder |
 
-```bat
-setx OPENIDEA_LOCAL_DATA_DIR "E:\OpenIDEA"
-```
+- The path is used as it is, without a folder named after the app in it. OpenIDEA creates it if it is missing.
+- It must be absolute. OpenIDEA ignores a relative path and uses the default folder.
+- Existing files are not moved. Quit OpenIDEA and copy the old folder's contents first.
 
-On macOS and Linux, set it in the environment OpenIDEA starts from.
-
-- If the path is relative or can't be written to, OpenIDEA shows an error and exits instead of falling back to the default location.
-- Configuration, user data and logs stay where they are unless you move them too (see below). Logs are still written when the variable is wrong, so you can find out why.
-- Existing data is not moved. Either let OpenIDEA download and rebuild it, or quit OpenIDEA and move only `tools/`, `language-server-runtimes/`, `index/`, `cache/`, `lsp/`, `notebook-runtime/`, `server/`, `logs/`, `agents/tools/`, `agents/registry.json` and the top-level `java-usages-*.jar` / `java-usages-*.tmp` files, keeping their relative paths. Leave everything else in place.
-
-## Move configuration, user data or logs
-
-Each of the other directories has its own variable, set the same way as `OPENIDEA_LOCAL_DATA_DIR`: an absolute path, read when OpenIDEA starts. OpenIDEA then uses `<path>/io.github.pecnikas.openidea-gpui` and creates it if missing.
-
-| Variable              | Moves         |
-| --------------------- | ------------- |
-| `OPENIDEA_CONFIG_DIR` | Configuration |
-| `OPENIDEA_DATA_DIR`   | User data     |
-| `OPENIDEA_LOG_DIR`    | Logs          |
-
-- Set only the ones you want to move; the rest keep their default locations. Pointing several variables at the same path is fine.
-- If the configuration or user data path is relative or can't be used, OpenIDEA shows an error and exits instead of falling back to the default location. A wrong log path only turns off the log file.
-- Existing files are not moved. To keep your settings, plugins and history, quit OpenIDEA and copy the old folder's contents to the new location first.
-
-## Portable install
-
-Instead of setting variables, put a file named `openidea.properties` next to the OpenIDEA executable (on Linux, next to the AppImage file; on macOS, in the folder that holds `OpenIDEA.app`). Each line sets one of the four variables above; `#` starts a comment, and a relative path is taken from the file's folder. For example, to keep everything in a `data` folder beside the executable on a USB drive:
-
-```properties
-OPENIDEA_CONFIG_DIR=data
-OPENIDEA_DATA_DIR=data
-OPENIDEA_LOCAL_DATA_DIR=data
-```
-
-- A variable set in the environment wins over the file.
-- The file is read once at start. The IDE passes the locations on to the processes it starts, such as terminals.
-- Other lines are ignored.
+[`openidea-server`](/en/guide/remote/server#environment) reads neither. It keeps both in `~/.openidea`, or in the folder that `--home` or `OPENIDEA_SERVER_HOME` names.
 
 ## Logs
 
-OpenIDEA writes one log file per day, `openidea.<date>.log`, and keeps the last 7. Panics are written to the current log too.
+OpenIDEA writes its log to standard output, not to a file. To see it, start the app [from a terminal](/en/reference/cli). Only errors are written unless you ask for more with `RUST_LOG`:
 
-- Open the folder with **Help › Show Log in Finder** (macOS), **Help › Show Log in Explorer** (Windows) or **Help › Show Log in Files** (Linux). The same link is in **About OpenIDEA**.
-- For more detail, start OpenIDEA with the `RUST_LOG` environment variable set, for example `RUST_LOG=debug`. The default is `info`, with debug output from the app itself.
+```sh
+RUST_LOG=info openidea-gpui > openidea.log
+```
+
+`RUST_LOG=debug` writes the most useful detail. The logs of language servers are files in `logs/lsp/` of the data folder.
 
 Attach the log when you [report a problem](/en/reference/troubleshooting#report-a-problem).
