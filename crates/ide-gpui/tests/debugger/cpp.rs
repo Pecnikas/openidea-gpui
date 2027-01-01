@@ -65,8 +65,6 @@ fn a_cmake_project_configures_itself_and_follows_its_cmakelists(cx: &mut TestApp
     let run = run(&rig);
     assert_eq!(run.read_with(&rig.cx, |r, _| r.tab_name(0).map(str::to_owned)).as_deref(), Some("CMake Configure"));
 
-    // For two seconds after a configure the IDE takes changes for CMake's own.
-    std::thread::sleep(Duration::from_millis(2100));
     std::fs::write(root.join("second.cpp"), MAIN).unwrap();
     let cmake = [CMAKE, b"add_executable(second second.cpp)\n".as_slice()].concat();
     std::fs::write(root.join("CMakeLists.txt"), cmake).unwrap();
@@ -84,25 +82,54 @@ fn a_cmake_project_configures_itself_and_follows_its_cmakelists(cx: &mut TestApp
     wait_config(&mut rig, "cmake-application", "second");
 }
 
-/// Takes its time, counts its runs in `build/runs` and writes a script of the project again each time.
-const SLOW_CMAKE: &[u8] = b"cmake_minimum_required(VERSION 3.16)\nproject(demo CXX)\nfile(APPEND ${CMAKE_BINARY_DIR}/runs x)\nfile(WRITE ${CMAKE_SOURCE_DIR}/generated.cmake \"set(A 1)\")\nexecute_process(COMMAND ${CMAKE_COMMAND} -E sleep 3)\nadd_executable(app main.cpp)\n";
+/// Counts its runs in `build/runs`, writes a script of the project again each time, and run `n` ends once `build/go-<n>`
+/// exists (or after a minute).
+const WAITING_CMAKE: &str = r#"cmake_minimum_required(VERSION 3.16)
+project(demo CXX)
+file(APPEND ${CMAKE_BINARY_DIR}/runs x)
+file(SIZE ${CMAKE_BINARY_DIR}/runs run)
+file(WRITE ${CMAKE_SOURCE_DIR}/generated.cmake "set(A 1)")
+foreach(try RANGE 600)
+  if(EXISTS ${CMAKE_BINARY_DIR}/go-${run})
+    break()
+  endif()
+  execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 0.1)
+endforeach()
+add_executable(app main.cpp)
+"#;
 
 #[gpui_kit::test]
 #[ignore = "needs cmake and a C++ compiler"]
 fn an_edit_while_cmake_configures_configures_once_more(cx: &mut TestAppContext) {
-    let mut rig = cmake_project(cx, &[("CMakeLists.txt", SLOW_CMAKE), ("main.cpp", MAIN)]);
+    let mut rig = cmake_project(cx, &[("CMakeLists.txt", WAITING_CMAKE.as_bytes()), ("main.cpp", MAIN)]);
     let root = rig.project();
-    let runs = root.join("build/runs");
-    until(&mut rig, "the first configure", |_| runs.is_file());
-    let edited = [SLOW_CMAKE, b"add_executable(second main.cpp)\n".as_slice()].concat();
-    std::fs::write(root.join("CMakeLists.txt"), edited).unwrap();
-    wait_config(&mut rig, "cmake-application", "second");
+    let count = || std::fs::read(root.join("build/runs")).map_or(0, |runs| runs.len());
+    let end_run = |n: usize| std::fs::write(root.join(format!("build/go-{n}")), "").unwrap();
+    let save = |target: &str| {
+        let edited = format!("{WAITING_CMAKE}add_executable({target} main.cpp)\n");
+        std::fs::write(root.join("CMakeLists.txt"), edited).unwrap();
+    };
+    until(&mut rig, "the first configure", |_| count() == 1);
+    // Each save reaches the IDE by itself; one configure follows for all of them.
+    for target in ["one", "two", "three", "four"] {
+        save(target);
+        rig.settle(Duration::from_millis(500));
+    }
+    end_run(1);
+    until(&mut rig, "the second configure", |_| count() == 2);
+    save("five");
+    (2..=5).for_each(end_run);
+    wait_config(&mut rig, "cmake-application", "five");
 
-    // What a configure writes itself does not configure for ever.
-    let quiet = Instant::now() + Duration::from_secs(12);
-    until(&mut rig, "the quiet time", |_| Instant::now() > quiet);
-    let count = std::fs::read_to_string(&runs).unwrap().len();
-    assert!((2..=3).contains(&count), "{count} configures");
+    // What a configure writes itself does not configure for ever: longer than a follow-up takes to start, none does.
+    let mut last = (count(), Instant::now());
+    until(&mut rig, "the last configure", |_| {
+        if count() != last.0 {
+            last = (count(), Instant::now());
+        }
+        last.1.elapsed() > Duration::from_secs(5)
+    });
+    assert!((3..=4).contains(&last.0), "{} configures", last.0);
 }
 
 const TWO_TARGETS: &[u8] = b"cmake_minimum_required(VERSION 3.16)\nproject(demo CXX)\nadd_executable(app main.cpp)\nadd_executable(other other.cpp)\n";

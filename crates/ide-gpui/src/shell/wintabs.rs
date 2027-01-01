@@ -57,7 +57,9 @@ pub fn init(cx: &mut App) {
     cx.on_action(|_: &crate::shell::workspace::NewWindow, cx| {
         crate::shell::workspace::Workspace::open_new(None, cx);
     });
-    cx.on_action(|open: &OpenRecentProject, cx| crate::app::commands::open_forwarded(vec![open.path.clone()], cx));
+    cx.on_action(|open: &OpenRecentProject, cx| {
+        crate::shell::entry::commands::open_forwarded(vec![open.path.clone()], cx)
+    });
 }
 
 /// The identifier project windows share; `None` where the platform has no window tabs.

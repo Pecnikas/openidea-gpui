@@ -636,8 +636,9 @@ fn compile_dependencies_unlocks_independent_modules_in_parallel() {
     assert!(dependents[5].is_empty());
 }
 
+/// An error makes the caller build with Maven or Gradle; the service must still work afterwards.
 #[test]
-fn a_worker_that_panics_does_not_leave_the_others_waiting() {
+fn a_build_works_again_after_a_compilation_panicked() {
     let project = |name: &str, classpath: &[&str]| ProjectModel {
         group_id: "demo".into(),
         artifact_id: name.into(),
@@ -648,43 +649,49 @@ fn a_worker_that_panics_does_not_leave_the_others_waiting() {
         },
         ..Default::default()
     };
-    let (send, receive) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let tmp = tempfile::tempdir().unwrap();
-        let (base, app) = (project("base", &[]), project("app", &["/out/base/classes"]));
-        let (service, model) = (JavaBuildService::default(), BuildModel::default());
-        let build = JavaBuild {
-            root: tmp.path(),
-            model: &model,
-            cache: tmp.path(),
-            jar: Path::new(JAR),
-            jar_version: "test",
-            local_repo: None,
-            ignored_maven_compile_goals: &[],
-            javac_vm_options: &[],
-            service: &service,
-            jdk: &|_| None,
-            javac_heap_mb: None,
-            fallback_encoding: None,
-        };
-        let compiled = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            build.compile_projects_with_workers(
-                Reactor::Maven(&maven::MavenProject::default()),
-                tmp.path(),
-                &[(&base, false), (&app, false)],
-                &HashMap::new(),
-                &BTreeSet::new(),
-                2,
-                &CancellationToken::new(),
-                &|_| panic!("the compilation of base"),
-                &mut Vec::new(),
-                &mut Vec::new(),
-            )
-        }));
-        send.send(compiled.is_err()).unwrap();
-    });
-    // `app` waits for `base`, whose worker is gone.
-    assert_eq!(receive.recv_timeout(std::time::Duration::from_secs(20)), Ok(true));
+    for workers in [1, 2] {
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let tmp = tempfile::tempdir().unwrap();
+            let (base, app) = (project("base", &[]), project("app", &["/out/base/classes"]));
+            let (service, model) = (JavaBuildService::default(), BuildModel::default());
+            let build = JavaBuild {
+                root: tmp.path(),
+                model: &model,
+                cache: tmp.path(),
+                jar: Path::new(JAR),
+                jar_version: "test",
+                local_repo: None,
+                ignored_maven_compile_goals: &[],
+                javac_vm_options: &[],
+                service: &service,
+                jdk: &|_| None,
+                javac_heap_mb: None,
+                fallback_encoding: None,
+            };
+            let compile = |on_event: &(dyn Fn(BuildEvent) + Sync)| {
+                build.compile_projects_with_workers(
+                    Reactor::Maven(&maven::MavenProject::default()),
+                    tmp.path(),
+                    &[(&base, false), (&app, false)],
+                    &HashMap::new(),
+                    &BTreeSet::new(),
+                    workers,
+                    &CancellationToken::new(),
+                    on_event,
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                )
+            };
+            let panicked = compile(&|_| panic!("out of luck")).map_err(|e| e.message);
+            let again = compile(&|_| {}).map_err(|e| e.message);
+            send.send((panicked, again)).unwrap();
+        });
+        // With two workers `app` waits for `base`.
+        let (panicked, again) = receive.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+        assert_eq!(panicked, Err("compiling base panicked: out of luck".to_owned()));
+        assert_eq!(again, Ok(false));
+    }
 }
 
 #[test]

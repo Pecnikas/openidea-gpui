@@ -16,9 +16,10 @@ pub type Place = (PathBuf, Pos);
 
 /// `https://pkg.go.dev/<import path>[@version]#<Name>` or `#<Type>.<Method>`: the import path and the name.
 pub fn pkg_go_dev(href: &str) -> Option<(String, String)> {
-    static NAME: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?$").unwrap());
-    static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new("@[^/]*").unwrap());
+    static NAME: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?$").expect("a valid pattern")
+    });
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new("@[^/]*").expect("a valid pattern"));
     let url = url::Url::parse(href).ok().filter(|u| u.host_str() == Some("pkg.go.dev"))?;
     let name = crate::lang::jvm::kotlin::detekt::percent_decode(url.fragment()?);
     let path = crate::lang::jvm::kotlin::detekt::percent_decode(url.path().strip_prefix('/')?);
@@ -29,8 +30,8 @@ pub fn pkg_go_dev(href: &str) -> Option<(String, String)> {
 /// The package name an import path usually declares (`…/yaml.v3` → `yaml`, `…/go-redis/v9` → `redis`). A heuristic, used
 /// only to query and for packages no file at hand imports.
 fn package_name(import_path: &str) -> String {
-    static MAJOR: LazyLock<Regex> = LazyLock::new(|| Regex::new("^v[0-9]+$").unwrap());
-    static TAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.v[0-9]+$").unwrap());
+    static MAJOR: LazyLock<Regex> = LazyLock::new(|| Regex::new("^v[0-9]+$").expect("a valid pattern"));
+    static TAIL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\.v[0-9]+$").expect("a valid pattern"));
     let mut parts = import_path.rsplit('/');
     let last = parts.next().unwrap_or_default();
     let last = parts.next().filter(|_| MAJOR.is_match(last)).unwrap_or(last);
@@ -42,7 +43,8 @@ fn package_name(import_path: &str) -> String {
 /// Import name → import path of a Go file's imports (aliases, groups; `_` and `.` imports skipped).
 fn imports(text: &str) -> BTreeMap<String, String> {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"//.*|/\*(?s:.*?)(?:\*/|\z)|"([^"\n]*)"|`([^`\n]*)`|[\p{L}_][\p{L}\p{N}_]*|\n|\S"#).unwrap()
+        Regex::new(r#"//.*|/\*(?s:.*?)(?:\*/|\z)|"([^"\n]*)"|`([^`\n]*)`|[\p{L}_][\p{L}\p{N}_]*|\n|\S"#)
+            .expect("a valid pattern")
     });
     let mut out = BTreeMap::new();
     let (mut importing, mut group) = (false, false);
@@ -86,7 +88,8 @@ pub struct Name {
 /// The type names of a signature that may lead somewhere: not the one a declaration gives.
 pub fn type_names(signature: &str) -> Vec<(Range<usize>, Name)> {
     // gopls writes the package before a function's name, which is no Go: `func fmt.Println(a ...any)`.
-    static QUALIFIED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^func ([A-Za-z_]\w*\.)\w+[\[(]").unwrap());
+    static QUALIFIED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^func ([A-Za-z_]\w*\.)\w+[\[(]").expect("a valid pattern"));
     let mut code = signature.to_owned();
     if let Some(package) = QUALIFIED.captures(signature).and_then(|m| m.get(1)) {
         code.replace_range(package.range(), &" ".repeat(package.len()));
