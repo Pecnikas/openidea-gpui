@@ -43,12 +43,12 @@ impl Git {
     }
 
     pub fn shelve(&mut self, name: String, files: Vec<PathBuf>, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         self.after_saving(
             move |this, cx| {
-                if this.busy.is_some() {
+                if this.occupied(cx) {
                     return;
                 }
                 let task = this
@@ -109,12 +109,12 @@ impl Git {
 
     /// Unshelves into the changelist named `list`, which is added when there is none and something was applied.
     pub fn unshelve_into(&mut self, id: String, remove: bool, list: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         self.after_saving(
             move |this, cx| {
-                if this.busy.is_some() {
+                if this.occupied(cx) {
                     return;
                 }
                 let shelf = this.shelves.iter().find(|s| s.id == id);
@@ -164,7 +164,7 @@ impl Git {
     }
 
     fn rename_shelf(&mut self, id: String, name: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let task = self
@@ -189,7 +189,7 @@ impl Git {
     }
 
     fn delete_shelf(&mut self, id: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let task = self

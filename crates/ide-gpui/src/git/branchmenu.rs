@@ -211,7 +211,7 @@ impl Git {
     }
 
     fn run_update_branches(&mut self, names: Vec<String>, cx: &mut Context<Self>) {
-        if self.busy.is_some() || names.is_empty() {
+        if names.is_empty() || self.occupied(cx) {
             return;
         }
         let label = if names.len() == 1 { "Updating the branch\u{2026}" } else { "Updating the branches\u{2026}" };

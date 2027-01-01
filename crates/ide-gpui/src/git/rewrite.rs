@@ -298,7 +298,7 @@ impl Git {
 
     fn rewrite(&mut self, ids: Vec<String>, verb: Verb, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.selection(&ids);
-        if self.busy.is_some() || selected.is_empty() {
+        if selected.is_empty() || self.occupied(cx) {
             return;
         }
         let task = self.backend.call(cx, move |host, w| async move { prepare(&host, &w, selected, verb).await });
@@ -403,7 +403,7 @@ impl Git {
     }
 
     fn rewrite_now(&mut self, prep: Prepared, verb: Verb, message: Option<String>, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let (plan, label, notice) = match verb {
@@ -435,7 +435,7 @@ impl Git {
         notice: String,
         cx: &mut Context<Self>,
     ) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let base = prep.range.base.clone();
@@ -467,7 +467,7 @@ impl Git {
     }
 
     fn restore_head(&mut self, rewritten: Rewritten, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         if self.key != rewritten.root {
@@ -531,7 +531,7 @@ impl Git {
 
     /// A lightweight tag; an invalid or taken name is refused before git is asked.
     pub fn create_tag(&mut self, id: String, name: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let short: String = id.chars().take(8).collect();

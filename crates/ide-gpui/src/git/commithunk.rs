@@ -91,7 +91,7 @@ impl Git {
     }
 
     fn do_commit_hunk(&mut self, shown: ShownHunk, message: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let roots = self.root_paths();

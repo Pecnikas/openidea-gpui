@@ -82,7 +82,7 @@ impl Git {
 
     /// Tag › Delete: deletes the local tag; the balloon restores it or deletes it on the remotes too.
     pub fn delete_tag(&mut self, name: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let tag = name.clone();
@@ -113,7 +113,7 @@ impl Git {
     }
 
     pub fn restore_tag(&mut self, deleted: DeletedTag, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let name = deleted.name.clone();

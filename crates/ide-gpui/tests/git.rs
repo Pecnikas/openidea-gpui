@@ -57,6 +57,25 @@ fn a_plain_folder_offers_init(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_command_says_why_it_does_nothing_while_another_runs(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let fetching = |on: bool| on.then(|| "Fetching\u{2026}".to_owned());
+    rig.cx.update(|_, cx| git.update(cx, |g, _| g.busy = fetching(true)));
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.create_branch_from("wanted".into(), None, cx)));
+    let said = |cx: &mut gpui_kit::VisualTestContext| {
+        overlay.read_with(cx, |o, _| o.log().last().map(|e| e.text.clone())).unwrap_or_default()
+    };
+    rig.until("the reason", |cx| said(cx) == "Fetching\u{2026} Try again when it finishes.");
+    assert!(!git_cli(&dir, &["branch"]).contains("wanted"));
+
+    rig.cx.update(|_, cx| git.update(cx, |g, _| g.busy = fetching(false)));
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.create_branch_from("wanted".into(), None, cx)));
+    wait(&mut rig, &git, "the branch", |g| g.branch_name() == Some("wanted"));
+}
+
+#[gpui_kit::test]
 fn stage_unstage_and_commit(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = repo(&mut rig);
