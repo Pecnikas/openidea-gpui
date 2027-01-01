@@ -125,7 +125,7 @@ fn run_starts_the_script_of_its_own_package_from_its_folder(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn debug_hands_the_debugger_the_selected_script(cx: &mut TestAppContext) {
     if ide_dap::adapter::resolve_binary("js-debug-adapter", std::path::Path::new("/")).is_some() {
-        return eprintln!("skipped: js-debug-adapter is installed");
+        return common::skipped("no-js-debug-adapter", "js-debug-adapter is installed");
     }
     let mut rig = rig_with(cx, &files());
     rig.trust();

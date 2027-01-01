@@ -133,11 +133,11 @@ impl LogIndex {
             if self.nodes.contains_key(&id) || !visiting.insert(id) {
                 continue;
             }
-            let (parents, time) = if let Some(cg_commit) = cg.as_ref().and_then(|g| g.commit_by_id(id)) {
+            let (parents, time) = if let Some((g, cg_commit)) = cg.as_ref().and_then(|g| Some((g, g.commit_by_id(id)?)))
+            {
                 let parents = if shallow.contains(&id) {
                     Vec::new()
                 } else {
-                    let g = cg.as_ref().unwrap();
                     cg_commit
                         .iter_parents()
                         .map(|p| p.map(|pos| g.id_at(pos).to_owned()).map_err(gx))

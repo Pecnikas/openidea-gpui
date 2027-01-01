@@ -93,6 +93,11 @@ fn inspect_code_with_jdtls_opens_fixes_and_cleans_up(cx: &mut TestAppContext) {
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.cursor(cx).line), 8);
 
     // Apply Fix on Prices.java under the unused-import inspection: jdtls's "Remove unused import" for each.
+    // The fixes are those of the problems the editor shows, which jdtls reports again for the opened file.
+    let (v, import) = (view.clone(), PRICES.find("java.util.UUID").unwrap());
+    wait_for(&mut rig, "the problems in the editor", Duration::from_secs(60), |r| {
+        !v.read_with(&r.cx, |v, _| v.diagnostics_at(import)).is_empty()
+    });
     let file = Node::File(Severity::Warning, UNUSED_IMPORT.to_owned(), prices.path.clone());
     panel.update(&mut rig.cx, |p, cx| {
         p.select(file, cx);

@@ -1,5 +1,7 @@
 //! The Project view and what it creates or exports: the tree, module roots, new files and projects.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod depupdates;
 pub mod exporthtml;
 pub mod exportpages;
