@@ -3,17 +3,12 @@
 
 use crate::editor::DocView;
 use gpui_kit::{Context, Task};
-use ide_core::{Diagnostic, Range, Severity};
-use ide_language::{YamlDialect, YamlNames};
-use std::collections::{HashMap, HashSet, VecDeque};
+use ide_host::formats::needs::{self, Problems};
 use std::path::Path;
 use std::time::Duration;
 
-pub const UNDEFINED: &str = "github-workflow-undefined-needs";
-pub const CYCLIC: &str = "github-workflow-cyclic-needs";
+pub use ide_host::formats::needs::{CYCLIC, UNDEFINED};
 const DELAY: Duration = Duration::from_millis(300);
-/// Longer files are not checked while typing.
-const MAX_TEXT: usize = 1 << 20;
 
 pub fn applies(path: &Path) -> bool {
     let file = |p: &Path, name: &str| p.file_name().is_some_and(|n| n == name);
@@ -21,91 +16,8 @@ pub fn applies(path: &Path) -> bool {
         && path.parent().is_some_and(|dir| file(dir, "workflows") && dir.parent().is_some_and(|d| file(d, ".github")))
 }
 
-#[derive(Debug, Default, PartialEq)]
-struct Problems {
-    undefined: Vec<Diagnostic>,
-    cyclic: Vec<Diagnostic>,
-}
-
-fn problem(range: Range, message: String) -> Diagnostic {
-    Diagnostic {
-        range,
-        severity: Severity::Error,
-        message,
-        source: Some("GitHub Actions".into()),
-        code: None,
-        unnecessary: false,
-        deprecated: false,
-        server: None,
-    }
-}
-
-/// The jobs on the shortest way from `from` to `to` along `needs`, both included.
-fn way(needs: &[Vec<usize>], from: usize, to: usize) -> Option<Vec<usize>> {
-    let (mut before, mut queue) = (HashMap::new(), VecDeque::from([from]));
-    let mut seen = HashSet::from([from]);
-    while let Some(job) = queue.pop_front() {
-        if job == to {
-            let mut path = vec![job];
-            while let Some(&previous) = before.get(path.last().unwrap()) {
-                path.push(previous);
-            }
-            path.reverse();
-            return Some(path);
-        }
-        for &next in &needs[job] {
-            if seen.insert(next) {
-                before.insert(next, job);
-                queue.push_back(next);
-            }
-        }
-    }
-    None
-}
-
-fn check(names: &YamlNames) -> Problems {
-    let jobs = &names.declarations;
-    // GitHub compares job ids without regard to case.
-    let by_id: HashMap<String, usize> = jobs.iter().enumerate().map(|(i, j)| (j.name.to_lowercase(), i)).collect();
-    let mut out = Problems::default();
-    let (mut needs, mut found) = (vec![Vec::new(); jobs.len()], Vec::new());
-    for need in &names.references {
-        let Some(owner) = jobs.iter().rposition(|j| j.range.start <= need.range.start) else { continue };
-        match by_id.get(&need.name.to_lowercase()) {
-            Some(&target) => {
-                needs[owner].push(target);
-                found.push((owner, target, need.range));
-            }
-            None => {
-                let message = crate::locale::message("The workflow has no job '{name}'", "name", &need.name);
-                out.undefined.push(problem(need.range, message));
-            }
-        }
-    }
-    for (owner, target, range) in found {
-        if let Some(back) = way(&needs, target, owner) {
-            let cycle: Vec<&str> = std::iter::once(owner).chain(back).map(|i| jobs[i].name.as_str()).collect();
-            let message = crate::locale::message("Cyclic job dependency: {cycle}", "cycle", &cycle.join(" → "));
-            out.cyclic.push(problem(range, message));
-        }
-    }
-    out
-}
-
-/// The problems of `text`; none while its YAML does not parse, as jobs may be missing from the tree then.
 fn problems(text: &str) -> Problems {
-    if text.len() > MAX_TEXT {
-        return Problems::default();
-    }
-    let yaml = ide_core::LanguageId::new("yaml");
-    crate::smartkeys::syntax()
-        .with_parsed(&yaml, text, &|| false, |p| {
-            (!p.tree.root_node().has_error()).then(|| p.yaml_names(YamlDialect::GithubWorkflow))
-        })
-        .ok()
-        .flatten()
-        .map(|names| check(&names))
-        .unwrap_or_default()
+    needs::problems(crate::smartkeys::syntax(), text, &crate::locale::message)
 }
 
 /// Checks the file again once the text has rested (`now`: at once).
@@ -140,6 +52,7 @@ fn run(now: bool, cx: &mut Context<DocView>) -> Task<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ide_core::Diagnostic;
 
     /// The undefined names and the cycles of a workflow with these jobs and what each needs.
     fn found(jobs: &[(&str, &str)]) -> (Vec<String>, Vec<String>) {

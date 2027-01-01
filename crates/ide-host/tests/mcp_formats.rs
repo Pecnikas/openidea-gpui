@@ -301,3 +301,56 @@ async fn names_of_a_dockerfile_are_described_found_and_renamed() {
     f.call("reformat_file", json!({"files": ["a.toml"]})).await;
     assert_eq!(std::fs::read_to_string(f.root.join("a.toml")).unwrap(), "a = 1\n");
 }
+
+const GITLAB: &str = "stages: [build, test]\ncompile:\n  stage: biuld\n  script: make\n";
+const WORKFLOW: &str = "on: push\njobs:\n  a:\n    needs: [b]\n    runs-on: ubuntu-latest\n    steps:\n      \
+- run: echo ${{ github.repositry }}\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn names_in_ci_pipelines_are_checked_by_their_inspections() {
+    let workflow = ".github/workflows/ci.yml";
+    let f = Fixture::new(&[(".gitlab-ci.yml", GITLAB), (workflow, WORKFLOW)]);
+    let problems = f.problems(".gitlab-ci.yml").await;
+    assert_eq!(
+        brief(&problems),
+        [json!([3, 10, "error", "The pipeline has no stage 'biuld'", null])],
+        "only the stage is wrong"
+    );
+    let problems = f.problems(workflow).await;
+    assert_eq!(lines(&problems), [4, 7], "{problems:?}");
+    assert_eq!(problems[0]["description"], "The workflow has no job 'b'");
+    assert!(problems[1]["description"].as_str().unwrap().contains("repositry"), "{problems:?}");
+    assert_eq!((&problems[0]["severity"], &problems[1]["severity"]), (&json!("error"), &json!("warning")));
+    let off = json!({"enabled": false});
+    f.set(
+        "inspections.default",
+        json!({
+            "builtin:gitlab-ci-undefined-stage": off,
+            "builtin:github-workflow-undefined-needs": off,
+            "builtin:github-workflow-undefined-property": {"severity": "error"},
+        }),
+    );
+    assert!(f.problems(".gitlab-ci.yml").await.is_empty());
+    let problems = f.problems(workflow).await;
+    assert_eq!((lines(&problems), &problems[0]["severity"]), (vec![7], &json!("error")), "{problems:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn names_in_ci_pipelines_are_checked_next_to_a_server() {
+    let f = Fixture::new(&[(".gitlab-ci.yml", GITLAB), ("other.yaml", "a: 1\na: 2\n")]);
+    f.set("languageServers.yaml-language-server", json!({"enabled": true, "command": "no-such-server"}));
+    for (name, found) in [(".gitlab-ci.yml", 1), ("other.yaml", 0)] {
+        let checked = f.check(name).await;
+        assert_eq!(checked["status"], "serverUnavailable", "{checked}");
+        assert_eq!(checked["problems"].as_array().unwrap().len(), found, "{checked}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_too_long_to_be_checked_says_so() {
+    let f = Fixture::new(&[("big.json", &format!("[{}", "1,\n".repeat(2 << 20)))]);
+    let checked = f.check("big.json").await;
+    assert_eq!((&checked["status"], &checked["problems"]), (&json!("tooLarge"), &json!([])), "{checked}");
+    let found = f.json("get_file_problems", json!({"filePath": "big.json"})).await;
+    assert_eq!(found["tooLarge"], true, "{found}");
+}

@@ -5,9 +5,11 @@
 //! [`Service`]. Schemas load when such a file needs them, each on its own, and go a while after the last file that uses them is closed.
 
 mod check;
+pub mod ci;
 mod files;
 mod imports;
 mod names;
+pub mod needs;
 mod schemas;
 
 pub use check::{Check, INSPECTIONS};

@@ -34,7 +34,7 @@ Selected text is limited to 65536 UTF-16 units.",
             "Returns the problems for a file as reported by the IDE's Problems view, including language servers
 and inspections after profile filtering. This reflects what the Problems view shows, rather than a fresh analysis.
 Configuration files and Markdown, which the IDE checks without a language server, are checked now, also when they are
-not open; `incomplete` is true when that check did not finish in time.
+not open; `incomplete` is true when that check did not finish in time, `tooLarge` when the file is too long for it.
 Lines and UTF-16 columns are 1-based.",
             file_problems,
         )
@@ -117,14 +117,15 @@ async fn file_problems(call: Call) -> IdeResult<Output> {
         Ok(())
     };
     call.host.blocking(sync).await?;
-    let own = call.project.formats.check_file(&path, OWN_CHECK_LIMIT, &call.cancel).await;
-    let incomplete = own.as_ref().is_some_and(|own| !own.finished);
+    let own = call.project.formats.check_file(&path, call.host.syntax(), OWN_CHECK_LIMIT, &call.cancel).await;
+    let too_large = own.as_ref().is_some_and(|own| own.too_large);
+    let incomplete = own.as_ref().is_some_and(|own| !own.finished && !own.too_large);
     let text = match own {
         Some(own) => {
             if own.finished {
                 items = with_fresh(items, &own);
             }
-            own.text
+            if own.too_large { String::new() } else { own.text }
         }
         None => {
             let (project, file) = (call.project.clone(), path.clone());
@@ -139,6 +140,9 @@ async fn file_problems(call: Call) -> IdeResult<Output> {
     let mut out = json!({"filePath": call.display(&path), "errors": errors});
     if incomplete {
         out["incomplete"] = true.into();
+    }
+    if too_large {
+        out["tooLarge"] = true.into();
     }
     Output::json(out)
 }
