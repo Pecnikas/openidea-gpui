@@ -1041,68 +1041,13 @@ mod tests {
         let pick = |own: &[&str], installed: &str| {
             pick_utf8_locale(&own.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>(), installed)
         };
-        assert_eq!(
-            pick(
-                &[],
-                "C
-C.utf8
-POSIX
-en_US.utf8
-"
-            ),
-            "C.utf8"
-        );
-        assert_eq!(
-            pick(
-                &[],
-                "C
-POSIX
-en_US.utf8
-de_DE.UTF-8
-"
-            ),
-            "en_US.utf8"
-        );
-        assert_eq!(
-            pick(
-                &[],
-                "C
-POSIX
-ja_JP.UTF-8
-"
-            ),
-            "ja_JP.UTF-8"
-        );
-        assert_eq!(
-            pick(
-                &[],
-                "C
-POSIX
-"
-            ),
-            "C.UTF-8"
-        );
-        assert_eq!(
-            pick(
-                &["ru_RU.UTF-8"],
-                "C
-C.utf8
-ru_RU.utf8
-"
-            ),
-            "ru_RU.UTF-8"
-        );
+        assert_eq!(pick(&[], "C\nC.utf8\nPOSIX\nen_US.utf8\n"), "C.utf8");
+        assert_eq!(pick(&[], "C\nPOSIX\nen_US.utf8\nde_DE.UTF-8\n"), "en_US.utf8");
+        assert_eq!(pick(&[], "C\nPOSIX\nja_JP.UTF-8\n"), "ja_JP.UTF-8");
+        assert_eq!(pick(&[], "C\nPOSIX\n"), "C.UTF-8");
+        assert_eq!(pick(&["ru_RU.UTF-8"], "C\nC.utf8\nru_RU.utf8\n"), "ru_RU.UTF-8");
         // Forwarded by SSH, from a Mac and from a machine with other locales.
-        assert_eq!(
-            pick(
-                &["UTF-8", "ru_RU.UTF-8"],
-                "C
-C.utf8
-POSIX
-"
-            ),
-            "C.utf8"
-        );
+        assert_eq!(pick(&["UTF-8", "ru_RU.UTF-8"], "C\nC.utf8\nPOSIX\n"), "C.utf8");
         assert_eq!(pick(&["ru_RU.UTF-8"], ""), "ru_RU.UTF-8", "no `locale` to ask, as on Alpine");
     }
 
