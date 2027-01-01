@@ -9,7 +9,7 @@ fn project(files: &[(&str, &str)]) -> (tempfile::TempDir, PathBuf, Index) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, text).unwrap();
     }
-    let index = read_index(&[(root.clone(), Vec::new())], &[]);
+    let index = read_index(&[(root.clone(), Vec::new())], &[], &HashMap::new());
     (dir, root, index)
 }
 
