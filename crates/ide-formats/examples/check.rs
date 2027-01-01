@@ -19,6 +19,7 @@ fn language(path: &Path) -> Option<&'static str> {
         "properties" => "properties",
         "ini" | "cfg" => "ini",
         "mk" | "Makefile" => "makefile",
+        "conf" | "nginx" => "nginx",
         "Dockerfile" | "dockerfile" => "dockerfile",
         _ => return None,
     })
@@ -44,7 +45,13 @@ fn main() {
             let mut above = path.ancestors().skip(1).map(|d| d.join(name));
             above.find_map(|p| Some((p.clone(), std::fs::read_to_string(p).ok()?)))
         };
-        let context = Context { schema: &|_| schema.clone(), import: &import, ..Context::NONE };
+        let read = |path: &Path| std::fs::read_to_string(path).ok();
+        let list = |dir: &Path| {
+            let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+            entries.map(|e| e.file_name().to_string_lossy().into_owned()).collect()
+        };
+        let context =
+            Context { schema: &|_| schema.clone(), import: &import, read: &read, list: &list, ..Context::NONE };
         for p in check(File { format, path, text: &text }, &context) {
             let line = text[..p.span.start].matches('\n').count() + 1;
             println!("{}:{line}: {:?}: {}", path.display(), p.severity, p.message);

@@ -885,6 +885,26 @@ fn flask_and_fastapi_apps() {
 }
 
 #[test]
+fn apps_where_fastapi_dev_looks_for_them() {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let app = "from fastapi import FastAPI\napp = FastAPI()\n";
+    let dir = project(&[
+        ("pyproject.toml", "[project]\nname = 'x'\n[tool.fastapi]\nentrypoint = 'shop.web:api'\n"),
+        ("api.py", app),
+        ("app/api.py", "from starlette.applications import Starlette\napp = Starlette(routes=[])\n"),
+        ("src/shop/web.py", "api = make()\n"),
+    ]);
+    let c = detect(dir.path());
+    assert_eq!(ids(&c), ["fastapi:api:app", "fastapi:app.api:app", "fastapi:src/shop.web:api"]);
+    let web = find(&c, "fastapi:src/shop.web:api");
+    assert_eq!(cmdline(web), format!("{python} -m uvicorn shop.web:api --reload --app-dir src"));
+    // The entry point that is found anyway is listed once.
+    let pyproject = "[project]\nname = 'x'\n[tool.fastapi]\nentrypoint = 'api:app'\n";
+    let dir = project(&[("pyproject.toml", pyproject), ("api.py", app)]);
+    assert_eq!(ids(&detect(dir.path())), ["fastapi:api:app"]);
+}
+
+#[test]
 fn flask_and_fastapi_factories() {
     let python = if cfg!(windows) { "python" } else { "python3" };
 

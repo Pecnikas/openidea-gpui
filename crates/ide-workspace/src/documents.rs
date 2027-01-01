@@ -159,6 +159,11 @@ pub trait DocumentObserver: Send + Sync {
         false
     }
     fn text_changed(&self, _path: &Path, _origin: EditOrigin, _before: &str, _after: &str) {}
+    /// Whether it also hears that a document over the read-only limit, which the others never see, changed on disk or
+    /// was closed.
+    fn follows_large(&self) -> bool {
+        false
+    }
     fn opened(&self, _info: &DocumentInfo) {}
     fn changed(
         &self,
@@ -1151,8 +1156,8 @@ impl Documents {
         st.closed = true;
         // A buffer closed with changes (Don't Save) has nothing left to save.
         self.set_dirty(doc, &mut st, false);
-        if st.observed {
-            for o in self.observers() {
+        for o in self.observers() {
+            if st.observed || st.too_large && o.follows_large() {
                 o.closed(doc, &st.path);
             }
         }
@@ -1220,14 +1225,15 @@ impl Documents {
     }
 
     fn notify_changed(&self, doc: DocId, st: &DocState, applied: &[AppliedChange], edits: &[ByteEdit]) {
+        let mut observers = self.observers();
         if !st.observed {
-            return;
+            observers.retain(|o| st.too_large && o.follows_large());
         }
         // Several observers (language servers, linters) may ask for the whole
         // text of the same edit: convert the rope once and hand out copies.
         let text = OnceCell::new();
         let full_text = || text.get_or_init(|| st.doc.text()).clone();
-        for o in self.observers() {
+        for o in observers {
             o.changed(doc, &st.path, st.doc.version(), applied, &full_text);
             o.edited(doc, st.doc.version(), edits);
         }
@@ -1717,6 +1723,11 @@ impl Documents {
                 text: st.doc.text(),
             })
         })
+    }
+
+    /// The document as it is now, without a copy of its text.
+    pub fn document(&self, doc: DocId) -> IdeResult<Document> {
+        self.with_doc(doc, |st| Ok(st.doc.clone()))
     }
 
     pub fn by_path(&self, path: &Path) -> Option<DocId> {

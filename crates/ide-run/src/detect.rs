@@ -1541,6 +1541,39 @@ fn is_factory_body(lines: &[(usize, String)], base: usize, class: &str) -> bool 
     returns > 0 && !other_return
 }
 
+/// For each of a Python file's `lines`, whether it starts inside a triple-quoted string: its indentation and words are
+/// text there, not code.
+pub fn python_string_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<bool> {
+    let mut open: Option<u8> = None;
+    let mut out = Vec::new();
+    for line in lines {
+        out.push(open.is_some());
+        let b = line.as_bytes();
+        let mut quote: Option<u8> = None;
+        let mut i = 0;
+        while i < b.len() {
+            let c = b[i];
+            let triple = b[i..].starts_with(&[c; 3]);
+            i += 1;
+            match (open, quote) {
+                _ if c == b'\\' => i += 1,
+                (Some(q), _) if c == q && triple => (open, i) = (None, i + 2),
+                (None, Some(q)) if c == q => quote = None,
+                (None, None) if c == b'#' => break,
+                (None, None) if matches!(c, b'"' | b'\'') => {
+                    if triple {
+                        (open, i) = (Some(c), i + 2);
+                    } else {
+                        quote = Some(c);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 /// Lines of Python code with comments removed and string literals blanked, paired with their
 /// leading whitespace width. This keeps calls in comments and docstrings out of the scan.
 fn python_code_lines(text: &str) -> Vec<(usize, String)> {
@@ -1728,7 +1761,16 @@ fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
         ));
     }
     // `src/main.py` runs as `main` with `src` on the path (uvicorn `--app-dir`, a file path for `FLASK_APP`).
-    let apps = [("app.py", "app"), ("wsgi.py", "wsgi"), ("main.py", "main"), ("app/main.py", "app.main")];
+    let apps = [
+        ("app.py", "app"),
+        ("wsgi.py", "wsgi"),
+        ("main.py", "main"),
+        ("app/main.py", "app.main"),
+        // The other places `fastapi dev` looks for an app.
+        ("api.py", "api"),
+        ("app/app.py", "app.app"),
+        ("app/api.py", "app.api"),
+    ];
     let candidates: Vec<(&str, &str, &str, String)> = ["", "src/"]
         .into_iter()
         .flat_map(|dir| apps.map(|(file, module)| (dir, file, module)))
@@ -1740,7 +1782,7 @@ fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
     let mut explicit = false;
     for (dir, file, module, text) in &candidates {
         let (dir, file, module, text) = (*dir, *file, *module, text.as_str());
-        if let Some(var) = web_app(text, "FastAPI") {
+        if let Some(var) = web_app(text, "FastAPI").or_else(|| web_app(text, "Starlette")) {
             explicit = true;
             out.push(fastapi_config(dir, module, var.as_str(), false, env.python()));
         } else if let Some(var) = web_app(text, "Flask") {
@@ -1759,6 +1801,18 @@ fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
                 let target = if dir.is_empty() { module.to_owned() } else { format!("{dir}{file}") };
                 out.push(flask_config(format!("{target}:{factory}()"), env.python()));
             }
+        }
+    }
+    // `[tool.fastapi] entrypoint = "shop.web:app"`, which `fastapi dev` runs.
+    let entry = read_toml(&root.join("pyproject.toml"))
+        .and_then(|t| Some(t.get("tool")?.get("fastapi")?.get("entrypoint")?.as_str()?.to_owned()));
+    if let Some((module, app)) = entry.as_deref().and_then(|e| e.split_once(':')) {
+        let named = module.split('.').all(is_ident) && is_ident(app);
+        let file = format!("{}.py", module.replace('.', "/"));
+        let src = !root.join(&file).is_file() && root.join("src").join(&file).is_file();
+        let config = fastapi_config(if src { "src/" } else { "" }, module, app, false, env.python());
+        if named && !out.iter().any(|c| c.id == config.id) {
+            out.push(config);
         }
     }
     let mut modules = Vec::new();

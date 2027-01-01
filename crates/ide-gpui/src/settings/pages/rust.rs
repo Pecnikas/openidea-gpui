@@ -11,7 +11,7 @@ pub(super) fn pages() -> Vec<PageSpec> {
     vec![
         PageSpec::new("languages.rust", groups::LANGUAGES, "Rust")
             .order(50)
-            .keywords(&["rust-analyzer", "cargo", "clippy", "rustfmt", "toolchain"])
+            .keywords(&["rust-analyzer", "cargo", "clippy", "rustfmt", "toolchain", "nextest", "inlay hints"])
             .project_scope()
             .section(Section::new(
                 "Toolchain",
@@ -38,11 +38,37 @@ pub(super) fn pages() -> Vec<PageSpec> {
                         "External tool",
                         &[("check", "Cargo Check"), ("clippy", "Clippy")],
                     ),
+                    Opt::text("languages.rust.checkArgs", "Additional arguments")
+                        .hint("Passed to the external tool, e.g. --all-targets -- -W clippy::pedantic"),
                     Opt::toggle("languages.rust.checkOnSave", "Run external linter on save")
                         .hint("rust-analyzer runs the tool after each save and reports its diagnostics."),
                     Opt::toggle("languages.rust.checkOnTheFly", "Run external linter on the fly").hint(
                         "Saves the edited Rust file a moment after you stop typing, so the tool checks the code as you edit it. This save skips formatting and the other actions on save; they run with your next explicit save. Needs \"Run external linter on save\".",
                     ),
+                ],
+            ))
+            .section(Section::new(
+                "Tests",
+                vec![
+                    Opt::select(
+                        "languages.rust.testRunner",
+                        "Test runner",
+                        &[("cargo", "cargo test"), ("nextest", "cargo nextest run")],
+                    )
+                    .hint("Runs the tests of the gutter and Rerun Failed Tests. Doctests always run with cargo test."),
+                ],
+            ))
+            .section(Section::new(
+                "Inlay Hints",
+                vec![
+                    Opt::toggle("languages.rust.inlayHints.chaining", "Types in method chains"),
+                    Opt::toggle("languages.rust.inlayHints.closingBraces", "Names after closing braces"),
+                    Opt::toggle("languages.rust.inlayHints.closureReturnTypes", "Return types of all closures"),
+                    Opt::toggle("languages.rust.inlayHints.closureCaptures", "Captures of closures"),
+                    Opt::toggle("languages.rust.inlayHints.lifetimes", "Elided lifetimes"),
+                    Opt::toggle("languages.rust.inlayHints.adjustments", "Implicit borrows and dereferences"),
+                    Opt::toggle("languages.rust.inlayHints.bindingModes", "Binding modes of patterns"),
+                    Opt::toggle("languages.rust.inlayHints.discriminants", "Values of enum variants"),
                 ],
             ))
             .section(Section::new(

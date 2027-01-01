@@ -1,4 +1,5 @@
 //! Manifest dependencies and repository versions, independent of editor and transport.
+pub mod about;
 mod cache;
 pub mod cargo;
 pub mod go;
@@ -68,6 +69,16 @@ pub struct DependencyVersions {
     pub dependency: ManifestDependency,
     pub versions: Vec<String>,
     pub update: Option<DependencyUpdate>,
+}
+
+/// What the registry says of the package at a place of a manifest.
+#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PackageAbout {
+    pub markdown: String,
+    /// UTF-16 offsets of the dependency.
+    pub from: u32,
+    pub to: u32,
 }
 
 /// A requirement the project's interpreter does not satisfy.

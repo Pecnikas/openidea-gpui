@@ -4027,27 +4027,37 @@ mod metric_tests {
         // (`try_read()` fails once `WRITER_BIT` is set) and a queued reader is already parked
         // behind slice 0 before the gate drops, avoiding any OS-scheduler race even on 1 CPU core.
         fn observe_after_first_slice(shared: &Arc<Shared>, write_op: impl FnOnce() + Send) -> usize {
-            let entering = AtomicBool::new(false);
             std::thread::scope(|scope| {
                 let gate = shared.data.read();
                 let writer = scope.spawn(write_op);
                 while shared.data.try_read().is_some() {
                     std::thread::yield_now();
                 }
-                let reader = scope.spawn(|| {
-                    entering.store(true, Ordering::Release);
-                    shared.data.read().file_count as usize
-                });
-                while !entering.load(Ordering::Acquire) {
+                let reader = scope.spawn(|| shared.data.read().file_count as usize);
+                while !has_queued_reader(&shared.data) {
                     std::thread::yield_now();
                 }
-                // Give the reader thread time to enter `data.read()` and park behind `WRITER_BIT`.
-                std::thread::sleep(Duration::from_millis(5));
                 drop(gate);
                 let observed = reader.join().unwrap();
                 writer.join().unwrap();
                 observed
             })
+        }
+
+        /// Whether a reader is parked behind the writer that waits for `lock`. Looks at the lock's queue, which has
+        /// the lock's address as its key (that writer waits under the next address), and wakes nobody.
+        fn has_queued_reader<T>(lock: &RwLock<T>) -> bool {
+            let mut queued = false;
+            // SAFETY: the lock outlives the call, and the callbacks neither panic nor use a lock.
+            unsafe {
+                let key = std::ptr::from_ref(lock.raw()) as usize;
+                let look = |_| {
+                    queued = true;
+                    parking_lot_core::FilterOp::Stop
+                };
+                parking_lot_core::unpark_filter(key, look, |_| parking_lot_core::DEFAULT_UNPARK_TOKEN);
+            }
+            queued
         }
 
         // 1. Queued reader must observe slice 0's partial progress instead of waiting for all SCAN_BATCH files.

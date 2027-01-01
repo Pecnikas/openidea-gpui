@@ -1,0 +1,17 @@
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  root: ".",
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+      "~cart": "/src/cart.ts",
+    },
+  },
+  build: {
+    rollupOptions: {
+      input: { main: "index.html" },
+    },
+  },
+});

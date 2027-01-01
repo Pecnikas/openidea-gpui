@@ -1241,6 +1241,7 @@ fn rust_rover(dark: bool) -> LanguageStyles {
     set(&["type.trait", "type.namespace"], style(of_crate));
     set(&["type.parameter"], style(parameter));
     set(&["attribute.lifetime", "label"], italic(parameter));
+    set(&["variable.mutable"], serde_json::json!({ "underline": true }));
     set(&["constant"], italic(member));
     set(&["constant.static"], style(p(0x9876aa, 0x871094)));
     set(&["constant.variant"], italic(p(0x6da1ab, 0x0e7fc5)));
@@ -1430,6 +1431,7 @@ pub const LANGUAGE_ATTRIBUTES: &[(&str, &str, &[&str], &[&str])] = &[
     ("rust.enumVariant", "Types › Enum variant", RUST, &["constant.variant"]),
     ("rust.trait", "Types › Trait", RUST, &["type.trait"]),
     ("rust.typeParameter", "Types › Type parameter", RUST, &["type.parameter"]),
+    ("rust.mutable", "Variables › Mutable variable", RUST, &["variable.mutable"]),
     ("rust.lifetime", "Lifetime", RUST, &["attribute.lifetime", "label"]),
 ];
 

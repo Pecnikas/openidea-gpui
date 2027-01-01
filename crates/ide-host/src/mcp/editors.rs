@@ -1,11 +1,15 @@
 use super::page::{OFFSET, Page};
 use super::search::{PathScope, paths_param};
 use super::tool::{Call, Output, Param, ParamType, Tool};
+use crate::formats::Check;
 use ide_core::{Diagnostic, IdeResult, Severity};
 use serde_json::{Map, Value, json};
+use std::time::Duration;
 
 /// Problems `get_project_problems` lists by default.
 const PROBLEMS_LIMIT: usize = 100;
+/// How long `get_file_problems` waits for the IDE's own check, which may load a schema.
+const OWN_CHECK_LIMIT: Duration = Duration::from_secs(20);
 
 pub fn tools() -> Vec<Tool> {
     vec![
@@ -29,6 +33,9 @@ Selected text is limited to 65536 UTF-16 units.",
             "get_file_problems",
             "Returns the problems for a file as reported by the IDE's Problems view, including language servers
 and inspections after profile filtering. This reflects what the Problems view shows, rather than a fresh analysis.
+Configuration files and Markdown, which the IDE checks without a language server, are checked now, also when they are
+not open; `incomplete` is true when that check did not finish in time, `tooLarge` when the file is too long for it,
+and `checkedLines` tells how many lines of a JSON Lines file were checked when it was not all of them.
 Lines and UTF-16 columns are 1-based.",
             file_problems,
         )
@@ -41,7 +48,8 @@ Lines and UTF-16 columns are 1-based.",
         Tool::new(
             "get_project_problems",
             "Returns the project's problems as reported by the IDE's Problems view, including language servers
-and inspections after profile filtering. This reflects what the Problems view shows, rather than a fresh analysis.
+and inspections after profile filtering. This reflects what the Problems view shows, rather than a fresh analysis:
+many checks only cover files open in the editor, so use check_files for the files you changed.
 Lines and UTF-16 columns are 1-based.",
             project_problems,
         )
@@ -87,10 +95,19 @@ async fn current_file(call: Call) -> IdeResult<Output> {
     })
 }
 
-pub(super) fn problem(d: Diagnostic, text: &str) -> Value {
+/// The problems in `text` as the tools list them.
+pub(super) fn problems(items: impl IntoIterator<Item = Diagnostic>, text: &str) -> Vec<Value> {
+    let lines: Vec<&str> = text.lines().collect();
+    let line = |d: &Diagnostic| lines.get(d.range.start.line as usize).copied().unwrap_or_default();
+    items.into_iter().map(|d| (line(&d), d)).map(|(line, d)| problem(d, line)).collect()
+}
+
+fn problem(d: Diagnostic, line: &str) -> Value {
+    let col = d.range.start.col as usize;
+    let line = super::search::snippet(line, col, col);
     json!({
         "severity": d.severity, "description": d.message,
-        "lineContent": text.lines().nth(d.range.start.line as usize).unwrap_or_default(),
+        "lineContent": line,
         "line": d.range.start.line + 1, "column": d.range.start.col + 1, "source": d.source, "code": d.code,
     })
 }
@@ -100,16 +117,54 @@ async fn file_problems(call: Call) -> IdeResult<Output> {
     let path = call.resolve_readable(&call.str("filePath")?).await?;
     let errors_only = call.flag("errorsOnly", true)?;
     let files = call.host.mcp_reports.problems(&call.host.mcp_windows(call.window_root()));
+    let mut items: Vec<Diagnostic> = files.into_iter().filter(|f| f.path.0 == path).flat_map(|f| f.items).collect();
+    // The file watcher's reload of a change made outside the IDE may not have run.
     let (project, file) = (call.project.clone(), path.clone());
-    let text = call.host.blocking(move || project.text_of(&file)).await.unwrap_or_default();
-    let errors: Vec<_> = files
-        .into_iter()
-        .filter(|f| f.path.0 == path)
-        .flat_map(|f| f.items)
-        .filter(|d| !errors_only || d.severity == Severity::Error)
-        .map(|d| problem(d, &text))
-        .collect();
-    Output::json(json!({"filePath": call.display(&path), "errors": errors}))
+    let sync = move || {
+        if project.documents.by_path(&file).is_some() {
+            project.documents.on_disk_changed(&[file]);
+        }
+        Ok(())
+    };
+    call.host.blocking(sync).await?;
+    let own = call.project.formats.check_file(&path, call.host.syntax(), OWN_CHECK_LIMIT, &call.cancel).await;
+    let too_large = own.as_ref().is_some_and(|own| own.too_large);
+    let checked_lines = own.as_ref().and_then(|own| own.checked_lines);
+    let incomplete = own.as_ref().is_some_and(|own| !own.finished && !own.too_large);
+    let text = match own {
+        Some(own) => {
+            if own.finished {
+                items = with_fresh(items, &own);
+            }
+            if own.too_large { String::new() } else { own.text }
+        }
+        None => {
+            let (project, file) = (call.project.clone(), path.clone());
+            call.host.blocking(move || project.text_of(&file)).await.unwrap_or_default()
+        }
+    };
+    let wanted = items.into_iter().filter(|d| !errors_only || d.severity == Severity::Error);
+    let errors = problems(wanted, &text);
+    let mut out = json!({"filePath": call.display(&path), "errors": errors});
+    if incomplete {
+        out["incomplete"] = true.into();
+    }
+    if let Some(lines) = checked_lines {
+        out["checkedLines"] = lines.into();
+    }
+    if too_large {
+        out["tooLarge"] = true.into();
+    }
+    Output::json(out)
+}
+
+/// What the window `reported`, with the problems of the IDE's own check as they are now: the window hears of them a
+/// little later, and only of files it shows.
+fn with_fresh(mut items: Vec<Diagnostic>, own: &Check) -> Vec<Diagnostic> {
+    items.retain(|d| !own.replaces(d));
+    items.extend(own.problems.iter().cloned());
+    items.sort_by_key(|d| (d.range.start, d.range.end));
+    items
 }
 
 async fn project_problems(call: Call) -> IdeResult<Output> {
