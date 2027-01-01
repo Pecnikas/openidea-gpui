@@ -3725,10 +3725,10 @@ impl Render for Run {
                             .flex_col()
                             .children(panes)
                             .when_some(find.filter(|_| !showing_reports), |d, input| d.child(input))
-                            .child(div().flex_1().min_h_0().p_1().map(|d| match active {
-                                Some(tab) if showing_reports => d.child(tab.sanitizers.1.clone()),
-                                Some(_) if output_el.is_some() => d.child(output_el.unwrap()),
-                                Some(tab) => {
+                            .child(div().flex_1().min_h_0().p_1().map(|d| match (active, output_el) {
+                                (Some(tab), _) if showing_reports => d.child(tab.sanitizers.1.clone()),
+                                (Some(_), Some(output)) => d.child(output),
+                                (Some(tab), None) => {
                                     let view = tab.view.clone();
                                     d.debug_selector(|| "run-console".into()).child(view.clone()).on_mouse_down(
                                         MouseButton::Right,
@@ -3741,7 +3741,7 @@ impl Render for Run {
                                         }),
                                     )
                                 }
-                                None => d.text_color(theme.muted_foreground).child(empty),
+                                (None, _) => d.text_color(theme.muted_foreground).child(empty),
                             })),
                     ),
             )
