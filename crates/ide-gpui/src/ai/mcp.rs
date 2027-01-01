@@ -105,7 +105,7 @@ pub fn respond_with(
 }
 
 /// The run configuration of the agent tab `name` (`run_command`): the shell line runs with the terminal's shell and
-/// environment, on the target the user approved (`agentConfig.ts`).
+/// environment, on the target the user approved.
 pub fn agent_config(
     name: &str,
     command: &str,
