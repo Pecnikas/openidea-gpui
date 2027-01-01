@@ -6,8 +6,8 @@
 //! parse instead of a full one.
 
 use super::{
-    Grammar, MAX_PARSE_BYTES, ParsedTree, SpellingRegion, Syntax, SyntaxHighlights, TreeError, highlight, outline,
-    parse_cancellable, selection,
+    Grammar, MAX_PARSE_BYTES, ParsedTree, SpellingRegion, Syntax, SyntaxHighlights, TreeError, parse_cancellable,
+    structure::{highlight, outline, selection},
 };
 use crate::FoldRange;
 use ide_core::{DocId, LanguageId, OutlineItem, Range};
