@@ -408,6 +408,32 @@ fn accept_conflict_side_preserves_binary_blob_mode_and_deletion() {
     assert_eq!(fx.git(&["diff", "--name-only", "--diff-filter=U"]), "asset [1].bin\ngone.txt");
 }
 
+/// Something else resolves the conflict between the checkout of a side and its staging: here a hook, in real life a
+/// terminal. What it staged must stay.
+#[cfg(unix)]
+#[test]
+fn accept_conflict_side_keeps_what_was_staged_meanwhile() {
+    let fx = Fixture::new();
+    fx.write("f.txt", "base\n");
+    fx.commit_all("base");
+    fx.git(&["branch", "other"]);
+    fx.write("f.txt", "ours\n");
+    fx.commit_all("ours");
+    fx.git(&["switch", "-q", "other"]);
+    fx.write("f.txt", "theirs\n");
+    fx.commit_all("theirs");
+    fx.git(&["switch", "-q", "main"]);
+    let repo = fx.repo();
+    assert!(repo.merge("other").is_err());
+
+    let hook = ".git/hooks/post-checkout";
+    fx.write(hook, "#!/bin/sh\necho 'merged by hand' > f.txt\ngit add f.txt\n");
+    ide_core::script::make_executable(&fx.path(hook));
+    let error = repo.accept_conflict_side(&[fx.path("f.txt")], ConflictSide::Theirs).unwrap_err();
+    assert!(error.message.contains("the conflict in f.txt changed while resolving it"), "{error}");
+    assert_eq!(fx.git(&["show", ":f.txt"]), "merged by hand");
+}
+
 #[test]
 fn manual_unstash_accepts_current_branch_for_yours_and_stash_for_theirs() {
     for pop in [false, true] {
