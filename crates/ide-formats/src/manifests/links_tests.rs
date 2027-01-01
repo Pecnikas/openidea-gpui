@@ -163,6 +163,9 @@ fn a_catalog_is_linked_with_the_scripts() {
         assert_eq!(used("ktor = \"3"), [0, 5]);
         assert_eq!(used("ktor-client"), [0, 2]);
         assert_eq!(used("ktor = {"), [3]);
+        // Go to Declaration on a declaration shows the same.
+        let in_bundle = text.find("ktor.client").unwrap().to_string();
+        assert_eq!(p.leads(name, "ktor-client"), [in_bundle.as_str(), "build.gradle.kts: libs.ktor.client"]);
     });
 }
 

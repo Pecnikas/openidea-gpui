@@ -5061,9 +5061,11 @@ test_a.py::test_skip PASSED                                              [100%]
         assert_eq!(f("python", "uv", &["run", "pytest", "-x"]), Some(Framework::Pytest));
         assert_eq!(f("python", ".venv/bin/python", &["-X", "dev", "-m", "pytest"]), Some(Framework::Pytest));
         // A program has no tests to show, whatever it is given.
-        assert_eq!(f("python", "python3", &["/home/me/loop.py", "pytest"]), None);
-        assert_eq!(f("python", "python3", &["-m", "app"]), None);
-        assert_eq!(f("python", "python3", &["-c", "import sys; sys.exit(0)"]), None);
+        let program = |args: &[&str]| framework_of(&RunConfig { is_test: false, ..cfg("python", "python3", args) });
+        assert_eq!(program(&["/home/me/loop.py", "pytest"]), None);
+        assert_eq!(program(&["-m", "app"]), None);
+        assert_eq!(program(&["-c", "import sys; sys.exit(0)"]), None);
+        assert_eq!(program(&["-m", "pytest"]), Some(Framework::Pytest));
         assert_eq!(f("", "./gradlew", &["test"]), Some(Framework::Jvm));
         assert_eq!(f("", "npx", &["vitest"]), Some(Framework::Js));
         assert_eq!(f("", "make", &["test"]), None);
