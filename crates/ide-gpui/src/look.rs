@@ -262,6 +262,7 @@ pub fn show_splash(cx: &mut App) {
         is_minimizable: false,
         focus: false,
         window_background: WindowBackgroundAppearance::Transparent,
+        app_id: crate::titlebar::app_id(),
         ..Default::default()
     };
     let handle = open_window(options, cx, |_, cx| cx.new(|_| Splash)).ok().map(|(h, _)| h);

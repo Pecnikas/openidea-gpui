@@ -82,6 +82,13 @@ fn labels(kind: Format, text: &str) -> Vec<String> {
     complete(kind, &text, offset, &|_| Some(app()), "  ").into_iter().map(|i| i.label).collect()
 }
 
+/// Keys that are equally fitting come in the order of the schema, or by name when nothing else in the build makes
+/// serde_json keep that order.
+fn sorted(mut labels: Vec<String>) -> Vec<String> {
+    labels.sort();
+    labels
+}
+
 /// The document after `label` is accepted, tab stops left as they are.
 fn accept(kind: Format, text: &str, label: &str) -> String {
     let (text, offset) = at(text);
@@ -293,7 +300,9 @@ fn a_schema_reports_in_the_words_the_quick_fix_reads() {
 
 #[test]
 fn json_completes_names_and_values() {
-    assert_eq!(labels(Format::Json, "{|}"), ["name", "log", "port", "secure", "steps", "tags"]);
+    let all = labels(Format::Json, "{|}");
+    assert_eq!(all[0], "name", "the required one first");
+    assert_eq!(sorted(all), ["log", "name", "port", "secure", "steps", "tags"]);
     assert!(labels(Format::Json, "{\"name\": \"x\", \"po|\": 1}").contains(&"port".to_owned()));
     assert!(!labels(Format::Json, "{\"name\": \"x\", |}").contains(&"name".to_owned()));
     assert_eq!(labels(Format::Json, "{\"log\": {\"level\": |}}"), ["debug", "info"]);
@@ -311,17 +320,19 @@ fn json_completes_names_and_values() {
 
 #[test]
 fn toml_completes_keys_tables_and_values() {
-    assert_eq!(labels(Format::Toml, "|"), ["name", "log", "port", "secure", "steps", "tags"]);
+    let all = labels(Format::Toml, "|");
+    assert_eq!(all[0], "name", "the required one first");
+    assert_eq!(sorted(all), ["log", "name", "port", "secure", "steps", "tags"]);
     assert_eq!(accept(Format::Toml, "po|", "port"), "port = ${1:8080}");
     assert_eq!(accept(Format::Toml, "po| = 1", "port"), "port = 1");
     assert_eq!(labels(Format::Toml, "[|"), ["log"]);
-    assert_eq!(labels(Format::Toml, "[[|"), ["steps", "tags"]);
+    assert_eq!(sorted(labels(Format::Toml, "[[|")), ["steps", "tags"]);
     assert_eq!(accept(Format::Toml, "[l|]", "log"), "[log]");
     assert_eq!(labels(Format::Toml, "[log]\nfile = \"x\"\n|"), ["level"]);
-    assert_eq!(labels(Format::Toml, "log.|"), ["file", "level"]);
+    assert_eq!(sorted(labels(Format::Toml, "log.|")), ["file", "level"]);
     assert_eq!(labels(Format::Toml, "[log]\nlevel = |"), ["debug", "info"]);
     assert_eq!(labels(Format::Toml, "[log]\nlevel = \"d|\""), ["debug", "info"]);
-    assert_eq!(labels(Format::Toml, "log = { | }"), ["file", "level"]);
+    assert_eq!(sorted(labels(Format::Toml, "log = { | }")), ["file", "level"]);
     assert_eq!(labels(Format::Toml, "log = { level = | }"), ["debug", "info"]);
     assert_eq!(labels(Format::Toml, "tags = [\"a\", |]"), ["a", "b"]);
     assert_eq!(labels(Format::Toml, "[[steps]]\nkind = \"run\"\n\n[[steps]]\nkind = \"copy\"\n|"), ["from", "to"]);
@@ -332,12 +343,14 @@ fn toml_completes_keys_tables_and_values() {
 
 #[test]
 fn yaml_completes_keys_and_values() {
-    assert_eq!(labels(Format::Yaml, "|"), ["name", "log", "port", "secure", "steps", "tags"]);
-    assert_eq!(labels(Format::Yaml, "name: x\npo|\n"), ["log", "port", "secure", "steps", "tags"]);
+    let all = labels(Format::Yaml, "|");
+    assert_eq!(all[0], "name", "the required one first");
+    assert_eq!(sorted(all), ["log", "name", "port", "secure", "steps", "tags"]);
+    assert_eq!(sorted(labels(Format::Yaml, "name: x\npo|\n")), ["log", "port", "secure", "steps", "tags"]);
     assert_eq!(accept(Format::Yaml, "name: x\npo|", "port"), "name: x\nport: ${1:8080}");
     assert_eq!(accept(Format::Yaml, "lo|\nname: x\n", "log"), "log:\n  $1\nname: x\n");
     assert_eq!(accept(Format::Yaml, "ta|", "tags"), "tags:\n  - $1");
-    assert_eq!(labels(Format::Yaml, "log:\n  |"), ["file", "level"]);
+    assert_eq!(sorted(labels(Format::Yaml, "log:\n  |")), ["file", "level"]);
     assert_eq!(labels(Format::Yaml, "log:\n  file: x\n  |\nname: y\n"), ["level"]);
     assert_eq!(labels(Format::Yaml, "log:\n  level: |"), ["debug", "info"]);
     assert_eq!(labels(Format::Yaml, "log:\n  level: de|\nname: x\n"), ["debug", "info"]);
@@ -346,10 +359,10 @@ fn yaml_completes_keys_and_values() {
     assert_eq!(labels(Format::Yaml, "tags: [a, |]"), ["a", "b"]);
     assert_eq!(labels(Format::Yaml, "steps:\n  - kind: run\n  - kind: copy\n    |"), ["from", "to"]);
     assert_eq!(labels(Format::Yaml, "steps:\n  - |"), ["kind", "command", "from", "to"]);
-    assert_eq!(labels(Format::Yaml, "log: {|}"), ["file", "level"]);
+    assert_eq!(sorted(labels(Format::Yaml, "log: {|}")), ["file", "level"]);
     assert_eq!(labels(Format::Yaml, "# na|"), Vec::<String>::new());
     // Broken further down: what is above the caret is enough.
-    assert_eq!(labels(Format::Yaml, "log:\n  |\nx: [1\ny: 2\n"), ["file", "level"]);
+    assert_eq!(sorted(labels(Format::Yaml, "log:\n  |\nx: [1\ny: 2\n")), ["file", "level"]);
 }
 
 #[test]
