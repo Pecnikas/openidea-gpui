@@ -4,9 +4,9 @@
 
 use crate::backend::Backend;
 use crate::code::lsp::Intel;
+use crate::code::refactor::editpreview::{self, Handlers, Row, Spec};
 use crate::edit::editor::DocView;
 use crate::shell::workspace::{ToolId, Workspace};
-use crate::ui::editpreview::{self, Handlers, Row, Spec};
 use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::settings::DetektSettings;
