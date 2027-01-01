@@ -397,10 +397,10 @@ fn words(name: &str) -> Vec<String> {
         if c.is_uppercase() && prev_lower {
             out.push(String::new());
         }
-        if out.is_empty() {
-            out.push(String::new());
+        match out.last_mut() {
+            Some(word) => word.push(c),
+            None => out.push(c.into()),
         }
-        out.last_mut().unwrap().push(c);
         prev_lower = c.is_lowercase() || c.is_ascii_digit();
     }
     out.retain(|w| !w.is_empty());

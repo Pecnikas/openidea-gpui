@@ -3,8 +3,9 @@
 //! to is decided by the UI; this module only loads and saves the state.
 
 use crate::model::changelist::{Changelist, ChangelistState};
-use ide_core::IdeResult;
-use std::path::Path;
+use ide_core::{IdeError, IdeResult};
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
 pub const DEFAULT_ID: &str = "default";
 pub const DEFAULT_NAME: &str = "Changes";
@@ -41,12 +42,41 @@ impl ChangelistState {
     }
 }
 
-pub fn load(file: &Path) -> ChangelistState {
-    std::fs::read(file)
-        .ok()
-        .and_then(|b| decode(&b).ok())
-        .map(ChangelistState::normalized)
-        .unwrap_or_else(ChangelistState::initial)
+/// The saved lists; the initial state only when nothing was saved yet.
+pub fn load(file: &Path) -> IdeResult<ChangelistState> {
+    let Some(bytes) = read(file)? else { return Ok(ChangelistState::initial()) };
+    let state = decode(&bytes)
+        .map_err(|e| IdeError::invalid(format!("The changelists in {} are damaged: {e}", file.display())))?;
+    Ok(state.normalized())
+}
+
+/// The bytes of `file`, `None` when it does not exist.
+fn read(file: &Path) -> IdeResult<Option<Vec<u8>>> {
+    match std::fs::read(file) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => {
+            let message = format!("Cannot read the changelists in {}: {e}", file.display());
+            Err(IdeError { message, ..e.into() })
+        }
+    }
+}
+
+/// Moves a damaged `file` to a free name beside it: its lists can still be repaired by hand.
+fn set_aside(file: &Path, damage: &serde_json::Error) -> IdeResult<()> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let free = |n: u32| -> PathBuf {
+        file.with_file_name(if n == 1 { format!("{name}.damaged") } else { format!("{name}.damaged-{n}") })
+    };
+    let aside = (1..).map(free).find(|p| !p.exists()).unwrap_or_else(|| free(1));
+    std::fs::rename(file, &aside)?;
+    tracing::warn!("{} is damaged ({damage}): kept as {}", file.display(), aside.display());
+    if let Some(dir) = file.parent()
+        && let Err(e) = ensure_ignored(dir, &[&format!("/{name}.damaged*")])
+    {
+        tracing::warn!("could not update {}/.gitignore: {e}", dir.display());
+    }
+    Ok(())
 }
 
 fn decode(bytes: &[u8]) -> serde_json::Result<ChangelistState> {
@@ -61,7 +91,12 @@ fn decode(bytes: &[u8]) -> serde_json::Result<ChangelistState> {
     serde_json::from_value(value)
 }
 
+/// Replaces the saved lists. A damaged file is kept beside the new one; one that cannot be read is an error, as
+/// nobody has seen what it holds.
 pub fn save(file: &Path, state: &ChangelistState) -> IdeResult<()> {
+    if let Some(Err(damage)) = read(file)?.map(|bytes| decode(&bytes)) {
+        set_aside(file, &damage)?;
+    }
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -107,7 +142,7 @@ mod tests {
     fn round_trip_and_repair() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join(".openidea/changelists.json");
-        assert_eq!(load(&file).lists[0].name, "Changes");
+        assert_eq!(load(&file).unwrap().lists[0].name, "Changes");
 
         let mut st = ChangelistState::initial();
         st.lists.push(Changelist {
@@ -120,13 +155,47 @@ mod tests {
         st.files.insert("src/a.rs".into(), "f".into());
         st.files.insert("b.rs".into(), "missing".into());
         save(&file, &st).unwrap();
-        let back = load(&file);
+        let back = load(&file).unwrap();
         assert_eq!(back.active, "f");
         assert_eq!(back.files.get("src/a.rs").map(String::as_str), Some("f"));
         assert!(!back.files.contains_key("b.rs"));
 
         std::fs::write(&file, r#"{"lists":[],"active":"x","files":{}}"#).unwrap();
-        assert_eq!(load(&file).active, DEFAULT_ID);
+        assert_eq!(load(&file).unwrap().active, DEFAULT_ID);
+    }
+
+    #[test]
+    fn a_damaged_file_is_reported_and_kept_when_lists_are_saved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(".openidea/changelists.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let beside = |name: &str| std::fs::read_to_string(file.with_file_name(name));
+        for (damaged, kept) in
+            [(r#"{"lists":[{"id":"f","na"#, "changelists.json.damaged"), ("", "changelists.json.damaged-2")]
+        {
+            std::fs::write(&file, damaged).unwrap();
+            let error = load(&file).unwrap_err();
+            assert!(error.message.contains("damaged"), "{}", error.message);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), damaged, "reading changes nothing");
+            save(&file, &ChangelistState::initial()).unwrap();
+            assert_eq!(beside(kept).unwrap(), damaged);
+            assert_eq!(load(&file).unwrap(), ChangelistState::initial());
+        }
+        assert_eq!(beside("changelists.json.damaged").unwrap(), r#"{"lists":[{"id":"f","na"#, "the first one too");
+        assert_eq!(beside(".gitignore").unwrap().matches("damaged").count(), 1);
+        save(&file, &ChangelistState::initial()).unwrap();
+        assert!(!file.with_file_name("changelists.json.damaged-3").exists(), "a good file is replaced");
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A folder cannot be read as a file, for any user.
+        let file = tmp.path().join("changelists.json");
+        std::fs::create_dir(&file).unwrap();
+        assert!(load(&file).is_err());
+        assert!(save(&file, &ChangelistState::initial()).is_err());
+        assert!(file.is_dir());
     }
 
     #[test]

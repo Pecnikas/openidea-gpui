@@ -222,7 +222,7 @@ mod tests {
             &[("src/main/resources/static/index.html", "after")],
         );
         for (root, isolated) in builds {
-            // Before Gradle 8.8 the script keeps reading the project from the root, as before.
+            // Before Gradle 8.8 the script keeps reading the project from the root.
             if isolated && version < (8, 8) {
                 continue;
             }

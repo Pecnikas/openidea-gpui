@@ -3924,8 +3924,7 @@ pub async fn vcs_backend_changelist_move(host: &Host, window: &str, paths: Vec<P
 #[command(trust = always)]
 pub async fn vcs_changelists_load(host: &Host, window: &str) -> IdeResult<ChangelistState> {
     let project = host.project(window)?;
-    blocking(move || Ok(ide_vcs::changelists::load(&ide_core::project_dir::path(&project.root, "changelists.json"))))
-        .await
+    blocking(move || ide_vcs::changelists::load(&ide_core::project_dir::path(&project.root, "changelists.json"))).await
 }
 
 // Synchronous on purpose: the UI saves without waiting (debounced), and on the main thread

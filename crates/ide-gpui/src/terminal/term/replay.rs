@@ -8,7 +8,8 @@ use std::sync::LazyLock;
 
 /// Status and attribute reports, mode and colour queries, settings requests: none changes the screen.
 static QUERIES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\x1b\[[0-?]*(?:[cn]|\$p)|\x1b\](?:4;\d+|1[0-2]);\?(?:\x07|\x1b\\)|\x1bP\$q[^\x1b]*\x1b\\").unwrap()
+    Regex::new(r"\x1b\[[0-?]*(?:[cn]|\$p)|\x1b\](?:4;\d+|1[0-2]);\?(?:\x07|\x1b\\)|\x1bP\$q[^\x1b]*\x1b\\")
+        .expect("a valid pattern")
 });
 
 pub fn without_queries(output: &str) -> Cow<'_, str> {

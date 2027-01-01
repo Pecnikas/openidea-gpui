@@ -2,6 +2,7 @@
 
 use crate::shell::workspace::Workspace;
 use gpui_kit::{App, AsyncApp, WeakEntity};
+use ide_core::Pos;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -11,26 +12,122 @@ fn canonical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// A relative sentinel distinguishes diff mode from real paths, which reach the instance socket as absolute paths.
-pub fn arguments(args: impl Iterator<Item = PathBuf>) -> Vec<PathBuf> {
-    let mut diff = false;
-    args.enumerate()
-        .map(|(i, p)| {
-            if i == 0 && (p == Path::new("diff") || p == Path::new("--diff")) {
-                diff = true;
-                PathBuf::from("--diff")
-            } else if p == Path::new(NEW_WINDOW) {
-                p
-            } else {
-                let p = std::path::absolute(&p).unwrap_or(p);
-                match p.parent() {
-                    // An Unreal project file stands for the folder it is in.
-                    Some(folder) if !diff && p.is_file() && ide_workspace::unreal::is_project_file(&p) => folder.into(),
-                    _ => p,
-                }
+/// What `--help` prints, and a usage error after its message.
+pub const USAGE: &str = "\
+Usage: openidea-gpui [OPTIONS] [PATH[:LINE[:COLUMN]]]...
+       openidea-gpui diff LEFT [ORIGINAL] RIGHT
+
+Opens folders as projects and files as tabs. Without a path, starts the app or brings it to the front.
+
+Options:
+      --file <PATH>      A file to open; a relative path is taken from the folder given with it
+      --line <N>         The line to go to in that file, counted from 1
+      --column <N>       The column to go to in that line, counted from 1
+      --new-window       Open the files in windows of their own
+      --mcp-stdio [--project <PATH>]
+                         Connect an agent to the running app over standard input and output
+  -h, --help             Print this help
+  -V, --version          Print the version and the build";
+
+/// The command line as the app and the instance socket take it, or what is wrong with it. Paths become absolute, so
+/// relative entries are free for the rest: `--diff`, [`NEW_WINDOW`] and the position of the file before it
+/// (`:<line>:<column>`, as in [`position`]).
+pub fn arguments(args: impl Iterator<Item = PathBuf>) -> Result<Vec<PathBuf>, String> {
+    let absolute = |p: PathBuf| std::path::absolute(&p).unwrap_or(p);
+    let mut args = args.peekable();
+    if args.next_if(|p| p == Path::new("diff") || p == Path::new("--diff")).is_some() {
+        return Ok(std::iter::once(PathBuf::from("--diff")).chain(args.map(absolute)).collect());
+    }
+    let mut out = Vec::new();
+    let (mut file, mut line, mut column) = (None, None, None);
+    while let Some(arg) = args.next() {
+        let text = arg.to_str().unwrap_or_default();
+        let (name, value) = text.split_once('=').map_or((text, None), |(name, value)| (name, Some(value.into())));
+        if matches!(name, "--file" | "--line" | "--column") {
+            let value: PathBuf = value.or_else(|| args.next()).ok_or_else(|| format!("{name} needs a value"))?;
+            match name {
+                "--file" => file = Some(value),
+                "--line" => line = Some(number(name, &value)?),
+                _ => column = Some(number(name, &value)?),
             }
-        })
-        .collect()
+        } else if arg == Path::new(NEW_WINDOW) {
+            out.push(arg);
+        } else if text.starts_with('-') && !arg.exists() {
+            return Err(format!("Unknown option: {text}"));
+        } else if let Some((path, position)) = with_position(&arg) {
+            out.extend([absolute(path), position]);
+        } else if !arg.as_os_str().is_empty() {
+            let p = absolute(arg);
+            out.push(match p.parent() {
+                // An Unreal project file stands for the folder it is in.
+                Some(folder) if p.is_file() && ide_workspace::unreal::is_project_file(&p) => folder.into(),
+                _ => p,
+            });
+        }
+    }
+    let Some(file) = file else {
+        return if line.or(column).is_some() { Err("--line and --column need --file".into()) } else { Ok(out) };
+    };
+    // Unity has no file to name when it opens the whole project.
+    if file.as_os_str().is_empty() {
+        return Ok(out);
+    }
+    let file = absolute(out.iter().find(|p| p.is_dir()).map_or(file.clone(), |folder| folder.join(&file)));
+    if !file.is_file() {
+        return Err(format!("Cannot open {}: not a file", file.display()));
+    }
+    out.push(file);
+    if let Some(line) = line.flatten() {
+        out.push(position(line, column.flatten().unwrap_or(1)));
+    }
+    Ok(out)
+}
+
+/// The value of `--line` or `--column`. Zero and below mean "unknown": Unity sends -1 without a position.
+fn number(name: &str, value: &Path) -> Result<Option<u32>, String> {
+    let number: i64 = value
+        .to_str()
+        .and_then(|v| v.parse().ok())
+        .ok_or_else(|| format!("{name}: not a number: {}", value.display()))?;
+    Ok(u32::try_from(number).ok().filter(|n| *n > 0))
+}
+
+/// `path:line[:column]` as compilers and `grep` print it, when there is no file of that whole name.
+fn with_position(arg: &Path) -> Option<(PathBuf, PathBuf)> {
+    if arg.exists() {
+        return None;
+    }
+    let split = |text: &str| {
+        let (path, number) = text.rsplit_once(':')?;
+        Some((path.to_owned(), number.parse::<u32>().ok().filter(|n| *n > 0)?))
+    };
+    let (path, last) = split(arg.to_str()?)?;
+    if Path::new(&path).is_file() {
+        return Some((path.into(), position(last, 1)));
+    }
+    let (path, line) = split(&path)?;
+    Path::new(&path).is_file().then(|| (path.into(), position(line, last)))
+}
+
+/// The entry after a file that names a place in it, both counted from 1.
+fn position(line: u32, column: u32) -> PathBuf {
+    format!(":{line}:{column}").into()
+}
+
+/// The entries of [`arguments`] that are paths, each with the place to go to in it.
+fn with_places(args: Vec<PathBuf>) -> Targets {
+    let place = |arg: &Path| {
+        let (line, column) = arg.to_str()?.strip_prefix(':')?.split_once(':')?;
+        Some(Pos::new(line.parse::<u32>().ok()?.checked_sub(1)?, column.parse::<u32>().ok()?.checked_sub(1)?))
+    };
+    let mut out = Targets::new();
+    for arg in args {
+        match (place(&arg), out.last_mut()) {
+            (Some(pos), Some(last)) => last.1 = Some(pos),
+            _ => out.push((arg, None)),
+        }
+    }
+    out
 }
 
 /// The files after it open in a window of their own instead of a tab; folders open as usual.
@@ -41,19 +138,30 @@ pub fn version() -> String {
     format!("OpenIDEA {}\nBuild #{}", env!("CARGO_PKG_VERSION"), option_env!("OPENIDEA_BUILD").unwrap_or("dev"))
 }
 
+type Targets = Vec<(PathBuf, Option<Pos>)>;
+
 /// The arguments without [`NEW_WINDOW`]; with it, the files are opened here and only the folders are left. `None`
 /// when that was all there was to open.
-fn new_windows(args: Vec<PathBuf>, cx: &mut App) -> Option<Vec<PathBuf>> {
-    if !args.iter().any(|a| a == Path::new(NEW_WINDOW)) {
+fn new_windows(args: Vec<PathBuf>, cx: &mut App) -> Option<Targets> {
+    let args = with_places(args);
+    if !args.iter().any(|(a, _)| a == Path::new(NEW_WINDOW)) {
         return Some(args);
     }
     let (folders, files): (Vec<_>, Vec<_>) =
-        args.into_iter().filter(|a| a != Path::new(NEW_WINDOW)).partition(|a| a.is_dir());
+        args.into_iter().filter(|(a, _)| a != Path::new(NEW_WINDOW)).partition(|(a, _)| a.is_dir());
     let opened = !files.is_empty();
-    for file in files {
-        Workspace::open_sharing(file, cx);
+    for (file, pos) in files {
+        let ws = Workspace::open_sharing(file.clone(), cx);
+        go_to(ws, file, pos, cx);
     }
     (!opened || !folders.is_empty()).then_some(folders)
+}
+
+/// Puts the caret at `pos` in `file`, which `ws` was just asked to open.
+fn go_to(ws: Option<WeakEntity<Workspace>>, file: PathBuf, pos: Option<Pos>, cx: &mut App) {
+    if let Some((ws, pos)) = ws.zip(pos) {
+        Workspace::update_in_window(&ws, cx, |w, window, cx| w.go_to_opened(file, pos, window, cx));
+    }
 }
 
 fn comparison(args: &[PathBuf], cx: &mut App) -> bool {
@@ -78,16 +186,18 @@ pub fn open_arguments(args: Vec<PathBuf>, cx: &mut App) {
         Workspace::open_new(None, cx);
     }
     let mut folders: Vec<(PathBuf, WeakEntity<Workspace>)> = Vec::new();
-    for arg in args {
+    for (arg, pos) in args {
         let file = !arg.is_dir();
         let inside = file.then(|| folders.iter().find(|(root, _)| canonical(&arg).starts_with(root))).flatten();
         if let Some((_, ws)) = inside {
             let arg = arg.clone();
-            Workspace::update_in_window(ws, cx, |w, window, cx| w.open_in_project(arg, window, cx));
-        } else if let Some(ws) = Workspace::open_target(arg.clone(), cx)
-            && !file
-        {
-            folders.push((canonical(&arg), ws));
+            Workspace::update_in_window(ws, cx, |w, window, cx| w.open_in_project(arg, pos, window, cx));
+        } else if let Some(ws) = Workspace::open_target(arg.clone(), cx) {
+            if file {
+                go_to(Some(ws), arg, pos, cx);
+            } else {
+                folders.push((canonical(&arg), ws));
+            }
         }
     }
 }
@@ -110,7 +220,7 @@ pub fn open_forwarded(args: Vec<PathBuf>, cx: &mut App) {
         }
     }
     let mut folders: Vec<(PathBuf, WeakEntity<Workspace>)> = Vec::new();
-    for arg in args {
+    for (arg, pos) in args {
         if arg.is_dir() {
             if let Some(ws) = Workspace::open_target(arg.clone(), cx) {
                 folders.push((canonical(&arg), ws));
@@ -124,10 +234,11 @@ pub fn open_forwarded(args: Vec<PathBuf>, cx: &mut App) {
         match asked.map(|(_, ws)| ws.clone()).or_else(|| Workspace::find_containing(&arg, cx)) {
             Some(ws) => Workspace::update_in_window(&ws, cx, |w, window, cx| {
                 window.activate_window();
-                w.open_in_project(arg, window, cx)
+                w.open_in_project(arg, pos, window, cx)
             }),
             None => {
-                Workspace::open_target(arg, cx);
+                let ws = Workspace::open_target(arg.clone(), cx);
+                go_to(ws, arg, pos, cx);
             }
         }
     }
@@ -158,7 +269,7 @@ fn run(command: Command, last: &mut Option<WeakEntity<Workspace>>, cx: &mut App)
                 .or_else(|| last.clone().filter(|w| w.upgrade().is_some()))
                 .or_else(|| Workspace::last_opened(cx));
             if let Some(ws) = target {
-                Workspace::update_in_window(&ws, cx, |w, window, cx| w.open_in_project(path, window, cx));
+                Workspace::update_in_window(&ws, cx, |w, window, cx| w.open_in_project(path, None, window, cx));
                 *last = Some(ws);
             }
         }
@@ -206,15 +317,62 @@ pub fn watch(file: PathBuf, cx: &mut App) {
 mod tests {
     use super::*;
 
+    fn parsed(args: &[&str]) -> Result<Vec<PathBuf>, String> {
+        arguments(args.iter().map(PathBuf::from))
+    }
+
+    #[test]
+    fn options_and_suffixes_name_a_place_in_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::path::absolute(dir.path()).unwrap();
+        let (file, odd) = (root.join("a b.cs"), root.join("odd.txt:3"));
+        std::fs::write(&file, "").unwrap();
+        let (project, path) = (root.to_str().unwrap(), file.to_str().unwrap());
+        let at = |place: &str| Ok(vec![root.clone(), file.clone(), place.into()]);
+        // What Unity and Godot start.
+        assert_eq!(parsed(&[project, "--file", path, "--line", "12", "--column", "5"]), at(":12:5"));
+        assert_eq!(parsed(&["--line=12", project, "--file=a b.cs"]), at(":12:1"), "in the project, in any order");
+        for unknown in ["0", "-1"] {
+            let args = parsed(&[project, "--file", path, "--line", unknown, "--column", unknown]);
+            assert_eq!(args, Ok(vec![root.clone(), file.clone()]));
+        }
+        assert_eq!(parsed(&[project, "--file", "", "--line", "-1"]), Ok(vec![root.clone()]));
+        // What compilers print.
+        assert_eq!(parsed(&[project, &format!("{path}:12")]), at(":12:1"));
+        assert_eq!(parsed(&[project, &format!("{path}:12:5")]), at(":12:5"));
+        let missing = format!("{project}/none.cs:12");
+        assert_eq!(parsed(&[&missing]), Ok(vec![PathBuf::from(&missing)]));
+        if !cfg!(windows) {
+            std::fs::write(&odd, "").unwrap();
+            std::fs::write(root.join("odd.txt"), "").unwrap();
+            assert_eq!(parsed(&[odd.to_str().unwrap()]), Ok(vec![odd.clone()]), "a file of that name");
+        }
+        let places = with_places(vec![root.clone(), file.clone(), ":12:5".into(), odd.clone()]);
+        assert_eq!(places, [(root, None), (file, Some(Pos::new(11, 4))), (odd, None)]);
+    }
+
+    #[test]
+    fn wrong_options_are_reported() {
+        for (args, error) in [
+            (&["--frob"][..], "Unknown option: --frob"),
+            (&["--file"], "--file needs a value"),
+            (&["--file", "a", "--line", "x"], "--line: not a number: x"),
+            (&["--line", "3"], "--line and --column need --file"),
+        ] {
+            assert_eq!(parsed(args).unwrap_err(), error);
+        }
+        assert!(parsed(&["--file", "no/such.cs"]).unwrap_err().ends_with("not a file"));
+    }
+
     #[test]
     fn diff_mode_preserves_order_and_only_the_leading_marker_is_special() {
         for flag in ["diff", "--diff"] {
-            let files = arguments([flag, "left", "original", "right"].into_iter().map(PathBuf::from));
+            let files = arguments([flag, "left", "original", "right"].into_iter().map(PathBuf::from)).unwrap();
             assert_eq!(files[0], Path::new("--diff"));
             assert!(files[1..].iter().all(|p| p.is_absolute()));
             assert!(files[1].ends_with("left") && files[2].ends_with("original") && files[3].ends_with("right"));
         }
-        assert!(arguments(["./diff", "diff"].into_iter().map(PathBuf::from)).iter().all(|p| p.is_absolute()));
+        assert!(arguments(["./diff", "diff"].into_iter().map(PathBuf::from)).unwrap().iter().all(|p| p.is_absolute()));
     }
 
     #[test]
@@ -222,8 +380,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("Game.uproject");
         std::fs::write(&file, "{}").unwrap();
-        assert_eq!(arguments([file.clone()].into_iter()), [dir.path()]);
-        let compared = arguments([PathBuf::from("diff"), file.clone(), file.clone()].into_iter());
+        assert_eq!(arguments([file.clone()].into_iter()).unwrap(), [dir.path()]);
+        let compared = arguments([PathBuf::from("diff"), file.clone(), file.clone()].into_iter()).unwrap();
         assert_eq!(compared[1..], [file.clone(), file], "a comparison is about the file");
     }
 

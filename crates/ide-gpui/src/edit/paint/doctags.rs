@@ -57,7 +57,7 @@ pub fn supported(language: &str) -> bool {
 
 macro_rules! regex {
     ($name:ident, $type:ident, $re:expr) => {
-        static $name: LazyLock<$type> = LazyLock::new(|| $type::new($re).unwrap());
+        static $name: LazyLock<$type> = LazyLock::new(|| $type::new($re).expect("a valid pattern"));
     };
 }
 
@@ -188,7 +188,7 @@ fn comments(root: tree_sitter::Node<'_>) -> Vec<Range<usize>> {
 /// The documentation comments of `text` in their parts, in order and without overlaps.
 pub fn find(text: &str, language: &str) -> Vec<Part> {
     if hosts_scripts(language) {
-        let scripts = crate::edit::literals::SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
+        let scripts = ide_edit::literals::SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
         let parts = |script: ide_language::ScriptRegion| {
             let found = find(&script.text, script.language.as_str()).into_iter();
             found.map(move |(range, kind)| (range.start + script.base..range.end + script.base, kind))
