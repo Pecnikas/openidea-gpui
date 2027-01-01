@@ -1,5 +1,7 @@
 //! Run configurations and process management.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod java;
 mod reports;
 mod scripting;

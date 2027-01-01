@@ -122,8 +122,6 @@ fn detect_maven_build(root: &Path, dir: &Path, out: &mut Vec<RunConfig>) {
     }
 }
 
-// ---------------------------------------------------------------- spring boot
-
 /// Source files read per build when looking for `@SpringBootApplication` classes.
 const SPRING_SCAN_FILES: usize = 400;
 
@@ -393,7 +391,7 @@ fn spring_boot_class(src: &str, file: &Path, annotations: &mut BootAnnotations) 
         let facade = jvm_name.unwrap_or_else(|| {
             // Kotlin's package part name replaces non-letters/non-digits and prefixes a leading digit.
             static INVALID: std::sync::LazyLock<regex::Regex> =
-                std::sync::LazyLock::new(|| regex::Regex::new(r"[^\p{L}0-9]").unwrap());
+                std::sync::LazyLock::new(|| regex::Regex::new(r"[^\p{L}0-9]").expect("a valid pattern"));
             let stem = file.file_stem().unwrap_or_default().to_string_lossy();
             let stem = INVALID.replace_all(&stem, "_");
             let mut chars = stem.chars();
