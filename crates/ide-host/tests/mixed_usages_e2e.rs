@@ -157,7 +157,7 @@ async fn java_usages_and_super_method_reach_kotlin() {
         if goto(&host, &root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
     }
     let _ = ops::doc::doc_open(&host, WINDOW, root.join(bootstrap)).await.unwrap();
     let configs = ops::run::run_configs(&host, WINDOW).await.unwrap();
@@ -203,7 +203,7 @@ async fn java_usages_and_super_method_reach_kotlin() {
         {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
     }
     assert!(
         usages.iter().any(|u| u.ends_with("Bootstrap.kt:6")) && usages.iter().any(|u| u.ends_with("Bootstrap.kt:13")),
@@ -229,7 +229,7 @@ async fn kotlin_completion_carries_its_edit_and_import() {
         if goto(&host, &root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
     }
     let mut all = Vec::new();
     for (line_has, word, label) in [
@@ -251,12 +251,11 @@ async fn kotlin_completion_carries_its_edit_and_import() {
                 None,
                 ops::Channel::new(|_| {}),
             )
-            .await;
-            // A server that is still busy with the import lets a request time out.
-            let items = list.map(|l| l.items).unwrap_or_default();
-            found = items.into_iter().find(|i| i.label == label || i.label.starts_with(&format!("{label} ")));
+            .await
+            .unwrap();
+            found = list.items.into_iter().find(|i| i.label == label || i.label.starts_with(&format!("{label} ")));
             if found.is_none() {
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
             }
         }
         let item = found.unwrap_or_else(|| panic!("no {label}"));
@@ -296,7 +295,7 @@ async fn library_targets_open_as_virtual_documents() {
         if goto(&host, &root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
     }
     for (file, line_has, word, expect) in [
         ("data/impl/src/main/java/shop/data/impl/TaxCalculator.java", "Math.round", "round", "round("),
@@ -308,7 +307,7 @@ async fn library_targets_open_as_virtual_documents() {
             let found = ops::lsp::lsp_goto(&host, WINDOW, doc, at, GotoKind::Definition).await.unwrap_or_default();
             virtuals = found.into_iter().filter(|l| l.uri.is_some()).collect();
             if virtuals.is_empty() {
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(5)).await;
             }
         }
         let target = virtuals.first().unwrap_or_else(|| panic!("{word}: no library target"));
@@ -360,7 +359,7 @@ async fn pull_up_moves_a_method_to_the_superclass() {
             }
             other => {
                 println!("not yet: {other:?}");
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(10)).await;
             }
         }
     }
@@ -410,7 +409,7 @@ async fn change_signature_renames_a_method_and_its_call() {
             Ok(info) => found = Some((doc, at, info)),
             Err(e) => {
                 println!("not yet: {e:?}");
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(10)).await;
             }
         }
     }
@@ -459,7 +458,7 @@ async fn wait_for_kotlin(host: &Host, root: &Path, deadline: Instant) {
         if goto(host, root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
     }
 }
 
@@ -493,7 +492,7 @@ async fn java_sees_kotlin(
         if unresolved.is_empty() && supers.iter().any(|s| s.contains("PaymentGateway.kt") && s.ends_with("uri=None")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
     }
     (unresolved, supers)
 }
@@ -574,7 +573,7 @@ async fn java_method_callers_and_rename_reach_kotlin_call_sites() {
         if callers.iter().any(|c| c.contains("TaxedTotals.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
     }
     assert!(callers.iter().any(|c| c.contains("totalWithTax") && c.contains("TaxedTotals.kt")), "{callers:?}");
 
@@ -585,7 +584,7 @@ async fn java_method_callers_and_rename_reach_kotlin_call_sites() {
             Ok(info) => found = Some((doc, at, info)),
             Err(e) => {
                 println!("not yet: {e:?}");
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(10)).await;
             }
         }
     }
@@ -640,7 +639,7 @@ async fn plain_rename_of_a_java_method_renames_its_kotlin_calls() {
             }
             other => {
                 println!("not yet: {:?}", other.map(|r| r.edit.files.len()));
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(10)).await;
             }
         }
     }
@@ -673,7 +672,7 @@ async fn kotlin_buffer_with_unsaved_edits_is_renamed_where_the_text_is() {
             {
                 renamed = Some(r)
             }
-            _ => tokio::time::sleep(Duration::from_secs(2)).await,
+            _ => tokio::time::sleep(Duration::from_secs(10)).await,
         }
     }
     ops::lsp::apply_workspace_edit(&host, WINDOW, renamed.expect("a Kotlin edit").edit).await.unwrap();
@@ -693,7 +692,7 @@ async fn change_signature_with_other_parameters_is_refused_while_kotlin_calls_th
     while Instant::now() < deadline && result.is_none() {
         let Ok(mut info) = ops::lsp::lsp_signature_info(&host, WINDOW, ide_core::RequestId::next(), doc, at).await
         else {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::time::sleep(Duration::from_secs(10)).await;
             continue;
         };
         info.parameters.reverse();
@@ -704,7 +703,7 @@ async fn change_signature_with_other_parameters_is_refused_while_kotlin_calls_th
             result = Some(r);
         } else {
             println!("not yet: {:?}", r.problems);
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::time::sleep(Duration::from_secs(10)).await;
         }
     }
     let r = result.expect("a refusal");
@@ -731,7 +730,7 @@ async fn kotlin_completion_marks_deprecated_members_and_has_kinds() {
         if goto(&host, &root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        tokio::time::sleep(Duration::from_secs(10)).await;
     }
     let (doc, at) = offset(&host, &root, file, "fun e()", "java.util.Date().").await;
     let at = Pos::new(at.line, at.col + "java.util.Date().".encode_utf16().count() as u32);
@@ -747,9 +746,9 @@ async fn kotlin_completion_marks_deprecated_members_and_has_kinds() {
             ops::Channel::new(|_| {}),
         )
         .await
-        .map(|l| l.items)
-        .unwrap_or_default();
-        tokio::time::sleep(Duration::from_secs(2)).await;
+        .unwrap()
+        .items;
+        tokio::time::sleep(Duration::from_secs(5)).await;
     }
     for i in &items {
         println!(
