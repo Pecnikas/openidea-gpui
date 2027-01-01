@@ -3709,7 +3709,7 @@ impl Workspace {
     pub fn browse_subversion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let (git, weak) = (self.git(cx), cx.weak_entity());
         let Some(root) = git.read(cx).svn_roots().into_iter().next() else {
-            crate::vcs::git::svnview::open_browser(git, weak, None, window, cx);
+            crate::vcs::git::svn::view::open_browser(git, weak, None, window, cx);
             return;
         };
         let info = self.backend.call_trusted(cx, move |host, w| async move {
@@ -3718,7 +3718,7 @@ impl Workspace {
         cx.spawn_in(window, async move |_, cx| {
             let url = info.await.ok().map(|i| i.root_url);
             cx.update(|window, cx| {
-                crate::vcs::git::svnview::open_browser(git, weak, url, window, cx);
+                crate::vcs::git::svn::view::open_browser(git, weak, url, window, cx);
             })
             .ok();
         })

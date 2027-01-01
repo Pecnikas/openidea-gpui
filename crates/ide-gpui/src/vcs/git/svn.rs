@@ -2,6 +2,9 @@
 //! Relocate, Create Branch or Tag, Reverse Merge and Properties. The rest of a working copy goes through the
 //! same model and commands as a Git repository.
 
+pub mod branches;
+pub mod view;
+
 use super::Git;
 use crate::app::locale;
 use crate::ui::prompt::{Choice, Prompt};

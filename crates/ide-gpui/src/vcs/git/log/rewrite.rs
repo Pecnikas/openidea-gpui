@@ -3,8 +3,8 @@
 //! is running, refuses commits already on a protected remote branch, asks first when the range is published to the
 //! upstream, and asks before it drops.
 
-use super::Git;
 use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::vcs::git::Git;
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult, RequestId};
 use ide_host::Host;
@@ -484,13 +484,13 @@ impl Git {
     pub fn ask_patch(&mut self, ids: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
         let selected = self.selection(&ids);
         let (Some(first), Some(root)) = (selected.first(), self.key.clone()) else { return };
-        let file = root.join(super::patch::patch_file_name(&first.summary));
+        let file = root.join(crate::vcs::git::patch::patch_file_name(&first.summary));
         let body = if selected.len() == 1 {
             format!("{} {}", first.short_id, first.summary)
         } else {
             crate::app::locale::message("{count} commits", "count", &selected.len().to_string())
         };
-        let make: super::patch::MakePatch = Rc::new(move |g, file, cx| g.create_patch(ids.clone(), file, cx));
+        let make: crate::vcs::git::patch::MakePatch = Rc::new(move |g, file, cx| g.create_patch(ids.clone(), file, cx));
         self.ask_patch_target(body, file, make, window, cx);
     }
 

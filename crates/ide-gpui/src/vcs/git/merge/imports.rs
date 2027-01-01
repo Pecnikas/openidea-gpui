@@ -1,7 +1,7 @@
 //! Resolve Conflicts in Import Statements: a conflict that holds nothing but Java imports becomes the imports of both
 //! sides, each once, without those of the base that either side removed.
 
-use super::merge::{Block, parse};
+use super::{Block, parse};
 use std::collections::HashSet;
 
 /// `text` with its comments blanked out (line breaks stay); `None` when a block comment does not end.
