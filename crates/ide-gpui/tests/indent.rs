@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 fn open(rig: &mut Rig, name: &str, tabs: usize) -> Entity<DocView> {
     let file = rig.project().join(name);
@@ -40,7 +40,7 @@ fn enter_indents_after_an_opening_in_every_language(cx: &mut TestAppContext) {
     ];
     let list: Vec<_> = cases.iter().map(|(n, t, _)| (*n, t.as_bytes())).collect();
     let mut rig = rig_with(cx, &list);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let mut bad = Vec::new();
     for (i, (name, _, want)) in cases.iter().enumerate() {
         let view = open(&mut rig, name, i + 1);
@@ -59,7 +59,7 @@ fn a_file_keeps_its_own_indent_for_tab_and_enter(cx: &mut TestAppContext) {
     let two = "fn a() {\n  let x = 1;\n  if x {\n    y();\n  }\n}\n";
     let tabs = "fn a() {\n\tlet x = 1;\n\tif x {\n\t\ty();\n\t}\n}\n";
     let mut rig = rig_with(cx, &[("two.rs", two.as_bytes()), ("tabs.rs", tabs.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(&mut rig, "two.rs", 1);
     assert_eq!(view.read_with(&rig.cx, |v, _| v.indent.unit()), "  ");
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -94,7 +94,7 @@ fn caret_at(rig: &mut Rig, view: &Entity<DocView>, at: usize) {
 #[gpui_kit::test]
 fn home_goes_to_the_first_non_blank_then_to_column_zero(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.rs", b"fn a() {\n    let x = 1;\n}\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(&mut rig, "a.rs", 1);
     caret_at(&mut rig, &view, 20);
     let mut seen = Vec::new();
@@ -108,7 +108,7 @@ fn home_goes_to_the_first_non_blank_then_to_column_zero(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn home_from_the_end_of_an_indented_line_goes_to_the_first_non_blank_first(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.rs", b"fn a() {\n    let x = 1;\n}\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(&mut rig, "a.rs", 1);
     caret_at(&mut rig, &view, 15);
     press(&mut rig, "end");
@@ -124,7 +124,7 @@ fn home_from_the_end_of_an_indented_line_goes_to_the_first_non_blank_first(cx: &
 fn home_in_a_java_file_from_the_end_of_a_deeply_indented_line(cx: &mut TestAppContext) {
     let text = "class A {\n    void f() {\n        int x = 1;\n    }\n}\n";
     let mut rig = rig_with(cx, &[("A.java", text.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(&mut rig, "A.java", 1);
     let end = text.find("1;").unwrap() + 2;
     let start = text.find("        int").unwrap();
@@ -140,7 +140,7 @@ fn home_in_a_java_file_from_the_end_of_a_deeply_indented_line(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn a_closing_brace_typed_on_a_blank_line_dedents(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.rs", b"fn a() {\n    if x {\n        y();\n        ")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(&mut rig, "a.rs", 1);
     caret_at_end(&mut rig, &view);
     press(&mut rig, "}");
@@ -151,7 +151,7 @@ fn a_closing_brace_typed_on_a_blank_line_dedents(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn backspace_in_the_indent_goes_back_one_level(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.rs", b"fn a() {\n        ")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(&mut rig, "a.rs", 1);
     caret_at_end(&mut rig, &view);
     press(&mut rig, "backspace");
@@ -193,7 +193,7 @@ string-prefixes = ["r", "b"]
     let names: Vec<_> = (0..cases.len()).map(|i| format!("a{i}.bzl")).collect();
     let files: Vec<_> = names.iter().zip(&cases).map(|(n, c)| (n.as_str(), c.0.as_bytes())).collect();
     let mut rig = rig_with(cx, &files);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).expect("a plugin host");
     let _added = host.language_store().add("p".into(), parse_definition(definition).unwrap());
     let mut bad = Vec::new();
@@ -213,7 +213,7 @@ string-prefixes = ["r", "b"]
 fn svelte_blocks_indent_their_body_and_fold_by_branch(cx: &mut TestAppContext) {
     let folds = b"{#if a}\n  <p>x</p>\n  {x}\n{:else if b}\n  {y}\n  {z}\n{:else}\n  {z}\n{/if}\n<p>end</p>\n";
     let mut rig = rig_with(cx, &[("A.svelte", b"<div>\n  {#if a}"), ("B.svelte", folds)]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(&mut rig, "A.svelte", 1);
     caret_at_end(&mut rig, &view);
     press(&mut rig, "enter");

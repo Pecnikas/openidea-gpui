@@ -2,7 +2,7 @@
 //! leave the backend text, the editor text and the saved bytes in agreement.
 
 use ide_core::{DocId, IdeEvent, IdeResult, TextEdit};
-use ide_gpui::docsync::{DocSync, Request};
+use ide_edit::docsync::{DocSync, Request};
 use ide_host::{Host, HostConfig, ops};
 use ide_workspace::DocumentInfo;
 use std::path::Path;

@@ -1,7 +1,7 @@
 //! What happens in the window, told to the plugins that asked for it: files opened, saved and edited, the caret,
 //! actions, problems, folders of the Project view.
 
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
 use gpui_kit::*;
 use ide_core::Pos;
 use ide_host::plugins::EventKind;
@@ -329,8 +329,8 @@ impl Workspace {
         let Some(view) = self.editors.read(cx).active().cloned() else { return };
         let view = view.read(cx);
         let path = view.path.clone();
-        if modes && let Some(mode) = crate::vim::mode(cx) {
-            use crate::vim::engine::Mode;
+        if modes && let Some(mode) = crate::edit::vim::mode(cx) {
+            use crate::edit::vim::engine::Mode;
             let (name, sub) = match mode {
                 Mode::Normal => ("normal", None),
                 Mode::Insert => ("insert", None),
@@ -350,7 +350,7 @@ impl Workspace {
         let at = {
             let Some(view) = self.editors.read(cx).active() else { return };
             let s = view.read(cx).state.read(cx);
-            crate::lsp::pos_at(s.text(), s.cursor())
+            crate::code::lsp::pos_at(s.text(), s.cursor())
         };
         let key = (path.clone(), at);
         if self.plugin_events.caret.as_ref() == Some(&key) {
@@ -417,13 +417,13 @@ impl Workspace {
             return;
         }
         let name = action.name();
-        let id = crate::keymap::keymap_actions()
+        let id = crate::shell::keymap::keymap_actions()
             .into_iter()
             .find(|a| a.action.name() == name)
             .map_or_else(|| name.to_owned(), |a| a.id.to_owned());
         let event = ActionPerformed {
             action: id,
-            title: crate::modes::title_of(name),
+            title: crate::shell::modes::title_of(name),
             source: ActionSource::Keyboard,
             shortcut: Some(shortcut),
         };

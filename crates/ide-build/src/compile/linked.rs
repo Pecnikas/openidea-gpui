@@ -59,7 +59,7 @@ impl<'a> Upstream<'a> {
                     let coords = (dep.group_id.as_str(), dep.artifact_id.as_str(), version);
                     let Some(&Some((j, other))) = projects.get(&coords) else { continue };
                     let (dir, linked) = scopes[j];
-                    let Some(parent) = maven::reactor_for_pom(linked.maven.as_ref().unwrap(), &other.pom) else {
+                    let Some(parent) = linked.maven.as_ref().and_then(|m| maven::reactor_for_pom(m, &other.pom)) else {
                         continue;
                     };
                     let target = (j, parent.pom.as_str());

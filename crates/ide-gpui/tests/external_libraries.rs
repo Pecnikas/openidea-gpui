@@ -60,7 +60,9 @@ fn a_dependency_jar_opens_in_place_and_its_entries_are_read_only(cx: &mut TestAp
     let mut rig = rig_with(cx, &[("build.gradle", build)]);
     let gradle_home = Some(gradle.path().to_path_buf());
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
-    tree.update(&mut rig.cx, |t, _| t.set_caches(ide_gpui::modules::Caches { gradle_home, ..Default::default() }));
+    tree.update(&mut rig.cx, |t, _| {
+        t.set_caches(ide_gpui::project::modules::Caches { gradle_home, ..Default::default() })
+    });
     wait_for(&mut rig, "build.gradle");
     open_libraries(&mut rig);
     rig.cx.run_until_parked();
@@ -110,7 +112,9 @@ fn select_opened_file_shows_a_library_class_in_its_jar(cx: &mut TestAppContext) 
     let mut rig = rig_with(cx, &[("build.gradle", build)]);
     let gradle_home = Some(gradle.path().to_path_buf());
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
-    tree.update(&mut rig.cx, |t, _| t.set_caches(ide_gpui::modules::Caches { gradle_home, ..Default::default() }));
+    tree.update(&mut rig.cx, |t, _| {
+        t.set_caches(ide_gpui::project::modules::Caches { gradle_home, ..Default::default() })
+    });
     rig.trust();
     wait_for(&mut rig, "build.gradle");
     rig.until("the library", |cx| tree.read_with(cx, |t, _| !t.library_archives().is_empty()));
@@ -144,7 +148,9 @@ fn a_gradle_dependency_without_a_version_is_listed_once_the_java_server_imported
     let (mut rig, _) = rig_java(cx, &files, &format!("FAKE_LS_CLASSPATH = '{}'", resolved.display()));
     let gradle_home = Some(gradle.path().to_path_buf());
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
-    tree.update(&mut rig.cx, |t, _| t.set_caches(ide_gpui::modules::Caches { gradle_home, ..Default::default() }));
+    tree.update(&mut rig.cx, |t, _| {
+        t.set_caches(ide_gpui::project::modules::Caches { gradle_home, ..Default::default() })
+    });
     wait_for(&mut rig, "build.gradle");
     open_libraries(&mut rig);
     wait_for(&mut rig, "lib-1.0.jar");
@@ -163,10 +169,12 @@ fn go_to_declaration_on_a_library_package_selects_it_under_external_libraries(cx
     jar(&archive, "org/demo/kit/Greeter.class", "class");
     let build = b"dependencies { implementation 'org.demo:lib:1.0' }\n";
     let mut rig = rig_with(cx, &[("build.gradle", build), ("A.java", b"import org.demo.kit.Greeter;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let gradle_home = Some(gradle.path().to_path_buf());
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
-    tree.update(&mut rig.cx, |t, _| t.set_caches(ide_gpui::modules::Caches { gradle_home, ..Default::default() }));
+    tree.update(&mut rig.cx, |t, _| {
+        t.set_caches(ide_gpui::project::modules::Caches { gradle_home, ..Default::default() })
+    });
     rig.trust();
     rig.until("the library", |cx| tree.read_with(cx, |t, _| !t.library_archives().is_empty()));
     let file = rig.project().join("A.java");
@@ -197,10 +205,12 @@ fn go_to_declaration_reads_the_names_of_a_module_descriptor(cx: &mut TestAppCont
     let info = "module app {\n  requires demo.kit;\n  requires org.demo.named;\n  uses\n    org.demo.kit.Greeter;\n}\n";
     let path = "src/main/java/module-info.java";
     let mut rig = rig_with(cx, &[("build.gradle", build), (path, info.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let gradle_home = Some(gradle.path().to_path_buf());
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
-    tree.update(&mut rig.cx, |t, _| t.set_caches(ide_gpui::modules::Caches { gradle_home, ..Default::default() }));
+    tree.update(&mut rig.cx, |t, _| {
+        t.set_caches(ide_gpui::project::modules::Caches { gradle_home, ..Default::default() })
+    });
     rig.trust();
     rig.until("the libraries", |cx| tree.read_with(cx, |t, _| t.library_archives().len() == 2));
     let file = rig.project().join(path);
@@ -305,7 +315,7 @@ fn said(rig: &Rig, text: &str) -> bool {
 
 #[gpui_kit::test]
 fn files_of_an_sdk_folder_are_not_renamed_cut_or_deleted(cx: &mut TestAppContext) {
-    use ide_gpui::tree::cmd;
+    use ide_gpui::project::tree::cmd;
     let sdk = tempfile::tempdir().unwrap();
     let mut rig = rig_with_sdk(cx, sdk.path());
     let (inside, own, into) =

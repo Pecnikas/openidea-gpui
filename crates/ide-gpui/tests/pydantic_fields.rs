@@ -7,7 +7,7 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -85,7 +85,7 @@ fn caret_line_in(rig: &mut Rig, file: &Path) -> u32 {
     rig.ws.read_with(&rig.cx, |w, cx| {
         let v = w.editors().read(cx).active().unwrap().read(cx);
         let s = v.state.read(cx);
-        ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1
+        ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line + 1
     })
 }
 
@@ -104,7 +104,7 @@ fn declaration(rig: &mut Rig, view: &Entity<DocView>, text: &str, into: usize, f
             w.active_editor(cx).is_some_and(|v| {
                 let v = v.read(cx);
                 let s = v.state.read(cx);
-                v.path == want && (want != from || ide_gpui::lsp::pos_at(s.text(), s.cursor()).line + 1 == line)
+                v.path == want && (want != from || ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line + 1 == line)
             })
         })
     });
@@ -159,7 +159,7 @@ fn a_validator_name_completes_leads_to_its_field_and_a_misspelled_one_is_flagged
         std::fs::write(project.join("models.py"), BASE).unwrap();
         std::fs::write(project.join("user.py"), USER).unwrap();
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let root = dunce::canonicalize(rig.project()).unwrap();
     let (user, models): (PathBuf, PathBuf) = (root.join("user.py"), root.join("models.py"));
@@ -234,7 +234,7 @@ fn a_validator_name_completes_leads_to_its_field_and_a_misspelled_one_is_flagged
 
     // A second view of the file: closing it leaves the warning, the first view still shows the file.
     rig.cx.update(|_, cx| {
-        rig.ws.update(cx, |w, cx| w.editors().update(cx, |a, cx| a.split(ide_gpui::groups::Dir::Row, false, cx)))
+        rig.ws.update(cx, |w, cx| w.editors().update(cx, |a, cx| a.split(ide_gpui::shell::groups::Dir::Row, false, cx)))
     });
     let ws = rig.ws.clone();
     until(&mut rig, "the second view", move |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).shown().len() == 2));

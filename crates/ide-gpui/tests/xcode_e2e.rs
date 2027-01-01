@@ -7,9 +7,9 @@ mod common;
 
 use common::Rig;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::debug::Debugger;
-use ide_gpui::run::Run;
-use ide_gpui::testtree::TestPanel;
+use ide_gpui::debugger::debug::Debugger;
+use ide_gpui::exec::run::Run;
+use ide_gpui::testing::testtree::TestPanel;
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -20,7 +20,7 @@ const SLOW: Duration = Duration::from_secs(900);
 fn has_xcode() -> bool {
     let found = std::process::Command::new("xcodebuild").arg("-version").output().is_ok_and(|o| o.status.success());
     if !found {
-        common::skipped("Xcode is not installed on this machine");
+        common::skipped("xcode", "Xcode is not installed on this machine");
     }
     found
 }
@@ -30,7 +30,7 @@ fn has_iphone_simulator() -> bool {
     let list = out.ok().and_then(|o| ide_run::simulator::parse_list(&String::from_utf8_lossy(&o.stdout)).ok());
     let found = list.is_some_and(|l| l.iter().any(|d| !d.physical && d.name.starts_with("iPhone")));
     if !found {
-        common::skipped("no iPhone simulator is available on this machine");
+        common::skipped("iphone-simulator", "no iPhone simulator is available on this machine");
     }
     found
 }
@@ -170,7 +170,7 @@ fn panel(rig: &Rig, tab: usize) -> Entity<TestPanel> {
 
 fn wait_counts(rig: &mut Rig, tab: usize, passed: u32, failed: u32) {
     let p = panel(rig, tab);
-    let ok = |c: ide_gpui::testtree::Counts| c.passed == passed && c.failed == failed;
+    let ok = |c: ide_gpui::testing::testtree::Counts| c.passed == passed && c.failed == failed;
     let end = Instant::now() + Duration::from_secs(120);
     while !p.read_with(&rig.cx, |p, _| ok(p.counts())) {
         let counts = p.read_with(&rig.cx, |p, _| p.counts());
@@ -233,7 +233,7 @@ fn xctest_and_swift_testing_results_fill_the_tree_and_rerun_failed_runs_only_the
     assert_eq!(names.len(), 2, "{failed:?}");
     assert!(names.iter().all(|n| n.contains("eliberatelyFails")), "{failed:?}");
 
-    let rerun = ide_gpui::testtree::rerun_failed(&config, &failed).expect("a rerun");
+    let rerun = ide_gpui::testing::testtree::rerun_failed(&config, &failed).expect("a rerun");
     assert_eq!(rerun.args.iter().filter(|a| a.starts_with("-only-testing:")).count(), 2, "{:?}", rerun.args);
     rig.cx.update(|_, cx| runs.update(cx, |r, cx| r.start(rerun, cx)));
     let tab = last_tab(&rig);

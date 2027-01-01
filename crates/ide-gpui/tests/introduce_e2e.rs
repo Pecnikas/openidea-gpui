@@ -8,7 +8,7 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -56,7 +56,7 @@ fn extract(rig: &mut Rig, view: &Entity<DocView>, expr: &str, server_name: &str,
             s.focus(window, cx);
             s.set_selected_range(at..at + expr.len(), cx);
         });
-        rig.cx.dispatch_action(ide_gpui::lsp::RefactorVariable);
+        rig.cx.dispatch_action(ide_gpui::code::lsp::RefactorVariable);
         let s = state.clone();
         let until = Instant::now() + Duration::from_secs(20);
         wait_for(rig, "the list", Duration::from_secs(30), |r| {
@@ -108,7 +108,7 @@ fn extract_variable_in_rust_renames_the_new_let_in_place(cx: &mut TestAppContext
     ];
     let mut rig = rig_prepared(cx, files, false, |_| {});
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().canonicalize().unwrap().join("src/main.rs");
     let view = open(&mut rig, &file);
     let text = extract(&mut rig, &view, "2 * 21", "var_name", "answer");
@@ -124,7 +124,7 @@ fn extract_variable_in_rust_renames_the_new_let_in_place(cx: &mut TestAppContext
         s.focus(window, cx);
         s.set_selected_range(at..at, cx);
     });
-    rig.cx.dispatch_action(ide_gpui::lsp::RefactorInline);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::RefactorInline);
     let s = state.clone();
     wait_for(&mut rig, "the Inline list", Duration::from_secs(30), |r| {
         s.read_with(&r.cx, |s, _| s.code_action_menu_state().open)
@@ -147,7 +147,7 @@ fn extract_variable_in_go_renames_the_new_short_declaration_in_place(cx: &mut Te
     let files: &[(&str, &[u8])] = &[("go.mod", b"module shop\n\ngo 1.21\n"), ("main.go", MAIN_GO.as_bytes())];
     let mut rig = rig_prepared(cx, files, false, |_| {});
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().canonicalize().unwrap().join("main.go");
     let view = open(&mut rig, &file);
     let text = extract(&mut rig, &view, "len(s)", "newVar", "size");

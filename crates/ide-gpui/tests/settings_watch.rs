@@ -14,12 +14,12 @@ fn a_hand_edit_of_settings_toml_shows_whitespace_in_an_open_editor(cx: &mut Test
     rig.until("the tab", move |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
-    assert!(!rig.cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx))[1]);
+    assert!(!rig.cx.update(|_, cx| ide_gpui::shell::viewopts::shown(&state, cx))[1]);
 
     std::fs::write(rig.dir.path().join("config/settings.toml"), "[editor]\nshowWhitespace = true\n").unwrap();
     rig.until("the edit", |cx| {
         cx.executor().advance_clock(Duration::from_millis(200));
-        cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx))[1]
+        cx.update(|_, cx| ide_gpui::shell::viewopts::shown(&state, cx))[1]
     });
 }
 
@@ -34,7 +34,7 @@ fn an_empty_or_broken_settings_file_keeps_the_previous_settings(cx: &mut TestApp
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let config = rig.dir.path().join("config/settings.toml");
     std::fs::write(&config, "[editor]\nshowWhitespace = true\n").unwrap();
-    rig.until("the edit", |cx| cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx))[1]);
+    rig.until("the edit", |cx| cx.update(|_, cx| ide_gpui::shell::viewopts::shown(&state, cx))[1]);
 
     for broken in ["", "[editor\nshowWhitespace = "] {
         std::fs::write(&config, broken).unwrap();
@@ -42,7 +42,7 @@ fn an_empty_or_broken_settings_file_keeps_the_previous_settings(cx: &mut TestApp
             rig.cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(100));
         }
-        assert!(rig.cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx))[1], "{broken:?}");
+        assert!(rig.cx.update(|_, cx| ide_gpui::shell::viewopts::shown(&state, cx))[1], "{broken:?}");
     }
 }
 
@@ -57,7 +57,7 @@ fn a_broken_global_file_is_kept_when_the_project_file_changes_later(cx: &mut Tes
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let global = rig.dir.path().join("config/settings.toml");
     std::fs::write(&global, "[editor]\nshowWhitespace = true\n").unwrap();
-    rig.until("the edit", |cx| cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx))[1]);
+    rig.until("the edit", |cx| cx.update(|_, cx| ide_gpui::shell::viewopts::shown(&state, cx))[1]);
 
     std::fs::write(&global, "[editor\nshowWhitespace = ").unwrap();
     let settle = |rig: &mut common::Rig| {
@@ -70,14 +70,14 @@ fn a_broken_global_file_is_kept_when_the_project_file_changes_later(cx: &mut Tes
     std::fs::create_dir_all(rig.project().join(".openidea")).unwrap();
     std::fs::write(rig.project().join(".openidea/settings.toml"), "[editor]\ntabSize = 2\n").unwrap();
     settle(&mut rig);
-    assert!(rig.cx.update(|_, cx| ide_gpui::viewopts::shown(&state, cx))[1]);
+    assert!(rig.cx.update(|_, cx| ide_gpui::shell::viewopts::shown(&state, cx))[1]);
 }
 
 /// The settings poll re-reads the files when they change. Right after Restore Defaults they still hold the layout
 /// stored before; the window keeps showing the default one until its own write lands.
 #[gpui_kit::test]
 fn the_settings_poll_keeps_a_layout_whose_write_has_not_ended(cx: &mut TestAppContext) {
-    use ide_gpui::{theme, toolbar};
+    use ide_gpui::{shell::toolbar, ui::theme};
     let mut rig = common::rig(cx);
     let right = |rig: &mut common::Rig| {
         rig.cx.update(|_, cx| toolbar::layout(cx.global::<theme::Setting>().main_toolbar.as_ref()).right)
@@ -130,7 +130,7 @@ fn the_settings_poll_keeps_a_layout_whose_write_has_not_ended(cx: &mut TestAppCo
 /// does not change again after it (the write was done before the edit's reload), so no later poll finds it.
 #[gpui_kit::test]
 fn a_hand_edit_read_during_an_appearance_write_is_applied_after_it(cx: &mut TestAppContext) {
-    use ide_gpui::{theme, toolbar};
+    use ide_gpui::{shell::toolbar, ui::theme};
     let mut rig = common::rig(cx);
     let right = |rig: &mut common::Rig| {
         rig.cx.update(|_, cx| toolbar::layout(cx.global::<theme::Setting>().main_toolbar.as_ref()).right)

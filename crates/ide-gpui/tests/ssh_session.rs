@@ -35,8 +35,8 @@ fn a_session_opens_in_the_start_directory_of_its_configuration(cx: &mut TestAppC
     let secret = ide_host::ops::ssh::ssh_set_secret(&backend.host, "main", "box".into(), Some("secret".into()), false);
     backend.host.runtime.block_on(secret);
 
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
-    rig.cx.dispatch_action(ide_gpui::deploy::StartSshSession);
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    rig.cx.dispatch_action(ide_gpui::infra::deploy::StartSshSession);
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("enter");
     let ws = rig.ws.clone();
