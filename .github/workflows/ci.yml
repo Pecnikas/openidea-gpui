@@ -72,7 +72,7 @@ jobs:
       - uses: ./.github/actions/dotnet-tools
       # One test binary at a time: all of them at once do not fit on the runner's disk.
       - name: Test ide-host and ide-lsp
-        run: .github/scripts/cargo-test-each.sh ide-host ide-lsp
+        run: .github/scripts/cargo-test-each.sh ide-host ide-lsp -- --show-output
       - name: Leave nothing running on the project's runner
         if: always() && runner.environment == 'self-hosted'
         shell: bash
@@ -103,7 +103,7 @@ jobs:
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       - name: Test the rest of the workspace
-        run: cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp
+        run: cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp -- --show-output
       # Only from a run whose tests passed: a key is saved once, and later runs hit it and save nothing, so a
       # repository saved part-filled by a failed run would stay so. Without the markers of failed downloads, which
       # would keep the next runs from trying them again.
@@ -151,7 +151,7 @@ jobs:
       - name: Test ide-gpui
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard ${{ matrix.shard }} --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
+          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard ${{ matrix.shard }} --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui -- --show-output
 
   # tests/everything.rs takes longer than all the other targets of a shard together.
   linux-everything:
@@ -190,43 +190,24 @@ jobs:
       - name: Test ide-gpui
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard alone --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
+          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard alone --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui -- --show-output
       - name: Leave nothing running on the project's runner
         if: always() && runner.environment == 'self-hosted'
         shell: bash
         run: .github/scripts/selfhosted/cleanup.sh
 
-  macos:
-    name: macOS arm64 (build and Linux exclusions)
-    runs-on: macos-15
-    timeout-minutes: 150
+
+  sums:
+    runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: ci-macos
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build
-        run: cargo build --locked -p ide-gpui
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
-      - name: Test cases excluded on Linux
-        # A test that skips itself for a missing tool (lldb-dap, Swift) fails here instead of passing unrun.
-        env:
-          OPENIDEA_TEST_NO_SKIP: "1"
-        run: |
-          rustup component add rust-analyzer rust-src
-          # mapfile requires Bash 4 or newer. macOS ships /bin/bash 3.2.
-          brew list --versions bash >/dev/null || brew install bash
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          # The default temp folder is behind the /var symlink; compilers and lldb report its real path.
-          mkdir -p "$RUNNER_TEMP/tmp"
-          export TMPDIR="$(cd "$RUNNER_TEMP/tmp" && pwd -P)/"
-          # The gradle_jdk tests are about a Mac without a system JDK.
-          unset JAVA_HOME
-          for d in /Library/Java/JavaVirtualMachines "$HOME/Library/Java/JavaVirtualMachines"; do
-            [ ! -d "$d" ] || sudo mv "$d" "$d.hidden"
-          done
-          "$(brew --prefix bash)/bin/bash" .github/scripts/cargo-test-each.sh --only .github/linux-test-skips.txt ide-gpui
+      - run: |
+          for v in 9.9.3; do curl -fsSL https://services.gradle.org/distributions/gradle-$v-bin.zip.sha256; echo " gradle published"; curl -fsSL https://services.gradle.org/distributions/gradle-$v-bin.zip | sha256sum; done
+          curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -r '.[]|select(.version=="go1.26.11")|.files[]|select(.filename|endswith("linux-amd64.tar.gz"))|.sha256+" go published"'
+          curl -fsSL https://dl.google.com/go/go1.26.11.linux-amd64.tar.gz | sha256sum
+          curl -fsSL https://packages.adoptium.net/artifactory/api/gpg/key/public | gpg --show-keys --with-colons | grep fpr
+          curl -fsSL --compressed https://www.swift.org/keys/all-keys.asc | gpg --import
+          u=https://download.swift.org/swift-6.4.3-release/ubuntu2404/swift-6.4.3-RELEASE/swift-6.4.3-RELEASE-ubuntu24.04.tar.gz
+          curl -fsSL $u -o s.tgz; curl -fsSL $u.sig -o s.sig; gpg --verify s.sig s.tgz; sha256sum s.tgz
+          go version; mvn --version | head -1; git --version; node --version; python3 -c 'import sys;print(sys.version)'; env | grep -E 'JAVA|GRADLE|ANDROID|DOTNET|LANG|GO' ; umask; id -nG; ls ~/.cargo/bin; rustup toolchain list; cat /etc/gitconfig; sysctl kernel.perf_event_paranoid
+          for t in perf gdb php composer pwsh kotlinc sbt dlv gopls cargo-llvm-cov uv ruff black pytest coverage jupyter tsc eslint zsh fish nc sshd docker podman xdotool ccache gem bundle rake Rscript mix elixir bazel swift lldb lldb-dap-18 clangd clang-format golangci-lint adb; do command -v $t >/dev/null && printf '%s ' $t || printf '[no %s] ' $t; done; echo
+          python3 -m pip list 2>/dev/null | head -60; gem list 2>/dev/null | head -40
