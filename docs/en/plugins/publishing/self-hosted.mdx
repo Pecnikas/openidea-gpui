@@ -37,10 +37,10 @@ Without a key, `index` lists every package in the folder, each checked against t
 ## Merge another index
 
 ```sh
-openidea-plugin merge market/index.json https://github.com/l0ng-ai/openidea/releases/latest/download/plugins-index.json --keep acme
+openidea-plugin merge market/index.json https://github.com/Pecnikas/openidea-gpui/releases/latest/download/plugins-index.json --keep acme
 ```
 
-`merge` replaces every publisher in your index except `--keep` with the publishers, plugins and revocations of the other index (a path or URL), and makes their download links absolute. This is how OpenIDEA's own release index takes in the community registry. Use it to offer the official and community plugins next to your own. `--out FILE` writes the result elsewhere.
+`merge` replaces every publisher in your index except `--keep` with the publishers, plugins and revocations of the other index (a path or URL), and makes their download links absolute. Use it to offer the official plugins next to your own. `--out FILE` writes the result elsewhere.
 
 ## Point the IDE at it
 
