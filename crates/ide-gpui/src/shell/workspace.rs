@@ -558,7 +558,7 @@ pub struct Workspace {
     export_html: Option<WeakEntity<crate::project::exporthtml::ExportHtmlDialog>>,
     session_task: Option<Task<()>>,
     /// Settings › Trusted Locations, while open.
-    trust_dialog: Option<Entity<crate::app::trust::TrustedLocations>>,
+    trust_dialog: Option<Entity<crate::shell::entry::trust::TrustedLocations>>,
     /// Show Publish Order of a Cargo package, while open.
     publish_order: Option<Entity<crate::lang::rust::packages::publishorder::PublishOrder>>,
     publish_restore: Option<FocusHandle>,
@@ -568,7 +568,7 @@ pub struct Workspace {
     askpass: Entity<crate::infra::askpass::Askpass>,
     deploy_restore: Option<FocusHandle>,
     /// The first-open question about trusting the project, while unanswered.
-    trust_question: Option<Entity<crate::app::trust::TrustQuestion>>,
+    trust_question: Option<Entity<crate::shell::entry::trust::TrustQuestion>>,
     /// What's New shown in place of the Welcome screen, while no project is open.
     whats_new: Option<Entity<crate::shell::whatsnew::WhatsNewPage>>,
     /// What's New waits for the project that is loading.
@@ -1262,7 +1262,7 @@ impl Workspace {
                 this.plugin_window_active(window.is_window_active(), cx);
                 if window.is_window_active() {
                     this.tree.update(cx, |t, cx| t.refresh_linked(cx));
-                    crate::app::filelinks::front(this.project.as_ref().map(|p| p.root.as_path()), cx);
+                    crate::shell::entry::filelinks::front(this.project.as_ref().map(|p| p.root.as_path()), cx);
                     this.sync_mode_menus(cx);
                     crate::plugins::ui::sync_tools_menu(&this.backend, true, cx);
                     if files.sync_on_focus {
@@ -5150,7 +5150,7 @@ impl Workspace {
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.read_own_background(cx);
         let Some(all) = Backend::settings(cx) else { return };
-        crate::app::filelinks::apply(cx);
+        crate::shell::entry::filelinks::apply(cx);
         if crate::app::locale::set(&all.appearance.locale) {
             crate::plugins::report_ui(&self.backend, cx);
             cx.set_menus(crate::shell::menus::menus());
@@ -5230,7 +5230,7 @@ impl Workspace {
                         self.agent_panel().update(cx, |a, cx| a.project_trusted(cx));
                         // Trusted elsewhere, for example with its parent folder in another window: nothing is left to ask.
                         if let Some(question) = &self.trust_question {
-                            question.update(cx, |_, cx| cx.emit(crate::app::trust::QuestionEvent::Dismissed));
+                            question.update(cx, |_, cx| cx.emit(crate::shell::entry::trust::QuestionEvent::Dismissed));
                         }
                     }
                     cx.notify();
@@ -6530,13 +6530,13 @@ impl Workspace {
                 if this.project.as_ref().is_none_or(|p| p.root != root || p.trusted) {
                     return;
                 }
-                let question = cx.new(|cx| crate::app::trust::TrustQuestion::new(root.clone(), window, cx));
+                let question = cx.new(|cx| crate::shell::entry::trust::TrustQuestion::new(root.clone(), window, cx));
                 cx.subscribe_in(
                     &question,
                     window,
-                    move |this, _, event: &crate::app::trust::QuestionEvent, window, cx| {
+                    move |this, _, event: &crate::shell::entry::trust::QuestionEvent, window, cx| {
                         this.trust_question = None;
-                        if let crate::app::trust::QuestionEvent::Decided(d) = event {
+                        if let crate::shell::entry::trust::QuestionEvent::Decided(d) = event {
                             this.decide_trust(root.clone(), *d, cx);
                         }
                         if !this.overlay.read(cx).is_open() {
@@ -6564,11 +6564,16 @@ impl Workspace {
         self.check_npm_install(None, cx);
     }
 
-    pub fn decide_trust(&mut self, root: PathBuf, decision: crate::app::trust::Decision, cx: &mut Context<Self>) {
+    pub fn decide_trust(
+        &mut self,
+        root: PathBuf,
+        decision: crate::shell::entry::trust::Decision,
+        cx: &mut Context<Self>,
+    ) {
         let task = self.backend.call(cx, {
             let root = root.clone();
             move |host, w| async move {
-                crate::app::trust::decide(&host, &root, decision).await?;
+                crate::shell::entry::trust::decide(&host, &root, decision).await?;
                 Ok(window_trusted(&host, &w))
             }
         });
@@ -6581,7 +6586,7 @@ impl Workspace {
                         p.banner_dismissed = false;
                     }
                     this.update_restricted_by();
-                    if !trusted && decision != crate::app::trust::Decision::Restricted {
+                    if !trusted && decision != crate::shell::entry::trust::Decision::Restricted {
                         this.notify(Level::Warning, STILL_RESTRICTED, cx);
                     }
                     if trusted {
@@ -6638,8 +6643,8 @@ impl Workspace {
         if self.trust_dialog.is_some() {
             return;
         }
-        let dialog = cx.new(|cx| crate::app::trust::TrustedLocations::new(self.backend.clone(), window, cx));
-        cx.subscribe_in(&dialog, window, |this, _, _: &crate::app::trust::LocationsEvent, window, cx| {
+        let dialog = cx.new(|cx| crate::shell::entry::trust::TrustedLocations::new(self.backend.clone(), window, cx));
+        cx.subscribe_in(&dialog, window, |this, _, _: &crate::shell::entry::trust::LocationsEvent, window, cx| {
             this.trust_dialog = None;
             window.focus(&this.focus, cx);
             cx.notify();
@@ -6649,7 +6654,7 @@ impl Workspace {
         cx.notify();
     }
 
-    pub fn trust_dialog(&self) -> Option<&Entity<crate::app::trust::TrustedLocations>> {
+    pub fn trust_dialog(&self) -> Option<&Entity<crate::shell::entry::trust::TrustedLocations>> {
         self.trust_dialog.as_ref()
     }
 
@@ -6683,7 +6688,7 @@ impl Workspace {
         .collect()
     }
 
-    pub fn trust_question(&self) -> Option<&Entity<crate::app::trust::TrustQuestion>> {
+    pub fn trust_question(&self) -> Option<&Entity<crate::shell::entry::trust::TrustQuestion>> {
         self.trust_question.as_ref()
     }
 
@@ -7396,7 +7401,7 @@ impl Workspace {
             .child(self.header(tool, cx))
             .child(div().flex_1().min_h_0().child(self.panel(tool).cached(StyleRefinement::default().size_full())))
             .relative()
-            .children(crate::ui::look::island_outline(&p))
+            .children(crate::shell::look::island_outline(&p))
     }
 
     fn title_button(&self, id: &'static str, icon: &'static str, tip: &'static str, cx: &App) -> Stateful<Div> {
@@ -7564,7 +7569,7 @@ impl Render for Workspace {
         }
         self.http_pending(window, cx);
         self.show_clients(window, cx);
-        crate::ui::look::close_splash(window, cx);
+        crate::shell::look::close_splash(window, cx);
         let hidden = *self.slot(ToolId::Project) != Some(ToolId::Project);
         self.editors.update(cx, |a, _| a.project_hidden = hidden);
         self.publish_plugin_facts(cx);
@@ -7870,7 +7875,7 @@ impl Render for Workspace {
                     }
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::app::trust::ManageTrustedLocations, window, cx| {
+            .on_action(cx.listener(|this, _: &crate::shell::entry::trust::ManageTrustedLocations, window, cx| {
                 this.manage_trusted_locations(window, cx)
             }));
         let root = crate::shell::menus::attach(root, self, cx);
@@ -8303,7 +8308,7 @@ impl Render for Workspace {
                 .bg(p.island)
                 .child(self.editors.clone())
                 .relative()
-                .children(crate::ui::look::island_outline(&p)),
+                .children(crate::shell::look::island_outline(&p)),
         );
         let bottom = self.bottom.map(|t| div().size_full().pl(half).pt(half).child(self.island(t, cx)));
         let center =
@@ -8365,10 +8370,10 @@ impl Render for Workspace {
                                 .bg(p.island)
                                 .child(self.editors.clone())
                                 .relative()
-                                .children(crate::ui::look::island_outline(&p)),
+                                .children(crate::shell::look::island_outline(&p)),
                         ),
                 )
-                .children(crate::ui::look::background(&self.background_image(cx), window.viewport_size()))
+                .children(crate::shell::look::background(&self.background_image(cx), window.viewport_size()))
                 .children(self.quick_list_popup(window, cx))
                 .children(self.debugger.read(cx).evaluate_box().cloned())
                 .child(self.quick.clone())
@@ -8419,7 +8424,7 @@ impl Render for Workspace {
                     .children(right_strip),
             )
             .when(setting.show_status_bar, |d| d.child(self.status_bar.clone()))
-            .children(crate::ui::look::background(&self.background_image(cx), window.viewport_size()))
+            .children(crate::shell::look::background(&self.background_image(cx), window.viewport_size()))
             .children(more_menu)
             .children(gear_menu)
             .children(toolbar_menu)

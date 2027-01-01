@@ -279,6 +279,7 @@ fn init_process_env(base: &std::path::Path) {
     // An SSH exec channel or container entrypoint gets a minimal environment: inherit login shell
     // env plus IDE-managed tools before any other thread starts.
     ide_host::shell_env::inherit_login_shell_env("openidea-server");
+    ide_core::locale::repair_process_env();
     let data_dir = base.join("data");
     ide_tools::extend_process_path(&data_dir);
     ide_dap::adapter::set_tools_root(ide_tools::tools_dir(&data_dir));
