@@ -90,8 +90,9 @@ def claude(prompt, arm, options, folder, harness):
 
 
 def codex(prompt, arm, options, folder, harness):
-    command = ["codex", "exec", "--json", "-C", str(folder), "-s", "workspace-write",
-               "--dangerously-bypass-hook-trust", "-c", f'projects."{folder}".trust_level="trusted"']
+    # Without trust Codex ignores the configuration, hooks and servers of the folder.
+    command = ["codex", "exec", "--json", "-C", str(folder), "-s", "workspace-write", "--trust",
+               "--dangerously-bypass-hook-trust"]
     for plugin in PLUGINS:
         command += ["-c", f'plugins."{plugin}@openidea".enabled={str(plugin in ARMS[arm]).lower()}']
     return command + (["--model", options.model] if options.model else []) + [prompt]
@@ -123,11 +124,13 @@ def usage(log):
     for event in events(log):
         used = event.get("usage") or {}
         if event.get("type") == "result":
-            found["usd"], found["turns"] = event.get("total_cost_usd"), event.get("num_turns", 0)
-            found["ended"] = event.get("subtype", "")
-            found["cached"] = used.get("cache_read_input_tokens", 0)
-            found["input"] = used.get("input_tokens", 0) + used.get("cache_creation_input_tokens", 0) + found["cached"]
-            found["output"] = used.get("output_tokens", 0)
+            # One for each time the agent stopped, as after a command in the background. Only the cost is a running total.
+            cached = used.get("cache_read_input_tokens", 0)
+            found["usd"], found["ended"] = event.get("total_cost_usd"), event.get("subtype", "")
+            found["turns"] += event.get("num_turns", 0)
+            found["cached"] += cached
+            found["input"] += used.get("input_tokens", 0) + used.get("cache_creation_input_tokens", 0) + cached
+            found["output"] += used.get("output_tokens", 0)
         elif event.get("type") == "turn.completed":
             found["input"] += used.get("input_tokens", 0)
             found["cached"] += used.get("cached_input_tokens", 0)
@@ -207,7 +210,7 @@ def report(results):
             if name in ("solved", "message", "format", "own test"):
                 cells.append(f"{sum(values)}/{len(group)}")
             else:
-                cells.append(f"{statistics.median(values):.4g}" if values else "-")
+                cells.append(f"{round(statistics.median(values), 2):,}" if values else "-")
         print("| " + " | ".join(cells) + " |")
 
 
