@@ -1966,6 +1966,16 @@ impl Window {
                     profiler::journal::record_reentrant_frame_skipped(window_id, Instant::now());
                     return;
                 }
+                // OpenIDEA: while the app quits, AppKit asks a window for a last frame after
+                // GPUI has dropped it. There is nothing left to draw.
+                let window_gone = cx.app.upgrade().is_some_and(|app| {
+                    app.try_borrow_mut()
+                        .is_ok_and(|app| !app.windows.contains_key(handle.window_id()))
+                });
+                if window_gone {
+                    log::debug!("frame requested for a closed window");
+                    return;
+                }
                 // Take the deferred flag first: `||` short-circuits, and leaving
                 // the flag set when this request already forces a render would
                 // force a second, redundant render on the next frame.

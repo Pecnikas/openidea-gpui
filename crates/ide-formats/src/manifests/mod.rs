@@ -8,6 +8,8 @@
 
 mod golang;
 mod gradle;
+mod gradle_kotlin;
+mod gradle_words;
 pub mod links;
 #[cfg(test)]
 mod links_tests;
@@ -26,7 +28,11 @@ use std::path::Path;
 pub enum Role {
     /// The name of a package, module, crate, plugin or script.
     Package,
-    /// What a package's name is under (`com.squareup.okhttp3`), and other plain values.
+    /// What a package's name is under: `com.squareup.okhttp3`, `@scope/`, `github.com/owner/`.
+    Group,
+    /// What joins a group, a name and a version.
+    Joint,
+    /// Plain values.
     Text,
     Version,
     /// What limits a version: `^`, `~>`, `>=`.
@@ -40,19 +46,32 @@ pub enum Role {
     Keyword,
     Separator,
     Comment,
+    Annotation,
     /// A variable of a template or the environment.
     Variable,
+    /// The name of a distribution in a requirement, and what joins two markers.
+    Distribution,
+    /// The version in a requirement.
+    Release,
     /// What a marker asks of the environment: `python_version`.
     Marker,
     /// What a command runs, and a function an entry point leads to.
     Program,
     Flag,
-    /// What a dependency is for: `implementation`.
-    Scope,
-    /// A dependency that is passed on to the users of the module: `api`.
-    ScopeApi,
-    /// A dependency of tests: `testImplementation`.
-    ScopeTest,
+    /// A call whose class has a DSL marker: `plugins { … }`, `id("…")`.
+    Marked,
+    /// A call of an extension function, or of one that is in no class: `dependencies { … }`, `println(…)`.
+    Extension,
+    /// An extension property, or what Kotlin makes of a getter: `tasks`, `mainClass`.
+    Property,
+    /// Such a property that can be set: `group`, `version`.
+    Mutable,
+    /// Any property in Groovy.
+    Field,
+    /// A static method in Groovy: `JavaLanguageVersion.of`.
+    Static,
+    /// The name of an argument: `group = "…"` between the brackets of a call.
+    Argument,
 }
 
 /// Parts of a text, in order and apart from each other. Bytes.
@@ -104,8 +123,8 @@ impl Manifest {
             Self::Cargo => scan::toml(text, &mut |at| versions::cargo(text, &at, &mut out)),
             Self::Pyproject => scan::toml(text, &mut |at| versions::pyproject(text, &at, &mut out)),
             Self::Catalog => scan::toml(text, &mut |at| versions::catalog(text, &at, &mut out)),
-            Self::GradleKotlin => gradle::paint(text, false, &mut out),
-            Self::GradleGroovy => gradle::paint(text, true, &mut out),
+            Self::GradleKotlin => gradle_kotlin::paint(text, &mut out),
+            Self::GradleGroovy => gradle::paint(text, &mut out),
             Self::GoMod => golang::module(text, &mut out),
             Self::GoSum => golang::sums(text, &mut out),
         }

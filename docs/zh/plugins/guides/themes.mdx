@@ -233,7 +233,7 @@ editor-scheme = "themes/harbor-night.scheme.json"   # 可选
 | `--syn-self`, `--syn-keyword-arg`, `--syn-docstring`, `--syn-predefined`              | `PY.SELF_PARAMETER`, `PY.KEYWORD_ARGUMENT`, `PY.DOC_COMMENT`, `PY.BUILTIN_NAME`                      |
 | `--ansi-*`                                                                            | `CONSOLE_*_OUTPUT`（`CONSOLE_DARKGRAY_OUTPUT` 为亮黑，`CONSOLE_GRAY_OUTPUT` 为白色）                 |
 
-`--syn-dsl-structure`、`--syn-dsl-entry`、`--syn-dsl-call`、`--syn-dsl-name` 和 `--syn-dsl-parameter` 为 Kotlin DSL（Ktor、Koin、协程）中的词着色，没有对应的 `.icls` 选项。未设置它们的主题会对这些词使用其函数、注解和转义颜色。
+`--syn-dsl-style1` … `--syn-dsl-style4` 对应 `KOTLIN_DSL_STYLE1` … `KOTLIN_DSL_STYLE4`，`--syn-dsl-parameter` 为路由路径中 `{id}` 的颜色。未设置它们的主题会对这些词使用其关键字、属性、数字、注解和转义颜色。
 
 完整的表是同一文件中的 `ICLS_COLORS` 和 `ICLS_ATTRIBUTES`。写成 `<value />` 的属性没有自己的颜色，与 IntelliJ 一样按普通文本
 （`TEXT` 的前景色）显示，而不是使用父配色方案的颜色。

@@ -3770,6 +3770,13 @@ impl<M: InputModeKind> InputBaseState<M> {
         offset
     }
 
+    /// OpenIDEA: how far the text can still scroll to show more at its left and at its right.
+    pub fn horizontal_scroll_room(&self) -> (Pixels, Pixels) {
+        let left = -self.scroll_handle.offset().x;
+        let hidden = (self.scroll_size.width - self.input_bounds.size.width).max(px(0.));
+        (left.max(px(0.)), (hidden - left).max(px(0.)))
+    }
+
     /// Set scroll offset of the editor viewport.
     ///
     /// The offset will be clamped to the valid range, and applied after the next layout.

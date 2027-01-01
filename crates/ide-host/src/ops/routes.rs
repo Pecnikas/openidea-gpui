@@ -24,6 +24,7 @@ mod matching;
 mod node;
 mod php;
 mod python;
+mod python_body;
 mod python_calls;
 pub(crate) mod reach;
 mod request;
@@ -793,10 +794,55 @@ pub async fn routes_list(host: &Host, window: &str) -> IdeResult<Vec<Endpoint>> 
     Ok(project_endpoints(host, window).await?.to_vec())
 }
 
+/// Python sources with the calls of a test client or an HTTP client, in the tests mostly.
+const PYTHON_CLIENTS: RouteFiles = RouteFiles {
+    extensions: &["py"],
+    rules: &[RouteRule {
+        words: &["client", "Client", "requests", "httpx", "session", "websocket_connect"],
+        owners: &[],
+    }],
+    skipped: PACKAGES,
+    generated: &[],
+    constants: &[],
+};
+
+/// The calls in Python that a Python endpoint answers: `client.get("/items/1")`.
+async fn python_clients(host: &Host, window: &str, endpoint: Endpoint) -> IdeResult<Vec<EndpointClient>> {
+    let sources = route_sources(host, window, &[PYTHON_CLIENTS]).await?;
+    let all = project_endpoints(host, window).await?;
+    host.blocking(move || {
+        let found = sources.par_iter().flat_map_iter(|s| {
+            let stem = s.path.0.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let client = move |c: python_calls::Caller| EndpointClient {
+                name: if c.name.is_empty() { stem.clone() } else { c.name },
+                method: c.method,
+                url: c.url,
+                path: s.path.clone(),
+                line: c.line,
+                col: c.col,
+                possible: c.guessed,
+            };
+            python_calls::callers(&s.text, &endpoint, &all).into_iter().map(client)
+        });
+        let mut out: Vec<EndpointClient> = found.collect();
+        out.sort_by_key(|c| c.possible);
+        Ok(out)
+    })
+    .await
+}
+
+/// Whether the endpoint is of one of Python's frameworks.
+pub fn is_python(endpoint: &Endpoint) -> bool {
+    matches!(endpoint.framework.as_str(), "FastAPI" | "Starlette" | "Flask" | "Django")
+}
+
 /// The Feign, `RestTemplate`, `WebClient`, `RestClient` and Ktor client calls of a Java or Kotlin endpoint. Those that
 /// name another service than the endpoint's (`spring.application.name`) are left out.
 #[command(trust = trusted)]
 pub async fn routes_clients(host: &Host, window: &str, endpoint: Endpoint) -> IdeResult<Vec<EndpointClient>> {
+    if is_python(&endpoint) {
+        return python_clients(host, window, endpoint).await;
+    }
     // The route sources hold the constants the clients' paths may be written with.
     let (ktor, sources) = kinds_of_sources(host, window, &[CLIENTS, SPRING, KTOR]).await?;
     let all = project_endpoints(host, window).await?;
@@ -839,7 +885,10 @@ pub async fn routes_request(
         let address = request::address(&endpoint, &root);
         // Unreadable environment files: the literal address still works.
         let known = ide_http::env::Environments::load(Some(&file.0), Some(&root)).unwrap_or_default();
-        Ok(request::block(&endpoint, &address, &known, env.as_deref()))
+        let roots = scan_roots(&root, project.content_roots());
+        let python = endpoint.body && endpoint.framework == "FastAPI";
+        let sample = python.then(|| python_body::sample(&endpoint, &roots)).flatten();
+        Ok(request::block(&endpoint, &address, &known, env.as_deref(), sample.as_deref()))
     })
     .await
 }
@@ -892,6 +941,8 @@ pub enum RouteMistake {
     NestAtRoot,
     /// Another route has the path: `GET /users`, and where it is registered.
     Overlap { route: String, path: ide_core::IpcPath, line: u32 },
+    /// The path has `path` parameters, and the `Path<…>` of the handler takes `handler`: every request fails.
+    Captures { path: u32, handler: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -913,9 +964,29 @@ pub async fn routes_problems(
     path: ide_core::IpcPath,
     text: String,
 ) -> IdeResult<Vec<RouteProblem>> {
+    let sources = rust_sources(host, window).await?;
+    host.blocking(move || Ok(problems_in(&sources, path, text))).await
+}
+
+/// The other side of an Axum route at `pos` in the file `path`, whose text is `text`: the function that answers the
+/// path the caret is in, or the paths the function around the caret answers.
+#[command(trust = trusted)]
+pub async fn routes_related(
+    host: &Host,
+    window: &str,
+    path: ide_core::IpcPath,
+    text: String,
+    pos: ide_core::Pos,
+) -> IdeResult<Vec<ide_core::Location>> {
+    let sources = rust_sources(host, window).await?;
+    host.blocking(move || Ok(related_in(&sources, path, text, pos))).await
+}
+
+/// The project's Rust files and manifests, read again after a change.
+async fn rust_sources(host: &Host, window: &str) -> IdeResult<Arc<Vec<RouteSource>>> {
     let root = host.project(window)?.root.clone();
     let cached = rust_cache().lock().ok().and_then(|c| c.get(&root).cloned());
-    let sources = match cached {
+    Ok(match cached {
         Some(sources) => sources,
         None => {
             let epoch = EPOCH.load(Ordering::SeqCst);
@@ -927,8 +998,40 @@ pub async fn routes_problems(
             }
             sources
         }
+    })
+}
+
+fn related_in(
+    sources: &[RouteSource],
+    path: ide_core::IpcPath,
+    text: String,
+    pos: ide_core::Pos,
+) -> Vec<ide_core::Location> {
+    let others = sources.iter().filter(|s| s.path != path).cloned();
+    let sources: Vec<RouteSource> = others.chain([RouteSource { path: path.clone(), text }]).collect();
+    let place = |file: &Path, range: &std::ops::Range<usize>| {
+        let source = sources.iter().find(|s| s.path.0 == file)?;
+        let source = source::Source::new(&source.text, source::Lang::Jvm);
+        let at = |byte| {
+            let (line, col) = source.position(byte);
+            ide_core::Pos::new(line, col)
+        };
+        Some(ide_core::Range::new(at(range.start), at(range.end)))
     };
-    host.blocking(move || Ok(problems_in(&sources, path, text))).await
+    let here = |file: &Path, range: &std::ops::Range<usize>| {
+        file == path.0 && place(file, range).is_some_and(|r| r.start <= pos && pos <= r.end)
+    };
+    let links = axum::read(&sources).links;
+    let mut found: Vec<_> = links.iter().filter(|l| here(&l.route.0, &l.route.1)).map(|l| l.handler.clone()).collect();
+    if found.is_empty() {
+        found = links.iter().filter(|l| here(&l.handler.0, &l.header)).map(|l| l.route.clone()).collect();
+    }
+    found.sort_by_key(|(file, range)| (file.clone(), range.start));
+    found.dedup();
+    let location = |(file, range): (PathBuf, std::ops::Range<usize>)| {
+        Some(ide_core::Location { range: place(&file, &range)?, path: file.into(), uri: None })
+    };
+    found.into_iter().filter_map(location).collect()
 }
 
 fn problems_in(sources: &[RouteSource], path: ide_core::IpcPath, text: String) -> Vec<RouteProblem> {
@@ -948,6 +1051,9 @@ fn problems_in(sources: &[RouteSource], path: ide_core::IpcPath, text: String) -
                 axum::Mistake::NoSlash => RouteMistake::NoSlash,
                 axum::Mistake::OldCapture => RouteMistake::OldCapture,
                 axum::Mistake::NestAtRoot => RouteMistake::NestAtRoot,
+                axum::Mistake::Captures { path, handler } => {
+                    RouteMistake::Captures { path: path as u32, handler: handler as u32 }
+                }
                 axum::Mistake::Overlap { route, file, line } => {
                     RouteMistake::Overlap { route, path: file.into(), line }
                 }
@@ -957,7 +1063,7 @@ fn problems_in(sources: &[RouteSource], path: ide_core::IpcPath, text: String) -
         .collect()
 }
 
-ide_command::domain!(routes: routes_search, routes_list, routes_clients, routes_request, routes_url, routes_problems, routes_python_call);
+ide_command::domain!(routes: routes_search, routes_list, routes_clients, routes_request, routes_url, routes_problems, routes_related, routes_python_call);
 
 #[cfg(test)]
 mod tests {

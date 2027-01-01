@@ -306,7 +306,14 @@ fn plain_parameters(url: &str) -> String {
     out
 }
 
-pub(super) fn block(endpoint: &Endpoint, address: &str, known: &Environments, env: Option<&str>) -> String {
+/// `sample`: an example of the body, where one is known.
+pub(super) fn block(
+    endpoint: &Endpoint,
+    address: &str,
+    known: &Environments,
+    env: Option<&str>,
+    sample: Option<&str>,
+) -> String {
     let address = with_variable(address, known, env).unwrap_or_else(|| address.to_owned());
     let websocket = endpoint.method == super::python::WEBSOCKET;
     let method = if endpoint.method == "ANY" || websocket { "GET" } else { endpoint.method.as_str() };
@@ -324,9 +331,10 @@ pub(super) fn block(endpoint: &Endpoint, address: &str, known: &Environments, en
         // The opening handshake, with the key of RFC 6455's example.
         _ if websocket => {
             "Connection: Upgrade\nUpgrade: websocket\nSec-WebSocket-Version: 13\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\n"
+                .to_owned()
         }
-        _ if endpoint.body => "Content-Type: application/json\n\n{}\n",
-        _ => "",
+        _ if endpoint.body => format!("Content-Type: application/json\n\n{}\n", sample.unwrap_or("{}")),
+        _ => String::new(),
     };
     format!("### {title}\n{method} {address}{path}{sign}{query}\n{body}")
 }
@@ -368,7 +376,7 @@ mod tests {
         assert_eq!(service_name(&source).as_deref(), Some("shop"));
         let none = Environments::default();
         assert_eq!(
-            block(&e, "http://localhost:9100/shop", &none, None),
+            block(&e, "http://localhost:9100/shop", &none, None, None),
             "### Users.save\nPOST http://localhost:9100/shop/users/{{id}}?page=1&q={{q}}\nContent-Type: application/json\n\n{}\n"
         );
     }
@@ -384,7 +392,7 @@ mod tests {
             ("/a/Regex(\\d+)", "/a/{{path}}"),
         ] {
             let e = Endpoint { url: url.into(), query: Vec::new(), body: false, ..endpoint(Path::new("A.kt"), "Ktor") };
-            let text = block(&e, "http://localhost:8080", &Environments::default(), None);
+            let text = block(&e, "http://localhost:8080", &Environments::default(), None, None);
             assert_eq!(text.lines().nth(1), Some(format!("POST http://localhost:8080{expected}").as_str()), "{url}");
         }
     }
@@ -549,7 +557,7 @@ mod tests {
     fn an_environments_host_variable_replaces_the_address() {
         let line = |json: &str, env: Option<&str>| {
             let known = Environments::from_json(json, "{}").unwrap();
-            let text = block(&endpoint(Path::new("/p/a.js"), "Express"), "http://localhost:3000", &known, env);
+            let text = block(&endpoint(Path::new("/p/a.js"), "Express"), "http://localhost:3000", &known, env, None);
             text.lines().nth(1).unwrap().split('?').next().unwrap().to_owned()
         };
         assert_eq!(line(r#"{"dev":{"host":"localhost:3000"}}"#, Some("dev")), "POST http://{{host}}/users/{{id}}");

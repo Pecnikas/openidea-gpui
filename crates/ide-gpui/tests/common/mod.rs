@@ -6,6 +6,7 @@ use gpui_kit::{
 };
 use ide_gpui::backend::{Backend, Dirs};
 use ide_gpui::workspace::Workspace;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -499,5 +500,7 @@ pub const NO_SKIP: &str = "OPENIDEA_TEST_NO_SKIP";
 /// Says why the test skips itself (it then returns); where [`NO_SKIP`] is set, fails it instead.
 pub fn skipped(reason: &str) {
     assert!(std::env::var_os(NO_SKIP).is_none(), "{reason}, and {NO_SKIP} is set: the test has to run here");
-    println!("SKIPPED: {reason}");
+    // Past the test harness, which keeps what a passing test prints to itself.
+    let test = std::thread::current().name().unwrap_or("a test").to_owned();
+    writeln!(std::io::stderr(), "SKIPPED {test}: {reason}").ok();
 }

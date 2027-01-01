@@ -156,15 +156,14 @@
 (function_item (identifier) @function)
 (function_signature_item (identifier) @function)
 
+; By the text: the marks of a comment are children, and a pattern with a child comes after one without.
+((line_comment) @comment.doc (#match? @comment.doc "^//(/([^/]|$)|!)"))
+((block_comment) @comment.doc (#match? @comment.doc "^/\\*([*][^*/]|!)"))
+
 [
   (line_comment)
   (block_comment)
 ] @comment
-
-[
-  (line_comment (doc_comment))
-  (block_comment (doc_comment))
-] @comment.doc
 
 "(" @punctuation.bracket
 ")" @punctuation.bracket

@@ -25,11 +25,12 @@ pub mod shader_languages;
 pub mod sqlddl;
 mod syntax;
 pub mod ui_toolkit;
-pub use kotlin_dsl::{DslRole, kotlin_dsl};
+pub use kotlin_dsl::{GrpcService, KotlinRole, KtorVersion, grpc_services, kotlin_paints, ktor_outline};
 pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, project_spelling};
 pub use plugin_point::{PluginLanguages, ServerDecl, parse_server_declaration};
 pub use registry::{FileTypes, LanguageRegistry, NameClassifier, wildcard_match};
 pub use syntax::CsharpType;
+pub use syntax::insert_by_range;
 pub use syntax::moved;
 pub use syntax::{
     ActualStub, DeclShape, JavaCheck, JavaCheckOptions, JavaFinding, JavaFix, JavaRecursion, JavaString,
@@ -53,12 +54,12 @@ pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKi
 pub use syntax::{DieselColumn, DieselModel, DieselTable};
 pub use syntax::{
     DocstringStyle, PYTHON_INSPECTIONS, PythonFile, PythonFix, PythonImport, PythonInspection, PythonMethod,
-    PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
+    PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of, python_imports,
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
 pub use syntax::{
-    FieldOrder, FieldOrderUse, GoFunction, InheritDoc, PhpClass, PhpGenerator, PhpProperty, RustField, RustStruct,
-    StructLayout,
+    FieldOrder, FieldOrderUse, GoFunction, GoInlined, InheritDoc, PhpClass, PhpGenerator, PhpProperty, RustField,
+    RustInlined, RustStruct, StructLayout,
 };
 pub use syntax::{Finding, InspectionRule, findings_at};
 pub use syntax::{
