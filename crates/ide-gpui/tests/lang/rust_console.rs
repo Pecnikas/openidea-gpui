@@ -1,11 +1,11 @@
 //! The Rust console (View › Rust Console): a fake `evcxr` shell script that keeps its values, prints `>> `, and
 //! goes on after an error stands in for the tool; one test runs the real evcxr when it is installed.
 //!
-//! The tests change `PATH` and `CARGO_HOME`: run them one at a time, `cargo test -p ide-gpui --test rust_console --
+//! The tests change `PATH` and `CARGO_HOME`: run them one at a time, `cargo test -p ide-gpui --test lang rust_console:: --
 //! --test-threads 1`.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};

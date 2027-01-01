@@ -1,7 +1,7 @@
 //! Remote Host and Deployment Configuration with servers that are local folders: no server is picked without a
 //! default, groups are headings, links are marked, and the context menu compares and syncs with the project.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};

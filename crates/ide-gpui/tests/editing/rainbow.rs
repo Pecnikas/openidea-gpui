@@ -1,6 +1,6 @@
 //! Rainbow brackets, rainbow indent guides and method separators: off by default, toggled from the View menu.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};

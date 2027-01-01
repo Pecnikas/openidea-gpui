@@ -2,7 +2,7 @@
 //! categories follow `languages.go.inlayHints`, live and after a restart.
 //! Runs on request (`-- --ignored`) with `OPENIDEA_GOPLS_BIN` set to the folder of the gopls binary; without it the tests return.
 
-mod common;
+use crate::common;
 
 use common::rig_prepared;
 use gpui_kit::component::input::Position;

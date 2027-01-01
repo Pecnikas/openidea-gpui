@@ -1,6 +1,6 @@
 //! TypeScript and TSX files in the editor, without a language server.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};

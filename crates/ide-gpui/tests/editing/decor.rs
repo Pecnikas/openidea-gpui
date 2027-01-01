@@ -1,7 +1,7 @@
 //! Change bars, error stripe, occurrences, brackets, sticky lines, breadcrumbs, gutter icons and the status bar paths,
 //! through a real host in a temporary project.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, rig_with};
 use gpui_kit::component::ActiveTheme as _;

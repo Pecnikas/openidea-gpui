@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use common::{Rig, rig, rig_with};
 use gpui_kit::{AppContext as _, IntoElement, Render, WindowOptions, WindowVisibility, div};

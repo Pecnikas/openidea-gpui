@@ -1,6 +1,6 @@
 //! The status bar widgets, their popups and the background tasks.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, TestAppContext};

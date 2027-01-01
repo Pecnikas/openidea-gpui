@@ -1,6 +1,6 @@
 //! Manage Remotes, tag deletion and the push options of tags and remotes, against real repositories and bare remotes.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, TestAppContext};

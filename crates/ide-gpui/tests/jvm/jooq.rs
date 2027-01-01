@@ -2,7 +2,7 @@
 //! migrations, and Regenerate jOOQ Sources.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;

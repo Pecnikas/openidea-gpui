@@ -2,7 +2,7 @@
 //! without the actions on save, so the language server sees `didSave` and runs its external check. The Rust
 //! language is served by the fake server, which logs what it is asked; time is the test clock.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared, toml_str};
 use gpui_kit::{Entity, TestAppContext};

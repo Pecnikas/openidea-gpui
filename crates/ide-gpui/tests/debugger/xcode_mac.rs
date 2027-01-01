@@ -2,7 +2,7 @@
 //! `lldb-dap` starts it. The real tools: `xcode_mac_e2e.rs`.
 #![cfg(target_os = "linux")]
 
-mod common;
+use crate::common;
 
 use common::Rig;
 use gpui_kit::{Entity, TestAppContext};
@@ -112,7 +112,7 @@ fn with_tools(name: &str) -> bool {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let paths = std::iter::once(tools.path().to_owned()).chain(std::env::split_paths(&path));
     let result = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([name, "--exact", "--nocapture"])
+        .args([&*format!("xcode_mac::{name}"), "--exact", "--nocapture"])
         .env(CHILD, "1")
         .env("PATH", std::env::join_paths(paths).unwrap())
         .status()

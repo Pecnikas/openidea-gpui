@@ -1,7 +1,7 @@
 //! Pull Members Up: the card over the editor lists the members and the destinations; clicks choose them, and Refactor
 //! asks the host (the real jdtls run is `mixed_usages_e2e pull_up_moves_a_method_to_the_superclass`).
 
-mod common;
+use crate::common;
 
 use common::rig_fake;
 use gpui_kit::{Modifiers, TestAppContext};

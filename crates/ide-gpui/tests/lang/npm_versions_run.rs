@@ -4,7 +4,7 @@
 
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::rig_prepared;
 use gpui_kit::{Action as _, Modifiers, TestAppContext};

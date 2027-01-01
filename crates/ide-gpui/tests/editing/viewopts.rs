@@ -1,6 +1,6 @@
 //! View options: editor font zoom and soft wrap following the settings.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, point, px};

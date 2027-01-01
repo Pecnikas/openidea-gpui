@@ -2,7 +2,7 @@
 //! Unix only: the server a real host runs is started here.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::Rig;
 use gpui_kit::{
@@ -112,7 +112,10 @@ impl Machine {
             ide_ssh::testing::sshd_with_process(base_dir(&socket), move |script| {
                 let mut shell = tokio::process::Command::new("sh");
                 if script.contains("--attach") {
-                    shell.arg("-c").arg("exec 3>&1 >/dev/null; exec \"$0\" --exact relay --nocapture").arg(&exe);
+                    shell
+                        .arg("-c")
+                        .arg("exec 3>&1 >/dev/null; exec \"$0\" --exact remote::relay --nocapture")
+                        .arg(&exe);
                     shell.env(RELAY, &socket);
                 } else if script.starts_with("uname") {
                     // No release exists for it: the installed server is taken.
@@ -504,7 +507,7 @@ fn a_folder_in_a_wsl_distribution_is_edited_and_survives_lost_connections(cx: &m
     let machine = Machine::start(dir.path());
     let special = format!(
         r#"case "$*" in
-  *--attach*) export {RELAY}='{}'; exec 3>&1 >/dev/null; exec '{}' --exact relay --nocapture ;;
+  *--attach*) export {RELAY}='{}'; exec 3>&1 >/dev/null; exec '{}' --exact remote::relay --nocapture ;;
   *"uname -sm"*) echo openidea-answer:; echo Test box; echo /opt/openidea-server; exit ;;
 esac"#,
         dir.path().join("server.sock").display(),

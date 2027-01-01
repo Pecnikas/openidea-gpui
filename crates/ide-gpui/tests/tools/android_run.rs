@@ -1,7 +1,7 @@
 //! The "Android App" run configuration with a fake adb and a fake Gradle wrapper: detected for an app module,
 //! Run builds, installs and starts the app on the device Logcat watches, Stop force-stops it.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};

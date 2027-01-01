@@ -1,6 +1,6 @@
 //! SDKs and archives under External Libraries in the Project view.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_java, rig_with};
 use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};

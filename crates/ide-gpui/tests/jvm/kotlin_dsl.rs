@@ -1,7 +1,7 @@
 //! Kotlin DSLs in the editor without a language server: their colours, which stay the same once one answers, the icons
 //! that lead to the other side of a Koin definition or a gRPC call, and the whole paths of Ktor's routes.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake_with, rig_prepared};
 use gpui_kit::{Entity, Hsla, TestAppContext};

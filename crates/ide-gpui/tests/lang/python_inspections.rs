@@ -1,6 +1,6 @@
 //! PyCharm's Python inspections in an editor: what is marked, fixed, silenced and configured.
 
-mod common;
+use crate::common;
 
 use common::Rig;
 use gpui_kit::component::input::EditorState;

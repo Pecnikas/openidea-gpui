@@ -2,7 +2,7 @@
 //! One test in this file: it changes `PATH` of the process.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use gpui_kit::TestAppContext;
 use ide_run::RunConfig;
@@ -31,7 +31,7 @@ fn a_rerun_waits_for_the_program_of_the_ended_session_instead_of_asking(cx: &mut
     let bin = tempfile::tempdir().unwrap();
     let state = bin.path().join("state");
     std::fs::create_dir(&state).unwrap();
-    let script = include_str!("common/fake_lldb_dap.py");
+    let script = include_str!("../common/fake_lldb_dap.py");
     ide_core::script::write_executable_script(&bin.path().join("lldb-dap"), script);
     let path = std::env::var_os("PATH").unwrap_or_default();
     let dirs = std::iter::once(bin.path().to_path_buf()).chain(std::env::split_paths(&path));

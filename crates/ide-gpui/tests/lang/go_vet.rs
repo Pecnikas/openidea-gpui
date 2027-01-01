@@ -1,7 +1,7 @@
 //! Check Project with go vet from the Code menu action, with the real `go` and no network: results per
 //! module, opening a finding in a file nobody opened, and a rerun that replaces only its own results.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake_with};
 use gpui_kit::{Entity, TestAppContext};

@@ -1,5 +1,5 @@
 //! Flutter run/debug commands and recorded daemon / machine streams.
-mod common;
+use crate::common;
 
 // The tests that run the fake flutter script are Unix only.
 #[cfg(unix)]
@@ -375,7 +375,7 @@ fn dart_server_publishes_widgets_and_edits_properties_at_the_caret(cx: &mut Test
             ("lib/main.dart", b"Padding(padding: 1)\n"),
             (".openidea/settings.toml", b"[languages.flutter]\nsdk = 'fake-sdk'\n"),
             ("fake-sdk/bin/flutter", TOOL),
-            ("fake-sdk/bin/dart", include_bytes!("data/flutter/dart.py")),
+            ("fake-sdk/bin/dart", include_bytes!("../data/flutter/dart.py")),
         ],
         false,
         |root| {

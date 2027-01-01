@@ -1,7 +1,7 @@
 //! The HTTP client from the editor: `run` directives and scripts, the environment list, Convert to cURL and Copy, the
 //! colours of a response and the check of a JSON body.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::component::input::EditorState;

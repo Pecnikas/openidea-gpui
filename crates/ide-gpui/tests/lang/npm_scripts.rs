@@ -1,7 +1,7 @@
 //! The npm Scripts tool window on a pnpm workspace: packages and their scripts, Jump to Source, Run and Debug from the
 //! package's own folder, refreshing on edits and removals, and nothing running by itself.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_opened, rig_with};
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};

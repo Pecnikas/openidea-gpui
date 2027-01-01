@@ -1,6 +1,6 @@
 //! The Bookmarks tool window and the bookmark keys, through real keys and clicks.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::component::input::Position;

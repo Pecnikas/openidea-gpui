@@ -1,7 +1,7 @@
 //! Tools › External Tools: a tool of the settings runs from the Tools menu's chooser in a Run tab, with the
 //! macros of the active file and the project put into its arguments and working directory.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;

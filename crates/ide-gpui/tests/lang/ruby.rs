@@ -3,9 +3,9 @@
 //! through Rake, Minitest, RSpec and Bundler, and debug sessions through rdbg.
 //!
 //! Needs `ruby` and `bundle` with the fixture's gems (rake, minitest, rspec, debug) installed; the
-//! tests are ignored by default: `cargo test -p ide-gpui --test ruby -- --ignored --test-threads 1`.
+//! tests are ignored by default: `cargo test -p ide-gpui --test lang ruby:: -- --ignored --test-threads 1`.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};

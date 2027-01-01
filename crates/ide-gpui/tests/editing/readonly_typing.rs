@@ -1,7 +1,7 @@
 //! A read-only tab refuses typing, paste and Enter after it was drawn, still takes what the host patches in, and
 //! takes edits again once unlocked.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake, rig_with};
 use gpui_kit::{ClipboardItem, Entity, Modifiers, TestAppContext};

@@ -1,6 +1,6 @@
 //! The project tree: header buttons, follow the editor, multiple selection, keys and speed search, context menu, new item.
 
-mod common;
+use crate::common;
 
 use gpui_kit::{
     AppContext as _, Bounds, Entity, Modifiers, MouseButton, Pixels, TestAppContext, VisualTestContext, WindowOptions,

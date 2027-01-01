@@ -1,8 +1,8 @@
 //! Actions on save with the real gopls: Optimize Imports and Reformat Code (gofmt, or gofumpt when chosen) before
 //! the file is written. Runs on request, with gopls on `PATH`, in `OPENIDEA_GOPLS_BIN` or in `~/go/bin`:
-//! `cargo test -p ide-gpui --test gopls_save -- --ignored --nocapture`.
+//! `cargo test -p ide-gpui --test lang gopls_save:: -- --ignored --nocapture`.
 
-mod common;
+use crate::common;
 
 use common::rig_prepared;
 use gpui_kit::TestAppContext;

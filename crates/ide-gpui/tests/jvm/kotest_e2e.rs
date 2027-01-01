@@ -2,9 +2,9 @@
 //! test in a context runs only that test, a DescribeSpec context runs its own tests, a JUnit configuration runs a spec
 //! class, and the failed tests of a run (FunSpec, BehaviorSpec) are red and rerun alone.
 //!
-//! `cargo test -p ide-gpui --test kotest_e2e -- --ignored --nocapture` (needs `gradle`, a JDK and Maven Central).
+//! `cargo test -p ide-gpui --test jvm kotest_e2e:: -- --ignored --nocapture` (needs `gradle`, a JDK and Maven Central).
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, point, px};

@@ -1,7 +1,7 @@
 //! What plugins' providers and run configurations bring to the window. The backend asks one plugin host of the
 //! process for them, so these take turns.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake, rig_with};
 use gpui_kit::{Modifiers, TestAppContext, px};

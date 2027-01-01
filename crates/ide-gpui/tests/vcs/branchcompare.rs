@@ -1,6 +1,6 @@
 //! Compare with Branch or Revision on a real repository: the files that differ, their diff, and Get.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, rig_with};
 use gpui_kit::{Modifiers, TestAppContext};

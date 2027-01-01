@@ -1,6 +1,6 @@
 //! The image diff: a changed picture shows as two pictures, with swipe and onion skin, against real repositories.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, rig};
 use gpui_kit::{AppContext as _, Entity, Modifiers, TestAppContext};

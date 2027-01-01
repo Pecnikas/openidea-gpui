@@ -1,6 +1,6 @@
 //! Project trust: the question on the first open of a folder and the Trusted Locations dialog.
 
-mod common;
+use crate::common;
 
 use common::rig_undecided;
 use gpui_kit::{Modifiers, TestAppContext};

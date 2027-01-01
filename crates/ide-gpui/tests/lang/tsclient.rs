@@ -2,7 +2,7 @@
 //! `.ts` file (one undo step), a colliding declaration that blocks the insertion, and Cancel changing nothing.
 //! Nothing runs: the handler and its DTOs are read from the project's Kotlin files.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::component::input::Position;

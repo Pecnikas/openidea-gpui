@@ -1,6 +1,6 @@
 //! The title bar widgets open the popups the web ones have.
 
-mod common;
+use crate::common;
 
 use common::rig;
 use gpui_kit::{Modifiers, TestAppContext};

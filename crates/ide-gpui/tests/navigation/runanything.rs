@@ -1,6 +1,6 @@
 //! Run Anything: Enter runs the line that was typed, not a history row that merely resembles it.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;

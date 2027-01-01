@@ -9,7 +9,7 @@
 //! Left out: the buttons of the window itself. Excluded by name: Quit and the folder picker (and three window-manager actions the test platform
 //! does not implement); there is no remote, so Push goes nowhere.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig};
 use gpui_kit::{Bounds, Entity, Focusable as _, Modifiers, Pixels, TestAppContext, component::TITLE_BAR_HEIGHT, px};

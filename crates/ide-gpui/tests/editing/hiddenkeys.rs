@@ -1,6 +1,6 @@
 //! Menu shortcuts of the editor do nothing while a text field or a prompt has the focus.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Action as _, TestAppContext};

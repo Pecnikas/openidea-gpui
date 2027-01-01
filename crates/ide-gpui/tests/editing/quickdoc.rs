@@ -1,6 +1,6 @@
 //! F1 opens the quick documentation window; a second press pins it and it stays while the caret moves.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake};
 use gpui_kit::TestAppContext;

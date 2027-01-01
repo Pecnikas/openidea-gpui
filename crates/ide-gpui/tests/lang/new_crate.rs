@@ -1,7 +1,7 @@
 //! New Cargo Crate from the project tree's New menu: a library under `crates/*` shows in the Cargo window without a
 //! `members` entry, Escape writes nothing, and a name that is taken disables Create.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, TestAppContext};

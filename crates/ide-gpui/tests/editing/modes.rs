@@ -1,6 +1,6 @@
 //! View › Appearance: Distraction Free, Presentation and Zen modes and the Presentation Assistant.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::TestAppContext;

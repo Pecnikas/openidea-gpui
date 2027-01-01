@@ -1,7 +1,7 @@
 //! The Services tool window against the local Docker daemon: containers and a Compose project list, a log streams,
 //! Stop and Start work and the list follows. Skipped (passes) when no daemon answers or it does not run Linux containers.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::{Entity, Modifiers, TestAppContext};

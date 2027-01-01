@@ -1,7 +1,7 @@
 //! The Logcat window against a fake `adb` (`tests/data/adb/fake-adb`): the recorded `devices -l` and `logcat` output
 //! go through the real `ide-android` code, and the fake's process shows whether a stream was stopped.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig, rig_with};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};

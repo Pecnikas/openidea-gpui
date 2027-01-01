@@ -1,7 +1,7 @@
 //! File › New Project: a generator creates the project, which opens; a generator whose program is missing says so
 //! and cannot create.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::{Modifiers, TestAppContext};

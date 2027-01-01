@@ -1,7 +1,7 @@
 //! Quitting stops what the app started: the language servers are gone when the shutdown returns, and the Gradle
 //! daemons the app started are stopped, not those of the user.
 
-mod common;
+use crate::common;
 
 use common::rig_fake_with;
 use gpui_kit::TestAppContext;
@@ -43,7 +43,7 @@ fn fake_daemon_sleeps() {
 fn fake_daemon(owner: Option<u32>) -> std::process::Child {
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
     command
-        .args(["--ignored", "--exact", "fake_daemon_sleeps", "org.gradle.launcher.daemon.bootstrap.GradleDaemon"])
+        .args(["--ignored", "--exact", "quit::fake_daemon_sleeps", "org.gradle.launcher.daemon.bootstrap.GradleDaemon"])
         .env_remove("OPENIDEA_GPUI_OWNER");
     if let Some(owner) = owner {
         command.env("OPENIDEA_GPUI_OWNER", owner.to_string());

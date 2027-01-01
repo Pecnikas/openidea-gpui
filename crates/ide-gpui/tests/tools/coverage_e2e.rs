@@ -2,9 +2,9 @@
 //! the Run tool window with the host's JaCoCo init script; once it ends the Coverage tool window shows the class with
 //! its line and branch percentages, and the open editor turns green, yellow and red.
 //!
-//! `cargo test -p ide-gpui --test coverage_e2e -- --ignored --nocapture` (needs `gradle`, a JDK and Maven Central).
+//! `cargo test -p ide-gpui --test tools coverage_e2e:: -- --ignored --nocapture` (needs `gradle`, a JDK and Maven Central).
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::component::input::RopeExt as _;

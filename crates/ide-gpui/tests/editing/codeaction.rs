@@ -1,6 +1,6 @@
 //! A quick fix chosen from the lightbulb list is applied once, as one undo step.
 
-mod common;
+use crate::common;
 
 use common::rig_fake;
 use gpui_kit::TestAppContext;

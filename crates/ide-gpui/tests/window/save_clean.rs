@@ -1,6 +1,6 @@
 //! Settings › Files: "Strip trailing spaces on save" and "Ensure every saved file ends with a line break", in the editor.
 
-mod common;
+use crate::common;
 
 use common::{Rig, UNDO, rig_fake_with, rig_prepared, rig_with};
 use gpui_kit::{App, Entity, TestAppContext};

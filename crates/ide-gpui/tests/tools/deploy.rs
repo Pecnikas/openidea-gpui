@@ -2,7 +2,7 @@
 //! trusts its host key and puts the file there, Remote Host lists it, Sync with Deployed uploads the changed files,
 //! and a wrong password asks again, shows the error and uploads nothing. Skipped without a Docker daemon.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::{Entity, Modifiers, TestAppContext};

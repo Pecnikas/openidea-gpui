@@ -1,6 +1,6 @@
 //! Diffs of whole commits, branch comparisons, renames, single changes staged from the diff and a finished merge.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, git_conflict, rig};
 use gpui_kit::{Entity, Modifiers, TestAppContext};

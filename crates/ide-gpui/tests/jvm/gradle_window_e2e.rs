@@ -2,10 +2,10 @@
 //! build lists its modules and tasks, a task runs in the Run window, Offline adds `--offline` to the next run, and Reload
 //! picks up a module added to `settings.gradle.kts`.
 //!
-//! `cargo test -p ide-gpui --test gradle_window_e2e -- --ignored --nocapture` (needs `gradle` and a JDK; the first run
+//! `cargo test -p ide-gpui --test jvm gradle_window_e2e:: -- --ignored --nocapture` (needs `gradle` and a JDK; the first run
 //! downloads nothing but Gradle's own startup).
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;

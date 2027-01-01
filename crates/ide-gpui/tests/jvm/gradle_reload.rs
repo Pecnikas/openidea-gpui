@@ -1,7 +1,7 @@
 //! A loaded Gradle build whose files change outside the editor is read again; an edit saved here only offers that.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};

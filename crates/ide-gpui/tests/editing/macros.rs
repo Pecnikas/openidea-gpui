@@ -1,6 +1,6 @@
 //! Editor macros replay what the keys did, not only the text they inserted.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::TestAppContext;

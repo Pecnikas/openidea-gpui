@@ -1,6 +1,6 @@
 //! Dragged sizes survive hiding a tool window; the branch popup closes the way popups do.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig};
 use gpui_kit::{MouseButton, MouseDownEvent, TestAppContext, point, px};

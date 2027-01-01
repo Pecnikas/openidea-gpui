@@ -1,6 +1,6 @@
 //! Run configurations through a real host: output, exit codes, stdin, stop, trust and the editor form.
 
-mod common;
+use crate::common;
 
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};

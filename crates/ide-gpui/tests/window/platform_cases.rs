@@ -4,7 +4,7 @@
 //! They run on every system (the keymap ones off macOS); the case-insensitive file systems of macOS and
 //! Windows are where the rename matters.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 #[cfg(not(target_os = "macos"))]

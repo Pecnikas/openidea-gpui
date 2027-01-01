@@ -2,7 +2,7 @@
 //! the click runs the build's `./gradlew` with the module's task. Its only test runs a sh `gradlew`.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::rig_fake_with;
 use gpui_kit::{Modifiers, MouseButton, TestAppContext, point, px};

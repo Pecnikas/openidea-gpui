@@ -5,8 +5,8 @@
 //! `a_real_agent_cli_replies` runs a real agent CLI instead when `OPENIDEA_TEST_AGENT` names its provider id (`claude`,
 //! `codex`, `gemini`…); it is skipped otherwise.
 
-mod common;
-#[path = "common/agent.rs"]
+use crate::common;
+#[path = "../common/agent.rs"]
 mod rig;
 
 use gpui_kit::{

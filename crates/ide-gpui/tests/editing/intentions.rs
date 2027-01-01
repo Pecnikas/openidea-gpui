@@ -1,6 +1,6 @@
 //! The context actions of `ide_language`'s registry, from Alt+Enter to the changed text.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::component::input::EditorState;

@@ -1,6 +1,6 @@
 //! The Structure tool window: outline of the active file, caret following, click to go there, filter.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake, rig_with};
 use gpui_kit::component::input::Position;

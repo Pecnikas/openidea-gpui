@@ -1,6 +1,6 @@
 //! GitLab in the window, against a mock GitLab serving recorded gitlab.com answers.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig};
 use gpui_kit::Entity;

@@ -1,6 +1,6 @@
 //! Data-safety fixes: each goes through the real path (keys, clicks, a real host) and fails without its fix.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, rig_with};
 use gpui_kit::component::input::{Paste, Position};

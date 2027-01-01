@@ -1,9 +1,9 @@
 //! Xcode projects made by the App and Framework templates, with this Mac's Xcode: an iOS app debugged on a
 //! simulator, XCTest and Swift Testing results with Rerun Failed. Debug on My Mac: `xcode_mac_e2e.rs`.
-//! `cargo test -p ide-gpui --test xcode_e2e -- --ignored --test-threads=1`.
+//! `cargo test -p ide-gpui --test debugger xcode_e2e:: -- --ignored --test-threads=1`.
 #![cfg(target_os = "macos")]
 
-mod common;
+use crate::common;
 
 use common::Rig;
 use gpui_kit::{Entity, TestAppContext};

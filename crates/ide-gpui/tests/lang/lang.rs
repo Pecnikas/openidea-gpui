@@ -1,6 +1,6 @@
 //! Language services reached through real keys against a real host (no language server needed).
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;

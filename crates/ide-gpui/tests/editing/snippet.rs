@@ -1,6 +1,6 @@
 //! Accepting a completion: snippet tab stops and mirrors, call parentheses, against the fake server.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake};
 use gpui_kit::component::input::EditorState;

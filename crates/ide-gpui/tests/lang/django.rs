@@ -1,7 +1,7 @@
 //! Django and Jinja2 templates in an editor: what completes, where names lead, what is marked and fixed.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::Rig;
 use gpui_kit::component::input::EditorState;

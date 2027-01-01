@@ -1,9 +1,9 @@
 //! A Rust file outside any Cargo package, run by the Run tool window with the real `rustc`: the before launch step
 //! compiles it into a folder of its own in the run cache, then the binary runs, and the folder goes with the run.
 //!
-//! Skipped where `rustc` is not on PATH: `cargo test -p ide-gpui --test rust_single_file`.
+//! Skipped where `rustc` is not on PATH: `cargo test -p ide-gpui --test lang rust_single_file::`.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};

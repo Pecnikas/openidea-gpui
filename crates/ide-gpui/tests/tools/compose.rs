@@ -1,7 +1,7 @@
 //! Docker Compose files in the editor: Go to Declaration of a service reference, completion of the declared names,
 //! and the Compose Up gutter icons, through a real host in a temporary project.
 
-mod common;
+use crate::common;
 
 use common::Rig;
 use gpui_kit::component::input::{EditorState, Position};

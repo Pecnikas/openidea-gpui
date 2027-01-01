@@ -1,9 +1,9 @@
 //! Go generators with the real gopls: Declare missing methods on `var _ Iface = &T{}`, Fill struct, Add struct
 //! tags and Add test for a function, each applied through the code action path Alt+Enter and Generate use.
 //! Runs on request, with gopls on `PATH` or in `~/go/bin`:
-//! `cargo test -p ide-gpui --test gopls_generate -- --ignored --nocapture --test-threads=1`.
+//! `cargo test -p ide-gpui --test lang gopls_generate:: -- --ignored --nocapture --test-threads=1`.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;

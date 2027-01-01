@@ -1,6 +1,6 @@
 //! The Commit tool window: the changes tree with ticks, the context menu, rollback and what a commit takes.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};

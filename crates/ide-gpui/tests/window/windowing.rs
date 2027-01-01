@@ -1,5 +1,5 @@
 //! The window title, project window switching, toggling and maximizing tool windows, Rename Project.
-mod common;
+use crate::common;
 
 use common::{Rig, rig};
 use gpui_kit::{Action, Focusable as _, TestAppContext};

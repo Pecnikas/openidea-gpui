@@ -1,6 +1,6 @@
 //! Koin on a copy of `fixtures/kotlin-koin`: Related Symbol between requests and definitions.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;

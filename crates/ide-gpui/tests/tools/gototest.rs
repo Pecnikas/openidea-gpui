@@ -1,7 +1,7 @@
 //! Navigate › Test (⇧⌘T) and Create Test: Kotlin class to its test and back, Go Create Test, the Rust test module,
 //! Python and Ruby both ways with their Create Test, and Reopen Closed Tab on its new key.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared, rig_with};
 use gpui_kit::TestAppContext;

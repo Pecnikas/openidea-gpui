@@ -1,6 +1,6 @@
 //! Smart keys and the context actions that only read the text, in a real window.
 
-mod common;
+use crate::common;
 
 use common::*;
 use gpui_kit::component::input::{EditorState, Paste};

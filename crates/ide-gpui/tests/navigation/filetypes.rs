@@ -1,5 +1,5 @@
 //! File › Override File Type…: the list, the language of the open file, and the way back.
-mod common;
+use crate::common;
 
 use gpui_kit::TestAppContext;
 use ide_gpui::project::filetypes::OverrideFileType;

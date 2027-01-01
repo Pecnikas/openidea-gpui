@@ -2,9 +2,9 @@
 //! scripted npm has to be on this process's `PATH` before the first lookup.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 #[allow(dead_code)]
-#[path = "common/agent.rs"]
+#[path = "../common/agent.rs"]
 mod rig;
 
 use gpui_kit::TestAppContext;

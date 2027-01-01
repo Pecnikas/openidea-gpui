@@ -1,7 +1,7 @@
 //! JavaScript through the real `node`: Run Context Configuration of a file, and the test runners (node:test, Mocha,
 //! Jasmine, Jest, Vitest) on the fixtures. Skipped when `node`, or a fixture's `npm install`, is missing.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
@@ -830,7 +830,7 @@ fn the_node_interpreter_is_chosen_from_the_detected_installs_and_npm_shows_the_f
 mod js_debug {
     // Real js-debug sessions from the native editor's launch configurations.
     // With js-debug-adapter, node, npm and fixture dependencies installed:
-    // cargo test -p ide-gpui --test javascript -- --ignored js_debug
+    // cargo test -p ide-gpui --test lang javascript:: -- --ignored js_debug
     // The adapter is the `js-debug-adapter` command: the tools folder's `js-debug` (the app's install, or a release
     // `js-debug-dap-*.tar.gz` unpacked there) or a `js-debug-adapter` wrapper on PATH that runs
     // `node <unpacked js-debug>/src/dapDebugServer.js`.

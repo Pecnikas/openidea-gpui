@@ -1,6 +1,6 @@
 //! Semantic colours keep their place while the text is edited; the token inspector reads the answers they got.
 
-mod common;
+use crate::common;
 
 use common::{rig_fake, rig_fake_with};
 use gpui_kit::component::input::Position;

@@ -1,9 +1,9 @@
 //! `fixtures/xcode-mac` debugged on My Mac with this Mac's Xcode: an app and a command-line tool, and an iPhone
-//! scheme, which cannot be. `cargo test -p ide-gpui --test xcode_mac_e2e -- --test-threads=1`. With stand-in tools on
+//! scheme, which cannot be. `cargo test -p ide-gpui --test debugger xcode_mac_e2e:: -- --test-threads=1`. With stand-in tools on
 //! Linux: `xcode_mac.rs`.
 #![cfg(target_os = "macos")]
 
-mod common;
+use crate::common;
 
 use common::Rig;
 use gpui_kit::{Entity, TestAppContext};

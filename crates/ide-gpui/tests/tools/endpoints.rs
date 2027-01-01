@@ -1,7 +1,7 @@
 //! The Endpoints tool window and the gutter icon of a Spring mapping: the list, its filters, the generated request,
 //! Find Clients and Actions for URL.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};

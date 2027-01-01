@@ -1,6 +1,6 @@
 //! A commit diff in a project that is not trusted reads blobs only: no program named in the repository's config runs.
 
-mod common;
+use crate::common;
 
 use common::rig_prepared;
 use gpui_kit::TestAppContext;

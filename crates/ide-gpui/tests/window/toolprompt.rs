@@ -1,6 +1,6 @@
 //! A language server the host cannot find is offered for install, and one that needs a newer JDK offers the download.
 
-mod common;
+use crate::common;
 
 use common::rig;
 use gpui_kit::TestAppContext;

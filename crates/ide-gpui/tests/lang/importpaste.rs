@@ -1,6 +1,6 @@
 //! Imports on paste: a pasted unresolved name gets the import fix of the language server, per `editor.autoImport.importsOnPaste`.
 
-mod common;
+use crate::common;
 
 use common::rig_fake;
 use gpui_kit::component::input::{Paste, Position};

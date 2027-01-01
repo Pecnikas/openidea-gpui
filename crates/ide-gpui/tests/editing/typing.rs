@@ -1,6 +1,6 @@
-//! Typing latency in a big file; run with `cargo test -p ide-gpui --test typing -- --ignored --nocapture`.
+//! Typing latency in a big file; run with `cargo test -p ide-gpui --test editing typing:: -- --ignored --nocapture`.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 

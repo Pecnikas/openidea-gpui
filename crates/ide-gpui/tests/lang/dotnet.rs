@@ -1,6 +1,6 @@
 //! .NET commands: Publish from the project tree, and `dotnet format` with the installed SDK.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with, skipped};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};

@@ -1,5 +1,5 @@
 //! Native editor workflows, exercised through the same actions used by the menus and keymap.
-mod common;
+use crate::common;
 
 use common::Rig;
 use gpui_kit::component::input::EditorState;

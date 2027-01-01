@@ -1,6 +1,6 @@
 //! Search Everywhere: tabs, sections, streaming text results, actions.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};

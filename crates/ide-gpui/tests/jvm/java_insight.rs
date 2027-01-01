@@ -1,6 +1,6 @@
 //! Java editing help beside the language server, which is the fake one here.
 
-mod common;
+use crate::common;
 
 use common::Rig;
 use gpui_kit::{Entity, TestAppContext};

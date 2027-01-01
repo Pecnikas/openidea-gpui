@@ -1,7 +1,7 @@
 //! Kotlin Multiplatform: an `expect` declaration has a gutter arrow down to its `actual`s in the other source sets
 //! of the module, an `actual` one an arrow up to the `expect`, and the status bar names the file's source set.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;

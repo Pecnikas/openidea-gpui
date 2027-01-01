@@ -1,6 +1,6 @@
 //! Completion with a plugin and a slow language server: the plugin's items do not wait for the server's.
 
-mod common;
+use crate::common;
 
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, TestAppContext};

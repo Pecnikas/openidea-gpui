@@ -1,6 +1,6 @@
 //! Tools › JShell Console and Generate Javadoc… with a real JDK: the module is built by the IDE's Java build (no
 //! language server).
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;

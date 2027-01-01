@@ -1,7 +1,7 @@
 //! Ktor in the editor, on a copy of `fixtures/ktor-app`: the gutter icons of the routes, and Go to Declaration from the
 //! strings of Kotlin code to `application.conf`, the routes and back.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::component::input::{GoToDefinition, Position};

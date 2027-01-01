@@ -1,6 +1,6 @@
 //! A CSV file over the editor's size limit opens as a read-only table that is read page by page.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::{Entity, Modifiers, TestAppContext};

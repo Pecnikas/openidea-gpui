@@ -3,10 +3,10 @@
 //! those two, Select All ticks and unticks every row, Ctrl+I implements the interface's methods and Ctrl+O lists
 //! the inherited methods with their classes and overrides the chosen one.
 //!
-//! `PATH=<folder with jdtls>:$PATH cargo test -p ide-gpui --test chooser_e2e -- --ignored --nocapture`
+//! `PATH=<folder with jdtls>:$PATH cargo test -p ide-gpui --test navigation chooser_e2e:: -- --ignored --nocapture`
 //! (jdtls needs JDK 25; Gradle 8 imports the module).
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::component::input::Position;

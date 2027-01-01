@@ -2,7 +2,7 @@
 //! the client an error, Allow runs the tool, and switching the server off closes it. Tools that act through the window
 //! (run configurations, breakpoints, open editors) reach its Run tool window, gutter and tabs.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::{AppContext, Context, IntoElement, Modifiers, Render, TestAppContext, Window, div};

@@ -1,6 +1,6 @@
 //! A hand edit of the app's `settings.toml` reaches the open editors without a restart.
 
-mod common;
+use crate::common;
 
 use gpui_kit::TestAppContext;
 use std::time::Duration;

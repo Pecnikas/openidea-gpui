@@ -3,9 +3,9 @@
 //! folder in the Project tree. The vulnerability comes from a one-entry database (`GOVULNDB`), so the
 //! test doesn't depend on vuln.go.dev. Runs on request, with gopls on `PATH` or in `~/go/bin` and access
 //! to the module proxy:
-//! `cargo test -p ide-gpui --test gomod_e2e -- --ignored --nocapture --test-threads=1`.
+//! `cargo test -p ide-gpui --test lang gomod_e2e:: -- --ignored --nocapture --test-threads=1`.
 
-mod common;
+use crate::common;
 
 use common::rig_prepared;
 use gpui_kit::TestAppContext;

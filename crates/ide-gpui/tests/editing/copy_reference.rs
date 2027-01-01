@@ -1,6 +1,6 @@
 //! Copy Reference (⌥⇧⌘C): the key path at the caret in YAML, `path:line` elsewhere.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Action as _, TestAppContext};

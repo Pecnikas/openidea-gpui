@@ -1,6 +1,6 @@
 //! Annotate gutter and inline blame through a real host and a temporary repository.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, rig_with};
 use gpui_kit::component::input::Position;

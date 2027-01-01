@@ -1,8 +1,8 @@
 //! Review of an agent's edits in the editor (`agents.reviewEdits`), against a scripted agent that edits files.
 
-mod common;
+use crate::common;
 #[allow(dead_code)]
-#[path = "common/agent.rs"]
+#[path = "../common/agent.rs"]
 mod rig;
 
 use gpui_kit::{Entity, Modifiers, TestAppContext, px};

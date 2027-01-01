@@ -1,6 +1,6 @@
 //! The overview lane: 12 px wide, a press on a mark goes there, typos have a wave and no mark.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::component::input::Position;

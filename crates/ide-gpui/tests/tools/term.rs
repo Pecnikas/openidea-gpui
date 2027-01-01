@@ -1,6 +1,6 @@
 //! The terminal against a real shell started by the host, and the view on its own.
 
-mod common;
+use crate::common;
 
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::vte::ansi::{Color, NamedColor};

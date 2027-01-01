@@ -1,7 +1,7 @@
 //! Rearrange Code in the editor: the action on TypeScript, TSX, JavaScript, JSX and Python files as one undo step,
 //! and the Actions on Save option.
 
-mod common;
+use crate::common;
 
 use common::{Rig, UNDO, rig_prepared};
 use gpui_kit::TestAppContext;

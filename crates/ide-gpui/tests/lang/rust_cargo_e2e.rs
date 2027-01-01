@@ -2,7 +2,7 @@
 //! Cargo form (features, backtrace), gutter tests and Rerun Failed with cargo-nextest as the test runner, and the
 //! gutter of a doctest and of a criterion benchmark. Real `cargo` and `cargo-nextest` on `PATH`.
 //!
-//! `cargo test -p ide-gpui --test rust_cargo_e2e -- --ignored --nocapture`
+//! `cargo test -p ide-gpui --test lang rust_cargo_e2e:: -- --ignored --nocapture`
 
 use ide_core::IdeEvent;
 use ide_gpui::testing::testtree::{CargoParser, Counts, Results, rerun_failed};
@@ -136,7 +136,12 @@ async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
     let own = ["RUST_BACKTRACE", "NEXTEST_PROFILE"];
     if own.iter().any(|name| std::env::var_os(name).is_some()) {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "cargo_form_and_nextest_runs_of_the_rust_fixture", "--ignored", "--nocapture"])
+            .args([
+                "--exact",
+                "rust_cargo_e2e::cargo_form_and_nextest_runs_of_the_rust_fixture",
+                "--ignored",
+                "--nocapture",
+            ])
             .env_remove(own[0])
             .env_remove(own[1])
             .status()

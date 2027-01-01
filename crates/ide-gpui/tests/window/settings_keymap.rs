@@ -1,7 +1,7 @@
 //! Settings › Keymap: a rebinding moves the action to the new key at once after Apply, an existing
 //! shortcut asks before it is taken, and Reset to Default brings the original key back.
 
-mod common;
+use crate::common;
 
 use gpui_kit::{Action, AppContext as _, Entity, TestAppContext};
 use ide_gpui::config::settings::keymap::{KeymapView, keystroke_to_web, web_to_gpui};

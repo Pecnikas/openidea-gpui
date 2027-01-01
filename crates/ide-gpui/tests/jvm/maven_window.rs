@@ -1,6 +1,6 @@
 //! The Maven tool window over the POMs of a project, and the banner that offers to load a changed build file.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;
@@ -187,7 +187,7 @@ fn a_module_entry_leads_to_the_pom_of_the_module(cx: &mut TestAppContext) {
     rig.until("the module's POM", |cx| open(cx, &root.join("app/pom.xml")));
 }
 
-/// `cargo test -p ide-gpui --test maven_window -- --ignored` (needs `mvn`, a JDK and Maven Central).
+/// `cargo test -p ide-gpui --test jvm maven_window:: -- --ignored` (needs `mvn`, a JDK and Maven Central).
 #[gpui_kit::test]
 #[ignore = "runs a real Maven"]
 fn a_reload_reads_the_build_and_an_edit_makes_it_stale(cx: &mut TestAppContext) {

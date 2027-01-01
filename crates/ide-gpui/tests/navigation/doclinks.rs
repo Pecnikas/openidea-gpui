@@ -1,7 +1,7 @@
 //! Go to Declaration without a language server: addresses and paths written in the text, then the syntax tree and the
 //! project index.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::TestAppContext;

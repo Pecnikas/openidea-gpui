@@ -2,7 +2,7 @@
 //! commands appear in Find Action and edit the selection, Disable takes them away, and an IntelliJ theme imports as a
 //! theme plugin the IDE switches to.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};

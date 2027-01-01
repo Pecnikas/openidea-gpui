@@ -1,6 +1,6 @@
 //! The Android preview opens beside the file it draws and says what it lacks.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::TestAppContext;

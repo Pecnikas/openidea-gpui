@@ -1,6 +1,6 @@
 //! The quick-fix lightbulb sits where the web puts it and a click on it opens the list of fixes.
 
-mod common;
+use crate::common;
 
 use common::rig_fake;
 use gpui_kit::{Modifiers, MouseButton, TestAppContext};

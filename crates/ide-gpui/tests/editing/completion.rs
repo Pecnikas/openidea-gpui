@@ -1,6 +1,6 @@
 //! Completion popup: resolve of the selected item and commit characters, against the fake server.
 
-mod common;
+use crate::common;
 
 use common::rig_fake;
 use gpui_kit::TestAppContext;

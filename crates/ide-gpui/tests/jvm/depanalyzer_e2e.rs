@@ -2,9 +2,9 @@
 //! slf4j-api 2.0.13 while `:core` brings 1.7.36, so the tree marks the conflict; Show Conflicts Only and the search
 //! narrow it; a node opens the build script at its declaration, a catalog library at its `libs.` accessor.
 //!
-//! `cargo test -p ide-gpui --test depanalyzer_e2e -- --ignored --nocapture` (needs `gradle`, a JDK and Maven Central).
+//! `cargo test -p ide-gpui --test jvm depanalyzer_e2e:: -- --ignored --nocapture` (needs `gradle`, a JDK and Maven Central).
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;

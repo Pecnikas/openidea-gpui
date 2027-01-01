@@ -1,6 +1,6 @@
 //! Settings › Settings Sync › Sync automatically: a sync that needs the user's answer says so.
 
-mod common;
+use crate::common;
 
 use common::rig_prepared;
 use gpui_kit::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};

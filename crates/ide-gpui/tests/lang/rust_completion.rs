@@ -1,7 +1,7 @@
 //! The completion list of a Rust file against a real rust-analyzer, typed and taken with the keyboard: a type that is
 //! not imported yet brings its `use`, and postfix templates, derives and macros are inserted as rustc reads them.
 
-mod common;
+use crate::common;
 
 use common::Rig;
 use gpui_kit::component::input::{EditorState, Position};

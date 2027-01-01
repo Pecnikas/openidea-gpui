@@ -1,6 +1,6 @@
 //! Go to Declaration on Java names in Spring bean XML: a class segment opens the class, a package segment its folder.
 
-mod common;
+use crate::common;
 
 use gpui_kit::TestAppContext;
 use gpui_kit::component::input::{GoToDefinition, Position};

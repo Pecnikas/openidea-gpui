@@ -1,6 +1,6 @@
 //! The header of a tool window: the Options menu, double click maximizes, middle click hides.
 
-mod common;
+use crate::common;
 
 use common::rig;
 use gpui_kit::{Focusable as _, Modifiers, MouseButton, MouseDownEvent, TestAppContext, point, px};

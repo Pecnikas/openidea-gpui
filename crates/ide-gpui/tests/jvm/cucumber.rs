@@ -1,6 +1,6 @@
 //! Cucumber steps in `.feature` files and their definitions in scripts.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};

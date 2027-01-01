@@ -1,6 +1,6 @@
 //! A language server's `window/showDocument` (sourcekit-lsp's Expand Macro) opens the file with the range selected.
 
-mod common;
+use crate::common;
 
 use common::{rig_fake, rig_with};
 use gpui_kit::{Focusable as _, TestAppContext};

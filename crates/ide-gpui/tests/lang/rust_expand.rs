@@ -1,7 +1,7 @@
 //! Expand Macros in File and in Module with a real cargo-expand: the file's module in a read-only tab, unsaved text
 //! included, a test module through its test build, and what is said when cargo cannot expand it.
 
-mod common;
+use crate::common;
 
 use common::Rig;
 use gpui_kit::component::input::Position;

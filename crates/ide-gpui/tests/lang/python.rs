@@ -6,9 +6,9 @@
 //! the Plots tool window and New Python Project.
 //!
 //! Needs `python3` (with `venv`, `pytest` and `debugpy`), `uv`, and `basedpyright-langserver` on PATH; the tests that use them are ignored by default:
-//! `cargo test -p ide-gpui --test python -- --ignored --test-threads 1`.
+//! `cargo test -p ide-gpui --test lang python:: -- --ignored --test-threads 1`.
 
-mod common;
+use crate::common;
 
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
