@@ -24,8 +24,8 @@ use syntax::{PUNCTUATION, syntax};
 pub const UI_FONT: &str = "Inter";
 /// The family of the bundled italic face of Inter (the static Inter files have none, and the text system draws no slant of its own).
 pub const UI_ITALIC_FONT: &str = "Inter Variable";
-/// The family the editor and terminal use.
-pub const CODE_FONT: &str = "JetBrains Mono";
+/// The family of code unless the user chose another: [`code_family`] has the one in effect.
+const CODE_FONT: &str = "JetBrains Mono";
 
 /// OpenType features of the code font: `->`, `::` and `..` stay separate glyphs unless the user turned ligatures on.
 pub fn code_features(ligatures: bool) -> FontFeatures {
@@ -74,6 +74,16 @@ pub const CODE_FONT_SIZES: std::ops::RangeInclusive<f32> = 6.0..=72.0;
 /// The editor font family and size in effect (`editor.fontFamily`, `editor.fontSize`); UI thread only.
 pub fn code_font() -> (gpui_kit::SharedString, f32) {
     CODE_FONT_IN_USE.with_borrow(Clone::clone)
+}
+
+/// The font family of code in effect, for code outside the editor too; UI thread only.
+pub fn code_family() -> gpui_kit::SharedString {
+    code_font().0
+}
+
+/// The family that `editor.fontFamily` stands for while it is empty, for the list of fonts in the settings.
+pub fn default_code_family() -> &'static str {
+    CODE_FONT
 }
 
 /// The range of `editor.lineSpacing` above 0.
@@ -1316,5 +1326,18 @@ mod tests {
                 assert_eq!(color(call), Some(h(plain)), "{call} has the default colour");
             }
         }
+    }
+
+    #[gpui_kit::test]
+    fn code_outside_the_editor_has_the_font_of_the_settings(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(|cx| {
+            let mut settings = ide_core::settings::Settings::default();
+            settings.editor.font_family = "Fira Code".into();
+            set_ui_font(&Setting::from_settings(&settings), cx);
+            assert_eq!(code_family().as_ref(), "Fira Code");
+            settings.editor.font_family = String::new();
+            set_ui_font(&Setting::from_settings(&settings), cx);
+            assert_eq!(code_family().as_ref(), default_code_family());
+        });
     }
 }

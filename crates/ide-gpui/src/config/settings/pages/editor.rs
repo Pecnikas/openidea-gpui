@@ -108,7 +108,7 @@ fn schemes(cx: &App) -> Vec<(gpui_kit::SharedString, gpui_kit::SharedString)> {
 
 pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
     let font = crate::backend::Backend::settings(cx).map(|s| s.editor.font_family).unwrap_or_default();
-    let fonts = super::font_families(cx, &[crate::ui::theme::CODE_FONT, &font]);
+    let fonts = super::font_families(cx, &[crate::ui::theme::default_code_family(), &font]);
     vec![
         PageSpec::new("editor.general", groups::EDITOR, "General")
             .order(0)

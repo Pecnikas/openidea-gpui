@@ -1315,7 +1315,7 @@ impl Browser {
                         let line = l.replace('\t', "    ");
                         div().whitespace_nowrap().child(if line.is_empty() { " ".to_owned() } else { line })
                     });
-                    d.overflow_x_scroll().p_2().font_family(theme::CODE_FONT).children(lines)
+                    d.overflow_x_scroll().p_2().font_family(theme::code_family()).children(lines)
                 }
             }
             .into_any_element();

@@ -401,7 +401,7 @@ impl QuickDoc {
                     Block::Code(_, t) => div()
                         .pr_12()
                         .pb_1()
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_family())
                         .text_size(px(12.))
                         .whitespace_nowrap()
                         .children(
@@ -454,7 +454,7 @@ impl QuickDoc {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .font_family(theme::CODE_FONT)
+                                .font_family(theme::code_family())
                                 .text_size(px(12.))
                                 .child(statement),
                         )

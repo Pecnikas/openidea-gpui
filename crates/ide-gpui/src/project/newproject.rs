@@ -611,7 +611,7 @@ impl Render for NewProjectDialog {
                     div()
                         .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_family())
                         .children(self.progress.iter().rev().take(4).rev().map(|l| div().child(l.clone()))),
                 )
             });
