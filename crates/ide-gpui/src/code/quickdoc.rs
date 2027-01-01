@@ -1,6 +1,6 @@
 //! Quick documentation (F1, ctrl-J): the hover answer in a window of its own. The first press shows it above the caret and it
 //! closes when the caret moves or on Escape; a second press pins it, and a pinned window stays while the caret moves and the
-//! text is edited until its close button is pressed (the web moves it to the Documentation tool window the same way). A pinned
+//! text is edited until its close button is pressed. A pinned
 //! window asks again at the new caret after the hover delay and shows the answer in place of the old one.
 //! A link of Go documentation and a type name in a Go signature lead to that symbol's documentation in the same window
 //! (`godoc`); Back returns, and cmd-click opens the link in the browser.
@@ -61,8 +61,7 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
     out
 }
 
-/// What clangd's hover says a macro expands to: the code after the `// Expands to` line of its code block (web:
-/// `macroExpansion`).
+/// What clangd's hover says a macro expands to: the code after the `// Expands to` line of its code block.
 pub fn macro_expansion(blocks: &[Block]) -> Option<String> {
     blocks.iter().find_map(|b| {
         let Block::Code(_, code) = b else { return None };

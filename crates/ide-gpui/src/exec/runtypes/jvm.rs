@@ -107,8 +107,8 @@ fn test_kind(q: &Params) -> &str {
     }
 }
 
-/// JUnit (and Kotest) tests of a module through its Gradle or Maven build: all, a package, a class, a method or
-/// class patterns (`junitType.ts`). The command line is the build's own, so the test tree and Rerun Failed work.
+/// JUnit (and Kotest) tests of a module through its Gradle or Maven build: all, a package, a class, a method or class
+/// patterns. The command line is the build's own, so the test tree and Rerun Failed work.
 fn junit_line(q: &Params) -> Line {
     let maven = p(q, "runner") == "maven";
     let (class, method, package) = (p(q, "className").trim(), p(q, "methodName").trim(), p(q, "packageName").trim());

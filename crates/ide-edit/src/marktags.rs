@@ -1,4 +1,4 @@
-//! Matching tags of HTML, XML and the templates built on them (`linkedTags.ts` of the web editor): renaming one tag
+//! Matching tags of HTML, XML and the templates built on them: renaming one tag
 //! of a pair renames the other. The pair is looked up in the text before the edit, so it is found whatever was typed,
 //! and a name that was deleted completely comes back in both tags.
 

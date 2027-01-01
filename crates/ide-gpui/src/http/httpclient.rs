@@ -1,4 +1,4 @@
-//! HTTP Client (`features/http-client`): a play icon on each request of an `.http` file sends it; the response
+//! HTTP Client: a play icon on each request of an `.http` file sends it; the response
 //! opens in an editor tab with its status, headers and body. The environment (`http-client.env.json`) chosen in
 //! the tab or with Select HTTP Environment fills the `{{variables}}`; the history keeps every exchange that ran no
 //! script. The play icon of a `run` line sends the requests it names, one after the other. What the tab shows can

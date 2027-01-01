@@ -1,8 +1,8 @@
-//! Code › Inspect Code (`features/analysis/inspect.ts`, `InspectionView.tsx`): the language servers' diagnostics over a
+//! Code › Inspect Code: the language servers' diagnostics over a
 //! scope in the Inspection Results tool window, grouped by severity, inspection and file. A double-click or Enter opens a
 //! problem, ⌥⏎ shows its quick fixes in the editor, and Apply Fix uses the quick fix of every problem under the selected
 //! row (one problem, a file or a whole inspection). Run Inspection by Name keeps one inspection; Code Cleanup
-//! (`cleanup.ts`) applies the fix-all and organize imports of the file in front as one edit.
+//! applies the fix-all and organize imports of the file in front as one edit.
 
 use crate::backend::Backend;
 use crate::code::lsp::Intel;
@@ -128,7 +128,7 @@ pub fn scope_choices(root: &Path, active: Option<&Path>, in_repo: bool) -> Vec<S
     out
 }
 
-/// Hints count as weak warnings, as the web groups them.
+/// Hints count as weak warnings.
 fn level(severity: Severity) -> Severity {
     if severity == Severity::Hint { Severity::Info } else { severity }
 }
@@ -616,7 +616,6 @@ fn choose_by_name_in(ws: &mut Workspace, mask: String, window: &mut Window, cx: 
     ws.quick().update(cx, |q, cx| q.pick("Run Inspection by Name".to_owned(), items, window, cx));
 }
 
-/// Code › Code Cleanup: the file in front gets its servers' safe fixes as one undo step.
 /// Code › Configure Current File Analysis…: the highlighting level of the active editor.
 pub fn configure_current_file(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
     use crate::edit::editor::Highlighting;
@@ -647,6 +646,7 @@ pub fn configure_current_file(ws: &mut Workspace, window: &mut Window, cx: &mut 
     });
 }
 
+/// Code › Code Cleanup: the file in front gets its servers' safe fixes as one undo step.
 pub fn cleanup_current(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
     let Some(view) = ws.active_editor(cx) else { return };
     view.update(cx, |v, cx| {

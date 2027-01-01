@@ -8,6 +8,7 @@ use crate::code::lsp::{Intel, IntelEvent};
 use crate::database::db::Node;
 use crate::database::sqlstrings::Catalog;
 use crate::edit::editor::DocView;
+use crate::lang::jvm::line_item;
 use crate::navigate::quick::{Item, ItemRun};
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::prompt::Level;
@@ -127,7 +128,11 @@ pub fn related(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView
             _ => view.intel.update(cx, |i, cx| {
                 let intel = cx.weak_entity();
                 let databases = databases.iter().map(|d| database_item(d, &intel));
-                i.pick_items("Related Symbol", migrations.iter().map(item).chain(databases).collect(), cx)
+                i.pick_items(
+                    "Related Symbol",
+                    migrations.iter().map(|m| line_item(&m.path, &m.text, m.pos)).chain(databases).collect(),
+                    cx,
+                )
             }),
         },
         window,
@@ -183,19 +188,6 @@ fn database_item(shown: &Shown, intel: &WeakEntity<Intel>) -> Item {
         run: Some(ItemRun::new(move |_, cx| {
             intel.update(cx, |_, cx| cx.emit(IntelEvent::ShowInDatabase(node.clone()))).ok();
         })),
-        pinned: false,
-    }
-}
-
-fn item(migration: &JooqMigration) -> Item {
-    let path = migration.path.to_path_buf();
-    Item {
-        label: path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-        detail: migration.text.clone(),
-        path,
-        pos: Some(migration.pos),
-        find: None,
-        run: None,
         pinned: false,
     }
 }

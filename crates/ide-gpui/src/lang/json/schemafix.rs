@@ -10,6 +10,7 @@ use gpui_kit::*;
 use ide_edit::literals::SYNTAX;
 use ide_edit::snippet;
 use ide_lsp::types::CompletionItem;
+use ide_text::{line_end, line_start};
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
@@ -70,7 +71,7 @@ fn quoted(name: &str) -> String {
 }
 
 fn line_indent(text: &str, at: usize) -> &str {
-    let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..];
+    let line = &text[line_start(text, at)..];
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
 }
 
@@ -311,11 +312,11 @@ fn yaml_place(text: &str, root: Node<'_>, at: Range<usize>) -> Option<Place> {
     }
     let pairs = named_children(mapping, "block_mapping_pair");
     let (first, last) = (pairs.first()?, pairs.last()?);
-    let line = text[..first.start_byte()].rfind('\n').map_or(0, |i| i + 1);
+    let line = line_start(text, first.start_byte());
     let indent: String =
         text[line..first.start_byte()].chars().map(|c| if c.is_whitespace() { c } else { ' ' }).collect();
     let content = text[..last.end_byte()].trim_end().len();
-    let rest = &text[content..text[content..].find('\n').map_or(text.len(), |i| content + i)];
+    let rest = &text[content..line_end(text, content)];
     // The comment of the last line stays on it.
     let end = if rest.trim_start().starts_with('#') { content + rest.trim_end().len() } else { content };
     let item = mapping.parent().and_then(|n| n.parent()).is_some_and(|n| n.kind() == "block_sequence_item");
