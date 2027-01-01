@@ -234,7 +234,7 @@ pub fn rig_opened(
     prepare(&project);
     let base = dir.path().to_path_buf();
     if decided {
-        ide_gpui::app::trust::record_restricted(&Dirs::under(&base).data, &project);
+        ide_gpui::shell::entry::trust::record_restricted(&Dirs::under(&base).data, &project);
     }
     let start = project.clone();
     let (handle, ws) = cx.update(|cx| {

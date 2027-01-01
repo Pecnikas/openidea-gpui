@@ -4,11 +4,11 @@
 
 use crate::code::lsp::{Intel, Provider, offset_of, pos_at};
 use crate::edit::editor::DocView;
-use crate::edit::literals::SYNTAX;
-use crate::edit::snippets::snippet;
 use crate::lang::py::pyintent::stamp;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
+use ide_edit::literals::SYNTAX;
+use ide_edit::snippet;
 use ide_lsp::types::CompletionItem;
 use ide_text::{line_end, line_start};
 use std::collections::{BTreeMap, HashSet};

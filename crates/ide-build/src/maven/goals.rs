@@ -74,8 +74,6 @@ pub(crate) fn newest_local_plugin(
     })
 }
 
-// ---------------------------------------------------------------- plugins
-
 /// `maven-clean-plugin` → `clean`, `spring-boot-maven-plugin` → `spring-boot`.
 pub fn goal_prefix(artifact_id: &str) -> String {
     if let Some(p) = artifact_id.strip_prefix("maven-").and_then(|r| r.strip_suffix("-plugin")) {

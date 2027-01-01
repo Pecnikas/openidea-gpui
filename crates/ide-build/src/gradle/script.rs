@@ -124,7 +124,7 @@ pub(super) fn statements(line: &str) -> Vec<&str> {
     let mut start = 0;
     let mut index = 0;
     while index < line.len() {
-        let c = line[index..].chars().next().unwrap();
+        let Some(c) = line[index..].chars().next() else { break };
         if c == '"' || c == '\'' {
             index += literal(&line[index..]).map_or(line.len() - index, |(_, used)| used);
             continue;
@@ -373,7 +373,7 @@ fn code_words(text: &str) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
     let mut index = 0;
     while index < text.len() {
-        let c = text[index..].chars().next().unwrap();
+        let Some(c) = text[index..].chars().next() else { break };
         if c == '"' || c == '\'' {
             index += literal(&text[index..]).map_or(text.len() - index, |(_, used)| used);
         } else if c.is_alphabetic() || c == '_' {
@@ -457,7 +457,7 @@ fn map_entries(inner: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let (mut start, mut depth, mut index) = (0, 0usize, 0);
     while index < inner.len() {
-        let c = inner[index..].chars().next().unwrap();
+        let Some(c) = inner[index..].chars().next() else { break };
         match c {
             '"' | '\'' => {
                 index += literal(&inner[index..]).map_or(inner.len() - index, |(_, used)| used);

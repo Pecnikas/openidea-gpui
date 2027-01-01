@@ -286,7 +286,7 @@ fn sync_gradle_model_locked(
     }
     let mut isolated_failed = false;
     // No report with Isolated Projects kept (a Gradle too old for the script, a build that disables
-    // `tasks`, a violation of its own, a broken build): read it with Isolated Projects off, as before.
+    // `tasks`, a violation of its own, a broken build): read it with Isolated Projects off.
     // Remembered until the build files change, so a failing build pays for the second run once.
     if isolated && !known_failing && (!out.success || parse_reported_projects(&out.text).is_empty()) {
         isolated_failed = !unavailable.get();

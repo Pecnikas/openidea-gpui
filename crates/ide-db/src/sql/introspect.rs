@@ -2,6 +2,12 @@
 
 use super::{qualified, quote_ident, quote_literal};
 use crate::source::DbDriver;
+use ide_core::{IdeError, IdeResult};
+
+/// These answer through driver metadata and commands, not through a query of a catalog.
+fn no_catalog_sql(driver: DbDriver) -> IdeError {
+    IdeError::internal(format!("{driver:?} has no catalog to query with SQL"))
+}
 
 /// PostgreSQL databases one can connect to; template databases only with `templates`.
 pub fn databases(templates: bool) -> &'static str {
@@ -20,10 +26,9 @@ pub fn sqlserver_databases() -> &'static str {
     "SELECT name FROM sys.databases WHERE state = 0 AND HAS_DBACCESS(name) = 1 ORDER BY name"
 }
 
-pub fn schemas(driver: DbDriver, system: bool) -> &'static str {
-    match driver {
-        DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
-        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
+pub fn schemas(driver: DbDriver, system: bool) -> IdeResult<&'static str> {
+    Ok(match driver {
+        DbDriver::Jdbc | DbDriver::Mongodb => return Err(no_catalog_sql(driver)),
         DbDriver::Sqlite => "SELECT name FROM pragma_database_list WHERE name <> 'temp' ORDER BY seq",
         DbDriver::Clickhouse if system => "SELECT name FROM system.databases ORDER BY name",
         DbDriver::Clickhouse => {
@@ -62,16 +67,15 @@ pub fn schemas(driver: DbDriver, system: bool) -> &'static str {
             "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA \
              WHERE SCHEMA_NAME NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest') ORDER BY 1"
         }
-    }
+    })
 }
 
 /// Rows: `name, kind, comment` where kind is `table`, `view` or `materialized view`; PostgreSQL
 /// also has `foreign table` and adds the parent partitioned table of a declarative partition as
 /// `schema.name` (else `NULL`).
-pub fn tables(driver: DbDriver, schema: &str) -> String {
-    match driver {
-        DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
-        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
+pub fn tables(driver: DbDriver, schema: &str) -> IdeResult<String> {
+    Ok(match driver {
+        DbDriver::Jdbc | DbDriver::Mongodb => return Err(no_catalog_sql(driver)),
         DbDriver::Clickhouse => format!(
             "SELECT name, CASE engine WHEN 'View' THEN 'view' WHEN 'MaterializedView' THEN 'materialized view' \
              WHEN 'WindowView' THEN 'view' ELSE 'table' END, comment FROM system.tables \
@@ -120,7 +124,7 @@ pub fn tables(driver: DbDriver, schema: &str) -> String {
              WHERE t.TABLE_SCHEMA = {} ORDER BY 1",
             quote_literal(driver, schema)
         ),
-    }
+    })
 }
 
 /// A Snowflake column type with its size, from `information_schema.columns`.
@@ -160,11 +164,10 @@ pub(crate) fn table_sizes(driver: DbDriver, schema: &str) -> Option<String> {
 /// Rows: `name, type, nullable (YES/NO or 0/1), default, is_pk (0/1)`, and the column's
 /// comment on the engines that keep one (PostgreSQL, MySQL, Oracle, ClickHouse). SQL Server adds,
 /// after an empty comment, the name of the default's constraint.
-pub fn columns(driver: DbDriver, schema: &str, table: &str) -> String {
+pub fn columns(driver: DbDriver, schema: &str, table: &str) -> IdeResult<String> {
     let (s, t) = (quote_literal(driver, schema), quote_literal(driver, table));
-    match driver {
-        DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
-        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
+    Ok(match driver {
+        DbDriver::Jdbc | DbDriver::Mongodb => return Err(no_catalog_sql(driver)),
         DbDriver::Clickhouse => format!(
             "SELECT name, type, CASE WHEN startsWith(type, 'Nullable(') \
              OR startsWith(type, 'LowCardinality(Nullable(') THEN 'YES' ELSE 'NO' END, \
@@ -222,7 +225,7 @@ pub fn columns(driver: DbDriver, schema: &str, table: &str) -> String {
              ON k.column_name = c.column_name \
              WHERE c.owner = {s} AND c.table_name = {t} ORDER BY c.column_id"
         ),
-    }
+    })
 }
 
 /// One row, one column: the table's comment (`NULL` or empty for none). `None` for the
@@ -276,11 +279,10 @@ pub fn table_properties(driver: DbDriver, schema: &str, table: &str) -> Option<S
 // Key columns are paired from one series up to `max_index_keys` (the server's INDEX_MAX_KEYS, the
 // most columns an index or key has): unlike a series per catalog row, it lets the planner find the
 // table's rows through the catalog's index first.
-pub fn indexes(driver: DbDriver, schema: &str, table: &str) -> String {
+pub fn indexes(driver: DbDriver, schema: &str, table: &str) -> IdeResult<String> {
     let (s, t) = (quote_literal(driver, schema), quote_literal(driver, table));
-    match driver {
-        DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
-        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
+    Ok(match driver {
+        DbDriver::Jdbc | DbDriver::Mongodb => return Err(no_catalog_sql(driver)),
         DbDriver::Clickhouse => format!(
             "SELECT * FROM (SELECT 'PRIMARY KEY' AS index_name, 0 AS is_unique, primary_key AS expression \
              FROM system.tables WHERE database = {s} AND name = {t} AND primary_key != '' \
@@ -325,7 +327,7 @@ pub fn indexes(driver: DbDriver, schema: &str, table: &str) -> String {
              ON ic.index_owner = i.owner AND ic.index_name = i.index_name \
              WHERE i.owner = {s} AND i.table_name = {t} ORDER BY i.index_name, ic.column_position"
         ),
-    }
+    })
 }
 
 /// Which schemas a [`completion_columns`] query reads.
@@ -350,10 +352,9 @@ fn schema_list(driver: DbDriver, names: &[&str]) -> String {
 
 /// Rows: `schema, table, kind (as in [`tables`]), column, type, nullable (YES/NO), is_pk (0/1), has_default (0/1)`
 /// for SQL completion, grouped by table in column order.
-pub fn completion_columns(driver: DbDriver, scope: CompletionScope) -> String {
+pub fn completion_columns(driver: DbDriver, scope: CompletionScope) -> IdeResult<String> {
     let (query, schema, order) = match driver {
-        DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
-        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
+        DbDriver::Jdbc | DbDriver::Mongodb => return Err(no_catalog_sql(driver)),
         DbDriver::Clickhouse => (
             "SELECT c.database, c.table, CASE t.engine WHEN 'View' THEN 'view' \
              WHEN 'MaterializedView' THEN 'materialized view' WHEN 'WindowView' THEN 'view' ELSE 'table' END, \
@@ -459,16 +460,15 @@ pub fn completion_columns(driver: DbDriver, scope: CompletionScope) -> String {
         (_, DbDriver::Oracle) => format!(" FETCH FIRST {COMPLETION_ROW_CAP} ROWS ONLY"),
         _ => format!(" LIMIT {COMPLETION_ROW_CAP}"),
     };
-    format!("{query}{filter} ORDER BY {order}{cap}")
+    Ok(format!("{query}{filter} ORDER BY {order}{cap}"))
 }
 
 /// Rows: `schema, table, constraint, column, ref schema, ref table, ref column`
 /// (one row per column pair, in key order). SQLite leaves the ref column NULL
 /// when the key references the primary key implicitly.
-pub fn foreign_keys(driver: DbDriver) -> &'static str {
-    match driver {
-        DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
-        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
+pub fn foreign_keys(driver: DbDriver) -> IdeResult<&'static str> {
+    Ok(match driver {
+        DbDriver::Jdbc | DbDriver::Mongodb => return Err(no_catalog_sql(driver)),
         DbDriver::Clickhouse => "SELECT '', '', '', '', '', '', '' WHERE 0",
         DbDriver::Snowflake => "SELECT '', '', '', '', '', '', '' WHERE 1 = 0",
         DbDriver::Sqlite => {
@@ -516,7 +516,7 @@ pub fn foreign_keys(driver: DbDriver) -> &'static str {
              'GSMADMIN_INTERNAL', 'LBACSYS', 'MDDATA', 'MDSYS', 'OLAPSYS', 'OUTLN', 'SYS', 'SYSTEM', 'XDB', 'XS$NULL') \
              ORDER BY 1, 2, 3, col.position FETCH FIRST 20000 ROWS ONLY"
         }
-    }
+    })
 }
 
 /// Restrict both ends of JOIN suggestions before the catalog row cap.
@@ -532,12 +532,11 @@ pub(crate) fn mysql_completion_foreign_keys(names: &[&str]) -> String {
 }
 
 /// [`foreign_keys`] rows of one table.
-pub fn table_foreign_keys(driver: DbDriver, schema: &str, table: &str) -> String {
+pub fn table_foreign_keys(driver: DbDriver, schema: &str, table: &str) -> IdeResult<String> {
     let (s, t) = (quote_literal(driver, schema), quote_literal(driver, table));
-    match driver {
-        DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
-        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
-        DbDriver::Clickhouse | DbDriver::Snowflake => foreign_keys(driver).to_owned(),
+    Ok(match driver {
+        DbDriver::Jdbc | DbDriver::Mongodb => return Err(no_catalog_sql(driver)),
+        DbDriver::Clickhouse | DbDriver::Snowflake => foreign_keys(driver)?.to_owned(),
         DbDriver::Sqlite => format!(
             "SELECT {s}, {t}, f.id, f.\"from\", {s}, f.\"table\", COALESCE(f.\"to\", \
              (SELECT p.name FROM pragma_table_info(f.\"table\", {s}) p WHERE p.pk = f.seq + 1)) \
@@ -561,7 +560,7 @@ pub fn table_foreign_keys(driver: DbDriver, schema: &str, table: &str) -> String
         DbDriver::Oracle => format!(
             "SELECT con.owner, con.table_name, con.constraint_name, col.column_name,              rcon.owner, rcon.table_name, rcol.column_name              FROM all_constraints con              JOIN all_cons_columns col ON col.owner = con.owner AND col.table_name = con.table_name              AND col.constraint_name = con.constraint_name              JOIN all_constraints rcon ON rcon.owner = con.r_owner AND rcon.constraint_name = con.r_constraint_name              JOIN all_cons_columns rcol ON rcol.owner = rcon.owner AND rcol.table_name = rcon.table_name              AND rcol.constraint_name = rcon.constraint_name              WHERE con.constraint_type = 'R' AND con.owner = {s} AND con.table_name = {t}              ORDER BY con.constraint_name, col.position"
         ),
-    }
+    })
 }
 
 /// The schema unqualified names resolve to (`None`: always `main`).
@@ -593,11 +592,10 @@ pub fn use_schema(driver: DbDriver, schema: &str) -> Option<String> {
 }
 
 /// Rows: `name, timing, events` of the triggers of a table (SQLite: `name, sql`).
-pub fn triggers(driver: DbDriver, schema: &str, table: &str) -> String {
+pub fn triggers(driver: DbDriver, schema: &str, table: &str) -> IdeResult<String> {
     let (s, t) = (quote_literal(driver, schema), quote_literal(driver, table));
-    match driver {
-        DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
-        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
+    Ok(match driver {
+        DbDriver::Jdbc | DbDriver::Mongodb => return Err(no_catalog_sql(driver)),
         DbDriver::Clickhouse => "SELECT '', '', '' WHERE 0".to_owned(),
         DbDriver::Snowflake => "SELECT '', '', '' WHERE 1 = 0".to_owned(),
         DbDriver::Sqlite => format!(
@@ -628,7 +626,7 @@ pub fn triggers(driver: DbDriver, schema: &str, table: &str) -> String {
              lower(replace(triggering_event, ' OR ', ',')) \
              FROM all_triggers WHERE owner = {s} AND table_name = {t} ORDER BY 1"
         ),
-    }
+    })
 }
 
 /// `grantee, grantor, privilege, grantable` rows of `table`'s object privileges, for the
