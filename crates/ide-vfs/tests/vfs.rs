@@ -231,6 +231,104 @@ fn file_operations() {
     assert_eq!(delete_permanently(&r.join("tree-copy")).unwrap_err().kind, ErrorKind::NotFound);
 }
 
+#[test]
+fn a_rename_never_replaces_a_file_whose_name_differs_only_in_case() {
+    let (_t, r) = root();
+    write(&r.join("dir/a.txt"), "lower");
+    if r.join("dir/A.txt").exists() {
+        return; // This disk has one name for both.
+    }
+    write(&r.join("dir/A.txt"), "upper");
+    let error = rename(&r.join("dir/a.txt"), &r.join("dir/A.txt")).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::AlreadyExists);
+    assert_eq!(fs::read_to_string(r.join("dir/a.txt")).unwrap(), "lower");
+    assert_eq!(fs::read_to_string(r.join("dir/A.txt")).unwrap(), "upper");
+
+    // Through a link to its folder the path names the file itself: nothing is in the way.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(r.join("dir"), r.join("linked")).unwrap();
+        rename(&r.join("dir/a.txt"), &r.join("linked/a.txt")).unwrap();
+        assert_eq!(fs::read_to_string(r.join("dir/a.txt")).unwrap(), "lower");
+        assert!(rename(&r.join("dir/a.txt"), &r.join("linked/A.txt")).is_err());
+    }
+}
+
+#[test]
+fn a_folder_renamed_into_itself_stays_as_it_was() {
+    let (_t, r) = root();
+    write(&r.join("tree/nested/one.txt"), "1");
+    assert!(rename(&r.join("tree"), &r.join("tree/nested/tree")).is_err());
+    assert_eq!(fs::read_to_string(r.join("tree/nested/one.txt")).unwrap(), "1");
+    assert!(!r.join("tree/nested/tree").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_copied_folder_has_the_links_of_the_original() {
+    let (_t, r) = root();
+    write(&r.join("tree/real.txt"), "text");
+    std::os::unix::fs::symlink("real.txt", r.join("tree/link")).unwrap();
+    std::os::unix::fs::symlink("nowhere", r.join("tree/broken")).unwrap();
+    copy(&r.join("tree"), &r.join("copied")).unwrap();
+    assert_eq!(fs::read_link(r.join("copied/link")).unwrap(), Path::new("real.txt"));
+    assert_eq!(fs::read_link(r.join("copied/broken")).unwrap(), Path::new("nowhere"));
+    copy(&r.join("tree/link"), &r.join("one")).unwrap();
+    assert!(r.join("one").symlink_metadata().unwrap().file_type().is_symlink());
+}
+
+#[test]
+fn every_item_inside_a_folder_is_counted() {
+    let (_t, r) = root();
+    write(&r.join("tree/one.txt"), "1");
+    write(&r.join("tree/a/two.txt"), "2");
+    write(&r.join("tree/a/b/three.txt"), "3");
+    let cancel = Default::default();
+    assert_eq!(count_items(&r.join("tree"), &cancel).unwrap(), 5);
+    assert_eq!(count_items(&r.join("tree/one.txt"), &cancel).unwrap(), 0);
+    cancel.cancel();
+    assert_eq!(count_items(&r.join("tree"), &cancel).unwrap_err().kind, ErrorKind::Cancelled);
+}
+
+#[test]
+fn a_writable_file_made_writable_again_stays_writable() {
+    let (_t, r) = root();
+    let file = r.join("a.txt");
+    fs::write(&file, "").unwrap();
+    for writable in [true, true, false, false, true] {
+        set_writable(&file, writable).unwrap();
+        assert_eq!(fs::metadata(&file).unwrap().permissions().readonly(), !writable);
+    }
+}
+
+#[test]
+fn a_write_returns_the_time_the_file_then_has() {
+    let (_t, r) = root();
+    let file = r.join("a.txt");
+    for write in [write_atomic, write_atomic_unsynced, write_atomic_strict, save_file] {
+        let returned = write(&file, b"text").unwrap();
+        assert_eq!(returned, load_text(&file).unwrap().mtime_ms);
+        assert!(returned > 1.0);
+    }
+}
+
+#[test]
+fn a_file_read_as_an_encoding_loses_only_the_mark_of_that_encoding() {
+    let (_t, r) = root();
+    let file = r.join("a.txt");
+    let marked = [&[0xEF, 0xBB, 0xBF][..], "é".as_bytes()].concat();
+    fs::write(&file, &marked).unwrap();
+    let utf8 = load_text_as(&file, "utf-8").unwrap();
+    assert_eq!((utf8.text.as_str(), utf8.has_bom), ("é", true));
+    // Saved as read, the file is the same again.
+    save_text(&file, &utf8.text, &utf8.encoding, utf8.has_bom).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), marked);
+    let latin = load_text_as(&file, "windows-1252").unwrap();
+    assert_eq!((latin.text.as_str(), latin.has_bom), ("ï»¿Ã©", false));
+    save_text(&file, &latin.text, &latin.encoding, latin.has_bom).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), marked);
+}
+
 /// Another name of the same file (a hard link, a symlink to it) is another entry: a rename onto it would replace it.
 #[test]
 fn a_rename_onto_another_name_of_its_file_is_refused() {
