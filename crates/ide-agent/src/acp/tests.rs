@@ -4,8 +4,8 @@
 use super::normalize::{Normalizer, base64};
 use super::*;
 use crate::conversation::Conversation;
+use crate::conversation::timeline::Timeline;
 use crate::model::{AgentEntry, AgentSubagentStatus, AgentToolStatus};
-use crate::timeline::Timeline;
 use ide_core::IpcPath;
 use ide_jsonrpc::Framing;
 use std::time::Duration;
@@ -195,7 +195,7 @@ async fn discovery_reads_effort_and_fast_from_session_new_then_stops_the_agent()
     let agent = Arc::new(DiscoveryAgent::default());
     let tmp = tempfile::tempdir().unwrap();
     let agent_for_connector = agent.clone();
-    let connector: crate::Connector = Arc::new(move |_, _, client, _| {
+    let connector: crate::manager::hooks::Connector = Arc::new(move |_, _, client, _| {
         let (ca, cb) = tokio::io::duplex(1 << 20);
         let (car, caw) = tokio::io::split(ca);
         let (cbr, cbw) = tokio::io::split(cb);
@@ -203,8 +203,8 @@ async fn discovery_reads_effort_and_fast_from_session_new_then_stops_the_agent()
         let _ = agent_for_connector.peer.set(agent_peer);
         Ok(Peer::connect_framed(car, caw, client, Framing::Lines))
     });
-    let mgr = crate::AgentManager::with_connector(
-        crate::AgentPaths {
+    let mgr = crate::manager::AgentManager::with_connector(
+        crate::manager::AgentPaths {
             project_root: tmp.path().to_path_buf(),
             store_dir: tmp.path().join("store"),
             worktrees_dir: tmp.path().join("worktrees"),
@@ -677,7 +677,7 @@ fn opencode_children_get_cards_and_run_as_background_tasks() {
         for (method, params) in recorder.seen.lock().drain(..) {
             assert_eq!(method, "session/update");
             let update = &params["update"];
-            if update["sessionUpdate"] == crate::BACKGROUND_TASKS_UPDATE {
+            if update["sessionUpdate"] == crate::acp::openidea::BACKGROUND_TASKS_UPDATE {
                 assert_eq!(params["sessionId"], "root");
                 let tasks = update["tasks"].as_array().unwrap();
                 assert!(tasks.iter().all(|t| t["task_type"] == "local_agent"));
@@ -1064,7 +1064,7 @@ async fn junie_discovery_advertises_jetbrains_air_capabilities_and_flattens_grou
     )
     .unwrap();
     let agent_for_connector = agent.clone();
-    let connector: crate::Connector = Arc::new(move |_, _, client, _| {
+    let connector: crate::manager::hooks::Connector = Arc::new(move |_, _, client, _| {
         let (ca, cb) = tokio::io::duplex(1 << 20);
         let (car, caw) = tokio::io::split(ca);
         let (cbr, cbw) = tokio::io::split(cb);
@@ -1072,8 +1072,8 @@ async fn junie_discovery_advertises_jetbrains_air_capabilities_and_flattens_grou
         let _ = agent_for_connector.peer.set(agent_peer);
         Ok(Peer::connect_framed(car, caw, client, Framing::Lines))
     });
-    let mgr = crate::AgentManager::with_connector(
-        crate::AgentPaths {
+    let mgr = crate::manager::AgentManager::with_connector(
+        crate::manager::AgentPaths {
             project_root: tmp.path().to_path_buf(),
             store_dir: tmp.path().join("store"),
             worktrees_dir: tmp.path().join("worktrees"),

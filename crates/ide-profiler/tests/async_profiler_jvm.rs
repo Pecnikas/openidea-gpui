@@ -50,8 +50,8 @@ struct Env {
 }
 
 fn env() -> Option<Env> {
-    let java = std::env::var_os("OPENIDEA_TEST_JAVA")?;
-    std::env::var_os("ASYNC_PROFILER_HOME")?;
+    let java = ide_core::needs::variable("OPENIDEA_TEST_JAVA", "jdk")?;
+    ide_core::needs::variable("ASYNC_PROFILER_HOME", "async-profiler")?;
     Some(Env { java: java.into() })
 }
 

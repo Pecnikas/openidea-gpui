@@ -5,7 +5,7 @@ mod common;
 use common::rig_with;
 
 #[gpui_kit::test]
-#[ignore]
+#[ignore = "measurement: the time of a key in a 50,000 line file"]
 fn a_key_in_a_50000_line_file_costs_what_the_kit_costs(cx: &mut gpui_kit::TestAppContext) {
     let mut src = String::new();
     for i in 0..50_000 {

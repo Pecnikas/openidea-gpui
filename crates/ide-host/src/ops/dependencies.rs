@@ -1429,6 +1429,7 @@ mod tests {
             &ide_core::tool_path::search_path_in(&std::env::temp_dir()),
             &std::env::temp_dir(),
         ) else {
+            ide_core::needs::skipped("python3", "python3 is not installed");
             return;
         };
         let temp = tempfile::tempdir().unwrap();
@@ -1483,6 +1484,7 @@ mod tests {
             &ide_core::tool_path::search_path_in(&std::env::temp_dir()),
             &std::env::temp_dir(),
         ) else {
+            ide_core::needs::skipped("python3", "python3 is not installed");
             return;
         };
         let temp = tempfile::tempdir().unwrap();

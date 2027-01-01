@@ -5,7 +5,6 @@ use ide_core::CancellationToken;
 use ide_http::RunInput;
 use ide_http::curl::from_curl;
 use std::path::Path;
-use std::process::Command;
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -92,7 +91,7 @@ async fn sent_by_the_client(dir: &Path, text: &str, listener: &TcpListener) -> O
 }
 
 fn missing(tool: &str) -> bool {
-    !Command::new(tool).arg("--version").output().is_ok_and(|o| o.status.success())
+    !ide_core::needs::works(tool, tool, &["--version"])
 }
 
 const COMMANDS: &[&str] = &[
@@ -148,7 +147,6 @@ const COMMANDS: &[&str] = &[
 #[tokio::test]
 async fn a_converted_command_sends_what_curl_sends() {
     if missing("curl") || missing("bash") {
-        eprintln!("skipped: no curl or bash on PATH");
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -179,7 +177,6 @@ async fn a_converted_command_sends_what_curl_sends() {
 #[tokio::test]
 async fn a_copied_command_sends_the_url_the_client_sends() {
     if missing("curl") || missing("bash") {
-        eprintln!("skipped: no curl or bash on PATH");
         return;
     }
     let dir = tempfile::tempdir().unwrap();

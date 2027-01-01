@@ -99,7 +99,7 @@ fn hits(suite: &CoverageSuite, root: &Path, line: u32) -> Option<u32> {
 #[test]
 fn cargo_test_nextest_and_run_with_coverage_mark_covered_and_uncovered_lines() {
     if !tool(&["llvm-cov", "--version"]) {
-        return eprintln!("skipped: no cargo-llvm-cov");
+        return ide_core::needs::skipped("cargo-llvm-cov", "cargo-llvm-cov is not installed");
     }
     let (_dir, root) = project();
     let mut configs = vec![config(&root, &["test", "--lib"]), config(&root, &["run", "--bin", "calc"])];
@@ -143,10 +143,13 @@ fn toolchain_without_llvm_tools() -> Option<String> {
 #[ignore = "installs a rustup component into a toolchain without llvm-tools-preview (then removes it)"]
 fn a_toolchain_without_llvm_tools_asks_for_the_component_and_runs_once_it_is_added() {
     if !tool(&["llvm-cov", "--version"]) {
-        return eprintln!("skipped: no cargo-llvm-cov");
+        return ide_core::needs::skipped("cargo-llvm-cov", "cargo-llvm-cov is not installed");
     }
     let Some(name) = toolchain_without_llvm_tools() else {
-        return eprintln!("skipped: every rustup toolchain has llvm-tools-preview");
+        return ide_core::needs::skipped(
+            "toolchain-without-llvm-tools",
+            "every rustup toolchain has llvm-tools-preview",
+        );
     };
     let (_dir, root) = project();
     let config = config(&root, &[&format!("+{name}"), "test", "--lib"]);
