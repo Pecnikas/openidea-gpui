@@ -92,7 +92,7 @@ pub(super) fn gix_entries(
     // snapshot to overwrite it. A change between the stamp and the read only skips
     // one stat refresh, which is safe.
     let index_path = repo.index_path();
-    let writeback_stamp = patterns.is_empty().then(|| crate::worktree::index_writes::stamp(&index_path));
+    let writeback_stamp = patterns.is_empty().then(|| crate::cli::index_writes::stamp(&index_path));
     let index = current_index(&repo, &index_path)?;
     let mut platform = repo
         .status(gix::progress::Discard)
@@ -246,7 +246,7 @@ pub(super) fn gix_entries(
         && outcome.has_changes()
         && outcome.worktree_index.resolve_undo().is_none()
     {
-        let mut writes = crate::worktree::index_writes::lock();
+        let mut writes = crate::cli::index_writes::lock();
         // Another process rewrote the index while this status run was reading it
         // (a branch switch rewriting thousands of worktree files is the usual case).
         // Writing the stale snapshot back would restore the previous branch's tree,
@@ -259,7 +259,7 @@ pub(super) fn gix_entries(
         let read = outcome.worktree_index.checksum();
         let unchanged =
             || read.is_some() && opened.still_holds(&index_path) && checksum_on_disk(&index_path, &repo) == read;
-        let write_back = crate::worktree::index_writes::WriteBack::begin(&index_path);
+        let write_back = crate::cli::index_writes::WriteBack::begin(&index_path);
         let lock = (write_back.is_some() && unchanged())
             .then(|| gix::lock::File::acquire_to_update_resource(&index_path, Fail::Immediately, None, 0).ok())
             .flatten();
@@ -268,7 +268,7 @@ pub(super) fn gix_entries(
                 #[cfg(test)]
                 run_between_check_and_write();
                 // Gitoxide takes the lock to write the index itself: it writes a copy, published under ours.
-                let scratch = crate::cli::TempIndex::new(r);
+                let scratch = crate::cli::TempIndex::new(&r.git_dir);
                 let mut copy = gix::index::File::clone(&outcome.worktree_index);
                 copy.set_path(scratch.path());
                 outcome.worktree_index = copy.into();

@@ -17,6 +17,7 @@ paths = [
   ".github/workflows/pr-check.yml", ".github/workflows/windows.yml",
   # Started by hand, by the nightly run or by the hooks, never by ci.yml.
   "deny.toml", "vendor/README.md", "testenv/**", "scripts/mutants/**", "scripts/flaky-hunt.py",
+  "scripts/fuzz.py", "fuzz/Cargo.*", "fuzz/plan.toml", "fuzz/.git*", "fuzz/fuzz_targets/**",
   "scripts/check-contribution.pl", "scripts/selfhost-runner/**",
 ]
 
@@ -47,6 +48,15 @@ paths = ["fixtures/**"]
 tests = [
   "ide-build", "ide-coverage", "ide-docker", "ide-formats", "ide-gpui", "ide-host", "ide-jdwp", "ide-language",
   "ide-lsp", "ide-profiler", "ide-run", "ide-sdk",
+]
+
+# The saved inputs of the fuzz targets, which the unit tests of the crates with targets run.
+[[input]]
+paths = ["fuzz/replay.rs", "fuzz/seeds/**", "fuzz/regressions/**"]
+tests = [
+  "ide-build", "ide-core", "ide-coverage", "ide-db", "ide-docker", "ide-extension", "ide-formats", "ide-heap",
+  "ide-http", "ide-jdwp", "ide-jsonrpc", "ide-notebook", "ide-profiler", "ide-ssh", "ide-svn", "ide-terminal",
+  "ide-text", "ide-vcs", "ide-vfs",
 ]
 
 [[input]]

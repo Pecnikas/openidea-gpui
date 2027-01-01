@@ -10,4 +10,3 @@ pub mod solutionfolders;
 pub mod unittests;
 pub mod unity;
 pub mod unitymodel;
-pub mod unitytree;

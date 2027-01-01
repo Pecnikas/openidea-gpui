@@ -1,5 +1,5 @@
-//! The task list of the Agent window (`AgentsView.tsx`, `taskActions.ts`): a search box, the tasks in status sections
-//! (archived ones folded), a context menu per task, and the keyboard.
+//! The task list of the Agent window: a search box, the tasks in status sections (archived ones folded), a context menu
+//! per task, and the keyboard.
 
 use super::organize::{self, Group};
 use crate::ai::agent::{AgentPanel, AgentPanelEvent, busy, icon_button, status_label};

@@ -853,9 +853,9 @@ impl NotebookView {
 
     pub fn interrupt(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.id().filter(|_| self.running) else { return };
-        self.backend
-            .call(cx, move |host, w| async move { ops::notebook::notebook_interrupt(&host, &w, id).await })
-            .detach();
+        let task =
+            self.backend.call(cx, move |host, w| async move { ops::notebook::notebook_interrupt(&host, &w, id).await });
+        self.backend.report("Cannot interrupt the kernel: {error}", task, cx);
     }
 
     /// Restart Kernel: the kernel starts afresh and its variables are gone.

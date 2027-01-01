@@ -1186,6 +1186,7 @@ mod tests {
         (Setup { bin, config: None, baseline: None, pinned: false, plugins }, log)
     }
 
+    #[cfg(unix)]
     fn known() -> KotlinClasspath {
         let entries = vec!["/lib/a b.jar".into(), "/lib/c.jar".into()];
         KotlinClasspath { entries, jdk_home: Some("/jdk".into()), jdk_major: Some(17) }

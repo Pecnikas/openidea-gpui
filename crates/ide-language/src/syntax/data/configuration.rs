@@ -288,8 +288,9 @@ fn yaml(
             if raw.contains('\n') {
                 return;
             }
-            let name = if raw.starts_with('\'') && raw.ends_with('\'') {
-                raw[1..raw.len() - 1].replace("''", "'")
+            let quoted = raw.strip_prefix('\'').and_then(|r| r.strip_suffix('\''));
+            let name = if let Some(quoted) = quoted {
+                quoted.replace("''", "'")
             } else if raw.starts_with('"') {
                 // JSON escapes cover ordinary quoted configuration keys. Unsupported
                 // YAML-only escapes are skipped rather than indexed under a wrong key.
@@ -488,6 +489,21 @@ class A {
         );
         assert_eq!(keys.last().unwrap().range.start.col, 7);
     }
+    /// What is open in the editor ends anywhere, with `'` as the whole key too.
+    #[test]
+    fn keys_cut_off_at_any_place_are_read() {
+        let text = "'a''b': {'é': 1, \"c\": [d, {'': 2}]}\n? 'e'\n: 1\n";
+        let keys = |text: &str| Syntax::new().configuration_keys(&LanguageId::new("yaml"), text, &|| false).unwrap();
+        for (at, _) in text.char_indices() {
+            keys(&text[..at]);
+            keys(&format!("{}: 1\n", &text[..at]));
+            keys(&text[at..]);
+        }
+        for short in ["'", "': 1", "\": 1", "{': 1}", "? '"] {
+            keys(short);
+        }
+    }
+
     #[test]
     fn unquoted_maven_placeholders_leave_the_other_keys_readable() {
         let text = "app:\n  'a@b@c': 1\n  user: @db.user@\n  url: @db.host@/x\n  hosts: [@one@, {name: @two@}]\n  list:\n    - @a@\n    - port: 1\n😀: {x: @y@}\n";

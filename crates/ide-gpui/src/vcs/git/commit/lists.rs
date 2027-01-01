@@ -162,16 +162,36 @@ pub(in crate::vcs::git) fn key_history(backend: &Backend, root: Option<&Path>) -
 fn save_history(backend: &Backend, root: Option<&Path>, history: &[String]) {
     let Some(root) = root else { return };
     let file = history_file(backend, root);
-    let bytes = serde_json::to_vec(history).unwrap_or_default();
-    if let Err(e) = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, bytes)) {
-        tracing::warn!("commit message history {}: {e}", file.display());
+    if let Err(e) = save_json(&file, &history.to_vec()) {
+        tracing::warn!("commit message history {}: {}", file.display(), e.message);
     }
+}
+
+/// Writes what [`load_json`] reads; a file it could not load is kept beside the new one.
+pub(in crate::vcs::git) fn save_json<T: serde::Serialize + serde::de::DeserializeOwned>(
+    file: &Path,
+    value: &T,
+) -> IdeResult<()> {
+    ide_core::user_file::keep_damaged::<T>(file)?;
+    file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+    Ok(std::fs::write(file, serde_json::to_vec(value).unwrap_or_default())?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_damaged_list_is_kept_beside_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("commit-messages/p.json");
+        save_json(&file, &vec!["first".to_owned()]).unwrap();
+        std::fs::write(&file, "[\"fix: ").unwrap();
+        save_json(&file, &vec!["second".to_owned()]).unwrap();
+        assert_eq!(load_json::<Vec<String>>(&file).unwrap(), ["second"]);
+        assert_eq!(std::fs::read_to_string(dir.path().join("commit-messages/p.json.damaged")).unwrap(), "[\"fix: ");
+    }
 
     #[test]
     fn change_lists_assign_add_and_remove() {
