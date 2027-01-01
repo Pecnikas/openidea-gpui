@@ -54,7 +54,7 @@ pub(crate) fn working_patch_with_prefix(
     if rel_paths.is_empty() {
         return Err(IdeError::invalid("no files selected"));
     }
-    let tmp = TempIndex::new(r);
+    let tmp = TempIndex::new(&r.git_dir);
     let env = tmp.env();
     if r.has_head()? {
         run_env(r.root(), &["read-tree", "HEAD"], None, &env)?;
@@ -84,7 +84,7 @@ pub(crate) fn working_patch_with_prefix(
 }
 
 fn patch_index(r: &Repo, worktree: BTreeSet<&String>) -> IdeResult<TempIndex> {
-    let index = TempIndex::new(r);
+    let index = TempIndex::new(&r.git_dir);
     let env = index.env();
     match std::fs::copy(r.gix()?.index_path(), index.path()) {
         Ok(_) => {}
@@ -1039,7 +1039,7 @@ pub(crate) fn stage_converted_patch(
     encoding: &dyn Fn(&std::path::Path) -> IdeResult<crate::TextEncoding>,
 ) -> IdeResult<()> {
     use crate::worktree::text_encoding::{decode, encode, has_bom};
-    let tmp = TempIndex::new(r);
+    let tmp = TempIndex::new(&r.git_dir);
     let env = tmp.env();
     let index = r.git_dir.join("index");
     if index.exists() {
