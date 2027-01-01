@@ -21,6 +21,7 @@ pub mod carets;
 pub mod cargo;
 pub mod cargocheck;
 pub mod cargofeatures;
+pub mod cargotargets;
 pub mod catalog;
 pub mod cataloglookup;
 pub mod checkregexp;
