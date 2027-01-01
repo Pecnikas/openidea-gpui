@@ -777,7 +777,7 @@ pub struct Tree {
     panes: panes::Panes,
     solution: solution::Pane,
     /// Set while a Unity project is open.
-    unity: Option<crate::lang::dotnet::unitytree::Marks>,
+    unity: Option<ide_buildfiles::unitytree::Marks>,
     unity_meta_warnings: bool,
     sort: Sort,
     folders_first: bool,
@@ -2772,7 +2772,7 @@ impl Tree {
             .unwrap_or_default();
         let package = match t.needs {
             nf::Needs::Jvm => nf::jvm_package(&rel, &self.roots),
-            nf::Needs::Go => crate::lang::go::gopackage::of_folder(&target_dir, self.root.as_deref().unwrap_or(&dir)),
+            nf::Needs::Go => ide_buildfiles::gopackage::of_folder(&target_dir, self.root.as_deref().unwrap_or(&dir)),
             nf::Needs::Node => nf::ts_test_module(&target_dir, self.root.as_deref().unwrap_or(&dir)).to_owned(),
             _ => String::new(),
         };

@@ -958,7 +958,7 @@ fn implemented_positions(view: &DocView) -> Vec<Pos> {
 /// module's other source sets, and an `actual` points up to its `expect`, matched by package and name.
 fn paired_later(view: &mut DocView, cx: &mut Context<DocView>) {
     let path = view.path.clone();
-    if path.extension().is_none_or(|e| e != "kt") || crate::lang::jvm::kotlin::kmp::source_set(&path).is_none() {
+    if path.extension().is_none_or(|e| e != "kt") || ide_buildfiles::kmp::source_set(&path).is_none() {
         return;
     }
     let task = fetch(
@@ -973,7 +973,7 @@ fn paired_later(view: &mut DocView, cx: &mut Context<DocView>) {
                     if !text.contains(here) {
                         continue;
                     }
-                    for (row, places) in crate::lang::jvm::kotlin::kmp::counterparts(&path, &text, here, there) {
+                    for (row, places) in ide_buildfiles::kmp::counterparts(&path, &text, here, there) {
                         let kind =
                             if here == "expect" { MarkKind::Implemented(places) } else { MarkKind::Overrides(places) };
                         marks.push(Mark { row, kind });

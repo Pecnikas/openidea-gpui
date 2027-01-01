@@ -898,7 +898,7 @@ fn template_item(row: &crate::edit::snippets::templates::Row, text: &Rope, offse
 }
 
 /// A Docker Compose reference replacing `range` (bytes) of `text`.
-fn compose_item(item: &crate::infra::compose::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
+fn compose_item(item: &ide_buildfiles::compose::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
     CompletionItem {
         insert_text: item.insert.clone(),
         kind: Some(ide_lsp::types::CompletionKind::Reference),
@@ -1448,14 +1448,14 @@ impl CompletionProvider for Provider {
             .upgrade()
             .filter(|_| !only_templates)
             .map(|v| v.read(cx).path.clone())
-            .filter(|p| crate::infra::compose::is_yaml(p) || crate::lang::config::editorconfig::applies(p))
+            .filter(|p| ide_buildfiles::compose::is_yaml(p) || crate::lang::config::editorconfig::applies(p))
             .and_then(|p| {
                 let whole = text.to_string();
                 if crate::lang::config::editorconfig::applies(&p) {
                     return crate::lang::config::editorconfig::complete(&whole, offset);
                 }
-                crate::infra::compose::is_compose(&p, &whole)
-                    .then(|| crate::infra::compose::complete(&whole, offset))
+                ide_buildfiles::compose::is_compose(&p, &whole)
+                    .then(|| ide_buildfiles::compose::complete(&whole, offset))
                     .flatten()
             });
         // The id of a `language=` comment.
@@ -1474,7 +1474,7 @@ impl CompletionProvider for Provider {
             // Spaces alone do not open the list, only a request for it does.
             let wanted = !range.is_empty() || explicit;
             let item =
-                |(tag, insert): (&str, String)| crate::infra::compose::Item { label: tag.into(), insert, detail: "" };
+                |(tag, insert): (&str, String)| ide_buildfiles::compose::Item { label: tag.into(), insert, detail: "" };
             wanted.then(|| (range, tags.into_iter().map(item).collect()))
         });
         // A server has nothing to say there.
@@ -1561,15 +1561,13 @@ impl CompletionProvider for Provider {
                 if let Some((path, rope)) = makefile {
                     let whole = rope.to_string();
                     let found = tokio::task::spawn_blocking(move || {
-                        crate::lang::config::makefile::names::completion(&path, &whole, offset)
+                        ide_buildfiles::makefile_names::completion(&path, &whole, offset)
                     });
                     let items = found.await.ok().flatten().map(|(range, kind, names)| {
-                        let detail = if kind == crate::lang::config::makefile::names::Kind::Target {
-                            "target"
-                        } else {
-                            "variable"
-                        };
-                        let item = |label: String| crate::infra::compose::Item { insert: label.clone(), label, detail };
+                        let detail =
+                            if kind == ide_buildfiles::makefile_names::Kind::Target { "target" } else { "variable" };
+                        let item =
+                            |label: String| ide_buildfiles::compose::Item { insert: label.clone(), label, detail };
                         names.into_iter().map(|n| compose_item(&item(n), &rope, range.clone())).collect()
                     });
                     let items = items.unwrap_or_default();
@@ -2274,14 +2272,14 @@ impl Provider {
     /// In a Docker Compose file, a service, network, volume, config or secret reference leads to its declaration.
     fn compose_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
         let path = self.view.upgrade()?.read(cx).path.clone();
-        if !crate::infra::compose::is_yaml(&path) {
+        if !ide_buildfiles::compose::is_yaml(&path) {
             return None;
         }
         let whole = text.to_string();
-        if !crate::infra::compose::is_compose(&path, &whole) {
+        if !ide_buildfiles::compose::is_compose(&path, &whole) {
             return None;
         }
-        let (decl, origin) = crate::infra::compose::resolve(&whole, offset)?;
+        let (decl, origin) = ide_buildfiles::compose::resolve(&whole, offset)?;
         let range = ide_core::Range::new(pos_at(text, decl.from), pos_at(text, decl.to));
         self.note.set(None);
         *self.definitions.borrow_mut() = vec![Location { path: path.clone().into(), range, uri: None }];
@@ -2640,7 +2638,7 @@ impl Provider {
         let ask = self.ask(&self.definition, text.len(), cx, move |host, w, id, doc| async move {
             if let Some((path, text)) = makefile {
                 let found = tokio::task::spawn_blocking(move || {
-                    crate::lang::config::makefile::names::definitions(&path, &text, offset)
+                    ide_buildfiles::makefile_names::definitions(&path, &text, offset)
                 });
                 let location = |(path, text, at): (PathBuf, String, usize)| {
                     let at = pos_at(&Rope::from(text.as_str()), at);
