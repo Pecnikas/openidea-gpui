@@ -6,7 +6,7 @@ mod common;
 
 use common::{Rig, rig_opened, rig_prepared};
 use gpui_kit::TestAppContext;
-use ide_gpui::goadd::{GoAddDialog, GoAddEvent};
+use ide_gpui::lang::go::goadd::{GoAddDialog, GoAddEvent};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -209,7 +209,7 @@ fn read(path: impl AsRef<Path>) -> String {
 #[gpui_kit::test]
 fn typing_sends_nothing_and_add_changes_only_the_chosen_go_mod(cx: &mut TestAppContext) {
     if !go_available() {
-        return common::skipped("go is not installed");
+        return common::skipped("go", "go is not installed");
     }
     let mut rig = workspace(cx);
     let project = dunce::canonicalize(rig.project()).unwrap();
@@ -263,7 +263,7 @@ fn typing_sends_nothing_and_add_changes_only_the_chosen_go_mod(cx: &mut TestAppC
 #[gpui_kit::test]
 fn a_requirement_added_besides_the_module_is_reported(cx: &mut TestAppContext) {
     if !go_available() {
-        return common::skipped("go is not installed");
+        return common::skipped("go", "go is not installed");
     }
     let mut rig = workspace(cx);
     let b = rig.project().join("b/go.mod");
@@ -280,7 +280,7 @@ fn a_requirement_added_besides_the_module_is_reported(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_go_mod_the_command_was_called_on_is_a_target_even_outside_go_work(cx: &mut TestAppContext) {
     if !go_available() {
-        return common::skipped("go is not installed");
+        return common::skipped("go", "go is not installed");
     }
     environment();
     let mut files = files();
@@ -297,7 +297,7 @@ fn the_go_mod_the_command_was_called_on_is_a_target_even_outside_go_work(cx: &mu
 #[gpui_kit::test]
 fn an_offline_search_keeps_the_query_and_the_next_one_works(cx: &mut TestAppContext) {
     if !go_available() {
-        return common::skipped("go is not installed");
+        return common::skipped("go", "go is not installed");
     }
     let mut rig = workspace(cx);
     let d = dialog(&mut rig);
@@ -328,7 +328,7 @@ fn add_event(rig: &mut Rig, dialog: &gpui_kit::Entity<GoAddDialog>, go_mod: &Pat
 #[gpui_kit::test]
 fn cancel_changes_nothing_and_a_failed_run_that_changed_no_file_says_so(cx: &mut TestAppContext) {
     if !go_available() {
-        return common::skipped("go is not installed");
+        return common::skipped("go", "go is not installed");
     }
     let mut rig = workspace(cx);
     let project = rig.project();

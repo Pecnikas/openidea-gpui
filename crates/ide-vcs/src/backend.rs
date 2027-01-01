@@ -24,11 +24,14 @@
 //! backend's own commands (changelists, locks…) reach its concrete type by
 //! upcasting to `&dyn Any` and downcasting.
 
-use crate::{
-    BackendChangelist, BlameLine, BlockHistory, Branch, ChangedFile, Commit, CommitOptions, ConflictDetail,
-    ConflictSide, FileStatus, LineHunk, LogDetails, LogQuery, MergeVersions, PendingChange, Repo, RevisionChange,
-    TextEncoding, VcsKind,
-};
+use crate::api::Repo;
+use crate::model::branch::Branch;
+use crate::model::changelist::BackendChangelist;
+use crate::model::commit::CommitOptions;
+use crate::model::conflict::{ConflictDetail, ConflictSide, MergeVersions};
+use crate::model::history::{BlameLine, BlockHistory, Commit, LogDetails, LogQuery};
+use crate::model::status::{ChangedFile, FileStatus, LineHunk, RevisionChange, VcsKind};
+use crate::{PendingChange, TextEncoding};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use std::any::Any;
 use std::path::{Path, PathBuf};
@@ -218,8 +221,6 @@ pub trait Backend: Send + Sync + Any {
     /// Per-file line counts of `diff_with_worktree`.
     fn numstat_with_worktree(&self, rev: &str) -> IdeResult<Vec<(String, u32, u32)>>;
 
-    // ---- working-area writes ----
-
     /// Marks `paths` for commit: `git add`, `p4 edit`/`p4 add`. For a file a
     /// backend stores read-only until opened, this is checkout-on-edit too.
     fn stage(&self, paths: &[PathBuf]) -> IdeResult<()>;
@@ -250,8 +251,6 @@ pub trait Backend: Send + Sync + Any {
         encoding: &dyn Fn(&Path) -> IdeResult<TextEncoding>,
     ) -> IdeResult<Vec<PendingChange>>;
 
-    // ---- shared actions a backend may support ----
-
     /// Update Project (`vcs.update`): brings the working copy up to date with the
     /// server (`svn update`, `p4 sync`), sending output lines to `output`. `paths`
     /// limits it to those files and folders (Update File / Update Directory); empty
@@ -279,8 +278,6 @@ pub trait Backend: Send + Sync + Any {
         Err(IdeError::unavailable("this version control system cannot switch branches"))
     }
 
-    // ---- conflicts ----
-
     /// The merge editor's versions of conflicted `path`: base, yours and theirs.
     fn conflict_versions(&self, _path: &Path, _encoding: TextEncoding) -> IdeResult<MergeVersions> {
         Err(IdeError::unavailable("this version control system has no conflict versions"))
@@ -303,8 +300,6 @@ pub trait Backend: Send + Sync + Any {
     fn conflict_details(&self, _path: &Path) -> IdeResult<Vec<ConflictDetail>> {
         Ok(Vec::new())
     }
-
-    // ---- changelists the system keeps itself ----
 
     /// The working copy's own changelists (`svn changelist`, Perforce pending
     /// changes), which the Commit window shows for this root instead of the
@@ -335,8 +330,6 @@ pub trait Backend: Send + Sync + Any {
     fn move_to_changelist(&self, _paths: &[PathBuf], _id: &str) -> IdeResult<()> {
         Err(no_changelists())
     }
-
-    // ---- IDE file operations ----
 
     /// The editor is about to make read-only `paths` writable (Make File
     /// Writable, or typing into a read-only file). A checkout backend opens

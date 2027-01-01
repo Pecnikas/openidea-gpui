@@ -1,4 +1,4 @@
-//! The cases of upstream's `ruby_conditions` tests. `|` is the caret.
+//! `|` is the caret.
 
 use crate::{Intention, IntentionStyle, LanguageId, Syntax};
 

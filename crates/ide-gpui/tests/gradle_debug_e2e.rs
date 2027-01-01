@@ -9,7 +9,7 @@ mod common;
 
 use ide_core::{DocId, IdeEvent, Pos};
 use ide_dap::Breakpoint;
-use ide_gpui::{javadebug, jvmagent};
+use ide_gpui::{lang::jvm::java::javadebug, lang::jvm::jvmagent};
 use ide_host::{Host, HostConfig, ops};
 use ide_lsp::types::GotoKind;
 use std::collections::BTreeMap;
@@ -189,19 +189,19 @@ async fn debug_of_gradle_run_with_kotlin_and_java_breakpoints() {
     let since = std::time::SystemTime::now();
     let (code, log) = run_to_end(&host, test.clone(), &events).await;
     assert_eq!(code, Some(0), "{log}");
-    let (feed, _wake) = ide_gpui::testtree::Shared::new(&test);
-    feed.lock().unwrap().push(&log);
-    feed.lock().unwrap().finish(code);
-    println!("test tree from the log: {:?}", feed.lock().unwrap().results.counts());
-    let modules = ide_gpui::testtree::gradle_test_modules(&test, "");
+    let (feed, _wake) = ide_gpui::testing::testtree::Shared::new(&test);
+    feed.lock().push(&log);
+    feed.lock().finish(code);
+    println!("test tree from the log: {:?}", feed.lock().results.counts());
+    let modules = ide_gpui::testing::testtree::gradle_test_modules(&test, "");
     let since_ms = since.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as f64 - 2000.0;
     let mut cases = Vec::new();
     for module in &modules {
         cases.extend(ops::run::run_test_reports(&host, WINDOW, Some(module.into()), since_ms, None).await.unwrap());
     }
     println!("XML reports of {modules:?}: {} cases", cases.len());
-    feed.lock().unwrap().add_reports(cases);
-    let counts = feed.lock().unwrap().results.counts();
+    feed.lock().add_reports(cases);
+    let counts = feed.lock().results.counts();
     println!("test tree after the reports: {counts:?}");
     assert_eq!((counts.passed, counts.failed), (3, 0));
 
@@ -216,7 +216,7 @@ async fn debug_of_gradle_run_with_kotlin_and_java_breakpoints() {
         c.extras.module = Some("app".into());
         c
     };
-    let resolved = ide_gpui::javarun::resolve(&host, WINDOW, &root, main_config).await;
+    let resolved = ide_gpui::lang::jvm::java::javarun::resolve(&host, WINDOW, &root, main_config).await;
     let resolved = resolved.map(|r| r.map(|r| r.info.class_paths.len()));
     println!("classpath of the Kotlin main: {resolved:?}");
     assert!(matches!(resolved, Ok(Ok(_))), "{resolved:?}");
@@ -233,7 +233,7 @@ async fn debug_of_gradle_run_with_kotlin_and_java_breakpoints() {
             break;
         }
         assert!(started.elapsed() < Duration::from_secs(600), "servers not ready: {k:?} {j:?}");
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
 
     tokio::time::sleep(Duration::from_secs(
@@ -377,7 +377,7 @@ async fn gutter_run_of_the_kotlin_main_before_any_build() {
     main_config.cwd = Some(PathBuf::from("app").into());
     main_config.is_test = false;
     main_config.extras.module = Some("app".into());
-    let resolved = ide_gpui::javarun::resolve(&host, WINDOW, &root, main_config).await.unwrap();
+    let resolved = ide_gpui::lang::jvm::java::javarun::resolve(&host, WINDOW, &root, main_config).await.unwrap();
     let resolved = resolved.unwrap_or_else(|why| panic!("refused: {why}"));
     let args = resolved.config.args.join(" ");
     println!("java {args}");
@@ -401,7 +401,7 @@ async fn java_usages_and_super_method_as_the_editor_asks() {
         if goto(&host, &root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     let configs = ops::run::run_configs(&host, WINDOW).await.unwrap();
     let build =
@@ -418,11 +418,11 @@ async fn java_usages_and_super_method_as_the_editor_asks() {
     let doc = DocId(info.id.0);
     let (class_at, mut usages, mut supers) = (at("class LedgerPaymentGateway", "LedgerPaymentGateway"), vec![], vec![]);
     while Instant::now() < deadline {
-        usages = ide_gpui::hints::references(&host, WINDOW, ide_core::RequestId::next(), doc, class_at, false)
+        usages = ide_gpui::code::hints::references(&host, WINDOW, ide_core::RequestId::next(), doc, class_at, false)
             .await
             .map(|r| r.locations.iter().map(|l| format!("{}:{}", l.path.display(), l.range.start.line + 1)).collect())
             .unwrap_or_default();
-        supers = ide_gpui::hints::super_methods(&host, WINDOW, doc, class_at, "charge")
+        supers = ide_gpui::code::hints::super_methods(&host, WINDOW, doc, class_at, "charge")
             .await
             .map(|v| v.iter().map(|(label, ..)| label.clone()).collect())
             .unwrap_or_default();
@@ -432,7 +432,7 @@ async fn java_usages_and_super_method_as_the_editor_asks() {
         {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     assert!(usages.iter().any(|u| u.ends_with("Bootstrap.kt:6")), "{usages:?}");
     assert!(supers.iter().any(|s| s.contains("PaymentGateway.kt")), "{supers:?}");

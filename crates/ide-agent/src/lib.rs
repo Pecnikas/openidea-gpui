@@ -7,6 +7,8 @@
 //! project's store directory and survive restarts; the agent session is reloaded on the
 //! next prompt when the agent supports `session/load`.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod acp;
 pub mod automation;
 mod conversation;

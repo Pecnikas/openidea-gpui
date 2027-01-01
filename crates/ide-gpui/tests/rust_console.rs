@@ -9,8 +9,8 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::evcxr::{CONFIG_ID, ExecuteSelectionInRustConsole, RestartRustConsole, RunRustConsole};
-use ide_gpui::run::Run;
+use ide_gpui::exec::run::Run;
+use ide_gpui::lang::rust::evcxr::{CONFIG_ID, ExecuteSelectionInRustConsole, RestartRustConsole, RunRustConsole};
 use std::ffi::OsString;
 use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
@@ -161,7 +161,7 @@ fn evcxr_path() -> Option<std::path::PathBuf> {
     let home = std::env::var_os("CARGO_HOME")
         .map(std::path::PathBuf::from)
         .or_else(|| dirs::home_dir().map(|h| h.join(".cargo")));
-    ide_gpui::evcxr::find(&ide_core::tool_path::search_path(), home.as_deref())
+    ide_gpui::lang::rust::evcxr::find(&ide_core::tool_path::search_path(), home.as_deref())
 }
 
 #[gpui_kit::test]
@@ -227,13 +227,15 @@ fn a_missing_evcxr_is_told_and_nothing_starts(cx: &mut TestAppContext) {
     env.set("PATH", "");
     env.set("CARGO_HOME", home.path());
     if evcxr_path().is_some() {
-        return eprintln!("skipped: evcxr is found in a standard folder");
+        return common::skipped("no-evcxr", "evcxr is found in a standard folder");
     }
     let mut rig = console_rig(cx, &mut env, None);
     rig.cx.dispatch_action(RunRustConsole);
     let ws = rig.ws.clone();
     rig.until("the message", move |cx| {
-        ws.read_with(cx, |w, cx| w.overlay().read(cx).log().iter().any(|e| e.text == ide_gpui::evcxr::MISSING))
+        ws.read_with(cx, |w, cx| {
+            w.overlay().read(cx).log().iter().any(|e| e.text == ide_gpui::lang::rust::evcxr::MISSING)
+        })
     });
     assert!(!run(&rig).read_with(&rig.cx, |r, _| r.is_running(CONFIG_ID)));
 }
@@ -242,7 +244,7 @@ fn a_missing_evcxr_is_told_and_nothing_starts(cx: &mut TestAppContext) {
 fn the_real_evcxr_evaluates_a_value_defined_before(cx: &mut TestAppContext) {
     let mut env = Env::new();
     if evcxr_path().is_none() {
-        return eprintln!("skipped: evcxr is not installed");
+        return common::skipped("evcxr", "evcxr is not installed");
     }
     let mut rig = console_rig(cx, &mut env, None);
     rig.cx.dispatch_action(RunRustConsole);
@@ -388,7 +390,7 @@ fn an_abandoned_launch_does_not_swallow_the_next_selection(cx: &mut TestAppConte
     make_dirty(&mut rig);
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
     rig.cx.update(|_, cx| view.update(cx, |v, cx| v.state.update(cx, |s, cx| s.set_selected_range(0..9, cx))));
-    rig.cx.update(|_, cx| rig.ws.update(cx, ide_gpui::evcxr::execute_selection));
+    rig.cx.update(|_, cx| rig.ws.update(cx, ide_gpui::lang::rust::evcxr::execute_selection));
     // Another operation that waits for the save takes the place of the launch's.
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
     rig.cx.update(|_, cx| editors.update(cx, |e, cx| e.save_all_then(|_, _| {}, cx)));

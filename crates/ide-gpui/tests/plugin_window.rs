@@ -8,10 +8,10 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{AppContext as _, ClipboardItem, Focusable as _, Modifiers, MouseButton, TestAppContext, px};
-use ide_gpui::mutes::{self, Topic};
+use ide_gpui::config::mutes::{self, Topic};
 use ide_gpui::plugins::ui::RunCommand;
-use ide_gpui::prompt::Level;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
+use ide_gpui::ui::prompt::Level;
 use ide_host::plugins::Consent;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -27,7 +27,7 @@ fn installed(cx: &mut TestAppContext, files: &[(&str, &[u8])]) -> Rig {
 
 fn with_plugin(cx: &mut TestAppContext, files: &[(&str, &[u8])], fixture: &str) -> Rig {
     let mut rig = rig_with(cx, files);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let ws = rig.ws.clone();
     // These have no commands.
@@ -72,7 +72,10 @@ fn grant(rig: &mut Rig, plugin: &str, capability: &str, on: bool) {
 }
 
 /// The text of the plugin's status bar item: each command leaves its outcome there.
-fn answer(ws: &gpui_kit::Entity<ide_gpui::workspace::Workspace>, cx: &gpui_kit::VisualTestContext) -> Option<String> {
+fn answer(
+    ws: &gpui_kit::Entity<ide_gpui::shell::workspace::Workspace>,
+    cx: &gpui_kit::VisualTestContext,
+) -> Option<String> {
     let bar = ws.read_with(cx, |w, _| w.status_bar().clone());
     bar.read_with(cx, |b, _| b.plugin_list().iter().find(|i| i.id == "answer").map(|i| i.item.text.clone()))
 }
@@ -100,7 +103,7 @@ fn expect(rig: &mut Rig, wanted: &str) {
     panic!("wanted {wanted:?}, got {:?} ({notice:?})", answer(&rig.ws, &rig.cx));
 }
 
-fn wait_for_list(rig: &mut Rig, title: &str) -> gpui_kit::Entity<ide_gpui::chooser::Chooser> {
+fn wait_for_list(rig: &mut Rig, title: &str) -> gpui_kit::Entity<ide_gpui::ui::chooser::Chooser> {
     let chooser = rig.ws.read_with(&rig.cx, |w, _| w.chooser().clone());
     let c = chooser.clone();
     rig.until("the list", |cx| c.read_with(cx, |c, _| c.is_open() && c.title() == title));
@@ -209,7 +212,7 @@ fn a_menu_entry_shows_where_it_applies_and_runs_about_the_file(cx: &mut TestAppC
         assert_eq!(labels, wanted, "{file}");
         let there = rig.cx.read(|cx| {
             let facts = ide_gpui::plugins::ui::facts(ws.read(cx).backend(), cx);
-            ide_gpui::plugins::when::holds(Some("editorFocus && workspaceContains:a.txt"), &facts)
+            ide_gpui::plugins::ui::when::holds(Some("editorFocus && workspaceContains:a.txt"), &facts)
         });
         assert!(there);
     }
@@ -219,7 +222,7 @@ fn a_menu_entry_shows_where_it_applies_and_runs_about_the_file(cx: &mut TestAppC
     rig.cx.update(|window, cx| {
         tree.update(cx, |t, cx| {
             t.select(path.clone(), cx);
-            t.run_command(ide_gpui::tree::cmd::PLUGIN, window, cx);
+            t.run_command(ide_gpui::project::tree::cmd::PLUGIN, window, cx);
         })
     });
     expect(&mut rig, &format!("about: {}", path.display()));
@@ -229,7 +232,7 @@ fn a_menu_entry_shows_where_it_applies_and_runs_about_the_file(cx: &mut TestAppC
 fn a_hidden_command_is_not_in_find_action(cx: &mut TestAppContext) {
     let mut rig = installed(cx, &[]);
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.search_everywhere(ide_gpui::everywhere::Tab::Actions, window, cx))
+        rig.ws.update(cx, |w, cx| w.search_everywhere(ide_gpui::navigate::everywhere::Tab::Actions, window, cx))
     });
     rig.cx.run_until_parked();
     let e = rig.ws.read_with(&rig.cx, |w, _| w.everywhere().clone());
@@ -237,7 +240,7 @@ fn a_hidden_command_is_not_in_find_action(cx: &mut TestAppContext) {
         rig.cx.simulate_input(query);
         rig.cx.run_until_parked();
         e.read_with(&rig.cx, |e, _| {
-            e.entries(ide_gpui::everywhere::Sec::Actions).iter().map(|a| a.label.clone()).collect::<Vec<_>>()
+            e.entries(ide_gpui::navigate::everywhere::Sec::Actions).iter().map(|a| a.label.clone()).collect::<Vec<_>>()
         })
     };
     assert!(labels("Internal Step").iter().all(|l| !l.contains("Internal Step")));
@@ -335,7 +338,7 @@ fn a_content_tab_hands_its_text_back(cx: &mut TestAppContext) {
     let mut rig = installed(cx, &[]);
     run(&mut rig, "content", None);
     let ws = rig.ws.clone();
-    let key = ide_gpui::plugins::content::tab_key(PLUGIN, "notes");
+    let key = ide_gpui::plugins::view::content::tab_key(PLUGIN, "notes");
     let w = ws.clone();
     rig.until("the tab", |cx| w.read_with(cx, |w, cx| w.plugin_content(&key, cx).is_some()));
     expect(&mut rig, "content");
@@ -541,8 +544,8 @@ fn sh(id: &str, args: &[&str]) -> ide_run::RunConfig {
 }
 
 #[cfg(unix)]
-fn printed(rig: &mut Rig, runs: &gpui_kit::Entity<ide_gpui::run::Run>, start: &str) -> usize {
-    let line = |r: &ide_gpui::run::Run, cx: &gpui_kit::App| {
+fn printed(rig: &mut Rig, runs: &gpui_kit::Entity<ide_gpui::exec::run::Run>, start: &str) -> usize {
+    let line = |r: &ide_gpui::exec::run::Run, cx: &gpui_kit::App| {
         r.view(0).and_then(|v| v.read(cx).text().lines().position(|l| l.starts_with(start)))
     };
     rig.until_clocked(start, |cx| runs.read_with(cx, |r, cx| line(r, cx).is_some()));
@@ -620,9 +623,9 @@ fn the_database_tree_has_a_menu_with_the_plugins_entries(cx: &mut TestAppContext
     let source = panel.read_with(&rig.cx, |p, _| p.sources[0].id.clone());
     click(&mut rig, "db-console");
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
-    let key = ide_gpui::db::console_key(&source);
+    let key = ide_gpui::database::db::console_key(&source);
     let tab = editors.read_with(&rig.cx, |e, _| e.extra(&key)).expect("the console");
-    let console = tab.downcast::<ide_gpui::db::Console>().unwrap_or_else(|_| panic!("a console"));
+    let console = tab.downcast::<ide_gpui::database::db::Console>().unwrap_or_else(|_| panic!("a console"));
     rig.cx.update(|window, cx| {
         console.update(cx, |c, cx| {
             c.set_text("create table people(id integer primary key, name text)", window, cx);
@@ -636,7 +639,7 @@ fn the_database_tree_has_a_menu_with_the_plugins_entries(cx: &mut TestAppContext
     let p = panel.clone();
     rig.until("the new table", |cx| p.read_with(cx, |p, _| p.tables(&source, "main").is_some_and(|t| !t.is_empty())));
     let id = panel.read_with(&rig.cx, |p, _| p.sources[0].id.clone());
-    let table = ide_gpui::db::Node::Table(id, "main".into(), "people".into());
+    let table = ide_gpui::database::db::Node::Table(id, "main".into(), "people".into());
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.toggle(table, cx)));
     let found = |rig: &mut Rig| {
         rig.cx.update(|window, _| window.refresh());
@@ -675,7 +678,7 @@ fn a_plugin_adds_to_the_branches_popup_and_compares_revisions(cx: &mut TestAppCo
     };
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.init_repository(cx)));
     let g = git.clone();
-    rig.until("init", |cx| g.read_with(cx, |g, _| g.busy.is_none() && g.repo == ide_gpui::git::RepoState::Repo));
+    rig.until("init", |cx| g.read_with(cx, |g, _| g.busy.is_none() && g.repo == ide_gpui::vcs::git::RepoState::Repo));
     let (old, new) = (commit("one\n", "first"), commit("two\n", "second"));
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
     let g = git.clone();
@@ -695,7 +698,7 @@ fn a_plugin_adds_to_the_branches_popup_and_compares_revisions(cx: &mut TestAppCo
 
     // The menu of commits: the clicked one alone, or all picked ones with the newest first.
     rig.cx.update(|_, cx| {
-        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Git, cx));
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Git, cx));
         git.update(cx, |g, cx| g.load_log(true, cx));
     });
     let g = git.clone();
@@ -726,7 +729,7 @@ fn a_plugin_adds_to_the_branches_popup_and_compares_revisions(cx: &mut TestAppCo
     let g = git.clone();
     rig.until("the new file", |cx| g.read_with(cx, |g, _| g.busy.is_none() && !g.changes.is_empty()));
     let commit = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Commit, cx)));
     let row = |rows: Vec<(String, usize, bool)>| rows.into_iter().map(|r| r.0).find(|k| k.contains("b.txt"));
     rig.until("its row", |cx| commit.read_with(cx, |c, _| row(c.visible()).is_some()));
     rig.cx.update(|window, cx| {
@@ -769,18 +772,19 @@ fn a_pane_of_a_plugin_groups_the_project_view(cx: &mut TestAppContext) {
 
     // The options menu of the Project view has the pane, after the built-in one.
     rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.open_options(window.mouse_position(), cx)));
-    click(&mut rig, &format!("tree-options-{}", ide_gpui::tree::cmd::PANE + 1));
+    click(&mut rig, &format!("tree-options-{}", ide_gpui::project::tree::cmd::PANE + 1));
     wait(&mut rig, &["mod", "sub", "other.go"]);
     click(&mut rig, "tree-row-0");
     wait(&mut rig, &["mod", "mod_a.go", "mod_b.go", "sub", "other.go"]);
 
     // A virtual folder is no file: no path to act on, only entries that ask for the pane.
     assert_eq!(tree.read_with(&rig.cx, |t, _| t.selection()), Vec::<PathBuf>::new());
-    rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.run_command(ide_gpui::tree::cmd::DELETE, window, cx)));
+    rig.cx
+        .update(|window, cx| tree.update(cx, |t, cx| t.run_command(ide_gpui::project::tree::cmd::DELETE, window, cx)));
     assert!(rig.project().join("mod_a.go").exists());
     press(&mut rig, "tree-row-0", MouseButton::Right);
     assert!(rig.cx.debug_bounds("tree-menu-0").is_none(), "no New");
-    click(&mut rig, &format!("tree-menu-{}", ide_gpui::tree::cmd::PLUGIN));
+    click(&mut rig, &format!("tree-menu-{}", ide_gpui::project::tree::cmd::PLUGIN));
     let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let wanted = serde_json::json!({
         "viewId": "plugin:test.project-view:grouped", "nodes": [{"id": "mod", "kind": "virtualFolder"}],
@@ -879,8 +883,8 @@ fn each_api_of_another_plugin_is_asked_about_on_its_own(cx: &mut TestAppContext)
 
     // The question waits for the one on screen.
     rig.cx.update(|window, cx| {
-        let choices = vec![ide_gpui::prompt::Choice::cancel()];
-        let mine = ide_gpui::prompt::Prompt { title: "Mine".into(), body: "mine".into(), input: None, choices };
+        let choices = vec![ide_gpui::ui::prompt::Choice::cancel()];
+        let mine = ide_gpui::ui::prompt::Prompt { title: "Mine".into(), body: "mine".into(), input: None, choices };
         overlay.update(cx, |o, cx| o.ask(mine, window, cx));
     });
     plugins.install_from_dir(&notes, &Consent::all()).unwrap();
@@ -1172,10 +1176,10 @@ fn a_plugin_colours_text_from_the_syntax_tree(cx: &mut TestAppContext) {
     assert!(other.read_with(&rig.cx, |v, cx| v.plugin_coloured(cx)).is_empty(), "not a language of the plugin");
 }
 
-fn settings_view(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::settings::SettingsView> {
+fn settings_view(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::config::settings::SettingsView> {
     let mut found = None;
     rig.until("the Settings window", |cx| {
-        found = cx.update(|_, cx| ide_gpui::settings::dialog_view(cx));
+        found = cx.update(|_, cx| ide_gpui::config::settings::dialog_view(cx));
         found.is_some()
     });
     refresh(rig);
@@ -1202,20 +1206,20 @@ fn choose(rig: &mut Rig, selector: &'static str) {
     refresh(rig);
 }
 
-fn plugin_page(rig: &mut Rig, plugin: &str) -> gpui_kit::Entity<ide_gpui::settings::SettingsView> {
+fn plugin_page(rig: &mut Rig, plugin: &str) -> gpui_kit::Entity<ide_gpui::config::settings::SettingsView> {
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let mut page = None;
     rig.until("the plugin's page", |cx| {
-        page = cx.update(|_, cx| ide_gpui::plugins::settings::page_id(plugin, None, false, cx));
+        page = cx.update(|_, cx| ide_gpui::plugins::page::settings::page_id(plugin, None, false, cx));
         page.is_some()
     });
-    rig.cx.update(|window, cx| ide_gpui::settings::open(backend, page.as_deref(), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::config::settings::open(backend, page.as_deref(), window, cx));
     settings_view(rig)
 }
 
-fn apply_settings(rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::settings::SettingsView>) {
+fn apply_settings(rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::config::settings::SettingsView>) {
     let draft = view.read_with(&rig.cx, |v, _| v.draft.clone());
-    rig.cx.update(|window, cx| ide_gpui::plugins::settings::apply(&draft, false, window, cx).detach());
+    rig.cx.update(|window, cx| ide_gpui::plugins::page::settings::apply(&draft, false, window, cx).detach());
     rig.cx.run_until_parked();
 }
 
@@ -1282,7 +1286,7 @@ fn a_plugin_opens_its_page_and_an_action_there_applies_the_settings_first(cx: &m
     let draft = view.read_with(&rig.cx, |v, _| v.draft.clone());
     let key = ide_workspace::settings::plugin_setting("settings-pages", "profiles");
     let limit = |rig: &Rig| {
-        draft.read_with(&rig.cx, |d, _| d.get(&key, ide_gpui::settings::PageScope::Chosen)[0]["limit"].clone())
+        draft.read_with(&rig.cx, |d, _| d.get(&key, ide_gpui::config::settings::PageScope::Chosen)[0]["limit"].clone())
     };
     // Text that is no number is refused, and Apply says so instead of dropping it.
     choose(&mut rig, "plugin-setting-profiles-0-limit");
@@ -1486,7 +1490,7 @@ fn a_replaced_executable_is_reviewed_before_it_runs_again(cx: &mut TestAppContex
     };
     let offers = |cx: &gpui_kit::VisualTestContext| {
         overlay.read_with(cx, |o, _| {
-            let review = |e: &&ide_gpui::prompt::Entry| e.actions.iter().any(|(label, _)| *label == "Review");
+            let review = |e: &&ide_gpui::ui::prompt::Entry| e.actions.iter().any(|(label, _)| *label == "Review");
             o.log().iter().filter(review).map(|e| e.actions[0].1.clone()).collect::<Vec<_>>()
         })
     };
@@ -1699,8 +1703,8 @@ fn a_plugin_shortcut_runs_its_command_and_never_takes_a_key_of_the_ide(cx: &mut 
     let view = {
         let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
         rig.cx.update(|window, cx| {
-            let draft = cx.new(|_| ide_gpui::settings::Draft::new(backend));
-            cx.new(|cx| ide_gpui::settings::keymap::KeymapView::new(draft, window, cx))
+            let draft = cx.new(|_| ide_gpui::config::settings::Draft::new(backend));
+            cx.new(|cx| ide_gpui::config::settings::keymap::KeymapView::new(draft, window, cx))
         })
     };
     let keys = view.read_with(&rig.cx, |v, cx| v.keys("plugin.test.window-ui.about", cx));
@@ -1732,11 +1736,11 @@ fn a_plugin_opens_settings_at_one_of_its_settings(cx: &mut TestAppContext) {
     let mut rig = with_plugin(cx, &[("a.txt", b"a\n")], dir.to_str().unwrap());
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     rig.until("its page", |cx| {
-        cx.update(|_, cx| ide_gpui::plugins::settings::page_id("long", None, false, cx)).is_some()
+        cx.update(|_, cx| ide_gpui::plugins::page::settings::page_id("long", None, false, cx)).is_some()
     });
     let open = |rig: &mut Rig, page: &str| {
         let shown = rig.cx.update(|window, cx| {
-            ide_gpui::plugins::settings::open_page(&backend, "long", Some(page), false, window, cx)
+            ide_gpui::plugins::page::settings::open_page(&backend, "long", Some(page), false, window, cx)
         });
         assert_eq!(shown, Some(()));
         for _ in 0..4 {
@@ -1753,7 +1757,7 @@ fn a_plugin_opens_settings_at_one_of_its_settings(cx: &mut TestAppContext) {
     let value = |rig: &Rig, key: &str| {
         let draft = view.read_with(&rig.cx, |v, _| v.draft.clone());
         let key = ide_workspace::settings::plugin_setting("long", key);
-        draft.read_with(&rig.cx, |d, _| d.get(&key, ide_gpui::settings::PageScope::Global))
+        draft.read_with(&rig.cx, |d, _| d.get(&key, ide_gpui::config::settings::PageScope::Global))
     };
     assert_eq!(value(&rig, "path68"), "/opt");
     // Again while the page is open.
@@ -1851,7 +1855,7 @@ content = "{{name}} {{product}}"
     std::fs::write(plugin.join("blade.svg"), svg).unwrap();
     let mut rig = with_plugin(cx, &[("a.txt", b"text\n")], plugin.to_str().unwrap());
 
-    rig.cx.dispatch_action(ide_gpui::newproject::NewProject);
+    rig.cx.dispatch_action(ide_gpui::project::newproject::NewProject);
     rig.cx.run_until_parked();
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().unwrap().clone());
     dialog.read_with(&rig.cx, |d, _| {
@@ -1874,7 +1878,7 @@ content = "{{name}} {{product}}"
     assert_eq!(std::fs::read_to_string(made.join("blade.txt")).unwrap(), "shop portal");
 }
 
-fn review(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::plugins::change_review::ChangeReview> {
+fn review(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::plugins::view::change_review::ChangeReview> {
     click(rig, "stripe-plugin.change-review.changes");
     let panel = view_panel(rig, "plugin.change-review.changes");
     let p = panel.clone();
@@ -1884,11 +1888,11 @@ fn review(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::plugins::change_review::C
     panel.read_with(&rig.cx, |p, _| p.review().cloned()).unwrap()
 }
 
-fn diff_sides(tab: &gpui_kit::Entity<ide_gpui::difftab::DiffTab>, cx: &gpui_kit::App) -> Option<(String, String)> {
+fn diff_sides(tab: &gpui_kit::Entity<ide_gpui::vcs::difftab::DiffTab>, cx: &gpui_kit::App) -> Option<(String, String)> {
     tab.read(cx).sides().cloned()
 }
 
-fn editor_diff(rig: &Rig) -> Option<gpui_kit::Entity<ide_gpui::difftab::DiffTab>> {
+fn editor_diff(rig: &Rig) -> Option<gpui_kit::Entity<ide_gpui::vcs::difftab::DiffTab>> {
     rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).diff_tab().filter(|(_, front)| *front).map(|(t, _)| t))
 }
 
@@ -1983,7 +1987,7 @@ fn a_review_in_the_editor_opens_the_diff_of_the_selected_file(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn a_plugin_keeps_a_discussion_on_the_lines_of_its_diff(cx: &mut TestAppContext) {
     use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
-    use ide_gpui::difftab::DiffTab;
+    use ide_gpui::vcs::difftab::DiffTab;
     let mut rig = with_plugin(cx, &[("a.txt", b"one")], "execution");
     let ws = rig.ws.clone();
     let open = |rig: &mut Rig, threads: usize| {
@@ -2136,7 +2140,7 @@ fn a_plugin_puts_labels_over_the_text_and_sets_its_font(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_plugin_opens_its_review_diff_at_a_line(cx: &mut TestAppContext) {
     use gpui_kit::component::diff::DiffSide;
-    use ide_gpui::difftab::DiffTab;
+    use ide_gpui::vcs::difftab::DiffTab;
     let mut rig = with_plugin(cx, &[("a.txt", b"one")], "execution");
     let ws = rig.ws.clone();
     // The second one is for the tab that is open already.
@@ -2197,7 +2201,7 @@ fn the_buttons_of_a_plugins_notification_run_its_commands(cx: &mut TestAppContex
     rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
     let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let o = overlay.clone();
-    let of = |o: &ide_gpui::prompt::Overlay| {
+    let of = |o: &ide_gpui::ui::prompt::Overlay| {
         let entry = o.log().iter().find(|e| e.text.starts_with("Choose an action"))?;
         Some((entry.id, entry.actions.iter().map(|a| a.0).collect::<Vec<_>>()))
     };
@@ -2232,7 +2236,7 @@ fn an_entry_of_the_editor_menu_can_ask_for_a_kind_of_file(cx: &mut TestAppContex
         let mut actions = Vec::new();
         rig.cx.read(|cx| {
             let view = ws.read(cx).active_editor(cx).unwrap();
-            ide_gpui::ctxmenu::plugin_rows(view.read(cx), false, &mut actions, cx);
+            ide_gpui::shell::ctxmenu::plugin_rows(view.read(cx), false, &mut actions, cx);
         });
         assert_eq!(actions.len(), wanted, "{file}");
     }
@@ -2269,10 +2273,10 @@ command = "confirm"
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let mut page = None;
     rig.until("the page", |cx| {
-        page = cx.update(|_, cx| ide_gpui::plugins::settings::page_id(PLUGIN, Some("ask"), false, cx));
+        page = cx.update(|_, cx| ide_gpui::plugins::page::settings::page_id(PLUGIN, Some("ask"), false, cx));
         page.is_some()
     });
-    rig.cx.update(|window, cx| ide_gpui::settings::open(backend, page.as_deref(), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::config::settings::open(backend, page.as_deref(), window, cx));
     settings_view(&mut rig);
     let open = |rig: &mut Rig| rig.cx.update(|window, cx| window.has_active_dialog(cx));
 
@@ -2336,7 +2340,7 @@ fn a_plugins_output_channel_opens_in_a_tab_and_follows_it(cx: &mut TestAppContex
 /// The HTTP Client's environment is the plugins' too: each side sees what the other chose.
 #[gpui_kit::test]
 fn a_plugin_reads_the_language_and_the_appearance_of_the_window(cx: &mut TestAppContext) {
-    use ide_gpui::theme::{Setting, set_setting};
+    use ide_gpui::ui::theme::{Setting, set_setting};
     let mut rig = installed(cx, &[("a.txt", b"one")]);
     for (theme, shown) in [("dark", "en Dark"), ("light", "en Light")] {
         rig.cx.update(|_, cx| set_setting(Setting { theme: theme.into(), ..Setting::default() }, false, cx));
@@ -2359,7 +2363,7 @@ fn a_plugin_reads_the_language_and_the_appearance_of_the_window(cx: &mut TestApp
     rig.until("the language", |_| plugins.ui_locale() == "ru");
     run(&mut rig, "look", None);
     expect(&mut rig, "ru Light");
-    ide_gpui::locale::set("en");
+    ide_gpui::app::locale::set("en");
 }
 
 #[gpui_kit::test]
@@ -2555,7 +2559,7 @@ fn a_plugin_adds_to_the_maven_and_gradle_windows(cx: &mut TestAppContext) {
     let mut heard = 0;
     let mut told = |rig: &mut Rig| -> serde_json::Value {
         let next = |cx: &gpui_kit::VisualTestContext| {
-            let json = |e: &ide_gpui::prompt::Entry| e.text.find('{').map(|at| e.text[at..].to_owned());
+            let json = |e: &ide_gpui::ui::prompt::Entry| e.text.find('{').map(|at| e.text[at..].to_owned());
             overlay.read_with(cx, |o, _| o.log().iter().filter_map(json).nth(heard))
         };
         rig.until("the nodes", |cx| next(cx).is_some());
@@ -2565,7 +2569,7 @@ fn a_plugin_adds_to_the_maven_and_gradle_windows(cx: &mut TestAppContext) {
         serde_json::from_str(&node).unwrap()
     };
 
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Maven, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Maven, cx)));
     let maven = rig.ws.read_with(&rig.cx, |w, _| w.maven().clone());
     rig.until("the POMs", |cx| maven.read_with(cx, |p, _| p.model().is_some_and(|m| m.projects.len() == 2)));
     rig.cx.update(|_, cx| maven.update(cx, |p, cx| p.expand_all(cx)));
@@ -2583,7 +2587,7 @@ fn a_plugin_adds_to_the_maven_and_gradle_windows(cx: &mut TestAppContext) {
     let phase = maven.read_with(&rig.cx, |p, cx| p.build_node(&phase.key, cx)).unwrap();
     assert_eq!((phase.kind, phase.name.as_str(), &phase.project_dir), ("phase", "install", &root));
 
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Gradle, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Gradle, cx)));
     let gradle = rig.ws.read_with(&rig.cx, |w, _| w.gradle().clone());
     rig.until("the builds", |cx| gradle.read_with(cx, |p, cx| p.rows(cx).iter().any(|r| r.label == "demo")));
     rig.cx.update(|_, cx| gradle.update(cx, |p, cx| p.expand_all(cx)));
@@ -2647,7 +2651,7 @@ fn a_plugin_asks_to_approve_a_program_installed_after_it(cx: &mut TestAppContext
     let ws = rig.ws.clone();
     let plugins = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
     if plugins.program_for("test.checkstyle", "checkstyle").is_ok() {
-        return common::skipped("this machine has its own checkstyle");
+        return common::skipped("no-checkstyle", "this machine has its own checkstyle");
     }
     let bin = common::temp_dir().join("late-bin");
     std::fs::create_dir_all(&bin).unwrap();

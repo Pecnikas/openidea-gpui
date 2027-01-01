@@ -9,9 +9,10 @@ use crate::jbuild::outputs::{leads_elsewhere, resource_classes};
 use crate::jbuild::reactors::{Linked, Nesting, WorkspaceOffer, workspace_offer};
 use crate::jbuild::sources::{java_sources, subdir};
 use ide_core::{CancellationToken, IdeError, IdeResult, Severity};
+use parking_lot::{Condvar, Mutex};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, TryLockError};
 use std::time::Duration;
 
 impl JavaBuild<'_> {
@@ -94,12 +95,8 @@ impl JavaBuild<'_> {
                 if cancel.is_cancelled() {
                     return Err(IdeError::cancelled());
                 }
-                match workspace.try_lock() {
-                    Ok(guard) => break guard,
-                    Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(10)),
-                    Err(TryLockError::Poisoned(_)) => {
-                        return Err(IdeError::internal("Java workspace build lock was poisoned"));
-                    }
+                if let Some(guard) = workspace.try_lock_for(Duration::from_millis(10)) {
+                    break guard;
                 }
             })
         } else {
@@ -187,7 +184,7 @@ impl JavaBuild<'_> {
                             let (workspace, _) = self.linked_workspace(*other, &skip, nest);
                             let other_dir = model::reactor_dir(self.cache, &other.key());
                             let lock = self.service.lock(&other_dir);
-                            let _guard = lock.lock().unwrap();
+                            let _guard = lock.lock();
                             let (prepared, fresh) = self.prepared_cached(
                                 *other,
                                 &other_dir,
@@ -222,7 +219,7 @@ impl JavaBuild<'_> {
                     }
                 }
                 let (linked, kept) = self.linked_workspace(top, &skip, nest);
-                let guard = lock.lock().unwrap();
+                let guard = lock.lock();
                 let (Some(reactor_model), fresh) =
                     self.prepared_cached(top, &dir, kind, cancel, &nested, &linked, Some(target), nest)?
                 else {
@@ -492,14 +489,14 @@ impl JavaBuild<'_> {
                 scope.spawn(|| {
                     loop {
                         let (idx, fraction) = {
-                            let mut s = state.lock().unwrap();
+                            let mut s = state.lock();
                             while s.ready.is_empty()
                                 && !s.failed
                                 && s.error.is_none()
                                 && !cancel.is_cancelled()
                                 && s.in_flight > 0
                             {
-                                s = cv.wait(s).unwrap();
+                                cv.wait(&mut s);
                             }
                             if s.failed || s.error.is_some() || cancel.is_cancelled() {
                                 break;
@@ -511,16 +508,28 @@ impl JavaBuild<'_> {
                             (idx, s.completed as f32 / total.max(1) as f32)
                         };
                         let (project, tests) = projects[idx];
-                        on_event(BuildEvent::Progress {
-                            message: format!("Compiling {}", project.artifact_id),
-                            fraction: Some(fraction),
-                        });
                         let set = SetBuild { top, dir, project, test: tests, outputs, force };
                         let mut local_messages = Vec::new();
                         let mut local_written = Vec::new();
-                        let outcome = self.compile_set(&set, cancel, on_event, &mut local_messages, &mut local_written);
-                        let mut s = state.lock().unwrap();
+                        let outcome = catch_unwind(AssertUnwindSafe(|| {
+                            on_event(BuildEvent::Progress {
+                                message: format!("Compiling {}", project.artifact_id),
+                                fraction: Some(fraction),
+                            });
+                            self.compile_set(&set, cancel, on_event, &mut local_messages, &mut local_written)
+                        }));
+                        let mut s = state.lock();
                         s.in_flight -= 1;
+                        let outcome = match outcome {
+                            Ok(outcome) => outcome,
+                            Err(panic) => {
+                                // The others wait as long as a set is being compiled.
+                                s.failed = true;
+                                drop(s);
+                                cv.notify_all();
+                                resume_unwind(panic);
+                            }
+                        };
                         match outcome {
                             Ok(failed) => {
                                 s.results[idx] = Some((local_messages, local_written));
@@ -548,7 +557,7 @@ impl JavaBuild<'_> {
             }
         });
 
-        let mut s = state.into_inner().unwrap();
+        let mut s = state.into_inner();
         if let Some(err) = s.error.take() {
             return Err(err);
         }

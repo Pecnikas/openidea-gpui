@@ -15,6 +15,8 @@ targets=()
 
 all() {
   echo "everything: $1" >&2
+  # What is still to come: a writer whose reader has gone is ended by a signal, and a pipe with it.
+  cat > /dev/null
   printf 'run=all\ntargets=\n'
   exit 0
 }
@@ -24,9 +26,9 @@ while IFS=$'\t' read -r status path; do
   [ -n "$path" ] || continue
   files=$((files + 1))
   case $path in
-    # The workflows besides ci.yml do not change what it does.
+    # The workflows besides ci.yml do not change what it does. Not release.yml: a test of ide-tools reads it.
     .github/workflows/cancel-on-close.yml | .github/workflows/e2e.yml | .github/workflows/platform-tests.yml | \
-      .github/workflows/pr-check.yml | .github/workflows/release.yml | .github/workflows/windows.yml | \
+      .github/workflows/pr-check.yml | .github/workflows/windows.yml | \
       .github/dependabot.yml) continue ;;
     docs/* | .agents/* | .claude/* | .codex/* | .impeccable/* | .github/ISSUE_TEMPLATE/* | .github/assets/* | \
       .github/pull_request_template.md | .github/screenshot*.png | scripts/selfhost-runner/README.md) continue ;;

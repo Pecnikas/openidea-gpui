@@ -8072,6 +8072,36 @@ async fn inspect(h: &Harness, lang: &str, files: Vec<PathBuf>) -> Vec<(PathBuf, 
     out
 }
 
+/// A server clears the diagnostics of a file that closes: opened again, the file is not free of problems
+/// until the server has answered for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn diagnostics_of_a_file_opened_again_wait_for_a_new_answer() {
+    let h = harness(&[("mock", incremental_caps())]);
+    let (first, path) = h.open("a.mk", "let unused = 1;\n");
+    h.wait_status("mock", ServerStatus::Ready).await;
+    let peer = h.launcher.state("mock").peer();
+    let publish = move |diagnostics: Value| {
+        let params = json!({ "uri": uri_of(&path), "diagnostics": diagnostics });
+        peer.notify("textDocument/publishDiagnostics", params).unwrap();
+    };
+    publish(json!([]));
+    eventually(|| h.events.lock().iter().any(|e| matches!(e, IdeEvent::Diagnostics { .. }))).await;
+    h.mgr.did_close(first);
+    // Longer than the quiet period of the answer before.
+    tokio::time::sleep(inspect_opts().settle * 2).await;
+
+    let (again, _) = h.open("a.mk", "let unused = 1;\n");
+    let cancel = CancellationToken::new();
+    let asked = h.mgr.document_diagnostics(again, None, inspect_opts(), &cancel);
+    let answered = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let range = json!({ "start": { "line": 0, "character": 4 }, "end": { "line": 0, "character": 10 } });
+        publish(json!([{ "range": range, "severity": 2, "message": "unused" }]));
+    };
+    let (found, ()) = tokio::join!(asked, answered);
+    assert_eq!(found.unwrap().expect("a server").len(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn inspect_waits_for_published_diagnostics_and_closes_files() {
     let h = harness(&[("mock", incremental_caps())]);
@@ -10232,6 +10262,29 @@ async fn formatting_provider_selection_tracks_dynamic_registration() {
     .await
     .unwrap();
     assert!(!h.mgr.can_format(doc).await.unwrap());
+}
+
+/// 0.7 of the MDX server answers for Markdown only: without TypeScript it has no signature help.
+#[tokio::test]
+async fn an_mdx_server_without_typescript_offers_the_one_with_it() {
+    for typescript in [false, true] {
+        let mut caps = incremental_caps();
+        if typescript {
+            caps["signatureHelpProvider"] = json!({ "triggerCharacters": ["("] });
+        }
+        let h = harness_for("mdx", "mdx", &[("mdx-language-server", caps)], &[]);
+        h.open("page.mdx", "# Title");
+        h.wait_status("mdx-language-server", ServerStatus::Ready).await;
+        let id = h.mgr.servers()[0].id;
+        h.mgr.restart(id).await.unwrap();
+        h.wait_status("mdx-language-server", ServerStatus::Ready).await;
+        h.mgr.shutdown_all().await;
+        let events = h.events.lock();
+        let offered = events.iter().filter(|e| {
+            matches!(e, IdeEvent::LanguageServerWarning { install_tool, .. } if install_tool == "mdx-language-server")
+        });
+        assert_eq!(offered.count(), usize::from(!typescript), "once, not after each start");
+    }
 }
 
 #[cfg(target_os = "macos")]

@@ -27,3 +27,5 @@ The scripts need bash 4.4 or later (macOS has 3.2: `brew install bash`), Docker,
   because something is missing in the image; `run.sh` prints them at the end.
 - `.github/workflows/nightly-suites.yml` runs the suites that its `SUITES` names every night, and any suite by hand.
 - The tests at once follow the machine's CPUs and memory; `TESTENV_THREADS` sets another number.
+- An image is built once. `jvm` takes about half an hour the first time, most of it waiting for Maven Central, which
+  answers 429 (Too Many Requests) to an address that downloads a lot.

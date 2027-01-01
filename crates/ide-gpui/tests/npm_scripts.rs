@@ -5,8 +5,8 @@ mod common;
 
 use common::{Rig, rig_opened, rig_with};
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
-use ide_gpui::run::Run;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::exec::run::Run;
+use ide_gpui::shell::workspace::ToolId;
 
 const LIB: &str =
     "{\n  \"name\": \"lib\",\n  \"scripts\": {\n    \"build\": \"tsc\",\n    \"typecheck\": \"tsc --noEmit\"\n  }\n}\n";
@@ -93,7 +93,7 @@ fn packages_list_their_scripts_and_opening_or_jumping_runs_nothing(cx: &mut Test
 fn the_view_menu_opens_the_window_and_the_keyboard_alone_reaches_a_script(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &files());
     rig.trust();
-    rig.cx.dispatch_action(ide_gpui::npmscripts::ShowNpmScripts);
+    rig.cx.dispatch_action(ide_gpui::lang::web::npm::npmscripts::ShowNpmScripts);
     rig.until("the packages", |cx| cx.debug_bounds(LIB_SCRIPT).is_some());
     // The first row is selected by opening: root package, its build script, then the web package and its script.
     rig.cx.simulate_keystrokes("down down down");
@@ -125,7 +125,7 @@ fn run_starts_the_script_of_its_own_package_from_its_folder(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn debug_hands_the_debugger_the_selected_script(cx: &mut TestAppContext) {
     if ide_dap::adapter::resolve_binary("js-debug-adapter", std::path::Path::new("/")).is_some() {
-        return eprintln!("skipped: js-debug-adapter is installed");
+        return common::skipped("no-js-debug-adapter", "js-debug-adapter is installed");
     }
     let mut rig = rig_with(cx, &files());
     rig.trust();

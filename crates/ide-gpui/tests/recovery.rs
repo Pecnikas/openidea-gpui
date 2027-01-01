@@ -1,9 +1,9 @@
 //! Unsaved text survives a system quit, SIGTERM and a crash: it is written while the user works.
 
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, WindowOptions};
+use ide_gpui::app::recovery::{Entry, Store};
 use ide_gpui::backend::{Backend, Dirs};
-use ide_gpui::recovery::{Entry, Store};
-use ide_gpui::workspace::{CloseTab, Quit, Save, Workspace};
+use ide_gpui::shell::workspace::{CloseTab, Quit, Save, Workspace};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -105,7 +105,7 @@ fn rig(cx: &mut TestAppContext, base: &Path, files: &[(&str, &str)]) -> Rig {
     // As the host spells the project: `std` gives a `\\?\` path on Windows.
     let project = dunce::canonicalize(project).unwrap();
     let (start, dirs) = (project.clone(), Dirs::under(base));
-    ide_gpui::trust::record_restricted(&Dirs::under(base).data, &project);
+    ide_gpui::app::trust::record_restricted(&Dirs::under(base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         Backend::init(cx, dirs).unwrap();
@@ -282,7 +282,7 @@ fn gone(first: &mut TestAppContext, second: &mut TestAppContext, dir: &Path) -> 
     b
 }
 
-fn gone_view(rig: &Rig) -> Entity<ide_gpui::editor::DocView> {
+fn gone_view(rig: &Rig) -> Entity<ide_gpui::edit::editor::DocView> {
     rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).expect("an open tab")
 }
 

@@ -4,7 +4,7 @@ mod common;
 
 use common::rig;
 use gpui_kit::{MenuItem, TestAppContext};
-use ide_gpui::menus::{GitInit, GitPush, RunSelected, StopSelected, menus};
+use ide_gpui::shell::menus::{GitInit, GitPush, RunSelected, StopSelected, menus};
 
 fn available(rig: &mut common::Rig, action: &dyn gpui_kit::Action) -> bool {
     rig.cx.run_until_parked();
@@ -58,7 +58,7 @@ fn every_area_has_a_menu() {
     for name in ["Extract Interface", "Extract Superclass"] {
         assert!(items("Code").iter().any(|n| n.starts_with(name)), "{name}");
     }
-    let ids: Vec<_> = ide_gpui::keymap::keymap_actions().iter().map(|a| a.id).collect();
+    let ids: Vec<_> = ide_gpui::shell::keymap::keymap_actions().iter().map(|a| a.id).collect();
     assert!(ids.contains(&"refactor.extractInterface") && ids.contains(&"refactor.extractSuperclass"), "{ids:?}");
 }
 
@@ -102,7 +102,7 @@ fn edit_items_act_on_the_active_editor_while_a_tool_window_has_the_focus(cx: &mu
     use gpui_kit::Focusable;
     use gpui_kit::component::input::Undo;
     let mut rig = common::rig_with(cx, &[("a.txt", b"one\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.txt");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -129,7 +129,7 @@ fn paste_with_the_focus_in_the_tree_leaves_the_document(cx: &mut TestAppContext)
     use gpui_kit::Focusable;
     use gpui_kit::component::input::Paste;
     let mut rig = common::rig_with(cx, &[("a.txt", b"one\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.txt");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -157,9 +157,9 @@ fn view_compact_mode_shrinks_the_tool_window_header_live(cx: &mut TestAppContext
         (button.center().y - island.top()) * 2.
     };
     let before = header_bottom(&mut rig);
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::menus::ToggleCompactMode), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::shell::menus::ToggleCompactMode), cx));
     rig.cx.run_until_parked();
-    assert!(ide_gpui::theme::compact());
+    assert!(ide_gpui::ui::theme::compact());
     let checked = || {
         menus()
             .iter()
@@ -174,8 +174,8 @@ fn view_compact_mode_shrinks_the_tool_window_header_live(cx: &mut TestAppContext
         cx.update(|_, cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| a.compact_mode))
     });
     assert!(header_bottom(&mut rig) < before, "the header got lower");
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::menus::ToggleCompactMode), cx));
-    assert!(!ide_gpui::theme::compact());
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::shell::menus::ToggleCompactMode), cx));
+    assert!(!ide_gpui::ui::theme::compact());
     assert!(!checked(), "the check mark follows");
     rig.until("the stored setting", |cx| {
         cx.update(|_, cx| ide_gpui::backend::Backend::appearance(cx).is_some_and(|a| !a.compact_mode))
