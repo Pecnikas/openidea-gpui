@@ -1,7 +1,7 @@
 //! Angular Language Server (`ngserver`): its package, where TypeScript and
 //! `@angular/language-service` come from, and the project's Angular version.
 
-use crate::npm::{package_dir, shim_package};
+use super::npm::{package_dir, shim_package};
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};

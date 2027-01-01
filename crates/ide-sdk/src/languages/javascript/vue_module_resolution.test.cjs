@@ -4,7 +4,7 @@
 // `src/components/DetailLayout/index.vue`) must resolve to that directory's `index.vue`,
 // like Vite/webpack resolve it. Run it from a checkout that has TypeScript installed:
 //
-//   node crates/ide-sdk/src/vue_module_resolution.test.cjs
+//   node crates/ide-sdk/src/languages/javascript/vue_module_resolution.test.cjs
 //
 // TypeScript is looked up in the nearest `node_modules/typescript/lib` upwards from this
 // file, or in `OPENIDEA_TYPESCRIPT_LIB`. Prints PASS and exits 0 when every fixture

@@ -1,8 +1,8 @@
 //! Vue Language Server (Volar 3): the TypeScript it loads as a library, and the
 //! `@vue/typescript-plugin` that vtsls' tsserver hosts for it (hybrid mode).
 
+use super::npm::{find_command, package_dir};
 use crate::libraries::{Stamp, package_dependencies, stamp};
-use crate::npm::{find_command, package_dir};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -214,7 +214,7 @@ pub(crate) fn missing_typescript_message() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::npm::own_typescript;
+    use crate::languages::javascript::npm::own_typescript;
 
     fn touch(p: &Path) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -394,7 +394,7 @@ module.exports = { resolve: { alias: {
         // it prints SKIP when TypeScript is missing, and the Rust side skips when Node is.
         let Some(node) = crate::exec::which("node") else { return };
         let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/lib");
-        if !crate::npm::has_ts_api(&lib) {
+        if !crate::languages::javascript::npm::has_ts_api(&lib) {
             return;
         }
         let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/vue_module_resolution.test.cjs");
