@@ -317,6 +317,7 @@ doc_folding always
 doc_highlights always
 doc_language always
 doc_open always
+doc_open_missing always
 doc_open_untitled always
 doc_open_virtual always
 doc_outline always
@@ -328,6 +329,7 @@ doc_remember_encoding always
 doc_save always
 doc_save_all always
 doc_save_as always
+doc_save_copy always
 doc_selection_ranges always
 doc_set_bom always
 doc_set_encoding always
