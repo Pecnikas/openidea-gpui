@@ -488,6 +488,23 @@ fn open_at(rig: &mut Rig, folder: &Path, name: &str, at: &str) -> Entity<DocView
 }
 
 #[gpui_kit::test]
+fn save_as_writes_the_text_on_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let view = open(&mut rig, &folder.join("note.txt"));
+    type_at_start(&mut rig, &view, "one ");
+    let target = folder.join("moved/copy.txt");
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.write_as(target.clone(), cx)));
+    let ws = rig.ws.clone();
+    rig.until("the new tab", |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == target))
+    });
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "one text\n");
+    assert_eq!(std::fs::read_to_string(folder.join("note.txt")).unwrap(), "text\n");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
 fn find_usages_lists_those_on_the_other_machine(cx: &mut TestAppContext) {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let pom = "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  \
