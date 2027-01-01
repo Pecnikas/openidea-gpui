@@ -3054,6 +3054,8 @@ pub enum TestEvt {
     RerunFailed,
     UpdateSnapshots,
     Selected,
+    /// What the user asked for did not work, and why.
+    Failed(String),
 }
 
 impl EventEmitter<TestEvt> for TestPanel {}
@@ -3260,7 +3262,7 @@ impl TestPanel {
         let file = format!("{}.{}", name.replace(['/', '\\', ':'], "_"), format.ext());
         let asked = cx.prompt_for_new_path(&dir, Some(&file));
         let feed = self.feed.clone();
-        cx.spawn(async move |_, _| {
+        cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = asked.await else { return };
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
             let info = crate::testing::testexport::Info {
@@ -3269,7 +3271,10 @@ impl TestPanel {
                 date: crate::testing::testexport::date(secs),
             };
             let body = crate::testing::testexport::render(format, &feed.lock().results, &info);
-            ide_vfs::replace_file_bytes(&path, body.as_bytes()).ok();
+            if let Err(e) = ide_vfs::replace_file_bytes(&path, body.as_bytes()) {
+                let why = crate::app::locale::message("Cannot export the test results: {error}", "error", &e.message);
+                this.update(cx, |_, cx| cx.emit(TestEvt::Failed(why))).ok();
+            }
         })
         .detach();
     }

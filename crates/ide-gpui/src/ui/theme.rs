@@ -2118,10 +2118,9 @@ pub fn store<Fut>(
 {
     STORING.set(STORING.get() + 1);
     let written = backend.call(cx, write);
+    let (ended, result) = futures::channel::oneshot::channel();
     cx.spawn(async move |_| {
-        if let Err(e) = written.await {
-            tracing::warn!("could not store the appearance settings: {}", e.message);
-        }
+        ended.send(written.await).ok();
         STORING.set(STORING.get() - 1);
         if !storing() {
             for tx in STORED.take() {
@@ -2130,6 +2129,8 @@ pub fn store<Fut>(
         }
     })
     .detach();
+    let result = cx.spawn(async move |_| result.await.unwrap_or(Ok(())));
+    backend.report(crate::shell::workspace::reported::SETTING_NOT_SAVED, result, cx);
 }
 
 /// Whether a [`store`] has not ended yet: the settings files are older than what the windows show.
