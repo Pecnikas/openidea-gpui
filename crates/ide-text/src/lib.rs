@@ -1,13 +1,12 @@
 //! Rope-backed text documents.
 //!
 //! The backend keeps the authoritative copy of every open document. The UI
-//! sends CodeMirror change sets tagged with the version they were made
+//! sends change sets tagged with the version they were made
 //! against; [`Document::apply`] rejects stale ones with `ErrorKind::OutOfSync`
 //! so the UI can resync. All public coordinates are UTF-16 (see `ide-core::text`).
 //!
 //! Internally text is always `\n`-normalized, so `\n` is the only line break the
-//! rope knows about; this matches CodeMirror (which splits on `\r\n`, `\r`, `\n`
-//! and stores lines without separators) and LSP.
+//! rope knows about; this matches LSP.
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
@@ -39,7 +38,7 @@ impl LineEnding {
         }
     }
 
-    /// The serialized form (`serde(rename_all = "camelCase")`) the frontend's `LineEnding` uses.
+    /// The serialized form (`serde(rename_all = "camelCase")`) the UI uses.
     pub fn name(self) -> &'static str {
         match self {
             Self::Lf => "lf",

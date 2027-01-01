@@ -1,8 +1,7 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
-/// `name`s exported by `@codemirror/language-data` or built into `src/editor/core/cm/languages.ts`
-/// (the UI resolves `ui-mode` against these).
+/// The names a `ui-mode` can have.
 const UI_MODES: &[&str] = &[
     "AsciiDoc",
     "Batch",

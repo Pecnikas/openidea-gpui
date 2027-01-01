@@ -1,4 +1,3 @@
-//! The cases of upstream's `ruby_blocks` tests.
 
 use crate::syntax::ruby::conditions::tests::{becomes, nothing, rewrite_at};
 
