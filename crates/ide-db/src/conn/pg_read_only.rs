@@ -1,7 +1,12 @@
 //! PostgreSQL transaction-pool connections whose endpoint rejects the read-only startup option.
 
-use super::{Context, Held, PgConnection, PgHandle, PgReadOnly, db_err};
+use super::Context;
+use crate::conn::errors::db_err;
+use crate::conn::lease::Held;
+use crate::conn::postgres::PgReadOnly;
+use crate::conn::server_pool::PgHandle;
 use ide_core::{IdeError, IdeResult};
+use sqlx::postgres::PgConnection;
 use sqlx::{Executor, SqlSafeStr};
 
 // Take the first snapshot before user SQL, fixing the transaction characteristics on this backend.
@@ -63,7 +68,7 @@ pub(crate) fn validate(sql: &str) -> Result<(), String> {
     }
     let blocked = control(sql).or_else(|| {
         sql.contains(';')
-            .then(|| crate::split::split(sql, crate::DbDriver::Postgres))
+            .then(|| crate::sql::split::split(sql, crate::DbDriver::Postgres))
             .and_then(|statements| statements.iter().find_map(|s| control(&s.text)))
     });
     if let Some(name) = blocked {
