@@ -808,7 +808,7 @@ impl DocView {
         if !kotlin(&self.path) {
             return;
         }
-        let Ok(project) = self.backend.host.project(&self.backend.window) else { return };
+        let Some(project) = self.backend.local_project() else { return };
         let on = project.settings.read_effective(|s| s.languages.detekt.check_on_save);
         if !on || self.backend.host.require_trust(&self.backend.window).is_err() {
             return;

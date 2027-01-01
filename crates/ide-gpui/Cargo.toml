@@ -101,6 +101,10 @@ zip.workspace = true
 [features]
 test-support = []
 
+# On for the library alone (`src/lib.rs`), not for its tests.
+[lints.clippy]
+disallowed_methods = "allow"
+
 [dev-dependencies]
 ide-core = { workspace = true, features = ["testing"] }
 ide-gpui = { path = ".", features = ["test-support"] }

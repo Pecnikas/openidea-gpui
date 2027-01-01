@@ -1644,7 +1644,7 @@ impl Run {
 
     /// The `rustc` of the project's Rust toolchain, else the one on the search path.
     fn rustc(&self) -> Option<PathBuf> {
-        let project = self.backend.host.project(&self.backend.window).ok()?;
+        let project = self.backend.local_project()?;
         ide_sdk::cargo::rustc(&project.root, &project.settings.effective())
     }
 
