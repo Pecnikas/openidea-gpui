@@ -3,7 +3,8 @@
 //! option: venvs and the gem and .NET wrappers hold absolute paths). The manifest every
 //! installer writes last tells a finished install from an interrupted one.
 
-use crate::{LOCKED_RETRIES, MANIFEST, is_locked, move_aside, partial, registry, retry_while_locked};
+use super::partial;
+use crate::{LOCKED_RETRIES, MANIFEST, is_locked, move_aside, registry, retry_while_locked};
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use std::fs::{File, TryLockError};
