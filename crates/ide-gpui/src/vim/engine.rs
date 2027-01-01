@@ -1397,7 +1397,7 @@ mod tests {
     /// `cargo test -p ide-gpui --lib vim::engine::tests::holding_l -- --ignored --nocapture`: the cost of a motion in
     /// a 5 MB text.
     #[test]
-    #[ignore]
+    #[ignore = "measurement: the time of 200 keys in a 5 MB text"]
     fn holding_l_in_a_large_text() {
         let text = "let value = compute(42); // a line of code\n".repeat(120_000);
         let mut vim = Vim::default();

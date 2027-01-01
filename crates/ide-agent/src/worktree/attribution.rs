@@ -8,7 +8,6 @@ use crate::model::{AgentEntry, AgentStatus, AgentToolStatus, Isolation};
 use crate::task::Task;
 use crate::task::state::TaskState;
 use crate::task::turn::checkout::turn_starts;
-use crate::worktree;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -108,7 +107,7 @@ fn activity(conversation: &Conversation, cwd: &Path, root: &Path) -> Activity {
             out.unreported_writer |= edit && diffs.is_empty() && locations.is_empty();
             let located = locations.iter().filter(|_| edit).map(|l| &l.0);
             for path in diffs.iter().map(|d| &d.path.0).chain(located) {
-                if let Ok(rel) = worktree::rel_in(root, &lexical(&cwd.join(path)))
+                if let Ok(rel) = crate::worktree::changes::rel_in(root, &lexical(&cwd.join(path)))
                     && !rel.is_empty()
                 {
                     out.reported.insert(root.join(rel));
@@ -219,7 +218,7 @@ impl Task {
         if !local || changed.is_empty() {
             return changed;
         }
-        let root = worktree::checkout_root(cwd);
+        let root = crate::worktree::repos::checkout_root(cwd);
         let own = {
             let cwd = dunce::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
             activity(&self.state.lock().history.conversation, &cwd, &root)

@@ -11,7 +11,8 @@ pub const ASKPASS_SCOPE_ENV: &str = "OPENIDEA_ASKPASS_SCOPE";
 pub const ASKPASS_PORT_ENV: &str = "OPENIDEA_ASKPASS_PORT";
 /// The IDE's askpass helper may answer with saved credentials only.
 pub const ASKPASS_SILENT_ENV: &str = "OPENIDEA_ASKPASS_SILENT";
-use std::sync::{Arc, RwLock};
+use parking_lot::RwLock;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A parent that started this program in the background (`openidea-server &` in a script) leaves SIGINT and SIGQUIT
@@ -295,19 +296,39 @@ pub fn kill_tree(child: &mut Child) {
 /// [`kill_tree`] for a child known by its process id (a `tokio` child): `SIGKILL` to its
 /// process group (spawn it with [`own_group`]) or `taskkill /T /F` and a wait for what the
 /// child started to be gone. Call it before the child is reaped, so the id still names it.
-/// The child itself is left to its owner to kill and reap.
+/// The child itself is left to its owner to kill and reap. Does nothing for an id that is no
+/// [`signal_target`].
 pub fn kill_tree_of(pid: u32) {
+    let Some(pid) = signal_target(pid.into()) else {
+        tracing::error!(pid, "not stopping a process tree: no child has this id");
+        return;
+    };
     #[cfg(unix)]
-    if let Ok(pid) = libc::pid_t::try_from(pid) {
-        // SAFETY: plain syscall; see `signal_group`.
+    {
+        // SAFETY: plain syscall; see `signal_group`. `signal_target` leaves out what `kill` reads as all processes
+        // or as this one's group.
         unsafe {
             libc::kill(-pid, libc::SIGKILL);
         }
     }
     #[cfg(windows)]
-    taskkill_tree_of(pid);
+    taskkill_tree_of(pid.unsigned_abs());
     #[cfg(not(any(unix, windows)))]
     let _ = pid;
+}
+
+/// `pid` when it can be a program somebody started, so that a signal to it or to its group reaches nothing else.
+/// To `kill`, 0 is the caller's own group and -1 every process of the user; the group of process 1 is that -1, and
+/// an id above `i32::MAX` wraps into the negative ones. This process and the leader of its group are left out too.
+/// For an id that came from outside, such as a debug adapter's answer.
+pub fn signal_target(pid: i64) -> Option<i32> {
+    let pid = i32::try_from(pid).ok().filter(|pid| *pid > 1)?;
+    // SAFETY: reads this process's group id; it cannot fail.
+    #[cfg(unix)]
+    let own_group = unsafe { libc::getpgrp() } == pid;
+    #[cfg(not(unix))]
+    let own_group = false;
+    (!own_group && i64::from(pid) != i64::from(std::process::id())).then_some(pid)
 }
 
 /// Whether a process with this id exists. PID reuse makes this conservative: a reused id keeps
@@ -502,10 +523,10 @@ fn taskkill_tree_of(pid: u32) {
 /// `Environment` key reports a change, so spawning a child costs two event polls.
 #[cfg(windows)]
 mod registry_env {
+    use parking_lot::Mutex;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use std::sync::Mutex;
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE, WAIT_OBJECT_0};
     use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY};
     use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
@@ -586,7 +607,7 @@ mod registry_env {
     static STATE: Mutex<Option<State>> = Mutex::new(None);
 
     pub(super) fn record() {
-        let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = STATE.lock();
         if state.is_none() {
             *state = Some(start());
         }
@@ -606,7 +627,7 @@ mod registry_env {
     }
 
     pub(super) fn changes() -> Vec<(OsString, Option<OsString>)> {
-        let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = STATE.lock();
         let state = guard.get_or_insert_with(start);
         // Poll every watch: each one that fired must be re-armed.
         let changed = state.watches.iter().fold(false, |any, watch| watch.changed() | any);
@@ -800,7 +821,7 @@ mod windows_tree {
     }
 
     fn word(bytes: &[u8], at: usize) -> usize {
-        u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize
+        u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes")) as usize
     }
 
     fn utf16(bytes: &[u8]) -> Vec<u16> {
@@ -1464,12 +1485,12 @@ static OVERLAY: RwLock<Option<Changes>> = RwLock::new(None);
 /// Records the login shell's environment: read at startup off the main thread, and again
 /// by Reload Environment.
 pub fn set_shell_env(vars: Vec<(OsString, OsString)>) {
-    *SHELL_ENV.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(vars));
+    *SHELL_ENV.write() = Some(Arc::new(vars));
 }
 
 /// The login shell's environment as last read, all of it (`None` until it has been read).
 pub fn login_env() -> Option<Vars> {
-    SHELL_ENV.read().unwrap_or_else(|e| e.into_inner()).clone()
+    SHELL_ENV.read().clone()
 }
 
 /// The login shell's variables this process lacks: an app started from Finder/Dock gets only
@@ -1507,12 +1528,12 @@ fn shell_env_for(dir: Option<&Path>) -> impl Iterator<Item = (OsString, OsString
 /// can't change safely once threads run) and the project's (`remoteEnv`). Replaces the
 /// previous overlay; children already running keep what they started with.
 pub fn set_env_overlay(changes: Vec<(OsString, Option<OsString>)>) {
-    *OVERLAY.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(changes));
+    *OVERLAY.write() = Some(Arc::new(changes));
 }
 
 /// The current [`set_env_overlay`] variables.
 pub fn env_overlay() -> Changes {
-    OVERLAY.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+    OVERLAY.read().clone().unwrap_or_default()
 }
 
 const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
@@ -1758,6 +1779,21 @@ mod tests {
         // Elsewhere they are three variables.
         assert_eq!(get("Path").is_none(), cfg!(windows));
         assert_eq!(get("path").is_none(), cfg!(windows));
+    }
+
+    /// Asks only the guard: a mistake in it must not end this process or the user's others.
+    #[test]
+    fn only_ids_of_other_programs_are_signalled() {
+        for pid in [0, 1, -1, i64::from(i32::MIN), i64::from(i32::MAX) + 1, i64::from(u32::MAX), i64::MAX] {
+            assert_eq!(signal_target(pid), None, "{pid}");
+        }
+        assert_eq!(signal_target(std::process::id().into()), None);
+        #[cfg(unix)]
+        assert_eq!(signal_target(unsafe { libc::getpgrp() }.into()), None);
+        let child = if std::process::id() == 4242 { 4243 } else { 4242 };
+        #[cfg(unix)]
+        let child = if unsafe { libc::getpgrp() } == child { child + 2 } else { child };
+        assert_eq!(signal_target(child.into()), Some(child));
     }
 
     #[test]

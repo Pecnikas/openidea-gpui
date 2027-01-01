@@ -230,6 +230,7 @@ mod tests {
     /// `DEVELOPER_DIR` it was started with.
     fn fake_lldb_dap(dir: &Path) -> Option<PathBuf> {
         // The interpreter itself: macOS's `/usr/bin/python3` looks for it in `DEVELOPER_DIR`, which a test sets.
+        ide_core::needs::on_path("python3")?;
         let found =
             std::process::Command::new("python3").args(["-c", "import sys; print(sys.executable)"]).output().ok()?;
         let python = String::from_utf8(found.stdout).ok().filter(|p| found.status.success() && !p.trim().is_empty())?;

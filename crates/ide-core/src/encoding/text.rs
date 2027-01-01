@@ -155,7 +155,7 @@ impl WorkspaceEdit {
                         files.len() - 1
                     });
                     let FileEdit::Edit { edits: own, version: expected, .. } = &mut files[index] else {
-                        unreachable!()
+                        unreachable!("the batch holds indexes of text edits")
                     };
                     if expected.is_some() && version.is_some() && *expected != version {
                         // Keep incompatible constraints so application rejects them

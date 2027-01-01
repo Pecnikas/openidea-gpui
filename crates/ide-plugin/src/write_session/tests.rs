@@ -363,7 +363,9 @@ fn unix_named_user_acl_survives_replacement() {
     }
     let name = "system.posix_acl_access";
     match setxattr(&target, name, &acl, XattrFlags::empty()) {
-        Err(rustix::io::Errno::OPNOTSUPP) => return,
+        Err(rustix::io::Errno::OPNOTSUPP) => {
+            return ide_core::needs::skipped("acl", "the disk of the temporary folder has no ACLs");
+        }
         other => other.unwrap(),
     }
     session.commit(|| Ok(()), |_, _| Ok(false)).unwrap();

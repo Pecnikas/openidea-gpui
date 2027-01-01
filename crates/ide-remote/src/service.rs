@@ -321,8 +321,6 @@ impl RemoteService {
         .await
     }
 
-    // --- Remote Host browser -------------------------------------------------------
-
     /// The server root of `server_id`, resolved on the host.
     pub async fn server_root(&self, settings: &Settings, server_id: &str) -> IdeResult<String> {
         let server = server(settings, Some(server_id))?;
@@ -434,8 +432,6 @@ impl RemoteService {
         result
     }
 
-    // --- save hook -----------------------------------------------------------------
-
     /// After a document save: uploads a remote file's copy, or (automatic upload)
     /// the file to the default server. `None` when nothing applies.
     pub async fn on_saved(&self, settings: &Settings, root: &Path, path: &Path) -> Option<IdeResult<TransferReport>> {
@@ -530,8 +526,6 @@ impl RemoteService {
         }
         Some(merge_reports(reports))
     }
-
-    // --- run targets ---------------------------------------------------------------
 
     /// Starts `config` on its run target.
     /// `debugpy_lib`: the IDE's debugpy (the folder holding the `debugpy` package), uploaded for
