@@ -1160,6 +1160,10 @@ impl<'t> Reader<'t> {
             "send" | "close" => plain || on(&["session", "socket", "outgoing"]),
             // A stream of Java collects too, and not in a block.
             "collect" | "single" => plain || used.block.is_some(),
+            // Strings have it too, and every other class its builder.
+            "toByteArray" => on(&["channel"]),
+            "join" => on(&["job", "launch", "writer", "reader"]),
+            "build" => plain || function.style > 0,
             _ => true,
         }
     }
