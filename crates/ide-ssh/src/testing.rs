@@ -41,8 +41,11 @@ struct SftpThrottleInner {
     delay: Duration,
     /// Fail every `SSH_FXP_WRITE` when set.
     fail_writes: bool,
+    /// Which renames fail, counted from 1 over all connections.
+    refused_renames: Vec<u64>,
     writes: AtomicU64,
     reads: AtomicU64,
+    renames: AtomicU64,
 }
 
 impl Default for SftpThrottle {
@@ -53,12 +56,23 @@ impl Default for SftpThrottle {
 
 impl SftpThrottle {
     pub fn new(delay: Duration, fail_writes: bool) -> Self {
+        Self::with(delay, fail_writes, Vec::new())
+    }
+
+    /// Refuses the named `SSH_FXP_RENAME` requests, counted from 1, and nothing else.
+    pub fn refusing_renames(refused: &[u64]) -> Self {
+        Self::with(Duration::ZERO, false, refused.to_vec())
+    }
+
+    fn with(delay: Duration, fail_writes: bool, refused_renames: Vec<u64>) -> Self {
         Self {
             inner: Arc::new(SftpThrottleInner {
                 delay,
                 fail_writes,
+                refused_renames,
                 writes: AtomicU64::new(0),
                 reads: AtomicU64::new(0),
+                renames: AtomicU64::new(0),
             }),
         }
     }
@@ -83,6 +97,11 @@ impl SftpThrottle {
     async fn began_read(&self) {
         self.inner.reads.fetch_add(1, Ordering::SeqCst);
         self.pause().await;
+    }
+
+    fn began_rename(&self) -> Result<(), StatusCode> {
+        let count = self.inner.renames.fetch_add(1, Ordering::SeqCst) + 1;
+        if self.inner.refused_renames.contains(&count) { Err(StatusCode::Failure) } else { Ok(()) }
     }
 
     async fn pause(&self) {
@@ -504,6 +523,7 @@ impl russh_sftp::server::Handler for Sftp {
     }
 
     async fn rename(&mut self, id: u32, oldpath: String, newpath: String) -> Result<Status, Self::Error> {
+        self.throttle.began_rename()?;
         // Like OpenSSH's `SSH_FXP_RENAME`: an existing destination is refused, never replaced.
         let to = self.local(&newpath);
         if to.symlink_metadata().is_ok() {

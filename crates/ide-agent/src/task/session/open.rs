@@ -594,8 +594,10 @@ impl Task {
                 None => continue,
             };
             if config::is_client_approval(&o.id) {
-                if o.values.iter().any(|v| v.value == choice.value) {
-                    options.iter_mut().find(|o| o.id == choice.id).unwrap().current = Some(choice.value.clone());
+                if o.values.iter().any(|v| v.value == choice.value)
+                    && let Some(option) = options.iter_mut().find(|o| o.id == choice.id)
+                {
+                    option.current = Some(choice.value.clone());
                 }
                 continue;
             }

@@ -4,7 +4,7 @@ mod common;
 
 use common::rig;
 use gpui_kit::{Focusable as _, Modifiers, MouseButton, MouseDownEvent, TestAppContext, point, px};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
 
 fn header_at(rig: &mut common::Rig) -> gpui_kit::Point<gpui_kit::Pixels> {
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Terminal, cx)));
@@ -50,7 +50,7 @@ fn a_middle_click_on_the_header_hides_the_window(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn cmd_3_shows_find_and_cmd_0_shows_commit_and_the_tooltips_carry_the_keys(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("cmd-3");
     rig.cx.update(|window, _| window.refresh());
@@ -60,7 +60,8 @@ fn cmd_3_shows_find_and_cmd_0_shows_commit_and_the_tooltips_carry_the_keys(cx: &
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("island-Commit").is_some());
-    let keys = |tool: ToolId, cx: &gpui_kit::App| ide_gpui::ctxmenu::keys(tool.action().unwrap().as_ref(), cx).unwrap();
+    let keys =
+        |tool: ToolId, cx: &gpui_kit::App| ide_gpui::shell::ctxmenu::keys(tool.action().unwrap().as_ref(), cx).unwrap();
     let shown = rig.cx.update(|_, cx| [ToolId::Search, ToolId::Commit, ToolId::Terminal].map(|t| keys(t, cx)));
     let expected = if cfg!(target_os = "macos") {
         ["\u{2318}3", "\u{2318}0", "\u{2325}F12"]
@@ -73,7 +74,7 @@ fn cmd_3_shows_find_and_cmd_0_shows_commit_and_the_tooltips_carry_the_keys(cx: &
 #[gpui_kit::test]
 fn a_tool_key_gives_the_tool_window_the_focus(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let path = rig.project().join("a.txt");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
     let ws = rig.ws.clone();
@@ -94,11 +95,11 @@ fn fields_and_buttons_have_the_colour_of_controls_in_every_theme(cx: &mut TestAp
     let mut rig = rig(cx);
     for theme in ["light", "dark", "solarized-light"] {
         rig.cx.update(|_, cx| {
-            let setting = ide_gpui::theme::Setting { theme: theme.into(), ..Default::default() };
-            ide_gpui::theme::set_setting(setting, false, cx);
-            assert_eq!(cx.theme().input_background(), ide_gpui::theme::palette(cx).control, "{theme}");
-            assert_eq!(cx.theme().button, ide_gpui::theme::palette(cx).control, "{theme}");
-            assert_eq!(cx.theme().secondary_active, ide_gpui::theme::palette(cx).selected, "toggled on in {theme}");
+            let setting = ide_gpui::ui::theme::Setting { theme: theme.into(), ..Default::default() };
+            ide_gpui::ui::theme::set_setting(setting, false, cx);
+            assert_eq!(cx.theme().input_background(), ide_gpui::ui::theme::palette(cx).control, "{theme}");
+            assert_eq!(cx.theme().button, ide_gpui::ui::theme::palette(cx).control, "{theme}");
+            assert_eq!(cx.theme().secondary_active, ide_gpui::ui::theme::palette(cx).selected, "toggled on in {theme}");
         });
     }
 }

@@ -9,7 +9,7 @@ mod rig;
 
 use gpui_kit::TestAppContext;
 use ide_agent::AgentProvider;
-use ide_gpui::agent::agents::{Update, provider_status, uses_managed_cli};
+use ide_gpui::ai::agent::agents::{Update, provider_status, uses_managed_cli};
 use rig::{AgentRig, agent_rig, click};
 
 /// `npm view` prints the version in `latest`; `npm install` lays that version out under the prefix it is given.

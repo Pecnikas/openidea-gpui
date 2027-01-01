@@ -1255,8 +1255,6 @@ pub struct SyntaxDecorationBatch {
     pub marks: Vec<SyntaxDecoration>,
 }
 
-// ---- declarative views (wit/views.wit) ---------------------------------------
-
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewButton {

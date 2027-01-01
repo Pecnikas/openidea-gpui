@@ -1,0 +1,32 @@
+"delete field" mutants ignore examine_re and exclude_re in 27.1.0: every call would run all of them, those of excluded
+functions too.
+--- a/src/visit.rs
++++ b/src/visit.rs
+@@ -744,7 +744,9 @@
+                             struct_name: struct_name.clone(),
+                         }),
+                     );
+-                    self.mutants.push(mutant);
++                    if self.options.allows_mutant(&mutant) {
++                        self.mutants.push(mutant);
++                    }
+                 }
+             }
+         }
+This project's names for Result: without them 27.1.0 tries IdeResult::new() and the like, which never compile, and no
+function that returns one is replaced by Ok(...).
+--- a/src/fnvalue.rs
++++ b/src/fnvalue.rs
+@@ -74,8 +74,10 @@
+                 }
+             } else if path_is_float(path) {
+                 vec![quote! { 0.0 }, quote! { 1.0 }, quote! { -1.0 }]
+-            } else if path_ends_with(path, "Result") {
+-                if let Some(ok_type) = match_first_type_arg(path, "Result") {
++            } else if let Some(result) =
++                ["Result", "IdeResult", "StructureResult"].into_iter().find(|name| path_ends_with(path, name))
++            {
++                if let Some(ok_type) = match_first_type_arg(path, result) {
+                     type_replacements(ok_type, error_exprs)
+                         .map(|rep| {
+                             quote! { Ok(#rep) }
