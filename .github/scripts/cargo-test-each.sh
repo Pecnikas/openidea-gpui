@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: .github/scripts/cargo-test-each.sh [--shard <k>/<n>|alone] [--alone <target>] [--skips <file> | --only <file>] <package>... [-- <test binary args>]
+# Usage: .github/scripts/cargo-test-each.sh [--shard <k>/<n>|alone[:<k>/<n>]] [--alone <target>] [--skips <file> | --only <file>] <package>... [-- <test binary args>]
 # Runs the tests of each package one test binary at a time (the library's unit tests, every
 # integration test, then the doctests) and deletes each binary after its run. ide-host and ide-gpui
 # have some 80 test binaries each, of several hundred MB; all of them at once need more disk than a
@@ -10,6 +10,7 @@
 # --shard k/n runs every n-th test target, starting with the k-th, so n jobs share the targets.
 # --alone <package>:<target> names a target too long to share a shard: `--shard k/n` leaves it out and
 # `--shard alone` runs only it. Give every job the same --alone, so that the target is in exactly one of them.
+# --shard alone:k/n runs every n-th test of that target, starting with the k-th, so n jobs share its tests.
 set -uo pipefail
 
 # jq.exe on Windows ends its lines with CRLF.
@@ -18,14 +19,20 @@ case "${OSTYPE:-}" in
 esac
 
 shard=1 shards=1
+part=1 parts=1
 if [ "${1:-}" = --shard ]; then
   if [ "${2:-}" = alone ]; then
     shard=alone
-    [ "${3:-}" = --alone ] || { echo "::error::--shard alone needs --alone <package>:<target>"; exit 1; }
+  elif [[ "${2:-}" =~ ^alone:([1-9][0-9]*)/([1-9][0-9]*)$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ]; then
+    shard=alone part=${BASH_REMATCH[1]} parts=${BASH_REMATCH[2]}
   elif [[ "${2:-}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ]; then
     shard=${BASH_REMATCH[1]} shards=${BASH_REMATCH[2]}
   else
-    echo "::error::--shard takes <k>/<n> with 1 <= k <= n, or alone"
+    echo "::error::--shard takes <k>/<n> with 1 <= k <= n, alone or alone:<k>/<n>"
+    exit 1
+  fi
+  if [ "$shard" = alone ] && [ "${3:-}" != --alone ]; then
+    echo "::error::--shard alone needs --alone <package>:<target>"
     exit 1
   fi
   shift 2
@@ -118,8 +125,8 @@ run() { # <package> <target> <cargo target flags...>
     return
   fi
   local run_args=("${args[@]}")
-  if [ ${#skip[@]} -gt 0 ]; then
-    $only || echo "skipped: ${skip[*]}"
+  if [ ${#skip[@]} -gt 0 ] || [ "$parts" -gt 1 ]; then
+    $only || [ ${#skip[@]} -eq 0 ] || echo "skipped: ${skip[*]}"
     # A skip names one test, not every test that contains it, but libtest's --exact would also make the
     # caller's filters exact: list the tests the caller's arguments select, then run those not skipped by name.
     local listed keep=() name
@@ -130,12 +137,24 @@ run() { # <package> <target> <cargo target flags...>
     fi
     while read -r name; do
       [ -n "$name" ] || continue
-      if printf '%s\n' "${skip[@]}" | grep -qxF -- "$name"; then
+      if [ ${#skip[@]} -gt 0 ] && printf '%s\n' "${skip[@]}" | grep -qxF -- "$name"; then
         $only && keep+=("$name")
       elif ! $only; then
         keep+=("$name")
       fi
     done < <(sed -n 's/: test$//p' <<< "$listed")
+    if [ "$parts" -gt 1 ]; then
+      # Ignored tests take no time; counted, they would make the parts uneven.
+      local ignored all=("${keep[@]}") i=0
+      ignored=$(cargo test --locked -q -p "$pkg" "$@" -- --list --format terse --ignored "${args[@]}" 2>/dev/null)
+      keep=()
+      for name in "${all[@]}"; do
+        ! grep -qxF -- "$name: test" <<< "$ignored" || continue
+        i=$((i + 1))
+        [ $(((i - 1) % parts + 1)) -ne "$part" ] || keep+=("$name")
+      done
+      echo "part $part/$parts: ${keep[*]}"
+    fi
     if $only && [ ${#keep[@]} -ne ${#skip[@]} ]; then
       echo "::error::missing or duplicate test in $pkg:$target: expected ${skip[*]}, found ${keep[*]}"
       failed+=("$pkg $* (selection)")

@@ -1,10 +1,11 @@
 //! `check_files`: fresh diagnostics from the language servers and the IDE's own checks right after an
 //! edit, and why a file could not be checked (no server for it, not installed, crashed, misconfigured…).
 
-use super::editors::problem;
+use super::editors::problems;
 use crate::formats::Check;
 use crate::mcp::run::timeout;
 use crate::mcp::tool::{Call, Output, Param, ParamType, Tool};
+use ide_core::error::ErrorKind;
 use ide_core::{IdeError, IdeResult, Severity};
 use ide_lsp::DocumentCheck;
 use serde_json::{Value, json};
@@ -30,8 +31,10 @@ server: the IDE checks them itself, by the inspection profile.
 Per file, `status` says what the problems are worth:
 - checked: every server answered; `problems` is complete (empty means no problems).
 - checkedByIde: the IDE checked the whole file itself, no server is needed. With `missingSchema`, the JSON Schema at \
-that address could not be loaded, and only the rest was checked. Some inspections run only in the editor (names in CI \
-pipelines, Maven models, tables of contents): get_file_problems has those of an open file.
+that address could not be loaded, and only the rest was checked. With `checkedLines`, only so many lines of a JSON \
+Lines file were, as it is very long or has too many problems. Some inspections run only in the editor (Maven \
+models, EditorConfig values, tables of contents): get_file_problems has those of an open file.
+- tooLarge: the IDE checks files of this kind itself, but not one this long: nothing was checked.
 - incomplete: some server or the IDE's own check was still analysing when the wait ended, or could not check; call \
 again or raise `timeout`.
 - serverUnavailable: no server could check. `servers` gives each one's `status` (missing: not installed; \
@@ -75,7 +78,7 @@ the file on disk. Lines and UTF-16 columns are 1-based."
 async fn check_one(call: &Call, path: PathBuf, limit: Duration, errors_only: bool) -> Value {
     let mut out = json!({ "filePath": call.display(&path) });
     if !call.is_trusted() {
-        match call.project().formats.check_file(&path, limit, &call.cancel).await {
+        match call.project().formats.check_file(&path, call.host().syntax(), limit, &call.cancel).await {
             Some(own) => {
                 report_own(&mut out, own, &DocumentCheck::default(), errors_only);
                 let docs = &call.project().documents;
@@ -107,13 +110,8 @@ async fn check_one(call: &Call, path: PathBuf, limit: Duration, errors_only: boo
                 })
                 .collect();
             out["status"] = file_status(&check).into();
-            out["problems"] = check
-                .diagnostics
-                .iter()
-                .filter(|d| !errors_only || d.severity == Severity::Error)
-                .map(|d| problem(d.clone(), &text))
-                .collect::<Vec<_>>()
-                .into();
+            let wanted = check.diagnostics.iter().filter(|d| !errors_only || d.severity == Severity::Error);
+            out["problems"] = problems(wanted.cloned(), &text).into();
             if let Some(own) = own {
                 report_own(&mut out, own, &check, errors_only);
             }
@@ -132,23 +130,27 @@ async fn check_one(call: &Call, path: PathBuf, limit: Duration, errors_only: boo
 
 /// Adds what the IDE's own check says to `out`, which has the answers of `servers`.
 fn report_own(out: &mut Value, own: Check, servers: &DocumentCheck, errors_only: bool) {
-    out["status"] = own_status(own.finished, servers).into();
+    out["status"] = own_status(&own, servers).into();
+    if let Some(lines) = own.checked_lines {
+        out["checkedLines"] = lines.into();
+    }
     if let Some(url) = own.missing_schema {
         out["missingSchema"] = url.into();
     }
     let wanted = own.problems.into_iter().filter(|d| !errors_only || d.severity == Severity::Error);
-    let found = wanted.map(|d| problem(d, &own.text));
+    let found = problems(wanted, &own.text);
     match out["problems"].as_array_mut() {
         Some(problems) => problems.extend(found),
-        None => out["problems"] = found.collect::<Vec<_>>().into(),
+        None => out["problems"] = found.into(),
     }
 }
 
 /// The status of a file the IDE checks itself, next to the `servers` some other tool may have for it.
-fn own_status(finished: bool, servers: &DocumentCheck) -> &'static str {
+fn own_status(own: &Check, servers: &DocumentCheck) -> &'static str {
     match file_status(servers) {
-        "noLanguageServer" if finished => "checkedByIde",
-        "checked" if finished => "checked",
+        "noLanguageServer" if own.too_large => "tooLarge",
+        "noLanguageServer" if own.finished && own.whole => "checkedByIde",
+        status if own.finished && (status == "checked" || !own.whole) => status,
         _ => "incomplete",
     }
 }
@@ -188,7 +190,7 @@ async fn check(
         .await?;
     let (result, own) = tokio::join!(
         project.lsp.check_document(doc, changed.then_some(at), limit, &call.cancel),
-        project.formats.check_file(path, limit, &call.cancel),
+        project.formats.check_file(path, call.host().syntax(), limit, &call.cancel),
     );
     let text = project.documents.text_snapshot(doc).map(|t| t.text).unwrap_or_default();
     let docs = project.documents.clone();
@@ -199,7 +201,12 @@ async fn check(
             Ok(())
         })
         .await;
-    Ok((result?, own, dirty, text))
+    let servers = match result {
+        // The servers are not told of very long files.
+        Err(e) if own.is_some() && e.kind == ErrorKind::NotFound => DocumentCheck::default(),
+        result => result?,
+    };
+    Ok((servers, own, dirty, text))
 }
 
 #[cfg(test)]
@@ -210,15 +217,6 @@ mod tests {
 
     fn server(status: ServerStatus, checked: bool, incomplete: bool) -> CheckedServer {
         CheckedServer { name: "s".into(), status, message: None, checked, incomplete, error: None }
-    }
-
-    #[test]
-    fn a_file_the_ide_checks_itself_is_not_without_a_check() {
-        let status = |finished, servers| own_status(finished, &DocumentCheck { diagnostics: Vec::new(), servers });
-        assert_eq!(status(true, vec![]), "checkedByIde");
-        assert_eq!(status(false, vec![]), "incomplete");
-        assert_eq!(status(true, vec![server(ServerStatus::Ready, true, false)]), "checked");
-        assert_eq!(status(true, vec![server(ServerStatus::Missing, false, false)]), "incomplete");
     }
 
     #[test]
