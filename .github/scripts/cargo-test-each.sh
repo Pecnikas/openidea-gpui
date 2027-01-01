@@ -7,6 +7,7 @@
 # --skips names tests not to run, one per line: `<package>:<target> <test>` (target `lib` for the
 # unit tests, else the test file's name); `#` starts a comment.
 # --only runs just those names, for the macOS job that covers the Linux exclusions.
+# --targets "<package>:<target> ..." instead of packages runs just those targets of them.
 # --shard k/n runs every n-th test target, starting with the k-th, so n jobs share the targets.
 # --alone <package>:<target> names a target too long to share a shard: `--shard k/n` leaves it out and
 # `--shard alone` runs only it. Give every job the same --alone, so that the target is in exactly one of them.
@@ -45,6 +46,7 @@ fi
 target_index=0
 # in_shard <package>:<target>: whether the next test target belongs to this shard.
 in_shard() {
+  [ -z "$targets" ] || [[ " $targets " == *" $1 "* ]] || return 1
   if [ "$1" = "$alone" ]; then
     alone_found=true
     [ "$shard" = alone ]
@@ -62,7 +64,12 @@ if [ "${1:-}" = --skips ] || [ "${1:-}" = --only ]; then
   [ -r "$skips_file" ] || { echo "::error::cannot read $skips_file"; exit 1; }
   shift 2
 fi
-pkgs=()
+pkgs=() targets=
+if [ "${1:-}" = --targets ]; then
+  targets=${2:?missing targets}
+  shift 2
+  mapfile -t pkgs < <(tr ' ' '\n' <<< "$targets" | sed 's/:.*//' | sort -u)
+fi
 while [ $# -gt 0 ] && [ "$1" != -- ]; do pkgs+=("$1"); shift; done
 [ "${1:-}" = -- ] && shift
 args=("$@")
