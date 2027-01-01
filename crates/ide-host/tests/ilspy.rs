@@ -82,7 +82,11 @@ fn runtime_dir() -> PathBuf {
 }
 
 fn setup() -> Option<(PathBuf, tempfile::TempDir)> {
-    let tool = ilspycmd()?;
+    let tool = ilspycmd();
+    if tool.is_none() {
+        ide_core::needs::skipped("ilspycmd", "ilspycmd is not installed");
+    }
+    let tool = tool?;
     Some((tool, tempfile::tempdir().unwrap()))
 }
 
@@ -259,6 +263,7 @@ fn cancelling_stops_ilspy() {
 async fn without_ilspycmd_the_command_asks_for_the_tool() {
     // Only meaningful where nothing on PATH answers to `ilspycmd`.
     if Command::new("ilspycmd").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        ide_core::needs::skipped("no-ilspycmd", "ilspycmd is installed");
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

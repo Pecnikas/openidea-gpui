@@ -38,7 +38,7 @@ public static class Program
 "#;
 
 fn has_dotnet() -> bool {
-    Command::new("dotnet").arg("--version").output().is_ok_and(|o| o.status.success())
+    ide_core::needs::works("dotnet", "dotnet", &["--version"])
 }
 
 fn write(path: &Path, text: &str) {

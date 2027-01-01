@@ -8,8 +8,6 @@ use std::collections::BTreeMap;
 /// dependency selections comma-separated ids.
 pub type Values = BTreeMap<String, String>;
 
-// ---- definitions (`generators/<id>.toml`) ----
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub(crate) struct Def {
@@ -329,8 +327,6 @@ pub(crate) struct RemoteFieldDef {
     #[serde(default)]
     pub fallback: Vec<OptionDef>,
 }
-
-// ---- IPC ----
 
 /// One entry of File › New Project.
 #[derive(Clone, Debug, Serialize, Type)]

@@ -3,10 +3,10 @@
 //! message or a batch). Blocking: the server runs it on a blocking thread.
 
 use crate::{CancellationToken, Tool, ToolCallError, ToolRegistry};
+use parking_lot::Mutex;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 #[derive(Default)]
 pub(crate) struct Requests(Mutex<RequestState>);
@@ -22,7 +22,7 @@ struct InFlight<'a> {
 }
 impl Drop for InFlight<'_> {
     fn drop(&mut self) {
-        self.requests.0.lock().unwrap().running.remove(&self.key);
+        self.requests.0.lock().running.remove(&self.key);
     }
 }
 
@@ -124,7 +124,7 @@ impl Session<'_> {
         if method == "notifications/cancelled" {
             if let Some(id) = message.get("params").and_then(|p| p.get("requestId")) {
                 let key = (self.scope.to_owned(), id.to_string());
-                let mut state = self.requests.0.lock().unwrap();
+                let mut state = self.requests.0.lock();
                 if let Some(cancel) = state.running.get(&key) {
                     cancel.cancel();
                     return None;
@@ -142,7 +142,7 @@ impl Session<'_> {
         let key = (self.scope.to_owned(), id.to_string());
         let cancel = self.cancel.child_token();
         {
-            let mut requests = self.requests.0.lock().unwrap();
+            let mut requests = self.requests.0.lock();
             requests.early.retain(|_, at| at.elapsed() < EARLY_CANCELLATION);
             if requests.running.contains_key(&key) {
                 return Some(error_response(id, INVALID_REQUEST, "request id already in flight"));
@@ -197,7 +197,7 @@ impl Session<'_> {
 
     fn initialize(&self, params: &Value) -> Value {
         if let Some(name) = params.pointer("/clientInfo/name").and_then(Value::as_str) {
-            let mut requests = self.requests.0.lock().unwrap();
+            let mut requests = self.requests.0.lock();
             if requests.clients.len() < 1024 {
                 requests.clients.insert(self.scope.into(), name.chars().take(128).collect());
             }
@@ -257,8 +257,7 @@ impl Session<'_> {
         if requested.is_some_and(|v| !v.is_string()) {
             return Err(RpcError::new(INVALID_PARAMS, "projectPath must be a string"));
         }
-        let client =
-            self.requests.0.lock().unwrap().clients.get(self.scope).cloned().unwrap_or_else(|| "MCP client".into());
+        let client = self.requests.0.lock().clients.get(self.scope).cloned().unwrap_or_else(|| "MCP client".into());
         let outcome = if cancel.is_cancelled() {
             Err(ToolCallError::Failed("cancelled".into()))
         } else if let Some(nonce) = self.session_nonce
