@@ -6,10 +6,11 @@ use ide_core::error::ErrorKind;
 use ide_core::output_encoding::{decode_console_tool_output, decode_tool_output};
 use ide_core::process::{kill_tree, own_group};
 use ide_core::{CancellationToken, IdeError, IdeResult};
+use parking_lot::Mutex;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 pub type Emit<'a> = &'a dyn Fn(InstallEvent);
@@ -265,7 +266,7 @@ fn read_shared(mut pipe: impl Read + Send + 'static) -> SharedPipe {
         loop {
             match pipe.read(&mut tmp) {
                 Ok(0) | Err(_) => break,
-                Ok(n) => out.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&tmp[..n]),
+                Ok(n) => out.lock().extend_from_slice(&tmp[..n]),
             }
         }
         let _ = tx.send(());
@@ -280,7 +281,7 @@ fn collect_shared(buf: &Arc<Mutex<Vec<u8>>>, done: &mpsc::Receiver<()>, deadline
     } else {
         let _ = done.recv_timeout(left);
     }
-    let bytes = buf.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let bytes = buf.lock().clone();
     decode_tool_output(&bytes)
 }
 
