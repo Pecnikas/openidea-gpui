@@ -788,6 +788,7 @@ mod tests {
         if fs::File::create(&probe).is_ok() {
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
             fs::remove_file(probe).unwrap();
+            ide_core::needs::skipped("not-root", "root ignores file permissions");
             return;
         }
 
@@ -812,6 +813,7 @@ mod tests {
         // Privileged test runners can bypass directory permissions.
         if fs::File::create(dir.path().join("probe")).is_ok() {
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::needs::skipped("not-root", "root ignores file permissions");
             return;
         }
         let strict = save_file_strict(&path, b"strict");

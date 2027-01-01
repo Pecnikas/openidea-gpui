@@ -573,8 +573,9 @@ mod tests {
     /// JDK is configured.
     #[tokio::test]
     async fn annotation_processors_run_for_the_classes_a_file_uses() {
-        let Some(home) = std::env::var_os("JAVA_HOME").map(PathBuf::from) else { return };
+        let Some(home) = ide_core::needs::java_home() else { return };
         if !jdk_bin(&home, "javac").is_file() || !jdk_bin(&home, "java").is_file() {
+            ide_core::needs::skipped("jdk", "JAVA_HOME has no java and javac");
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -668,8 +669,9 @@ public class Names extends AbstractProcessor {
     /// `javac` and started from a class path. Skipped when no JDK is configured.
     #[tokio::test]
     async fn a_project_file_is_compiled_and_started_from_a_class_path() {
-        let Some(home) = std::env::var_os("JAVA_HOME").map(PathBuf::from) else { return };
+        let Some(home) = ide_core::needs::java_home() else { return };
         if !jdk_bin(&home, "javac").is_file() || !jdk_bin(&home, "java").is_file() {
+            ide_core::needs::skipped("jdk", "JAVA_HOME has no java and javac");
             return;
         }
         let dir = tempfile::tempdir().unwrap();
@@ -706,8 +708,9 @@ public class Names extends AbstractProcessor {
     /// arguments after the class. Skipped when no JDK is configured.
     #[tokio::test]
     async fn a_debug_launch_keeps_the_jdwp_agent_and_the_program_arguments() {
-        let Some(home) = std::env::var_os("JAVA_HOME").map(PathBuf::from) else { return };
+        let Some(home) = ide_core::needs::java_home() else { return };
         if !jdk_bin(&home, "javac").is_file() || !jdk_bin(&home, "java").is_file() {
+            ide_core::needs::skipped("jdk", "JAVA_HOME has no java and javac");
             return;
         }
         let dir = tempfile::tempdir().unwrap();

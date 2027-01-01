@@ -469,7 +469,7 @@ impl Server {
             || self.java_coordinated_autobuild_suspended.load(std::sync::atomic::Ordering::SeqCst)
         {
             let mut settings = handler::all_settings(&config);
-            settings["java"]["autobuild"]["enabled"] = serde_json::json!(false);
+            ide_core::json::object_at(&mut settings, &["java", "autobuild"]).insert("enabled".into(), false.into());
             config.settings = Some(settings);
         }
         config
@@ -1768,6 +1768,19 @@ mod tests {
         }
         *s.started.lock() = Instant::now().checked_sub(STABLE_UPTIME);
         assert_eq!(s.record_crash(), Some(Duration::from_millis(500)));
+    }
+
+    /// The settings are the user's own, or the project's.
+    #[test]
+    fn a_suspended_java_build_replaces_settings_of_another_shape() {
+        use serde_json::json;
+        for own in [json!([]), json!({ "java": "x" }), json!({ "java": { "autobuild": true } })] {
+            let config =
+                serde_json::from_value(json!({ "name": "jdtls", "command": "jdtls", "settings": own })).unwrap();
+            let server = Server::new(config, PathBuf::from("/p"), LanguageId::new("java"));
+            server.java_autobuild_suspended.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert_eq!(server.effective_config().settings.unwrap()["java"]["autobuild"]["enabled"], false);
+        }
     }
 
     #[test]

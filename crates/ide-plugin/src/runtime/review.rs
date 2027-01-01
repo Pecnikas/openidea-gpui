@@ -321,7 +321,7 @@ impl Runtime {
                 .call(inv, self.limits.timeout, |e, store| {
                     let ctx = store.data_mut().new_invocation()?;
                     let result =
-                        e.review.as_ref().unwrap().call_open(&mut *store, view, Resource::new_borrow(ctx.rep()));
+                        super::exported(&e.review)?.call_open(&mut *store, view, Resource::new_borrow(ctx.rep()));
                     store.data_mut().drop_invocation(ctx);
                     result
                 })?
@@ -355,7 +355,7 @@ impl Runtime {
                 let model = self
                     .call(inv, self.limits.timeout, |e, store| {
                         let ctx = store.data_mut().new_invocation()?;
-                        let result = e.review.as_ref().unwrap().review_view().call_render(
+                        let result = super::exported(&e.review)?.review_view().call_render(
                             &mut *store,
                             resource,
                             Resource::new_borrow(ctx.rep()),
@@ -365,7 +365,7 @@ impl Runtime {
                     })?
                     .map_err(|err| CallError::Guest(err.into()))?;
                 let model = ReviewModel::try_from(model)?;
-                let mount = self.reviews.get_mut(id).unwrap();
+                let mount = self.reviews.get_mut(id).ok_or(CallError::Guest(GuestError::Stale))?;
                 mount.rows = model
                     .rows
                     .iter()
@@ -378,7 +378,7 @@ impl Runtime {
                 let reply = self
                     .call(inv, self.limits.timeout, |e, store| {
                         let ctx = store.data_mut().new_invocation()?;
-                        let result = e.review.as_ref().unwrap().review_view().call_read_preview(
+                        let result = super::exported(&e.review)?.review_view().call_read_preview(
                             &mut *store,
                             resource,
                             &wit::Target {
@@ -415,7 +415,7 @@ impl Runtime {
                     store.data_mut().interactive = true;
                     store.data_mut().user_invoked = true;
                     store.data_mut().review_activation = activation;
-                    let result = e.review.as_ref().unwrap().review_view().call_handle(
+                    let result = super::exported(&e.review)?.review_view().call_handle(
                         &mut *store,
                         resource,
                         &event,

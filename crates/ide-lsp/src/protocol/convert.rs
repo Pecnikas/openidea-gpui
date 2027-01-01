@@ -1114,7 +1114,7 @@ pub fn decode_semantic_tokens(data: &[i64], enc: Encoding, text: Option<&DocText
     for token in semantic_token_quints(data, enc, text) {
         let key = (token[0], token[1]);
         if prev_key.is_some_and(|prev| key < prev) {
-            // Out-of-order (JDT LS): decode again and sort stably, as before.
+            // Out-of-order (JDT LS): decode again and sort stably.
             let mut tokens: Vec<[u32; 5]> = semantic_token_quints(data, enc, text).collect();
             tokens.sort_by_key(|t| (t[0], t[1]));
             tokens.dedup();
@@ -1667,7 +1667,7 @@ mod tests {
         assert_eq!(bolded("Demo.Echo<T>", &["T"]), at(&[(10, "T")]));
         // UTF-16 offsets after multi-byte names.
         assert_eq!(bolded("void 日本😀.f(int 名前)", &["名前"]), at(&[(16, "名前")]));
-        // Not a whole word anywhere: the first occurrence, as before.
+        // Not a whole word anywhere: the first occurrence.
         assert_eq!(bolded("f(xs)", &["x", "gone"]), at(&[(2, "x"), (0, "")]));
     }
 
