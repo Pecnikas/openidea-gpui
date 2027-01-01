@@ -9,7 +9,7 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::time::Duration;
 
 const CATALOG: &[u8] = b"[versions]\nktor = \"2.3.4\"\n\n[libraries]\nktor-client = { module = \"io.ktor:ktor-client-core\", version.ref = \"ktor\" }\n";
@@ -55,7 +55,7 @@ fn outdated_versions_catalog_aliases_and_coordinates_in_a_build_script(cx: &mut 
         std::fs::write(config.join("settings.toml"), settings).unwrap();
     });
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(&mut rig, "build.gradle.kts");
 
     // The hint on 1.7.36.

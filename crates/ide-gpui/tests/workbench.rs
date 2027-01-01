@@ -4,15 +4,15 @@ mod common;
 use common::Rig;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{Action, ClipboardEntry, ClipboardItem, Entity, ExternalPaths, TestAppContext};
-use ide_gpui::actions::CompareWithClipboard;
-use ide_gpui::difftab::DiffTab;
-use ide_gpui::recorder::{NameLastMacro, NamedMacro, PlayLastMacro, StartRecordingMacro, StopRecordingMacro};
+use ide_gpui::edit::actions::CompareWithClipboard;
+use ide_gpui::edit::recorder::{NameLastMacro, NamedMacro, PlayLastMacro, StartRecordingMacro, StopRecordingMacro};
+use ide_gpui::vcs::difftab::DiffTab;
 
 fn editor(cx: &mut TestAppContext) -> (Rig, Entity<EditorState>) {
     let mut rig = common::rig_with(cx, &[("main.txt", b"one\ntwo\nthree\n")]);
     let path = rig.project().canonicalize().unwrap().join("main.txt");
     rig.cx.update(|window, cx| {
-        ide_gpui::keymap::bind(cx);
+        ide_gpui::shell::keymap::bind(cx);
         rig.ws.update(cx, |w, cx| w.open_file(path, None, window, cx));
     });
     let ws = rig.ws.clone();
@@ -104,7 +104,7 @@ fn compare_three_files_visits_either_side_and_leaves_the_original_alone(cx: &mut
 }
 
 fn listed(rig: &mut Rig, query: &str) -> Vec<String> {
-    use ide_gpui::everywhere::{Sec, Tab};
+    use ide_gpui::navigate::everywhere::{Sec, Tab};
     let search = rig.ws.read_with(&rig.cx, |w, _| w.everywhere().clone());
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.search_everywhere(Tab::Actions, window, cx)));
     rig.cx.run_until_parked();
@@ -138,7 +138,7 @@ fn record_insert_move_name_bind_delete_and_remove_from_find_action(cx: &mut Test
     rig.cx.simulate_input("Prefix");
     overlay.update_in(&mut rig.cx, |o, window, cx| o.choose("Save", window, cx));
     rig.cx.run_until_parked();
-    let names = rig.cx.update(|_, cx| ide_gpui::recorder::names(cx));
+    let names = rig.cx.update(|_, cx| ide_gpui::edit::recorder::names(cx));
     assert_eq!(names.len(), 1);
     let id = names[0].0;
     assert_eq!(names[0].1, "Prefix");
@@ -147,7 +147,7 @@ fn record_insert_move_name_bind_delete_and_remove_from_find_action(cx: &mut Test
     assert!(labels.iter().any(|s| s == "Delete Macro · Prefix"), "{labels:?}");
     let action = NamedMacro { id, delete: false };
     rig.cx.update(|_, cx| {
-        ide_gpui::settings::keymap::apply(
+        ide_gpui::config::settings::keymap::apply(
             &[(format!("macros.play.{id}"), vec!["Ctrl+Alt+Shift+Y".to_string()])].into(),
             cx,
         );
@@ -165,7 +165,7 @@ fn record_insert_move_name_bind_delete_and_remove_from_find_action(cx: &mut Test
     rig.cx.run_until_parked();
     assert!(!listed(&mut rig, "Prefix").iter().any(|s| s.contains("Macro · Prefix")));
     rig.cx.update(|_, cx| {
-        assert!(ide_gpui::recorder::names(cx).is_empty());
+        assert!(ide_gpui::edit::recorder::names(cx).is_empty());
         assert!(cx.key_bindings().borrow().bindings_for_action(&action).next().is_none());
     });
 }

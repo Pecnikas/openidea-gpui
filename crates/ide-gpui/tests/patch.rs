@@ -5,7 +5,7 @@ mod common;
 use common::{Rig, git_cli, rig, rig_prepared};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::git::{ApplyPatchDialog, Git, RepoState};
+use ide_gpui::vcs::git::{ApplyPatchDialog, Git, RepoState};
 use std::path::PathBuf;
 
 fn wait(rig: &mut Rig, git: &Entity<Git>, what: &str, mut done: impl FnMut(&Git) -> bool) {
@@ -61,7 +61,7 @@ fn apply_patch_from_a_file_previews_it_and_shows_the_changes_in_local_changes(cx
     git.update(&mut rig.cx, |g, cx| g.refresh(cx));
     wait(&mut rig, &git, "a clean tree", |g| g.changes.is_empty());
 
-    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), None, window, cx));
+    let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_apply_patch(git.clone(), None, window, cx));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.set_path(&file.to_string_lossy(), window, cx)));
     previewed(&mut rig, &dialog);
     let files = dialog.read_with(&rig.cx, |d, _| {
@@ -81,7 +81,7 @@ fn a_patch_that_does_not_apply_shows_its_hunks_and_changes_nothing(cx: &mut Test
     let (git, dir) = repo(&mut rig);
     let patch = "diff --git a/a.txt b/a.txt\nindex 1111111..2222222 100644\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-zzz\n+yyy\n";
     let dialog =
-        rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), Some(patch.into()), window, cx));
+        rig.cx.update(|window, cx| ide_gpui::vcs::git::open_apply_patch(git.clone(), Some(patch.into()), window, cx));
     previewed(&mut rig, &dialog);
     let (states, hunks) = dialog.read_with(&rig.cx, |d, _| {
         (
@@ -161,7 +161,7 @@ fn a_patch_that_needs_a_merge_leaves_the_conflict_for_the_commit_window(cx: &mut
     git.update(&mut rig.cx, |g, cx| g.refresh(cx));
     wait(&mut rig, &git, "a clean tree", |g| g.changes.is_empty());
 
-    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), Some(patch), window, cx));
+    let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_apply_patch(git.clone(), Some(patch), window, cx));
     previewed(&mut rig, &dialog);
     assert_eq!(
         dialog.read_with(&rig.cx, |d, _| d.files().iter().map(|f| d.state(f)).collect::<Vec<_>>()),
@@ -214,7 +214,7 @@ fn editing_the_file_field_disables_apply_for_the_loaded_patch(cx: &mut TestAppCo
     let file = dir.parent().unwrap().join("loaded.patch");
     std::fs::write(&file, patch).unwrap();
 
-    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), None, window, cx));
+    let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_apply_patch(git.clone(), None, window, cx));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.set_path(&file.to_string_lossy(), window, cx)));
     previewed(&mut rig, &dialog);
     assert_eq!(dialog.read_with(&rig.cx, |d, _| d.files().len()), 1);
@@ -237,7 +237,7 @@ fn apply_uses_the_mappings_of_the_preview_for_a_moved_file(cx: &mut TestAppConte
     git_cli(&dir, &["commit", "-qm", "lib"]);
     let patch = "diff --git a/src/moved.txt b/src/moved.txt\n--- a/src/moved.txt\n+++ b/src/moved.txt\n@@ -1 +1 @@\n-one\n+two\n";
     let dialog =
-        rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), Some(patch.into()), window, cx));
+        rig.cx.update(|window, cx| ide_gpui::vcs::git::open_apply_patch(git.clone(), Some(patch.into()), window, cx));
     let (probe, text) = (dialog.clone(), patch.to_owned());
     rig.until("the mapping, once the index is ready", |cx| {
         probe.update(cx, |d, cx| {
@@ -318,7 +318,7 @@ fn a_file_the_patch_creates_is_overwritten_only_when_chosen(cx: &mut TestAppCont
     std::fs::write(dir.join("sub/two.txt"), "mine two\n").unwrap();
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
     let dialog =
-        rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), Some(TWO_NEW.into()), window, cx));
+        rig.cx.update(|window, cx| ide_gpui::vcs::git::open_apply_patch(git.clone(), Some(TWO_NEW.into()), window, cx));
     previewed(&mut rig, &dialog);
     dialog.read_with(&rig.cx, |d, _| {
         assert!(d.files().iter().all(|f| d.state(f) == "Already exists"));
@@ -356,7 +356,7 @@ fn a_file_that_came_after_the_preview_is_asked_about(cx: &mut TestAppContext) {
     std::fs::write(dir.join("one.txt"), "mine one\n").unwrap();
     let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
     let dialog =
-        rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), Some(TWO_NEW.into()), window, cx));
+        rig.cx.update(|window, cx| ide_gpui::vcs::git::open_apply_patch(git.clone(), Some(TWO_NEW.into()), window, cx));
     previewed(&mut rig, &dialog);
     let states = |rig: &Rig| dialog.read_with(&rig.cx, |d, _| d.files().iter().map(|f| f.exists).collect::<Vec<_>>());
     assert_eq!(states(&rig), [true, false]);
@@ -385,7 +385,7 @@ fn a_directory_of_the_patch_is_left_out_with_its_files(cx: &mut TestAppContext) 
     let mut rig = rig(cx);
     let (git, dir) = repo(&mut rig);
     let dialog =
-        rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), Some(TWO_NEW.into()), window, cx));
+        rig.cx.update(|window, cx| ide_gpui::vcs::git::open_apply_patch(git.clone(), Some(TWO_NEW.into()), window, cx));
     previewed(&mut rig, &dialog);
     assert!(!dialog.read_with(&rig.cx, |d, _| d.by_directory()), "flat by default");
     click(&mut rig, "patch-by-directory");
@@ -400,7 +400,7 @@ fn a_directory_of_the_patch_is_left_out_with_its_files(cx: &mut TestAppContext) 
 
     // The next dialog remembers the grouping.
     let next =
-        rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), Some(TWO_NEW.into()), window, cx));
+        rig.cx.update(|window, cx| ide_gpui::vcs::git::open_apply_patch(git.clone(), Some(TWO_NEW.into()), window, cx));
     assert!(next.read_with(&rig.cx, |d, _| d.by_directory()));
 }
 
@@ -410,7 +410,7 @@ fn enter_in_the_file_field_reads_the_patch(cx: &mut TestAppContext) {
     let (git, dir) = repo(&mut rig);
     let file = dir.parent().unwrap().join("new.patch");
     std::fs::write(&file, TWO_NEW).unwrap();
-    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), None, window, cx));
+    let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_apply_patch(git.clone(), None, window, cx));
     rig.cx.run_until_parked();
     rig.cx.simulate_input(&file.to_string_lossy());
     rig.cx.simulate_keystrokes("enter");

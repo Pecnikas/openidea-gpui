@@ -18,7 +18,7 @@ fn redraw(rig: &mut Rig) {
 #[gpui_kit::test]
 fn the_editor_menu_opens_the_history_and_revert_writes_a_revision_back(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"one\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.txt");
     let open = file.clone();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(open, None, window, cx)));
@@ -112,14 +112,14 @@ fn save_as(rig: &mut Rig, name: &str, keys: &str, text: &str) {
     rig.until("the save", move |_| std::fs::read_to_string(&file).is_ok_and(|t| t == want));
 }
 
-fn the_tab(rig: &Rig) -> gpui_kit::Entity<ide_gpui::difftab::DiffTab> {
+fn the_tab(rig: &Rig) -> gpui_kit::Entity<ide_gpui::vcs::difftab::DiffTab> {
     rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).diff_tab().map(|(t, _)| t)).expect("the history tab")
 }
 
 #[gpui_kit::test]
 fn recent_changes_open_a_file_history_whose_selected_revisions_diff_each_other(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"one\n"), ("b.txt", b"two\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     save_as(&mut rig, "a.txt", "x cmd-s", "xone\n");
     save_as(&mut rig, "a.txt", "y cmd-s", "yxone\n");
     save_as(&mut rig, "b.txt", "z cmd-s", "ztwo\n");
@@ -142,7 +142,7 @@ fn recent_changes_open_a_file_history_whose_selected_revisions_diff_each_other(c
             return false;
         }
         asked = None;
-        ide_gpui::difftab::recent_changes(entries).first().is_some_and(|e| e.path.0.ends_with("b.txt"))
+        ide_gpui::vcs::difftab::recent_changes(entries).first().is_some_and(|e| e.path.0.ends_with("b.txt"))
     });
 
     rig.cx.simulate_keystrokes("alt-shift-c");
@@ -214,7 +214,7 @@ fn recent_changes_open_a_file_history_whose_selected_revisions_diff_each_other(c
 #[gpui_kit::test]
 fn the_history_of_selected_lines_lists_the_revisions_that_changed_them(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"one\ntwo\nthree\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     save_as(&mut rig, "a.txt", "x cmd-s", "xone\ntwo\nthree\n");
     save_as(&mut rig, "a.txt", "down z cmd-s", "xone\nztwo\nthree\n");
     save_as(&mut rig, "a.txt", "enter cmd-s", "\nxone\nztwo\nthree\n");
@@ -226,7 +226,9 @@ fn the_history_of_selected_lines_lists_the_revisions_that_changed_them(cx: &mut 
             s.set_selected_range(at..at + 1, cx);
             s.focus(window, cx);
         });
-        rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::menus::LocalHistoryShowForSelection), cx));
+        rig.cx.update(|window, cx| {
+            window.dispatch_action(Box::new(ide_gpui::shell::menus::LocalHistoryShowForSelection), cx)
+        });
         redraw(rig);
         let tab = the_tab(rig);
         let probe = tab.clone();
@@ -236,7 +238,7 @@ fn the_history_of_selected_lines_lists_the_revisions_that_changed_them(cx: &mut 
         tab
     };
     let tab = line(&mut rig, "ztwo");
-    let count = |rig: &Rig, tab: &gpui_kit::Entity<ide_gpui::difftab::DiffTab>| {
+    let count = |rig: &Rig, tab: &gpui_kit::Entity<ide_gpui::vcs::difftab::DiffTab>| {
         tab.read_with(&rig.cx, |t, _| t.history.as_ref().unwrap().entries.len())
     };
     rig.until("one revision", |cx| {

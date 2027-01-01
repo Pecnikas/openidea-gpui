@@ -1,7 +1,7 @@
 //! Text coordinates used across the IPC boundary.
 //!
 //! Convention: **all offsets and columns crossing IPC are UTF-16 code units**,
-//! matching JavaScript strings, CodeMirror and the LSP default encoding.
+//! matching the LSP default encoding.
 //! Lines are 0-based. Conversion to/from byte offsets lives in `ide-text`.
 
 use serde::{Deserialize, Serialize};
@@ -80,7 +80,7 @@ pub struct TextChange {
 }
 
 /// Ordered, non-overlapping changes, all expressed in the coordinates of the
-/// original document (CodeMirror `ChangeSet` semantics).
+/// original document.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 pub struct ChangeSet {
     pub changes: Vec<TextChange>,

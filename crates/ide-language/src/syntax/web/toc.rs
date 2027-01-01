@@ -1,4 +1,4 @@
-//! Generate › Table of Contents in Markdown (`tableOfContents.ts` of the web): a list of links to the headings
+//! Generate › Table of Contents in Markdown: a list of links to the headings
 //! between two `<!-- TOC -->` comments, as IDEA writes it. A list between such comments is brought up to date, and a
 //! heading with an `<!-- omit from toc -->` comment above it or in it is left out.
 
