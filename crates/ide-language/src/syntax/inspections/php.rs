@@ -2,9 +2,9 @@
 
 use super::{Finding, fixed};
 use crate::syntax::intentions::Ask;
-use crate::syntax::python_intentions::{indent_at, line_end, line_start};
+use crate::syntax::php::{quotes, rewrites};
+use crate::syntax::python::intentions::{indent_at, line_end, line_start};
 use crate::syntax::rewrites::{all_children, ancestors, child_of_kind, children, is_blank};
-use crate::syntax::{php_quotes, php_rewrites};
 use std::ops::Range;
 use tree_sitter::Node;
 
@@ -97,10 +97,10 @@ fn without_line(text: &str, statement: Range<usize>) -> Range<usize> {
 /// `array(1, 2)` for `[1, 2]`; only the outermost, whose fix converts those in it.
 pub(super) fn traditional_array(ask: &Ask, out: &mut Vec<Finding>) {
     walk(ask, &mut |node| {
-        if php_rewrites::traditional_array(node).is_none() {
+        if rewrites::traditional_array(node).is_none() {
             return true;
         }
-        let edits = php_rewrites::short_array_edits(node, ask.text);
+        let edits = rewrites::short_array_edits(node, ask.text);
         out.push(Finding {
             producer: "php-traditional-array-literal",
             range: node.byte_range(),
@@ -123,7 +123,7 @@ pub(super) fn unnecessary_double_quotes(ask: &Ask, out: &mut Vec<Finding>) {
         if source.contains(['\\', '\'']) {
             return true;
         }
-        if let Some(edits) = php_quotes::swap(node, ask.text) {
+        if let Some(edits) = quotes::swap(node, ask.text) {
             out.push(Finding {
                 producer: "php-unnecessary-double-quotes",
                 range: node.byte_range(),
@@ -327,7 +327,7 @@ fn without_else(text: &str, end: usize, keyword: Node, body: Node) -> ((Range<us
     let last = whole.start + source.trim_end().len();
     // The lines of the body whose indentation is not text; the first one gets its place from `separator`.
     let lines: Vec<usize> =
-        php_rewrites::continuation_lines(body, text).into_iter().filter(|at| first < *at && *at < last).collect();
+        rewrites::continuation_lines(body, text).into_iter().filter(|at| first < *at && *at < last).collect();
     let indent = |at: usize| indent_at(text, at).len();
     let opened = !block || !text[whole.start..first].contains('\n');
     let old = if block {
