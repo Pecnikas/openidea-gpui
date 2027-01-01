@@ -152,9 +152,7 @@ mod tests {
     /// Needs coverage.py in `python3`; skipped without it.
     #[test]
     fn combines_parallel_data_with_the_projects_paths() {
-        let has_coverage = Command::new("python3").args(["-m", "coverage", "--version"]).output();
-        if !has_coverage.is_ok_and(|o| o.status.success()) {
-            eprintln!("skipped: no coverage.py in python3");
+        if !ide_core::needs::works("coverage.py", "python3", &["-m", "coverage", "--version"]) {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -247,9 +245,7 @@ mod tests {
     /// coverage.py's warnings turned off. Needs coverage.py in `python3`; skipped without it.
     #[test]
     fn reads_a_members_relative_data_below_fail_under() {
-        let has_coverage = Command::new("python3").args(["-m", "coverage", "--version"]).output();
-        if !has_coverage.is_ok_and(|o| o.status.success()) {
-            eprintln!("skipped: no coverage.py in python3");
+        if !ide_core::needs::works("coverage.py", "python3", &["-m", "coverage", "--version"]) {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();

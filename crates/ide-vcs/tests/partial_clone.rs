@@ -17,7 +17,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 fn git_available() -> bool {
-    Command::new("git").arg("--version").output().is_ok_and(|o| o.status.success())
+    ide_core::needs::works("git", "git", &["--version"])
 }
 
 fn file_url(path: &Path) -> String {
@@ -59,7 +59,6 @@ fn blobless_clone(base: &Path) -> std::path::PathBuf {
 #[test]
 fn blobless_sparse_clone_keeps_its_repository_and_status() {
     if !git_available() {
-        eprintln!("git is not available; skipping");
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -118,7 +117,6 @@ fn blobless_sparse_clone_keeps_its_repository_and_status() {
 #[test]
 fn blobless_clone_still_detects_a_rename_between_local_blobs() {
     if !git_available() {
-        eprintln!("git is not available; skipping");
         return;
     }
     let tmp = tempfile::tempdir().unwrap();

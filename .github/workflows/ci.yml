@@ -108,6 +108,8 @@ jobs:
     if: needs.changes.outputs.run == 'targets'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    env:
+      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
@@ -118,6 +120,7 @@ jobs:
         with:
           cache-key: ci-linux-gpui
           save-cache: "false"
+          compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       - name: Restore the Maven repository
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -141,6 +144,10 @@ jobs:
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt --targets "$TARGETS"
+      # A test somebody ignored or renamed has to be in one of the lists in testenv/suites.
+      - name: Every ignored test is in a list
+        if: '!cancelled()'
+        run: cargo test --locked -p ide-core --test ignored_tests
 
   linux:
     name: Linux (ide-host and ide-lsp tests)
@@ -148,6 +155,10 @@ jobs:
     if: needs.changes.outputs.run == 'all'
     runs-on: ${{ fromJSON(needs.where.outputs.runner) }}
     timeout-minutes: 150
+    # What the tests may count on: one that misses any of these fails instead of skipping itself
+    # (crates/ide-core/src/needs.rs). The action dotnet-tools adds its own.
+    env:
+      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
     # Steps written for GitHub's disposable machines, which delete things or change the system, are for them only.
     defaults:
       run:
@@ -165,6 +176,7 @@ jobs:
         with:
           cache-key: ci-linux
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       # Saved by the job below.
       - name: Restore the Maven repository
@@ -189,6 +201,8 @@ jobs:
     if: needs.changes.outputs.run == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    env:
+      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
@@ -199,6 +213,7 @@ jobs:
         with:
           cache-key: ci-linux-rest
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       # Main keeps the repository for the next runs.
       - name: Restore the Maven repository
@@ -210,7 +225,12 @@ jobs:
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       - name: Test the rest of the workspace
-        run: cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp
+        run: |
+          export OPENIDEA_SKIP_LOG="$PWD/target/test-skips/rest.jsonl"
+          status=0
+          cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp || status=$?
+          scripts/skip-report.sh "$OPENIDEA_SKIP_LOG"
+          exit "$status"
       # Only from a run whose tests passed: a key is saved once, and later runs hit it and save nothing, so a
       # repository saved part-filled by a failed run would stay so. Without the markers of failed downloads, which
       # would keep the next runs from trying them again.
@@ -232,6 +252,8 @@ jobs:
     if: needs.changes.outputs.run == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    env:
+      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
     strategy:
       fail-fast: false
       matrix:
@@ -246,6 +268,7 @@ jobs:
         with:
           cache-key: ci-linux-gpui
           save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == '1/2' }}
+          compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       - name: rust-analyzer
         run: rustup component add rust-analyzer rust-src
@@ -276,6 +299,7 @@ jobs:
         with:
           cache-key: ci-linux-app
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          compiler-cache: "true"
       - name: Check
         run: cargo check --locked -p ide-gpui -p ide-host --bins
 
@@ -291,6 +315,7 @@ jobs:
         with:
           cache-key: ci-macos
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          compiler-cache: "true"
       # In this checkout's config and not in the environment, which the programs the debug tests build would
       # inherit: lldb needs their debug info.
       - name: Keep the dev profile to this checkout

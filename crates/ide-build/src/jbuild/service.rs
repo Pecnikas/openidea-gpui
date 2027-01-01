@@ -88,6 +88,8 @@ impl JavaBuildService {
         let traceable = split.is_some();
         let (stamp_options, class_path) = split.unwrap_or_else(|| (options.clone(), String::new()));
         let old_stamp = previous.as_ref().map(|p| &p.stamp);
+        // As they are on disk: the stamps of `content_stamps` can be older ones of the same bytes.
+        let libraries_on_disk: Vec<_> = set.libraries.iter().map(|library| file_stamp(library)).collect();
         let (libraries, library_contents) =
             content_stamps(&set.libraries, old_stamp.map(|s| (s.libraries.as_slice(), &s.library_contents)));
         let (processor_path, processor_contents) = content_stamps(
@@ -639,7 +641,7 @@ impl JavaBuildService {
                 }
             }
             // A library replaced meanwhile: the fingerprints may not be of what javac read.
-            if set.libraries.iter().map(|e| file_stamp(e)).ne(state.stamp.libraries.iter().map(|(_, s)| *s)) {
+            if set.libraries.iter().map(|library| file_stamp(library)).ne(libraries_on_disk) {
                 lookups = None;
             }
         }

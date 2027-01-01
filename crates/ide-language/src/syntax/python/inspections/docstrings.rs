@@ -151,14 +151,18 @@ fn tagged(lines: &[Line], out: &mut Vec<Entry>) {
         Regex::new(
             r"^[ \t]*:(param|parameter|arg|argument|key|keyword)[ \t]+(?:[^:]*[^:\w])?([A-Za-z_][A-Za-z0-9_]*)[ \t]*:",
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
     static EPYTEXT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[ \t]*@(param)[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*:").unwrap());
+        LazyLock::new(|| Regex::new(r"^[ \t]*@(param)[ \t]+([A-Za-z_][A-Za-z0-9_]*)[ \t]*:").expect("a valid pattern"));
     for (format, pattern) in [(Format::Rest, &REST), (Format::Epytext, &EPYTEXT)] {
         for line in lines {
             if let Some(found) = pattern.captures(line.text) {
-                out.push(line.entry(format, found.get(2).unwrap().range(), found[1].starts_with("key")));
+                out.push(line.entry(
+                    format,
+                    found.get(2).expect("both patterns have two groups").range(),
+                    found[1].starts_with("key"),
+                ));
             }
         }
     }

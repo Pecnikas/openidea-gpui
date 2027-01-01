@@ -695,9 +695,9 @@ fn replace_matches_search_count() {
 
 /// `OPENIDEA_SEARCH_BENCH=/path/to/repo PATTERN cargo test --release -- --ignored bench`
 #[test]
-#[ignore]
+#[ignore = "measurement: set OPENIDEA_SEARCH_BENCH to a folder"]
 fn bench_large_tree() {
-    let Ok(root) = std::env::var("OPENIDEA_SEARCH_BENCH") else { return };
+    let root = std::env::var("OPENIDEA_SEARCH_BENCH").expect("OPENIDEA_SEARCH_BENCH names a folder");
     let pattern = std::env::var("OPENIDEA_SEARCH_PATTERN").unwrap_or_else(|_| "fn main".into());
     let q = SearchQuery { max_matches: u32::MAX, is_regex: true, case_sensitive: true, ..query(&pattern) };
     if let Ok(dump) = std::env::var("OPENIDEA_SEARCH_DUMP") {

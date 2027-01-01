@@ -340,7 +340,7 @@ fn permission_denied_save_preserves_the_edit_and_can_be_retried() {
         for (probe, access) in [(sibling, "create a sibling file"), (in_place, "open the target for writing")] {
             match probe {
                 Ok(_) => {
-                    eprintln!("skipping permission-denied save: test process can {access} despite permission bits");
+                    ide_core::needs::skipped("not-root", &format!("this user can {access} despite permission bits"));
                     return;
                 }
                 Err(err) => assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied, "{access}: {err}"),
