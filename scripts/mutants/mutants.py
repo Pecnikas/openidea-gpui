@@ -9,6 +9,7 @@ report  join the results of the workers, compare them with the run before, write
 
 import argparse
 import collections
+import fnmatch
 import hashlib
 import json
 import os
@@ -91,8 +92,29 @@ def list_mutants(plan, crate, config_file, *args):
     return json.loads(done.stdout)
 
 
+def check(plan):
+    """Files move. An exclude that matches nothing any more would let dangerous mutants through without a word."""
+    sources = [str(p.relative_to(REPO)) for p in (REPO / "crates").glob("*/src/**/*.rs")]
+    stale = [f"exclude {e['glob']}" for e in plan["exclude"]
+             if "glob" in e and not any(fnmatch.fnmatchcase(path, e["glob"]) for path in sources)]
+    for select, crates in plan["files"].items():
+        stale += [f"files.{select} {name} {part}" for name, parts in crates.items() for part in parts
+                  if not any(path.startswith(f"crates/{name}/{part}") for path in sources)]
+    for name, crate in plan["crate"].items():
+        for target in [*crate.get("args", []), *crate.get("slow_args", [])]:
+            test = target.removeprefix("--test=")
+            folder = REPO / "crates" / name / "tests"
+            if test != target and not ((folder / f"{test}.rs").is_file() or (folder / test / "main.rs").is_file()):
+                stale.append(f"crate.{name} {target}")
+    stale += [f"{kind} {name}" for kind in ("crate", "left_out") for name in plan[kind]
+              if not (REPO / "crates" / name).is_dir()]
+    if stale:
+        sys.exit("scripts/mutants/plan.toml names what is not there any more:\n  " + "\n  ".join(stale))
+
+
 def command_plan(args):
     plan, out = load("plan.toml"), Path(args.out)
+    check(plan)
     crates = plan["crate"]
     workspace = {p.name for p in (REPO / "crates").iterdir() if (p / "Cargo.toml").is_file()}
     forgotten = sorted(workspace - crates.keys() - plan["left_out"].keys())

@@ -76,7 +76,7 @@ fn publishing_from_the_tree_uses_the_profile_or_the_fields(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn dotnet_format_verifies_then_rewrites_the_project(cx: &mut TestAppContext) {
     if std::process::Command::new("dotnet").arg("--version").output().is_err() {
-        return skipped("dotnet is not installed");
+        return skipped("dotnet", "dotnet is not installed");
     }
     let ugly = b"class P\n{\n        static void Main() { }\n}\n";
     let mut rig = rig_with(cx, &[("App.csproj", PROJECT), ("Program.cs", ugly)]);
@@ -120,7 +120,7 @@ fn dev_profile(rig: &mut Rig) -> ide_run::RunConfig {
 #[gpui_kit::test]
 fn a_detected_project_is_built_then_runs_with_its_launch_profile(cx: &mut TestAppContext) {
     if std::process::Command::new("dotnet").arg("--version").output().is_err() {
-        return skipped("dotnet is not installed");
+        return skipped("dotnet", "dotnet is not installed");
     }
     let files =
         [("App.csproj", PROJECT), ("Program.cs", TICKS.as_bytes()), ("Properties/launchSettings.json", SETTINGS)];
@@ -140,11 +140,10 @@ fn a_detected_project_is_built_then_runs_with_its_launch_profile(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn a_breakpoint_stops_a_detected_project(cx: &mut TestAppContext) {
-    let found = |name: &str| {
-        std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(name).is_file()))
-    };
+    let found =
+        |name: &str| ide_core::process::find_executable(name, &std::env::var_os("PATH").unwrap_or_default()).is_some();
     if !found("dotnet") || !found("netcoredbg") {
-        return skipped("needs dotnet and netcoredbg");
+        return skipped("netcoredbg", "needs dotnet and netcoredbg");
     }
     let files =
         [("App.csproj", PROJECT), ("Program.cs", TICKS.as_bytes()), ("Properties/launchSettings.json", SETTINGS)];
@@ -333,7 +332,7 @@ fn the_unit_tests_window_lists_a_project_that_was_just_trusted(cx: &mut TestAppC
 #[gpui_kit::test]
 fn the_unit_tests_window_lists_and_runs_tests(cx: &mut TestAppContext) {
     if !std::process::Command::new("dotnet").arg("--version").output().is_ok_and(|o| o.status.success()) {
-        return skipped("dotnet is not installed");
+        return skipped("dotnet", "dotnet is not installed");
     }
     use ide_gpui::lang::dotnet::unittests::ShowUnitTests;
     use ide_gpui::testing::testtree::Status;

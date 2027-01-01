@@ -231,12 +231,12 @@ pub(crate) fn clamp_automation_permissions(
             let cur_wanted = wanted_val(wanted, "mode");
             let target = if allow_bypass {
                 match cur_wanted.as_deref() {
-                    Some("default" | "plan" | "acceptEdits") => cur_wanted.as_deref().unwrap().to_owned(),
+                    Some(kept @ ("default" | "plan" | "acceptEdits")) => kept.to_owned(),
                     _ => "bypassPermissions".to_owned(),
                 }
             } else if interactive == NewTaskApprovals::Bypass && mode == Some(AutomationPermissionMode::Assisted) {
                 match cur_wanted.as_deref() {
-                    Some("default" | "plan") => cur_wanted.as_deref().unwrap().to_owned(),
+                    Some(kept @ ("default" | "plan")) => kept.to_owned(),
                     _ => "acceptEdits".to_owned(),
                 }
             } else {
@@ -260,7 +260,7 @@ pub(crate) fn clamp_automation_permissions(
             let cur_wanted = wanted_val(wanted, "mode");
             let target = if allow_bypass {
                 match cur_wanted.as_deref() {
-                    Some("read-only" | "ask" | "auto" | "auto-review") => cur_wanted.as_deref().unwrap().to_owned(),
+                    Some(kept @ ("read-only" | "ask" | "auto" | "auto-review")) => kept.to_owned(),
                     _ => "full-access".to_owned(),
                 }
             } else if mode == Some(AutomationPermissionMode::Default) {
@@ -275,7 +275,7 @@ pub(crate) fn clamp_automation_permissions(
                 // Scheduled /loop or Send Later under interactive Ask: never full-access, and requests
                 // to leave the sandbox go to the user, so Auto review becomes Workspace access.
                 match cur_wanted.as_deref() {
-                    Some("read-only" | "ask" | "auto") => cur_wanted.as_deref().unwrap().to_owned(),
+                    Some(kept @ ("read-only" | "ask" | "auto")) => kept.to_owned(),
                     Some("auto-review") => "auto".to_owned(),
                     _ => "ask".to_owned(),
                 }

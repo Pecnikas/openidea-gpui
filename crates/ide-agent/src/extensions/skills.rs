@@ -230,8 +230,6 @@ fn truncate(s: &str) -> String {
     }
 }
 
-// ─── The skills hub (#3897): discovery, policy, delivery ────────────────────────────
-
 /// A skill's `name` must be this and lowercase letters, digits and hyphens only.
 fn valid_name(name: &str) -> bool {
     (1..=64).contains(&name.len()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')

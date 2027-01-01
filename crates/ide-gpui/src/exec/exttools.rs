@@ -300,13 +300,13 @@ impl Workspace {
             .map(|tool| {
                 let (this, tool) = (this.clone(), tool.clone());
                 let detail = if tool.description.is_empty() { tool.program.clone() } else { tool.description.clone() };
-                crate::ui::quick::Item {
+                crate::navigate::quick::Item {
                     label: tool.name.clone(),
                     detail,
                     path: PathBuf::new(),
                     pos: None,
                     find: None,
-                    run: Some(crate::ui::quick::ItemRun::new(move |_, cx| {
+                    run: Some(crate::navigate::quick::ItemRun::new(move |_, cx| {
                         this.update(cx, |w, cx| w.run_external_tool(&tool, cx)).ok();
                     })),
                     pinned: false,
