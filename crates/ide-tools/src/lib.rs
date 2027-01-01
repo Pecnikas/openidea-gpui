@@ -17,31 +17,27 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
-mod installing;
-mod installs;
-mod releases;
-pub(crate) use installs::{INSTALLING, InstallGuard, install_slot, join_install, release_install_slot};
-pub use releases::fetch_verified;
-pub(crate) use releases::{
+mod install;
+
+pub(crate) use install::in_progress::{INSTALLING, InstallGuard, install_slot, join_install, release_install_slot};
+pub use install::releases::fetch_verified;
+pub(crate) use install::releases::{
     LOCKED_RETRIES, check_sha256, clear_quarantine, expected_sha256, is_locked, move_aside, put_in_place,
     retry_while_locked,
 };
-pub mod archive;
+pub use install::{archive, sources};
 mod bundled;
 mod dotnet;
 pub mod formatter;
 pub mod jdk;
 pub mod mirror;
 mod moved_venv;
-mod partial;
 pub mod platform;
 #[cfg(any(windows, test))]
 pub mod portable_update;
 mod process;
 pub mod registry;
-mod replace;
 pub mod server;
-pub mod sources;
 pub mod vue;
 
 use ide_core::error::ErrorKind;
@@ -68,8 +64,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+pub use install::replace::recover_interrupted_installs;
 pub use moved_venv::drop_moved_venvs;
-pub use replace::recover_interrupted_installs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]

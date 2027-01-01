@@ -1,5 +1,6 @@
+use super;
 use crate::platform::Platform;
-use crate::{Tools, partial, sources};
+use crate::{Tools, sources};
 use ide_core::{CancellationToken, IdeResult};
 use std::fs;
 use std::path::PathBuf;

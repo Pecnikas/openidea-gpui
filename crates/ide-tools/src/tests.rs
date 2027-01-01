@@ -833,7 +833,7 @@ fn waiting_for_the_npm_prefix_can_be_cancelled() {
     env.script(&env.sys, "node", "exit 0");
     env.script(&env.sys, "npm", &format!("echo ran >> '{}'", ran.display()));
     let tools = env.tools();
-    let _other = replace::lock_tool(&env.root, "npm").unwrap();
+    let _other = install::replace::lock_tool(&env.root, "npm").unwrap();
     let cancel = CancellationToken::new();
     let (tx, rx) = std::sync::mpsc::channel();
     let result = std::thread::scope(|scope| {
@@ -868,7 +868,7 @@ fn an_npm_tool_is_not_removed_during_another_npm_install() {
     fs::create_dir_all(package.parent().unwrap()).unwrap();
     fs::write(&package, r#"{"version":"1.0.0"}"#).unwrap();
     let tools = env.tools();
-    let _other = replace::lock_tool(&env.root, "npm").unwrap();
+    let _other = install::replace::lock_tool(&env.root, "npm").unwrap();
     let result = tools.uninstall("biome", &langs());
     assert!(!ran.exists(), "npm ran while the prefix was locked");
     let error = result.unwrap_err();
@@ -883,7 +883,7 @@ fn the_npm_prefix_is_released_after_a_failure_a_cancel_and_a_panic() {
     let env = Env::new();
     env.script(&env.sys, "node", "exit 0");
     let tools = env.tools();
-    let held = || replace::lock_tool(&env.root, "npm").is_err();
+    let held = || install::replace::lock_tool(&env.root, "npm").is_err();
 
     env.script(&env.sys, "npm", "exit 1");
     let error = tools.install("stylelint", &langs(), &CancellationToken::new(), &|_| {}).unwrap_err();
@@ -2390,7 +2390,7 @@ fn another_process_installing_the_tool_is_left_alone() {
     env.script(&env.sys, "go", "exit 1");
     let tools = env.tools();
     // A second open file holds the lock as another process would.
-    let other = replace::lock_tool(&env.root, "gopls").unwrap();
+    let other = install::replace::lock_tool(&env.root, "gopls").unwrap();
     assert_eq!(reinstall_error(&tools, "gopls").kind, ErrorKind::AlreadyExists);
     assert_eq!(tools.uninstall("gopls", &langs()).unwrap_err().kind, ErrorKind::AlreadyExists);
     assert_old_copy_works(&env, &tools, "gopls", "bin/gopls");

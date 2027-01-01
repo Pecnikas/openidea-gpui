@@ -1,6 +1,6 @@
 //! Installing and removing a tool, by the method its definition names.
 
-use super::*;
+use crate::*;
 
 /// How long a runtime that is slow to start may take to answer: the .NET CLI, pip.
 const SLOW_QUERY_TIMEOUT: Duration = Duration::from_secs(20);
@@ -66,8 +66,8 @@ impl Tools {
                 text: format!("Installing {} via {}…", spec.display, self.method_label(method)),
             });
             if owns_folder(method) {
-                lock = Some(replace::lock_tool(&self.root, spec.name)?);
-                replace::recover(&self.root, spec.name)?;
+                lock = Some(install::replace::lock_tool(&self.root, spec.name)?);
+                install::replace::recover(&self.root, spec.name)?;
             }
             if matches!(method, Method::Npm { .. }) {
                 npm_lock = Some(self.lock_npm(cancel, emit)?);
@@ -76,7 +76,7 @@ impl Tools {
             if !matches!(method, Method::Release { .. }) {
                 self.before_replace(&self.root.join(spec.name));
                 if owns_folder(method) {
-                    replacement = Some(replace::Replacement::begin(&self.root, spec.name, cancel)?);
+                    replacement = Some(install::replace::Replacement::begin(&self.root, spec.name, cancel)?);
                 }
             }
             match method {
@@ -178,13 +178,13 @@ impl Tools {
 
     /// Waits for its turn on the npm prefix: every npm tool shares its `package.json`, lock file
     /// and `node_modules`, and npm does not lock them itself.
-    fn lock_npm(&self, cancel: &CancellationToken, emit: Emit) -> IdeResult<replace::ToolLock> {
+    fn lock_npm(&self, cancel: &CancellationToken, emit: Emit) -> IdeResult<install::replace::ToolLock> {
         let mut waiting = false;
         loop {
             if cancel.is_cancelled() {
                 return Err(IdeError::cancelled());
             }
-            match replace::lock_tool(&self.root, NPM_LOCK) {
+            match install::replace::lock_tool(&self.root, NPM_LOCK) {
                 Err(e) if e.kind == ErrorKind::AlreadyExists => {}
                 result => return result,
             }
@@ -607,9 +607,9 @@ impl Tools {
         let _guard = InstallGuard::acquire(&format!("uninstall-{install_key}"))?;
         let method = self.install_method(spec);
         let _lock = if owns_folder(method) {
-            let lock = replace::lock_tool(&self.root, spec.name)?;
+            let lock = install::replace::lock_tool(&self.root, spec.name)?;
             // Otherwise the next start would bring back a tool the user removed.
-            replace::recover(&self.root, spec.name)?;
+            install::replace::recover(&self.root, spec.name)?;
             Some(lock)
         } else {
             None
@@ -644,7 +644,7 @@ impl Tools {
             Method::Npm { packages } => {
                 if self.root.join("node_modules").exists() {
                     // No waiting: a removal has neither a Cancel button nor a log to say why it hangs.
-                    let _npm = replace::lock_tool(&self.root, NPM_LOCK).map_err(|e| {
+                    let _npm = install::replace::lock_tool(&self.root, NPM_LOCK).map_err(|e| {
                         IdeError::new(
                             e.kind,
                             "another npm tool is being installed or removed; try again when it finishes",
@@ -691,7 +691,7 @@ impl Tools {
                     std::fs::remove_dir_all(&dir)?;
                 }
                 // Still there only when `recover` could not rename it away.
-                let previous = replace::previous_dir(&self.root, spec.name);
+                let previous = install::replace::previous_dir(&self.root, spec.name);
                 if previous.exists() {
                     std::fs::remove_dir_all(&previous)?;
                 }

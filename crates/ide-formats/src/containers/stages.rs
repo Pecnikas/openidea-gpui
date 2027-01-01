@@ -1,6 +1,7 @@
 //! The stages of a Dockerfile with the `target`s of the Compose files that build it: one name in several files.
 
-use crate::{Change, Context, File, Format, Project, Target, compose, docker, in_compose, names, target_in};
+use super::docker;
+use crate::{Change, Context, File, Format, Project, Target, compose, in_compose, names, target_in};
 use crate::{Span, names::Names};
 use ide_docker::dockerfile::Dockerfile;
 use std::path::Path;

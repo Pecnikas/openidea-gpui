@@ -1,6 +1,6 @@
 //! Downloading a release, checking it and putting it in place.
 
-use super::*;
+use crate::*;
 
 /// Downloads `dl` from the best source that answers (Tools › Download sources) and checks its
 /// SHA-256 when one is published; returns the downloaded file.
@@ -51,7 +51,7 @@ fn fetch_continuing(
                 text: format!("Trying {} ({} of {})…", candidate.describe(), index + 1, candidates.len()),
             });
         }
-        let continued = partials.is_some_and(|dir| partial::take(dir, &candidate.url, &archive));
+        let continued = partials.is_some_and(|dir| install::partial::take(dir, &candidate.url, &archive));
         let mut attempt = http.download(&candidate.url, &archive, dl.size, cancel, emit);
         // The kept part was damaged, or the file behind the URL changed: once more, from zero.
         if continued && attempt.is_ok() && Some(sources::sha256_file(&archive)?) != expected {
@@ -61,7 +61,7 @@ fn fetch_continuing(
             && attempt.is_err()
             && !cancel.is_cancelled()
         {
-            partial::keep(dir, &candidate.url, &archive);
+            install::partial::keep(dir, &candidate.url, &archive);
         }
         if let Some(mirror) = &candidate.mirror
             && attempt.as_ref().err().is_none_or(|e| e.kind != ErrorKind::Cancelled)
@@ -359,12 +359,12 @@ impl Tools {
         cancel: &CancellationToken,
         emit: Emit,
     ) -> IdeResult<PathBuf> {
-        let partials = partial::dir(&self.root);
+        let partials = install::partial::dir(&self.root);
         let result = fetch_continuing(Some(&partials), &self.downloads, http, dl, staging, cancel, emit);
         // Done or cancelled: whatever its other sources left is of no more use.
         if result.as_ref().err().is_none_or(|e| e.kind == ErrorKind::Cancelled) {
             for source in mirror::candidates(&dl.url, &self.downloads) {
-                partial::forget(&partials, &source.url);
+                install::partial::forget(&partials, &source.url);
             }
         }
         result
@@ -413,11 +413,11 @@ impl Tools {
         clear_quarantine(&pkg);
         // The previous install is removed in the background once replaced: deleting a large
         // tool takes a while, and there is nothing left to cancel by then.
-        let previous = replace::previous_dir(&self.root, spec.name);
+        let previous = install::replace::previous_dir(&self.root, spec.name);
         let _ = std::fs::remove_dir_all(&previous);
         self.before_replace(&final_dir);
         put_in_place(&pkg, &final_dir, &previous, cancel)?;
-        replace::discard(&self.root, &previous);
+        install::replace::discard(&self.root, &previous);
         let target = final_dir.join(&rel);
         let bin = final_dir.join("bin");
         if is_bundle(main) {
