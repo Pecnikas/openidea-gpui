@@ -5,6 +5,8 @@ use std::path::Path;
 
 /// How many places of a text are asked for completion, hover and the like.
 const PLACES: usize = 4;
+/// A longer text is asked at its start and its end only: the answers read all of it each time.
+const LONG: usize = 1024;
 
 /// Asks all the editor asks about a file: each place in an answer lies in the text, between characters.
 fn ask(format: Format, name: &str, text: &str) {
@@ -22,7 +24,8 @@ fn ask(format: Format, name: &str, text: &str) {
     }
     crate::outline(format, text);
     crate::format(format, text, "  ", None);
-    let step = (text.len() / PLACES).max(1);
+    let places = if text.len() > LONG { 1 } else { PLACES };
+    let step = (text.len() / places).max(1);
     for (offset, _) in text.char_indices().step_by(step).chain([(text.len(), ' ')]) {
         for item in crate::complete(file, offset, context) {
             inside(&item.replace, "a completion");

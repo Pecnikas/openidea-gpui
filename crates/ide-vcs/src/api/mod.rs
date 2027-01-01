@@ -4,6 +4,7 @@ mod branch;
 mod commit;
 #[cfg(test)]
 mod commit_subject_tests;
+mod execution;
 mod log;
 mod operation;
 mod patch;

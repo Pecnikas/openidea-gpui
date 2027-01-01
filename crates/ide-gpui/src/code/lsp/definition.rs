@@ -6,14 +6,14 @@ impl Provider {
     /// In a Docker Compose file, a service, network, volume, config or secret reference leads to its declaration.
     fn compose_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
         let path = self.view.upgrade()?.read(cx).path.clone();
-        if !crate::infra::compose::is_yaml(&path) {
+        if !ide_buildfiles::compose::is_yaml(&path) {
             return None;
         }
         let whole = text.to_string();
-        if !crate::infra::compose::is_compose(&path, &whole) {
+        if !ide_buildfiles::compose::is_compose(&path, &whole) {
             return None;
         }
-        let (decl, origin) = crate::infra::compose::resolve(&whole, offset)?;
+        let (decl, origin) = ide_buildfiles::compose::resolve(&whole, offset)?;
         let range = ide_core::Range::new(pos_at(text, decl.from), pos_at(text, decl.to));
         self.note.set(None);
         *self.definitions.borrow_mut() = vec![Location { path: path.clone().into(), range, uri: None }];

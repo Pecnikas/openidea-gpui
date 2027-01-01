@@ -77,8 +77,7 @@ pub fn resolve(models: &[GradleModel], root: &Path, file: &Path, package: &str, 
         })
         .max_by_key(|f| f.4);
     let Some((model, project, kotlin, set, _)) = found else {
-        let by_name =
-            crate::lang::jvm::kotlin::kmp::source_set(&file).is_some_and(|(_, set)| conventionally_native(&set));
+        let by_name = ide_buildfiles::kmp::source_set(&file).is_some_and(|(_, set)| conventionally_native(&set));
         return by_name.then(|| Choices { blocked: vec![RELOAD.to_owned()], ..Choices::default() });
     };
     let uses = |t: &KotlinTarget| compilations(t).iter().any(|c| c.sets.contains(&set.name));

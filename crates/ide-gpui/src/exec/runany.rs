@@ -104,7 +104,9 @@ pub fn push_history(file: &Path, line: &str) -> Vec<String> {
     if let Some(dir) = file.parent() {
         private_dir(dir);
     }
-    if let Ok(bytes) = serde_json::to_vec(&history) {
+    if let Ok(bytes) = serde_json::to_vec(&history)
+        && let Ok(_) = ide_core::user_file::keep_damaged::<Vec<String>>(file)
+    {
         ide_vfs::write_atomic(file, &bytes).ok();
         owner_only(file);
     }
@@ -175,6 +177,16 @@ pub fn shell_config(line: &str, cwd: &Path) -> RunConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_damaged_history_is_kept_beside_the_new_one() {
+        let t = tempfile::tempdir().unwrap();
+        let file = t.path().join("h.json");
+        std::fs::write(&file, "[\"make rel").unwrap();
+        assert_eq!(push_history(&file, "ls"), ["ls"]);
+        assert_eq!(read_history(&file), ["ls"]);
+        assert_eq!(std::fs::read_to_string(t.path().join("h.json.damaged")).unwrap(), "[\"make rel");
+    }
 
     #[test]
     fn history_keeps_the_newest_first_once() {

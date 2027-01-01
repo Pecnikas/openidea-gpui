@@ -649,27 +649,20 @@ pub fn default_packages(root: &Path) -> Vec<String> {
 }
 
 /// The target of a program or benchmark whose package is not known, by its folder.
-pub(super) fn by_folder(
-    file: &Path,
-    rel: &str,
-    kind: Kind,
-) -> Option<crate::lang::rust::packages::cargotargets::Selected> {
+pub(super) fn by_folder(file: &Path, rel: &str, kind: Kind) -> Option<ide_buildfiles::cargotargets::Selected> {
     let option = match kind {
         Kind::Main if rel.contains("examples/") => "--example",
         Kind::Main if rel.contains("src/bin/") => "--bin",
         Kind::Bench => {
             let args = vec!["--bench".to_owned(), bench_target(rel)?];
-            return Some(crate::lang::rust::packages::cargotargets::Selected { args, features: Vec::new() });
+            return Some(ide_buildfiles::cargotargets::Selected { args, features: Vec::new() });
         }
         _ => return None,
     };
     let stem = file.file_stem()?.to_string_lossy();
     let folder = file.parent().and_then(Path::file_name).filter(|_| stem == "main");
     let name = folder.map_or(stem, |f| f.to_string_lossy()).into_owned();
-    Some(crate::lang::rust::packages::cargotargets::Selected {
-        args: vec![option.to_owned(), name],
-        features: Vec::new(),
-    })
+    Some(ide_buildfiles::cargotargets::Selected { args: vec![option.to_owned(), name], features: Vec::new() })
 }
 
 /// The package of the project's root `Cargo.toml`, `None` for a virtual manifest (or no Cargo project).
