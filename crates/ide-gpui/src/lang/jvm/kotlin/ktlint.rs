@@ -6,11 +6,11 @@
 
 use crate::edit::editor::DocView;
 use gpui_kit::*;
+use ide_core::cli_process::{CliTool, Decoding, Input, Output};
 use ide_core::{CancellationToken, Diagnostic, IdeError, IdeResult, Pos, Range, Severity, TextEdit};
 use std::collections::HashMap;
-use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::{LazyLock, Mutex};
 
 /// The producer of the problems in the Problems view.
@@ -78,67 +78,32 @@ fn end_check(file: &Path, number: u64) -> bool {
     newest
 }
 
-fn run(bin: &Path, file: &Path, text: &str, args: &[&str]) -> IdeResult<std::process::Output> {
+/// The JVM starts within seconds; a check is over long before this.
+const LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
+
+fn run(bin: &Path, file: &Path, text: &str, args: &[&str]) -> IdeResult<Output> {
     run_until(bin, file, text, args, &CancellationToken::new())
 }
 
 /// [`run`], killing ktlint once `cancel` is cancelled.
-fn run_until(
-    bin: &Path,
-    file: &Path,
-    text: &str,
-    args: &[&str],
-    cancel: &CancellationToken,
-) -> IdeResult<std::process::Output> {
+fn run_until(bin: &Path, file: &Path, text: &str, args: &[&str], cancel: &CancellationToken) -> IdeResult<Output> {
     let mut command = Command::new(bin);
     command
         .arg("--stdin")
         .arg(format!("--stdin-path={}", file.display()))
         .arg("--log-level=none")
         .args(args)
-        .current_dir(file.parent().unwrap_or(Path::new(".")))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child =
-        ide_core::process::prepare(&mut command).spawn().map_err(|e| IdeError::unavailable(format!("ktlint: {e}")))?;
-    let mut stdin = child.stdin.take().ok_or_else(|| IdeError::internal("ktlint: no stdin"))?;
-    let input = text.to_owned();
-    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                pipe.read_to_end(&mut bytes).ok();
-            }
-            bytes
-        })
-    };
-    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
-    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
-    let failed = |e: std::io::Error| IdeError::internal(format!("ktlint: {e}"));
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(failed)? {
-            break status;
-        }
-        if cancel.is_cancelled() {
-            child.kill().ok();
-            child.wait().ok();
-            return Err(IdeError::cancelled());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    };
-    writer.join().ok();
-    Ok(std::process::Output {
-        status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
-    })
+        .current_dir(file.parent().unwrap_or(Path::new(".")));
+    CliTool::new("ktlint", Decoding::Utf8Lossy).run_with_input(
+        command,
+        Some(Input::Threaded(text)),
+        LIMIT,
+        Some(cancel),
+    )
 }
 
-fn last_line(stderr: &[u8]) -> String {
-    let err = String::from_utf8_lossy(stderr);
-    let line = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
+fn last_line(stderr: &str) -> String {
+    let line = stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
     format!("ktlint: {line}")
 }
 
@@ -178,11 +143,11 @@ pub fn check(bin: &Path, file: &Path, text: &str) -> IdeResult<Vec<Diagnostic>> 
 
 fn check_until(bin: &Path, file: &Path, text: &str, cancel: &CancellationToken) -> IdeResult<Vec<Diagnostic>> {
     let out = run_until(bin, file, text, &["--reporter=json"], cancel)?;
-    let report = [&out.stderr, &out.stdout].into_iter().find(|b| b.trim_ascii_start().starts_with(b"["));
+    let report = [&out.stderr, &out.stdout].into_iter().find(|b| b.trim_start().starts_with('['));
     match report {
-        Some(report) => Ok(problems(&String::from_utf8_lossy(report), text)),
+        Some(report) => Ok(problems(report, text)),
         // ktlint exits with 1 when violations remain, so only a missing report is a failure.
-        None if out.status.success() => Ok(Vec::new()),
+        None if out.success => Ok(Vec::new()),
         None => Err(IdeError::invalid(last_line(&out.stderr))),
     }
 }
@@ -193,7 +158,11 @@ pub fn format(bin: &Path, file: &Path, text: &str) -> IdeResult<String> {
     if out.stdout.is_empty() && !text.is_empty() {
         return Err(IdeError::invalid(last_line(&out.stderr)));
     }
-    String::from_utf8(out.stdout).map_err(|e| IdeError::internal(format!("ktlint: {e}")))
+    // Decoding puts this in place of bytes that are no UTF-8: they must not get into the file.
+    if out.stdout.contains(char::REPLACEMENT_CHARACTER) && !text.contains(char::REPLACEMENT_CHARACTER) {
+        return Err(IdeError::internal("ktlint: its answer is not UTF-8"));
+    }
+    Ok(out.stdout)
 }
 
 pub(crate) fn pos_of(text: &str, at: usize) -> Pos {
@@ -296,7 +265,7 @@ mod tests {
             "#!/bin/sh\ncat > /dev/null\necho \"prepared=$OPENIDEA_TEST_PREPARED\"\n",
         );
         let out = run(&bin, &dir.path().join("A.kt"), "fun a() = 1\n", &[]).unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "prepared=yes");
+        assert_eq!(out.stdout.trim(), "prepared=yes");
     }
 
     #[test]
@@ -321,6 +290,18 @@ mod tests {
         let bin = dir.path().join("ktlint");
         ide_core::script::write_executable_script(&bin, format!("#!/bin/sh\ncat >/dev/null\n{script}\n"));
         (dir, bin)
+    }
+
+    /// A wrapper script may leave a program running that holds the pipes open.
+    #[test]
+    #[cfg(unix)]
+    fn formatting_ends_with_ktlint() {
+        let (dir, bin) = shim("echo 'fun a() = 1'; sleep 15 &");
+        let start = std::time::Instant::now();
+        assert_eq!(format(&bin, &dir.path().join("A.kt"), "fun a()=1\n").unwrap(), "fun a() = 1\n");
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "waited {:?}", start.elapsed());
+        let (dir, bin) = shim("printf 'val a = \\377'");
+        assert!(format(&bin, &dir.path().join("A.kt"), "val a=1\n").is_err(), "not UTF-8");
     }
 
     #[test]
