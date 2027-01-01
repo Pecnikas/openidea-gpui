@@ -83,7 +83,7 @@ jobs:
       run: ${{ steps.changes.outputs.run }}
       targets: ${{ steps.changes.outputs.targets }}
       # The jobs that run when `run` is `all`.
-      jobs: ${{ steps.selection.outputs.jobs || '["linux", "linux-rest", "linux-gpui", "app", "macos"]' }}
+      jobs: ${{ steps.jobs.outputs.jobs }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -104,25 +104,32 @@ jobs:
           else
             printf 'run=all\ntargets=\n'
           fi | tee -a "$GITHUB_OUTPUT"
-      # Only written down, unless the repository variable TEST_SELECTION is `on`. Without an answer everything runs.
+      # Only written down, unless the repository variable TEST_SELECTION is `on`.
       - name: What the test selection would run
-        id: selection
         if: github.event_name == 'pull_request' && steps.changes.outputs.run == 'all'
         continue-on-error: true
-        env:
-          TEST_SELECTION: ${{ vars.TEST_SELECTION }}
         run: |
-          printf '## Test selection (TEST_SELECTION is %s)\n\n' "${TEST_SELECTION:-off}" >> "$GITHUB_STEP_SUMMARY"
+          printf '## Test selection\n\n' >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/test-selection/plan.py --base HEAD^1 --json > "$RUNNER_TEMP/plan.json"
           python3 scripts/test-selection/plan.py --base HEAD^1 >> "$GITHUB_STEP_SUMMARY"
-          if [ "$TEST_SELECTION" = on ]; then
-            python3 scripts/test-selection/plan.py --base HEAD^1 --json > "$RUNNER_TEMP/plan.json"
-            jq -r '"jobs=\(.jobs)"' "$RUNNER_TEMP/plan.json" | tee -a "$GITHUB_OUTPUT"
+      - name: The jobs to run
+        id: jobs
+        env:
+          SELECT: ${{ github.event_name == 'pull_request' && vars.TEST_SELECTION == 'on' }}
+        run: |
+          jobs='["linux","linux-rest","linux-gpui","app","macos"]'
+          # Without a proper answer of the planner everything runs.
+          if [ "$SELECT" = true ] && selected=$(jq -ce --argjson all "$jobs" \
+            '.jobs | select(type == "array" and all(.[]; IN($all[])))' "$RUNNER_TEMP/plan.json"); then
+            jobs=$selected
           fi
+          echo "jobs=$jobs" | tee -a "$GITHUB_OUTPUT"
 
+  # What stands in the job linux-rest and belongs to every change, for a pull request that leaves that job out.
   lists:
     name: Linux (lists of tests)
     needs: [where, changes]
-    if: needs.changes.outputs.run != 'nothing'
+    if: needs.changes.outputs.run == 'all' && !contains(fromJSON(needs.changes.outputs.jobs), 'linux-rest')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -130,14 +137,10 @@ jobs:
         with:
           persist-credentials: false
       - name: The test selection knows what the tests read
-        run: |
-          python3 scripts/test-selection/test_plan.py
-          python3 scripts/test-selection/test_observe.py
-          python3 scripts/test-selection/check.py
-      # Otherwise `linux-rest` or `linux-targets` runs it.
-      - name: Every ignored test is in a list
-        if: needs.changes.outputs.run == 'all' && !contains(fromJSON(needs.changes.outputs.jobs), 'linux-rest')
-        run: cargo test --locked -p ide-core --test ignored_tests
+        run: python3 scripts/test-selection/check.py
+      - name: No test is forgotten
+        if: '!cancelled()'
+        run: cargo test --locked -p ide-core --test ignored_tests --test test_modules
 
   # Instead of the jobs below, when a pull request changes only test files.
   linux-targets:
@@ -186,6 +189,9 @@ jobs:
       - name: Every ignored test is in a list
         if: '!cancelled()'
         run: cargo test --locked -p ide-core --test ignored_tests
+      - name: The test selection knows what the tests read
+        if: '!cancelled()'
+        run: python3 scripts/test-selection/check.py
       - name: What the compiler cache did
         if: always() && runner.environment == 'github-hosted'
         run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
@@ -275,6 +281,14 @@ jobs:
           cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp || status=$?
           scripts/skip-report.sh "$OPENIDEA_SKIP_LOG"
           exit "$status"
+      - name: Check the test selection
+        if: '!cancelled()'
+        run: |
+          python3 scripts/test-selection/test_plan.py
+          python3 scripts/test-selection/test_observe.py
+      - name: The test selection knows what the tests read
+        if: '!cancelled()'
+        run: python3 scripts/test-selection/check.py
       # Only from a run whose tests passed: a key is saved once, and later runs hit it and save nothing, so a
       # repository saved part-filled by a failed run would stay so. Without the markers of failed downloads, which
       # would keep the next runs from trying them again.
@@ -469,9 +483,11 @@ jobs:
           jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
           case $RUN in
             all)
-              skipped=$(jq -c '["linux", "linux-rest", "linux-gpui", "app", "macos"] - . + ["linux-targets"]' <<< "$SELECTED")
+              # The jobs that the test selection leaves out, and `lists`, which stands in for linux-rest.
+              skipped=$(jq -ce '. as $run | ["linux", "linux-rest", "linux-gpui", "app", "macos"] - $run
+                + ["linux-targets"] + (if "linux-rest" | IN($run[]) then ["lists"] else [] end)' <<< "$SELECTED")
               ;;
-            targets) skipped='["linux", "linux-rest", "linux-gpui", "app", "macos"]' ;;
+            targets) skipped='["lists", "linux", "linux-rest", "linux-gpui", "app", "macos"]' ;;
             nothing) skipped='["lists", "linux", "linux-rest", "linux-gpui", "app", "macos", "linux-targets"]' ;;
             *) skipped='[]' ;;
           esac

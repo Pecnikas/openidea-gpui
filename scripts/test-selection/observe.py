@@ -29,8 +29,12 @@ TIME = re.compile(r"^\ufeff?\d{4}-\d\d-\d\dT[\d:.]+Z ")
 RUNNING = re.compile(r"^\s*Running (unittests )?(\S+) \(.*?[/\\]build[/\\]([^/\\]+)[/\\].*[/\\](\w[\w-]*)-[0-9a-f]+(?:\.exe)?\)")
 DOCTESTS = re.compile(r"^\s*Doc-tests (\S+)")
 FAILED = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. FAILED")
-# nextest: `FAIL [   0.1s] (12/99) ide-host::vcs svn::commits`.
-NEXTEST = re.compile(r"^\s*(?:TRY \d+ )?(FAIL|TIMEOUT|ABORT|SIG[A-Z]+|FLAKY[^\[]*)\s+\[[^\]]*\]\s+(?:\([^)]*\)\s+)?([\w-]+)(?:::(\S+))?\s+(\S+)$")
+# nextest: `TRY 2 FAIL [   0.1s] (12/99) ide-host::vcs svn::commits`; TMT is a time-out, FLKY-FL a flaky test that counts
+# as failed.
+NEXTEST = re.compile(
+    r"^\s*(?:TRY \d+ )?(PASS|FAIL|TMT|TIMEOUT|ABRT|ABORT|SIG[A-Z]+|LEAK-FAIL|FLKY-FL|FLAKY)(?: \d+/\d+)?\s+\[[^\]]*\]"
+    r"\s+(?:\([^)]*\)\s+)?([\w-]+)(?:::(\S+))?\s+(\S+)$"
+)
 RERUN = re.compile(r"to rerun pass `-p (\S+) (?:--(test|bin) (\S+)|--(lib|doc))`")
 COMPILE = re.compile(r"error: could not compile `([^`]+)` \(([^)]*)\)")
 
@@ -52,7 +56,7 @@ def failures(log):
         elif found := NEXTEST.match(line):
             how, name, binary, test = found.groups()
             key = (name, (binary or "lib").replace("bin/", "bin:"), test)
-            (flaky if how.startswith("FLAKY") else failed).add(key)
+            (flaky if how in ("FLKY-FL", "FLAKY") else set() if how == "PASS" else failed).add(key)
         elif found := RERUN.search(line):
             name, kind, which, other = found.groups()
             ended.add((name, f"bin:{which}" if kind == "bin" else which or other))
