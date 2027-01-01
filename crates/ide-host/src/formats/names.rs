@@ -63,6 +63,19 @@ impl Formats {
         Some(vec![Location::file(found.path.clone(), *above)])
     }
 
+    /// Whether the names of the document are found here and not by a server.
+    pub(crate) fn finds_names(&self, doc: DocId) -> bool {
+        self.format_of(doc).is_some()
+    }
+
+    /// Where the name at `pos` is declared, which on the declaration is that place, unlike [`Self::definition`].
+    pub(crate) async fn declaration(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Location> {
+        if let Some(found) = self.name_at(doc, pos).await.filter(|f| f.declared.contains(&f.here)) {
+            return Some(Location::file(found.path, found.here));
+        }
+        self.definition(doc, pos).await?.into_iter().next()
+    }
+
     pub async fn references(self: &Arc<Self>, doc: DocId, pos: Pos, declaration: bool) -> Option<References> {
         self.format_of(doc)?;
         let locations = self

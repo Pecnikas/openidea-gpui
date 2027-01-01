@@ -1,11 +1,15 @@
 use super::page::{OFFSET, Page};
 use super::search::{PathScope, paths_param};
 use super::tool::{Call, Output, Param, ParamType, Tool};
+use crate::formats::Check;
 use ide_core::{Diagnostic, IdeResult, Severity};
 use serde_json::{Map, Value, json};
+use std::time::Duration;
 
 /// Problems `get_project_problems` lists by default.
 const PROBLEMS_LIMIT: usize = 100;
+/// How long `get_file_problems` waits for the IDE's own check, which may load a schema.
+const OWN_CHECK_LIMIT: Duration = Duration::from_secs(20);
 
 pub fn tools() -> Vec<Tool> {
     vec![
@@ -29,6 +33,8 @@ Selected text is limited to 65536 UTF-16 units.",
             "get_file_problems",
             "Returns the problems for a file as reported by the IDE's Problems view, including language servers
 and inspections after profile filtering. This reflects what the Problems view shows, rather than a fresh analysis.
+Configuration files and Markdown, which the IDE checks without a language server, are checked now, also when they are
+not open; `incomplete` is true when that check did not finish in time.
 Lines and UTF-16 columns are 1-based.",
             file_problems,
         )
@@ -41,7 +47,8 @@ Lines and UTF-16 columns are 1-based.",
         Tool::new(
             "get_project_problems",
             "Returns the project's problems as reported by the IDE's Problems view, including language servers
-and inspections after profile filtering. This reflects what the Problems view shows, rather than a fresh analysis.
+and inspections after profile filtering. This reflects what the Problems view shows, rather than a fresh analysis:
+many checks only cover files open in the editor, so use check_files for the files you changed.
 Lines and UTF-16 columns are 1-based.",
             project_problems,
         )
@@ -100,16 +107,49 @@ async fn file_problems(call: Call) -> IdeResult<Output> {
     let path = call.resolve_readable(&call.str("filePath")?).await?;
     let errors_only = call.flag("errorsOnly", true)?;
     let files = call.host.mcp_reports.problems(&call.host.mcp_windows(call.window_root()));
+    let mut items: Vec<Diagnostic> = files.into_iter().filter(|f| f.path.0 == path).flat_map(|f| f.items).collect();
+    // The file watcher's reload of a change made outside the IDE may not have run.
     let (project, file) = (call.project.clone(), path.clone());
-    let text = call.host.blocking(move || project.text_of(&file)).await.unwrap_or_default();
-    let errors: Vec<_> = files
+    let sync = move || {
+        if project.documents.by_path(&file).is_some() {
+            project.documents.on_disk_changed(&[file]);
+        }
+        Ok(())
+    };
+    call.host.blocking(sync).await?;
+    let own = call.project.formats.check_file(&path, OWN_CHECK_LIMIT, &call.cancel).await;
+    let incomplete = own.as_ref().is_some_and(|own| !own.finished);
+    let text = match own {
+        Some(own) => {
+            if own.finished {
+                items = with_fresh(items, &own);
+            }
+            own.text
+        }
+        None => {
+            let (project, file) = (call.project.clone(), path.clone());
+            call.host.blocking(move || project.text_of(&file)).await.unwrap_or_default()
+        }
+    };
+    let errors: Vec<_> = items
         .into_iter()
-        .filter(|f| f.path.0 == path)
-        .flat_map(|f| f.items)
         .filter(|d| !errors_only || d.severity == Severity::Error)
         .map(|d| problem(d, &text))
         .collect();
-    Output::json(json!({"filePath": call.display(&path), "errors": errors}))
+    let mut out = json!({"filePath": call.display(&path), "errors": errors});
+    if incomplete {
+        out["incomplete"] = true.into();
+    }
+    Output::json(out)
+}
+
+/// What the window `reported`, with the problems of the IDE's own check as they are now: the window hears of them a
+/// little later, and only of files it shows.
+fn with_fresh(mut items: Vec<Diagnostic>, own: &Check) -> Vec<Diagnostic> {
+    items.retain(|d| !own.replaces(d));
+    items.extend(own.problems.iter().cloned());
+    items.sort_by_key(|d| (d.range.start, d.range.end));
+    items
 }
 
 async fn project_problems(call: Call) -> IdeResult<Output> {
