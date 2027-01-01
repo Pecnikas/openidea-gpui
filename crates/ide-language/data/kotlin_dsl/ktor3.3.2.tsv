@@ -131,8 +131,12 @@ C	TestApplicationBuilder	1
 C	TransformBodyContext	1	
 C	TransformRequestBodyContext	1	
 C	TransformResponseBodyContext	1	
+C	TypedApiKeyAuthConfig	1	
+C	TypedBasicAuthConfig	1	
 C	TypedBearerAuthConfig	1	
+C	TypedDigestAuthConfig	1	
 C	TypedFormAuthConfig	1	
+C	TypedJwtAuthConfig	1	
 C	TypedSessionAuthConfig	1	
 C	UDPSocketOptions	0	PeerSocketOptions
 C	UserAgentConfig	1	
@@ -339,6 +343,7 @@ F	io.ktor.client.plugins.sse		sseSession	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.plugins.sse	SSEConfig	showCommentEvents	0			
 F	io.ktor.client.plugins.sse	SSEConfig	showRetryEvents	0			
 F	io.ktor.client.plugins.sse	SSESession	bodyBuffer	0			
+F	io.ktor.client.plugins.websocket		WebSockets	0			
 F	io.ktor.client.plugins.websocket		WebSockets	1	e	Config	HttpClientConfig
 F	io.ktor.client.plugins.websocket		receiveDeserialized	0	se		DefaultClientWebSocketSession
 F	io.ktor.client.plugins.websocket		sendSerialized	0	se		DefaultClientWebSocketSession
@@ -377,7 +382,8 @@ F	io.ktor.client.request		prepareQuery	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.request		prepareRequest	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.request		put	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.request		query	0	se	HttpRequestBuilder	HttpClient
-F	io.ktor.client.request		request	0	e	HttpRequestBuilder	HttpClient
+F	io.ktor.client.request		request	0		HttpRequestBuilder	
+F	io.ktor.client.request		request	0	se	HttpRequestBuilder	HttpClient
 F	io.ktor.client.request		setBody	0	e		HttpRequestBuilder
 F	io.ktor.client.request		takeFrom	0	e		HttpRequestBuilder
 F	io.ktor.client.request		unixSocket	0	e		HttpRequestBuilder
@@ -553,6 +559,7 @@ F	io.ktor.network.tls		takeFrom	0	e		TLSConfigBuilder
 F	io.ktor.network.tls		tls	0	se	TLSConfigBuilder	Socket
 F	io.ktor.network.tls	TLSConfigBuilder	build	0			
 F	io.ktor.network.tls.certificates		buildKeyStore	0		KeyStoreBuilder	
+F	io.ktor.network.tls.certificates		generateCertificate	0			
 F	io.ktor.network.tls.certificates		generateCertificate	0	e		KeyStore
 F	io.ktor.network.tls.certificates		saveToFile	0	e		KeyStore
 F	io.ktor.network.tls.certificates		trustStore	0	e		KeyStore
@@ -655,14 +662,18 @@ F	io.ktor.server.auth		authenticateWith	0	e		Route
 F	io.ktor.server.auth		authenticateWithAnyOf	0	e		Route
 F	io.ktor.server.auth		authenticateWithOptional	0	e		Route
 F	io.ktor.server.auth		authentication	1	e	AuthenticationConfig	Application
+F	io.ktor.server.auth		basic	1		TypedBasicAuthConfig	
 F	io.ktor.server.auth		basic	1	e	Config	AuthenticationConfig
 F	io.ktor.server.auth		basicAuthenticationCredentials	0	e		ApplicationRequest
-F	io.ktor.server.auth		bearer	1	e	TypedBearerAuthConfig	AuthenticationConfig
+F	io.ktor.server.auth		bearer	1		TypedBearerAuthConfig	
+F	io.ktor.server.auth		bearer	1	e	Config	AuthenticationConfig
 F	io.ktor.server.auth		clearSession	0	e		ApplicationCall
 F	io.ktor.server.auth		configuration	0	e		Authentication
+F	io.ktor.server.auth		digest	1		TypedDigestAuthConfig	
 F	io.ktor.server.auth		digest	1	e	Config	AuthenticationConfig
 F	io.ktor.server.auth		expectedDigest	0	e		DigestCredential
-F	io.ktor.server.auth		form	1	e	TypedFormAuthConfig	AuthenticationConfig
+F	io.ktor.server.auth		form	1		TypedFormAuthConfig	
+F	io.ktor.server.auth		form	1	e	Config	AuthenticationConfig
 F	io.ktor.server.auth		install	1	e		Route
 F	io.ktor.server.auth		mapPrincipal	0	e	RoutingContext	AuthenticationScheme
 F	io.ktor.server.auth		oauth	1	e	Config	AuthenticationConfig
@@ -672,7 +683,8 @@ F	io.ktor.server.auth		orAnonymous	0	e	RoutingContext	SimpleAuthenticationScheme
 F	io.ktor.server.auth		parseAuthorizationHeader	0	e		ApplicationRequest
 F	io.ktor.server.auth		principal	0	e		ApplicationCall
 F	io.ktor.server.auth		processFailure	0	se		AuthenticationContext
-F	io.ktor.server.auth		session	1	e	TypedSessionAuthConfig	AuthenticationConfig
+F	io.ktor.server.auth		session	1		TypedSessionAuthConfig	
+F	io.ktor.server.auth		session	1	e	Config	AuthenticationConfig
 F	io.ktor.server.auth		setSession	0	e		SessionAuthenticationScheme
 F	io.ktor.server.auth		staticSettings	0	e		OAuthAuthenticationProvider
 F	io.ktor.server.auth		toDigestCredential	0	e		Parameterized
@@ -697,23 +709,35 @@ F	io.ktor.server.auth	OAuth2FlowConfig	validate	1
 F	io.ktor.server.auth	OAuthSessionFlowConfig	callback	1			
 F	io.ktor.server.auth	OAuthSessionFlowConfig	sessions	1		OAuth2SessionsConfig	
 F	io.ktor.server.auth	OAuthSessionFlowConfig	validate	1			
+F	io.ktor.server.auth	TypedBasicAuthConfig	validate	1		RoutingContext	
 F	io.ktor.server.auth	TypedBearerAuthConfig	authHeader	1		RoutingContext	
 F	io.ktor.server.auth	TypedBearerAuthConfig	authSchemes	1			
 F	io.ktor.server.auth	TypedBearerAuthConfig	buildProvider	1			
 F	io.ktor.server.auth	TypedBearerAuthConfig	validate	1		RoutingContext	
+F	io.ktor.server.auth	TypedDigestAuthConfig	digestProvider	1			
+F	io.ktor.server.auth	TypedDigestAuthConfig	strictRfc7616Mode	1			
+F	io.ktor.server.auth	TypedDigestAuthConfig	userHashResolver	1			
+F	io.ktor.server.auth	TypedDigestAuthConfig	validate	1		RoutingContext	
 F	io.ktor.server.auth	TypedFormAuthConfig	validate	1		RoutingContext	
 F	io.ktor.server.auth	TypedSessionAuthConfig	csrfProtection	1		CSRFConfig	
 F	io.ktor.server.auth	TypedSessionAuthConfig	transformSession	1			
 F	io.ktor.server.auth	TypedSessionAuthConfig	validate	1			
+F	io.ktor.server.auth.apikey		apiKey	1		TypedApiKeyAuthConfig	
 F	io.ktor.server.auth.apikey		apiKey	1	e	Configuration	AuthenticationConfig
 F	io.ktor.server.auth.apikey	Configuration	challenge	1			
 F	io.ktor.server.auth.apikey	Configuration	validate	1		ApplicationCall	
+F	io.ktor.server.auth.apikey	TypedApiKeyAuthConfig	validate	1		ApplicationCall	
 F	io.ktor.server.auth.jwt		causedByProviderSentInvalidJwk	0	e		SigningKeyNotFoundException
+F	io.ktor.server.auth.jwt		jwt	1		TypedJwtAuthConfig	
 F	io.ktor.server.auth.jwt		jwt	1	e	Config	AuthenticationConfig
 F	io.ktor.server.auth.jwt	Config	authSchemes	1			
 F	io.ktor.server.auth.jwt	Config	challenge	1		JWTChallengeContext	
 F	io.ktor.server.auth.jwt	Config	validate	1		ApplicationCall	
 F	io.ktor.server.auth.jwt	Config	verifier	1		Verification	
+F	io.ktor.server.auth.jwt	TypedJwtAuthConfig	authHeader	1			
+F	io.ktor.server.auth.jwt	TypedJwtAuthConfig	authSchemes	1			
+F	io.ktor.server.auth.jwt	TypedJwtAuthConfig	validate	1		ApplicationCall	
+F	io.ktor.server.auth.jwt	TypedJwtAuthConfig	verifier	1		Verification	
 F	io.ktor.server.auth.ldap		ldapAuthenticate	0		InitialDirContext	
 F	io.ktor.server.auth.oidc		fetchOpenIdMetadata	0	se		HttpClient
 F	io.ktor.server.auth.oidc	OidcBearerConfig	introspection	1		OidcTokenIntrospectionConfig	
@@ -753,6 +777,7 @@ F	io.ktor.server.engine		configure	1	e		ApplicationEnvironmentBuilder
 F	io.ktor.server.engine		connector	1	e	EngineConnectorBuilder	Configuration
 F	io.ktor.server.engine		defaultEnginePipeline	0			
 F	io.ktor.server.engine		defaultExceptionStatusCode	0			
+F	io.ktor.server.engine		embeddedServer	1		Application	
 F	io.ktor.server.engine		embeddedServer	1	e	Application	CoroutineScope
 F	io.ktor.server.engine		handleFailure	0	s		
 F	io.ktor.server.engine		installDefaultTransformations	0	e		ApplicationSendPipeline
@@ -1145,6 +1170,7 @@ F	io.ktor.server.util		normalizePathComponents	0	e		List
 F	io.ktor.server.util		toGMTDate	0	e		Instant
 F	io.ktor.server.util		toLocalDateTime	0	e		Date
 F	io.ktor.server.util		toZonedDateTime	0	e		Date
+F	io.ktor.server.util		url	0		URLBuilder	
 F	io.ktor.server.util		url	0	e	URLBuilder	ApplicationCall
 F	io.ktor.server.velocity		respondTemplate	0	se		ApplicationCall
 F	io.ktor.server.webjars	WebjarsConfig	etag	1			
@@ -1447,7 +1473,8 @@ F	io.ktor.websocket.serialization		receiveDeserializedBase	0	se		WebSocketSessio
 F	io.ktor.websocket.serialization		sendSerializedBase	0	se		WebSocketSession
 F	test.server		main	0	s		
 F	test.server		makeArray	0			
-F	test.server		makeString	0	e		PartData
+F	test.server		makeString	0			
+F	test.server		makeString	0	se		PartData
 P			initializer		
 P	io.ktor.client	HttpClientConfig	developmentMode	v	
 P	io.ktor.client	HttpClientConfig	expectSuccess	v	
@@ -1938,17 +1965,31 @@ P	io.ktor.server.auth	OAuthFlowConfigBase	providerLookup	v
 P	io.ktor.server.auth	OAuthFlowConfigBase	settings	v	
 P	io.ktor.server.auth	OAuthSessionFlowConfig	sessionsConfig	v	
 P	io.ktor.server.auth	SessionChallengeContext	call		
+P	io.ktor.server.auth	TypedBasicAuthConfig	description	v	
+P	io.ktor.server.auth	TypedBasicAuthConfig	onUnauthorized	v	
+P	io.ktor.server.auth	TypedBasicAuthConfig	realm	v	
 P	io.ktor.server.auth	TypedBearerAuthConfig	description	v	
 P	io.ktor.server.auth	TypedBearerAuthConfig	onUnauthorized	v	
 P	io.ktor.server.auth	TypedBearerAuthConfig	realm	v	
+P	io.ktor.server.auth	TypedDigestAuthConfig	charset	v	
+P	io.ktor.server.auth	TypedDigestAuthConfig	description	v	
+P	io.ktor.server.auth	TypedDigestAuthConfig	nonceManager	v	
+P	io.ktor.server.auth	TypedDigestAuthConfig	onUnauthorized	v	
+P	io.ktor.server.auth	TypedDigestAuthConfig	realm	v	
+P	io.ktor.server.auth	TypedDigestAuthConfig	supportedQop	v	
 P	io.ktor.server.auth	TypedFormAuthConfig	description	v	
 P	io.ktor.server.auth	TypedFormAuthConfig	usernameField	v	
 P	io.ktor.server.auth	TypedSessionAuthConfig	description	v	
 P	io.ktor.server.auth	TypedSessionAuthConfig	onUnauthorized	v	
 P	io.ktor.server.auth	TypedSessionAuthConfig	transport	v	
 P	io.ktor.server.auth.apikey	Configuration	authScheme	v	
+P	io.ktor.server.auth.apikey	TypedApiKeyAuthConfig	description	v	
+P	io.ktor.server.auth.apikey	TypedApiKeyAuthConfig	headerName	v	
+P	io.ktor.server.auth.apikey	TypedApiKeyAuthConfig	onUnauthorized	v	
 P	io.ktor.server.auth.jwt	Config	realm	v	
 P	io.ktor.server.auth.jwt	JWTChallengeContext	call		
+P	io.ktor.server.auth.jwt	TypedJwtAuthConfig	description	v	
+P	io.ktor.server.auth.jwt	TypedJwtAuthConfig	realm	v	
 P	io.ktor.server.auth.oidc		OidcMetadataRefreshFailed		
 P	io.ktor.server.auth.oidc	OidcBearerConfig	audience	v	
 P	io.ktor.server.auth.oidc	OidcBearerConfig	tokenExtractor	v	

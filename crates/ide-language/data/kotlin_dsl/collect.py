@@ -363,7 +363,8 @@ class Library:
             marks += [self.markers.get(a) for a in sorted(annotations)]
             marker = next((m for m in marks if m), None)
             block = next((t for t in reversed(types) if t), "")
-            key = (package, owner, name)
+            # A builder `request { }` is another function than `client.request(…)`.
+            key = (package, owner, name, bool(receiver))
             old = found.get(key)
             new = [marker, suspends, bool(receiver), block, receiver]
             if old:
@@ -408,7 +409,7 @@ def table(root, libraries):
             used.add(own)
             more |= classes.get(own, set())
     out = []
-    for (package, owner, name), found in functions.items():
+    for (package, owner, name, _), found in functions.items():
         if not owner or owner in used:
             out.append(("F", package, owner, name, *found))
     for (package, owner, name), (flags, kind) in properties.items():
