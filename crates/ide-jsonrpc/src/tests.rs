@@ -697,6 +697,30 @@ async fn spawn_process_reports_exit_code_and_stderr() {
     eventually(|| lines.lock().iter().any(|l| l == "oops")).await;
 }
 
+/// A server can be on its way out when the first request is written to it.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_server_that_reads_no_more_and_exits_reports_its_exit_code_and_last_words() {
+    let dir = tempfile::tempdir().unwrap();
+    let lines = Arc::new(Mutex::new(Vec::new()));
+    let sink = lines.clone();
+    let peer = Peer::spawn_with_write_timeout(
+        "sh",
+        &["-c".into(), "exec 0<&-; : > deaf; sleep 0.5; echo out of memory >&2; exit 3".into()],
+        dir.path(),
+        &[],
+        Arc::new(NoopHandler),
+        Box::new(move |l| sink.lock().push(l)),
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    eventually(|| dir.path().join("deaf").exists()).await;
+    let answer = peer.request::<_, Value>("initialize", json!({}), None).await;
+    assert!(matches!(answer, Err(RpcError::Closed)), "{answer:?}");
+    assert_eq!(tokio::time::timeout(Duration::from_secs(5), peer.closed()).await.unwrap(), Some(3));
+    assert_eq!(*lines.lock(), ["out of memory"]);
+}
+
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn kill_terminates_process() {
