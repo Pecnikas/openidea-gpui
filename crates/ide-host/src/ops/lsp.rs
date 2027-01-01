@@ -1811,7 +1811,8 @@ fn plugin_file_edits(
 /// the plugin its `data` names.
 async fn resolve_action(host: &Host, window: &str, doc: DocId, action: CodeAction) -> IdeResult<CodeAction> {
     if action.server != PLUGIN_SERVER {
-        return host.project(window)?.lsp.resolve_code_action(doc, action).await;
+        let action = host.project(window)?.lsp.resolve_code_action(doc, action).await?;
+        return crate::inlined::complete(host, window, doc, action).await;
     }
     let Some(r) = action.data.clone().and_then(|d| serde_json::from_value::<PluginActionRef>(d).ok()) else {
         return Ok(action);

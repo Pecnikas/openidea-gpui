@@ -431,7 +431,7 @@ impl crate::Support for GoSum {
         let module = file.text[start..].split([' ', '\r', '\n']).next().unwrap_or_default();
         let path = beside(file.path, "go.mod");
         let Some(text) = (context.read)(&path).filter(|_| !module.is_empty()) else { return Vec::new() };
-        let found = Manifest::GoMod.paints(&text).into_iter().find(|(span, _)| &text[span.clone()] == module);
-        found.map(|(span, _)| Target { file: Some((path, text)), span }).into_iter().collect()
+        let found = super::golang::place(&text, module);
+        found.map(|span| Target { file: Some((path, text)), span }).into_iter().collect()
     }
 }

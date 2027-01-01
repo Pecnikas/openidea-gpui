@@ -87,6 +87,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/base/{state,element}.rs` | `InlayHint::color`: the text colour, without the chip | messages plugins write after line ends |
 | `src/input/editor/lsp/{mod,hover,overlay}.rs`, `gpui-component/src/input/{overlay,popovers/hover_popover}.rs` | `Lsp::hover_card` draws the host's buttons over its own hover, which loads no images; `replace_hover`; a hover with a new text at the same range is built again | hover cards of plugins |
 | `src/input/editor/lsp/{mod,hover,definitions}.rs` | `Lsp::_hover_definition_task`; `dismiss_hover_popover` also cancels the hover the pointer asked for | a late hover does not open over the target of Go to Declaration |
+| `src/input/base/state.rs` | `horizontal_scroll_room()`: how far the text can still scroll to the left and to the right | a two-finger swipe over the editor navigates only where the text can't scroll |
 | `src/input/base/state.rs` | `commits_a_bracket`: a composition that only adds one bracket is typed as a plain one | brackets pair with input methods that compose them |
 
 ## gpui-pre 0.3.15 (the `gpui` of gpui-kit's default feature)
@@ -109,3 +110,9 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/highlighter/input_adapter.rs` | `next_branch_row`: a Svelte block folds up to its next `{:else}`, `{:then}` or `{:catch}` | each branch folds on its own |
 | `src/setting/{group,item}.rs` | the part of an option's title that matches the search is highlighted | the search of Settings shows why an option is listed |
 | `src/menu/popup_menu.rs` | the menu height limit reads `viewport_size` (zoomed) instead of `window_bounds` (OS points) | menu height under IDE zoom |
+
+## tree-sitter-kotlin-ng 1.2.0
+
+| file | what | why |
+|---|---|---|
+| `grammar.js`, `src/scanner.c` (and the generated `src/parser.c`, `src/node-types.json`) | newer syntax, soft keywords as names, and where a line ends; listed in its `OPENIDEA.md` | one construct the grammar did not know left the rest of a file without colours and structure |

@@ -172,3 +172,5 @@ strip = "debuginfo"
 gpui-base = { path = "vendor/gpui-base" }
 gpui-component = { path = "vendor/gpui-component" }
 gpui-pre = { path = "vendor/gpui-pre" }
+# The published grammar gives up on many files; see its OPENIDEA.md.
+tree-sitter-kotlin-ng = { path = "vendor/tree-sitter-kotlin-ng" }

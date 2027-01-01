@@ -5,7 +5,7 @@ use super::*;
 use crate::theme::metrics;
 
 /// Where an expression is evaluated: another one makes a shown result outdated.
-type Place = (DebugSessionId, u64, Option<i64>);
+pub(super) type Place = (DebugSessionId, u64, Option<i64>);
 
 /// The result of the box, and where it was read.
 #[derive(Default)]
@@ -57,7 +57,7 @@ pub fn open_evaluate(debugger: Entity<Debugger>, seed: Option<String>, window: &
 }
 
 impl Debugger {
-    fn place(&self) -> Option<Place> {
+    pub(super) fn place(&self) -> Option<Place> {
         self.current().filter(|s| !s.running).map(|s| (s.id, s.stops, self.frame_id()))
     }
 

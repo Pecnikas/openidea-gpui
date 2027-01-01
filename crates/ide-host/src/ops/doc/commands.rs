@@ -173,6 +173,12 @@ pub async fn doc_outline(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec
             None if snap.large && !matches!(snap.language.as_str(), "markdown" | "mdx") => Vec::new(),
             None => Arc::unwrap_or_clone(syntax()),
         };
+        let mut items = items;
+        if snap.language.as_str() == "kotlin" && !snap.large {
+            for route in ide_language::ktor_outline(&snap.text) {
+                ide_language::insert_by_range(&mut items, route);
+            }
+        }
         // YAML: a node per document of a stream, sequence items by their `name`.
         if snap.language.as_str() == "yaml" && !snap.large {
             let documents = project
