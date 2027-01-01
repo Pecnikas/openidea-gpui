@@ -794,7 +794,7 @@ mod tests {
     /// ```
     #[tokio::test]
     async fn a_pooled_connection_runs_queries() {
-        let Some(spec) = std::env::var("OPENIDEA_ORACLE_TEST").ok().filter(|s| !s.is_empty()) else { return };
+        let Some(spec) = ide_core::needs::variable("OPENIDEA_ORACLE_TEST", "oracle") else { return };
         let (source, password) = live_source(&spec);
         let mut secrets = vec![source.user.clone(), source.host.clone(), source.database.clone()];
 
@@ -1033,7 +1033,7 @@ mod tests {
     /// `OPENIDEA_ORACLE_10G_TEST` names `user/password@host:port/service`.
     #[tokio::test]
     async fn a_10g_password_verifier_is_reported_as_a_logon_error() {
-        let Some(spec) = std::env::var("OPENIDEA_ORACLE_10G_TEST").ok().filter(|s| !s.is_empty()) else { return };
+        let Some(spec) = ide_core::needs::variable("OPENIDEA_ORACLE_10G_TEST", "oracle") else { return };
         let (source, password) = live_source(&spec);
         let secrets = vec![source.user.clone(), source.host.clone(), source.database.clone()];
         match crate::conn::Pool::connect(&source, Some(&password), None).await {

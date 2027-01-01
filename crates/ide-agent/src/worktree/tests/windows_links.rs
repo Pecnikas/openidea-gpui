@@ -11,10 +11,9 @@ fn a_saved_folder_link_comes_back_as_one_while_its_folder_is_missing() {
     let tmp = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(tmp.path()).unwrap();
     std::fs::create_dir(root.join("zdir")).unwrap();
-    // Making links needs a privilege some machines don't give; CI has it, and a skip there
-    // would pass without proving anything.
+    // Making links needs a privilege some machines don't give.
     if let Err(e) = std::os::windows::fs::symlink_dir("zdir", root.join("alink")) {
-        assert!(std::env::var_os("CI").is_none(), "CI can't make links, so this test proves nothing: {e}");
+        ide_core::needs::skipped("links", &format!("this user may not make links: {e}"));
         return;
     }
     let copy = root.join("copy");
@@ -123,7 +122,7 @@ fn a_folder_that_is_a_link_is_never_held_or_made_through() {
     std::fs::create_dir_all(&repo).unwrap();
     std::fs::create_dir_all(outside.join("deep")).unwrap();
     if !junction(&outside, &repo.join("sub")) {
-        assert!(std::env::var_os("CI").is_none(), "CI could not create the junction");
+        ide_core::needs::skipped("links", "no junction could be made");
         return;
     }
 
@@ -159,7 +158,8 @@ fn a_link_in_the_way_of_a_file_is_replaced_not_followed() {
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("f.txt"), "outside").unwrap();
     let leaf = repo.join("f.txt");
-    if std::os::windows::fs::symlink_file(outside.join("f.txt"), &leaf).is_err() {
+    if let Err(e) = std::os::windows::fs::symlink_file(outside.join("f.txt"), &leaf) {
+        ide_core::needs::skipped("links", &format!("this user may not make links: {e}"));
         return;
     }
 

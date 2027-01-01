@@ -1770,7 +1770,10 @@ mod tests {
             let to = tmp.path().join(format!("{new}.java"));
             fs::write(&from, format!("class {old} {{}}\n")).unwrap();
             if fs::symlink_metadata(&to).is_err() {
-                return; // Case-sensitive file system: the two names are different files.
+                return ide_core::needs::skipped(
+                    "case-insensitive-disk",
+                    "the temporary folder is on a case-sensitive disk",
+                );
             }
             let names = || -> Vec<String> {
                 fs::read_dir(tmp.path())
@@ -2309,6 +2312,7 @@ mod tests {
         if fs::OpenOptions::new().write(true).open(&link).is_ok() {
             // A privileged process may still write a read-only file.
             assert_eq!(fs::read_to_string(&link).unwrap(), "old\n");
+            ide_core::needs::skipped("not-root", "root ignores file permissions");
             return;
         }
         assert!(error.message.contains("rollback failed"), "{}", error.message);

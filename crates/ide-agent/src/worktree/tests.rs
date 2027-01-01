@@ -706,7 +706,7 @@ fn a_case_only_rename_keeps_a_file_the_checkout_has_at_the_new_name() {
     let (_tmp, repo, created) = accept_repo();
     std::fs::write(repo.join("A.txt"), "mine\n").unwrap();
     if std::fs::read_to_string(repo.join("a.txt")).unwrap() == "mine\n" {
-        eprintln!("this disk doesn't tell a.txt from A.txt; nothing to check");
+        ide_core::needs::skipped("case-sensitive-disk", "this disk doesn't tell a.txt from A.txt");
         return;
     }
     git(&created.path, &["mv", "a.txt", "A.txt"]);
@@ -726,7 +726,7 @@ fn accept_leaves_a_checkout_file_it_cannot_read() {
     std::fs::write(repo.join("new.txt"), "mine\n").unwrap();
     std::fs::set_permissions(repo.join("new.txt"), std::fs::Permissions::from_mode(0o200)).unwrap();
     if std::fs::read(repo.join("new.txt")).is_ok() {
-        eprintln!("running as a user that reads any file; nothing to check");
+        ide_core::needs::skipped("not-root", "root reads any file");
         return;
     }
     let changes = listed(&created.path, &created.base_commit);
@@ -741,7 +741,7 @@ fn accept_leaves_a_checkout_file_it_cannot_read() {
 fn accept_does_not_write_into_the_checkouts_git_folder_through_its_short_name() {
     let (_tmp, repo, created) = accept_repo();
     if !repo.join("GIT~1").join("HEAD").is_file() {
-        eprintln!("8.3 short names are disabled on this volume; nothing to check");
+        ide_core::needs::skipped("short-names", "8.3 short names are disabled on this volume");
         return;
     }
     // Written in the worktree under the name the checkout's `.git` folder also has.
