@@ -227,6 +227,15 @@ fn xml_completes_after_any_character() {
 }
 
 #[test]
+fn protobuf_nested_too_deep_is_not_read() {
+    let nested = |n: usize| format!("syntax = \"proto3\";\n{}{}", "message A {\n".repeat(n), "}\n".repeat(n));
+    assert_eq!(messages(Format::Proto, &nested(20)), Vec::<String>::new());
+    let deep = nested(20_000);
+    assert_eq!(messages(Format::Proto, &deep), ["The document is nested too deeply to be checked."]);
+    assert!(hover(Format::Proto, &deep, 30, &|_| None).is_none());
+}
+
+#[test]
 fn toml_reports_every_mistake() {
     let text = "[a]\nx = 1\nx = 2\ny = \n[a]\nz = tru\n";
     let found = problems(Format::Toml, text);
