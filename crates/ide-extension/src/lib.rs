@@ -16,6 +16,8 @@
 //! extension points) and `ide-plugin` (Wasm) ← `ide-host` (assembly).
 
 mod capability;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod index;
 pub mod index_check;
 pub mod install_set;

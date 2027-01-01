@@ -37,7 +37,7 @@ const SSL_CONFIGURATION: &str = "SSLConfiguration";
 
 /// One parsed environment file.
 #[derive(Default)]
-struct EnvFile {
+pub(crate) struct EnvFile {
     variables: EnvMap,
     /// `SSLConfiguration.verifyHostCertificate` per environment, where it is written.
     verify_certificate: BTreeMap<String, bool>,
@@ -335,7 +335,7 @@ fn search_dirs(file: Option<&Path>, root: Option<&Path>) -> Vec<PathBuf> {
     dirs
 }
 
-fn parse_env(text: &str) -> IdeResult<EnvFile> {
+pub(crate) fn parse_env(text: &str) -> IdeResult<EnvFile> {
     use serde_json::value::RawValue;
 
     let invalid = |e| IdeError::invalid(format!("invalid environment file: {e}"));

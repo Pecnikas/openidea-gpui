@@ -8,6 +8,8 @@ mod complete;
 pub mod compose;
 mod conf;
 mod docker;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod graphql;
 pub mod json;
 pub mod jsonl;

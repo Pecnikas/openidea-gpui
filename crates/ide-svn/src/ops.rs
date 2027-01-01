@@ -147,7 +147,7 @@ fn parse_svn_action_line(line: &str) -> Option<(u8, u8, u8)> {
     }
 }
 
-fn parse_merge_output(lines: Vec<String>) -> MergeResult {
+pub(crate) fn parse_merge_output(lines: Vec<String>) -> MergeResult {
     let mut res = MergeResult { output: lines, ..MergeResult::default() };
     for line in &res.output {
         if let Some((col0, col1, col3)) = parse_svn_action_line(line) {
@@ -403,7 +403,7 @@ pub struct PropertyDiff {
     pub base_value: Option<String>,
 }
 
-fn parse_update_output(lines: Vec<String>) -> UpdateResult {
+pub(crate) fn parse_update_output(lines: Vec<String>) -> UpdateResult {
     let joined = lines.join("\n");
     let mut res = UpdateResult { revision: reached_revision(&joined), output: lines, ..UpdateResult::default() };
     for line in &res.output {

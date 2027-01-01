@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/*"]
 # Plugins and the guest SDK build for wasm32-wasip2 in their own workspaces.
-exclude = ["sdk", "plugins", "vendor"]
+exclude = ["fuzz", "sdk", "plugins", "vendor"]
 
 [workspace.package]
 version = "0.1.56"

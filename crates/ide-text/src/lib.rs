@@ -9,6 +9,9 @@
 //! rope knows about; this matches CodeMirror (which splits on `\r\n`, `\r`, `\n`
 //! and stores lines without separators) and LSP.
 
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
+
 use ide_core::error::ErrorKind;
 use ide_core::{ChangeSet, IdeError, IdeResult, Pos, Range, TextChange, TextEdit};
 use serde::{Deserialize, Serialize};

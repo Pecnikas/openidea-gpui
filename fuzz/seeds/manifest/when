@@ -1,0 +1,1 @@
+editorLang == rust && !(x || workspaceContains:a/b != 'z')

@@ -6,6 +6,8 @@
 //! * [`Peer`]: a JSON-RPC 2.0 endpoint with request/response correlation,
 //!   cancellation (`$/cancelRequest`) and handlers for server→client traffic.
 
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod output;
 
 pub mod framing {

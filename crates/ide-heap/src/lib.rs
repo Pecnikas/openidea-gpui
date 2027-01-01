@@ -7,6 +7,8 @@ mod disk;
 mod dominators;
 mod error;
 mod files;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod graph;
 mod hprof;
 mod ids;

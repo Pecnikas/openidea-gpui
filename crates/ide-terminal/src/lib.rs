@@ -3,6 +3,8 @@
 
 mod completion;
 mod fish;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod history;
 mod integration;
 mod scrollback;

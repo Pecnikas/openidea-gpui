@@ -19,6 +19,8 @@
 
 pub mod dotnet_diag;
 mod formats;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod jfr;
 mod jfr_dump;
 mod jvm;

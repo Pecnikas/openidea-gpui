@@ -1,0 +1,56 @@
+---
+title: "Fuzzing"
+description: "Feed damaged files and answers to the code that reads them, on your machine."
+---
+
+The IDE reads much that it did not write: notebooks, recordings, heap dumps, patches, reports, and the answers of servers and tools. A damaged one must be refused with an error; it must not end the app, hang it or fill the memory. Fuzz targets look for input that does, by changing saved samples and keeping the changes that reach new code.
+
+Fuzzing runs on your machine only, never in CI. What it once found stays covered everywhere: each target is a plain function that `cargo test` also runs, over every saved input.
+
+## Run it
+
+You need [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz), a C++ compiler and Python 3.11 or newer, on Linux or macOS (on Windows, in WSL). The pinned stable Rust toolchain will do:
+
+```sh
+cargo install cargo-fuzz --version 0.13.2 --locked
+```
+
+| Command                                | Does                                                       |
+| -------------------------------------- | ---------------------------------------------------------- |
+| `mise run fuzz`                        | Every target                                               |
+| `mise run fuzz jfr notebook`           | These targets                                              |
+| `mise run fuzz --runs 10000000 jfr`    | More inputs than `fuzz/plan.toml` says                     |
+| `mise run fuzz --seed 2 jfr`           | Other inputs                                               |
+| `mise run fuzz --repro <file> jfr`     | One saved input, with the full output                      |
+| `mise run fuzz --list`                 | The names of the targets                                   |
+
+Without mise, run `python3 scripts/fuzz.py` with the same arguments.
+
+The first build takes several minutes. The summary shows for each target how many inputs it read, how fast, how much code it reached, how much the previous run reached, and the file of an input that failed.
+
+Work is counted in inputs, not in time. Each run starts from the saved inputs and the same seed, so two runs of the same code do the same work; only the number of targets that run side by side depends on the machine. Code that uses a `HashMap` can still take another path, so the coverage may differ a little. A saved input always repeats.
+
+## When it finds something
+
+1. Repeat it: `mise run fuzz --repro <file> <target>`.
+2. Make it small: `cargo fuzz tmin --sanitizer none <target> <file>`.
+3. Copy it to `fuzz/regressions/<target>/`, with a name that says what it is. `cargo test -p <crate> fuzz::` now fails.
+4. Fix the reader: check the arithmetic on lengths, limit the depth and the size, and return an error a user can read.
+
+If the input could harm a user who opens a file from someone else, follow the [security policy](/en/contribute/security) before you publish it.
+
+## Add a target
+
+1. Write a function that takes `&[u8]` in the crate's `src/fuzz.rs`, and add it to the list of the test there. Check more than "no crash" where you can: text that was not edited is written as it was read, places lie inside the text, the same stream cut differently gives the same messages.
+2. Add `fuzz/fuzz_targets/<name>.rs` and a `[[bin]]` in `fuzz/Cargo.toml`, like those beside them.
+3. Put a few small valid samples into `fuzz/seeds/<name>/`, together under 100 KB.
+
+A target must not start programs, use the network or write outside a temporary folder: its input is arbitrary.
+
+## Why no sanitizer
+
+An address sanitizer needs a nightly toolchain, and the readers are safe Rust, where it finds little. Overflow checks and debug assertions are on, and a target runs with the 2 MB of stack that a worker thread of the app has.
+
+## Property tests
+
+Structured input, such as a series of edits, is easier to describe with [proptest](https://docs.rs/proptest). Those tests are part of `cargo test`. `.cargo/config.toml` sets `PROPTEST_RNG_SEED`, so each run tries the same cases; set another value to try others.

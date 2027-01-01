@@ -8,6 +8,8 @@ mod clickhouse;
 mod console_session;
 mod external_tunnel;
 pub use external_tunnel::stop_external_tunnels_on_exit;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod jdbc;
 mod local_settings;
 mod manual_session;
