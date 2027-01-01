@@ -155,8 +155,8 @@ async fn stop_with_commands(child: &mut tokio::process::Child) {
     let killed = if let Some(pid) = pid {
         tokio::task::spawn_blocking(move || {
             freeze_commands(pid, ide_core::process::descendants, |pid, sig| {
-                let pid = rustix::process::Pid::from_raw(pid as i32).unwrap();
-                rustix::process::kill_process(pid, sig).is_ok()
+                rustix::process::Pid::from_raw(pid as i32)
+                    .is_some_and(|pid| rustix::process::kill_process(pid, sig).is_ok())
             })
         })
         .await

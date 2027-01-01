@@ -137,7 +137,7 @@ async fn start() -> Fixture {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs jdtls, kotlin-lsp and two JDKs from GPUI_CHECK_DATA, Gradle's cache and minutes"]
 async fn the_servers_import_again_when_the_toolchain_jdk_is_installed() {
-    let Fixture { source, jdks, root, host, events, .. } = start().await;
+    let Fixture { source, jdks, root, host, events, _tmp } = start().await;
     // 1. Only JDK 21: the toolchain 17 the build asks for is missing, both imports fail.
     let java = "data/impl/src/main/java/shop/data/impl/TaxCalculator.java";
     let kotlin = "core/model/src/test/kotlin/shop/core/model/MoneyTest.kt";
@@ -145,7 +145,7 @@ async fn the_servers_import_again_when_the_toolchain_jdk_is_installed() {
     while started.elapsed() < Duration::from_secs(150) {
         let _ = goto(&host, &root, java, "Money", "Money").await;
         let _ = goto(&host, &root, kotlin, "Money(", "Money").await;
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     for e in events.lock().unwrap().iter() {
         let text = format!("{e:?}");
@@ -177,7 +177,7 @@ async fn the_servers_import_again_when_the_toolchain_jdk_is_installed() {
         if kotlin_to.iter().any(|p| p.ends_with("Money.kt")) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     println!("kotlin-lsp Definition of Money in MoneyTest.kt: {kotlin_to:?}");
     assert!(kotlin_to.iter().any(|p| p.ends_with("Money.kt")), "{kotlin_to:?}");
@@ -233,7 +233,7 @@ async fn the_servers_import_again_when_the_toolchain_jdk_is_installed() {
         if unresolved().is_some_and(|u| u.is_empty()) {
             break;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     println!(
         "jdtls Definition of Money in TaxCalculator.java: {java_to:?}; unresolved diagnostics: {:?}",
@@ -282,7 +282,7 @@ fn pos_of(text: &str, line_has: &str, word: &str, extra: usize) -> Pos {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs kotlin-lsp, two JDKs from GPUI_CHECK_DATA, Gradle's cache and minutes"]
 async fn kotlin_lsp_answers_implementations_usages_and_completion_after_the_jdk_install() {
-    let Fixture { source, jdks, root, host, .. } = start().await;
+    let Fixture { source, jdks, root, host, _tmp, .. } = start().await;
     let with_jdtls = std::env::var_os("GPUI_WITH_JDTLS").is_some();
     let kotlin = "core/model/src/test/kotlin/shop/core/model/MoneyTest.kt";
     let t0 = Instant::now();
@@ -292,7 +292,7 @@ async fn kotlin_lsp_answers_implementations_usages_and_completion_after_the_jdk_
             let _ =
                 goto(&host, &root, "data/impl/src/main/java/shop/data/impl/TaxCalculator.java", "Money", "Money").await;
         }
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     println!("bin dirs before JDK 17 exists: {}", bin_dirs(&root));
     common::dir_link(&jdk(&source, 17), &jdks.join("temurin-17"));
@@ -312,7 +312,7 @@ async fn kotlin_lsp_answers_implementations_usages_and_completion_after_the_jdk_
             let _ =
                 goto(&host, &root, "data/impl/src/main/java/shop/data/impl/TaxCalculator.java", "Money", "Money").await;
         }
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     println!("Definition resolved {resolved:?} after the install; cpu {}", kotlin_cpu());
     assert!(resolved.is_some());
@@ -372,7 +372,7 @@ async fn kotlin_lsp_answers_implementations_usages_and_completion_after_the_jdk_
     }
     let settled = Instant::now();
     let mut ok = false;
-    for round in 0..40 {
+    for round in 0..100 {
         let t = Instant::now();
         let impls = ops::lsp::lsp_goto_implementation(
             &host,
@@ -431,13 +431,9 @@ async fn kotlin_lsp_answers_implementations_usages_and_completion_after_the_jdk_
             ok = true;
             break;
         }
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     println!("answers took {} s after Definition worked; cpu {}", settled.elapsed().as_secs(), kotlin_cpu());
-    for i in 0..9 {
-        tokio::time::sleep(Duration::from_secs(10)).await;
-        println!("idle +{}s cpu {} bin dirs {}", (i + 1) * 10, kotlin_cpu(), bin_dirs(&root));
-    }
     assert!(ok);
 }
 

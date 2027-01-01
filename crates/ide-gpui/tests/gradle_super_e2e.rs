@@ -144,7 +144,7 @@ async fn super_method_of_a_java_override_of_a_kotlin_interface() {
     while Instant::now() < deadline
         && !goto(&host, &root, kotlin, "Money(", "Money").await.iter().any(|p| p.ends_with("Money.kt"))
     {
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        tokio::time::sleep(Duration::from_secs(2)).await;
     }
     if std::env::var_os("GPUI_SKIP_BUILD").is_some() {
         return super_methods_of(&host, &root, doc.id, row, deadline).await;
@@ -200,7 +200,7 @@ async fn super_methods_of(host: &Host, root: &Path, id: ide_core::DocId, row: u3
         }
         println!("super methods {found:?}");
         if found.is_empty() {
-            tokio::time::sleep(Duration::from_secs(10)).await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
         }
     }
     assert!(found.iter().any(|(_, path, _)| path.ends_with("PaymentGateway.kt")), "{found:?}");

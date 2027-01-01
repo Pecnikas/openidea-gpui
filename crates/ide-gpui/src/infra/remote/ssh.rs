@@ -391,6 +391,7 @@ mod tests {
     #[test]
     fn a_platform_without_a_local_build_gets_the_release_server() {
         if std::env::var_os("OPENIDEA_SERVER_BINARY").is_some() {
+            ide_core::needs::skipped("no-server-binary", "OPENIDEA_SERVER_BINARY names the server");
             return;
         }
         let data = tempfile::tempdir().unwrap();
@@ -412,6 +413,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_compatible_server_on_the_host_is_used_without_a_download() {
         if std::env::var_os("OPENIDEA_SERVER_BINARY").is_some() {
+            ide_core::needs::skipped("no-server-binary", "OPENIDEA_SERVER_BINARY names the server");
             return;
         }
         let uname = if cfg!(target_os = "macos") { "Linux x86_64" } else { "Darwin arm64" };

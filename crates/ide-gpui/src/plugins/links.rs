@@ -1,8 +1,8 @@
 //! Web links the user clicks in content (chat, Markdown, consoles): a plugin that handles their host runs its command,
 //! and the browser opens when none does. Links the IDE opens on its own, such as sign-in pages, never come here.
 
+use super::ui::when;
 use super::ui::{self, RunCommand};
-use super::when;
 use crate::shell::workspace::Workspace;
 use futures::FutureExt as _;
 use gpui_kit::component::LinkOpener;

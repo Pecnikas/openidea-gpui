@@ -100,7 +100,9 @@ fn update(root: &Path, remove: impl Fn(&DataSource) -> bool, add: Option<&DataSo
     }
     if let Some(add) = add {
         let mut value = toml::Value::try_from(add).map_err(|e| IdeError::internal(e.to_string()))?;
-        value.as_table_mut().unwrap().remove("global");
+        if let Some(table) = value.as_table_mut() {
+            table.remove("global");
+        }
         let value =
             toml::Value::Table(toml::Table::from_iter([("data-source".into(), toml::Value::Array(vec![value]))]));
         if !output.is_empty() && !output.ends_with('\n') {
@@ -109,7 +111,7 @@ fn update(root: &Path, remove: impl Fn(&DataSource) -> bool, add: Option<&DataSo
         output.push_str(&toml::to_string_pretty(&value).map_err(|e| IdeError::internal(e.to_string()))?);
     }
     if !removed.is_empty() || add.is_some() {
-        let dir = path.parent().unwrap();
+        let dir = path.parent().ok_or_else(|| IdeError::internal("the data source file has no folder"))?;
         std::fs::create_dir_all(dir)?;
         let tmp = dir.join(format!(".data-sources-{}.tmp", uuid::Uuid::new_v4()));
         std::fs::write(&tmp, output)?;

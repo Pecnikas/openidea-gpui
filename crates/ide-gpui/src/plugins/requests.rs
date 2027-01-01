@@ -1,6 +1,8 @@
 //! What a plugin asks of its window and waits for: runs, terminals, configurations, comparisons, databases, the
 //! clipboard and other commands.
 
+pub mod prompts;
+
 use super::ui::RunCommand;
 use crate::exec::run::Exit;
 use crate::shell::workspace::{ToolId, Workspace};
