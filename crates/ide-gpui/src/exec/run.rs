@@ -700,18 +700,7 @@ impl Run {
     /// The soft wrap toggle is one setting for every tab, as in the web console.
     pub fn set_soft_wrap(&mut self, on: bool, cx: &mut Context<Self>) {
         self.soft_wrap = on;
-        self.backend
-            .call(cx, move |host, w| async move {
-                ops::project::settings_set(
-                    &host,
-                    &w,
-                    ide_workspace::settings::SettingsScope::Global,
-                    "console.softWrap".into(),
-                    on.to_string(),
-                )
-                .map(|_| ())
-            })
-            .detach();
+        self.backend.save_setting(ide_workspace::SettingsScope::Global, "console.softWrap", on, cx);
         cx.notify();
     }
 
