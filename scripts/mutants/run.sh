@@ -59,9 +59,9 @@ count=$(wc -l < "$out/mutants.txt")
 cpus=$(docker info -f '{{.NCPU}}') memory=$(($(docker info -f '{{.MemTotal}}') / 1024 / 1024 / 1024))
 workers=${MUTANTS_WORKERS:-}
 if [ -z "$workers" ]; then
-  workers=$((cpus / 2)) fit=$(((memory - 1) / $(cat "$out/memory")))
+  # Most of a mutant's time is one rustc or one linker, so a worker for each CPU keeps the machine busy.
+  workers=$cpus fit=$(((memory - 1) / $(cat "$out/memory")))
   [ "$workers" -le "$fit" ] || workers=$fit
-  [ "$workers" -le 8 ] || workers=8
 fi
 [ "$workers" -le "$count" ] || workers=$count
 [ "$workers" -ge 1 ] || workers=1
