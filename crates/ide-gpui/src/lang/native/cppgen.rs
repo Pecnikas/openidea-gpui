@@ -6,7 +6,7 @@
 //! Offsets are byte offsets in the text; comments, literals and preprocessor lines are masked first so
 //! braces and semicolons can be counted.
 
-use crate::edit::actions::{line_end, line_start};
+use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::collections::HashSet;
 use std::ops::Range;

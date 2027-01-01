@@ -1,7 +1,7 @@
 //! Swift source without the text of its comments and literals, for the scan that finds tests.
 
-use crate::edit::actions::{line_end, line_start};
 use fancy_regex::Regex;
+use ide_text::{line_end, line_start};
 use std::sync::LazyLock;
 
 /// An open string literal, or the code of an interpolation in one.

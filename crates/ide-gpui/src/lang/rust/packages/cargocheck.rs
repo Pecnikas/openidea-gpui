@@ -3,11 +3,11 @@
 //! brings the crate in. Those of the three that are installed run; nothing is installed or changed.
 
 use crate::backend::BackendEvent;
-use crate::edit::actions::pos_of;
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeError, IdeEvent, IdeResult, Pos, Range, Severity};
+use ide_text::pos_of;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
