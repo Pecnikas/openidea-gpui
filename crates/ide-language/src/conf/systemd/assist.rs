@@ -143,7 +143,7 @@ impl Unit {
         let word = |c: char| !c.is_whitespace();
         let value = setting.value_span;
         let before = &self.text[value.start..offset];
-        let start = offset - before.len() + before.rfind(|c| !word(c)).map_or(0, |i| i + 1);
+        let start = value.start + before.trim_end_matches(word).len();
         let after = &self.text[offset..value.end.max(offset)];
         let span = Span::new(start, offset + after.find(|c| !word(c)).unwrap_or(after.len()));
         Some((span, span.of(&self.text))).filter(|(_, name)| !name.is_empty())
@@ -233,7 +233,7 @@ impl Unit {
             Kind::Choice(words) => words.split(',').map(str::to_owned).collect(),
             Kind::Unit => {
                 let before = &self.text[whole.start..offset];
-                let start = whole.start + before.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+                let start = whole.start + before.trim_end_matches(|c: char| !c.is_whitespace()).len();
                 let after = &self.text[offset..whole.end];
                 let end = offset + after.find(char::is_whitespace).unwrap_or(after.len());
                 let is_unit = |n: &String| TYPES.iter().any(|(kind, _)| n.ends_with(&format!(".{kind}")));

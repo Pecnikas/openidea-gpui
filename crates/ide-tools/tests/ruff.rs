@@ -25,7 +25,7 @@ fn real_ruff_reads_project_config_formats_stdin_and_supports_ranges() {
     let temp = tempfile::tempdir().unwrap();
     let tools = Tools::new(&temp.path().join("app-data"));
     if tools.info("ruff", &[]).unwrap().status == ide_tools::ToolStatus::Missing {
-        eprintln!("SKIP real Ruff: not on PATH");
+        ide_core::needs::skipped("ruff", "ruff is not on PATH");
         return;
     }
     let project = temp.path().join("project with spaces");

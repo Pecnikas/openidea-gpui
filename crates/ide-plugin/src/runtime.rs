@@ -1548,122 +1548,61 @@ const MAX_SYNTAX_ITEMS: usize = 200_000;
 /// Most events per delivered batch.
 const MAX_BATCH: usize = 1000;
 
+/// An event the interface has no case of its own for.
+fn other_event(kind: &str, data: &(impl serde::Serialize + ?Sized)) -> wit_events::Event {
+    let data = serde_json::to_string(data).expect("events hold strings, numbers and lists of them");
+    wit_events::Event::Other(wit_types::Extension { kind: kind.into(), data })
+}
+
+/// An optional export the caller has checked for.
+fn exported<T>(export: &Option<T>) -> wasmtime::Result<&T> {
+    export.as_ref().ok_or_else(|| wasmtime::Error::msg("the plugin does not have this export"))
+}
+
 fn event_to_wit(e: WorkbenchEvent) -> wit_events::Event {
     match e {
-        WorkbenchEvent::DocumentChanged(value) => wit_events::Event::Other(wit_types::Extension {
-            kind: "document-changed".into(),
-            data: serde_json::to_string(&value).expect("document change serializes"),
-        }),
-        WorkbenchEvent::WebsocketReady(value) => wit_events::Event::Other(wit_types::Extension {
-            kind: "websocket-ready".into(),
-            data: serde_json::to_string(&value).expect("WebSocket ready event serializes"),
-        }),
-        WorkbenchEvent::RunStarted(value) => wit_events::Event::Other(wit_types::Extension {
-            kind: "run-started".into(),
-            data: serde_json::to_string(&value).unwrap(),
-        }),
-        WorkbenchEvent::RunOutput(value) => wit_events::Event::Other(wit_types::Extension {
-            kind: "run-output".into(),
-            data: serde_json::to_string(&value).unwrap(),
-        }),
-        WorkbenchEvent::RunExited(value) => wit_events::Event::Other(wit_types::Extension {
-            kind: "run-exited".into(),
-            data: serde_json::to_string(&value).unwrap(),
-        }),
-        WorkbenchEvent::TerminalExited(value) => wit_events::Event::Other(wit_types::Extension {
-            kind: "terminal-exited".into(),
-            data: serde_json::to_string(&value).unwrap(),
-        }),
-        WorkbenchEvent::ContentTabAction(value) => wit_events::Event::Other(wit_types::Extension {
-            kind: "content-tab-action".into(),
-            data: serde_json::to_string(&value).unwrap(),
-        }),
-        WorkbenchEvent::DiffReviewAction(value) => wit_events::Event::Other(wit_types::Extension {
-            kind: "diff-review-action".into(),
-            data: serde_json::to_string(&value).unwrap(),
-        }),
-        WorkbenchEvent::FileClosed(p) => wit_events::Event::Other(wit_types::Extension {
-            kind: "file-closed".into(),
-            data: serde_json::to_string(&p).expect("path serializes"),
-        }),
-        WorkbenchEvent::SettingsChanged(keys) => wit_events::Event::Other(wit_types::Extension {
-            kind: "settings-changed".into(),
-            data: serde_json::to_string(&keys).expect("keys serialize"),
-        }),
-        WorkbenchEvent::ExtensionsChanged(points) => wit_events::Event::Other(wit_types::Extension {
-            kind: "extensions-changed".into(),
-            data: serde_json::to_string(&points).expect("points serialize"),
-        }),
-        WorkbenchEvent::InputModeChanged(mode) => wit_events::Event::Other(wit_types::Extension {
-            kind: "input-mode-changed".into(),
-            data: serde_json::to_string(&mode).expect("mode serializes"),
-        }),
-        WorkbenchEvent::EditorContextChanged(Some(snapshot)) => wit_events::Event::Other(wit_types::Extension {
-            kind: "editor-context-changed".into(),
-            data: serde_json::to_string(&snapshot).expect("editor context serializes"),
-        }),
+        WorkbenchEvent::DocumentChanged(value) => other_event("document-changed", &value),
+        WorkbenchEvent::WebsocketReady(value) => other_event("websocket-ready", &value),
+        WorkbenchEvent::RunStarted(value) => other_event("run-started", &value),
+        WorkbenchEvent::RunOutput(value) => other_event("run-output", &value),
+        WorkbenchEvent::RunExited(value) => other_event("run-exited", &value),
+        WorkbenchEvent::TerminalExited(value) => other_event("terminal-exited", &value),
+        WorkbenchEvent::ContentTabAction(value) => other_event("content-tab-action", &value),
+        WorkbenchEvent::DiffReviewAction(value) => other_event("diff-review-action", &value),
+        WorkbenchEvent::FileClosed(p) => other_event("file-closed", &p),
+        WorkbenchEvent::SettingsChanged(keys) => other_event("settings-changed", &keys),
+        WorkbenchEvent::ExtensionsChanged(points) => other_event("extensions-changed", &points),
+        WorkbenchEvent::InputModeChanged(mode) => other_event("input-mode-changed", &mode),
+        WorkbenchEvent::EditorContextChanged(Some(snapshot)) => other_event("editor-context-changed", &snapshot),
         WorkbenchEvent::EditorContextChanged(None) => unreachable!("focus invalidations are not guest events"),
-        WorkbenchEvent::CaretMoved(caret) => wit_events::Event::Other(wit_types::Extension {
-            kind: "caret-moved".into(),
-            data: serde_json::json!({
+        WorkbenchEvent::CaretMoved(caret) => other_event(
+            "caret-moved",
+            &serde_json::json!({
                 "path": caret.path,
                 "line": caret.line,
                 "col": caret.col,
                 "settled": caret.settled,
-            })
-            .to_string(),
-        }),
+            }),
+        ),
         WorkbenchEvent::FileOpened(p) => wit_events::Event::FileOpened(p),
         WorkbenchEvent::FileSaved(p) => wit_events::Event::FileSaved(p),
-        WorkbenchEvent::FilesChanged(batch) => wit_events::Event::Other(wit_types::Extension {
-            kind: "files-changed".into(),
-            data: serde_json::to_string(&batch).expect("file paths serialize"),
-        }),
-        WorkbenchEvent::WatchedFilesChanged(batch) => wit_events::Event::Other(wit_types::Extension {
-            kind: "watched-files-changed".into(),
-            data: serde_json::to_string(&batch).expect("file paths serialize"),
-        }),
-        WorkbenchEvent::JavaClassesRedefined(value) => wit_events::Event::Other(wit_types::Extension {
-            kind: "java-classes-redefined".into(),
-            data: serde_json::to_string(&value).expect("redefined classes serialize"),
-        }),
-        WorkbenchEvent::AgentLimitsChanged(value) => wit_events::Event::Other(wit_types::Extension {
-            kind: "agent-limits-changed".into(),
-            data: serde_json::to_string(&value).expect("agent limits event serializes"),
-        }),
-        WorkbenchEvent::HttpEnvironmentChanged(value) => wit_events::Event::Other(wit_types::Extension {
-            kind: "http-environment-changed".into(),
-            data: serde_json::to_string(&value).expect("http environment event serializes"),
-        }),
+        WorkbenchEvent::FilesChanged(batch) => other_event("files-changed", &batch),
+        WorkbenchEvent::WatchedFilesChanged(batch) => other_event("watched-files-changed", &batch),
+        WorkbenchEvent::JavaClassesRedefined(value) => other_event("java-classes-redefined", &value),
+        WorkbenchEvent::AgentLimitsChanged(value) => other_event("agent-limits-changed", &value),
+        WorkbenchEvent::HttpEnvironmentChanged(value) => other_event("http-environment-changed", &value),
         WorkbenchEvent::EditorFocused(p) => wit_events::Event::EditorFocused(p),
         WorkbenchEvent::VcsChanged(p) => wit_events::Event::VcsChanged(p),
-        WorkbenchEvent::ProblemsChanged => {
-            wit_events::Event::Other(wit_types::Extension { kind: "problems-changed".into(), data: "{}".into() })
+        WorkbenchEvent::ProblemsChanged => other_event("problems-changed", &serde_json::json!({})),
+        WorkbenchEvent::WindowFocused => other_event("window-focused", &serde_json::json!({})),
+        WorkbenchEvent::ProblemsChangedPaths(value) => other_event("problems-changed-paths", &value),
+        WorkbenchEvent::ProjectClosed(p) => other_event("project-closed", &p),
+        WorkbenchEvent::ProjectTreeExpanded(paths) => other_event("project-tree-expanded", &paths),
+        WorkbenchEvent::BuildSynced { tool, ok } => {
+            other_event("build-synced", &serde_json::json!({ "tool": tool, "ok": ok }))
         }
-        WorkbenchEvent::WindowFocused => {
-            wit_events::Event::Other(wit_types::Extension { kind: "window-focused".into(), data: "{}".into() })
-        }
-        WorkbenchEvent::ProblemsChangedPaths(value) => wit_events::Event::Other(wit_types::Extension {
-            kind: "problems-changed-paths".into(),
-            data: serde_json::to_string(&value).expect("problems paths serialize"),
-        }),
-        WorkbenchEvent::ProjectClosed(p) => wit_events::Event::Other(wit_types::Extension {
-            kind: "project-closed".into(),
-            data: serde_json::to_string(&p).expect("path serializes"),
-        }),
-        WorkbenchEvent::ProjectTreeExpanded(paths) => wit_events::Event::Other(wit_types::Extension {
-            kind: "project-tree-expanded".into(),
-            data: serde_json::to_string(&paths).expect("paths serialize"),
-        }),
-        WorkbenchEvent::BuildSynced { tool, ok } => wit_events::Event::Other(wit_types::Extension {
-            kind: "build-synced".into(),
-            data: serde_json::json!({ "tool": tool, "ok": ok }).to_string(),
-        }),
         WorkbenchEvent::Scheduled => wit_events::Event::Scheduled,
-        WorkbenchEvent::Timer(id) => wit_events::Event::Other(wit_types::Extension {
-            kind: "timer".into(),
-            data: serde_json::to_string(&id).expect("id serializes"),
-        }),
+        WorkbenchEvent::Timer(id) => other_event("timer", &id),
         WorkbenchEvent::ActionPerformed(a) => wit_events::Event::ActionPerformed(wit_events::ActionPerformed {
             action: a.action,
             title: a.title,
@@ -1932,7 +1871,7 @@ impl Runtime {
         }
         let root = invocation.workspace_root.as_deref().map(to_ipc).unwrap_or_default();
         let items = self.call(invocation, timeout, |e, store| {
-            e.run_anything.as_ref().unwrap().call_suggest(store, &root, prefix, text)
+            exported(&e.run_anything)?.call_suggest(store, &root, prefix, text)
         })?;
         Ok(items
             .into_iter()
@@ -1957,7 +1896,7 @@ impl Runtime {
             return Ok(false);
         }
         let root = invocation.workspace_root.as_deref().map(to_ipc).unwrap_or_default();
-        self.call(invocation, timeout, |e, store| e.run_anything.as_ref().unwrap().call_run(store, &root, prefix, line))
+        self.call(invocation, timeout, |e, store| exported(&e.run_anything)?.call_run(store, &root, prefix, line))
     }
 
     /// Completions for `field` of this plugin's configuration `config` (API 1.18); none
@@ -1977,7 +1916,7 @@ impl Runtime {
         }
         let root = invocation.workspace_root.as_deref().map(to_ipc).unwrap_or_default();
         let items = self.call(invocation, timeout, |e, store| {
-            e.run_config_completion.as_ref().unwrap().call_complete(store, &root, config, field, text, caret)
+            exported(&e.run_config_completion)?.call_complete(store, &root, config, field, text, caret)
         })?;
         let len = text.encode_utf16().count() as u32;
         Ok(items
@@ -2020,7 +1959,7 @@ impl Runtime {
             cwd: launch.cwd,
         };
         self.call(invocation, timeout, |e, store| {
-            e.run_target_validation.as_ref().unwrap().call_validate(store, &root, &target, &launch)
+            exported(&e.run_target_validation)?.call_validate(store, &root, &target, &launch)
         })
         .map(|r| r.map_err(|message| clip(message, 4096)))
     }
@@ -2045,7 +1984,7 @@ impl Runtime {
         let invocation = Invocation { workspace_root: Some(root.clone().into()), ..Default::default() };
         let items: Vec<crate::PluginRunConfiguration> = if self.exports.execution_configurations.is_some() {
             let items = self.call(invocation, timeout, |e, store| {
-                e.execution_configurations.as_ref().unwrap().call_configurations(store, &root)
+                exported(&e.execution_configurations)?.call_configurations(store, &root)
             })?;
             if items.len() > 1000 {
                 return Err(CallError::Guest(GuestError::Invalid("too many run configurations".into())));
@@ -2079,7 +2018,7 @@ impl Runtime {
                 .collect()
         } else if self.exports.launch_configurations.is_some() {
             let items = self.call(invocation, timeout, |e, store| {
-                e.launch_configurations.as_ref().unwrap().call_configurations(store, &root)
+                exported(&e.launch_configurations)?.call_configurations(store, &root)
             })?;
             if items.len() > 1000 {
                 return Err(CallError::Guest(GuestError::Invalid("too many run configurations".into())));
@@ -2110,7 +2049,7 @@ impl Runtime {
                 .collect()
         } else if self.exports.run_configurations.is_some() {
             let items = self.call(invocation, timeout, |e, store| {
-                e.run_configurations.as_ref().unwrap().call_configurations(store, &root)
+                exported(&e.run_configurations)?.call_configurations(store, &root)
             })?;
             if items.len() > 1000 {
                 return Err(CallError::Guest(GuestError::Invalid("too many run configurations".into())));
@@ -2144,9 +2083,7 @@ impl Runtime {
         if self.exports.test_results.is_none() {
             return Err(CallError::missing_export("test-results"));
         }
-        self.call(invocation, timeout, |e, store| {
-            e.test_results.as_ref().unwrap().call_select_tests(store, &config, &tests)
-        })
+        self.call(invocation, timeout, |e, store| exported(&e.test_results)?.call_select_tests(store, &config, &tests))
     }
 
     /// One editor-budget batch of a plugin test parser.
@@ -2160,9 +2097,8 @@ impl Runtime {
         if self.exports.test_results.is_none() {
             return Err(CallError::missing_export("test-results"));
         }
-        let items = self.call(invocation, timeout, |e, store| {
-            e.test_results.as_ref().unwrap().call_parse(store, &config, &chunk)
-        })?;
+        let items =
+            self.call(invocation, timeout, |e, store| exported(&e.test_results)?.call_parse(store, &config, &chunk))?;
         if items.len() > 10000 {
             return Err(CallError::Guest(GuestError::Invalid("too many test events".into())));
         }
@@ -2233,7 +2169,7 @@ impl Runtime {
         if self.exports.syntax.is_none() {
             return Err(CallError::missing_export("syntax-provider"));
         }
-        self.call(Invocation::default(), timeout, |exports, store| f(exports.syntax.as_ref().expect("checked"), store))
+        self.call(Invocation::default(), timeout, |exports, store| f(exported(&exports.syntax)?, store))
     }
 
     pub fn index_document(
@@ -2259,9 +2195,8 @@ impl Runtime {
                 })
                 .collect(),
         };
-        let edges = self.call(invocation, self.limits.timeout, |e, store| {
-            e.indexer.as_ref().expect("checked").call_index(store, &doc)
-        })?;
+        let edges =
+            self.call(invocation, self.limits.timeout, |e, store| exported(&e.indexer)?.call_index(store, &doc))?;
         fn anchor(a: wit_index::Anchor) -> crate::indexing::Anchor {
             crate::indexing::Anchor { key: a.key, range: range_from_wit(a.range) }
         }
@@ -2291,7 +2226,7 @@ impl Runtime {
             return Err(CallError::missing_export("providers"));
         }
         let invocation = self.invocation_for_path(path);
-        self.call(invocation, timeout, |e, store| f(e.providers.as_ref().expect("checked"), store))
+        self.call(invocation, timeout, |e, store| f(exported(&e.providers)?, store))
     }
 
     pub fn provide_completion(
@@ -2340,7 +2275,7 @@ impl Runtime {
             };
             let invocation = self.invocation_for_path(&doc.path);
             let list = self.call(invocation, timeout, |exports, store| {
-                exports.completion_list.as_ref().expect("checked").call_completion(store, &d, pos_to_wit(at), trigger)
+                exported(&exports.completion_list)?.call_completion(store, &d, pos_to_wit(at), trigger)
             })?;
             let items = list
                 .items
@@ -2379,12 +2314,7 @@ impl Runtime {
                 text: doc.text.clone(),
             };
             let list = self.call(Invocation::default(), timeout, |exports, store| {
-                exports.completion_resolve.as_ref().expect("checked").call_completion(
-                    store,
-                    &d,
-                    pos_to_wit(at),
-                    trigger,
-                )
+                exported(&exports.completion_resolve)?.call_completion(store, &d, pos_to_wit(at), trigger)
             })?;
             let items = list
                 .items
@@ -2455,7 +2385,7 @@ impl Runtime {
             data: item_ref.data.clone(),
         };
         let resolved = self.call(invocation, timeout, |exports, store| {
-            exports.completion_resolve.as_ref().expect("checked").call_resolve(store, &d, &req)
+            exported(&exports.completion_resolve)?.call_resolve(store, &d, &req)
         })?;
         resolved
             .map(|i| CompletionItem {
@@ -2494,7 +2424,7 @@ impl Runtime {
             };
             let invocation = self.invocation_for_path(&doc.path);
             let list = self.call(invocation, timeout, |exports, store| {
-                exports.inline_suggestions.as_ref().expect("checked").call_inline_completions(store, &d, pos_to_wit(at))
+                exported(&exports.inline_suggestions)?.call_inline_completions(store, &d, pos_to_wit(at))
             })?;
             list.into_iter().map(|s| (s.insert_text, s.replace)).collect()
         } else {
@@ -2527,7 +2457,7 @@ impl Runtime {
             let d = file_action_doc(doc);
             let invocation = self.invocation_for_path(&doc.path);
             let actions = self.call(invocation, timeout, |e, store| {
-                e.file_actions.as_ref().expect("checked").call_code_actions(store, &d, range_to_wit(selection))
+                exported(&e.file_actions)?.call_code_actions(store, &d, range_to_wit(selection))
             })?;
             out.extend(actions.into_iter().take(MAX_PROVIDER_ITEMS).map(file_action_from_wit));
         }
@@ -2558,7 +2488,7 @@ impl Runtime {
             let a = file_action_to_wit(action);
             let resolved = self.call(call_invocation, timeout, |e, store| {
                 store.data_mut().action_prompt_client = prompt_client;
-                e.file_actions.as_ref().expect("checked").call_resolve(store, &d, &a)
+                exported(&e.file_actions)?.call_resolve(store, &d, &a)
             })?;
             return resolved.map(file_action_from_wit).map_err(|e| CallError::Guest(e.into()));
         }
@@ -2569,7 +2499,7 @@ impl Runtime {
         }
         let resolved = self.call(call_invocation, timeout, |e, store| {
             store.data_mut().action_prompt_client = prompt_client;
-            e.providers.as_ref().expect("checked").call_resolve_code_action(store, &d, &a)
+            exported(&e.providers)?.call_resolve_code_action(store, &d, &a)
         })?;
         resolved.map(code_action_from_wit).map_err(|e| CallError::Guest(e.into()))
     }
@@ -2619,9 +2549,8 @@ impl Runtime {
             text: doc.text.clone(),
         };
         let invocation = self.invocation_for_path(&doc.path);
-        let tokens = self.call(invocation, timeout, |e, store| {
-            e.semantic.as_ref().expect("checked").call_semantic_tokens(store, &d)
-        })?;
+        let tokens =
+            self.call(invocation, timeout, |e, store| exported(&e.semantic)?.call_semantic_tokens(store, &d))?;
         Ok(tokens
             .into_iter()
             .take(MAX_SEMANTIC_TOKENS)
@@ -2652,7 +2581,7 @@ impl Runtime {
             text: doc.text.clone(),
         };
         let decision = self.call(invocation, timeout, |e, store| {
-            e.rename_policy.as_ref().expect("checked").call_check(store, &d, pos_to_wit(at), new_name)
+            exported(&e.rename_policy)?.call_check(store, &d, pos_to_wit(at), new_name)
         })?;
         Ok(match decision {
             wit_rename_policy::Decision::NotApplicable => crate::RenamePolicyDecision::NotApplicable,
@@ -2681,7 +2610,7 @@ impl Runtime {
             text: doc.text.clone(),
         };
         let res = self.call(invocation, timeout, |exports, store| {
-            exports.rename.as_ref().expect("checked").call_prepare_rename(store, &d, pos_to_wit(at))
+            exported(&exports.rename)?.call_prepare_rename(store, &d, pos_to_wit(at))
         })?;
         Ok(res.map(|r| PrepareRenameResult {
             range: range_from_wit(r.range),
@@ -2708,7 +2637,7 @@ impl Runtime {
             text: doc.text.clone(),
         };
         let res = self.call(invocation, timeout, |exports, store| {
-            exports.rename.as_ref().expect("checked").call_rename(store, &d, pos_to_wit(at), new_name)
+            exported(&exports.rename)?.call_rename(store, &d, pos_to_wit(at), new_name)
         })?;
         res.map(|files| {
             files
@@ -2736,9 +2665,7 @@ impl Runtime {
             text: doc.text.clone(),
         };
         let invocation = self.invocation_for_path(&doc.path);
-        let items = self.call(invocation, timeout, |e, store| {
-            e.diagnostics.as_ref().expect("checked").call_diagnostics(store, &d)
-        })?;
+        let items = self.call(invocation, timeout, |e, store| exported(&e.diagnostics)?.call_diagnostics(store, &d))?;
         Ok(crate::wit_host::diagnostics_from_wit(items, &self.store.data().plugin_id))
     }
 
@@ -2758,7 +2685,7 @@ impl Runtime {
             return Err(CallError::missing_export("hover-append-provider"));
         }
         let d = wit_ha::Documentation { language: language.into(), kind: kind.into(), value: value.into() };
-        self.call(invocation, timeout, |e, store| e.hover_append.as_ref().expect("checked").call_append(store, &d))
+        self.call(invocation, timeout, |e, store| exported(&e.hover_append)?.call_append(store, &d))
             .map(|result| result.filter(|value| !value.trim().is_empty() && value.len() <= (16 << 10)))
     }
 
@@ -2777,17 +2704,15 @@ impl Runtime {
             return Err(CallError::missing_export("editor-tab-title-provider"));
         }
         let (project, path) = (to_ipc(project), to_ipc(path));
-        self.call(invocation, timeout, |e, store| {
-            e.editor_tab_title.as_ref().expect("checked").call_present(store, &project, &path)
-        })
-        .map(|answer| {
-            answer.and_then(|p| {
-                let title =
-                    p.title.filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control) && s.len() <= 1024);
-                let tooltip = p.tooltip.filter(|s| !s.trim().is_empty() && s.len() <= 4096 && !s.contains('\0'));
-                (title.is_some() || tooltip.is_some()).then_some(crate::EditorTabPresentation { title, tooltip })
+        self.call(invocation, timeout, |e, store| exported(&e.editor_tab_title)?.call_present(store, &project, &path))
+            .map(|answer| {
+                answer.and_then(|p| {
+                    let title =
+                        p.title.filter(|s| !s.trim().is_empty() && !s.chars().any(char::is_control) && s.len() <= 1024);
+                    let tooltip = p.tooltip.filter(|s| !s.trim().is_empty() && s.len() <= 4096 && !s.contains('\0'));
+                    (title.is_some() || tooltip.is_some()).then_some(crate::EditorTabPresentation { title, tooltip })
+                })
             })
-        })
     }
 
     pub fn provide_hover(
@@ -2806,9 +2731,8 @@ impl Runtime {
             text: doc.text.clone(),
         };
         let invocation = self.invocation_for_path(&doc.path);
-        let hover = self.call(invocation, timeout, |e, store| {
-            e.hover.as_ref().expect("checked").call_hover(store, &d, pos_to_wit(at))
-        })?;
+        let hover =
+            self.call(invocation, timeout, |e, store| exported(&e.hover)?.call_hover(store, &d, pos_to_wit(at)))?;
         Ok(hover
             .filter(|h| !h.markdown.trim().is_empty())
             .map(|h| PluginHover { markdown: clip(h.markdown, MAX_HOVER_BYTES), range: h.range.map(range_from_wit) }))
@@ -2831,8 +2755,7 @@ impl Runtime {
         };
         let r = wit_types::Range { start: pos_to_wit(range.start), end: pos_to_wit(range.end) };
         let invocation = self.invocation_for_path(&doc.path);
-        let hints = self
-            .call(invocation, timeout, |e, store| e.inlay.as_ref().expect("checked").call_inlay_hints(store, &d, r))?;
+        let hints = self.call(invocation, timeout, |e, store| exported(&e.inlay)?.call_inlay_hints(store, &d, r))?;
         Ok(hints
             .into_iter()
             .filter(|h| !h.label.trim().is_empty())
@@ -2871,7 +2794,7 @@ impl Runtime {
                 .collect(),
         };
         let marks = self.call(Invocation::default(), timeout, |e, store| {
-            e.syntax_decorations.as_ref().expect("checked").call_syntax_decorations(store, &request)
+            exported(&e.syntax_decorations)?.call_syntax_decorations(store, &request)
         })?;
         Ok(marks
             .into_iter()
@@ -2907,7 +2830,7 @@ impl Runtime {
         let children: Vec<_> = children.iter().map(project_view_node_to_wit).collect();
         let result = self.call(invocation, timeout, |exports, store| {
             let ctx = store.data_mut().new_invocation()?;
-            let provider = exports.project_view.as_ref().expect("checked");
+            let provider = exported(&exports.project_view)?;
             let nodes = provider.call_modify_children(
                 &mut *store,
                 view,
@@ -2989,7 +2912,7 @@ impl Runtime {
         let viewport = viewport.map(|v| wit_vt::Viewport { first_row: v.first_row, rows: v.rows.min(MAX_TABLE_ROWS) });
         let result = self.call(invocation, self.limits.timeout, |e, store| {
             let ctx = store.data_mut().new_invocation()?;
-            let views = e.views.as_ref().expect("checked");
+            let views = exported(&e.views)?;
             let r =
                 views.call_render(&mut *store, view, viewport, wasmtime::component::Resource::new_borrow(ctx.rep()));
             store.data_mut().drop_invocation(ctx);
@@ -3014,7 +2937,7 @@ impl Runtime {
         }
         let result = self.call(invocation, Duration::from_secs(2), |e, store| {
             let ctx = store.data_mut().new_invocation()?;
-            let r = e.search.as_ref().expect("checked").call_search(
+            let r = exported(&e.search)?.call_search(
                 &mut *store,
                 category,
                 query,
@@ -3057,10 +2980,7 @@ impl Runtime {
         }
         let result = self.call(invocation, timeout, |e, store| {
             let ctx = store.data_mut().new_invocation()?;
-            let r = e
-                .endpoints
-                .as_ref()
-                .expect("checked")
+            let r = exported(&e.endpoints)?
                 .call_endpoints(&mut *store, wasmtime::component::Resource::new_borrow(ctx.rep()));
             store.data_mut().drop_invocation(ctx);
             r
@@ -3093,7 +3013,7 @@ impl Runtime {
         }
         let result = self.call(invocation, self.limits.timeout, |e, store| {
             let ctx = store.data_mut().new_invocation()?;
-            let details = e.details.as_ref().expect("checked");
+            let details = exported(&e.details)?;
             let r = details.call_detail(&mut *store, view, key, wasmtime::component::Resource::new_borrow(ctx.rep()));
             store.data_mut().drop_invocation(ctx);
             r
@@ -3117,7 +3037,7 @@ impl Runtime {
         let draft = crate::wit_host::commit_draft_to_wit(draft);
         let result = self.call(invocation, self.limits.timeout, |e, store| {
             let ctx = store.data_mut().new_invocation()?;
-            let checks = e.commit_checks.as_ref().expect("checked");
+            let checks = exported(&e.commit_checks)?;
             let r = checks.call_check(&mut *store, check, &draft, wasmtime::component::Resource::new_borrow(ctx.rep()));
             store.data_mut().drop_invocation(ctx);
             r
@@ -3139,7 +3059,7 @@ impl Runtime {
             let ctx = store.data_mut().new_invocation()?;
             store.data_mut().interactive = true;
             store.data_mut().user_invoked = user_invoked;
-            let views = e.views.as_ref().expect("checked");
+            let views = exported(&e.views)?;
             let r = views.call_handle(&mut *store, view, &event, wasmtime::component::Resource::new_borrow(ctx.rep()));
             store.data_mut().drop_invocation(ctx);
             r
@@ -3160,10 +3080,7 @@ impl Runtime {
 
     /// A private notification from the owning window, never a broadcast workbench event.
     pub fn task_cancelled(&mut self, key: &str, invocation: Invocation) -> Result<(), CallError> {
-        let event = wit_events::Event::Other(wit_types::Extension {
-            kind: "task-cancelled".into(),
-            data: serde_json::to_string(key).expect("task id serializes"),
-        });
+        let event = other_event("task-cancelled", key);
         self.deliver_events(&[event], invocation)
     }
 
@@ -3888,7 +3805,7 @@ impl Runtime {
             return Err(CallError::missing_export("language-features"));
         }
         let invocation = Invocation { workspace_root: project.map(Path::to_path_buf), ..Default::default() };
-        self.call(invocation, timeout, |e, s| f(e.language_features.as_ref().expect("checked"), s))
+        self.call(invocation, timeout, |e, s| f(exported(&e.language_features)?, s))
     }
     pub fn language_format(
         &mut self,
@@ -4122,7 +4039,7 @@ impl Runtime {
         };
         let invocation = Invocation { workspace_root: project.map(Path::to_path_buf), ..Default::default() };
         let result = self.call(invocation, timeout, |exports, store| {
-            exports.hover_actions.as_ref().expect("checked").call_hover_actions(store, &d)
+            exported(&exports.hover_actions)?.call_hover_actions(store, &d)
         })?;
         Ok(result.into_iter().take(10_000).map(hover_action_from).collect())
     }
@@ -4141,9 +4058,8 @@ impl Runtime {
             version: doc.version,
             text: doc.text.clone(),
         };
-        let result = self.call(Invocation::default(), timeout, |e, s| {
-            e.injections.as_ref().expect("checked").call_injections(s, &d)
-        })?;
+        let result =
+            self.call(Invocation::default(), timeout, |e, s| exported(&e.injections)?.call_injections(s, &d))?;
         Ok(result
             .into_iter()
             .take(10000)
@@ -4187,7 +4103,7 @@ impl Runtime {
         data.answering = true;
         let result = self.call(invocation, self.limits.timeout, |e, store| {
             let project = store.data_mut().new_project(call.root.clone())?;
-            let result = e.api_provider.as_ref().expect("checked").call_call(
+            let result = exported(&e.api_provider)?.call_call(
                 &mut *store,
                 wasmtime::component::Resource::new_borrow(project.rep()),
                 &call.caller,
@@ -4219,10 +4135,7 @@ impl Runtime {
             let ctx = store.data_mut().new_invocation()?;
             store.data_mut().in_mcp_call = true;
             store.data_mut().checking_visibility = true;
-            let result = e
-                .visibility
-                .as_ref()
-                .unwrap()
+            let result = exported(&e.visibility)?
                 .call_exposed_tools(&mut *store, wasmtime::component::Resource::new_borrow(ctx.rep()));
             store.data_mut().drop_invocation(ctx);
             result
@@ -4240,7 +4153,7 @@ impl Runtime {
             let ctx = store.data_mut().new_invocation()?;
             store.data_mut().can_present = has_window;
             store.data_mut().in_mcp_call = true;
-            let result = e.mcp.as_ref().unwrap().call_call(
+            let result = exported(&e.mcp)?.call_call(
                 &mut *store,
                 tool,
                 arguments,

@@ -5,9 +5,10 @@
 //! variants next to it.
 
 use crate::CancellationToken;
+use parking_lot::{Condvar, Mutex, MutexGuard};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub type Changes = Arc<Vec<(OsString, Option<OsString>)>>;
@@ -84,7 +85,7 @@ static ENTRIES: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 static SETTLED: Condvar = Condvar::new();
 
 fn entries() -> MutexGuard<'static, Vec<Entry>> {
-    ENTRIES.lock().unwrap_or_else(|e| e.into_inner())
+    ENTRIES.lock()
 }
 
 /// `root`'s environment is being read: [`wait`] blocks until [`set`] or [`remove`]. Children
@@ -391,7 +392,7 @@ pub fn is_loading(dir: &Path) -> bool {
 pub fn wait(dir: &Path, cancel: &CancellationToken) {
     let mut entries = entries();
     while !cancel.is_cancelled() && find(&entries, dir).is_some_and(|e| e.loading) {
-        entries = SETTLED.wait_timeout(entries, Duration::from_millis(200)).unwrap_or_else(|e| e.into_inner()).0;
+        SETTLED.wait_for(&mut entries, Duration::from_millis(200));
     }
 }
 

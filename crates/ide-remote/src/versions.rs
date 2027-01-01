@@ -128,7 +128,7 @@ impl FileVersion<'_> {
         let path = self.path.clone();
         tokio::task::spawn_blocking(move || {
             use std::io::Write;
-            let dir = path.parent().unwrap();
+            let dir = path.parent().ok_or_else(|| IdeError::internal("the record has no folder"))?;
             std::fs::create_dir_all(dir)?;
             let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
             tmp.write_all(hash.as_bytes())?;

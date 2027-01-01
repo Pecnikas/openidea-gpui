@@ -188,7 +188,10 @@ fn resolve_attachment(
     // The newest `maven-dependency-plugin` the project's Maven can load (#8114).
     let plugin = format!(
         "org.apache.maven.plugins:maven-dependency-plugin:{}",
-        super::pinned_plugin("maven-dependency-plugin", super::maven_version(&project.command))
+        crate::maven::goals::pinned_plugin(
+            "maven-dependency-plugin",
+            crate::maven::version::maven_version(&project.command)
+        )
     );
     let stage = if let Some(binary) = stale {
         // Keep the existing attachment readable while Maven resolves the timestamped snapshot.
@@ -394,7 +397,7 @@ mod tests {
 
     #[test]
     fn selects_existing_snapshot_attachments_from_the_resolved_tree() {
-        use crate::maven::{MavenDependency, Omission};
+        use crate::maven::model::{MavenDependency, Omission};
 
         let repo = tempfile::tempdir().unwrap();
         let dependency = |name: &str, version: &str, cached: bool| {

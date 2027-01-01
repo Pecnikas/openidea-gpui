@@ -620,7 +620,7 @@ fn configuration_files(
         if cancel.is_cancelled() {
             return result;
         }
-        let lang = language(&path).expect("configuration file");
+        let Some(lang) = language(&path) else { continue };
         let keys = if let Some(text) = overlays.get(&path) {
             syntax().configuration_keys(&lang, text, &|| cancel.is_cancelled()).ok()
         } else {

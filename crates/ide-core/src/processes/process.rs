@@ -11,7 +11,8 @@ pub const ASKPASS_SCOPE_ENV: &str = "OPENIDEA_ASKPASS_SCOPE";
 pub const ASKPASS_PORT_ENV: &str = "OPENIDEA_ASKPASS_PORT";
 /// The IDE's askpass helper may answer with saved credentials only.
 pub const ASKPASS_SILENT_ENV: &str = "OPENIDEA_ASKPASS_SILENT";
-use std::sync::{Arc, RwLock};
+use parking_lot::RwLock;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A parent that started this program in the background (`openidea-server &` in a script) leaves SIGINT and SIGQUIT
@@ -502,10 +503,10 @@ fn taskkill_tree_of(pid: u32) {
 /// `Environment` key reports a change, so spawning a child costs two event polls.
 #[cfg(windows)]
 mod registry_env {
+    use parking_lot::Mutex;
     use std::ffi::OsString;
     use std::os::windows::ffi::OsStringExt;
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use std::sync::Mutex;
     use windows_sys::Win32::Foundation::{ERROR_SUCCESS, HANDLE, WAIT_OBJECT_0};
     use windows_sys::Win32::Security::{TOKEN_DUPLICATE, TOKEN_IMPERSONATE, TOKEN_QUERY};
     use windows_sys::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
@@ -586,7 +587,7 @@ mod registry_env {
     static STATE: Mutex<Option<State>> = Mutex::new(None);
 
     pub(super) fn record() {
-        let mut state = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = STATE.lock();
         if state.is_none() {
             *state = Some(start());
         }
@@ -606,7 +607,7 @@ mod registry_env {
     }
 
     pub(super) fn changes() -> Vec<(OsString, Option<OsString>)> {
-        let mut guard = STATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = STATE.lock();
         let state = guard.get_or_insert_with(start);
         // Poll every watch: each one that fired must be re-armed.
         let changed = state.watches.iter().fold(false, |any, watch| watch.changed() | any);
@@ -800,7 +801,7 @@ mod windows_tree {
     }
 
     fn word(bytes: &[u8], at: usize) -> usize {
-        u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap()) as usize
+        u64::from_le_bytes(bytes[at..at + 8].try_into().expect("eight bytes")) as usize
     }
 
     fn utf16(bytes: &[u8]) -> Vec<u16> {
@@ -1464,12 +1465,12 @@ static OVERLAY: RwLock<Option<Changes>> = RwLock::new(None);
 /// Records the login shell's environment: read at startup off the main thread, and again
 /// by Reload Environment.
 pub fn set_shell_env(vars: Vec<(OsString, OsString)>) {
-    *SHELL_ENV.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(vars));
+    *SHELL_ENV.write() = Some(Arc::new(vars));
 }
 
 /// The login shell's environment as last read, all of it (`None` until it has been read).
 pub fn login_env() -> Option<Vars> {
-    SHELL_ENV.read().unwrap_or_else(|e| e.into_inner()).clone()
+    SHELL_ENV.read().clone()
 }
 
 /// The login shell's variables this process lacks: an app started from Finder/Dock gets only
@@ -1507,12 +1508,12 @@ fn shell_env_for(dir: Option<&Path>) -> impl Iterator<Item = (OsString, OsString
 /// can't change safely once threads run) and the project's (`remoteEnv`). Replaces the
 /// previous overlay; children already running keep what they started with.
 pub fn set_env_overlay(changes: Vec<(OsString, Option<OsString>)>) {
-    *OVERLAY.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(changes));
+    *OVERLAY.write() = Some(Arc::new(changes));
 }
 
 /// The current [`set_env_overlay`] variables.
 pub fn env_overlay() -> Changes {
-    OVERLAY.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+    OVERLAY.read().clone().unwrap_or_default()
 }
 
 const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";

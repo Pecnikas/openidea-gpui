@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 type Env = BTreeMap<String, String>;
 type Version = (u32, u32, u32);
 
+const QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn version(value: &str) -> Option<Version> {
     let mut fields = value.split('.');
     let major = fields.next()?.parse().ok()?;
@@ -37,7 +39,7 @@ fn stays_local(dir: &Path, go: &Path, env: &Env, setting: Option<String>) -> Opt
         None => {
             let mut cmd = std::process::Command::new(go);
             cmd.args(["env", "GOTOOLCHAIN"]).current_dir(dir).envs(env);
-            crate::exec::query_command(cmd, std::time::Duration::from_secs(2))?
+            crate::exec::query_command(cmd, QUERY_TIMEOUT)?
         }
     };
     Some(value.trim() == "local")
@@ -73,7 +75,7 @@ fn sdk_version(dir: &Path, go: &Path, env: &Env) -> Option<String> {
     // launch directory without letting Go download or switch to another toolchain.
     let mut cmd = std::process::Command::new(go);
     cmd.arg("version").current_dir(dir).envs(env).env("GOTOOLCHAIN", "local");
-    let output = crate::exec::query_command(cmd, std::time::Duration::from_secs(2))?;
+    let output = crate::exec::query_command(cmd, QUERY_TIMEOUT)?;
     Some(output.strip_prefix("go version go")?.split_whitespace().next()?.to_owned())
 }
 

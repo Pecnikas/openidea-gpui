@@ -37,10 +37,10 @@ openidea-plugin index market/ --publisher acme --name "ACME" --key acme.key
 ## 合并其他索引
 
 ```sh
-openidea-plugin merge market/index.json https://github.com/l0ng-ai/openidea/releases/latest/download/plugins-index.json --keep acme
+openidea-plugin merge market/index.json https://github.com/Pecnikas/openidea-gpui/releases/latest/download/plugins-index.json --keep acme
 ```
 
-`merge` 用另一个索引（路径或 URL）中的发布者、插件和吊销记录，替换你的索引中除 `--keep` 之外的所有发布者，并把它们的下载链接改为绝对地址。OpenIDEA 自己的 release 索引就是这样并入社区登记仓库的。想在自己的插件旁边同时提供官方和社区插件，就用这个命令。`--out FILE` 可以写到其他位置。
+`merge` 用另一个索引（路径或 URL）中的发布者、插件和吊销记录，替换你的索引中除 `--keep` 之外的所有发布者，并把它们的下载链接改为绝对地址。想在自己的插件旁边同时提供官方插件，就用这个命令。`--out FILE` 可以写到其他位置。
 
 ## 让 IDE 使用它
 
