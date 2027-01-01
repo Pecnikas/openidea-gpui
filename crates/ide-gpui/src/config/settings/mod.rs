@@ -484,7 +484,7 @@ impl Draft {
                     cx.notify();
                 });
                 if written.iter().any(|k| k.starts_with("debugger.builtInServer")) {
-                    crate::app::filelinks::apply(cx);
+                    crate::shell::entry::filelinks::apply(cx);
                 }
                 if !written.is_empty() {
                     draft.read(cx).backend.emit(IdeEvent::SettingsChanged { key: "settings.toml".into() });

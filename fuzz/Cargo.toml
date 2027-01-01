@@ -1,0 +1,326 @@
+# The fuzz targets of docs/en/contribute/testing/fuzzing.mdx. A workspace of its own, so that no other build needs
+# cargo-fuzz or compiles this.
+[package]
+name = "openidea-fuzz"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ide-build = { path = "../crates/ide-build", features = ["fuzzing"] }
+ide-core = { path = "../crates/ide-core", features = ["fuzzing"] }
+ide-coverage = { path = "../crates/ide-coverage", features = ["fuzzing"] }
+ide-db = { path = "../crates/ide-db", features = ["fuzzing"] }
+ide-docker = { path = "../crates/ide-docker", features = ["fuzzing"] }
+ide-extension = { path = "../crates/ide-extension", features = ["fuzzing"] }
+ide-formats = { path = "../crates/ide-formats", features = ["fuzzing"] }
+ide-heap = { path = "../crates/ide-heap", features = ["fuzzing"] }
+ide-http = { path = "../crates/ide-http", features = ["fuzzing"] }
+ide-jdwp = { path = "../crates/ide-jdwp", features = ["fuzzing"] }
+ide-jsonrpc = { path = "../crates/ide-jsonrpc", features = ["fuzzing"] }
+ide-notebook = { path = "../crates/ide-notebook", features = ["fuzzing"] }
+ide-profiler = { path = "../crates/ide-profiler", features = ["fuzzing"] }
+ide-ssh = { path = "../crates/ide-ssh", features = ["fuzzing"] }
+ide-svn = { path = "../crates/ide-svn", features = ["fuzzing"] }
+ide-terminal = { path = "../crates/ide-terminal", features = ["fuzzing"] }
+ide-text = { path = "../crates/ide-text", features = ["fuzzing"] }
+ide-vcs = { path = "../crates/ide-vcs", features = ["fuzzing"] }
+ide-vfs = { path = "../crates/ide-vfs", features = ["fuzzing"] }
+
+[profile.release]
+# Overflow and debug assertions are how a wrong length shows.
+debug-assertions = true
+overflow-checks = true
+debug = "line-tables-only"
+
+# As in the workspace's Cargo.toml: the published crates lack what ours need.
+[patch.crates-io]
+sqlx-mysql = { path = "../vendor/sqlx-mysql" }
+tree-sitter-kotlin-ng = { path = "../vendor/tree-sitter-kotlin-ng" }
+
+[[bin]]
+name = "notebook"
+path = "fuzz_targets/notebook.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jfr"
+path = "fuzz_targets/jfr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pprof"
+path = "fuzz_targets/pprof.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pstats"
+path = "fuzz_targets/pstats.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "profile_text"
+path = "fuzz_targets/profile_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hprof"
+path = "fuzz_targets/hprof.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jsonrpc"
+path = "fuzz_targets/jsonrpc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jdwp"
+path = "fuzz_targets/jdwp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "docker_http"
+path = "fuzz_targets/docker_http.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dockerignore"
+path = "fuzz_targets/dockerignore.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_file"
+path = "fuzz_targets/http_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "curl"
+path = "fuzz_targets/curl.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "http_env"
+path = "fuzz_targets/http_env.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "charset"
+path = "fuzz_targets/charset.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "patch"
+path = "fuzz_targets/patch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "diff"
+path = "fuzz_targets/diff.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "git_output"
+path = "fuzz_targets/git_output.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "svn_xml"
+path = "fuzz_targets/svn_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "svn_output"
+path = "fuzz_targets/svn_output.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "coverage"
+path = "fuzz_targets/coverage.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sql"
+path = "fuzz_targets/sql.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jdbc"
+path = "fuzz_targets/jdbc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "yaml"
+path = "fuzz_targets/yaml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "toml"
+path = "fuzz_targets/toml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json"
+path = "fuzz_targets/json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xml"
+path = "fuzz_targets/xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proto"
+path = "fuzz_targets/proto.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dockerfile"
+path = "fuzz_targets/dockerfile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "config"
+path = "fuzz_targets/config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "plain_config"
+path = "fuzz_targets/plain_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jsonc"
+path = "fuzz_targets/jsonc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_positions"
+path = "fuzz_targets/text_positions.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "text_edits"
+path = "fuzz_targets/text_edits.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ssh_config"
+path = "fuzz_targets/ssh_config.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "manifest"
+path = "fuzz_targets/manifest.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "package"
+path = "fuzz_targets/package.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "classfile"
+path = "fuzz_targets/classfile.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "build_xml"
+path = "fuzz_targets/build_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "encoding"
+path = "fuzz_targets/encoding.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "scrollback"
+path = "fuzz_targets/scrollback.rs"
+test = false
+doc = false
+bench = false

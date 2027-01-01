@@ -55,7 +55,7 @@ pub fn bar(window: &Window, project: Option<&str>, cx: &App) -> gpui_kit::compon
         .pl(lights)
         .pr(px(0.))
         .border_b_0()
-        .bg(crate::ui::look::title_background(cx.global::<theme::Setting>(), project, theme::palette(cx)))
+        .bg(crate::shell::look::title_background(cx.global::<theme::Setting>(), project, theme::palette(cx)))
 }
 
 /// IDEA's avatar initials (`projectInitials` of the web version).
