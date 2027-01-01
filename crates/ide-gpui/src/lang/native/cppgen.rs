@@ -1543,6 +1543,7 @@ private:
             .into_iter()
             .find(|c| std::process::Command::new(c).arg("--version").output().is_ok_and(|o| o.status.success()))
         else {
+            ide_core::needs::skipped("cc", "no C++ compiler is installed");
             return;
         };
         let head = "#include <atomic>\n#include <functional>\n#include <memory>\n#include <mutex>\n#include <string>\n#include <vector>\n";

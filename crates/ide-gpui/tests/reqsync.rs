@@ -67,7 +67,7 @@ fn sync_requirements_chooses_applies_cancels_and_finds_nothing_more(cx: &mut Tes
     let mut ready = true;
     let mut rig = rig_prepared(cx, files, false, |project| ready = environment(project));
     if !ready {
-        return common::skipped("python3 with venv is not installed");
+        return common::skipped("python3", "python3 with venv is not installed");
     }
     rig.trust();
     let path = rig.project().join("requirements.txt");
@@ -124,7 +124,7 @@ fn a_late_answer_after_closing_does_nothing(cx: &mut TestAppContext) {
     let mut ready = true;
     let mut rig = rig_prepared(cx, files, false, |project| ready = environment(project));
     if !ready {
-        return common::skipped("python3 with venv is not installed");
+        return common::skipped("python3", "python3 with venv is not installed");
     }
     rig.trust();
     let path = rig.project().join("requirements.txt");
@@ -147,7 +147,7 @@ fn an_unsaved_requirements_buffer_is_scanned_and_apply_can_be_undone(cx: &mut Te
     let mut ready = true;
     let mut rig = rig_prepared(cx, files, false, |project| ready = environment(project));
     if !ready {
-        return common::skipped("python3 with venv is not installed");
+        return common::skipped("python3", "python3 with venv is not installed");
     }
     rig.trust();
     let path = rig.project().join("requirements.txt");
@@ -195,7 +195,7 @@ fn the_keyboard_toggles_checkboxes_never_applies_from_a_control_and_focus_return
     let mut ready = true;
     let mut rig = rig_prepared(cx, files, false, |project| ready = environment(project));
     if !ready {
-        return common::skipped("python3 with venv is not installed");
+        return common::skipped("python3", "python3 with venv is not installed");
     }
     rig.trust();
     let path = rig.project().join("requirements.txt");

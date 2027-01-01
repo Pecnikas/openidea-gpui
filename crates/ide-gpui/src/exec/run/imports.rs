@@ -176,8 +176,9 @@ impl Run {
         };
         let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) else { return };
         let prefix =
-            config.args.iter().position(|a| a == "--prefix").and_then(|at| {
-                (at + 1 < config.args.len()).then(|| config.args.drain(at..=at + 1).next_back().unwrap())
+            config.args.iter().position(|a| a == "--prefix").filter(|at| at + 1 < config.args.len()).map(|at| {
+                config.args.remove(at);
+                config.args.remove(at)
             });
         let run = cx.weak_entity();
         let project = self.key.clone();

@@ -152,6 +152,20 @@ fn import_toolchain_arg() -> String {
     format!("{GRADLE_FROM_ENV}{}", names.join(","))
 }
 
+/// The program that the `/bin/sh` launcher of an installed tool (`ide_tools`' `link_executable`) starts: dash would
+/// not hand on the variable with dots in its name. `None` for any other command.
+fn behind_our_launcher(cfg: &LanguageServerConfig) -> Option<PathBuf> {
+    let search = cfg.env.get("PATH").map_or_else(ide_core::tool_path::search_path, std::ffi::OsString::from);
+    let launcher = ide_core::process::find_executable(&cfg.command, &search)?;
+    // A server's own program may be large.
+    if std::fs::metadata(&launcher).ok()?.len() > 4096 {
+        return None;
+    }
+    let script = std::fs::read_to_string(launcher).ok()?;
+    let program = script.strip_prefix("#!/bin/sh\nexec '")?.strip_suffix("' \"$@\"\n")?;
+    Some(PathBuf::from(program.replace(r"'\''", "'"))).filter(|p| p.is_file())
+}
+
 /// The Gradle imports of jdtls and kotlin-lsp see every installed JDK as a toolchain (the Tooling API passes the
 /// client's environment on). jdtls gets the property as an import argument, kotlin-lsp, which has no argument
 /// to pass, as the `ORG_GRADLE_PROJECT_` form of it.
@@ -169,6 +183,9 @@ pub fn configure_gradle_toolchains(cfg: &mut LanguageServerConfig) {
             format!("ORG_GRADLE_PROJECT_{}", GRADLE_FROM_ENV.trim_start_matches("-P").trim_end_matches('=')),
             arg.trim_start_matches(GRADLE_FROM_ENV).to_owned(),
         );
+        if let Some(program) = behind_our_launcher(cfg) {
+            cfg.command = program.to_string_lossy().into_owned();
+        }
         return;
     }
     let settings = cfg.settings.get_or_insert_with(|| json!({}));

@@ -7,7 +7,7 @@ use common::{Rig, rig_prepared};
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::{Entity, TestAppContext};
 use ide_gpui::project::tree::cmd;
-use ide_gpui::vcs::git::{Git, svn::open_properties, svnview};
+use ide_gpui::vcs::git::{Git, svn::open_properties, svn::view as svnview};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -22,7 +22,7 @@ fn checkout(cx: &mut TestAppContext) -> Option<(Rig, Entity<Git>, PathBuf, Strin
     if Command::new("svnadmin").arg("--version").output().is_err()
         || Command::new("svn").arg("--version").output().is_err()
     {
-        common::skipped("Subversion is not installed");
+        common::skipped("svn", "Subversion is not installed");
         return None;
     }
     let server = tempfile::tempdir().unwrap();
@@ -395,7 +395,7 @@ fn the_repository_browser_opens_folders_shows_history_and_text_and_changes_the_r
 #[cfg(unix)]
 #[gpui_kit::test]
 fn configured_branches_replace_the_layout_of_the_repository(cx: &mut TestAppContext) {
-    use ide_gpui::vcs::git::svnbranches::open_branches;
+    use ide_gpui::vcs::git::svn::branches::open_branches;
     let Some((mut rig, git, dir, url, server)) = checkout(cx) else { return };
     svn(server.path(), &["mkdir", "-q", "-m", "work", &format!("{url}/work")]);
     let work = format!("{url}/work/feature");

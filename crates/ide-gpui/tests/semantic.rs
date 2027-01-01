@@ -296,10 +296,7 @@ fn token_here_without_panel(rig: &mut common::Rig, view: &Entity<DocView>) {
 
 #[gpui_kit::test]
 fn a_real_rust_analyzer_gives_its_own_type_names(cx: &mut TestAppContext) {
-    let installed = std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("rust-analyzer").is_file()));
-    if !installed {
-        println!("skipped: rust-analyzer is not on PATH");
+    if ide_core::needs::on_path("rust-analyzer").is_none() {
         return;
     }
     let manifest: &[u8] = b"[package]\nname = \"tokens\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";

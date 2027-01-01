@@ -1,6 +1,8 @@
 //! Version Control (web: `pages/vcs/*.tsx`): Directory Mappings, Commit, Confirmation, Issue
 //! Navigation and Git, with the options the native Git integration reads when it runs.
 
+pub mod commit_agent;
+
 use crate::app::locale::text as tr;
 use crate::config::settings::rows::rows;
 use crate::config::settings::{Opt, PageSpec, Section, groups};
@@ -42,7 +44,7 @@ pub(super) fn pages() -> Vec<PageSpec> {
                     .hint("The Sign-off option of the Commit window starts checked."),
                 Opt::toggle("vcs.commit.clearInitialMessage", "Clear initial commit message")
                     .hint("Off, the message just committed stays in the Commit window for the next commit."),
-                super::commit_agent::opt(),
+                commit_agent::opt(),
             ]))
             .section(Section::new(
                 "Commit Message Inspections",

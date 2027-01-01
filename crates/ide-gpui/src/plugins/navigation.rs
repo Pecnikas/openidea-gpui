@@ -265,7 +265,7 @@ impl crate::shell::workspace::Workspace {
                 let navigation = self.plugin_navigation().clone();
                 for view in self.editors().read(cx).views() {
                     if navigation.read(cx).indexes(&view.read(cx).path) {
-                        view.update(cx, |v, cx| super::markers::from_indexes(v, REFRESH, cx));
+                        view.update(cx, |v, cx| super::editor::markers::from_indexes(v, REFRESH, cx));
                     }
                 }
             }

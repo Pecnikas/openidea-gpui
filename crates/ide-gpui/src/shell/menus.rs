@@ -5,12 +5,12 @@ use crate::code::lsp::{FindReferences, FormatDocument, RenameSymbol};
 use crate::edit::actions::*;
 use crate::edit::find::{FindInFile, ReplaceInFile};
 use crate::navigate::everywhere::SearchEverywhere;
+use crate::navigate::quick::{GoToLine, OpenClass, OpenFile, OpenSymbol};
 use crate::navigate::search::FindInFiles;
 use crate::shell::workspace::{
     CloseTab, NewWindow, NextTab, OpenFolder, OpenInNewWindow, PrevTab, Quit, ReopenClosedTab, Save, SaveAll, ToolId,
     Workspace,
 };
-use crate::ui::quick::{GoToLine, OpenClass, OpenFile, OpenSymbol};
 use gpui_kit::component::input::{Copy, Cut, GoToDefinition, Paste, Redo, SelectAll, ShowCompletions, Undo};
 use gpui_kit::*;
 
@@ -330,10 +330,11 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(project == Some(true), crate::ai::agent::AgentSettings, |this, window, cx| {
         this.show_tool(ToolId::Agent, cx);
-        this.agent_panel().update(cx, |a, cx| a.open_settings(crate::ai::agent::mcp::SettingsTab::Agents, window, cx))
+        this.agent_panel()
+            .update(cx, |a, cx| a.open_settings(crate::ai::agent::settings::mcp::SettingsTab::Agents, window, cx))
     });
     {
-        use crate::ai::agent::review::{self, hunks};
+        use crate::ai::agent::changes::review::{self, hunks};
         let waiting = !ws.reviews().read(cx).is_empty();
         on!(waiting, review::NextAgentChange, |this, window, cx| this.go_to_agent_change(true, window, cx));
         on!(waiting, review::PreviousAgentChange, |this, window, cx| this.go_to_agent_change(false, window, cx));
@@ -1021,10 +1022,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     svn!(SvnCleanup, SVN_CLEANUP);
     let copies = !ws.git(cx).read(cx).svn_roots().is_empty();
     on!(copies, SvnIncoming, |this, window, cx| {
-        crate::vcs::git::svnview::open_incoming(this.git(cx), cx.weak_entity(), window, cx);
+        crate::vcs::git::svn::view::open_incoming(this.git(cx), cx.weak_entity(), window, cx);
     });
     on!(copies, SvnWorkingCopies, |this, window, cx| {
-        crate::vcs::git::svnview::open_working_copies(this.git(cx), window, cx);
+        crate::vcs::git::svn::view::open_working_copies(this.git(cx), window, cx);
     });
     on!(true, SvnBrowse, |this, window, cx| this.browse_subversion(window, cx));
     on!(true, LocalHistoryShow, |this, window, cx| {
@@ -1700,8 +1701,8 @@ pub fn menus() -> Vec<Menu> {
                     crate::edit::snippets::templates::SurroundWithLiveTemplate,
                 ),
                 MenuItem::separator(),
-                MenuItem::action("Override Methods\u{2026}", crate::ui::memberchooser::OverrideMethods),
-                MenuItem::action("Implement Methods\u{2026}", crate::ui::memberchooser::ImplementMethods),
+                MenuItem::action("Override Methods\u{2026}", crate::code::refactor::memberchooser::OverrideMethods),
+                MenuItem::action("Implement Methods\u{2026}", crate::code::refactor::memberchooser::ImplementMethods),
                 MenuItem::action("Generate\u{2026}", crate::code::lsp::GenerateCode),
                 MenuItem::action(
                     "Generate Missing Actuals\u{2026}",

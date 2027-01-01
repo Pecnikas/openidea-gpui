@@ -143,10 +143,7 @@ fn tab_accepts_the_suggested_next_message(cx: &mut TestAppContext) {
 /// A real agent CLI, when `OPENIDEA_TEST_AGENT` names its provider (it must be installed and signed in).
 #[gpui_kit::test]
 fn a_real_agent_cli_replies(cx: &mut TestAppContext) {
-    let Ok(provider) = std::env::var("OPENIDEA_TEST_AGENT") else {
-        eprintln!("skipped: set OPENIDEA_TEST_AGENT to a provider id (claude, codex, gemini…) to run a real agent CLI");
-        return;
-    };
+    let Some(provider) = ide_core::needs::variable("OPENIDEA_TEST_AGENT", "agent-account") else { return };
     let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
     a.wait("the providers", |p| p.providers.iter().any(|q| q.id == provider));
     let installed = a.read(|p, _| p.providers.iter().any(|q| q.id == provider && q.installed));
@@ -743,9 +740,9 @@ fn the_composer_completes_sets_the_session_runs_commands_and_queues(cx: &mut Tes
             && p.shell.is_empty()
             && p.entries.get(p.selected.as_deref().unwrap()).is_some_and(|e| {
                 e.len() > before
-                    && e[before..]
-                        .iter()
-                        .any(|e| ide_gpui::ai::agent::timeline::searchable(e).iter().any(|t| t.contains("hi")))
+                    && e[before..].iter().any(|e| {
+                        ide_gpui::ai::agent::conversation::timeline::searchable(e).iter().any(|t| t.contains("hi"))
+                    })
             })
     });
 
@@ -1356,7 +1353,9 @@ fn the_working_row_meters_limits_and_background_tasks_show_what_the_agent_does(c
     assert!(rig::shown(a.cx(), "agent-context") && rig::shown(a.cx(), "agent-cost"));
     assert_eq!(a.task().unwrap().usage.map(|u| (u.used, u.size)), Some((150_000, 200_000)));
     click(a.cx(), "agent-context");
-    a.wait("the breakdown", |p| matches!(p.context, Some(ide_gpui::ai::agent::status::ContextDetails::Loaded(_))));
+    a.wait("the breakdown", |p| {
+        matches!(p.context, Some(ide_gpui::ai::agent::conversation::status::ContextDetails::Loaded(_)))
+    });
     rig::refresh(a.cx());
     assert!(rig::shown(a.cx(), "agent-context-System prompt") && rig::shown(a.cx(), "agent-context-Messages"));
     assert!(!rig::shown(a.cx(), "agent-context-Free space"));
@@ -2029,7 +2028,7 @@ fn a_task_opens_in_an_editor_tab_in_step_with_the_agent_window(cx: &mut TestAppC
     a.update(|p, _, cx| p.select(None, cx));
     rig::right_click(a.cx(), &format!("agent-task-{task}"));
     click(a.cx(), "agent-task-menu-7");
-    let key = ide_gpui::ai::agent::tab::tab_key(&task);
+    let key = ide_gpui::ai::agent::tasks::tab::tab_key(&task);
     let editors = a.rig.ws.read_with(&a.rig.cx, |w, _| w.editors().clone());
     let tab =
         editors.read_with(&a.rig.cx, |e, _| e.extra(&key)).expect("the task's tab").downcast::<AgentPanel>().unwrap();
@@ -2127,7 +2126,7 @@ fn mcp_servers_are_added_tested_approved_and_turned_off_for_a_session(cx: &mut T
     click(a.cx(), "agent-mcp-form-command");
     a.cx().simulate_input("python3");
     click(a.cx(), "agent-mcp-form-args");
-    a.cx().simulate_input(&ide_gpui::ai::agent::mcp::join_args(&[fake]));
+    a.cx().simulate_input(&ide_gpui::ai::agent::settings::mcp::join_args(&[fake]));
     click(a.cx(), "agent-mcp-form-save");
     a.wait("the added server", |p| p.mcp.as_ref().is_some_and(|m| m.form.is_none()));
     let added = a.read(|p, _| p.mcp_servers().iter().find(|s| s.id == "user::fake").cloned()).expect("the server");
@@ -2180,7 +2179,7 @@ fn mcp_servers_are_added_tested_approved_and_turned_off_for_a_session(cx: &mut T
     a.wait("the cleared override", |p| {
         p.task(p.selected.as_deref().unwrap()).is_some_and(|t| t.mcp_overrides.is_empty())
     });
-    let (on, all) = a.read(|p, _| ide_gpui::ai::agent::mcp::session_counts(&p.session_mcp().unwrap()));
+    let (on, all) = a.read(|p, _| ide_gpui::ai::agent::settings::mcp::session_counts(&p.session_mcp().unwrap()));
     assert_eq!((on, a.read(|p, _| p.mcp_button_label())), (all, format!("MCP {all}/{all}")));
 }
 
@@ -2203,7 +2202,7 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
         a.read(|p, _| p.agents.as_ref().unwrap().probes["scripted"].clone()).unwrap().expect("the agent starts");
     assert_eq!((probe.name.as_deref(), probe.version.as_deref()), (Some("fake-acp"), Some("1.2.3")), "{probe:?}");
     assert!(probe.protocol.starts_with("ACP"), "{probe:?}");
-    let summary = ide_gpui::ai::agent::agents::probe_summary(&probe);
+    let summary = ide_gpui::ai::agent::settings::agents::probe_summary(&probe);
     assert!(summary.starts_with("fake-acp 1.2.3 \u{b7} ACP"), "{summary}");
 
     // Add Custom Agent: it joins the composer's picker.
@@ -2215,7 +2214,7 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
     a.cx().simulate_input("python3");
     click(a.cx(), "agent-agents-custom-args");
     let args = [rig::script("fake_acp.py"), log.display().to_string()];
-    a.cx().simulate_input(&ide_gpui::ai::agent::mcp::join_args(&args));
+    a.cx().simulate_input(&ide_gpui::ai::agent::settings::mcp::join_args(&args));
     click(a.cx(), "agent-agents-custom-save");
     a.wait("the custom agent", |p| p.providers.iter().any(|q| q.id == "second-agent" && q.installed));
     let saved = a.read(|p, _| p.providers.iter().find(|q| q.id == "second-agent").cloned()).unwrap();
@@ -2261,7 +2260,7 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
     assert_eq!(missing.program, "/nonexistent/codex");
     rig::refresh(a.cx());
     let status = a.read(|p, _| {
-        ide_gpui::ai::agent::agents::provider_status(p.providers.iter().find(|q| q.id == "codex").unwrap())
+        ide_gpui::ai::agent::settings::agents::provider_status(p.providers.iter().find(|q| q.id == "codex").unwrap())
     });
     assert_eq!(status, "Custom executable");
     configure(&mut a, "codex");
@@ -2520,7 +2519,7 @@ fn a_provider_is_added_tested_chosen_by_an_agent_and_removed(cx: &mut TestAppCon
     let offered = a.read(|p, _| {
         let claude = p.providers.iter().find(|q| q.id == "claude").unwrap();
         let catalog = p.model_providers.as_ref().unwrap().catalog.as_ref().unwrap().as_ref().unwrap();
-        ide_gpui::ai::agent::providers::choices(catalog, claude)
+        ide_gpui::ai::agent::settings::providers::choices(catalog, claude)
     });
     let labels: Vec<&str> = offered.iter().map(|(label, _)| label.as_str()).collect();
     assert_eq!(labels, ["Custom \u{b7} big-model", "Custom \u{b7} small-model"]);
@@ -2721,7 +2720,7 @@ fn skills_are_listed_set_off_installed_and_picked_per_session(cx: &mut TestAppCo
     rig::refresh(a.cx());
     assert!(rig::shown(a.cx(), "agent-skills-install-warnings"));
     click(a.cx(), "agent-skills-install-workspace");
-    assert!(!a.read(|p, _| ide_gpui::ai::agent::skills::can_install(
+    assert!(!a.read(|p, _| ide_gpui::ai::agent::settings::skills::can_install(
         p.skills_page.as_ref().unwrap().install.as_ref().unwrap()
     )));
     click(a.cx(), "agent-skills-install-reviewed");
@@ -2781,7 +2780,7 @@ fn reveal(a: &mut AgentRig, page: &str, selector: &str) {
 fn memory_is_listed_set_off_added_promoted_and_deleted(cx: &mut TestAppContext) {
     use ide_agent::{AgentMemorySource, AgentMemoryState};
     use ide_core::settings::{AgentMemoryMode, AutoMemoryMode};
-    use ide_gpui::ai::agent::memory::entry_key;
+    use ide_gpui::ai::agent::settings::memory::entry_key;
     let mut a = agent_rig(cx, &[("AGENTS.md", b"Use tabs.\n")], false);
     // Claude Code keeps this project's learned notes under the home folder; the rig's home is its own.
     let home = a.rig.dir.path().join("home");
@@ -2905,7 +2904,7 @@ fn memory_is_listed_set_off_added_promoted_and_deleted(cx: &mut TestAppContext) 
 #[gpui_kit::test]
 fn plugins_are_installed_from_a_marketplace_with_consent_and_project_their_servers(cx: &mut TestAppContext) {
     use ide_agent::{AgentPluginCatalog, AgentPluginState};
-    use ide_gpui::ai::agent::memory::entry_key;
+    use ide_gpui::ai::agent::settings::memory::entry_key;
     let mut a = agent_rig(cx, &[], false);
     let market = a.rig.dir.path().join("market");
     let plugin = market.join("plugins/demo");
@@ -2975,7 +2974,9 @@ fn plugins_are_installed_from_a_marketplace_with_consent_and_project_their_serve
     click(a.cx(), "agent-plugins-install-harness-copilot");
     let can = |a: &AgentRig| {
         a.read(|p, _| {
-            ide_gpui::ai::agent::plugins::can_install(p.plugins_page.as_ref().unwrap().install.as_ref().unwrap())
+            ide_gpui::ai::agent::settings::plugins::can_install(
+                p.plugins_page.as_ref().unwrap().install.as_ref().unwrap(),
+            )
         })
     };
     assert!(!can(&a), "not before the server is approved");
@@ -3331,7 +3332,8 @@ fn an_older_list_of_schedules_does_not_replace_a_newer_one(cx: &mut TestAppConte
 /// The pages of Agent Settings read their lists again on every change; an answer from before does not come back.
 #[gpui_kit::test]
 fn an_older_list_of_agent_settings_does_not_replace_a_newer_one(cx: &mut TestAppContext) {
-    use ide_gpui::ai::agent::{Listed, mcp::SettingsTab};
+    use ide_gpui::ai::agent::Listed;
+    use ide_gpui::ai::agent::settings::mcp::SettingsTab;
     let mut a = agent_rig(cx, &[], false);
     a.update(|p, window, cx| p.open_settings(SettingsTab::Plugins, window, cx));
     a.wait("the plugins", |p| p.plugins_page.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_)))));
@@ -3459,7 +3461,8 @@ fn generate_commit_message_asks_the_chosen_provider_directly(cx: &mut TestAppCon
     until(a.cx(), "the saved provider", |_| done.get());
 
     // The page offers the provider's model.
-    use ide_gpui::config::settings::pages::{cmake::current, commit_agent::CommitAgentRow};
+    use ide_gpui::config::settings::pages::build::cmake::current;
+    use ide_gpui::config::settings::pages::vcs::commit_agent::CommitAgentRow;
     let offered = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
             let row = current::<CommitAgentRow>(cx)?;
@@ -3860,12 +3863,12 @@ fn a_running_task_forks_up_to_a_finished_turn(cx: &mut TestAppContext) {
     });
     let running = a.entries().len() - 1;
     let offers = |a: &AgentRig, i: usize| {
-        a.read(|p, _| p.message_actions(i).0.contains(&ide_gpui::ai::agent::replies::MessageAction::Fork))
+        a.read(|p, _| p.message_actions(i).0.contains(&ide_gpui::ai::agent::conversation::replies::MessageAction::Fork))
     };
     assert!(offers(&a, reply));
     assert!(!offers(&a, running), "the running turn has nothing finished to copy");
     a.update(|p, window, cx| {
-        p.message_action(reply, ide_gpui::ai::agent::replies::MessageAction::Fork, window, cx);
+        p.message_action(reply, ide_gpui::ai::agent::conversation::replies::MessageAction::Fork, window, cx);
     });
     a.wait("the fork", |p| p.selected.as_deref().is_some_and(|s| s != task) && p.error.is_none());
     a.wait("its conversation", |p| p.selected.as_ref().is_some_and(|id| p.entries.contains_key(id)));
@@ -4221,7 +4224,7 @@ fn a_running_subagent_shows_its_task_model_and_context(cx: &mut TestAppContext) 
     for part in ["name", "facts"] {
         assert!(rig::shown(a.cx(), &format!("agent-subagent-{part}-{index}")), "{part}");
     }
-    let text = ide_gpui::ai::agent::status::subagent_text(&a.entries()[index], 0.);
+    let text = ide_gpui::ai::agent::conversation::status::subagent_text(&a.entries()[index], 0.);
     assert_eq!((text.name.as_str(), text.kind.as_deref()), ("Find the callers", Some("Explore")));
     assert_eq!(text.facts[0].0, "Haiku 5.5");
     assert_eq!(text.facts.last().unwrap(), &("150k/200k (75%)".to_owned(), 75));
