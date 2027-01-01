@@ -9,7 +9,7 @@ use gpui_kit::{Entity, TestAppContext};
 
 /// `marked` (the caret at `¦`) in an editor on `name`, the focus in it.
 fn open_in(rig: &mut Rig, name: &str, caret: usize) -> Entity<EditorState> {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -84,7 +84,7 @@ fn tab_accepts_the_item_until_its_shortcut_is_removed(cx: &mut TestAppContext) {
     assert!(accepted.contains("alpha"), "{accepted}");
 
     rig.cx.update(|_, cx| {
-        let action = gpui_kit::Action::name(&ide_gpui::lsp::ChooseLookupItemReplace).into();
+        let action = gpui_kit::Action::name(&ide_gpui::code::lsp::ChooseLookupItemReplace).into();
         cx.bind_keys([gpui_kit::KeyBinding::new("tab", gpui_kit::Unbind(action), Some("Input && mode == editor"))]);
         state.update(cx, |_, cx| cx.notify());
     });

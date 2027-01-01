@@ -309,7 +309,7 @@ fn complete_current_statement_inserts_the_selected_item_first(cx: &mut TestAppCo
     let (mut rig, state) = typing_rig(cx);
     rig.cx.simulate_keystrokes(". a l");
     menu_for(&mut rig, &state, ".al");
-    rig.cx.dispatch_action(ide_gpui::actions::CompleteStatement);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::CompleteStatement);
     rig.cx.run_until_parked();
     let text = state.read_with(&rig.cx, |s, _| s.text().to_string());
     assert!(text.ends_with(".alpha\n"), "{text:?}");
@@ -363,7 +363,7 @@ fn a_name_accepted_in_a_plain_python_string_makes_it_an_f_string(cx: &mut TestAp
 fn the_overload_picked_in_parameter_info_stays_while_the_call_is_typed(cx: &mut TestAppContext) {
     let (previous, next) = if cfg!(target_os = "macos") { ("alt-up", "alt-down") } else { ("ctrl-up", "ctrl-down") };
     let (mut rig, state) = typing_rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let shows = |rig: &mut common::Rig, label: &'static str| {
         let v = view.clone();

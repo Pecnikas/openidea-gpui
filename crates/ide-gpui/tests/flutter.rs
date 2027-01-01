@@ -4,10 +4,10 @@ mod common;
 // The tests that run the fake flutter script are Unix only.
 #[cfg(unix)]
 use gpui_kit::{AppContext as _, TestAppContext};
-use ide_gpui::flutter::{self, Command, Machine};
 #[cfg(unix)]
-use ide_gpui::run::Run;
-use ide_gpui::{launch, runtypes};
+use ide_gpui::exec::run::Run;
+use ide_gpui::lang::mobile::flutter::{self, Command, Machine};
+use ide_gpui::{exec::launch, exec::runtypes};
 use ide_run::RunConfig;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -367,7 +367,7 @@ fn chooser_persists_the_device_and_run_renders_machine_output_and_reloads(cx: &m
 #[cfg(unix)]
 #[gpui_kit::test]
 fn dart_server_publishes_widgets_and_edits_properties_at_the_caret(cx: &mut TestAppContext) {
-    use ide_gpui::workspace::ToolId;
+    use ide_gpui::shell::workspace::ToolId;
     let mut rig = common::rig_prepared(
         cx,
         &[

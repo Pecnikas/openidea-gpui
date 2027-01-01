@@ -6,8 +6,8 @@ mod common;
 use common::Rig;
 use gpui_kit::component::input::{EditorState, Position};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use ide_gpui::decor::MarkKind;
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::edit::paint::decor::MarkKind;
 use std::time::Duration;
 
 const COMPOSE: &[u8] = b"services:
@@ -43,14 +43,14 @@ fn open_at(rig: &mut Rig, at: Position) -> (Entity<DocView>, Entity<EditorState>
 }
 
 fn caret_line(state: &Entity<EditorState>, cx: &VisualTestContext) -> u32 {
-    state.read_with(cx, |s, _| ide_gpui::lsp::pos_at(s.text(), s.cursor()).line)
+    state.read_with(cx, |s, _| ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line)
 }
 
 #[gpui_kit::test]
 fn a_service_reference_goes_to_its_declaration_and_completes_from_the_services(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[("docker-compose.yml", COMPOSE)]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
 
     let (_, state) = open_at(&mut rig, Position::new(4, 9));
     rig.cx.dispatch_action(gpui_kit::component::input::GoToDefinition);
@@ -84,7 +84,7 @@ fn the_gutter_runs_every_service_or_one(cx: &mut TestAppContext) {
     });
     let title = |row: u32, rig: &Rig| {
         view.read_with(&rig.cx, |v, _| match v.decor.marks.nth(row, 0).map(|m| m.kind) {
-            Some(MarkKind::Run(t)) => Some(ide_gpui::targets::title(&t)),
+            Some(MarkKind::Run(t)) => Some(ide_gpui::exec::targets::title(&t)),
             _ => None,
         })
     };

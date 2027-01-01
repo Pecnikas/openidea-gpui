@@ -47,7 +47,7 @@ flowchart TB
 
 | Layer             | Where             | Role                                                                                                                                                                                              |
 | ----------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| App               | `crates/ide-gpui` | Rendering, interaction and editor state: GPUI windows, one module per feature in `src/`, actions and keymap, `theme.rs`. Calls the host and the feature crates directly.                          |
+| App               | `crates/ide-gpui` | Rendering, interaction and editor state: GPUI windows, one module per feature in the area folders of `src/`, actions and keymap, `theme.rs`. Calls the host and the feature crates directly.                          |
 | Host              | `crates/ide-host` | The IDE backend without a UI toolkit: projects per window, settings, terminals, processes, trust, plugins, MCP, and `ops/` — the implementations that both the app and `openidea-server` call.      |
 | Feature crates    | `crates/ide-*`    | One domain each (LSP, DAP, index, git, search, run, database…). They depend on `ide-core` and never on each other's internals. See [Crates](/en/contribute/architecture/crates).                  |
 | Shared vocabulary | `crates/ide-core` | Ids, text coordinates, `IdeError`, `IdeEvent`, settings types — anything that crosses a crate boundary.                                                                                           |

@@ -5,7 +5,7 @@ mod common;
 
 use common::{Rig, rig_fake_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::time::Duration;
 
 /// The fake server under gopls' name, `ask.fk` open and its Ask First action started.
@@ -16,7 +16,7 @@ fn asking(cx: &mut TestAppContext) -> (Rig, Entity<DocView>) {
         let text = std::fs::read_to_string(&file).unwrap().replace("\"fake-ls\"", "\"gopls\"");
         std::fs::write(file, text).unwrap();
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("ask.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
