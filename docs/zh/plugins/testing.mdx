@@ -33,7 +33,7 @@ mod tests {
 - 记录插件做过的事：`notifications()`、`status_items()`、`storage()`、`subscriptions()`、`tasks()`、`fetches()`、`logs()`、`diagnostics()`、打开的位置、终端、运行目标；
 - 可以预设应答：选择器和输入框用 `answer_next_prompt`，HTTP 响应用 `on_fetch`，程序输出用 `on_process`。
 
-完整列表见 SDK 的 `cargo doc`（[`src/mock.rs`](https://github.com/l0ng-ai/openidea/blob/main/sdk/rust/openidea-plugin/src/mock.rs)）。[官方插件](/zh/plugins/examples) 都有原生测试可以参考。
+完整列表见 SDK 的 `cargo doc`（[`src/mock.rs`](https://github.com/Pecnikas/openidea-gpui/blob/main/sdk/rust/openidea-plugin/src/mock.rs)）。[官方插件](/zh/plugins/examples) 都有原生测试可以参考。
 
 ## 校验插件包
 
@@ -57,8 +57,7 @@ openidea-plugin check acme.tools-1.0.0.oiplugin
 
 - `host::log(level, message)` 写入 IDE 日志，并标上插件 id。
 - `eprintln!` 的输出同样会写进日志，panic 的信息会随崩溃一起显示。
-- 只有以 `RUST_LOG=info,ide_plugin=trace` 启动 IDE 时才会写入 debug 和 trace 级别的日志。
-- 用 **帮助 › 在访达中显示日志**（macOS）、**在资源管理器中显示日志**（Windows）或 **在文件管理器中显示日志**（Linux）打开日志目录。
+- 日志写到标准输出，默认只有错误。在终端中用 `RUST_LOG=info,ide_plugin=trace` 启动 IDE，可以看到插件的全部日志。
 
 需要给用户看的输出，请改用输出通道（`host::output_append`，API 1.4）或通知。
 

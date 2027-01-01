@@ -1,30 +1,25 @@
 ---
 title: "发布到市场"
-description: "默认插件市场如何构建，官方插件与社区插件的区别，以及如何通过社区登记仓库上架你的插件。"
+description: "默认插件市场如何构建，官方插件与社区插件的区别，以及如何签名并发布你自己的插件。"
 ---
 
-IDE 默认的插件市场是最新 OpenIDEA release 附带的 `plugins-index.json`。用户在 **设置 › 插件 › 插件市场** 中浏览、按分类筛选，一键安装。其中有两类插件：
+IDE 默认的插件市场是最新 OpenIDEA release 附带的 `plugins-index.json`。用户在 **设置 › 插件 › 插件市场** 中浏览、按分类筛选，一键安装。其中列出的是官方插件。
 
-|            | 官方插件                                                                                              | 社区插件                                                                         |
-| ---------- | ----------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| id         | `openidea.*`                                                                                          | 作者自己的发布者前缀，例如 `alice.*`                                             |
-| 源码       | OpenIDEA 仓库的 [`plugins/official/`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official) | 作者自己的仓库                                                                   |
-| 构建与签名 | OpenIDEA 发布流程，使用官方密钥                                                                       | 作者本人，使用自己的密钥                                                         |
-| 上架方式   | 随每个版本发布                                                                                        | 登记仓库 [l0ng-ai/openidea-plugins](https://github.com/l0ng-ai/openidea-plugins) |
-| 定位       | 插件 API 的示例，随 API 演进保持可用                                                                  | 面向实际使用的插件                                                               |
+|            | 官方插件 | 社区插件 |
+| --- | --- | --- |
+| id | `openidea.*` | 作者自己的发布者前缀，例如 `alice.*` |
+| 源码 | OpenIDEA 仓库的 [`plugins/official/`](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official) | 作者自己的仓库 |
+| 构建与签名 | OpenIDEA 发布流程，使用官方密钥 | 作者本人，使用自己的密钥 |
+| 安装来源 | 默认插件市场 | 插件包文件，或作者自建的插件市场 |
+| 定位 | 插件 API 的示例，随 API 演进保持可用 | 面向实际使用的插件 |
 
-新的官方插件需要先开 issue 提议，它们要么满足通用需求，要么演示 API 的某一部分。如果一个插件需要新的扩展点，扩展点以单独的 pull request 提交到 OpenIDEA 仓库，插件本身则提交到登记仓库。
+本项目目前没有社区插件的登记仓库，所以默认插件市场不包含社区插件。
 
-## 社区索引如何到达用户
+新的官方插件需要先开 issue 提议，它们要么满足通用需求，要么演示 API 的某一部分。如果一个插件需要新的扩展点，扩展点以单独的 pull request 提交到 OpenIDEA 仓库，插件本身留在作者那里。
 
-1. 你在登记仓库开 pull request，新增或更新插件。
-2. 登记仓库的 CI 下载插件包、校验 SHA-256、用最新的 OpenIDEA release 运行 `openidea-plugin check`、用你的发布者公钥验证签名，然后发布它自己的 `index.json`。
-3. OpenIDEA 的 `plugins-index.yml` 工作流在一小时内把它合并进 release 的 `plugins-index.json`。
-4. IDE 每天读取一次索引（也可以在 **设置 › 插件** 的齿轮菜单中点 **重新扫描插件** 立即读取），并为每个插件提供它能加载的最新版本。
+IDE 每天读取一次索引（也可以在 **设置 › 插件** 的齿轮菜单中点 **重新扫描插件** 立即读取），并为每个插件提供它能加载的最新版本。索引会列出每个包的 `[[depends]]`，因此插件会与它所需的插件一起安装：安装页面分别列出每个插件的权限；只要其中一个缺失或安装失败，就不会安装任何插件。
 
-索引会列出每个包的 `[[depends]]`，因此插件会与它所需的插件一起安装：安装页面分别列出每个插件的权限；只要其中一个缺失或安装失败，就不会安装任何插件。
-
-## 上架插件
+## 发布插件
 
 <Steps>
   <Step title="准备工具和密钥">
@@ -54,40 +49,17 @@ IDE 默认的插件市场是最新 OpenIDEA release 附带的 `plugins-index.jso
     ```
 
   </Step>
-  <Step title="向登记仓库提交 pull request">
-    第一次需要在 `publishers/alice.toml` 中添加发布者：
-
-    ```toml
-    name = "Alice"
-    owners = ["alice"]                 # GitHub accounts that may change these entries
-    keys = ["<public key>"]            # add new keys here; older ones stay valid
-    revoked-keys = []                  # keys whose packages must no longer install
-    ```
-
-    再在 `plugins/alice.arthas.toml` 中添加插件：
-
-    ```toml
-    repository = "https://github.com/alice/openidea-arthas"
-
-    [[versions]]
-    version = "0.1.0"
-    package = "https://github.com/alice/openidea-arthas/releases/download/v0.1.0/alice.arthas-0.1.0.oiplugin"
-    sha256 = "<sha-256 of the package file>"
-    ```
-
+  <Step title="告诉用户如何安装">
+    用户下载插件包，然后执行 **从磁盘安装插件…**。如果还想提供更新，把插件包列入[自建市场](/zh/plugins/publishing/self-hosted)。
   </Step>
 </Steps>
 
-发布新版本就是再开一个 pull request，增加一个 `[[versions]]` 表。旧 IDE 还需要的旧版本请保留：每个版本都记录了它所需的插件 API，IDE 会安装它能加载的最新版本。索引对每种 API 要求只保留最新的一个版本。删除插件文件即下架，已安装的副本仍能继续使用。
-
-这些文件格式和规则以登记仓库的 [README](https://github.com/l0ng-ai/openidea-plugins#readme) 为准，规则摘要见 [审核规则与安全](/zh/plugins/publishing/policy)。
-
 ## 为项目推荐
 
-登记条目最多可以写八项，让插件出现在**为当前项目推荐**中。把 `suggest` 列表写在 `[[versions]]` 表之前：
+索引中插件的条目最多可以写八项，让插件出现在**为当前项目推荐**中，写在 `suggest` 列表里：
 
-```toml
-suggest = ["pom.xml", "config/routes.rb", "*.pio"]
+```json
+"suggest": ["pom.xml", "config/routes.rb", "*.pio"]
 ```
 
 - 相对于项目的路径：匹配这个确切的文件或文件夹。
@@ -119,7 +91,7 @@ suggest = ["pom.xml", "config/routes.rb", "*.pio"]
 
 ## 截图
 
-在 `plugin.toml` 中用 `[[screenshots]]` 添加最多五张截图，让用户在安装前看到插件的样子。图片随插件包发布，登记仓库生成索引时会发布它们的副本。见[清单参考](/zh/plugins/manifest#截图)。
+在 `plugin.toml` 中用 `[[screenshots]]` 添加最多五张截图，让用户在安装前看到插件的样子。图片随插件包发布，`openidea-plugin index` 会把它们的副本发布在索引旁边。见[清单参考](/zh/plugins/manifest#截图)。
 
 ## 用户如何收到更新
 

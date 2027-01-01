@@ -498,3 +498,34 @@ async fn a_restricted_project_restricts_the_workspace_it_is_in() {
 
     host.shutdown().await;
 }
+
+/// Every command the server answers, with the trust class it declares, against the checked-in list
+/// (`tests/command_trust.txt`). A command that is added, removed or given another class fails here until
+/// the list says the same, so a class is never changed without a line in a diff that somebody reviews.
+/// `OPENIDEA_UPDATE_COMMAND_TRUST=1` rewrites the list.
+#[test]
+fn every_command_declares_the_trust_class_of_the_checked_in_list() {
+    let dispatcher = ide_host::rpc::Dispatcher::standard();
+    let mut declared = String::new();
+    for command in dispatcher.commands() {
+        let class = match dispatcher.trust(command).expect("a listed command has a trust class") {
+            TrustClass::Always => "always",
+            TrustClass::OutsideRestricted => "outside_restricted",
+            TrustClass::Trusted => "trusted",
+        };
+        declared.push_str(&format!("{command} {class}\n"));
+    }
+    let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/command_trust.txt");
+    if std::env::var_os("OPENIDEA_UPDATE_COMMAND_TRUST").is_some() {
+        std::fs::write(&list, &declared).unwrap();
+    }
+    let expected = std::fs::read_to_string(&list).unwrap().replace("\r\n", "\n");
+    let lines = |text: &str| text.lines().map(str::to_owned).collect::<std::collections::BTreeSet<_>>();
+    let (declared, expected) = (lines(&declared), lines(&expected));
+    let only_declared: Vec<_> = declared.difference(&expected).collect();
+    let only_listed: Vec<_> = expected.difference(&declared).collect();
+    assert!(
+        only_declared.is_empty() && only_listed.is_empty(),
+        "commands and tests/command_trust.txt differ.\ndeclared, not listed: {only_declared:#?}\nlisted, not declared: {only_listed:#?}"
+    );
+}

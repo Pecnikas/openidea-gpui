@@ -1,7 +1,22 @@
 use super::*;
+use super::{classfile, incremental, javac, model};
 use crate::BuildModel;
+use crate::compile::{BuildEvent, BuildKind, BuildPlan, BuildSystem, maven_build_step};
+use crate::jbuild::build::{class_paths, compile_dependencies, launch_projects, state_path, state_path_of};
+use crate::jbuild::incremental::SetState;
+use crate::jbuild::model::{CompilerConfig, ProjectModel, ReactorModel, ResourceRoot, SourceSet};
+use crate::jbuild::options::{compile_source, explicit_encoding_arg, javac_options, resolve_generated};
+use crate::jbuild::outputs::{MAVEN_RESOURCES, ResourceOutputs, resource_outputs};
+use crate::jbuild::reactors::Nesting;
+use crate::jbuild::sources::{ant_match, java_sources, subdir};
+use crate::maven;
+use ide_core::error::ErrorKind;
+use ide_core::{CancellationToken, IdeResult, Pos, Severity};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex as StdMutex;
+use std::sync::{Arc, Mutex};
 
 const JAR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../toolkits/java/java-build/openidea-java-build.jar");
 
