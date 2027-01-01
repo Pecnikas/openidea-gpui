@@ -3202,6 +3202,7 @@
   "Value must not be empty": "Значение не должно быть пустым",
   "Show component usages": "Показать использования компонента",
   "The language server did not accept the answers": "Языковой сервер не принял ответы",
+  "Variables › Mutable variable": "Переменные › Изменяемая переменная",
   "Variables › Reassigned local variable": "Переменные › Переприсвоенная локальная переменная",
   "A quick list opens from Search Everywhere, or with the shortcut you give it in Keymap.": "Быстрый список открывается из «Искать везде» или сочетанием клавиш, заданным в разделе «Сочетания клавиш».",
   "Add Separator": "Добавить разделитель",
@@ -4907,5 +4908,16 @@
   "No documentation is published for {dependency}": "Для {dependency} нет опубликованной документации",
   "No sources are published for {dependency}": "Для {dependency} нет опубликованного исходного кода",
   "VM options": "Параметры VM",
-  "Where Reformat Code wraps Java, and the editor's right margin. 0 uses the General value, which java-analyzer ignores; a width in .editorconfig comes first there.": "Где «Переформатировать код» переносит строки Java, и правая граница в редакторе. 0 — значение из общих настроек, которое java-analyzer не учитывает; ширина из .editorconfig для него важнее."
+  "Where Reformat Code wraps Java, and the editor's right margin. 0 uses the General value, which java-analyzer ignores; a width in .editorconfig comes first there.": "Где «Переформатировать код» переносит строки Java, и правая граница в редакторе. 0 — значение из общих настроек, которое java-analyzer не учитывает; ширина из .editorconfig для него важнее.",
+  "Passed to the external tool, e.g. --all-targets -- -W clippy::pedantic": "Передаются внешнему инструменту, например --all-targets -- -W clippy::pedantic",
+  "Test runner": "Средство запуска тестов",
+  "Runs the tests of the gutter and Rerun Failed Tests. Doctests always run with cargo test.": "Запускает тесты со значков редактора и «Перезапустить упавшие тесты». Тесты документации всегда запускает cargo test.",
+  "Types in method chains": "Типы в цепочках вызовов",
+  "Names after closing braces": "Имена после закрывающих скобок",
+  "Return types of all closures": "Типы результата всех замыканий",
+  "Captures of closures": "Захваты замыканий",
+  "Elided lifetimes": "Опущенные времена жизни",
+  "Implicit borrows and dereferences": "Неявные заимствования и разыменования",
+  "Binding modes of patterns": "Режимы связывания в образцах",
+  "Values of enum variants": "Значения вариантов перечислений"
 }

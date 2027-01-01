@@ -114,6 +114,10 @@ fn clippy_chosen_with_extra_arguments_reports_its_lint_on_save_and_alt_enter_app
         s.code_action_menu_state().items.iter().map(|i| i.action.title.clone()).collect::<Vec<_>>()
     });
     println!("actions: {titles:?}");
+    // The server's fix comes first; the lint can be suppressed or looked up.
+    let own = ["Suppress 'clippy::len_zero' for function 'main'", "Open documentation of 'clippy::len_zero'"];
+    let at = |title: &str| titles.iter().position(|t| t == title);
+    assert!(own.iter().all(|title| at(title) > fix(&mut rig.cx)), "{titles:?}");
     for _ in 0..fix(&mut rig.cx).unwrap() {
         rig.cx.simulate_keystrokes("down");
     }

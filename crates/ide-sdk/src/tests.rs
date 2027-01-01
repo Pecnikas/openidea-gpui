@@ -1103,6 +1103,26 @@ fn rust_analyzer_check_command_and_toolchain() {
 }
 
 #[test]
+fn rust_analyzer_gets_the_inlay_hints_that_are_not_at_their_default() {
+    let tmp = tempfile::tempdir().unwrap();
+    let options = |s: &Settings| {
+        let mut cfg = server("rust-analyzer");
+        configure_server(&mut cfg, tmp.path(), tmp.path(), s);
+        cfg.initialization_options.map(|o| serde_json::to_value(o).unwrap()).unwrap_or_default()
+    };
+    let mut s = Settings::default();
+    assert!(options(&s).get("inlayHints").is_none(), "the server's defaults");
+    s.languages.rust.inlay_hints.chaining = false;
+    s.languages.rust.inlay_hints.lifetimes = true;
+    s.languages.rust.inlay_hints.closure_return_types = true;
+    let hints = options(&s)["inlayHints"].clone();
+    assert_eq!(hints["chainingHints"], serde_json::json!({ "enable": false }));
+    assert_eq!(hints["lifetimeElisionHints"]["enable"], "skip_trivial");
+    assert_eq!(hints["closureReturnTypeHints"]["enable"], "always");
+    assert_eq!(hints.as_object().unwrap().len(), 3);
+}
+
+#[test]
 fn rust_analyzer_gets_quoted_check_arguments_whole_and_the_release_profile() {
     let tmp = tempfile::tempdir().unwrap();
     let mut s = Settings::default();

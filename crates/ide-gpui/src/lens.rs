@@ -595,7 +595,8 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
                     server: vec![lens],
                 });
             }
-            rows.sort_by_key(|r| (r.anchor, r.at.line));
+            // The lens of a documentation example follows those of the declaration it belongs to.
+            rows.sort_by_key(|r| (r.anchor, std::cmp::Reverse(r.at.line)));
             if *v.lens.rows.borrow() != rows {
                 *v.lens.rows.borrow_mut() = rows;
                 v.state.update(cx, |s, cx| s.refresh_spacers(cx));
@@ -656,8 +657,12 @@ pub fn paint(view: &DocView, cx: &App) -> impl IntoElement {
                 })
                 .collect();
             window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
+                let (mut x, mut line) = (px(0.), None);
                 for (i, row, origin) in spots {
-                    let mut x = origin.x;
+                    // Rows above one line share it.
+                    if line.replace(row.anchor) != Some(row.anchor) {
+                        x = origin.x;
+                    }
                     let own = [
                         (row.usages.map(usages_label), Part::Usages),
                         (row.inheritors.clone(), Part::Inheritors),
