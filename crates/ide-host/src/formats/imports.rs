@@ -46,11 +46,10 @@ impl<'f> Imports<'f> {
 
     /// The text as it is in the editor, or on disk.
     pub fn read(&self, path: &Path) -> Option<String> {
-        if let Some(text) = self.formats.documents.text_of(path) {
-            return Some(text);
-        }
-        let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES);
-        small.then(|| std::fs::read_to_string(path).ok()).flatten()
+        super::files::read_with(&self.formats.documents, path, || {
+            let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES);
+            small.then(|| std::fs::read_to_string(path).ok()).flatten()
+        })
     }
 
     /// The files of the project whose path `accepts` takes.

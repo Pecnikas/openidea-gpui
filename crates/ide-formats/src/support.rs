@@ -113,7 +113,8 @@ pub trait Support: Sync {
     fn release(&self) {}
 }
 
-/// A place in a file. `file`: its path and text, `None` for the file asked about.
+/// A place in a file. `file`: its path and text, `None` for the file asked about. The text is the one that
+/// [`Context::read`] or [`crate::Files::read`] gave, with `\n` line ends like the text of an editor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub file: Option<(PathBuf, String)>,
