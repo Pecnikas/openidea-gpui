@@ -7,7 +7,7 @@ use ide_db::{CellValue, ConsoleId, DataSource, DbDriver, DbManager, DbOptions, D
 const SCHEMAS: [&str; 2] = ["oi_bin_meta", "oi_数据"];
 
 fn server() -> Option<(String, u16, String, String)> {
-    let v = std::env::var("OPENIDEA_TEST_MYSQL").ok()?;
+    let v = ide_core::needs::variable("OPENIDEA_TEST_MYSQL", "mysql")?;
     let mut it = v.splitn(4, ':');
     Some((it.next()?.into(), it.next()?.parse().ok()?, it.next()?.into(), it.next().unwrap_or("").into()))
 }
@@ -31,6 +31,20 @@ async fn manager(tmp: &tempfile::TempDir, startup_script: &str) -> Option<DbMana
     .unwrap();
     db.set_password("m", Some(password), false).await.unwrap();
     Some(db)
+}
+
+/// What `count` reads once it is 0, or after two seconds: the server stops a cancelled statement a moment after it
+/// has answered the cancel.
+async fn count_falls_to_zero(pool: &ide_db::Pool, count: &str) -> IdeResult<String> {
+    let mut left = String::new();
+    for _ in 0..40 {
+        left = pool.rows(count, 1).await?[0][0].clone().unwrap_or_default();
+        if left == "0" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    Ok(left)
 }
 
 async fn create_schemas(db: &DbManager) {
@@ -246,6 +260,7 @@ async fn dumps_and_restores_with_the_client_tools() -> IdeResult<()> {
     let (Some(dump), Some(client)) =
         (find_installs(DbTool::Mysqldump).into_iter().next(), find_installs(DbTool::Mysql).into_iter().next())
     else {
+        ide_core::needs::skipped("mysql-client", "mysqldump or mysql is not installed");
         return Ok(());
     };
     let c = CancellationToken::new();
@@ -646,8 +661,11 @@ async fn cancelling_with_every_pool_slot_held_returns_promptly() -> IdeResult<()
     let cancel_at = cancel_at.expect("the slow statement reached MySQL before cancellation");
     assert!(cancel_at.elapsed() < Duration::from_secs(4), "cancel waited {:?} for a pool slot", cancel_at.elapsed());
     assert_eq!(outcome.unwrap_err().kind, ErrorKind::Cancelled);
-    let active = monitor.rows(&activity, 1).await?;
-    assert_eq!(active, [[Some("0".into())]]);
+    assert_eq!(
+        count_falls_to_zero(&monitor, &activity).await?,
+        "0",
+        "the cancelled statement still runs on the server"
+    );
     Ok(())
 }
 

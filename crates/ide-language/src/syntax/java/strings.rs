@@ -122,7 +122,7 @@ static UNSAFE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\\u+(?:00(?:22|5c|0[9a-d]|1[c-f]|20)|1680|20(?:0[0-689a]|2[89]|5f)|3000)|\\[0-7]{1,2}(?:\\\n)+(?:[0-7]|\\u+003[0-7])",
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 
 fn slice<'a>(text: &'a str, node: Node) -> &'a str {

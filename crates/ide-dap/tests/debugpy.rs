@@ -27,9 +27,7 @@ async fn wait(events: &Mutex<Vec<IdeEvent>>, pred: impl Fn(&DebugEvent) -> bool)
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs python3 with debugpy installed"]
 async fn debugpy_end_to_end() {
-    let ok = std::process::Command::new("python3").args(["-m", "debugpy", "--version"]).output();
-    if !ok.is_ok_and(|o| o.status.success()) {
-        eprintln!("debugpy not installed; skipping");
+    if !ide_core::needs::works("debugpy", "python3", &["-m", "debugpy", "--version"]) {
         return;
     }
     let dir = std::env::temp_dir().join(format!("openidea-dap-{}", std::process::id()));

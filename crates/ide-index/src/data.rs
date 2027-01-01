@@ -1140,8 +1140,9 @@ impl IndexData {
         }
         // An atomic save often removes just one temporary path. Compare components
         // once per file instead of hashing every ancestor up to the filesystem root.
-        if dirs.len() == 1 {
-            let dir = dirs.iter().next().unwrap();
+        if dirs.len() == 1
+            && let Some(dir) = dirs.iter().next()
+        {
             self.by_path.keys().filter(|p| p.starts_with(dir)).map(|p| p.to_path_buf()).collect()
         } else {
             let shortest = shortest_len(dirs);

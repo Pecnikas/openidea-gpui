@@ -115,8 +115,11 @@ fn golangci_lint_issues_reach_problems_and_nolint_silences_them(cx: &mut TestApp
     let row = text.lines().position(|l| l.contains("errors.New")).unwrap() as u32;
     let at = ide_core::Range::new(ide_core::Pos::new(row, 3), ide_core::Pos::new(row, 3));
     let actions = ide_gpui::golint::suppress_actions(&file, &text, at, None);
-    assert_eq!(actions.len(), 1, "{:?}", actions.iter().map(|a| &a.title).collect::<Vec<_>>());
-    let Some(ide_core::FileEdit::Edit { edits, .. }) = actions[0].edit.as_ref().map(|e| e.files[0].clone()) else {
+    // Other linters report the same line; each has its own action.
+    let titles: Vec<&str> = actions.iter().map(|a| a.title.as_str()).collect();
+    let errcheck = titles.iter().position(|t| *t == "Suppress 'errcheck' for this line with //nolint");
+    let errcheck = &actions[errcheck.unwrap_or_else(|| panic!("{titles:?}"))];
+    let Some(ide_core::FileEdit::Edit { edits, .. }) = errcheck.edit.as_ref().map(|e| e.files[0].clone()) else {
         panic!()
     };
     assert_eq!(edits[0].new_text, " //nolint:errcheck");
