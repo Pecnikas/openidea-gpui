@@ -348,6 +348,31 @@ fn copy_symlink(from: &Path, to: &Path, before: &mut dyn FnMut(&Path) -> IdeResu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_folder_is_not_copied_into_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        fs::create_dir_all(source.join("inner")).unwrap();
+        fs::write(source.join("inner/file"), "kept").unwrap();
+        let refused = |to: PathBuf| {
+            let error = copy(&source, &to).unwrap_err();
+            assert!(error.message.contains("into itself"), "{error}");
+            assert!(!exists(&to), "{} was started", to.display());
+        };
+        refused(source.join("copy"));
+        refused(source.join("inner/copy"));
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&source, &link).unwrap();
+            refused(link.join("copy"));
+        }
+        // Beside it, under a name that starts like its own, is another place.
+        copy(&source, &dir.path().join("source-copy")).unwrap();
+        assert_eq!(fs::read(dir.path().join("source-copy/inner/file")).unwrap(), b"kept");
+    }
 
     #[test]
     fn a_folder_the_trash_refuses_is_kept() {

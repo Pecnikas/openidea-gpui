@@ -3,6 +3,8 @@
 //! Indexing never blocks the UI: queries answer from whatever is indexed so far
 //! and `IdeEvent::IndexState` tells the UI when it is complete ("dumb mode").
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 use ide_core::{IdeResult, MatchIndices, Range, SharedSink, Subtrees, SymbolKind};
 use ide_language::{LanguageRegistry, Syntax};
 use parking_lot::Mutex;
