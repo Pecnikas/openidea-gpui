@@ -1,7 +1,7 @@
 //! Which git executable each window's repositories run. Its own test binary: the default
 //! executable (global settings) is process-wide.
 #![cfg(unix)]
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops};
 use std::path::Path;

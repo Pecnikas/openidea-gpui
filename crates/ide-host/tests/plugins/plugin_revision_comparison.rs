@@ -1,5 +1,5 @@
 //! A plugin opens a comparison of two revisions through a real sandboxed component.
-mod common;
+use crate::common;
 
 use ide_host::plugins::{CommandAnswer, Consent, HostWorkspace, PluginEvent, PluginHost, WindowRequest};
 use ide_host::{Host, HostConfig};

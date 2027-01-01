@@ -1,5 +1,5 @@
 //! Indexed names use the same preview/apply/undo commands as language-server refactorings.
-mod common;
+use crate::common;
 
 use ide_core::{IdeEvent, Pos, RequestId, error::ErrorKind};
 use ide_host::{

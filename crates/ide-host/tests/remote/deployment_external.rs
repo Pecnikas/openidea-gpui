@@ -1,7 +1,7 @@
 //! Automatic upload set to Always: files other programs change below an open project reach the
 //! default deployment server through the project's watcher.
 
-mod common;
+use crate::common;
 
 use ide_host::Host;
 use ide_workspace::settings::SettingsScope;

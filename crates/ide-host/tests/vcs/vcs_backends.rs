@@ -1,7 +1,7 @@
 //! A version control system besides Git plugs in through `BackendProvider`, the way
 //! Perforce and Subversion do: an in-memory fake here, so nothing but `git` has to be
 //! installed.
-mod common;
+use crate::common;
 
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_host::{

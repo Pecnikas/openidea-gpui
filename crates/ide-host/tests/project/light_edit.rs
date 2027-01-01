@@ -1,6 +1,6 @@
 //! LightEdit: a window editing loose files without a project.
 
-mod common;
+use crate::common;
 
 use ide_core::{ChangeSet, Pos, Range, SymbolKind, TextChange};
 use ide_host::{Host, catalogue::TrustClass, ops};

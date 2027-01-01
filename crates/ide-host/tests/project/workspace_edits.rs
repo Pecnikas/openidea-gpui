@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use ide_core::{IdeEvent, SharedSink, WorkspaceEdit, error::ErrorKind};
 use ide_host::{Host, HostConfig, ops};

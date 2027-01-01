@@ -1,7 +1,7 @@
 //! groovy-language-server's classpath leaves out the folders External Libraries leaves out, and a
 //! running server gets the new classpath when an exclusion changes, without a restart.
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, HostConfig, ops};
 use ide_jsonrpc::{Handler, Peer};

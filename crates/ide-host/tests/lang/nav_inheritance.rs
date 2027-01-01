@@ -3,7 +3,7 @@
 //! written in its source, so the UI can compute inheritance gutter markers without a
 //! language server's type-hierarchy provider.
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops};
 use std::path::PathBuf;

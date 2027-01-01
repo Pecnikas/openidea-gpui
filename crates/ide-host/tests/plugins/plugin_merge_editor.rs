@@ -1,6 +1,6 @@
 //! API 1.26 merge editors: `[[contributes.mergeEditor]]` and `vcs.mark-resolved`, through the
 //! `test.merge-editor` fixture on a real Git conflict.
-mod common;
+use crate::common;
 
 use ide_core::ipc_path::to_ipc;
 use ide_host::plugins::commands::plugin_run_command;

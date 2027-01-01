@@ -1,6 +1,6 @@
 //! Replace in Files with the results of a search made before the file changed (#12591).
 
-mod common;
+use crate::common;
 
 use ide_core::{Pos, RequestId};
 use ide_host::{Host, ops};

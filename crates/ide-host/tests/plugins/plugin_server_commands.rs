@@ -1,7 +1,7 @@
 //! `[[contributes.serverCommands]]` (plugin API 1.9): a command a language server hands to the
 //! client runs the plugin command that claims it. The fixture's command sends its argument
 //! back to the server (`mock/ran`), through the real component runtime and `language-servers`.
-mod common;
+use crate::common;
 
 use ide_host::plugins::{Consent, HostWorkspace, PluginHost, set_editor_providers};
 use ide_host::{Host, HostConfig, ops};

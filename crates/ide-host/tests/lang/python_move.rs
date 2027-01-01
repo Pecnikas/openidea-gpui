@@ -1,7 +1,7 @@
 //! Python Move through the commands the app calls, on real files: each moved project is run with
 //! Python before and after, and must print the same. `#[ignore]`d: it needs `python3` on `PATH`.
 
-mod common;
+use crate::common;
 
 use ide_core::{ChangeSet, IdeEvent, RequestId, SharedSink, TextChange};
 use ide_host::{Host, HostConfig, ops};

@@ -1,7 +1,7 @@
 //! End-to-end WASM fixture test for API 1.24 `run.refresh-configurations(project)`:
 //! re-entrancy rejection inside `execution_configurations`, async refresh without
 //! command deadlock, `ops::run::configs` + `run_detection()` update, and unrelated-project no-op.
-mod common;
+use crate::common;
 
 use ide_core::ipc_path::to_ipc;
 use ide_host::ops;

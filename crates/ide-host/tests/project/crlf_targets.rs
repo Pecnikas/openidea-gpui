@@ -1,6 +1,6 @@
 //! Places in other files are the same whatever line ends either file has, also in unsaved text.
 
-mod common;
+use crate::common;
 
 use ide_core::{ChangeSet, DocId, Location, Pos, Range, RequestId, TextChange};
 use ide_host::{Host, Project, ops};

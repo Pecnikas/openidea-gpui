@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use ide_agent::{
     AgentConfigChoice, AgentPrompt, AgentStatus, NewAgentTask,

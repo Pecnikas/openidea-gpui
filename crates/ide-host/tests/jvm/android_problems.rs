@@ -4,7 +4,7 @@
 
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use ide_build::compile::BuildKind;
 use ide_core::{IdeEvent, RequestId};
@@ -151,10 +151,10 @@ impl Project {
     }
 }
 
-const ANDROID: &str = include_str!("../../ide-build/testdata/android/agp-8.13.txt");
-const MANIFEST: &str = include_str!("../../ide-build/testdata/android/build-output/manifest-attr.txt");
-const R8: &str = include_str!("../../ide-build/testdata/android/build-output/r8-missing2.txt");
-const JAVA: &str = include_str!("../../ide-build/testdata/android/build-output/agp9-java.txt");
+const ANDROID: &str = include_str!("../../../ide-build/testdata/android/agp-8.13.txt");
+const MANIFEST: &str = include_str!("../../../ide-build/testdata/android/build-output/manifest-attr.txt");
+const R8: &str = include_str!("../../../ide-build/testdata/android/build-output/r8-missing2.txt");
+const JAVA: &str = include_str!("../../../ide-build/testdata/android/build-output/agp9-java.txt");
 const PLAIN: &str = r#"@openidea-model	{"path":":","dir":"/p","buildDir":"/p/build"}"#;
 const OK: &str = "BUILD SUCCESSFUL in 4s\n";
 
@@ -253,8 +253,8 @@ async fn building_another_workspace_member_keeps_the_android_problems() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn errors_on_stdout_after_build_failed_on_stderr_are_reported() {
     let p = Project::open(ANDROID).await;
-    p.prints(include_str!("../../ide-build/testdata/android/build-output/streams-failed.err.txt"));
-    let stdout = include_str!("../../ide-build/testdata/android/build-output/streams-failed.out.txt");
+    p.prints(include_str!("../../../ide-build/testdata/android/build-output/streams-failed.err.txt"));
+    let stdout = include_str!("../../../ide-build/testdata/android/build-output/streams-failed.out.txt");
     std::fs::write(p.root.join("stdout.txt"), stdout.replace("/p/", &format!("{}/", p.root.display()))).unwrap();
     p.run("gradle:a").await;
     let files = || p.problems().into_iter().map(|(file, items)| (file, items.len())).collect::<Vec<_>>();

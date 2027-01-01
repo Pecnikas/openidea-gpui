@@ -1,6 +1,6 @@
 //! API 1.21 `rename-provider`: prepare-rename, cross-file rename via Invocation,
 //! capability denial/grant handling, and writable-root path confinement.
-mod common;
+use crate::common;
 
 use ide_core::{FileEdit, Pos, RequestId, error::ErrorKind};
 use ide_host::plugins::{Consent, HostWorkspace, PluginHost, set_editor_providers};

@@ -7,7 +7,7 @@
 //! one for a name in any folder matches it. The generator knows which kind each rule is, so the
 //! model asks Git again without the others.
 
-mod common;
+use crate::common;
 use ide_core::{CancellationToken, RequestId};
 use ide_host::Host;
 use ide_mcp::ToolRegistry;

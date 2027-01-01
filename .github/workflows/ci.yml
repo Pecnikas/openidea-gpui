@@ -130,7 +130,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       - name: rust-analyzer
@@ -189,7 +189,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       # One test binary at a time: all of them at once do not fit on the runner's disk.
@@ -226,7 +226,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       - name: Test the rest of the workspace

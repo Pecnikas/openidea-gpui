@@ -4,9 +4,9 @@
 //!
 //! `#[ignore]`d: they need yaml-language-server on the PATH (the version in
 //! `.github/tool-versions.env`, `npm i -g yaml-language-server@<version>`) and network access to
-//! the schemas. `cargo test -p ide-host --test yaml_e2e -- --ignored`
+//! the schemas. `cargo test -p ide-host --test lang yaml_e2e:: -- --ignored`
 
-mod common;
+use crate::common;
 
 use ide_core::{DocId, IdeEvent, Pos, Range, RequestId};
 use ide_host::{Host, HostConfig, ops};

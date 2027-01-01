@@ -2,7 +2,7 @@
 //! (`OPENIDEA_DOCKER`) that prints what it was given.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops};
 use ide_run::{OutputChunk, RunConfig};

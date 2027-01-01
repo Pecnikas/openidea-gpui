@@ -1,6 +1,6 @@
 //! API 1.21 `database.open-console` & `database.open-table-data`: capability gating,
 //! unknown source rejection, and OpenDatabaseConsole / OpenDatabaseTable event emission.
-mod common;
+use crate::common;
 
 use ide_core::error::ErrorKind;
 use ide_host::plugins::{Consent, HostWorkspace, PluginEvent, PluginHost};

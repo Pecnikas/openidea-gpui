@@ -1,6 +1,6 @@
 //! Settings Sync between two machines through a local bare repository.
 
-mod common;
+use crate::common;
 
 use ide_host::Host;
 use ide_host::ops::settings_sync::{

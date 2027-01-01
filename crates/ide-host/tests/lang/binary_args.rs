@@ -1,6 +1,6 @@
 //! Binary command arguments over the remote protocol: base64 strings, not arrays of numbers.
 
-mod common;
+use crate::common;
 
 use ide_core::IpcBytes;
 use ide_host::Host;

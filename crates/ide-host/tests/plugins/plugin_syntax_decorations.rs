@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use ide_core::{CancellationToken, Pos, Range, RequestId};
 use ide_host::plugins::{Consent, PluginHost};

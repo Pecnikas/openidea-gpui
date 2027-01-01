@@ -1,7 +1,7 @@
 //! Add Go Module on the host: the pkg.go.dev search against a local server that counts what it is asked, and the
 //! versions `go list` finds in a `file://` proxy. The tests of this binary share one process environment.
 
-mod common;
+use crate::common;
 
 use ide_core::RequestId;
 use ide_host::ops::go_modules::{go_module_search, go_module_versions};

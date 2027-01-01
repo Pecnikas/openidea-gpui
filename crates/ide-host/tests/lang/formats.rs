@@ -1,6 +1,6 @@
 //! Configuration files without language servers: what starts and when, problems, completion, hover, schemas.
 
-mod common;
+use crate::common;
 
 use ide_core::{Diagnostic, DocId, IdeEvent, Pos, RequestId};
 use ide_host::Host;
@@ -382,7 +382,7 @@ fn resident_kb() -> u64 {
     line.split_whitespace().nth(1).unwrap().parse().unwrap()
 }
 
-/// `cargo test -p ide-host --test formats -- --ignored --nocapture memory`
+/// `cargo test -p ide-host --test lang formats:: -- --ignored --nocapture memory`
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "measurement: needs the network for SchemaStore"]

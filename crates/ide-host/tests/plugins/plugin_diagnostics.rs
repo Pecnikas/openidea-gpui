@@ -1,5 +1,5 @@
 //! Real Wasm provider dispatch and the document-edit path used locally and over RPC.
-mod common;
+use crate::common;
 
 use ide_core::{CancellationToken, ChangeSet, Diagnostic, IdeEvent, Pos, Range, TextChange};
 use ide_host::plugins::{Consent, HostWorkspace, PluginEvent, PluginHost, set_editor_providers};

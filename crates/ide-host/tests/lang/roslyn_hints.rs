@@ -1,8 +1,8 @@
 //! C# inlay hints and parameter info (#7678) with the bundled settings, against the real `dotnet`,
 //! csharp-ls and the Roslyn language server, installed as Settings does (network). Ignored by
-//! default: `cargo test -p ide-host --test roslyn_hints -- --ignored`; skipped without a .NET SDK.
+//! default: `cargo test -p ide-host --test lang roslyn_hints:: -- --ignored`; skipped without a .NET SDK.
 
-mod common;
+use crate::common;
 
 use ide_core::{DocId, Pos, Range};
 use ide_host::{Host, HostConfig, ops};

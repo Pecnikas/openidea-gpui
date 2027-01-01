@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use ide_build::compile::BuildEvent;
 use ide_core::RequestId;
@@ -29,11 +29,11 @@ async fn pom_launch_uses_dependency_classpath_without_a_java_project() {
         let temp = tempfile::tempdir().unwrap();
         let base = dunce::canonicalize(temp.path()).unwrap();
         let root = base.join("project");
-        let pom = include_str!("../../ide-build/tests/fixtures/jbuild-maven/pom.xml")
+        let pom = include_str!("../../../ide-build/tests/fixtures/jbuild-maven/pom.xml")
             .replace("</modules>", "<module>assembly</module></modules>");
         write(&root, "pom.xml", &pom);
-        write(&root, "lib/pom.xml", include_str!("../../ide-build/tests/fixtures/jbuild-maven/lib/pom.xml"));
-        write(&root, "app/pom.xml", include_str!("../../ide-build/tests/fixtures/jbuild-maven/app/pom.xml"));
+        write(&root, "lib/pom.xml", include_str!("../../../ide-build/tests/fixtures/jbuild-maven/lib/pom.xml"));
+        write(&root, "app/pom.xml", include_str!("../../../ide-build/tests/fixtures/jbuild-maven/app/pom.xml"));
         write(
             &root,
             "assembly/pom.xml",
@@ -127,9 +127,9 @@ async fn maven_launch_compiles_with_the_ides_java_build() {
     let temp = tempfile::tempdir().unwrap();
     let base = dunce::canonicalize(temp.path()).unwrap();
     let root = base.join("project");
-    write(&root, "pom.xml", include_str!("../../ide-build/tests/fixtures/jbuild-maven/pom.xml"));
-    write(&root, "lib/pom.xml", include_str!("../../ide-build/tests/fixtures/jbuild-maven/lib/pom.xml"));
-    write(&root, "app/pom.xml", include_str!("../../ide-build/tests/fixtures/jbuild-maven/app/pom.xml"));
+    write(&root, "pom.xml", include_str!("../../../ide-build/tests/fixtures/jbuild-maven/pom.xml"));
+    write(&root, "lib/pom.xml", include_str!("../../../ide-build/tests/fixtures/jbuild-maven/lib/pom.xml"));
+    write(&root, "app/pom.xml", include_str!("../../../ide-build/tests/fixtures/jbuild-maven/app/pom.xml"));
     write(
         &root,
         "lib/src/main/java/l/L.java",
@@ -226,7 +226,7 @@ async fn maven_launch_runs_process_classes_and_reuses_an_unchanged_build() {
     let temp = tempfile::tempdir().unwrap();
     let base = dunce::canonicalize(temp.path()).unwrap();
     let root = base.join("project");
-    write(&root, "pom.xml", include_str!("../../ide-build/tests/fixtures/jbuild-maven/pom.xml"));
+    write(&root, "pom.xml", include_str!("../../../ide-build/tests/fixtures/jbuild-maven/pom.xml"));
     write(
         &root,
         "lib/pom.xml",
@@ -246,7 +246,7 @@ async fn maven_launch_runs_process_classes_and_reuses_an_unchanged_build() {
     );
     // The build writes it again with the same bytes, as a Sass plugin does (#12400).
     write(&root, "lib/src/main/resources/site.css", "a {}");
-    write(&root, "app/pom.xml", include_str!("../../ide-build/tests/fixtures/jbuild-maven/app/pom.xml"));
+    write(&root, "app/pom.xml", include_str!("../../../ide-build/tests/fixtures/jbuild-maven/app/pom.xml"));
     write(
         &root,
         "lib/src/main/java/l/L.java",

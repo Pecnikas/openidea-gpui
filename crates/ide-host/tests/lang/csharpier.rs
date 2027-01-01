@@ -1,8 +1,8 @@
 //! Reformat Code with CSharpier (#7626), against the real `dotnet` and CSharpier from NuGet.
 //! It downloads CSharpier, so it runs only on request:
-//! `cargo test -p ide-host --test csharpier -- --ignored`; skipped without a .NET SDK.
+//! `cargo test -p ide-host --test lang csharpier:: -- --ignored`; skipped without a .NET SDK.
 
-mod common;
+use crate::common;
 
 use ide_core::error::ErrorKind;
 use ide_core::{IdeEvent, IdeResult, Pos, Range, TextEdit};

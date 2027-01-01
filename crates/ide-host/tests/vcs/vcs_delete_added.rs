@@ -1,7 +1,7 @@
 //! #7333: Delete of a file that was only added to Git also drops it from the index, as IDEA
 //! does, so it does not linger as `AD`; Undo brings the content back without touching the index.
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, Project};
 use std::{

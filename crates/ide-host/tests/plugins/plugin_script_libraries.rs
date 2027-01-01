@@ -1,6 +1,6 @@
 //! API 1.26 `project-structure.set-script-libraries`: a plugin's files reach the project's
 //! language servers, only ones it may read, and leave with the plugin, not with its idle instance.
-mod common;
+use crate::common;
 
 use ide_core::ipc_path::to_ipc;
 use ide_host::plugins::{Consent, HostWorkspace, PluginHost};

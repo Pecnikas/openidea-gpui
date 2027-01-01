@@ -1,7 +1,7 @@
 //! What agents get for the files the IDE checks without a language server: the problems of the Problems window, also of
 //! files no editor shows, and a status that says the file was checked.
 
-mod common;
+use crate::common;
 
 use ide_core::{CancellationToken, ChangeSet, Diagnostic, IdeEvent, TextChange};
 use ide_host::mcp::Registry;

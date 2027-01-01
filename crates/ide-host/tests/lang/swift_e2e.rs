@@ -1,6 +1,6 @@
 //! Swift Package Manager projects with the real toolchain (`swift` on `PATH`); skipped without it.
 
-mod common;
+use crate::common;
 
 use ide_build::compile::{BuildEvent, BuildKind, BuildSystem};
 use ide_core::RequestId;

@@ -1,6 +1,6 @@
 //! API 1.21 `run.output` & `ui.set-console-links`: capability gating, declared-command
 //! validation, console link snapshots/events, and live RunOutput event delivery.
-mod common;
+use crate::common;
 
 use ide_core::error::ErrorKind;
 use ide_host::plugins::{Consent, HostWorkspace, PluginEvent, PluginHost};

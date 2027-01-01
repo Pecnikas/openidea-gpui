@@ -1,6 +1,6 @@
 //! API 1.21 `completion-resolve-provider`: listing items with opaque `data`, capability
 //! enforcement inside lazy `resolve`, and resolving detail/docs/additional_edits on focus.
-mod common;
+use crate::common;
 
 use ide_core::{Pos, RequestId};
 use ide_host::plugins::{Consent, HostWorkspace, PluginHost, set_editor_providers};

@@ -2,7 +2,7 @@
 //! version runs on the added JDK. The fake JDK is a `#!` script: Unix only.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, HostConfig, ops};
 use ide_workspace::SettingsScope;

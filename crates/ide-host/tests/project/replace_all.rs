@@ -1,7 +1,7 @@
 //! Replace All when the search hit its match limit (#4083): every match in the
 //! scope is replaced, not just the listed ones.
 
-mod common;
+use crate::common;
 
 use ide_core::{Pos, Range, RequestId, TextEdit};
 use ide_host::{Host, ops};

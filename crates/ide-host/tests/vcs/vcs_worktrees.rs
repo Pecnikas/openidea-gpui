@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use ide_core::RequestId;
 use ide_host::{Host, Project, ops::vcs};

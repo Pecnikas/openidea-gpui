@@ -1,6 +1,6 @@
 //! java-analyzer gets the excluded folders of every project in the window when it starts, and a new
 //! list when they change, without a restart.
-mod common;
+use crate::common;
 
 use ide_host::{Host, HostConfig, ops};
 use ide_jsonrpc::{Handler, Peer};

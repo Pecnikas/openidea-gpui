@@ -1,7 +1,7 @@
 //! Subversion working copies through the shared `vcs_*` commands and the
 //! `svn_*` ones, against throwaway `svnadmin` repositories (`file://` URLs).
 //! Skipped when `svn` or `svnadmin` is not installed.
-mod common;
+use crate::common;
 #[path = "svn/plugin_commit.rs"]
 mod plugin_commit;
 
@@ -1103,7 +1103,7 @@ async fn a_checkout_reports_progress_and_can_be_cancelled() {
 }
 
 /// What `smoke/svn.test.ts` checks, through `openidea-server`'s protocol (in-memory, as
-/// `tests/rpc.rs` does) so that CI's Rust job runs it: the server finds the working copy of a
+/// `tests/remote/rpc.rs` does) so that CI's Rust job runs it: the server finds the working copy of a
 /// trusted project and lists, commits and logs it with svn non-interactive. (Review T2.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_working_copy_through_the_server_protocol() {

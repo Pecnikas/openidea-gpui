@@ -1,6 +1,6 @@
 //! The Maven and Gradle builds sharing a java-analyzer follow the builds that appear in, or go
 //! from, the open folder.
-use crate::{Analyzer, eventually, open, open_file};
+use super::{Analyzer, eventually, open, open_file};
 
 use ide_host::{Host, ops};
 use ide_workspace::settings::SettingsScope;

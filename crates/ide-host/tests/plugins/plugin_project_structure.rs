@@ -1,6 +1,6 @@
 //! API 1.24 `project-structure.set`: Project Structure a plugin contributes applies without a
 //! reopen, stays out of the settings file, yields to the user's own marks and goes with the plugin.
-mod common;
+use crate::common;
 
 use ide_core::ipc_path::to_ipc;
 use ide_host::plugins::{Consent, HostWorkspace, PluginHost};

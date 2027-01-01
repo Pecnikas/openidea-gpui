@@ -3,7 +3,7 @@
 //! it needs `pylsp` with rope on `PATH` (`pip install python-lsp-server pylsp-rope`), or `$ROPE_PYTHON`:
 //! an interpreter with rope, used as the project's interpreter like a configured one.
 
-mod common;
+use crate::common;
 
 use ide_core::{ChangeSet, IdeEvent, Pos, RequestId, SharedSink, TextChange, error::ErrorKind};
 use ide_host::{Host, HostConfig, ops};

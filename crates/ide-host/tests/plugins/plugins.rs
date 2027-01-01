@@ -5,7 +5,7 @@
 //! `misbehave`) so tests need no wasm toolchain. Rebuild them with
 //! `plugins/build.sh <dir>` after changing their source or `wit/`.
 
-mod common;
+use crate::common;
 
 use ide_core::error::ErrorKind;
 use ide_core::ipc_path::to_ipc;

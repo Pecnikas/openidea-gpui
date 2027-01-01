@@ -2,7 +2,7 @@
 //! becomes `Shelf.kt`. With `OPENIDEA_TEST_GRADLE=1` the result is compiled and the fixture's tests (`ShelfTest`
 //! among them) run by Gradle offline.
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops};
 use std::path::Path;

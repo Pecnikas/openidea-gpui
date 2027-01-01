@@ -1,6 +1,6 @@
 //! API 1.26 `problems-changed-paths`: capability/API gating, path filtering,
 //! bounded payloads, and version skew with the legacy `problems-changed` event.
-mod common;
+use crate::common;
 
 use ide_core::error::ErrorKind;
 use ide_core::ipc_path::to_ipc;

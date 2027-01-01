@@ -2,7 +2,7 @@
 //! files, the client is appended to a new or an existing `.ts` file without replacing anything, and what cannot
 //! be typed or collides is refused.
 
-mod common;
+use crate::common;
 
 use ide_core::Pos;
 use ide_host::{Host, ops};

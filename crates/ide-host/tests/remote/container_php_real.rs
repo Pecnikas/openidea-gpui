@@ -1,7 +1,7 @@
 //! The PHP of a Docker and of a Compose run target, against a real daemon. Ignored by default:
 //! `docker` with the Compose plugin must be on `PATH` and able to pull `php:8.3-cli`.
 
-mod common;
+use crate::common;
 
 use ide_host::{Host, ops};
 use std::sync::Arc;

@@ -30,22 +30,22 @@ ide-vcs volume_loss a_force_detached_volume_does_not_crash_status # macOS: mount
 ide-vcs volume_loss the_directory_descriptors_do_not_block_a_normal_unmount # macOS: mounts a disk image
 
 # Windows
-ide-host windows_host a_backend_outlives_its_real_ssh_connection # Windows with an OpenSSH server
+ide-host project windows_host::a_backend_outlives_its_real_ssh_connection # Windows with an OpenSSH server
 
 # No image has the tool yet
 ide-host project_smoke android_gradle_sync # no image has the Android SDK
 ide-scaffold scaffold_smoke android # no image has the Android SDK
 ide-scaffold scaffold_smoke flutter # no image has Flutter
 ide-scaffold scaffold_smoke haskell # no image has GHC and Cabal
-ide-host java_analyzer_encoding copies::java_analyzer_updates_a_copied_package # the image jvm has no java-analyzer
-ide-host java_analyzer_encoding hard_wrap::reformat_wraps_at_the_java_hard_wrap_where_editorconfig_names_no_width # the image jvm has no java-analyzer
-ide-host java_analyzer_encoding hover_shows_the_comment_of_a_closed_gbk_source # the image jvm has no java-analyzer
+ide-host jvm java_analyzer_encoding::copies::java_analyzer_updates_a_copied_package # the image jvm has no java-analyzer
+ide-host jvm java_analyzer_encoding::hard_wrap::reformat_wraps_at_the_java_hard_wrap_where_editorconfig_names_no_width # the image jvm has no java-analyzer
+ide-host jvm java_analyzer_encoding::hover_shows_the_comment_of_a_closed_gbk_source # the image jvm has no java-analyzer
 ide-lsp real_servers java_analyzer_resolves_project_structure_libraries # the image jvm has no java-analyzer
 
 # Not tried in an image yet
 ide-db jdbc duck_lake_creates_only_explicitly_and_reopens_read_only # downloads the DuckLake extension
-ide-host outer_ignore_random every_way_to_find_a_file_agrees_with_git_in_many_projects # several minutes of random projects
-ide-host yaml_e2e openapi_schema_by_content # downloads from schemastore.org and spec.openapis.org
+ide-host project outer_ignore_random::every_way_to_find_a_file_agrees_with_git_in_many_projects # several minutes of random projects
+ide-host lang yaml_e2e::openapi_schema_by_content # downloads from schemastore.org and spec.openapis.org
 ide-scaffold scaffold_smoke astro # not tried: the image web has Node
 ide-scaffold scaffold_smoke gleam # not tried: the images misc and web have Gleam
 ide-scaffold scaffold_smoke gleam_javascript # not tried: the image web has Gleam and Node

@@ -52,14 +52,14 @@ rm -rf "$out" && mkdir -p "$out" "$repo/target/tmp"
 chmod 1777 "$repo/target/tmp"
 
 # A line of the list: <crate> <target> <test> [NAME=value ...] [no-groups]. Tests with the same settings after the
-# name share one call of nextest; the test * stands for all tests of the target; no-groups takes the user's other
+# name share one call of nextest; the test * stands for all tests of the target, <module>::* for those of a module; no-groups takes the user's other
 # groups away, the one of the Docker socket too.
 list() { awk '!/^#/ && NF' "$here/suites/$suite.tests"; }
 settings() { awk '{$1 = $2 = $3 = ""; sub(/^ +/, ""); print}'; }
 filter() {
   awk '{
     bin = $2 == "lib" ? "kind(lib)" : "binary(=" $2 ")"
-    test = $3 == "*" ? "all()" : "test(/(^|::)" $3 "$/)"
+    test = $3 == "*" ? "all()" : sub(/::\*$/, "::", $3) ? "test(/^" $3 "/)" : "test(/(^|::)" $3 "$/)"
     printf "%s(package(=%s) & %s & %s)", (n++ ? " | " : ""), $1, bin, test }'
 }
 # nextest runs what any of several -E select: the caller's becomes a part of the list's.
