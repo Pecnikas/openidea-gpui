@@ -81,12 +81,12 @@ impl DocView {
                         let incomplete = renamed.incomplete.is_some();
                         // A shorthand property can stand for another name than the one that is renamed.
                         if !renamed.edit.files.is_empty() && (incomplete || (renamed.preview && scripts)) {
-                            let project = host.project(&w)?;
-                            let read = |path: &std::path::Path| project.text_of(path).ok();
+                            let root = host.project_root(&w)?;
+                            let read = |path: &Path| crate::backend::text_of(&host, &w, path).ok();
                             let review = crate::code::refactor::renamepreview::Review::new(
                                 renamed.edit,
                                 incomplete,
-                                &project.root,
+                                &root,
                                 read,
                             );
                             return Ok(Renaming::Review(review));
