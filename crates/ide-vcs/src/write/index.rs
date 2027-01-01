@@ -204,7 +204,7 @@ pub(crate) fn move_index_entries(
     // Hold Git's normal index lock from the planning read until publication so a concurrent
     // stage cannot be overwritten by a move planned from an earlier index.
     let mut lock = crate::worktree::staged_text::lock_index(&index_path)?;
-    let _status_writes = crate::worktree::index_writes::lock();
+    let _status_writes = crate::cli::index_writes::lock();
     let mut index = repo.open_index().map_err(gx)?;
     // Only the source uses the index's spelling. The destination keeps the requested casing.
     let from = if fold { crate::repo::index_spelling(&index, &from).unwrap_or(from) } else { from };

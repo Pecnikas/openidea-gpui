@@ -1,6 +1,6 @@
-//! Interrupted tasks (`SessionComposer.tsx` InterruptedBanner, `store.ts` reconcileInterruptedOnConnect): the banner of
-//! a task whose turn was cut off, with Resume, Dismiss and its recovery window; Resume All; and the reconciliation that
-//! runs when the panel attaches to a project, whose outcome the workspace reports in a balloon.
+//! Interrupted tasks: the banner of a task whose turn was cut off, with Resume, Dismiss and its recovery window; Resume
+//! All; and the reconciliation that runs when the panel attaches to a project, whose outcome the workspace reports in a
+//! balloon.
 
 use crate::ai::agent::{AgentPanel, AgentPanelEvent, icon_button, now_ms};
 use crate::ui::ctxpop;
