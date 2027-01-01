@@ -85,6 +85,18 @@ Every PR carries evidence a reviewer can accept without re-running everything, i
 Attach screenshots and recordings to the PR description; never commit them. The `pr` skill
 has the full checklist.
 
+## Contribution rules
+
+`CONTRIBUTING.md` has them in full; the hooks (`.githooks/setup.sh`) and CI check them.
+
+- **English only**, whatever language the conversation is in: code, comments, docs, commits, branch names, and every
+  issue, PR, comment and release note on GitHub.
+- **Commits are by the person you work for**, not by the agent. Check `git var GIT_AUTHOR_IDENT` before the first one.
+- **The project is independent of OpenIDEA.** Don't port its changes, and don't add its addresses or repositories.
+- **Other sessions work at the same time.** Before you touch a shared branch (`main`, `release/*`), list the open PRs
+  and the branches pushed in the last day. Push to your own branch only, never force-push a shared one, and
+  delete your branch once it is merged.
+
 ## Skills
 
 Shared agent skills live in `.agents/skills/` (`.claude/skills/` links to them):
