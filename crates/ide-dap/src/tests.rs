@@ -185,6 +185,8 @@ struct Script {
     refuse_next: bool,
     /// Stop thread 1 after `stepIn` and `stepOut` too, as after `next`.
     steps_stop: bool,
+    /// Refuse this many `variables` requests first (Godot until the game has sent the frame to the editor).
+    refuse_variables: usize,
     /// Refuse `evaluate` (kotlin-debug-adapter evaluates little).
     refuse_evaluate: bool,
     evaluate_reply: Option<Value>,
@@ -282,6 +284,7 @@ impl Default for Script {
             stop_before_reply: false,
             continued_before_reply: false,
             refuse_next: false,
+            refuse_variables: 0,
             steps_stop: false,
             refuse_evaluate: false,
             evaluate_reply: None,
@@ -369,6 +372,7 @@ async fn fake_adapter<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream
     let mut thread_requests = 0;
     let mut unity = false;
     let mut breakpoints_left = script.breakpoints_after_continue;
+    let mut refuse_variables = script.refuse_variables;
     // A source this adapter refuses breakpoints in, named by the launch (one session of several).
     let mut refused_source: Option<String> = None;
     let mut java_resumed = false;
@@ -737,6 +741,12 @@ async fn fake_adapter<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream
             }
             // 200 holds a lazy value (java-debug's toString(), js-debug's getters): asked for, its
             // reference answers one nameless child with the value and the reference of its fields.
+            "variables" if refuse_variables > 0 => {
+                refuse_variables -= 1;
+                send!(
+                    json!({"type": "response", "request_seq": msg["seq"], "command": "variables", "success": false, "message": "unknown"})
+                );
+            }
             "variables" => match msg["arguments"]["variablesReference"].as_i64() {
                 Some(200) => ok!(
                     msg,
@@ -3212,6 +3222,28 @@ async fn godot_without_editor_or_executable_says_what_to_do() {
     let err = manager.start(godot_launch(&std::env::temp_dir()), owner).await.unwrap_err();
     assert_eq!(err.kind, ide_core::error::ErrorKind::Unavailable);
     assert!(err.message.contains("Open the project in the Godot editor"), "{}", err.message);
+}
+
+/// Godot answers `scopes` before the game has sent the frame to the editor and refuses its variables until then:
+/// they are asked for again, for a limited time. Other adapters mean their refusal.
+#[tokio::test]
+async fn godot_is_asked_again_for_variables_it_does_not_have_yet() {
+    for (adapter, refused, asked) in [("godot", 3, 4), ("godot", usize::MAX, 0), ("codelldb", 1, 1)] {
+        let log: Log = Arc::default();
+        let (owner, _events) = recording_owner("main");
+        let script = Script { refuse_variables: refused, ..Script::default() };
+        let manager = DebugManager::with_launcher(
+            godot_registry(1, "godot", &[]),
+            Arc::new(FakeLauncher { log: log.clone(), script }),
+        );
+        let config = LaunchConfig { adapter: adapter.into(), ..godot_launch(&std::env::temp_dir()) };
+        let id = manager.start(config, owner).await.unwrap();
+        let answer = tokio::time::timeout(GODOT_FRAME_TIMEOUT * 5, manager.variables(id, 100)).await.unwrap();
+        assert_eq!(answer.is_ok(), refused == 3, "{adapter}, {refused}: {answer:?}");
+        let sent = log.lock().iter().filter(|m| m["command"] == "variables").count();
+        assert!(asked == 0 || sent == asked, "{adapter}: {sent} requests");
+        manager.stop(id).await.unwrap();
+    }
 }
 
 /// No editor open: the command (a headless editor) is started for the project and
