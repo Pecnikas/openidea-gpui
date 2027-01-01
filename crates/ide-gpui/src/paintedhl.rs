@@ -297,7 +297,8 @@ mod tests {
         use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
         crate::syntax::register_grammars();
         let config = crate::theme::config(dark).highlight.expect("highlight");
-        let theme = HighlightTheme { style: config, ..(*HighlightTheme::default_dark()).clone() };
+        let mut theme = (*HighlightTheme::default_dark()).clone();
+        theme.style = config;
         let mut base = SyntaxHighlighter::new(language);
         base.update(None, &Rope::from_str(text), None);
         let style = |name: &str| theme.style.syntax.style_in(language, name).unwrap_or_default();
