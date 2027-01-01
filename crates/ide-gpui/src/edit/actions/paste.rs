@@ -17,7 +17,7 @@ pub fn copied_selection(t: &str, sels: &[Sel]) -> Vec<Sel> {
     starts.into_iter().map(|a| Sel { anchor: a, head: (line_end(t, a) + 1).min(t.len()) }).collect()
 }
 
-/// A copied line pasted with no selection, by `editor.smartKeys.linePasteMode` (`above` | `caret` | `trim`) as the web does.
+/// A copied line pasted with no selection, by `editor.smartKeys.linePasteMode` (`above` | `caret` | `trim`).
 pub fn line_paste(t: &str, sels: &[Sel], text: &str, mode: &str) -> Option<Out> {
     let boundary = sels.iter().all(|s| s.head == line_start(t, s.head) || s.head == line_end(t, s.head));
     let [one] = sels else {

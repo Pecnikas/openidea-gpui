@@ -63,7 +63,7 @@ pub fn generation() -> u32 {
     GENERATION.get()
 }
 
-/// The UI text size of the theme, and the range of `appearance.uiFontSize` (web: `LIMITS.uiFontSize`).
+/// The UI text size of the theme, and the range of `appearance.uiFontSize`.
 pub const DEFAULT_UI_FONT_SIZE: f32 = 13.;
 pub const UI_FONT_SIZES: std::ops::RangeInclusive<f32> = 10.0..=18.0;
 
@@ -89,7 +89,7 @@ pub fn ui_font() -> (gpui_kit::SharedString, f32) {
     UI_FONT_IN_USE.with_borrow(Clone::clone)
 }
 
-/// The IDE zoom range in percent, as the web's `ZOOM_STEPS`.
+/// The IDE zoom range in percent.
 pub const MIN_ZOOM: u32 = 50;
 pub const MAX_ZOOM: u32 = 300;
 
@@ -115,7 +115,7 @@ pub mod metrics {
     pub fn titlebar() -> Pixels {
         dense(40., 32.)
     }
-    /// Change lane beside the diff viewer (`cm.ts` overview, 12 px).
+    /// Change lane beside the diff viewer (12 px).
     pub const OVERVIEW_LANE: Pixels = px(12.);
     /// Dropdown widgets in the title bar.
     pub fn toolbar_widget() -> Pixels {
@@ -226,7 +226,7 @@ impl Palette {
     }
 }
 
-/// The user's choice of theme, as the web version reads it from `appearance` in the settings.
+/// The user's choice of theme: `appearance` in the settings.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Setting {
     /// A built-in id (`light`, `dark`, ...), `system`, or a plugin theme.
@@ -350,7 +350,7 @@ impl Setting {
 }
 
 impl Setting {
-    /// The theme id in effect, given the OS appearance (`resolveThemeId` of the web version).
+    /// The theme id in effect, given the OS appearance.
     fn chosen(&self, system_dark: bool) -> &str {
         if self.sync_with_os || self.theme == "system" {
             if system_dark { &self.preferred_dark } else { &self.preferred_light }

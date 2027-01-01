@@ -1,4 +1,4 @@
-//! Rainbow brackets, rainbow indent guides and method separators, all off by default: the web's
+//! Rainbow brackets, rainbow indent guides and method separators, all off by default:
 //! `editor.rainbowBrackets`, `editor.appearance.rainbowIndentGuides` and `editor.appearance.methodSeparators`.
 
 use crate::edit::editor::DocView;
@@ -13,7 +13,7 @@ use std::ops::Range;
 
 actions!(viewopts, [ToggleRainbowBrackets, ToggleRainbowIndentGuides, ToggleMethodSeparators]);
 
-/// Documents larger than this are not scanned for brackets (the web skips minified lines the same way).
+/// Documents larger than this are not scanned for brackets.
 const MAX_SCAN: usize = 2 * 1024 * 1024;
 
 /// What the three options ask for.
@@ -123,7 +123,7 @@ pub fn brackets(
     out
 }
 
-/// The rows where a function, method or constructor starts, after the first row (the web's `methodLines`).
+/// The rows where a function, method or constructor starts, after the first row.
 pub fn method_rows(outline: &Outline) -> Vec<u32> {
     let mut rows: Vec<u32> = (0..outline.len())
         .map(|i| outline.node(i))
@@ -211,7 +211,7 @@ pub fn separator_rows(view: &DocView, cx: &gpui_kit::App) -> Vec<usize> {
 
 impl Workspace {
     /// View › Active Editor › Rainbow Brackets / Rainbow Indent Guides / Method Separators: flips the option and
-    /// stores it in the global settings, as the web's editor settings.
+    /// stores it in the global settings.
     pub fn toggle_editor_look(&mut self, which: usize, _: &mut Window, cx: &mut Context<Self>) {
         let mut look = look();
         let (key, on) = match which {

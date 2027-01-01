@@ -140,7 +140,7 @@ pub(super) fn appended(mut hover: lsp_types::Hover, more: &[String]) -> lsp_type
     hover
 }
 
-/// The diagnostics under the pointer joined to the server's hover, as the web tooltip shows them.
+/// The diagnostics under the pointer joined to the server's hover.
 pub fn with_diagnostics(hover: Option<lsp_types::Hover>, diags: &[String]) -> Option<lsp_types::Hover> {
     if diags.is_empty() {
         return hover;

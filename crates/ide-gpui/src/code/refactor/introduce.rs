@@ -1,4 +1,4 @@
-//! In-place rename after Extract Variable / Constant / Method (`serverIntroduce.ts`): the server's edit introduces a
+//! In-place rename after Extract Variable / Constant / Method: the server's edit introduces a
 //! name it picked (`var_name`, `x`, `newMethod`…); the name is found by comparing the text before and after the edit
 //! (a server may apply it through a command, so the edit itself is not always known) and renamed in place at once.
 

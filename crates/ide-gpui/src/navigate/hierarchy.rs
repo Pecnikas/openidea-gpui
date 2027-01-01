@@ -1,4 +1,4 @@
-//! The Hierarchy tool window, as `code-insight/hierarchy.ts`: the call hierarchy (Ctrl+Alt+H) or the type hierarchy
+//! The Hierarchy tool window: the call hierarchy (Ctrl+Alt+H) or the type hierarchy
 //! (Ctrl+H) of the symbol at the caret, with the levels below a node asked for when it is opened. The method hierarchy
 //! (Ctrl+Shift+H) is the type hierarchy of the class declaring the method at the caret, each class marked by whether it
 //! defines the method.
@@ -363,7 +363,7 @@ async fn asked(
     Ok((query(host, w, doc, path, at, mode, direction).await?, Some(method::signature(found))))
 }
 
-/// The Python type hierarchy, as `pythonHierarchy.ts`: basedpyright and pyrefly have no type-hierarchy
+/// The Python type hierarchy: basedpyright and pyrefly have no type-hierarchy
 /// provider, so it comes from the project's inheritance graph (every `class X(Base)`, attached roots
 /// included), merged with whatever a server does answer.
 mod python {
