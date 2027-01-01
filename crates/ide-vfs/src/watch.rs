@@ -316,7 +316,7 @@ fn covers_file(root: &Path, flat: bool, excludes: &SharedExcludes, path: &Path) 
     !rel.as_os_str().is_empty()
         && (!flat || path.parent() == Some(root))
         && EventFilter::git_internal(rel).is_none()
-        && !crate::encoding::is_atomic_temp(path)
+        && !ide_core::atomic_file::is_atomic_temp(path)
         && !excludes.read().is_excluded(rel)
 }
 
@@ -1225,7 +1225,7 @@ impl EventFilter {
         let Ok(rel) = path.strip_prefix(&self.root) else { return };
         if Self::git_internal(rel).is_some()
             || self.excludes.read().is_excluded(rel)
-            || crate::encoding::is_atomic_temp(path)
+            || ide_core::atomic_file::is_atomic_temp(path)
         {
             return;
         }
@@ -1251,7 +1251,7 @@ impl EventFilter {
             Some(true) if change == Change::Modified && path.is_dir() => return,
             Some(true) => Change::Vcs,
             Some(false) => return,
-            None if crate::encoding::is_atomic_temp(path) => return,
+            None if ide_core::atomic_file::is_atomic_temp(path) => return,
             None => change,
         };
         let entry = out.get(path).copied();

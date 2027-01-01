@@ -86,7 +86,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github
+          sparse-checkout: |
+            .github
+            crates/ide-host/tests
+            crates/ide-gpui/tests
       - name: Check the script that decides
         run: .github/scripts/what-to-test.test.sh
       - id: changes
@@ -122,13 +125,14 @@ jobs:
         with:
           cache-key: ci-linux-gpui
           save-cache: "false"
+          nextest: "true"
           compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       - name: Restore the Maven repository
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests/**', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       - name: rust-analyzer
@@ -146,10 +150,10 @@ jobs:
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt --targets "$TARGETS"
-      # A test somebody ignored or renamed has to be in one of the lists in testenv/suites.
-      - name: Every ignored test is in a list
+      # An ignored test has to be in one of the lists in testenv/suites, and a new file in a test binary.
+      - name: No test is forgotten
         if: '!cancelled()'
-        run: cargo test --locked -p ide-core --test ignored_tests
+        run: cargo test --locked -p ide-core --test ignored_tests --test test_modules
       - name: What the compiler cache did
         if: always() && runner.environment == 'github-hosted'
         run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
@@ -181,6 +185,7 @@ jobs:
         with:
           cache-key: ci-linux
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          nextest: "true"
           compiler-cache: "true"
       - uses: ./.github/actions/maven-mirror
       # Saved by the job below.
@@ -189,7 +194,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests/**', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       # One test binary at a time: all of them at once do not fit on the runner's disk.
@@ -229,7 +234,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests/**', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       - name: Test the rest of the workspace
@@ -239,6 +244,10 @@ jobs:
           cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp || status=$?
           scripts/skip-report.sh "$OPENIDEA_SKIP_LOG"
           exit "$status"
+      # Out of the folder that the cache keeps: they build in a minute.
+      - name: Test the plugin SDK and the plugins
+        if: '!cancelled()'
+        run: CARGO_TARGET_DIR="$RUNNER_TEMP/target" .github/scripts/plugin-tests.sh
       # Only from a run whose tests passed: a key is saved once, and later runs hit it and save nothing, so a
       # repository saved part-filled by a failed run would stay so. Without the markers of failed downloads, which
       # would keep the next runs from trying them again.

@@ -3,9 +3,9 @@
 //! repeated ones mirrors, `$END$` the final stop. User changes come from the files named in [`User::load`].
 
 pub use crate::edit::snippets::postfixscan::{Target, c_family, is_compound, postfix_target, text_targets, widen};
-use crate::edit::snippets::snippet::{self, Snippet};
 pub use crate::edit::snippets::varname::suggest_variable_name;
 use gpui_kit::actions;
+use ide_edit::snippet::{self, Snippet};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};

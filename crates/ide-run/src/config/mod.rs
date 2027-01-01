@@ -401,7 +401,7 @@ fn write_array(path: &Path, key: &str, configs: &[&RunConfig], suppressed: Optio
         fs::create_dir_all(dir)?;
     }
     // The project watcher skips this writer's temporary file, which Git doesn't ignore.
-    ide_vfs::write_atomic(path, text.as_bytes())?;
+    ide_core::atomic_file::write_atomic(path, text.as_bytes())?;
     Ok(())
 }
 
