@@ -1,5 +1,6 @@
 //! The file a task is saved in, and reading it back.
 
+pub(crate) mod checkpoint_retention;
 pub(crate) mod save;
 
 use super::{Task, config, now_ms};

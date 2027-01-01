@@ -323,8 +323,8 @@ pub struct AgentPluginPreview {
     pub description: String,
     pub formats: Vec<AgentPluginFormat>,
     pub capabilities: AgentPluginCapabilities,
-    pub files: Vec<crate::extensions::skill_installer::RemoteSkillFile>,
-    pub scan_warnings: Vec<crate::extensions::skill_installer::SkillScanWarning>,
+    pub files: Vec<RemoteSkillFile>,
+    pub scan_warnings: Vec<SkillScanWarning>,
     /// Per-harness install eligibility and existing installs for this plugin and marketplace.
     pub targets: Vec<AgentPluginInstallTarget>,
 }
@@ -377,4 +377,31 @@ pub struct InstallAgentPluginRequest {
     pub confirm_warnings: bool,
     #[serde(default)]
     pub overwrite: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteSkillFile {
+    /// Path relative to the skill folder (e.g. `"SKILL.md"`, `"scripts/check.sh"`).
+    pub path: String,
+    pub size: u64,
+    pub executable: bool,
+    pub symlink: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum SkillScanWarningKind {
+    HiddenUnicode,
+    OutOfRootSymlink,
+    ExecutableScript,
+    AllowedToolsShell,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillScanWarning {
+    pub kind: SkillScanWarningKind,
+    pub file: String,
+    pub message: String,
 }
