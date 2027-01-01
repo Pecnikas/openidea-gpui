@@ -6881,6 +6881,7 @@ dependencies = [
  "ignore",
  "nucleo-matcher",
  "parking_lot 0.12.5",
+ "parking_lot_core 0.9.12",
  "postcard",
  "rayon",
  "redb",
