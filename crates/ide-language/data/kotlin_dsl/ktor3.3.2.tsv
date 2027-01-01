@@ -145,6 +145,7 @@ C	SocketOptions.TCPClientSocketOptions	0	PeerSocketOptions
 C	SocketOptions.UDPSocketOptions	0	PeerSocketOptions
 C	StatusPagesConfig	1	
 C	StringValuesBuilderImpl	0	StringValuesBuilder
+C	SwaggerConfig	0	OpenApiDocDsl
 C	TestApplicationBuilder	1	
 C	TestHttpClientConfig	1	HttpClientEngineConfig
 C	TomcatApplicationEngine.Configuration	0	BaseApplicationEngine.Configuration
@@ -986,6 +987,7 @@ F	io.ktor.server.plugins.statuspages		statusFile	1	e		StatusPagesConfig
 F	io.ktor.server.plugins.statuspages	StatusPagesConfig	exception	1			
 F	io.ktor.server.plugins.statuspages	StatusPagesConfig	status	1		StatusContext	
 F	io.ktor.server.plugins.statuspages	StatusPagesConfig	unhandled	1			
+F	io.ktor.server.plugins.swagger		swaggerUI	0	e	SwaggerConfig	Route
 F	io.ktor.server.request		accept	0	e		ApplicationRequest
 F	io.ktor.server.request		acceptCharset	0	e		ApplicationRequest
 F	io.ktor.server.request		acceptCharsetItems	0	e		ApplicationRequest
@@ -2244,6 +2246,11 @@ P	io.ktor.server.plugins.requestvalidation		RequestValidation		RequestValidation
 P	io.ktor.server.plugins.statuspages		StatusPages		StatusPagesConfig
 P	io.ktor.server.plugins.statuspages	StatusPagesConfig	exceptions		
 P	io.ktor.server.plugins.statuspages	StatusPagesConfig	statuses		
+P	io.ktor.server.plugins.swagger	SwaggerConfig	faviconLocation	v	
+P	io.ktor.server.plugins.swagger	SwaggerConfig	oauth2RedirectUrl	v	
+P	io.ktor.server.plugins.swagger	SwaggerConfig	packageLocation	v	
+P	io.ktor.server.plugins.swagger	SwaggerConfig	remotePath	v	
+P	io.ktor.server.plugins.swagger	SwaggerConfig	source	v	
 P	io.ktor.server.request		formFieldLimit	ev	
 P	io.ktor.server.request		httpMethod	e	
 P	io.ktor.server.request		httpVersion	e	

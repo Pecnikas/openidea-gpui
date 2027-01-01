@@ -620,7 +620,8 @@ impl<'t> Reader<'t> {
                         // `= { x -> }`, `f({ })`, `listOf({ })`; a function's body does not follow `=`.
                         let value = at > 0 && ["=", ",", "?:"].iter().any(|s| self.is(at - 1, s))
                             || at > 0 && self.opens(at - 1, b'(');
-                        own.lambda |= value;
+                        // `class A : Base() {` opens the body of the class.
+                        own.lambda = (own.lambda || value) && own.class.is_none();
                         if own.lambda {
                             self.lambda(at, &mut own);
                         }
@@ -822,6 +823,15 @@ impl<'t> Reader<'t> {
         }
         let after_dot = self.is(before, ".") || self.is(before, "?.");
         let receiver = after_dot.then(|| self.receiver(before));
+        // `"a" to 1`, an infix extension.
+        if matches!(name, "to" | "until" | "downTo" | "step") && !after_dot && at > 0 && !self.tokens[at].first {
+            let value = |token: &Token| matches!(token.kind, Kind::Word | Kind::Number | Kind::Quote);
+            let left = value(&self.tokens[before]) || matches!(self.tokens[before].kind, Kind::Close(_));
+            let right = self.tokens.get(at + 1).is_some_and(|t| value(t) || matches!(t.kind, Kind::Open(b'(')));
+            if left && right && !KEYWORDS.contains(&self.word(before)) {
+                return self.add(at, KotlinRole::ExtensionCall);
+            }
+        }
         let Some(used) = self.called(at) else {
             if let Some(role) = self.property(name, receiver, frames) {
                 self.add(at, role);

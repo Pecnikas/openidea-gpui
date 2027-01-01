@@ -18,7 +18,7 @@ pub fn refresh(view: &mut DocView, urls: Vec<(u32, String)>, cx: &mut Context<Do
         let lines = lines_of(&text.to_string());
         let hint = |(row, label): (u32, String)| {
             let offset = text.line_end_offset(row as usize);
-            InlayHint { offset, label: format!("  {label}").into(), color: None }
+            InlayHint { offset, label: format!(" {label}").into(), color: None }
         };
         labels(&lines, urls).into_iter().map(hint).collect()
     } else {
@@ -47,6 +47,8 @@ fn labels(lines: &[(u32, String)], urls: Vec<(u32, String)>) -> Vec<(u32, String
     let label = |(row, mut urls): (u32, Vec<String>)| {
         let (_, line) = lines.iter().find(|(r, _)| *r == row)?;
         let written = |url: &String| {
+            // `staticResources("/assets", …)` answers for everything below its path.
+            let url = url.strip_suffix("/{...}").unwrap_or(url);
             let bare = url.trim_start_matches('/');
             line.contains(&format!("\"{url}\"")) || line.contains(&format!("\"{bare}\""))
         };
@@ -68,7 +70,7 @@ mod tests {
 
     #[test]
     fn only_lines_without_the_whole_path_have_a_hint() {
-        let text = "import io.ktor.server.routing.*\nfun Route.a() {\n    get(\"/health\") { }\n    get(\"{id}\") { }\n    get { }\n}";
+        let text = "import io.ktor.server.http.content.*; import io.ktor.server.routing.*\nfun Route.a() {\n    get(\"/health\") { }\n    get(\"{id}\") { }\n    get { }\n    staticFiles(\"/assets\", dir)\n}";
         let lines = lines_of(text);
         let url = |row: u32, url: &str| (row, url.to_owned());
         let found = labels(
@@ -80,7 +82,8 @@ mod tests {
                 url(3, "/older/{id}"),
                 url(4, "/orders"),
                 // The list is older than the text: no route is there now.
-                url(5, "/gone"),
+                url(6, "/gone"),
+                url(5, "/assets/{...}"),
             ],
         );
         assert_eq!(found, [url(3, "/orders/{id}, /old/{id}, +1"), url(4, "/orders")]);
