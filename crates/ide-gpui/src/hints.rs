@@ -163,6 +163,7 @@ fn refined(t: &Token<'_>, file: &FileKind) -> Option<&'static str> {
             "keyword.type"
         }
         ("csharp", "keyword") if CSHARP_CONTROL.contains(&t.word) => "keyword.control",
+        ("java", "class" | "enum" | "record") if is("constructor") && is("declaration") => "function",
         ("csharp" | "java", "interface") => "type.interface",
         ("csharp" | "java" | "rust", "enum") => "type.enum",
         ("csharp", "struct") => "type.struct",
@@ -178,7 +179,6 @@ fn refined(t: &Token<'_>, file: &FileKind) -> Option<&'static str> {
         },
         ("java", "recordComponent") => "property",
         ("java", "annotationMember") => "attribute.member",
-        ("java", "class" | "enum" | "record") if is("constructor") && is("declaration") => "function",
         ("java", "method") if is("static") && !is("declaration") => "function.call.static",
         ("java", "variable" | "parameter") => match role()? {
             ReassignedLocal => "variable.reassigned",
@@ -190,7 +190,6 @@ fn refined(t: &Token<'_>, file: &FileKind) -> Option<&'static str> {
         ("go", "function") if is("defaultLibrary") => "function.builtin",
         ("go", "variable") if is("defaultLibrary") => "constant.builtin",
         ("go", "variable") if is("readonly") => "constant",
-        ("python" | "javascript" | "typescript" | "tsx", "decorator") => "attribute",
         // `console` and `document`; the names of classes keep the colour of a type.
         ("javascript" | "typescript" | "tsx", "variable")
             if is("defaultLibrary") && t.word.starts_with(|c: char| c.is_lowercase()) =>
@@ -256,8 +255,8 @@ fn common(lsp_type: &str, declaration: bool, c_family: bool) -> Option<&'static 
         "string" | "regexp" => "string",
         "number" => "number",
         "operator" => "operator",
-        "class" | "struct" | "enum" | "interface" | "type" | "typeParameter" | "namespace" | "builtinType"
-        | "decorator" => "type",
+        "class" | "struct" | "enum" | "interface" | "type" | "typeParameter" | "namespace" | "builtinType" => "type",
+        "decorator" => "attribute",
         "function" | "method" if declaration => "function",
         "function" | "method" | "macro" => "function.call",
         "property" | "field" => "property",
