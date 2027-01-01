@@ -2,10 +2,10 @@
 //! same limits as a response handler. `client.log` writes a Rust buffer immediately, so a
 //! timeout or out-of-memory error still includes the lines recorded before it.
 
-use crate::budget::Budget;
 use crate::cookies::{CookieJar, HttpCookie, RequestCookies};
 use crate::exec::{preview_header, preview_substituted_body, preview_url};
 use crate::parse::BodyPart;
+use crate::script::budget::Budget;
 use ide_core::CancellationToken;
 use rquickjs::{Context, Ctx, Exception, Function, Runtime, Value, promise::PromiseState};
 use std::cell::{OnceCell, RefCell};
@@ -474,7 +474,7 @@ fn bind_natives(ctx: &Ctx<'_>, snap: &Rc<Snap>, flags: &Arc<Flags>) -> Result<()
             if !budget.charge(spec.len()) {
                 return Err("out of memory".to_owned());
             }
-            crate::crypto::digest_json(&spec, &budget)
+            crate::script::crypto::digest_json(&spec, &budget)
         });
         if !budget.active() {
             f.full.store(true, Ordering::Relaxed);
@@ -807,7 +807,7 @@ fn is_ident_byte(c: u8) -> bool {
 #[test]
 fn previews_and_digests_release_temporary_space() {
     let budget = Rc::new(Budget::new(&CancellationToken::new()));
-    assert!(budget.charge(crate::budget::MAX_BYTES - 4096));
+    assert!(budget.charge(crate::script::budget::MAX_BYTES - 4096));
     let source = crate::ScriptSource {
         text: "for (let i=0; i<10; i++) crypto.sha256().updateWithText(request.body.tryGetSubstituted()).digest();"
             .into(),

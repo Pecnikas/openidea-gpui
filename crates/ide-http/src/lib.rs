@@ -8,12 +8,13 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
+use script::budget;
 mod body;
-mod budget;
+
 mod charset;
 pub mod client;
 pub mod cookies;
-mod crypto;
+
 pub mod curl;
 pub mod env;
 pub mod exec;
@@ -579,8 +580,8 @@ fn prepare_unchecked(
             budget: Rc::clone(&budget),
         })
         .map_err(|error| match error {
-            script::PreRequestError::Cancelled => IdeError::cancelled(),
-            script::PreRequestError::Failed(message) => IdeError::invalid(message),
+            script::pre_request::PreRequestError::Cancelled => IdeError::cancelled(),
+            script::pre_request::PreRequestError::Failed(message) => IdeError::invalid(message),
         })?;
         let delta = GlobalsDelta::between(globals, &outcome.globals);
         delta.apply(&mut request_globals);
