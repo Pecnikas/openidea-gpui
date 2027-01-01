@@ -198,7 +198,7 @@ export default { resolve: { alias: [
 
     #[test]
     fn the_plugin_adds_the_aliases_of_the_projects_package_below_its_own_paths() {
-        let Some(node) = crate::exec::which("node") else { return };
+        let Some(node) = ide_core::needs::program("node") else { return };
         let tmp = tempfile::tempdir().unwrap();
         let t = &dunce::canonicalize(tmp.path()).unwrap();
         for dir in ["", "apps/web/nested", "apps/api"] {

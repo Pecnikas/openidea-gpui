@@ -13,5 +13,6 @@ specta.workspace = true
 tree-sitter.workspace = true
 
 [dev-dependencies]
+ide-core = { workspace = true, features = ["testing"] }
 ide-language.workspace = true
 serde_json.workspace = true
