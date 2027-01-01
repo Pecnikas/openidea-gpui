@@ -40,7 +40,7 @@ fn files_are_checked_with_the_ones_they_belong_to(cx: &mut TestAppContext) {
 
 #[test]
 fn a_recipe_has_a_run_icon() {
-    use ide_gpui::targets::{Kind, find, has_language, title};
+    use ide_gpui::exec::targets::{Kind, find, has_language, title};
     let found = find("ci/release.just", "x := 'y'\n\n# Tags it.\ntag version:\n    git tag {{ version }}\n");
     assert_eq!((found.len(), found[0].row, found[0].kind), (1, 3, Kind::Just));
     assert_eq!(title(&found[0]), "Run 'tag'");

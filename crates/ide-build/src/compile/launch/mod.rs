@@ -230,7 +230,7 @@ pub fn build_for_launch(
     on_event: &(dyn Fn(BuildEvent) + Sync),
 ) -> IdeResult<LaunchBuild> {
     let mut built = build_for_launches(root, model, &[module.to_path_buf()], test, kind, cancel, on_event)?;
-    Ok(built.pop().unwrap())
+    built.pop().ok_or_else(|| IdeError::internal("no module was built"))
 }
 
 /// [`build_for_launch`] of several modules of one Maven reactor in a single Maven run:

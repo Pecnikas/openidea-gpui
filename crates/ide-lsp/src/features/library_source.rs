@@ -166,8 +166,10 @@ fn source_entry(
             return Some((entry, text));
         }
     }
-    // The compiler names the parts of a multi-file class `<Facade>__<File>Kt`.
-    let (facade, part) = outer.split_once("__").map_or((outer, None), |(facade, part)| (facade, Some(part)));
+    // The compiler names the parts of a multi-file class `<Facade>__<File>Kt`. Generated classes have two
+    // underscores as well (`Foo__Factory`), and are not in the source of `Foo`.
+    let part = outer.split_once("__").filter(|(_, part)| part.ends_with("Kt"));
+    let (facade, part) = part.map_or((outer, None), |(facade, part)| (facade, Some(part)));
     let file = part.unwrap_or(facade);
     // Top-level Kotlin declarations compile to a `<File>Kt` facade class.
     let file = file.strip_suffix("Kt").filter(|f| !f.is_empty()).unwrap_or(file);
@@ -629,6 +631,7 @@ mod tests {
             assert_eq!(found(class, member).as_deref(), Some(entry), "{class} {member:?}");
         }
         assert_eq!(found("kotlin/collections/FlowKt", None), None, "of another package");
+        assert_eq!(found("kotlin/String__Factory", None), None, "a generated class without a source");
     }
 
     #[test]

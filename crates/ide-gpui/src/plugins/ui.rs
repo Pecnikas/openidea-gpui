@@ -1,10 +1,14 @@
 //! What plugins declare for the window's menus, toolbars and status bar, projected onto the app's own widgets: the
-//! entries of a menu whose `when` holds, as rows of [`crate::ctxpop`] that dispatch [`RunCommand`].
+//! entries of a menu whose `when` holds, as rows of [`crate::ui::ctxpop`] that dispatch [`RunCommand`].
 
-use super::when::{self, Facts};
+pub mod buildtools;
+pub mod console;
+pub mod status;
+pub mod when;
+
 use crate::backend::Backend;
-use crate::ctxpop::Row;
-use crate::theme::{self, metrics};
+use crate::ui::ctxpop::Row;
+use crate::ui::theme::{self, metrics};
 use gpui_kit::*;
 use ide_extension::UiContribution;
 use ide_host::plugins::ui_points::KEYMAPS;
@@ -13,6 +17,7 @@ use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use when::Facts;
 
 /// Runs a plugin's command with what a menu says it is about.
 #[derive(Clone, Debug, Default, PartialEq, Action, serde::Serialize, serde::Deserialize, Eq)]
@@ -43,7 +48,7 @@ struct Scope {
 #[derive(Default)]
 struct Declared {
     scopes: BTreeMap<Arc<str>, Scope>,
-    tools: BTreeMap<Arc<str>, Vec<crate::workspace::ToolId>>,
+    tools: BTreeMap<Arc<str>, Vec<crate::shell::workspace::ToolId>>,
     windows: BTreeMap<Arc<str>, Facts>,
     images: BTreeMap<(String, String), Option<Arc<Image>>>,
 }
@@ -392,7 +397,7 @@ pub fn sync_tools_menu(backend: &Backend, front: bool, cx: &mut App) {
     let entries = tools_entries(backend, cx);
     let before = TOOLS.replace((Some(backend.window.clone()), entries.clone())).1;
     if before != entries {
-        cx.set_menus(crate::menus::menus());
+        cx.set_menus(crate::shell::menus::menus());
     }
 }
 
@@ -433,7 +438,7 @@ pub fn toolbar(slot: &str, about: &Facts, arg: Option<String>, backend: &Backend
         .map(|e| {
             let asset = |_| format!("commandIcon/{}", e.command);
             let icon = e.icon.as_deref().and_then(|i| icon(&e.plugin, i, asset, metrics::ICON, host.as_deref(), cx));
-            let icon = icon.unwrap_or_else(|| crate::icons::icon("plugin", metrics::ICON, cx));
+            let icon = icon.unwrap_or_else(|| crate::ui::icons::icon("plugin", metrics::ICON, cx));
             let selector = format!("plugin-tool-{}-{}", e.plugin, e.command);
             let run = e.action(arg.clone(), &[]);
             let hover = theme::palette(cx).toolbar_hover;
@@ -506,10 +511,10 @@ pub fn icon(
     cx: &mut App,
 ) -> Option<AnyElement> {
     if !name.ends_with(".svg") {
-        return crate::icons::known(name).then(|| crate::icons::icon(name, size, cx));
+        return crate::ui::icons::known(name).then(|| crate::ui::icons::icon(name, size, cx));
     }
     let host = host?;
-    let dark = crate::theme::is_dark(cx);
+    let dark = crate::ui::theme::is_dark(cx);
     let mut load = |id: String| {
         let key = (plugin.to_owned(), id.clone());
         cx.default_global::<Declared>()
@@ -594,11 +599,11 @@ pub fn changes_menu(slot: &str, files: &[PathBuf], backend: &Backend, cx: &App) 
 }
 
 /// Remembers the plugins' tool windows of `window`, for the lists of tool windows other views show.
-pub fn set_tools(window: &Arc<str>, tools: Vec<crate::workspace::ToolId>, cx: &mut App) {
+pub fn set_tools(window: &Arc<str>, tools: Vec<crate::shell::workspace::ToolId>, cx: &mut App) {
     cx.default_global::<Declared>().tools.insert(window.clone(), tools);
 }
 
-pub fn tools(window: &Arc<str>, cx: &App) -> Vec<crate::workspace::ToolId> {
+pub fn tools(window: &Arc<str>, cx: &App) -> Vec<crate::shell::workspace::ToolId> {
     cx.try_global::<Declared>().and_then(|all| all.tools.get(window).cloned()).unwrap_or_default()
 }
 

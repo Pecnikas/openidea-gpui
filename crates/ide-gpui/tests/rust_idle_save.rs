@@ -6,7 +6,7 @@ mod common;
 
 use common::{Rig, rig_prepared, toml_str};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::path::Path;
 use std::time::Duration;
 
@@ -275,7 +275,7 @@ fn nothing_is_written_under_the_close_prompt_and_dont_save_leaves_the_file_alone
     let view = open_served(&mut rig, "a.rs");
     type_at_start(&mut rig, &view, "x");
     advance(&mut rig, 500);
-    rig.cx.dispatch_action(ide_gpui::workspace::CloseTab);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::CloseTab);
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.until("the question", |cx| overlay.read_with(cx, |o, _| o.title().is_some()));
     advance(&mut rig, 5000);
@@ -293,7 +293,7 @@ fn nothing_is_written_under_the_quit_prompt(cx: &mut TestAppContext) {
     let view = open_served(&mut rig, "a.rs");
     type_at_start(&mut rig, &view, "x");
     advance(&mut rig, 500);
-    rig.cx.dispatch_action(ide_gpui::workspace::Quit);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::Quit);
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.until("the question", |cx| overlay.read_with(cx, |o, _| o.title().is_some()));
     advance(&mut rig, 5000);
@@ -311,7 +311,7 @@ fn restored_text_is_not_written_until_the_user_saves(cx: &mut TestAppContext) {
         std::fs::write(recovery.join("old.lock"), "").unwrap();
         // The root as the rig opens it, the file as the host spells it.
         let root = project.canonicalize().unwrap();
-        let entry = ide_gpui::recovery::Entry {
+        let entry = ide_gpui::app::recovery::Entry {
             path: dunce::canonicalize(project).unwrap().join("a.rs"),
             root,
             base: None,
@@ -338,7 +338,7 @@ fn restored_text_is_not_written_until_the_user_saves(cx: &mut TestAppContext) {
 fn typing_in_two_views_of_one_file_keeps_one_pause_and_one_save(cx: &mut TestAppContext) {
     let mut rig = rig_rust(cx, ON, true, &[("a.rs", MAIN.as_bytes())]);
     let log = rig.dir.path().join("fake_ls.log");
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open_served(&mut rig, "a.rs");
     rig.cx.simulate_keystrokes("cmd-\\");
     let ws = rig.ws.clone();

@@ -3,8 +3,8 @@
 
 use super::ui;
 use crate::backend::Backend;
-use crate::git::CommitPanel;
-use crate::workspace::Workspace;
+use crate::shell::workspace::Workspace;
+use crate::vcs::git::CommitPanel;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::*;
 use ide_core::{IdeResult, Pos, RequestId};

@@ -10,7 +10,8 @@ use std::time::SystemTime;
 use ide_core::network_path::is_network_path;
 use parking_lot::Mutex;
 
-use crate::{TerminalId, fish};
+use crate::fish;
+use ide_core::TerminalId;
 
 const MAX_SUGGESTIONS: usize = 200;
 

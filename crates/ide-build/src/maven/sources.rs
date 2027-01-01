@@ -198,7 +198,7 @@ fn resolve_attachment(
         // Disable Resolver's in-place copy to the base -SNAPSHOT filename.
         let stage = tempfile::Builder::new()
             .prefix(&format!(".openidea-{classifier}-"))
-            .tempdir_in(attachment.parent().unwrap())?;
+            .tempdir_in(attachment.parent().unwrap_or(root))?;
         args.extend([
             "-U".into(),
             "-Daether.artifactResolver.snapshotNormalization=false".into(),
@@ -217,7 +217,7 @@ fn resolve_attachment(
         return Err(IdeError::cancelled());
     }
     if let Some((stage, binary)) = stage {
-        let resolved = stage.path().join(attachment.file_name().unwrap());
+        let resolved = stage.path().join(attachment.file_name().unwrap_or_default());
         if output.success && resolved.is_file() {
             let current = binary_of_attachment(attachment, classifier).and_then(|p| stale_binary(&p, attachment));
             return replace_stale_attachment(attachment, &resolved, binary, current, cancel);

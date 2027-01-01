@@ -5,8 +5,8 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::{Entity, Modifiers, TestAppContext};
-use ide_gpui::services::ServicesPanel;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::infra::services::ServicesPanel;
+use ide_gpui::shell::workspace::ToolId;
 use std::process::Command;
 
 const SOLO: &str = "openidea-svc-test-solo";
@@ -22,8 +22,8 @@ fn linux_containers() -> bool {
     let os = os.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
     match os.as_deref() {
         Some("linux") => return true,
-        Some(_) => common::skipped("the Docker daemon runs Windows containers, and busybox is a Linux image"),
-        None => eprintln!("no Docker daemon: skipped"),
+        Some(_) => common::skipped("docker", "the Docker daemon runs Windows containers, and busybox is a Linux image"),
+        None => common::skipped("docker", "no Docker daemon answers"),
     }
     false
 }
@@ -89,7 +89,8 @@ fn containers_and_compose_services_list_logs_stream_and_stop_and_start_work(cx: 
     let web = format!("{PROJECT}-web-1");
     assert!(at(PROJECT) < at("web") && at("web") < at(&web), "{labels:?}");
     assert!(labels[at(&web)].starts_with("      "), "the container sits under its service: {labels:?}");
-    let ids = panel.read_with(&rig.cx, |p, _| p.ids(&ide_gpui::services::Node::Service(PROJECT.into(), "web".into())));
+    let ids =
+        panel.read_with(&rig.cx, |p, _| p.ids(&ide_gpui::infra::services::Node::Service(PROJECT.into(), "web".into())));
     assert_eq!(ids.len(), 1, "the service lists its container");
 
     // The log streams.
@@ -117,7 +118,7 @@ fn containers_and_compose_services_list_logs_stream_and_stop_and_start_work(cx: 
 #[gpui_kit::test]
 #[ignore = "requires an isolated fake Docker CLI"]
 fn usage_follows_only_visible_selection(cx: &mut TestAppContext) {
-    use ide_gpui::services::Node;
+    use ide_gpui::infra::services::Node;
     use std::time::Duration;
     let root = std::path::PathBuf::from(std::env::var_os("OPENIDEA_TEST_USAGE_DIR").unwrap());
     let fake = std::path::PathBuf::from(std::env::var_os("OPENIDEA_DOCKER").unwrap());
@@ -168,7 +169,7 @@ fn usage_follows_only_visible_selection(cx: &mut TestAppContext) {
 /// one is said to wait for the next build.
 #[gpui_kit::test]
 fn the_limits_of_a_dev_container_change_and_come_back_with_it(cx: &mut TestAppContext) {
-    use ide_gpui::services::limits::LimitsDialog;
+    use ide_gpui::infra::services::limits::LimitsDialog;
     const DEV: &str = "openidea-services-test-dev";
     if !linux_containers() {
         return;
@@ -242,13 +243,13 @@ fn the_limits_of_a_dev_container_change_and_come_back_with_it(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn find_in_log_counts_steps_and_gives_the_keyboard_back(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let ws = rig.ws.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Services, window, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.services_panel());
     let line = |text: &str| ide_docker::DockerLogLine { stderr: false, text: text.into() };
     panel.update(&mut rig.cx, |p, cx| {
-        p.selected = Some(ide_gpui::services::Node::Container("c".into()));
+        p.selected = Some(ide_gpui::infra::services::Node::Container("c".into()));
         p.log = Some(("c".into(), vec![line("start"), line("Error: one"), line("an error, an error")]));
         cx.notify();
     });

@@ -81,8 +81,6 @@ pub(crate) fn maven_steps(
     Ok(vec![step(top, &[])?])
 }
 
-// ---------------------------------------------------------------- JVM launches of non-Java modules
-
 /// Whether the JVM module at `module` has Kotlin, Groovy or Scala sources, which jdtls does not compile.
 pub fn has_non_java_sources(module: &Path) -> bool {
     has_non_java_sources_with(module, true, crate::maven::model::NonJavaCompilers::all())

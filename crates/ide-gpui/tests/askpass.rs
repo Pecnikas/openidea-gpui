@@ -106,7 +106,7 @@ fn credential_prompts_are_answered_in_the_window(cx: &mut gpui_kit::TestAppConte
 
     // Settings lists it; Forget takes effect at once.
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    rig.cx.update(|window, cx| ide_gpui::settings::open(backend, Some("vcs.git"), window, cx));
+    rig.cx.update(|window, cx| ide_gpui::config::settings::open(backend, Some("vcs.git"), window, cx));
     assert!(shown(&mut rig.cx, "git-password-forget-0"));
     // The list is at the end of the page.
     let at = rig.cx.debug_bounds("git-password-forget-0").expect("the saved passphrase").center();

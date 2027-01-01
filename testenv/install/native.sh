@@ -11,10 +11,10 @@ CARGO_LLVM_COV=${CARGO_LLVM_COV:-0.9.4}
 GO=${GO:-1.27.5}
 DELVE=${DELVE:-v1.28.0}
 GOLANGCI_LINT=${GOLANGCI_LINT:-2.16.0}
+MESON=${MESON:-1.13.1}
 LLVM=${LLVM:-20} # Ubuntu's package; the remote debug test asks for lldb-server or lldb-server-20
 NODE=${NODE:-26.15.1}
 TSX=${TSX:-4.23.18}
-DENO=${DENO:-2.9.10}
 DEBUGPY=${DEBUGPY:-1.8.23}
 JS_DEBUG=${JS_DEBUG:-1.151.0}
 CODELLDB=${CODELLDB:-1.12.3}
@@ -27,11 +27,17 @@ export TMPDIR=$work
 cd "$work"
 
 # C and C++; what Swift's toolchain links; the .NET runtime of the program netcoredbg attaches to.
-apt_install cmake ninja-build meson valgrind libc6-dbg gdb gdbserver libgtest-dev catch2 \
+apt_install cmake ninja-build valgrind libc6-dbg gdb gdbserver libgtest-dev catch2 \
   "clangd-$LLVM" "lldb-$LLVM" \
   libedit2 libncurses6 libxml2 libsqlite3-0 binutils-gold \
   dotnet-runtime-8.0
 for tool in clangd lldb lldb-dap lldb-server; do ln -sf "/usr/lib/llvm-$LLVM/bin/$tool" "/usr/local/bin/$tool"; done
+
+# Ubuntu's Meson leaves the project out of the names of its tests.
+fetch "$(curl -fsSL --retry 5 "https://pypi.org/pypi/meson/$MESON/json" | jq -r '.urls[] | select(.filename | endswith(".whl")).url')" meson.whl
+unzip -qo meson.whl 'mesonbuild/*' -d /usr/local/lib/python3.12/dist-packages
+printf '#!/usr/bin/python3\nfrom mesonbuild.mesonmain import main\nraise SystemExit(main())\n' > /usr/local/bin/meson
+chmod +x /usr/local/bin/meson
 
 # --- Go, from the module proxy (the files of go.dev/dl as a module: go.mod is _go.mod, no mode bits).
 fetch "https://proxy.golang.org/golang.org/toolchain/@v/v0.0.1-go$GO.linux-amd64.zip" go.zip
@@ -94,13 +100,11 @@ tar xzf swift.tgz -C /opt/swift --strip-components=1 \
 rm swift.tgz
 find /opt/swift/usr -type f -size +1M \( -path '*/bin/*' -o -name '*.so' \) -exec strip {} +
 
-# --- JavaScript runtimes, for the programs js-debug runs.
+# --- Node.js, for the programs js-debug runs.
 mkdir -p /opt/node
 fetch "https://nodejs.org/dist/v$NODE/node-v$NODE-linux-x64.tar.xz" node.txz
 tar xJf node.txz -C /opt/node --strip-components=1 --exclude='*/include' --exclude='*/share' --exclude='*.md'
 for tool in node npm npx; do ln -sf "/opt/node/bin/$tool" "/usr/local/bin/$tool"; done
-fetch "https://github.com/denoland/deno/releases/download/v$DENO/deno-$target.zip" deno.zip
-unzip -qo deno.zip -d /usr/local/bin
 
 # --- Debug adapters, laid out as the app installs them. They stay off PATH: other tests expect them missing.
 fetch "https://github.com/vadimcn/codelldb/releases/download/v$CODELLDB/codelldb-linux-x64.vsix" codelldb.zip
@@ -125,7 +129,7 @@ unzip -qo debugpy.whl -d /usr/local/lib/python3.12/dist-packages
 # --- The programs of the ide-dap tests (OPENIDEA_DAP_FIXTURES). The tests stop at fixed lines: see LOOP_LINE,
 # PARSE_BODY and the `line`s of crates/ide-dap/tests/{real_adapters,script_debuggers}.rs before moving one.
 f=/opt/dap-fixtures
-rm -rf $f && mkdir -p $f/{py,node,ts,tsx,tsmap,npm,deno,go,goserver,rust/src,c,dotnet}
+rm -rf $f && mkdir -p $f/{py,node,ts,tsx,tsmap,npm,go,goserver,rust/src,c,dotnet}
 cat > $f/py/app.py <<'EOF'
 # The sum of some numbers.
 def parse(s):
@@ -177,7 +181,7 @@ setInterval(() => { n = tick(n); }, 100);
 EOF
 sed -e 's/parse(s)/parse(s: string): number/;t' -e 's/run(items)/run(items: string[]): number/' $f/node/app.js > $f/ts/app.ts
 sed -i 's/total += parse(s: string): number/total += parse(s)/' $f/ts/app.ts
-cp $f/ts/app.ts $f/tsx && cp $f/ts/app.ts $f/tsmap && cp $f/ts/app.ts $f/deno && cp $f/node/app.js $f/npm
+cp $f/ts/app.ts $f/tsx && cp $f/ts/app.ts $f/tsmap && cp $f/node/app.js $f/npm
 echo '{ "name": "app", "private": true, "scripts": { "start": "node app.js" } }' > $f/npm/package.json
 export npm_config_cache=$work/npm npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false
 (cd $f/tsx && echo '{ "name": "app", "private": true }' > package.json && npm install --silent "tsx@$TSX")
@@ -311,33 +315,6 @@ EOF
 apt_install dotnet-sdk-8.0
 (cd $f/dotnet && HOME=$work DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet build -v quiet && rm -rf obj)
 apt-get purge -y -qq --auto-remove dotnet-sdk-8.0
-
-# --- The Go project gopls_install.rs copies. The path is the one its author's Mac had; the code is a stand-in
-# with what the test reads: `Sum` on the thirteenth line of money.go.
-shop=/private/tmp/gpui-check/projects.orig/goshop/shop
-mkdir -p $shop/pkg/money
-printf 'module example.com/shop\n\ngo 1.21\n' > $shop/go.mod
-cat > $shop/pkg/money/money.go <<'EOF'
-// Package money adds up prices.
-package money
-
-// Amount is a price in cents.
-type Amount int64
-
-// Times returns the price of n items.
-func (a Amount) Times(n int64) Amount {
-	return a * Amount(n)
-}
-
-// Sum adds up amounts.
-func Sum(amounts ...Amount) Amount {
-	var total Amount
-	for _, a := range amounts {
-		total += a
-	}
-	return total
-}
-EOF
 
 # Shared caches, writable by whichever user runs the tests; the standard library is compiled once, here.
 export GOCACHE=/opt/gocache GOPATH=$work/gopath2

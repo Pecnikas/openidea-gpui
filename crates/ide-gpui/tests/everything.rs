@@ -13,8 +13,8 @@ mod common;
 
 use common::{Rig, rig};
 use gpui_kit::{Bounds, Entity, Focusable as _, Modifiers, Pixels, TestAppContext, component::TITLE_BAR_HEIGHT, px};
-use ide_gpui::run::Run;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::exec::run::Run;
+use ide_gpui::shell::workspace::ToolId;
 use ide_run::RunConfig;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -238,7 +238,7 @@ fn dirty_editor(cx: &mut TestAppContext) -> Option<Rig> {
 
 fn debug_session(cx: &mut TestAppContext, stopped: bool) -> Option<Rig> {
     if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
-        println!("SKIPPED: lldb-dap is not installed on this machine");
+        common::skipped("lldb-dap", "lldb-dap is not installed on this machine");
         return None;
     }
     let mut rig = rig(cx);
@@ -264,7 +264,7 @@ fn debug_session(cx: &mut TestAppContext, stopped: bool) -> Option<Rig> {
 fn no_project(cx: &mut TestAppContext) -> Option<Rig> {
     use gpui_kit::{AppContext as _, VisualTestContext, WindowOptions};
     use ide_gpui::backend::{Backend, Dirs};
-    use ide_gpui::workspace::Workspace;
+    use ide_gpui::shell::workspace::Workspace;
     cx.executor().allow_parking();
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().to_path_buf();

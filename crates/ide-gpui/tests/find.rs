@@ -6,10 +6,10 @@ use common::{Rig, rig_with};
 use gpui_kit::component::input::BufferPoint;
 use gpui_kit::component::input::RopeExt as _;
 use gpui_kit::{Entity, Focusable as _, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 fn open(rig: &mut Rig, name: &str) {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -168,11 +168,11 @@ fn stepping_fills_the_history_and_recall_brings_it_back(cx: &mut TestAppContext)
     assert_eq!(selected(&rig), 14..17);
 
     let v = view(&rig);
-    rig.cx.update(|window, cx| v.update(cx, |v, cx| ide_gpui::find::recall(v, true, window, cx)));
+    rig.cx.update(|window, cx| v.update(cx, |v, cx| ide_gpui::edit::find::recall(v, true, window, cx)));
     rig.cx.update(|window, cx| {
         v.update(cx, |v, cx| {
-            ide_gpui::find::set_search(v, "four".into(), cx);
-            ide_gpui::find::recall(v, true, window, cx)
+            ide_gpui::edit::find::set_search(v, "four".into(), cx);
+            ide_gpui::edit::find::recall(v, true, window, cx)
         })
     });
     assert_eq!(v.read_with(&rig.cx, |v, _| v.find.opts.search.clone()), "two", "recalled from the history");
@@ -185,18 +185,18 @@ fn in_selection_limits_the_matches_and_a_multiline_query_matches(cx: &mut TestAp
     let v = view(&rig);
     rig.cx.update(|window, cx| {
         v.update(cx, |v, cx| v.state.update(cx, |s, cx| s.set_selected_range(3..6, cx)));
-        v.update(cx, |v, cx| ide_gpui::find::open(v, false, window, cx));
+        v.update(cx, |v, cx| ide_gpui::edit::find::open(v, false, window, cx));
         v.update(cx, |v, cx| {
-            ide_gpui::find::set_search(v, "ab".into(), cx);
-            ide_gpui::find::toggle_selection(v, cx);
+            ide_gpui::edit::find::set_search(v, "ab".into(), cx);
+            ide_gpui::edit::find::toggle_selection(v, cx);
         });
     });
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
     assert_eq!(matches(&rig), vec![3..5], "only the match inside the selection");
-    let (found, bad, _) = ide_gpui::find::find_matches(
+    let (found, bad, _) = ide_gpui::edit::find::find_matches(
         "ab\nab\n",
-        &ide_gpui::find::Options { search: "b\na".into(), ..Default::default() },
+        &ide_gpui::edit::find::Options { search: "b\na".into(), ..Default::default() },
     );
     assert_eq!(found.as_slice(), std::slice::from_ref(&(1..4)));
     assert!(!bad);
@@ -254,7 +254,7 @@ fn the_edit_menu_opens_this_bar_and_not_the_one_of_the_editor_kit(cx: &mut TestA
     let mut rig = rig_with(cx, &[("a.txt", b"foo\n")]);
     open(&mut rig, "a.txt");
     let action = |wanted: &str| {
-        let edit = ide_gpui::menus::menus().into_iter().find(|m| m.name == "Edit").expect("the Edit menu");
+        let edit = ide_gpui::shell::menus::menus().into_iter().find(|m| m.name == "Edit").expect("the Edit menu");
         edit.items
             .into_iter()
             .find_map(|i| match i {
@@ -279,11 +279,11 @@ fn a_tab_opened_under_a_prompt_does_not_take_its_keys(cx: &mut TestAppContext) {
     open(&mut rig, "a.txt");
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.cx.update(|window, cx| {
-        let prompt = ide_gpui::prompt::Prompt {
+        let prompt = ide_gpui::ui::prompt::Prompt {
             title: "Recovered".into(),
             body: String::new(),
             input: None,
-            choices: vec![ide_gpui::prompt::Choice::cancel()],
+            choices: vec![ide_gpui::ui::prompt::Choice::cancel()],
         };
         overlay.update(cx, |o, cx| o.ask(prompt, window, cx))
     });
@@ -317,7 +317,7 @@ fn a_pasted_multiline_query_matches_and_typing_scrolls_to_the_first_result(cx: &
     assert_eq!(matches(&rig), vec![1..4]);
     let v = view(&rig);
     rig.cx.update(|window, cx| {
-        v.update(cx, |v, cx| ide_gpui::find::set_search(v, "needle".into(), cx));
+        v.update(cx, |v, cx| ide_gpui::edit::find::set_search(v, "needle".into(), cx));
         window.refresh();
     });
     rig.cx.run_until_parked();
@@ -383,8 +383,8 @@ fn the_first_result_scrolls_into_view_with_folded_blocks(cx: &mut TestAppContext
     rig.cx.run_until_parked();
     let v = view(&rig);
     rig.cx.update(|window, cx| {
-        v.update(cx, |v, cx| ide_gpui::find::open(v, false, window, cx));
-        v.update(cx, |v, cx| ide_gpui::find::set_search(v, "needle".into(), cx));
+        v.update(cx, |v, cx| ide_gpui::edit::find::open(v, false, window, cx));
+        v.update(cx, |v, cx| ide_gpui::edit::find::set_search(v, "needle".into(), cx));
         window.refresh();
     });
     rig.cx.run_until_parked();

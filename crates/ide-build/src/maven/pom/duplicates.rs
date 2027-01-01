@@ -3,6 +3,7 @@
 use super::{LineIndex, PomNavigationOptions, child_elements, direct_text, opening_tag_end, profile_properties};
 use crate::maven::model::raw::parse_pom;
 use crate::maven::model::resolver::{Inherited, Resolver};
+use crate::maven::pom::is_project_element;
 use ide_core::Range;
 use ide_core::maven_config::interpolate;
 use serde::{Deserialize, Serialize};
@@ -53,16 +54,10 @@ pub fn duplicate_dependencies_with(
         return Vec::new();
     };
     let root = doc.root_element();
-    if root.tag_name().name() != "project" {
+    if !is_project_element(root) {
         return Vec::new();
     }
     let root_ns = root.tag_name().namespace();
-    if !root_ns.is_none_or(|ns| {
-        let lower = ns.trim().to_ascii_lowercase();
-        lower.starts_with("http://maven.apache.org/pom/") || lower.starts_with("https://maven.apache.org/pom/")
-    }) {
-        return Vec::new();
-    }
     let Some(pom) = parse_pom(text) else {
         return Vec::new();
     };
