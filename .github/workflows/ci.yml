@@ -75,13 +75,19 @@ jobs:
       - name: rust-analyzer
         run: rustup component add rust-analyzer rust-src
       - name: Build
-        run: cargo build --locked -p ide-gpui
+        run: |
+          (while sleep 3; do awk '/^MemTotal/{t=$2}/^MemAvailable/{a=$2}/^SwapTotal/{s=$2}/^SwapFree/{f=$2}END{printf "%.1f %.1f\n",(t-a)/1048576,(s-f)/1048576}' /proc/meminfo; done > $TMPDIR/mem 2>/dev/null </dev/null) & sampler=$!; trap 'sort -n $TMPDIR/mem | tail -1 | sed "s/^/peak memory and swap GB: /"; kill $sampler; du -sh target/ | cut -f1' EXIT
+          cargo build --locked -p ide-gpui
       - name: Test the rest of the workspace
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp
+        run: |
+          (while sleep 3; do awk '/^MemTotal/{t=$2}/^MemAvailable/{a=$2}/^SwapTotal/{s=$2}/^SwapFree/{f=$2}END{printf "%.1f %.1f\n",(t-a)/1048576,(s-f)/1048576}' /proc/meminfo; done > $TMPDIR/mem 2>/dev/null </dev/null) & sampler=$!; trap 'sort -n $TMPDIR/mem | tail -1 | sed "s/^/peak memory and swap GB: /"; kill $sampler; du -sh target/ | cut -f1' EXIT
+          cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp -- --show-output
       - name: Test ide-host and ide-lsp
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        run: .github/scripts/cargo-test-each.sh ide-host ide-lsp
+        run: |
+          (while sleep 3; do awk '/^MemTotal/{t=$2}/^MemAvailable/{a=$2}/^SwapTotal/{s=$2}/^SwapFree/{f=$2}END{printf "%.1f %.1f\n",(t-a)/1048576,(s-f)/1048576}' /proc/meminfo; done > $TMPDIR/mem 2>/dev/null </dev/null) & sampler=$!; trap 'sort -n $TMPDIR/mem | tail -1 | sed "s/^/peak memory and swap GB: /"; kill $sampler; du -sh target/ | cut -f1' EXIT
+          .github/scripts/cargo-test-each.sh ide-host ide-lsp -- --show-output
       # In this checkout's config and not in the environment, which the programs the debug tests build would
       # inherit: lldb needs their debug info.
       - name: Keep the dev profile to this checkout
@@ -90,192 +96,17 @@ jobs:
       - name: Test ide-gpui
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
+          (while sleep 3; do awk '/^MemTotal/{t=$2}/^MemAvailable/{a=$2}/^SwapTotal/{s=$2}/^SwapFree/{f=$2}END{printf "%.1f %.1f\n",(t-a)/1048576,(s-f)/1048576}' /proc/meminfo; done > $TMPDIR/mem 2>/dev/null </dev/null) & sampler=$!; trap 'sort -n $TMPDIR/mem | tail -1 | sed "s/^/peak memory and swap GB: /"; kill $sampler; du -sh target/ | cut -f1' EXIT
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard 1/1 --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
+          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard 1/1 --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui -- --show-output
       - name: Test ide-gpui everything.rs
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: |
+          (while sleep 3; do awk '/^MemTotal/{t=$2}/^MemAvailable/{a=$2}/^SwapTotal/{s=$2}/^SwapFree/{f=$2}END{printf "%.1f %.1f\n",(t-a)/1048576,(s-f)/1048576}' /proc/meminfo; done > $TMPDIR/mem 2>/dev/null </dev/null) & sampler=$!; trap 'sort -n $TMPDIR/mem | tail -1 | sed "s/^/peak memory and swap GB: /"; kill $sampler; du -sh target/ | cut -f1' EXIT
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard alone --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
+          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard alone --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui -- --show-output
       - name: Leave nothing running
         if: always()
         shell: bash
         run: .github/scripts/selfhosted/cleanup.sh
 
-  linux:
-    name: Linux (build, ide-host and ide-lsp tests)
-    needs: where
-    if: needs.where.outputs.own != 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: ci-linux
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build
-        run: cargo build --locked -p ide-gpui
-      - uses: ./.github/actions/maven-mirror
-      # Saved by the job below.
-      - name: Restore the Maven repository
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
-          restore-keys: maven-${{ runner.os }}-
-      - uses: ./.github/actions/dotnet-tools
-      # One test binary at a time: all of them at once do not fit on the runner's disk.
-      - name: Test ide-host and ide-lsp
-        run: .github/scripts/cargo-test-each.sh ide-host ide-lsp
-
-  linux-rest:
-    name: Linux (tests of the rest of the workspace)
-    needs: where
-    if: needs.where.outputs.own != 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: ci-linux-rest
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - uses: ./.github/actions/maven-mirror
-      # Main keeps the repository for the next runs.
-      - name: Restore the Maven repository
-        id: maven-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
-          restore-keys: maven-${{ runner.os }}-
-      - uses: ./.github/actions/dotnet-tools
-      - name: Test the rest of the workspace
-        run: cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp
-      # Only from a run whose tests passed: a key is saved once, and later runs hit it and save nothing, so a
-      # repository saved part-filled by a failed run would stay so. Without the markers of failed downloads, which
-      # would keep the next runs from trying them again.
-      - name: Drop failed Maven downloads
-        if: success() && github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
-        run: |
-          [ ! -d ~/.m2/repository ] ||
-            find ~/.m2/repository \( -name '*.lastUpdated' -o -name resolver-status.properties \) -delete
-      - name: Save the Maven repository
-        if: success() && github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.m2/repository
-          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
-
-  linux-gpui:
-    name: Linux (ide-gpui tests ${{ matrix.shard }})
-    needs: where
-    if: needs.where.outputs.own != 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1/2, 2/2]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: ci-linux-gpui
-          save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == '1/2' }}
-      - uses: ./.github/actions/maven-mirror
-      - name: rust-analyzer
-        run: rustup component add rust-analyzer rust-src
-      # The debug tests attach lldb-dap to the programs they start; Ubuntu's default (1) lets only a parent attach.
-      - name: Allow ptrace
-        run: sudo sysctl -w kernel.yama.ptrace_scope=0
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
-      # GPUI tests need an X server. The macOS job covers the remaining Linux exclusions.
-      - name: Test ide-gpui
-        run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard ${{ matrix.shard }} --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
-
-  # tests/everything.rs takes longer than all the other targets of a shard together.
-  linux-everything:
-    name: Linux (ide-gpui tests everything.rs)
-    needs: where
-    if: needs.where.outputs.own != 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: ci-linux-gpui
-          save-cache: "false"
-      - uses: ./.github/actions/maven-mirror
-      - name: rust-analyzer
-        run: rustup component add rust-analyzer rust-src
-      # The debug test attaches lldb-dap to the program it starts; Ubuntu's default (1) lets only a parent attach.
-      - name: Allow ptrace
-        run: sudo sysctl -w kernel.yama.ptrace_scope=0
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
-      # GPUI tests need an X server. The macOS job covers the remaining Linux exclusions.
-      - name: Test ide-gpui
-        run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard alone --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
-
-  macos:
-    name: macOS arm64 (build and Linux exclusions)
-    runs-on: macos-15
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: ci-macos
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build
-        run: cargo build --locked -p ide-gpui
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
-      - name: Test cases excluded on Linux
-        # A test that skips itself for a missing tool (lldb-dap, Swift) fails here instead of passing unrun.
-        env:
-          OPENIDEA_TEST_NO_SKIP: "1"
-        run: |
-          rustup component add rust-analyzer rust-src
-          # mapfile requires Bash 4 or newer. macOS ships /bin/bash 3.2.
-          brew list --versions bash >/dev/null || brew install bash
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          # The default temp folder is behind the /var symlink; compilers and lldb report its real path.
-          mkdir -p "$RUNNER_TEMP/tmp"
-          export TMPDIR="$(cd "$RUNNER_TEMP/tmp" && pwd -P)/"
-          # The gradle_jdk tests are about a Mac without a system JDK.
-          unset JAVA_HOME
-          for d in /Library/Java/JavaVirtualMachines "$HOME/Library/Java/JavaVirtualMachines"; do
-            [ ! -d "$d" ] || sudo mv "$d" "$d.hidden"
-          done
-          "$(brew --prefix bash)/bin/bash" .github/scripts/cargo-test-each.sh --only .github/linux-test-skips.txt ide-gpui
