@@ -9,8 +9,6 @@ use ide_core::IdeResult;
 use std::path::{Path, PathBuf};
 
 impl Repo {
-    // ---- patches and shelf ----
-
     /// Patch of the local changes of `paths` against HEAD (untracked files included).
     pub fn create_patch(&self, paths: &[PathBuf], reverse: bool) -> IdeResult<String> {
         let _scope = self.execution_scope();

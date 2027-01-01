@@ -124,7 +124,9 @@ impl SourceMirror {
             tracing::debug!("Kotlin debug mirror: skipping ambiguous {}", real.display());
             return Ok(());
         }
-        fs::create_dir_all(mirror.parent().unwrap())?;
+        if let Some(folder) = mirror.parent() {
+            fs::create_dir_all(folder)?;
+        }
         if link(real, &mirror).is_err() {
             fs::copy(real, &mirror)?;
             self.copies.push((real.to_owned(), mirror.clone()));
