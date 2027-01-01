@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// Relative to the crate directory, where `cargo test` and the smoke job run the binary.
-const HELPER: &str = "src/python_signature.py";
+const HELPER: &str = "src/language/python_signature.py";
 
 fn python() -> String {
     if let Ok(python) = std::env::var("ROPE_PYTHON") {
