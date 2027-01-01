@@ -255,7 +255,7 @@ fn strip_kotlin_comments(source: &str) -> String {
             continue;
         }
 
-        let ch = source[i..].chars().next().unwrap();
+        let Some(ch) = source[i..].chars().next() else { break };
         out.push(ch);
         i += ch.len_utf8();
     }
