@@ -51,7 +51,7 @@ const BULB_GUTTER: f32 = 20.;
 const BULB_COLUMNS: usize = 3;
 
 /// The line the bulb is drawn on and whether it hangs in the gutter: the caret line, the one below or the one above, whichever
-/// starts its text far enough in (or is blank); the gutter when none does (`bulbLine`, editor/lsp/intentions.ts).
+/// starts its text far enough in (or is blank); the gutter when none does.
 pub fn bulb_line(text: &Rope, row: usize) -> (usize, bool) {
     let free = |n: usize| {
         if n >= text.lines_len() {
@@ -67,7 +67,7 @@ pub fn bulb_line(text: &Rope, row: usize) -> (usize, bool) {
         .map_or((row, true), |n| (n, false))
 }
 
-/// Debounce of the semantic overlay on top of the kit's own 100 ms (web: 600 ms).
+/// Debounce of the semantic overlay on top of the kit's own 100 ms.
 const SEMANTIC_DELAY: Duration = Duration::from_millis(500);
 pub const INLAY_DELAY: Duration = Duration::from_millis(400);
 const INLAY_RETRY: Duration = Duration::from_secs(2);
@@ -76,9 +76,9 @@ pub const INLAY_RETRIES: u32 = 5;
 const INLAY_LINES: u32 = 1000;
 /// A scroll to lines without hints asks for them once it rests.
 const INLAY_SCROLL_DELAY: Duration = Duration::from_millis(150);
-/// The longest hint shown in full; longer ones end in an ellipsis (web: 50).
+/// The longest hint shown in full; longer ones end in an ellipsis.
 const INLAY_MAX: usize = 50;
-/// Quick documentation delay (web: `hoverTime`, default 500 ms).
+/// Quick documentation delay.
 const HOVER_DELAY: Duration = Duration::from_millis(500);
 const BULB_DELAY: Duration = Duration::from_millis(500);
 const SIGNATURE_DELAY: Duration = Duration::from_millis(120);
@@ -200,7 +200,6 @@ impl Hints {
         }
     }
 
-    /// The server's last semantic tokens, as the inspector reads them.
     /// Called from the render of the tab: asks a server that answers by range for the lines that came into view, and
     /// for their inlay hints.
     pub fn scrolled(
@@ -237,6 +236,7 @@ impl Hints {
         }
     }
 
+    /// The server's last semantic tokens, as the inspector reads them.
     pub fn answer(&self) -> crate::edit::paint::tokeninfo::Answer {
         self.answer.clone()
     }
@@ -254,7 +254,7 @@ impl Hints {
         self.bulb_at.get().is_some_and(|b| b.contains(&position))
     }
 
-    /// The bulb, painted over the editor: at the start of the text of the caret line, as the web does.
+    /// The bulb, painted over the editor: at the start of the text of the caret line.
     pub fn paint_bulb(&self, state: &Entity<EditorState>, cx: &App) -> impl IntoElement {
         let (state, row, at) = (state.clone(), self.bulb.clone(), self.bulb_at.clone());
         let color = Look::of(cx).bulb;
@@ -310,7 +310,7 @@ impl Hints {
         }));
         lsp.hover_delay = HOVER_DELAY;
         lsp.completion_menu.max_width = px(720.);
-        // web: max(--h-list-row 24 px, 1.7 x the 13 px editor font)
+        // The larger of a list row (24 px) and 1.7 lines of the 13 px editor font.
         lsp.completion_menu.row_height = px(24.);
         lsp.set_completion_highlighter(Rc::new(crate::code::lsp::highlight));
         lsp.completion_menu.kind_icon = Some(crate::code::lsp::kind_icon);
@@ -725,7 +725,7 @@ pub fn method_in(
     })
 }
 
-/// The usages the editor lists (alt-F7, cmd-alt-F7): project-wide like the web's, so a Java class used from Kotlin finds them.
+/// The usages the editor lists (alt-F7, cmd-alt-F7): project-wide, so a Java class used from Kotlin finds them.
 pub async fn references(
     host: &ide_host::Host,
     window: &str,

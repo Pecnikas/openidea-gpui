@@ -199,7 +199,7 @@ pub fn split_location(query: &str) -> (&str, Option<Pos>) {
     (&name[strip(name)], Some(at))
 }
 
-/// The usages popup's "Show Preview" option, kept for the next popup (web: `openidea.usages.popupPreview.v1`, off).
+/// The usages popup's "Show Preview" option, kept for the next popup.
 #[derive(Default)]
 struct PreviewOn(bool);
 
