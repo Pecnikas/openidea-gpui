@@ -29,7 +29,7 @@ python3 .agents/evals/run.py report
 - Use the same `--model` for all arms. One task has up to three builds in a row: leave the machine alone meanwhile.
 - The agent works unattended. Claude Code runs in `auto` permission mode and without your own settings, Codex in its
   `workspace-write` sandbox with the hooks of this repository trusted.
-- Codex reads your `~/.codex`: take personal instructions out, or set `CODEX_HOME` to a folder with only a login. For its
+- Codex notes the folders of the tasks as trusted in its `config.toml`. It reads your `~/.codex`: take personal instructions out, or set `CODEX_HOME` to a folder with only a login. For its
   plugin arms, install the plugins there first (`codex plugin marketplace add .`, `codex plugin add superpowers@openidea`).
 - The old commits take SQLx from the address in their own `Cargo.lock`; `verify` needs the network for that.
 
