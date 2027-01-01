@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::documents::Documents;
 use crate::documents::{DocumentObserver, EditOrigin};
