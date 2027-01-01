@@ -4,7 +4,8 @@ use super::{KotlinRole, KtorVersion, kotlin_paints};
 fn words_of(text: &str, ktor: KtorVersion) -> Vec<String> {
     let found = kotlin_paints(text, ktor);
     assert!(found.windows(2).all(|w| w[0].0.end <= w[1].0.start), "in order and apart: {found:?}");
-    let plain = found.into_iter().filter(|(_, role)| *role != KotlinRole::LambdaBrace);
+    let quiet = [KotlinRole::LambdaBrace, KotlinRole::Template];
+    let plain = found.into_iter().filter(|(_, role)| !quiet.contains(role));
     plain.map(|(range, role)| format!("{role:?}: {}", &text[range])).collect()
 }
 
@@ -44,7 +45,7 @@ fn a_server_has_the_style_of_its_marker() {
     assert_eq!(
         words(SERVER),
         [
-            "Dsl(1): install",
+            "ExtensionCall: install",
             "PackageProperty: StatusPages",
             "Dsl(1): exception",
             "Dsl(1): routing",
@@ -179,11 +180,9 @@ suspend fun run() = supervisorScope {
         [
             "PackageCall: flow",
             "ExtensionCall: onEach",
-            "ImplicitParameter: it",
             "ExtensionCall: launch",
             "PackageCall: ticks",
             "PackageCall: println",
-            "ImplicitParameter: it",
             "Label: @withContext",
         ]
     );
@@ -221,7 +220,7 @@ fun use() = "a".label("b", 1) { it }
             "PackageProperty: LIMIT",
             "MutablePackageProperty: count",
             "Annotation: @Deprecated",
-            "NamedArgument: message",
+            "NamedArgument: message =",
             "MutableProperty: open",
             "InstanceProperty: all",
             "PackageCall: listOf",
@@ -235,14 +234,13 @@ fun use() = "a".label("b", 1) { it }
             "InstanceProperty: all",
             "Label: @outer",
             "ExtensionCall: label",
-            "NamedArgument: text",
-            "NamedArgument: size",
+            "NamedArgument: text =",
+            "NamedArgument: size =",
             "MutableVariable: total",
             "InstanceProperty: name",
-            "NamedArgument: name",
+            "NamedArgument: name =",
             "ExtensionCall: apply",
             "ExtensionCall: label",
-            "ImplicitParameter: it",
         ]
     );
 }
@@ -261,7 +259,7 @@ fn what_is_not_imported_from_the_libraries_stays_plain() {
     assert_eq!(words("import io.ktor.server.routing.*\nfun Route.a() { delete(store, hash) }"), [""; 0]);
     // A parameter hides what the block has.
     let hidden = "import io.ktor.server.routing.*\nfun Route.a() { get(\"/\") { list.map { call -> call } } }";
-    assert_eq!(words(hidden), ["Dsl(1): get"]);
+    assert_eq!(words(hidden), ["Dsl(1): get", "ExtensionCall: map"]);
 }
 
 /// Tags of kotlinx.html and parts of an answer have names that routes and providers have as well.

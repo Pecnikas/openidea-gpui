@@ -24,7 +24,6 @@ C	CODE	2	HTMLTag HtmlBlockInlineTag
 C	COL	2	CommonAttributeGroupFacade HTMLTag
 C	COLGROUP	2	CommonAttributeGroupFacade HTMLTag
 C	COMMAND	2	CommonAttributeGroupFacadeFlowMetaDataPhrasingContent HTMLTag
-C	Client	0	KrpcConfig KrpcConfigBuilder
 C	CommonAttributeGroupFacade	2	CommonEventsGroupFacade CoreAttributeGroupFacade CoreServerAttributeGroupFacade
 C	CommonAttributeGroupFacadeFlowHeadingContent	2	CommonAttributeGroupFacade HeadingContent HtmlBlockTag
 C	CommonAttributeGroupFacadeFlowHeadingPhrasingContent	2	CommonAttributeGroupFacade CommonAttributeGroupFacadeFlowHeadingContent FlowPhrasingContent HtmlBlockInlineTag HtmlBlockTag HtmlInlineTag
@@ -97,6 +96,8 @@ C	KBD	2	HTMLTag HtmlBlockInlineTag
 C	KEYGEN	2	CommonAttributeGroupFacadeFlowInteractivePhrasingContent HTMLTag
 C	KmpConfig	0	Project
 C	KoinApplication	3	
+C	KrpcConfigBuilder.Client	0	KrpcConfigBuilder
+C	KrpcConfigBuilder.Server	0	KrpcConfigBuilder
 C	KrpcRoute	0	DefaultWebSocketServerSession
 C	KtorBridgeDSL	3	
 C	LABEL	2	CommonAttributeGroupFacadeFlowInteractivePhrasingContent HTMLTag
@@ -150,7 +151,6 @@ C	Scope	1	Lockable
 C	ScopeDSL	1	
 C	SectioningContent	2	SectioningOrFlowContent Tag
 C	SectioningOrFlowContent	2	Tag
-C	Server	0	KrpcConfig KrpcConfigBuilder
 C	TABLE	2	HTMLTag HtmlBlockTag
 C	TBODY	2	CommonAttributeGroupFacade HTMLTag
 C	TD	2	HTMLTag HtmlBlockTag
@@ -298,7 +298,7 @@ F	kotlinx.coroutines.channels	SendChannel	send	0	s
 F	kotlinx.coroutines.channels	SendChannel	trySend	0			
 F	kotlinx.coroutines.flow		MutableSharedFlow	0			
 F	kotlinx.coroutines.flow		MutableStateFlow	0			
-F	kotlinx.coroutines.flow		WhileSubscribed	0	e		Companion
+F	kotlinx.coroutines.flow		WhileSubscribed	0	e		SharingStarted.Companion
 F	kotlinx.coroutines.flow		all	0	se		Flow
 F	kotlinx.coroutines.flow		any	0	se		Flow
 F	kotlinx.coroutines.flow		asFlow	0			
@@ -431,15 +431,15 @@ F	kotlinx.coroutines.guava		await	0	se		ListenableFuture
 F	kotlinx.coroutines.guava		consume	0	se		ListenableFuture
 F	kotlinx.coroutines.guava		future	0	e	CoroutineScope	CoroutineScope
 F	kotlinx.coroutines.intrinsics		startCoroutineCancellable	0			
-F	kotlinx.coroutines.jdk9		asFlow	0	e		Publisher
+F	kotlinx.coroutines.jdk9		asFlow	0	e		JFlow.Publisher
 F	kotlinx.coroutines.jdk9		asPublisher	0	e		Flow
-F	kotlinx.coroutines.jdk9		awaitFirst	0	se		Publisher
-F	kotlinx.coroutines.jdk9		awaitFirstOrDefault	0	se		Publisher
-F	kotlinx.coroutines.jdk9		awaitFirstOrElse	0	se		Publisher
-F	kotlinx.coroutines.jdk9		awaitFirstOrNull	0	se		Publisher
-F	kotlinx.coroutines.jdk9		awaitLast	0	se		Publisher
-F	kotlinx.coroutines.jdk9		awaitSingle	0	se		Publisher
-F	kotlinx.coroutines.jdk9		collect	0	se		Publisher
+F	kotlinx.coroutines.jdk9		awaitFirst	0	se		Flow.Publisher
+F	kotlinx.coroutines.jdk9		awaitFirstOrDefault	0	se		Flow.Publisher
+F	kotlinx.coroutines.jdk9		awaitFirstOrElse	0	se		Flow.Publisher
+F	kotlinx.coroutines.jdk9		awaitFirstOrNull	0	se		Flow.Publisher
+F	kotlinx.coroutines.jdk9		awaitLast	0	se		Flow.Publisher
+F	kotlinx.coroutines.jdk9		awaitSingle	0	se		Flow.Publisher
+F	kotlinx.coroutines.jdk9		collect	0	se		JFlow.Publisher
 F	kotlinx.coroutines.jdk9		flowPublish	0		ProducerScope	
 F	kotlinx.coroutines.reactive		asFlow	0	e		Publisher
 F	kotlinx.coroutines.reactive		asFlowDeprecated	0	e		Publisher
@@ -588,140 +588,140 @@ F	kotlinx.coroutines.time		onTimeout	0	e		SelectBuilder
 F	kotlinx.coroutines.time		sample	0	e		Flow
 F	kotlinx.coroutines.time		withTimeout	0	s	CoroutineScope	
 F	kotlinx.coroutines.time		withTimeoutOrNull	0	s	CoroutineScope	
-F	kotlinx.html		a	2	e	A	TagConsumer
-F	kotlinx.html		abbr	2	e	ABBR	TagConsumer
-F	kotlinx.html		address	2	e	ADDRESS	TagConsumer
+F	kotlinx.html		a	2	e	A	FlowOrInteractiveOrPhrasingContent
+F	kotlinx.html		abbr	2	e	ABBR	FlowOrPhrasingContent
+F	kotlinx.html		address	2	e	ADDRESS	FlowContent
 F	kotlinx.html		allowFormSIframe	2	e	IFRAME	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		allowSameOriginIframe	2	e	IFRAME	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		allowScriptsIframe	2	e	IFRAME	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		anonymousScript	2	e	SCRIPT	FlowOrMetaDataOrPhrasingContent
-F	kotlinx.html		area	2	e	AREA	TagConsumer
-F	kotlinx.html		article	2	e	ARTICLE	TagConsumer
-F	kotlinx.html		aside	2	e	ASIDE	TagConsumer
+F	kotlinx.html		area	2	e	AREA	FlowOrPhrasingContent
+F	kotlinx.html		article	2	e	ARTICLE	SectioningOrFlowContent
+F	kotlinx.html		aside	2	e	ASIDE	SectioningOrFlowContent
 F	kotlinx.html		attributesMapOf	0			
-F	kotlinx.html		audio	2	e	AUDIO	TagConsumer
+F	kotlinx.html		audio	2	e	AUDIO	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		audioLink	2	e	LINK	FlowOrMetaDataOrPhrasingContent
-F	kotlinx.html		b	2	e	B	TagConsumer
-F	kotlinx.html		base	2	e	BASE	TagConsumer
-F	kotlinx.html		bdi	2	e	BDI	TagConsumer
-F	kotlinx.html		bdo	2	e	BDO	TagConsumer
-F	kotlinx.html		blockQuote	2	e	BLOCKQUOTE	TagConsumer
-F	kotlinx.html		body	2	e	BODY	TagConsumer
-F	kotlinx.html		br	2	e	BR	TagConsumer
-F	kotlinx.html		button	2	e	BUTTON	TagConsumer
+F	kotlinx.html		b	2	e	B	FlowOrPhrasingContent
+F	kotlinx.html		base	2	e	BASE	MetaDataContent
+F	kotlinx.html		bdi	2	e	BDI	FlowOrPhrasingContent
+F	kotlinx.html		bdo	2	e	BDO	FlowOrPhrasingContent
+F	kotlinx.html		blockQuote	2	e	BLOCKQUOTE	FlowContent
+F	kotlinx.html		body	2	e	BODY	HTML
+F	kotlinx.html		br	2	e	BR	FlowOrPhrasingContent
+F	kotlinx.html		button	2	e	BUTTON	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		buttonInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		canvas	2	e	CANVAS	TagConsumer
-F	kotlinx.html		caption	2	e	CAPTION	TagConsumer
+F	kotlinx.html		canvas	2	e	CANVAS	FlowOrPhrasingContent
+F	kotlinx.html		caption	2	e	CAPTION	TABLE
 F	kotlinx.html		checkBoxCommand	2	e	COMMAND	FlowOrMetaDataOrPhrasingContent
 F	kotlinx.html		checkBoxInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		circleArea	2	e	AREA	FlowOrPhrasingContent
-F	kotlinx.html		cite	2	e	CITE	TagConsumer
-F	kotlinx.html		code	2	e	CODE	TagConsumer
-F	kotlinx.html		col	2	e	COL	TagConsumer
-F	kotlinx.html		colGroup	2	e	COLGROUP	TagConsumer
+F	kotlinx.html		cite	2	e	CITE	FlowOrPhrasingContent
+F	kotlinx.html		code	2	e	CODE	FlowOrPhrasingContent
+F	kotlinx.html		col	2	e	COL	COLGROUP
+F	kotlinx.html		colGroup	2	e	COLGROUP	TABLE
 F	kotlinx.html		colGroupTh	2	e	TH	TR
 F	kotlinx.html		colTh	2	e	TH	TR
 F	kotlinx.html		colorInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		command	2	e	COMMAND	TagConsumer
+F	kotlinx.html		command	2	e	COMMAND	FlowOrMetaDataOrPhrasingContent
 F	kotlinx.html		commandCommand	2	e	COMMAND	FlowOrMetaDataOrPhrasingContent
-F	kotlinx.html		dataList	2	e	DATALIST	TagConsumer
+F	kotlinx.html		dataList	2	e	DATALIST	FlowOrPhrasingContent
 F	kotlinx.html		dateInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		dateTimeInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		dateTimeLocalInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		dd	2	e	DD	TagConsumer
+F	kotlinx.html		dd	2	e	DD	DL
 F	kotlinx.html		defaultArea	2	e	AREA	FlowOrPhrasingContent
-F	kotlinx.html		del	2	e	DEL	TagConsumer
+F	kotlinx.html		del	2	e	DEL	FlowOrPhrasingContent
 F	kotlinx.html		deleteButton	2	e	BUTTON	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		deleteForm	2	e	FORM	FlowContent
-F	kotlinx.html		details	2	e	DETAILS	TagConsumer
-F	kotlinx.html		dfn	2	e	DFN	TagConsumer
-F	kotlinx.html		dialog	2	e	DIALOG	TagConsumer
-F	kotlinx.html		div	2	e	DIV	TagConsumer
-F	kotlinx.html		dl	2	e	DL	TagConsumer
+F	kotlinx.html		details	2	e	DETAILS	FlowOrInteractiveContent
+F	kotlinx.html		dfn	2	e	DFN	FlowOrPhrasingContent
+F	kotlinx.html		dialog	2	e	DIALOG	FlowContent
+F	kotlinx.html		div	2	e	DIV	FlowContent
+F	kotlinx.html		dl	2	e	DL	FlowContent
 F	kotlinx.html		documentLink	2	e	LINK	FlowOrMetaDataOrPhrasingContent
-F	kotlinx.html		dt	2	e	DT	TagConsumer
+F	kotlinx.html		dt	2	e	DT	DL
 F	kotlinx.html		eagerImg	2	e	IMG	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		em	2	e	EM	TagConsumer
+F	kotlinx.html		em	2	e	EM	FlowOrPhrasingContent
 F	kotlinx.html		emailInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		embed	2	e	EMBED	TagConsumer
+F	kotlinx.html		embed	2	e	EMBED	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		embedLink	2	e	LINK	FlowOrMetaDataOrPhrasingContent
 F	kotlinx.html		fetchLink	2	e	LINK	FlowOrMetaDataOrPhrasingContent
-F	kotlinx.html		fieldSet	2	e	FIELDSET	TagConsumer
-F	kotlinx.html		figcaption	2	e	FIGCAPTION	TagConsumer
-F	kotlinx.html		figure	2	e	FIGURE	TagConsumer
+F	kotlinx.html		fieldSet	2	e	FIELDSET	FlowContent
+F	kotlinx.html		figcaption	2	e	FIGCAPTION	FlowContent
+F	kotlinx.html		figure	2	e	FIGURE	FlowContent
 F	kotlinx.html		fileInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		fontLink	2	e	LINK	FlowOrMetaDataOrPhrasingContent
-F	kotlinx.html		footer	2	e	FOOTER	TagConsumer
-F	kotlinx.html		form	2	e	FORM	TagConsumer
+F	kotlinx.html		footer	2	e	FOOTER	FlowContent
+F	kotlinx.html		form	2	e	FORM	FlowContent
 F	kotlinx.html		getButton	2	e	BUTTON	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		getForm	2	e	FORM	FlowContent
-F	kotlinx.html		h1	2	e	H1	TagConsumer
-F	kotlinx.html		h2	2	e	H2	TagConsumer
-F	kotlinx.html		h3	2	e	H3	TagConsumer
-F	kotlinx.html		h4	2	e	H4	TagConsumer
-F	kotlinx.html		h5	2	e	H5	TagConsumer
-F	kotlinx.html		h6	2	e	H6	TagConsumer
-F	kotlinx.html		hGroup	2	e	HGROUP	TagConsumer
+F	kotlinx.html		h1	2	e	H1	FlowOrHeadingContent
+F	kotlinx.html		h2	2	e	H2	FlowOrHeadingContent
+F	kotlinx.html		h3	2	e	H3	FlowOrHeadingContent
+F	kotlinx.html		h4	2	e	H4	FlowOrHeadingContent
+F	kotlinx.html		h5	2	e	H5	FlowOrHeadingContent
+F	kotlinx.html		h6	2	e	H6	FlowOrHeadingContent
+F	kotlinx.html		hGroup	2	e	HGROUP	FlowOrHeadingContent
 F	kotlinx.html		hardTextArea	2	e	TEXTAREA	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		head	2	e	HEAD	TagConsumer
-F	kotlinx.html		header	2	e	HEADER	TagConsumer
+F	kotlinx.html		head	2	e	HEAD	HTML
+F	kotlinx.html		header	2	e	HEADER	FlowContent
 F	kotlinx.html		hiddenInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		hr	2	e	HR	TagConsumer
-F	kotlinx.html		html	2	e	HTML	TagConsumer
-F	kotlinx.html		htmlObject	2	e	OBJECT	TagConsumer
+F	kotlinx.html		hr	2	e	HR	FlowContent
+F	kotlinx.html		html	2	e	HTML	
+F	kotlinx.html		htmlObject	2	e	OBJECT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		htmlObjectLink	2	e	LINK	FlowOrMetaDataOrPhrasingContent
-F	kotlinx.html		htmlVar	2	e	VAR	TagConsumer
-F	kotlinx.html		i	2	e	I	TagConsumer
-F	kotlinx.html		iframe	2	e	IFRAME	TagConsumer
+F	kotlinx.html		htmlVar	2	e	VAR	FlowOrPhrasingContent
+F	kotlinx.html		i	2	e	I	FlowOrPhrasingContent
+F	kotlinx.html		iframe	2	e	IFRAME	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		imageInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		imageLink	2	e	LINK	FlowOrMetaDataOrPhrasingContent
-F	kotlinx.html		img	2	e	IMG	TagConsumer
-F	kotlinx.html		input	2	e	INPUT	TagConsumer
-F	kotlinx.html		ins	2	e	INS	TagConsumer
-F	kotlinx.html		kbd	2	e	KBD	TagConsumer
-F	kotlinx.html		keyGen	2	e	KEYGEN	TagConsumer
-F	kotlinx.html		label	2	e	LABEL	TagConsumer
+F	kotlinx.html		img	2	e	IMG	FlowOrInteractiveOrPhrasingContent
+F	kotlinx.html		input	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
+F	kotlinx.html		ins	2	e	INS	FlowOrPhrasingContent
+F	kotlinx.html		kbd	2	e	KBD	FlowOrPhrasingContent
+F	kotlinx.html		keyGen	2	e	KEYGEN	FlowOrInteractiveOrPhrasingContent
+F	kotlinx.html		label	2	e	LABEL	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		lazyImg	2	e	IMG	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		legEnd	2	e	LEGEND	TagConsumer
-F	kotlinx.html		legend	2	e	LEGEND	TagConsumer
-F	kotlinx.html		li	2	e	LI	TagConsumer
-F	kotlinx.html		link	2	e	LINK	TagConsumer
-F	kotlinx.html		main	2	e	MAIN	TagConsumer
-F	kotlinx.html		map	2	e	MAP	TagConsumer
-F	kotlinx.html		mark	2	e	MARK	TagConsumer
-F	kotlinx.html		math	2	e	MATH	TagConsumer
-F	kotlinx.html		mathml	2	e	MATHML	TagConsumer
-F	kotlinx.html		meta	2	e	META	TagConsumer
-F	kotlinx.html		meter	2	e	METER	TagConsumer
+F	kotlinx.html		legEnd	2	e	LEGEND	DETAILS
+F	kotlinx.html		legend	2	e	LEGEND	DETAILS
+F	kotlinx.html		li	2	e	LI	OL
+F	kotlinx.html		link	2	e	LINK	FlowOrMetaDataOrPhrasingContent
+F	kotlinx.html		main	2	e	MAIN	SectioningOrFlowContent
+F	kotlinx.html		map	2	e	MAP	FlowOrPhrasingContent
+F	kotlinx.html		mark	2	e	MARK	FlowOrPhrasingContent
+F	kotlinx.html		math	2	e	MATH	FlowOrPhrasingContent
+F	kotlinx.html		mathml	2	e	MATHML	
+F	kotlinx.html		meta	2	e	META	FlowOrMetaDataOrPhrasingContent
+F	kotlinx.html		meter	2	e	METER	FlowOrPhrasingContent
 F	kotlinx.html		monthInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		nav	2	e	NAV	TagConsumer
+F	kotlinx.html		nav	2	e	NAV	SectioningOrFlowContent
 F	kotlinx.html		noReferrerA	2	e	A	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		noReferrerWhenDowngradeA	2	e	A	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		noScript	2	e	NOSCRIPT	TagConsumer
+F	kotlinx.html		noScript	2	e	NOSCRIPT	FlowOrMetaDataOrPhrasingContent
 F	kotlinx.html		numberInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		object_	2	e	OBJECT	TagConsumer
+F	kotlinx.html		object_	2	e	OBJECT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		offTextArea	2	e	TEXTAREA	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		ol	2	e	OL	TagConsumer
-F	kotlinx.html		optGroup	2	e	OPTGROUP	TagConsumer
-F	kotlinx.html		option	2	e	OPTION	TagConsumer
+F	kotlinx.html		ol	2	e	OL	FlowContent
+F	kotlinx.html		optGroup	2	e	OPTGROUP	SELECT
+F	kotlinx.html		option	2	e	OPTION	DATALIST
 F	kotlinx.html		originA	2	e	A	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		originWhenCrossOriginA	2	e	A	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		output	2	e	OUTPUT	TagConsumer
-F	kotlinx.html		p	2	e	P	TagConsumer
-F	kotlinx.html		param	2	e	PARAM	TagConsumer
+F	kotlinx.html		output	2	e	OUTPUT	FlowOrPhrasingContent
+F	kotlinx.html		p	2	e	P	FlowContent
+F	kotlinx.html		param	2	e	PARAM	OBJECT
 F	kotlinx.html		passwordInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		patchButton	2	e	BUTTON	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		patchForm	2	e	FORM	FlowContent
 F	kotlinx.html		physicalTextArea	2	e	TEXTAREA	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		picture	2	e	PICTURE	TagConsumer
+F	kotlinx.html		picture	2	e	PICTURE	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		polyArea	2	e	AREA	FlowOrPhrasingContent
 F	kotlinx.html		postButton	2	e	BUTTON	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		postForm	2	e	FORM	FlowContent
-F	kotlinx.html		pre	2	e	PRE	TagConsumer
-F	kotlinx.html		progress	2	e	PROGRESS	TagConsumer
+F	kotlinx.html		pre	2	e	PRE	FlowContent
+F	kotlinx.html		progress	2	e	PROGRESS	FlowOrPhrasingContent
 F	kotlinx.html		putButton	2	e	BUTTON	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		putForm	2	e	FORM	FlowContent
-F	kotlinx.html		q	2	e	Q	TagConsumer
+F	kotlinx.html		q	2	e	Q	FlowOrPhrasingContent
 F	kotlinx.html		radioCommand	2	e	COMMAND	FlowOrMetaDataOrPhrasingContent
 F	kotlinx.html		radioInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		rangeInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
@@ -729,62 +729,62 @@ F	kotlinx.html		rectArea	2	e	AREA	FlowOrPhrasingContent
 F	kotlinx.html		resetInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		rowGroupTh	2	e	TH	TR
 F	kotlinx.html		rowTh	2	e	TH	TR
-F	kotlinx.html		rp	2	e	RP	TagConsumer
+F	kotlinx.html		rp	2	e	RP	RUBY
 F	kotlinx.html		rsaKeyGen	2	e	KEYGEN	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		rt	2	e	RT	TagConsumer
-F	kotlinx.html		ruby	2	e	RUBY	TagConsumer
-F	kotlinx.html		s	2	e	S	TagConsumer
+F	kotlinx.html		rt	2	e	RT	RUBY
+F	kotlinx.html		ruby	2	e	RUBY	FlowOrPhrasingContent
+F	kotlinx.html		s	2	e	S	FlowContent
 F	kotlinx.html		sameOriginA	2	e	A	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		samp	2	e	SAMP	TagConsumer
-F	kotlinx.html		script	2	e	SCRIPT	TagConsumer
+F	kotlinx.html		samp	2	e	SAMP	FlowOrPhrasingContent
+F	kotlinx.html		script	2	e	SCRIPT	FlowOrMetaDataOrPhrasingContent
 F	kotlinx.html		scriptLink	2	e	LINK	FlowOrMetaDataOrPhrasingContent
 F	kotlinx.html		searchInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		section	2	e	SECTION	TagConsumer
-F	kotlinx.html		select	2	e	SELECT	TagConsumer
+F	kotlinx.html		section	2	e	SECTION	SectioningOrFlowContent
+F	kotlinx.html		select	2	e	SELECT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		singletonMapOf	0			
-F	kotlinx.html		slot	2	e	SLOT	TagConsumer
-F	kotlinx.html		small	2	e	SMALL	TagConsumer
+F	kotlinx.html		slot	2	e	SLOT	PhrasingContent
+F	kotlinx.html		small	2	e	SMALL	FlowOrPhrasingContent
 F	kotlinx.html		softTextArea	2	e	TEXTAREA	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		source	2	e	SOURCE	TagConsumer
-F	kotlinx.html		span	2	e	SPAN	TagConsumer
+F	kotlinx.html		source	2	e	SOURCE	AUDIO
+F	kotlinx.html		span	2	e	SPAN	FlowOrPhrasingContent
 F	kotlinx.html		strictOriginWhenCrossOriginA	2	e	A	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		strong	2	e	STRONG	TagConsumer
-F	kotlinx.html		style	2	e	STYLE	TagConsumer
+F	kotlinx.html		strong	2	e	STRONG	FlowOrPhrasingContent
+F	kotlinx.html		style	2	e	STYLE	FlowOrMetaDataContent
 F	kotlinx.html		styleLink	2	e	LINK	FlowOrMetaDataOrPhrasingContent
-F	kotlinx.html		sub	2	e	SUB	TagConsumer
+F	kotlinx.html		sub	2	e	SUB	FlowOrPhrasingContent
 F	kotlinx.html		submitInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		summary	2	e	SUMMARY	TagConsumer
-F	kotlinx.html		sup	2	e	SUP	TagConsumer
-F	kotlinx.html		svg	2	e	SVG	TagConsumer
-F	kotlinx.html		table	2	e	TABLE	TagConsumer
-F	kotlinx.html		tbody	2	e	TBODY	TagConsumer
-F	kotlinx.html		td	2	e	TD	TagConsumer
+F	kotlinx.html		summary	2	e	SUMMARY	FlowContent
+F	kotlinx.html		sup	2	e	SUP	FlowOrPhrasingContent
+F	kotlinx.html		svg	2	e	SVG	FlowOrPhrasingContent
+F	kotlinx.html		table	2	e	TABLE	FlowContent
+F	kotlinx.html		tbody	2	e	TBODY	TABLE
+F	kotlinx.html		td	2	e	TD	TR
 F	kotlinx.html		telInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		template	2	e	TEMPLATE	TagConsumer
-F	kotlinx.html		textArea	2	e	TEXTAREA	TagConsumer
+F	kotlinx.html		template	2	e	TEMPLATE	PhrasingContent
+F	kotlinx.html		textArea	2	e	TEXTAREA	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		textInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		tfoot	2	e	TFOOT	TagConsumer
-F	kotlinx.html		th	2	e	TH	TagConsumer
-F	kotlinx.html		thead	2	e	THEAD	TagConsumer
-F	kotlinx.html		time	2	e	TIME	TagConsumer
+F	kotlinx.html		tfoot	2	e	TFOOT	TABLE
+F	kotlinx.html		th	2	e	TH	TR
+F	kotlinx.html		thead	2	e	THEAD	TABLE
+F	kotlinx.html		time	2	e	TIME	FlowOrPhrasingContent
 F	kotlinx.html		timeInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		title	2	e	TITLE	TagConsumer
-F	kotlinx.html		tr	2	e	TR	TagConsumer
+F	kotlinx.html		title	2	e	TITLE	MetaDataContent
+F	kotlinx.html		tr	2	e	TR	TABLE
 F	kotlinx.html		trackLink	2	e	LINK	FlowOrMetaDataOrPhrasingContent
-F	kotlinx.html		u	2	e	U	TagConsumer
-F	kotlinx.html		ul	2	e	UL	TagConsumer
+F	kotlinx.html		u	2	e	U	FlowContent
+F	kotlinx.html		ul	2	e	UL	FlowContent
 F	kotlinx.html		unsafe	2	e	Unsafe	HTMLTag
 F	kotlinx.html		unsafeUrlA	2	e	A	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		urlInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		useCredentialsScript	2	e	SCRIPT	FlowOrMetaDataOrPhrasingContent
-F	kotlinx.html		var_	2	e	VAR	TagConsumer
-F	kotlinx.html		video	2	e	VIDEO	TagConsumer
+F	kotlinx.html		var_	2	e	VAR	FlowOrPhrasingContent
+F	kotlinx.html		video	2	e	VIDEO	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		videoLink	2	e	LINK	FlowOrMetaDataOrPhrasingContent
 F	kotlinx.html		virtualTextArea	2	e	TEXTAREA	FlowOrInteractiveOrPhrasingContent
-F	kotlinx.html		visit	2	e	T	Tag
-F	kotlinx.html		visitAndFinalize	2	e	T	Tag
-F	kotlinx.html		visitTag	2	e	T	Tag
-F	kotlinx.html		visitTagAndFinalize	2	e	T	Tag
+F	kotlinx.html		visit	0	e	T	
+F	kotlinx.html		visitAndFinalize	0	e	T	
+F	kotlinx.html		visitTag	0	e	T	
+F	kotlinx.html		visitTagAndFinalize	0	e	T	
 F	kotlinx.html		weekInput	2	e	INPUT	FlowOrInteractiveOrPhrasingContent
 F	kotlinx.html		workerLink	2	e	LINK	FlowOrMetaDataOrPhrasingContent
 F	kotlinx.html	HEAD	entity	2			
@@ -953,7 +953,7 @@ F	kotlinx.html.js		u	2	e	U	TagConsumer
 F	kotlinx.html.js		ul	2	e	UL	TagConsumer
 F	kotlinx.html.js		var_	2	e	VAR	TagConsumer
 F	kotlinx.html.js		video	2	e	VIDEO	TagConsumer
-F	kotlinx.html.stream		appendHTML	0	e		Appendable
+F	kotlinx.html.stream		appendHTML	0	e		
 F	kotlinx.html.stream		createHTML	0			
 F	kotlinx.rpc		registerService	0	e		RpcServer
 F	kotlinx.rpc		withService	0	e		RpcClient
@@ -1020,21 +1020,20 @@ F	kotlinx.rpc.grpc.server	GrpcServerConfiguration	tls	4		GrpcTlsServerCredential
 F	kotlinx.rpc.grpc.server	GrpcTlsServerCredentialsBuilder	clientAuth	0			
 F	kotlinx.rpc.grpc.server	GrpcTlsServerCredentialsBuilder	trustManager	0			
 F	kotlinx.rpc.krpc		receiveCatching	0	se		KrpcTransport
-F	kotlinx.rpc.krpc		rpcClientConfig	0		Client	
-F	kotlinx.rpc.krpc		rpcServerConfig	0		Server	
-F	kotlinx.rpc.krpc	Client	build	0			
-F	kotlinx.rpc.krpc	Connector	dontWait	0			
+F	kotlinx.rpc.krpc		rpcClientConfig	0		KrpcConfigBuilder.Client	
+F	kotlinx.rpc.krpc		rpcServerConfig	0		KrpcConfigBuilder.Server	
 F	kotlinx.rpc.krpc	KrpcConfigBuilder	buildConnector	0			
 F	kotlinx.rpc.krpc	KrpcConfigBuilder	connector	0		Connector	
 F	kotlinx.rpc.krpc	KrpcConfigBuilder	rpcSerialFormat	0			
 F	kotlinx.rpc.krpc	KrpcConfigBuilder	serialization	0		KrpcSerialFormatConfiguration	
-F	kotlinx.rpc.krpc	Server	build	0			
-F	kotlinx.rpc.krpc.ktor.client		installKrpc	0	e	Client	HttpClientConfig
+F	kotlinx.rpc.krpc	KrpcConfigBuilder.Client	build	0			
+F	kotlinx.rpc.krpc	KrpcConfigBuilder.Server	build	0			
+F	kotlinx.rpc.krpc.ktor.client		installKrpc	0	e	KrpcConfigBuilder.Client	HttpClientConfig
 F	kotlinx.rpc.krpc.ktor.client		rpc	0	e	HttpRequestBuilder	HttpClient
-F	kotlinx.rpc.krpc.ktor.client		rpcConfig	0	e	Client	HttpRequestBuilder
+F	kotlinx.rpc.krpc.ktor.client		rpcConfig	0	e	KrpcConfigBuilder.Client	HttpRequestBuilder
 F	kotlinx.rpc.krpc.ktor.server		rpc	0	e	KrpcRoute	Route
 F	kotlinx.rpc.krpc.ktor.server	KrpcRoute	registerService	0			
-F	kotlinx.rpc.krpc.ktor.server	KrpcRoute	rpcConfig	0		Server	
+F	kotlinx.rpc.krpc.ktor.server	KrpcRoute	rpcConfig	0		KrpcConfigBuilder.Server	
 F	kotlinx.rpc.krpc.serialization	KrpcSerialFormatConfiguration	register	0			
 F	kotlinx.rpc.krpc.serialization.cbor		cbor	0	e	CborBuilder	KrpcSerialFormatConfiguration
 F	kotlinx.rpc.krpc.serialization.json		json	0	e	JsonBuilder	KrpcSerialFormatConfiguration
@@ -1051,12 +1050,12 @@ F	org.koin.android.ext.koin		androidApplication	1	e		Scope
 F	org.koin.android.ext.koin		androidContext	3	e		KoinApplication
 F	org.koin.android.ext.koin		androidFileProperties	3	e		KoinApplication
 F	org.koin.android.ext.koin		androidLogger	3	e		KoinApplication
-F	org.koin.android.scope		createScope	0	e		ComponentCallbacks
+F	org.koin.android.scope		createScope	0	e		Service
 F	org.koin.android.scope		createServiceScope	0	e		Service
 F	org.koin.android.scope		destroyServiceScope	0	e		Service
-F	org.koin.android.scope		getOrCreateScope	0	e		ComponentCallbacks
-F	org.koin.android.scope		getScopeOrNull	0	e		ComponentCallbacks
-F	org.koin.android.scope		newScope	0	e		ComponentCallbacks
+F	org.koin.android.scope		getOrCreateScope	0	e		
+F	org.koin.android.scope		getScopeOrNull	0	e		Service
+F	org.koin.android.scope		newScope	0	e		
 F	org.koin.android.scope		serviceScope	0	e		Service
 F	org.koin.androidx.compose		KoinAndroidContext	0			
 F	org.koin.androidx.compose		koinViewModel	0			
@@ -1153,14 +1152,14 @@ F	org.koin.core	KoinApplication	printLogger	3
 F	org.koin.core	KoinApplication	properties	3			
 F	org.koin.core	KoinApplication	strictOverride	3			
 F	org.koin.core	KtorBridgeDSL	ktorToKoin	3			
-F	org.koin.core.component		createScope	0	e		KoinScopeComponent
+F	org.koin.core.component		createScope	0	e		
 F	org.koin.core.component		get	0	e		KoinComponent
-F	org.koin.core.component		getOrCreateScope	0	e		KoinScopeComponent
+F	org.koin.core.component		getOrCreateScope	0	e		
 F	org.koin.core.component		getScopeId	0	e		T
 F	org.koin.core.component		getScopeName	0	e		T
-F	org.koin.core.component		getScopeOrNull	0	e		KoinScopeComponent
+F	org.koin.core.component		getScopeOrNull	0	e		
 F	org.koin.core.component		inject	0	e		KoinComponent
-F	org.koin.core.component		newScope	0	e		KoinScopeComponent
+F	org.koin.core.component		newScope	0	e		
 F	org.koin.core.context		loadKoinModules	0			
 F	org.koin.core.context		startKoin	3		KoinApplication	
 F	org.koin.core.context		stopKoin	0			
@@ -1944,9 +1943,6 @@ P	kotlinx.rpc.grpc.client	GrpcClientBaseConfiguration	messageMarshallerResolver	
 P	kotlinx.rpc.grpc.client	GrpcClientBaseConfiguration	overrideAuthority	v	
 P	kotlinx.rpc.grpc.client	GrpcClientBaseConfiguration	userAgent	v	
 P	kotlinx.rpc.grpc.client	GrpcClientConfiguration	credentials	v	
-P	kotlinx.rpc.grpc.client	KeepAlive	time	v	
-P	kotlinx.rpc.grpc.client	KeepAlive	timeout	v	
-P	kotlinx.rpc.grpc.client	KeepAlive	withoutCalls	v	
 P	kotlinx.rpc.grpc.descriptor		methodType	e	
 P	kotlinx.rpc.grpc.server		listenAddresses	e	
 P	kotlinx.rpc.grpc.server		platformServer		
@@ -1961,21 +1957,7 @@ P	kotlinx.rpc.grpc.server	GrpcServerBaseConfiguration	maxInboundMetadataSize	v
 P	kotlinx.rpc.grpc.server	GrpcServerBaseConfiguration	messageMarshallerResolver	v	
 P	kotlinx.rpc.grpc.server	GrpcServerConfiguration	credentials	v	
 P	kotlinx.rpc.grpc.server	GrpcServerConfiguration	port	v	
-P	kotlinx.rpc.grpc.server	KeepAlive	time	v	
-P	kotlinx.rpc.grpc.server	KeepAlive	timeout	v	
-P	kotlinx.rpc.grpc.server.spring.boot4	KeepAlive	time	v	
-P	kotlinx.rpc.grpc.server.spring.boot4	KeepAlive	timeout	v	
-P	kotlinx.rpc.krpc	Client	connector		
-P	kotlinx.rpc.krpc	Client	serialFormatInitializer		
-P	kotlinx.rpc.krpc	Connector	callTimeout	v	
-P	kotlinx.rpc.krpc	Connector	perCallBufferSize	v	
-P	kotlinx.rpc.krpc	Connector	waitTimeout	v	
-P	kotlinx.rpc.krpc	KrpcConfig	connector		
-P	kotlinx.rpc.krpc	KrpcConfig	serialFormatInitializer		
-P	kotlinx.rpc.krpc	KrpcConfig	waitForServices		
 P	kotlinx.rpc.krpc	KrpcConfigBuilder	waitForServices	v	
-P	kotlinx.rpc.krpc	Server	connector		
-P	kotlinx.rpc.krpc	Server	serialFormatInitializer		
 P	kotlinx.rpc.krpc.ktor.client		Krpc		
 P	kotlinx.rpc.krpc.ktor.server		Krpc		
 P	org.koin.androidx.scope		ActivityRetainedScopeArchetype		

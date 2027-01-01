@@ -154,7 +154,9 @@ A test file runs with pytest even when the project declares no test setup (`pyth
 
 You can also create **Python** (a script or module), **pytest** and **Django tests** configurations in **Run › Edit Configurations…**. See [Run configurations](/en/guide/run) and [Testing](/en/guide/testing).
 
-In tests, fixture names complete in parameters, `usefixtures("…")` and `getfixturevalue("…")`, and **Go to Declaration**, **Find Usages** and **Rename** follow pytest's own rules: the test's class and the classes around it, the module, the `conftest.py` files above it, `pytest_plugins`, installed plugins (`mocker`, pytest-django's `client`) and pytest itself. After `pytest.mark.`, the markers registered in the pytest configuration, or by `addinivalue_line("markers", …)` in `conftest.py`, complete.
+In tests, fixture names complete in parameters, `usefixtures("…")` and `getfixturevalue("…")`, and **Go to Declaration**, **Find Usages** and **Rename** follow pytest's own rules: the test's class and the classes around it, the module, the `conftest.py` files above it, `pytest_plugins`, installed plugins (`mocker`, pytest-django's `client`) and pytest itself. **Add fixture types for function '…'** (Alt+Enter on the header of a test or a fixture) gives its parameters the types of the fixtures pytest passes and adds the imports, so that the language server completes and checks their use: `def test_read(client)` becomes `def test_read(client: TestClient)`. The type is the fixture's return annotation, without the generator around it, else the class it returns or yields. Fixtures whose type is unknown or cannot be imported, such as a class defined in `conftest.py`, are left as they are.
+
+After `pytest.mark.`, the markers registered in the pytest configuration, or by `addinivalue_line("markers", …)` in `conftest.py`, complete.
 
 | Action                      | macOS | Windows / Linux  |
 | --------------------------- | ----- | ---------------- |
@@ -188,6 +190,19 @@ Options:
 
 - **Settings › Build, Execution, Deployment › Python Debugger**: **Attach to subprocess automatically while debugging** and **Gevent compatible**.
 - **Settings › Build, Execution, Deployment › Debugger › Stepping**: **Do not step into library scripts** (debugpy's `justMyCode`).
+
+### Arrays, data frames and tensors
+
+While the program is paused, NumPy arrays, pandas and polars data frames and series, and PyTorch tensors show their shape and element type next to their type in **Variables**, such as `ndarray (3, 4) float64` or `Tensor (32, 3, 224, 224) float32 cuda:0 grad`.
+
+**View as Table** next to such a value, in its context menu and that of a watch, or in Find Action for the selected row, opens it in an editor tab:
+
+- Only the part shown is read from the program: 200 rows and 100 columns at a time, with **Previous** and **Next** for the others. A tensor on a GPU is copied to main memory one part at a time.
+- Rows and columns are counted from 0. A data frame shows its column names, and its index as the first column unless it only counts the rows.
+- A value with more than two dimensions shows its last two. Type the indexes of the others in **Slice**, for example `0, 3, :, :` or `-1`, and press Enter.
+- The tab follows the program: at the next stop it reads the same part of the expression in the selected frame. While the program runs and after it ends, the values of the last stop stay.
+
+Sparse tensors have no table. Reading a value calls its own `shape`, slicing and conversion to text, as the program would; other objects are not asked.
 
 See [Debugging](/en/guide/debugging) for breakpoints, stepping and the debugger tool window.
 

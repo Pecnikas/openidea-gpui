@@ -153,7 +153,7 @@ pub use php_generate::{PhpClass, PhpGenerator, PhpProperty};
 pub use php_inherit_doc::InheritDoc;
 pub use property_keys::PropertyKey;
 pub use python_conversions::PythonFile;
-pub use python_docs::{PythonImport, python_doc_url, python_import_of};
+pub use python_docs::{PythonImport, python_doc_url, python_import_of, python_imports};
 pub use python_docstring::{DocstringStyle, python_docstring};
 pub use python_facts::{MethodBody, PythonClassFacts, PythonFacts, PythonMethodFacts, PythonSuppression};
 pub use python_fixtures::{

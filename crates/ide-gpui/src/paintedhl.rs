@@ -78,7 +78,7 @@ pub fn name_of(role: KotlinRole) -> &'static str {
         KotlinRole::Label => "label",
         KotlinRole::Annotation => "attribute",
         KotlinRole::LambdaBrace => "punctuation.lambda",
-        KotlinRole::ImplicitParameter => "variable.implicit",
+        KotlinRole::Template => "string.escape",
         KotlinRole::PathParameter => "dsl.parameter",
     }
 }
@@ -292,36 +292,106 @@ mod tests {
         }
     }
 
-    /// The values of `IslandSchemeDark.xml`, `expUI_lightScheme.xml`, `Darcula_Kotlin.xml` and `Default_Kotlin.xml`.
-    #[test]
-    fn kotlin_has_the_colours_of_idea() {
-        use KotlinRole::*;
-        let of = |id: &str, role: KotlinRole| {
-            let theme = crate::theme::config_of(id, false).highlight.expect("highlight").syntax;
-            let style = theme.style_in("kotlin", name_of(role)).expect("a style");
-            let italic = style.font_style == Some(gpui_kit::FontStyle::Italic);
-            (
-                style.color.map(|c| format!("{:06x}", u32::from(gpui_kit::Rgba::from(c)) >> 8)).unwrap_or_default(),
-                italic,
-            )
-        };
-        for (role, dark, light, italic) in [
-            (Dsl(1), "cf8e6d", "0033b3", false),
-            (Dsl(2), "c77dbb", "74118c", false),
-            (Dsl(3), "0da19e", "008080", false),
-            (Dsl(4), "b3ae60", "800000", false),
-            (ExtensionCall, "57aaf7", "00627a", true),
-            (InstanceProperty, "c77dbb", "871094", false),
-            (PackageProperty, "c77dbb", "871094", true),
-            (NamedArgument, "56c1d6", "4a86e8", false),
-            (Label, "32b8af", "4a86e8", false),
-            (Annotation, "b3ae60", "9e880d", false),
-        ] {
-            assert_eq!(of("dark", role), (dark.to_owned(), italic), "{role:?}");
-            assert_eq!(of("light", role), (light.to_owned(), italic), "{role:?}");
+    /// The colour and font of a word in a file as the editor paints it, as the tables of `tests/idea_colours` write them.
+    fn shown(language: &str, text: &str, paints: &Paints, at: usize, dark: bool) -> String {
+        use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
+        crate::syntax::register_grammars();
+        let config = crate::theme::config(dark).highlight.expect("highlight");
+        let theme = HighlightTheme { style: config, ..(*HighlightTheme::default_dark()).clone() };
+        let mut base = SyntaxHighlighter::new(language);
+        base.update(None, &Rope::from_str(text), None);
+        let style = |name: &str| theme.style.syntax.style_in(language, name).unwrap_or_default();
+        let whole = 0..text.len();
+        let runs = over(base.styles(&whole, &theme), paints, &whole, style);
+        let found = runs.into_iter().find(|(run, _)| run.contains(&at)).map(|(_, style)| style).unwrap_or_default();
+        let plain = theme.style.syntax.style("variable").and_then(|s| s.color);
+        let color = found.color.or(plain).expect("the colour of text");
+        let mut out = format!("#{:06x}", u32::from(gpui_kit::Rgba::from(color)) >> 8);
+        if found.font_style == Some(gpui_kit::FontStyle::Italic) {
+            out += " italic";
         }
-        assert_eq!(of("dark", PackageCall), ("bcbec4".to_owned(), true), "Darcula_Kotlin.xml gives it the font alone");
-        assert_eq!(of("light", PackageCall), ("00627a".to_owned(), true));
+        if found.underline.is_some() {
+            out += " underline";
+        }
+        out
+    }
+
+    /// The rows of a table that the editor shows in another way, as `file: word is …, in IDEA …`.
+    fn differences(table: &str, paint: impl Fn(&str, &str) -> (&'static str, Paints)) -> Vec<String> {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
+        let mut out = Vec::new();
+        for row in table.lines().filter(|l| !l.starts_with('#')) {
+            let cells: Vec<&str> = row.split('\t').collect();
+            let [file, line, word, _, dark, light, ..] = cells[..] else { panic!("{row}") };
+            let text = std::fs::read_to_string(fixtures.join(file)).unwrap().replace("\r\n", "\n");
+            let start = text.find(line).unwrap_or_else(|| panic!("{file}: {line}"));
+            let at = start + line.find(word).unwrap() + (word.len() - word.trim_start().len());
+            let (language, paints) = paint(file, &text);
+            for (is_dark, cell) in [(true, dark), (false, light)] {
+                // The tables have the colour of an underline; the editor's has that of its word.
+                let (cell, underline) = match cell.split_once(" underline") {
+                    Some((cell, _)) => (cell, " underline"),
+                    None => (cell, ""),
+                };
+                let want = cell.replace("text", "#080808") + underline;
+                let have = shown(language, &text, &paints, at, is_dark);
+                if have != want {
+                    let name = Path::new(file).file_name().unwrap().to_string_lossy().into_owned();
+                    out.push(format!("{name}: {} is {have}, in IDEA {want}", word.trim()));
+                }
+            }
+        }
+        out.dedup();
+        out
+    }
+
+    /// Word by word as IntelliJ IDEA has it, but for what takes more than the file to know, and for the functions of
+    /// routes, which Ktor does not mark as the table assumes.
+    #[test]
+    fn kotlin_has_the_colours_of_idea_word_by_word() {
+        let table = include_str!("../tests/idea_colours/kotlin.tsv");
+        let with = |version: KtorVersion| {
+            let paint = |_: &str, text: &str| {
+                let found = ide_language::kotlin_paints(text, version).into_iter();
+                ("kotlin", found.map(|(range, role)| (range, name_of(role))).collect::<Paints>())
+            };
+            let found = differences(table, paint);
+            let mut words: Vec<String> = found.iter().map(|d| d.split(" is ").next().unwrap().to_owned()).collect();
+            words.dedup();
+            (words, found)
+        };
+        // Declared in another file, or known by the type of a value: a language server tells.
+        let of_others = [
+            "Application.kt: header",
+            "Application.kt: configureSiteRouting",
+            "OrderRoutes.kt: order",
+            "Library.kt: libraryModule",
+            "Orders.kt: LAZY",
+        ];
+        // `Route` has no `@KtorDsl` in any Ktor 3, and so neither have functions on it that are not marked themselves.
+        let unmarked = ["OrderRoutes.kt: orderById", "OrderRoutes.kt: authenticate"];
+        // Marked up to 3.3.1: https://github.com/ktorio/ktor/blob/3.3.2/ktor-server/ktor-server-core/common/src/io/ktor/server/routing/RoutingNode.kt
+        let until_3_3_1 = ["OrderRoutes.kt: route", "OrderRoutes.kt: get", "OrderRoutes.kt: delete"];
+        for (version, known) in [
+            (KtorVersion(3, 3, 1), [&of_others[..], &unmarked].concat()),
+            (KtorVersion(3, 6, 0), [&of_others[..], &unmarked, &until_3_3_1].concat()),
+        ] {
+            let (mut words, found) = with(version);
+            let mut known: Vec<String> = known.into_iter().map(str::to_owned).collect();
+            words.sort();
+            known.sort();
+            assert_eq!(words, known, "{version:?}: {}", found.join("\n"));
+        }
+    }
+
+    #[test]
+    fn gradle_has_the_colours_of_idea_word_by_word() {
+        let table = include_str!("../tests/idea_colours/gradle.tsv");
+        let found = differences(table, |file, text| {
+            let language = if file.ends_with(".kts") { "kotlin" } else { "groovy" };
+            (language, crate::manifesthl::paints_of(Path::new(file), text))
+        });
+        assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
     #[test]
@@ -330,7 +400,7 @@ mod tests {
         let roles = [Dsl(1), Dsl(2), Dsl(3), Dsl(4), ExtensionCall, PackageCall, PackageProperty, MutableProperty]
             .into_iter()
             .chain([MutablePackageProperty, MutableVariable, NamedArgument, Label, Annotation, LambdaBrace])
-            .chain([ImplicitParameter, PathParameter, InstanceProperty]);
+            .chain([Template, PathParameter, InstanceProperty]);
         for role in roles {
             for (id, min) in
                 [("light", 3.4), ("dark", 4.5), ("dark-hc", 7.), ("solarized-light", 2.5), ("solarized-dark", 2.5)]

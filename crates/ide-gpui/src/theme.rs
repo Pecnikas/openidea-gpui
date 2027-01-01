@@ -1188,29 +1188,44 @@ fn dsl(id: &str, red_green: bool) -> [(&'static str, u32); 5] {
     ]
 }
 
-/// Kotlin's names as IDEA's `KotlinHighlightingColors` and the schemes of its Kotlin plugin have them.
-fn kotlin(id: &str, red_green: bool) -> LanguageStyles {
-    let s = scheme(id, red_green);
-    let (argument, label) = match id {
-        "dark" => (0x56c1d6, 0x32b8af),
-        "light" => (0x4a86e8, 0x4a86e8),
-        "dark-hc" => (0x7fd8ea, 0x5fd8cf),
-        _ => (BLUE, BLUE),
+/// What IntelliJ IDEA tells apart by resolving names, in Kotlin (`KotlinHighlightingColors`), its Gradle scripts and
+/// Groovy: calls of extensions and of functions at the top level of a file, both `DEFAULT_STATIC_METHOD`; Groovy's static
+/// methods; properties at the top level of a file and extensions, both `DEFAULT_STATIC_FIELD`; what a `var` declares; the
+/// name of an argument; the braces of a lambda.
+fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::Value); 9] {
+    let (function, argument) = match id {
+        "dark" if !red_green => (0x57aaf7, 0x56c1d6),
+        "light" if !red_green => (0x00627a, 0x4a86e8),
+        "dark-hc" => (s.function, 0x7fd8ea),
+        _ => (s.function, s.number),
     };
-    let extension = if id == "dark" && !red_green { 0x57aaf7 } else { s.function };
-    // `Darcula_Kotlin.xml`, the parent of the dark schemes, gives calls of top-level functions their font alone.
-    let package = if matches!(id, "dark" | "dark-hc") { s.plain } else { s.function };
+    let underlined = serde_json::json!({ "underline": true });
+    [
+        ("function.extension", italic(h(function))),
+        ("function.package", italic(h(function))),
+        ("function.static", italic(h(if id == "dark" && !red_green { 0xc77dba } else { s.plain }))),
+        ("property.package", italic(h(s.property))),
+        ("property.package.mutable", underlined.clone()),
+        ("property.mutable", underlined.clone()),
+        ("variable.mutable", underlined),
+        ("argument.named", style(h(argument))),
+        ("punctuation.lambda", serde_json::json!({ "font_weight": 700 })),
+    ]
+}
+
+/// Kotlin's own: labels, and comments as the schemes have them.
+fn kotlin(id: &str) -> LanguageStyles {
+    let label = match id {
+        "dark" => 0x32b8af,
+        "light" => 0x4a86e8,
+        "dark-hc" => 0x5fd8cf,
+        _ => BLUE,
+    };
     let mut out = LanguageStyles::new();
-    out.insert("function.extension".into(), italic(h(extension)));
-    out.insert("function.package".into(), italic(h(package)));
-    out.insert("property.package".into(), italic(h(s.property)));
-    out.insert("property.mutable".into(), serde_json::json!({ "underline": true }));
-    out.insert("property.package.mutable".into(), serde_json::json!({ "underline": true }));
-    out.insert("variable.mutable".into(), serde_json::json!({ "underline": true }));
-    out.insert("argument.named".into(), style(h(argument)));
     out.insert("label".into(), style(h(label)));
-    for bold in ["punctuation.lambda", "variable.implicit"] {
-        out.insert(bold.into(), serde_json::json!({ "font_weight": 700 }));
+    out.insert("comment.doc".into(), serde_json::json!({ "font_style": "italic" }));
+    if id == "light" {
+        out.insert("comment".into(), serde_json::json!({ "font_style": "italic" }));
     }
     out
 }
@@ -1286,7 +1301,7 @@ fn rust_rover(dark: bool) -> LanguageStyles {
 /// What the languages colour in their own way in a scheme. The red-green variants keep to their own colours.
 fn language_styles(id: &str, red_green: bool) -> LanguageStyles {
     let mut java = LanguageStyles::new();
-    let mut kotlin = kotlin(id, red_green);
+    let mut kotlin = kotlin(id);
     if let Some(color) = type_parameter(id) {
         java.insert("type.parameter".into(), style(h(color)));
         kotlin.insert("type.parameter".into(), style(h(color)));
@@ -1296,6 +1311,17 @@ fn language_styles(id: &str, red_green: bool) -> LanguageStyles {
         java.insert(reassigned.into(), serde_json::json!({ "underline": true }));
     }
     let mut out = LanguageStyles::new();
+    // Keys and the names of tables, as the TOML plugin of IntelliJ IDEA has them.
+    let keyword = style(h(scheme(id, red_green).keyword));
+    let mut toml = LanguageStyles::new();
+    toml.insert("property".into(), keyword.clone());
+    toml.insert("type".into(), keyword);
+    out.insert("toml".into(), toml.into());
+    if id == "light" && !red_green {
+        let mut groovy = LanguageStyles::new();
+        groovy.insert("comment".into(), italic(h(scheme(id, red_green).comment)));
+        out.insert("groovy".into(), groovy.into());
+    }
     out.insert("java".into(), java.into());
     out.insert("kotlin".into(), kotlin.into());
     if !red_green && matches!(id, "dark" | "light") {
@@ -1366,6 +1392,9 @@ fn syntax(id: &str, red_green: bool) -> serde_json::Value {
     }
     for (name, color) in dsl(id, red_green) {
         syntax[name] = style(h(color));
+    }
+    for (name, style) in resolved(id, &s, red_green) {
+        syntax[name] = style;
     }
     if id == "light" {
         syntax["comment.doc.tag"]["underline"] = true.into();
@@ -1565,12 +1594,17 @@ const SYNTAX_TOKENS: &[(&str, &[&str])] = &[
 ];
 
 /// The syntax colours the words of a DSL take in a theme file that has none for them.
-const DSL_LIKE: [(&str, &str); 5] = [
+const DSL_LIKE: [(&str, &str); 10] = [
     ("dsl.style1", "keyword"),
     ("dsl.style2", "property"),
     ("dsl.style3", "number"),
     ("dsl.style4", "attribute"),
     ("dsl.parameter", "string.escape"),
+    ("function.extension", "function"),
+    ("function.package", "function"),
+    ("function.static", "variable"),
+    ("property.package", "property"),
+    ("argument.named", "number"),
 ];
 
 /// Whether a theme file sets colours of the editor, not only of the windows around it.
