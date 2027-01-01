@@ -200,7 +200,7 @@ mod tests {
             })
         };
         let run = on_python_exit(tmp.path().into(), 200, sink("other"), sink("exit"));
-        run.emit(IdeEvent::RunExited { run: 1, code: Some(0) });
+        run.emit(IdeEvent::RunExited { run: ide_core::RunId(1), code: Some(0) });
         assert_eq!(*events.lock(), ["200-7-0.png", "300-7-1.png", "exit"]);
     }
 
