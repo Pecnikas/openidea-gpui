@@ -34,3 +34,8 @@ mod replay;
 fn saved_inputs_are_read() {
     replay::replay(&[("manifest", manifest), ("package", package)]);
 }
+
+#[test]
+fn deep_nesting_is_read_or_refused() {
+    replay::nested(&[("manifest", manifest, 0)]);
+}

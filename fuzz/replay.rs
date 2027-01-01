@@ -21,3 +21,54 @@ pub fn replay(targets: &[(&str, fn(&[u8]))]) {
         }
     }
 }
+
+/// What opens and closes a level in one of the texts the targets read.
+const LEVELS: [(&str, &str); 20] = [
+    ("[", "]"),
+    ("{", "}"),
+    ("(", ")"),
+    ("{\"a\":", "}"),
+    ("{a: ", "}"),
+    ("[{", "}]"),
+    ("<a>", "</a>"),
+    ("<!--", "-->"),
+    ("/*", "*/"),
+    ("a {\n", "}\n"),
+    ("message a {\n", "}\n"),
+    ("${a:-", "}"),
+    ("$(", ")"),
+    ("BEGIN ", "END; "),
+    ("CASE WHEN ", " END"),
+    ("SELECT (", ")"),
+    ("- ", "\n"),
+    ("> ", "\n"),
+    ("!", ""),
+    ("*", "*"),
+];
+/// What a reader with a limit still takes, and more than `SMALL_STACK` holds.
+const DEEP: [usize; 2] = [90, 1_500];
+/// Half of a worker thread's: the text can stay short, and the test quick.
+const SMALL_STACK: usize = 1024 * 1024;
+
+/// Runs each target over deeply nested text, closed and not: mutation seldom builds that, and a reader that calls
+/// itself for each level overflows the stack on it. The number says how many formats the first byte picks from; none
+/// when the target has no such byte.
+#[allow(dead_code)]
+pub fn nested(targets: &'static [(&str, fn(&[u8]), u8)]) {
+    let all = || targets.iter().for_each(|(name, target, formats)| nested_in(name, *target, *formats));
+    std::thread::Builder::new().stack_size(SMALL_STACK).spawn(all).unwrap().join().unwrap();
+}
+
+fn nested_in(name: &str, target: fn(&[u8]), formats: u8) {
+    let picks: Vec<Vec<u8>> = if formats == 0 { vec![vec![]] } else { (0..formats).map(|f| vec![f]).collect() };
+    for pick in picks {
+        for (open, close) in LEVELS {
+            println!("{name}: {pick:?} {open:?}");
+            for levels in DEEP {
+                let opened = [&pick, open.repeat(levels).as_bytes()].concat();
+                target(&opened);
+                target(&[&opened, b"1".as_slice(), close.repeat(levels).as_bytes()].concat());
+            }
+        }
+    }
+}

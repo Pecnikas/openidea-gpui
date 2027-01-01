@@ -49,12 +49,15 @@ def build(names):
     return FUZZ / "target" / host / "release"
 
 
-def libfuzzer(binary, *args):
+def libfuzzer(binary, log, *args):
+    """Runs the target; what it prints goes to the file `log`, where a run can be followed."""
+
     def small_stack():
         resource.setrlimit(resource.RLIMIT_STACK, (STACK, STACK))
 
-    log = subprocess.run([binary, *map(str, args)], cwd=WORK, preexec_fn=small_stack, capture_output=True)
-    return log.returncode, log.stderr.decode(errors="replace")
+    with open(log, "wb") as out:
+        run = subprocess.run([binary, *map(str, args)], cwd=WORK, preexec_fn=small_stack, stdout=out, stderr=out)
+    return run.returncode, log.read_text(errors="replace")
 
 
 def fuzz(binaries, name, runs, seed, options):
@@ -67,6 +70,7 @@ def fuzz(binaries, name, runs, seed, options):
     started = time.monotonic()
     code, log = libfuzzer(
         binaries / name,
+        WORK / f"{name}.log",
         corpus,
         *saved,
         f"-runs={runs}",
@@ -78,7 +82,6 @@ def fuzz(binaries, name, runs, seed, options):
         "-print_final_stats=1",
     )
     seconds = time.monotonic() - started
-    (WORK / f"{name}.log").write_text(log)
     done = re.search(r"stat::number_of_executed_units: (\d+)", log) or re.findall(r"^#(\d+)", log, re.M)[-1:]
     done = int(done.group(1) if isinstance(done, re.Match) else (done or [0])[0])
     covered = re.findall(r"\bcov: (\d+)", log)
@@ -127,7 +130,7 @@ def main():
     if options.repro:
         if len(names) != 1:
             sys.exit("name the one target that reads the file")
-        code, log = libfuzzer(binaries / names[0], options.repro.resolve(), f"-timeout={of(names[0])['timeout']}")
+        code, log = libfuzzer(binaries / names[0], WORK / "repro.log", options.repro.resolve(), f"-timeout={of(names[0])['timeout']}")
         print(log)
         sys.exit(code)
     results = []

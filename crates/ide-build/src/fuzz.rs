@@ -31,3 +31,8 @@ mod replay;
 fn saved_inputs_are_read() {
     replay::replay(&[("classfile", classfile), ("build_xml", build_xml)]);
 }
+
+#[test]
+fn deep_nesting_is_read_or_refused() {
+    replay::nested(&[("build_xml", build_xml, 0)]);
+}
