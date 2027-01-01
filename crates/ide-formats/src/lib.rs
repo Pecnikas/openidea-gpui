@@ -220,8 +220,7 @@ fn json_with_comments(path: &Path) -> bool {
 /// A document of a format with schemas, parsed.
 fn documents(format: Format, text: &str) -> (Vec<Node>, Vec<Problem>) {
     if let Some(at) = too_deep(text) {
-        let problem = Problem::error(at..at + 1, "The document is nested too deeply to be checked.", "depth");
-        return (Vec::new(), vec![problem]);
+        return (Vec::new(), vec![depth_problem(at)]);
     }
     let one = |(node, problems): (Option<Node>, Vec<Problem>)| (node.into_iter().collect(), problems);
     match format {
@@ -273,6 +272,10 @@ fn too_deep(text: &str) -> Option<usize> {
         }
         depth > MAX_BRACKETS
     })
+}
+
+fn depth_problem(at: usize) -> Problem {
+    Problem::error(at..at + 1, "The document is nested too deeply to be checked.", "depth")
 }
 
 /// The schema of one document of a file: every object of a Kubernetes manifest has its own.
