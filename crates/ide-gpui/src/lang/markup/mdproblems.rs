@@ -269,7 +269,7 @@ mod tests {
     use core::prelude::v1::test;
 
     fn found(text: &str) -> Vec<(&'static str, String)> {
-        let found = problems(&crate::edit::literals::SYNTAX, text);
+        let found = problems(&ide_edit::literals::SYNTAX, text);
         found.into_iter().map(|p| (p.producer, text[p.range].to_owned())).collect()
     }
 
@@ -277,7 +277,7 @@ mod tests {
     fn fixed(marked: &str) -> Option<String> {
         let at = marked.find('¦').unwrap();
         let text = marked.replacen('¦', "", 1);
-        let (_, carried) = fixes(&crate::edit::literals::SYNTAX, &text, at..at, |_| true).into_iter().next()?;
+        let (_, carried) = fixes(&ide_edit::literals::SYNTAX, &text, at..at, |_| true).into_iter().next()?;
         let edits: Vec<_> = carried.edits.into_iter().map(|(a, b, t)| (a..b, t)).collect();
         let mut out = crate::edit::actions::splice(&text, &edits);
         out.insert(carried.select.0, '¦');

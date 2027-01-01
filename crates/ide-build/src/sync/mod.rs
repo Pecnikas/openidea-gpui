@@ -126,8 +126,6 @@ pub(crate) fn write_cache<T: Serialize>(dir: &Path, name: &str, value: &T) -> Id
     Ok(())
 }
 
-// ---------------------------------------------------------------- processes
-
 fn run(
     program: &str,
     args: &[String],

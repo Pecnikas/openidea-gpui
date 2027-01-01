@@ -1,7 +1,7 @@
 //! What Join Lines leaves out where two lines meet: the backslash that continued a line, and the quotes between the
 //! halves of one string.
 
-use crate::edit::literals::{Kind, Literals};
+use ide_edit::literals::{Kind, Literals};
 use regex::Regex;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 macro_rules! re {
     ($pattern:expr) => {{
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).unwrap());
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).expect("a valid pattern"));
         &*RE
     }};
 }

@@ -41,7 +41,13 @@ fn main() {
     if let [_, flag] = raw.as_slice()
         && matches!(flag.as_str(), "--version" | "-V")
     {
-        println!("{}", ide_gpui::app::commands::version());
+        println!("{}", ide_gpui::shell::entry::commands::version());
+        return;
+    }
+    if let [_, flag] = raw.as_slice()
+        && matches!(flag.as_str(), "--help" | "-h")
+    {
+        println!("{}", ide_gpui::shell::entry::commands::USAGE);
         return;
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -59,7 +65,13 @@ fn main() {
     ide_core::process::raise_open_file_limit();
     ide_gpui::lang::jvm::build::daemons::mark_process();
     let dirs = Dirs::from_env();
-    let args = ide_gpui::app::commands::arguments(std::env::args_os().skip(1).map(PathBuf::from));
+    let args = match ide_gpui::shell::entry::commands::arguments(std::env::args_os().skip(1).map(PathBuf::from)) {
+        Ok(args) => args,
+        Err(e) => {
+            eprintln!("{e}\n\n{}", ide_gpui::shell::entry::commands::USAGE);
+            std::process::exit(2);
+        }
+    };
     if args.first().is_some_and(|p| p == std::path::Path::new("--diff")) {
         if !matches!(args.len(), 3 | 4) {
             eprintln!("Usage: openidea-gpui diff LEFT [ORIGINAL] RIGHT");
@@ -109,7 +121,7 @@ fn main() {
         #[cfg(unix)]
         core.set(Backend::core(cx)).ok();
         ide_gpui::ui::theme::init(cx);
-        ide_gpui::ui::look::show_splash(cx);
+        ide_gpui::shell::look::show_splash(cx);
         ide_gpui::shell::keymap::bind(cx);
         #[cfg(unix)]
         let ended = {
@@ -133,10 +145,10 @@ fn main() {
             }
         })
         .detach();
-        ide_gpui::app::commands::open_arguments(args, cx);
+        ide_gpui::shell::entry::commands::open_arguments(args, cx);
         ide_gpui::app::startup::mark("window");
         ide_gpui::ai::mcp::startup(&Backend::core(cx).host());
-        ide_gpui::app::filelinks::startup(cx);
+        ide_gpui::shell::entry::filelinks::startup(cx);
         if ide_gpui::shell::whatsnew::check_after_update(&Backend::core(cx).host()) {
             Workspace::show_whats_new_in_first(cx);
         }
@@ -144,13 +156,13 @@ fn main() {
         if let Some(mut rx) = instance {
             cx.spawn(async move |cx: &mut gpui_kit::AsyncApp| {
                 while let Some(args) = rx.next().await {
-                    cx.update(|cx| ide_gpui::app::commands::open_forwarded(args, cx));
+                    cx.update(|cx| ide_gpui::shell::entry::commands::open_forwarded(args, cx));
                 }
             })
             .detach();
         }
-        if let Some(file) = std::env::var_os(ide_gpui::app::commands::ENV_COMMANDS).map(PathBuf::from) {
-            ide_gpui::app::commands::watch(file, cx);
+        if let Some(file) = std::env::var_os(ide_gpui::shell::entry::commands::ENV_COMMANDS).map(PathBuf::from) {
+            ide_gpui::shell::entry::commands::watch(file, cx);
         }
         cx.activate(true);
     });

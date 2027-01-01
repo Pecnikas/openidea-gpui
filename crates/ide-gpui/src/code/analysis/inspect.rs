@@ -348,12 +348,42 @@ fn next_target<'a>(
     pool.into_iter().max_by_key(|d| (d.range.start, d.range.end))
 }
 
+/// What Apply Fix did; the problems in neither count have no quick fix.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Fixes {
+    fixed: usize,
+    /// Problems the language server did not report for the file as it is, whether gone or late.
+    unreported: usize,
+}
+
+impl Fixes {
+    /// The note under the results for `total` problems.
+    fn note(self, total: usize) -> String {
+        let Self { fixed, unreported } = self;
+        let without = total.saturating_sub(fixed + unreported);
+        match (fixed, unreported) {
+            (n, _) if n == total => format!("Fixed {n} problem{}", if n == 1 { "" } else { "s" }),
+            (0, 0) => "No quick fix available".to_owned(),
+            (n, 0) => format!("Fixed {n} of {total} problems; the others have no quick fix"),
+            (0, n) if n == total => {
+                let problems = if n == 1 { "the problem" } else { "the problems" };
+                format!("Nothing fixed: the language server did not report {problems} again")
+            }
+            (n, m) if without == 0 => {
+                format!("Fixed {n} of {total} problems; the language server did not report {m} again")
+            }
+            (n, m) => format!(
+                "Fixed {n} of {total} problems; {without} without a quick fix, {m} not reported again by the language server"
+            ),
+        }
+    }
+}
+
 /// Applies the quick fix of every problem in `files`. A fix can move the problems after it, so each step takes the
 /// file's current problems and fixes the last one still wanted. A file no editor had open is saved and closed again.
-/// Returns how many problems got a fix.
-async fn fix_files(host: &Host, w: &str, files: Vec<(PathBuf, Vec<Diagnostic>)>) -> IdeResult<usize> {
+async fn fix_files(host: &Host, w: &str, files: Vec<(PathBuf, Vec<Diagnostic>)>) -> IdeResult<Fixes> {
     let project = host.project(w)?;
-    let mut fixed = 0;
+    let mut fixes = Fixes::default();
     for (path, wanted) in files {
         let was_open = project.documents.by_path(&path).is_some();
         let opened = std::time::Instant::now();
@@ -363,22 +393,37 @@ async fn fix_files(host: &Host, w: &str, files: Vec<(PathBuf, Vec<Diagnostic>)>)
         let single = wanted.len() == 1;
         let mut no_fix: Vec<(String, String, Pos)> = Vec::new();
         let mut since = (!was_open).then_some(opened);
+        // The state of the file whose problems the servers were given time to report.
+        let mut waited = None;
         let mut result = Ok(());
         while !left.is_empty() {
             let options = ide_lsp::InspectOptions::default();
+            let asked = std::time::Instant::now();
             let current = match project
                 .lsp
                 .document_diagnostics(doc, since, options, &ide_core::CancellationToken::new())
                 .await
             {
                 Ok(Some(current)) => current,
-                Ok(None) => break,
+                Ok(None) => {
+                    fixes.unreported += left.len();
+                    break;
+                }
                 Err(e) => {
                     result = Err(e);
                     break;
                 }
             };
-            let Some(d) = next_target(&current, &left, &no_fix, single).cloned() else { break };
+            let Some(d) = next_target(&current, &left, &no_fix, single).cloned() else {
+                let changed = project.lsp.document_changed(doc);
+                if waited == changed || asked.elapsed() >= options.timeout {
+                    fixes.unreported += left.len();
+                    break;
+                }
+                // The answer may be about the text before an edit: ask once more for one about this text.
+                (waited, since) = (changed, changed);
+                continue;
+            };
             let at = left
                 .iter()
                 .position(|k| k.0 == kind_of(&d) && k.1 == d.message && k.2 == d.range)
@@ -401,7 +446,7 @@ async fn fix_files(host: &Host, w: &str, files: Vec<(PathBuf, Vec<Diagnostic>)>)
                 result = Err(e);
                 break;
             }
-            fixed += 1;
+            fixes.fixed += 1;
             since = Some(before);
         }
         if !was_open && result.is_ok() {
@@ -410,7 +455,7 @@ async fn fix_files(host: &Host, w: &str, files: Vec<(PathBuf, Vec<Diagnostic>)>)
         ops::doc::doc_close(host, w, doc).await.ok();
         result?;
     }
-    Ok(fixed)
+    Ok(fixes)
 }
 
 /// `edits` (UTF-16 positions in `text`) applied to `text`.
@@ -975,8 +1020,8 @@ impl InspectPanel {
     pub fn open_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = match &self.selected {
             Some(Node::Problem(_, _, path, at, _)) => Some((path.clone(), *at)),
-            Some(Node::File(..)) => {
-                let under = problems_under(&self.groups(), self.selected.as_ref().unwrap());
+            Some(file @ Node::File(..)) => {
+                let under = problems_under(&self.groups(), file);
                 under.into_iter().next().and_then(|(path, ds)| ds.first().map(|d| (path, d.range.start)))
             }
             Some(node) => {
@@ -1066,9 +1111,7 @@ impl InspectPanel {
             this.update(cx, |this, cx| {
                 this.fixing = None;
                 this.note = Some(match result {
-                    Ok(0) => "No quick fix available".to_owned(),
-                    Ok(n) if n == total => format!("Fixed {n} problem{}", if n == 1 { "" } else { "s" }),
-                    Ok(n) => format!("Fixed {n} of {total} problems; the others have no quick fix"),
+                    Ok(fixes) => fixes.note(total),
                     Err(e) => format!("Cannot apply the fix: {}", e.message),
                 });
                 this.refresh_files(paths, cx);
@@ -1367,6 +1410,20 @@ mod tests {
     }
 
     #[test]
+    fn the_note_of_apply_fix_tells_late_problems_from_those_without_a_fix() {
+        let note = |fixed, unreported, total| Fixes { fixed, unreported }.note(total);
+        assert_eq!(note(2, 0, 2), "Fixed 2 problems");
+        assert_eq!(note(0, 0, 2), "No quick fix available");
+        assert_eq!(note(1, 0, 2), "Fixed 1 of 2 problems; the others have no quick fix");
+        assert_eq!(note(0, 1, 1), "Nothing fixed: the language server did not report the problem again");
+        assert_eq!(note(1, 1, 2), "Fixed 1 of 2 problems; the language server did not report 1 again");
+        assert_eq!(
+            note(0, 1, 2),
+            "Fixed 0 of 2 problems; 1 without a quick fix, 1 not reported again by the language server"
+        );
+    }
+
+    #[test]
     fn a_single_fix_keeps_to_the_selected_range() {
         let (first, second) =
             (diag(2, Severity::Warning, "UNUSED_VARIABLE", "x"), diag(9, Severity::Warning, "UNUSED_VARIABLE", "x"));
@@ -1402,7 +1459,9 @@ mod tests {
         }));
         ops::project::open_project(&host, "main", project.clone()).await.unwrap();
         let doc = ops::doc::doc_open(&host, "main", file.clone()).await.unwrap().id;
-        fix_files(&host, "main", vec![(file.clone(), vec![diag(0, Severity::Warning, "X", "x")])]).await.unwrap();
+        let wanted = vec![(file.clone(), vec![diag(0, Severity::Warning, "X", "x")])];
+        let fixes = fix_files(&host, "main", wanted).await.unwrap();
+        assert_eq!(fixes, Fixes { fixed: 0, unreported: 1 }, "no server reports it");
         ops::doc::doc_close(&host, "main", doc).await.unwrap();
         assert!(host.project("main").unwrap().documents.by_path(&file).is_none());
     }

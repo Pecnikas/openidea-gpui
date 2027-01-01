@@ -7,17 +7,20 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 /// After one of these, `/` starts a regular expression instead of dividing.
-static BEFORE_REGEXP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:[(\[{,;=:?&|*%~^<>+!-]|\b(?:return|typeof|in|of|as|case|void))\s*$").unwrap());
+static BEFORE_REGEXP: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:[(\[{,;=:?&|*%~^<>+!-]|\b(?:return|typeof|in|of|as|case|void))\s*$").expect("a valid pattern")
+});
 static REGEXP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^/(?:[^\\/\[\n]|\\.|\[(?:[^\\\]\n]|\\.)*\])+/[a-z]*").unwrap());
+    LazyLock::new(|| Regex::new(r"^/(?:[^\\/\[\n]|\\.|\[(?:[^\\\]\n]|\\.)*\])+/[a-z]*").expect("a valid pattern"));
 /// After a space, only with its `}`: `{ /if/.test(a)}` is a regular expression.
 static CLOSING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\{(?:/(?:if|each|await|key|snippet)\b|\s+/(?:if|each|await|key|snippet)\s*\})").unwrap()
+    Regex::new(r"^\{(?:/(?:if|each|await|key|snippet)\b|\s+/(?:if|each|await|key|snippet)\s*\})")
+        .expect("a valid pattern")
 });
-static BLOCK: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\{\s*([#:/])(if|each|await|key|snippet|else|then|catch)\b").unwrap());
-static TAG_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/?([a-zA-Z][^\s/>]*)").unwrap());
+static BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\{\s*([#:/])(if|each|await|key|snippet|else|then|catch)\b").expect("a valid pattern")
+});
+static TAG_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^/?([a-zA-Z][^\s/>]*)").expect("a valid pattern"));
 
 pub fn has_branch(block: &str, name: &str) -> bool {
     match name {
