@@ -13,6 +13,10 @@ run = "cargo build --workspace"
 description = "Run the Rust workspace tests"
 run = "cargo test --workspace"
 
+[tasks.flaky]
+description = "Run tests again and again, alone and under load: mise run flaky ide-gpui:debug <part of the test's name>"
+run = "python3 scripts/flaky-hunt.py"
+
 [tasks.check]
 description = "Check formatting and lints, then run the tests"
 run = [
