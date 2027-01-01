@@ -401,6 +401,17 @@ impl Inner {
         }
     }
 
+    /// The process closed its input or output: it gets a moment to exit on its own.
+    fn kill_unless_it_exits(&self) {
+        let kill = self.kill.clone();
+        let mut closed = self.closed.subscribe();
+        tokio::spawn(async move {
+            if tokio::time::timeout(EXIT_GRACE, closed.wait_for(|s| s.is_some())).await.is_err() {
+                kill.cancel();
+            }
+        });
+    }
+
     fn mark_closed(&self, code: Option<i32>) {
         self.close_transport();
         self.closed.send_if_modified(|state| {
@@ -486,6 +497,8 @@ impl Framing {
     }
 }
 
+/// How long a process that closed its input or output is given to exit.
+const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long a process that exited is given for its last output to be read.
 const OUTPUT_DRAIN: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -818,7 +831,8 @@ impl Peer {
                         write.await
                     };
                     if let Err(e) = result {
-                        if e.kind() == std::io::ErrorKind::TimedOut {
+                        let stuck = e.kind() == std::io::ErrorKind::TimedOut;
+                        if stuck {
                             tracing::warn!("jsonrpc: the peer stopped reading its input");
                             if let Some(inner) = weak.upgrade() {
                                 inner.write_timed_out.store(true, Ordering::Release);
@@ -830,9 +844,15 @@ impl Peer {
                                 inner.close_transport();
                             }
                         }
-                        if write_timeout.is_some() {
+                        if write_timeout.is_some() && (stuck || pid.is_none()) {
                             kill.cancel();
                             return;
+                        }
+                        // A process that closed its input is about to exit: its exit code and last output count.
+                        if write_timeout.is_some()
+                            && let Some(inner) = weak.upgrade()
+                        {
+                            inner.kill_unless_it_exits();
                         }
                         break;
                     }
@@ -921,16 +941,7 @@ impl Peer {
                     inner.mark_closed(None);
                     inner.kill.cancel();
                 } else {
-                    // The process closed stdout; give it a moment to exit on its own.
-                    let kill = inner.kill.clone();
-                    let mut rx = inner.closed.subscribe();
-                    tokio::spawn(async move {
-                        let exited =
-                            tokio::time::timeout(std::time::Duration::from_secs(5), rx.wait_for(|s| s.is_some()));
-                        if exited.await.is_err() {
-                            kill.cancel();
-                        }
-                    });
+                    inner.kill_unless_it_exits();
                 }
             });
         }
