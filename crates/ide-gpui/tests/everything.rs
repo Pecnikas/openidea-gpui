@@ -6,13 +6,13 @@
 //! through as well: no list of buttons to keep up to date.
 //! Not reached: right clicks and drags (except the gutter right click, tested elsewhere), the other rows of a menu
 //! that closes with the first, keyboard-only paths inside popups, and a terminal that has the focus.
-//! Excluded by name: Quit and the folder picker (and three window-manager actions the test platform
+//! Left out: the buttons of the window itself. Excluded by name: Quit and the folder picker (and three window-manager actions the test platform
 //! does not implement); there is no remote, so Push goes nowhere.
 
 mod common;
 
 use common::{Rig, rig};
-use gpui_kit::{Entity, Focusable as _, Modifiers, TestAppContext};
+use gpui_kit::{Bounds, Entity, Focusable as _, Modifiers, Pixels, TestAppContext, component::TITLE_BAR_HEIGHT, px};
 use ide_gpui::run::Run;
 use ide_gpui::workspace::ToolId;
 use ide_run::RunConfig;
@@ -30,7 +30,9 @@ type Seen = HashSet<[i32; 4]>;
 fn click_through(rig: &mut Rig, tool: Option<ToolId>, seen: &mut Seen) -> usize {
     for clicks in 0..MOST_CLICKS {
         show_only(rig, tool);
-        let areas = rig.cx.update(|window, _| window.clickable_areas());
+        let mut areas = rig.cx.update(|window, _| window.clickable_areas());
+        let right = rig.cx.update(|window, _| window.viewport_size().width);
+        areas.retain(|(area, _)| !is_window_control(area, right));
         let new = areas.into_iter().find(|(area, _)| {
             seen.insert(
                 [area.origin.x, area.origin.y, area.size.width, area.size.height].map(|n| f32::from(n).round() as i32),
@@ -40,6 +42,11 @@ fn click_through(rig: &mut Rig, tool: Option<ToolId>, seen: &mut Seen) -> usize 
         rig.cx.simulate_click(place, Modifiers::none());
     }
     MOST_CLICKS
+}
+
+/// Minimize, Maximize or Close, at the right end of the title bar on Linux: the last ends the test.
+fn is_window_control(area: &Bounds<Pixels>, right: Pixels) -> bool {
+    area.top() < px(1.) && area.size.width <= TITLE_BAR_HEIGHT && area.left() > right - TITLE_BAR_HEIGHT * 3.5
 }
 
 /// Opens `tool` if the last click closed it, and closes what else that click opened.
