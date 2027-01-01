@@ -375,14 +375,14 @@ impl Tools {
 
 /// Runs a [`Tools::php_cs_fixer_command`], which rewrites its target file in place.
 pub fn run_php_cs_fixer(mut command: Command, cancel: &CancellationToken) -> IdeResult<String> {
-    crate::process::run_input(&mut command, "", Duration::from_secs(30), cancel)
+    crate::process::run_input(&mut command, "", PHP_FORMAT_TIMEOUT, cancel)
         .map_err(|e| IdeError::invalid(format!("PHP-CS-Fixer: {}", e.message.trim())))
 }
 
 /// Runs a [`Tools::pint_command`] (or its container form), which rewrites `copy` in place; `copy`
 /// is the target as Pint names it.
 pub fn run_pint(mut command: Command, copy: &str, cancel: &CancellationToken) -> IdeResult<()> {
-    let run = crate::process::collect_input(&mut command, "", Duration::from_secs(30), cancel).map_err(|mut e| {
+    let run = crate::process::collect_input(&mut command, "", PHP_FORMAT_TIMEOUT, cancel).map_err(|mut e| {
         e.message = format!("Laravel Pint: {}", e.message.trim());
         e
     })?;
@@ -399,6 +399,8 @@ pub fn run_pint(mut command: Command, copy: &str, cancel: &CancellationToken) ->
 }
 
 /// The lines of a failed Pint run's text that reach the user.
+/// For PHP-CS-Fixer and Laravel Pint to rewrite one file.
+const PHP_FORMAT_TIMEOUT: Duration = Duration::from_secs(30);
 const PINT_MESSAGE_LINES: usize = 5;
 
 /// What a failed Pint run reports. Pint prints its errors on stdout: a JSON line when it decides

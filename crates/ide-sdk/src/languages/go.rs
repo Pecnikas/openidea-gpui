@@ -10,6 +10,9 @@ pub fn custom_tags(tags: &str) -> Vec<&str> {
     tags.split(|c: char| c.is_whitespace() || c == ',').filter(|s| !s.is_empty()).collect()
 }
 
+/// For `go env` and `go list` of one package.
+const GO_QUERY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The build category of gopls settings uses flat protocol keys (`buildFlags`, `env`).
 /// Keep these in protocol settings so changes do not restart the server process.
 pub fn build_settings(tags: &GoBuildTags) -> Value {
@@ -197,7 +200,7 @@ pub fn prepare_debug_compiler(
     if !env.contains_key("GOROOT") {
         let mut command = std::process::Command::new(&executable);
         command.args(["env", "GOROOT"]).envs(env.iter()).env("GOTOOLCHAIN", "local");
-        let goroot = crate::exec::query_command(command, std::time::Duration::from_secs(10))
+        let goroot = crate::exec::query_command(command, GO_QUERY_TIMEOUT)
             .ok_or_else(|| ide_core::IdeError::unavailable("Cannot query the selected Go SDK"))?;
         env.insert("GOROOT".into(), goroot);
     }
@@ -272,7 +275,7 @@ fn resolve_debug_target(
         }
     }
     command.args(&targets);
-    let output = crate::exec::query_command(command, std::time::Duration::from_secs(10)).ok_or_else(|| {
+    let output = crate::exec::query_command(command, GO_QUERY_TIMEOUT).ok_or_else(|| {
         ide_core::IdeError::invalid(format!(
             "Cannot resolve Go debug target: {}. Check its module path and build flags.",
             targets.join(" ")

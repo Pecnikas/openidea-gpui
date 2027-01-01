@@ -1941,7 +1941,7 @@ mod tests {
             ev(EventKind::Remove(RemoveKind::File), vec![root.join("debug.log")]),
             ev(EventKind::Remove(RemoveKind::File), vec![root.join("dist/app.js")]),
         ]);
-        // A removed path can't tell file from folder: it goes out as a removal, as before.
+        // A removed path can't tell file from folder: it goes out as a removal.
         assert_eq!(batch.removed, vec![root.join("debug.log")]);
         assert_eq!(batch.ignored, vec![root.join("debug.log"), root.join("dist/app.js")]);
 

@@ -214,7 +214,7 @@ struct SymbolsRequest {
     version: i32,
     /// The instances asked; a restart or another server becoming ready asks again.
     servers: Vec<(ide_core::ServerId, u64)>,
-    /// Weak: when every caller gives up, the request is dropped (and cancelled) as before.
+    /// Weak: when every caller gives up, the request is dropped (and cancelled).
     answer: futures::future::WeakShared<futures::future::BoxFuture<'static, SymbolsAnswer>>,
 }
 
