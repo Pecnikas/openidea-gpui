@@ -1,6 +1,5 @@
-//! Languages & Frameworks › Java and Build Tools › Gradle (web: `LanguagePages.tsx` `JavaPage`,
-//! `GradlePage.tsx`). The JDK pickers list the SDKs page's registry (detected and added JDKs); the
-//! next Gradle sync and jdtls start use the choice.
+//! Languages & Frameworks › Java and Build Tools › Gradle. The JDK pickers list the SDKs page's registry (detected and
+//! added JDKs); the next Gradle sync and jdtls start use the choice.
 
 use crate::config::settings::pages::sdk_picker;
 use crate::config::settings::{Opt, PageSpec, Section, groups};

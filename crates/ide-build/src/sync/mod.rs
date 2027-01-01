@@ -6,6 +6,7 @@
 
 mod errors;
 mod gradle;
+pub(crate) mod gradle_deps;
 mod maven;
 mod sbt;
 #[cfg(test)]
@@ -19,8 +20,8 @@ pub(crate) use gradle::{
 };
 pub use gradle::{sync_gradle, sync_gradle_model};
 use ide_core::{CancellationToken, IdeError, IdeResult};
-pub use maven::{MissingPom, drop_own_missing_poms, sync_maven, sync_maven_skipping};
 pub(crate) use maven::{apply_maven_cache, maven_building};
+pub use maven::{drop_own_missing_poms, sync_maven, sync_maven_skipping};
 pub use sbt::sync_sbt;
 pub(crate) use sbt::{apply_sbt_cache, apply_sbt_dependencies, reported_sbt_projects};
 use serde::de::DeserializeOwned;

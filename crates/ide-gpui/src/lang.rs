@@ -1,5 +1,7 @@
 //! Support for one language or ecosystem each, in a folder of its own.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod config;
 pub mod dotnet;
 pub mod go;
