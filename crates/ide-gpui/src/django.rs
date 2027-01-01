@@ -66,7 +66,7 @@ pub async fn complete(
 }
 
 /// Where the name at byte `at` of a template, or the setting or Flask endpoint there in a Python file, is declared,
-/// and its bytes.
+/// and its bytes; for the path of an HTTP client's call in a Python file, the route that answers it.
 pub async fn definition(
     host: &Host,
     window: &str,
@@ -82,7 +82,14 @@ pub async fn definition(
             let found: Vec<Location> = found.map(|e| location(e.place)).collect();
             return (!found.is_empty()).then_some((found, word));
         }
-        let word = setting_at(&text, at)?;
+        let Some(word) = setting_at(&text, at) else {
+            let call = ide_host::ops::routes::routes_python_call(host, window, text, at as u32).await.ok()??;
+            let found = call.endpoints.into_iter().map(|e| {
+                let start = Pos { line: e.line, col: e.col };
+                Location { path: e.path, range: ide_core::Range { start, end: start }, uri: None }
+            });
+            return Some((found.collect(), call.from as usize..call.to as usize));
+        };
         return setting(host, window, &text[word.clone()]).await.map(|found| (found, word));
     }
     let found =
@@ -102,11 +109,16 @@ async fn setting(host: &Host, window: &str, name: &str) -> Option<Vec<Location>>
     (!found.is_empty()).then_some(found)
 }
 
-/// Whether the name at `offset` of a Python file is one of Django's `settings` or a Flask endpoint.
+/// Whether the name at `offset` of a Python file is one of Django's `settings`, a Flask endpoint or the path of an HTTP
+/// client's call.
 pub fn on_name(text: &Rope, offset: usize) -> bool {
     let line = text.slice_line(text.offset_to_point(offset).row).to_string();
-    (line.contains('.') || line.contains(['"', '\'']))
-        && (endpoint_at(&text.to_string(), offset).is_some() || setting_at(&text.to_string(), offset).is_some())
+    (line.contains('.') || line.contains(['"', '\''])) && {
+        let whole = text.to_string();
+        endpoint_at(&whole, offset).is_some()
+            || setting_at(&whole, offset).is_some()
+            || ide_host::ops::routes::is_python_call(&whole, offset)
+    }
 }
 
 /// Where the Flask endpoint starts that `offset` is in.

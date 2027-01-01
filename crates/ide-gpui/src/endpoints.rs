@@ -112,7 +112,7 @@ fn method_color(method: &str, p: &theme::Palette) -> Hsla {
 /// The endpoint the caret on `row` stands on: from its mapping to the line that opens its body.
 pub fn at_row(marks: &[(u32, Endpoint)], text: &str, row: u32) -> Option<Endpoint> {
     let (from, found) = marks.iter().rev().find(|(line, _)| *line <= row)?;
-    let ended = |line: &str| line.trim_end().ends_with(['{', ';', '}']);
+    let ended = |line: &str| line.trim_end().ends_with(['{', ';', '}', ':']);
     let declaration = text.lines().skip(*from as usize).take((row - from) as usize).all(|l| !ended(l));
     declaration.then(|| found.clone())
 }
