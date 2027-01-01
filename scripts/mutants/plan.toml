@@ -92,6 +92,10 @@ tier = "a"
 tier = "a"
 [crate.ide-heap]
 tier = "a"
+[crate.ide-edit]
+tier = "a"
+[crate.ide-buildfiles]
+tier = "a"
 [crate.ide-extension]
 tier = "a"
 [crate.ide-notebook]
