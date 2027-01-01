@@ -48,7 +48,7 @@ pub(super) fn without_duplicates(items: &mut Vec<CompletionItem>) {
     items.retain(|_| kept.next().unwrap_or(true));
 }
 
-/// What the web filters on: a `filterText` that is not the label plus an insertion tail (`String(${0})`).
+/// What the list filters on: a `filterText` that is not the label plus an insertion tail (`String(${0})`).
 fn filter_label<'a>(label: &'a str, filter: Option<&'a str>) -> &'a str {
     match filter {
         Some(f)
@@ -142,7 +142,7 @@ fn template_item(row: &crate::edit::snippets::templates::Row, text: &Rope, offse
 }
 
 /// A Docker Compose reference replacing `range` (bytes) of `text`.
-fn compose_item(item: &crate::infra::compose::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
+fn compose_item(item: &ide_buildfiles::compose::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
     CompletionItem {
         insert_text: item.insert.clone(),
         kind: Some(ide_lsp::types::CompletionKind::Reference),
@@ -288,7 +288,7 @@ async fn project_names(
     Ok(edits.await.unwrap_or_default())
 }
 
-/// Whether the caret at `offset` is outside strings and comments, as the web's `inCommentOrString` tells: the byte
+/// Whether the caret at `offset` is outside strings and comments: the byte
 /// after the caret is not inside one, nor the byte before unless that is the closing quote of a string.
 pub fn in_code(state: &gpui_kit::component::input::EditorState, offset: usize) -> bool {
     // The request may be older than the text: a held backspace shortens it before the answer is built.
@@ -306,7 +306,7 @@ pub fn text_before(text: &Rope, offset: usize) -> String {
     text.slice(from..offset).to_string()
 }
 
-/// Bold letters of the label the typed text matched, as the web marks them.
+/// Bold letters of the label the typed text matched.
 pub fn highlight(typed: &str, item: &lsp_types::CompletionItem) -> Vec<Range<usize>> {
     let name = filter_label(&item.label, item.filter_text.as_deref());
     if name != item.label {
@@ -318,8 +318,8 @@ pub fn highlight(typed: &str, item: &lsp_types::CompletionItem) -> Vec<Range<usi
     m.ranges.into_iter().map(|r| at[r.start]..at[r.end]).collect()
 }
 
-/// The icon name of a completion kind: the web's `KIND_TO_SYMBOL` and `SYMBOL_ICONS`. Keywords have none; an operator
-/// (kotlin-lsp `rangeTo`) is drawn as a function where the web has no icon for it.
+/// The icon name of a completion kind. Keywords have none; an operator
+/// (kotlin-lsp `rangeTo`) is drawn as a function.
 pub(super) fn kind_icon_name(kind: lsp_types::CompletionItemKind) -> &'static str {
     use lsp_types::CompletionItemKind as K;
     match kind {
@@ -693,14 +693,14 @@ impl CompletionProvider for Provider {
             .upgrade()
             .filter(|_| !only_templates)
             .map(|v| v.read(cx).path.clone())
-            .filter(|p| crate::infra::compose::is_yaml(p) || crate::lang::config::editorconfig::applies(p))
+            .filter(|p| ide_buildfiles::compose::is_yaml(p) || crate::lang::config::editorconfig::applies(p))
             .and_then(|p| {
                 let whole = text.to_string();
                 if crate::lang::config::editorconfig::applies(&p) {
                     return crate::lang::config::editorconfig::complete(&whole, offset);
                 }
-                crate::infra::compose::is_compose(&p, &whole)
-                    .then(|| crate::infra::compose::complete(&whole, offset))
+                ide_buildfiles::compose::is_compose(&p, &whole)
+                    .then(|| ide_buildfiles::compose::complete(&whole, offset))
                     .flatten()
             });
         // The id of a `language=` comment.
@@ -719,7 +719,7 @@ impl CompletionProvider for Provider {
             // Spaces alone do not open the list, only a request for it does.
             let wanted = !range.is_empty() || explicit;
             let item =
-                |(tag, insert): (&str, String)| crate::infra::compose::Item { label: tag.into(), insert, detail: "" };
+                |(tag, insert): (&str, String)| ide_buildfiles::compose::Item { label: tag.into(), insert, detail: "" };
             wanted.then(|| (range, tags.into_iter().map(item).collect()))
         });
         // A server has nothing to say there.
@@ -814,7 +814,8 @@ impl CompletionProvider for Provider {
                         } else {
                             "variable"
                         };
-                        let item = |label: String| crate::infra::compose::Item { insert: label.clone(), label, detail };
+                        let item =
+                            |label: String| ide_buildfiles::compose::Item { insert: label.clone(), label, detail };
                         names.into_iter().map(|n| compose_item(&item(n), &rope, range.clone())).collect()
                     });
                     let items = items.unwrap_or_default();

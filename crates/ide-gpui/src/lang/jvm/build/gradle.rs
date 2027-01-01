@@ -1,8 +1,9 @@
-//! The Gradle tool window, as the web's `BuildToolView` (`GradleView`) and `build-tools/model.ts`: each linked build with
+//! The Gradle tool window: each linked build with
 //! its projects (included builds nested under the project that includes them), their tasks by group, the dependencies the
 //! build script declares and the Gradle run configurations of the build. A task runs in the Run window; the toolbar reloads
 //! the build, links and unlinks builds, and keeps the Offline and Skip Tests toggles of the project.
 
+use super::sync::{Sync, load_options, store_options};
 use crate::backend::Backend;
 use crate::lang::jvm::build::loadchanges::LoadTool;
 use crate::plugins::ui::buildtools::{self, BuildNode};
@@ -22,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 actions!(gradle, [ReloadGradle, ToggleGradleOffline, ToggleGradleSkipTests]);
 
-/// The toggles of the Gradle tool window, kept per project like the web's `settings.gradle`.
+/// The toggles of the Gradle tool window, kept per project.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Options {
@@ -31,17 +32,6 @@ pub struct Options {
 }
 
 const OPTIONS_KEY: &str = "gradle-options";
-
-pub fn load_options(data: &Path, root: &Path) -> Options {
-    let all: BTreeMap<String, Options> = crate::app::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
-    all.get(&root.display().to_string()).copied().unwrap_or_default()
-}
-
-pub fn store_options(data: &Path, root: &Path, options: Options) {
-    let mut all: BTreeMap<String, Options> = crate::app::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
-    all.insert(root.display().to_string(), options);
-    crate::app::session::ui_store(data, OPTIONS_KEY, &all);
-}
 
 /// What a row of the tree stands for; `build` and `project` index the models and their projects.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -67,7 +57,7 @@ pub struct Row {
     pub expandable: bool,
 }
 
-/// Identity of a project within one independently linked build (`gradleProjectKey`).
+/// Identity of a project within one independently linked build.
 pub fn project_key(build: &GradleModel, project: &GradleProject) -> String {
     format!("gradle:{}|{}", build.dir, project.path)
 }
@@ -92,7 +82,7 @@ fn parent_path(path: &str) -> &str {
 }
 
 /// Direct subprojects of `path` (`:a` and `:b` under `:`, `:a:x` under `:a`); an `include(":a:b")` without `:a` stands
-/// under the root (`gradleSubprojects`). The root of an included build (`:lib`) stands under the root of the build that
+/// under the root. The root of an included build (`:lib`) stands under the root of the build that
 /// includes it.
 pub fn subprojects<'a>(model: &'a GradleModel, path: &str) -> Vec<(usize, &'a GradleProject)> {
     model
@@ -116,7 +106,7 @@ fn reached<'a>(model: &'a GradleModel, project: &GradleProject) -> impl Iterator
     model.projects.iter().filter(move |p| root && p.path != ":" && p.build.is_none())
 }
 
-/// Groups in alphabetical order with "other" last, tasks alphabetical (`gradleTaskGroups`). The root project lists
+/// Groups in alphabetical order with "other" last, tasks alphabetical. The root project lists
 /// each task of the whole build once.
 pub fn task_groups<'a>(model: &'a GradleModel, project: &'a GradleProject) -> Vec<(String, Vec<&'a GradleTask>)> {
     let mut groups: BTreeMap<String, Vec<&GradleTask>> = BTreeMap::new();
@@ -173,8 +163,7 @@ fn root_project(model: &GradleModel) -> Option<usize> {
     model.projects.iter().position(|p| p.path == ":").or((!model.projects.is_empty()).then_some(0))
 }
 
-/// The Gradle configurations of `build`: those whose folder is inside it and not inside a nested linked build
-/// (`gradleRunConfigs`).
+/// The Gradle configurations of `build`: those whose folder is inside it and not inside a nested linked build.
 pub fn run_configs<'a>(
     build: usize,
     models: &[GradleModel],
@@ -367,12 +356,12 @@ pub fn all_keys(models: &[GradleModel], configs: &[RunConfig], root: &Path) -> H
 }
 
 /// `:app:test` for a task of `:app`, `:test` for one of the root project: a bare `test` would also run the
-/// subprojects' tasks of that name (`gradleTaskPath`).
+/// subprojects' tasks of that name.
 pub fn task_path(project: &GradleProject, task: &str) -> String {
     if project.path == ":" { format!(":{task}") } else { format!("{}:{task}", project.path) }
 }
 
-/// Whether one of the builds has a task named `test`: `-x test` fails a build without one (`gradleHasTestTask`).
+/// Whether one of the builds has a task named `test`: `-x test` fails a build without one.
 pub fn has_test_task(models: &[GradleModel]) -> bool {
     models.iter().any(|m| m.projects.iter().any(|p| p.tasks.iter().any(|t| t.name == "test")))
 }
@@ -391,7 +380,7 @@ fn excludes_test(args: &[String]) -> bool {
     })
 }
 
-/// The configuration that runs `tasks` of `project` (`gradleTaskConfig`): task names are made project paths, Offline adds
+/// The configuration that runs `tasks` of `project`: task names are made project paths, Offline adds
 /// `--offline` and Skip Tests `-x test`.
 pub fn task_config(
     root: &Path,
@@ -453,7 +442,7 @@ fn row_config(
     config
 }
 
-/// A saved configuration started from the tree, with the toggles applied (`withGradleOptions`).
+/// A saved configuration started from the tree, with the toggles applied.
 pub fn with_options(mut config: RunConfig, options: Options, has_test: bool) -> RunConfig {
     if options.offline && !config.args.iter().any(|a| a == "--offline") {
         config.args.push("--offline".into());
@@ -505,11 +494,6 @@ pub fn declared_dependencies(build_file: &Path) -> Vec<String> {
     let mut seen = HashSet::new();
     out.retain(|d| seen.insert(d.clone()));
     out
-}
-
-enum Sync {
-    Idle,
-    Running { request: RequestId, message: String },
 }
 
 pub struct GradlePanel {
@@ -593,7 +577,7 @@ impl GradlePanel {
 
     /// The project is open: reads its builds and its toggles.
     pub fn project_opened(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        self.options = load_options(&self.backend.dirs.data, &root);
+        self.options = load_options(&self.backend.dirs.data, OPTIONS_KEY, &root);
         self.root = Some(root);
         self.models.clear();
         self.open.clear();
@@ -624,7 +608,7 @@ impl GradlePanel {
     }
 
     pub fn is_syncing(&self) -> bool {
-        matches!(self.sync, Sync::Running { .. })
+        self.sync.is_running()
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -833,9 +817,7 @@ impl GradlePanel {
     }
 
     pub fn cancel_reload(&mut self, cx: &mut Context<Self>) {
-        if let Sync::Running { request, .. } = self.sync {
-            ops::project::cancel_request(&self.backend.host, request);
-        }
+        self.sync.cancel(&self.backend.host);
         cx.notify();
     }
 
@@ -855,19 +837,7 @@ impl GradlePanel {
         if self.offline_setting() == on {
             return;
         }
-        self.backend
-            .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Project;
-                ide_host::ops::project::settings_set(
-                    &host,
-                    &w,
-                    Project,
-                    "languages.java.gradle.offline".into(),
-                    on.to_string(),
-                )
-                .map(drop)
-            })
-            .detach();
+        self.backend.save_setting(ide_workspace::SettingsScope::Project, "languages.java.gradle.offline", on, cx);
     }
 
     pub fn set_skip_tests(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -877,7 +847,7 @@ impl GradlePanel {
 
     fn save_options(&mut self, cx: &mut Context<Self>) {
         if let Some(root) = &self.root {
-            store_options(&self.backend.dirs.data, root, self.options);
+            store_options(&self.backend.dirs.data, OPTIONS_KEY, root, self.options);
         }
         cx.notify();
     }
@@ -1646,8 +1616,8 @@ mod tests {
     fn options_are_kept_per_project() {
         let dir = tempfile::tempdir().unwrap();
         let on = Options { offline: true, skip_tests: false };
-        store_options(dir.path(), Path::new("/a"), on);
-        assert_eq!(load_options(dir.path(), Path::new("/a")), on);
-        assert_eq!(load_options(dir.path(), Path::new("/b")), Options::default());
+        store_options(dir.path(), OPTIONS_KEY, Path::new("/a"), on);
+        assert_eq!(load_options::<Options>(dir.path(), OPTIONS_KEY, Path::new("/a")), on);
+        assert_eq!(load_options::<Options>(dir.path(), OPTIONS_KEY, Path::new("/b")), Options::default());
     }
 }

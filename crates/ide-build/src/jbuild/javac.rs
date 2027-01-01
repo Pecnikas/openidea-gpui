@@ -556,8 +556,6 @@ impl Drop for JavacPool {
 mod tests {
     use super::*;
 
-    use std::path::Path;
-
     fn strings(xs: &[&str]) -> Vec<String> {
         xs.iter().map(|s| (*s).to_owned()).collect()
     }

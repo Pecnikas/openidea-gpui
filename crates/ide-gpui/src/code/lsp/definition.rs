@@ -6,14 +6,14 @@ impl Provider {
     /// In a Docker Compose file, a service, network, volume, config or secret reference leads to its declaration.
     fn compose_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
         let path = self.view.upgrade()?.read(cx).path.clone();
-        if !crate::infra::compose::is_yaml(&path) {
+        if !ide_buildfiles::compose::is_yaml(&path) {
             return None;
         }
         let whole = text.to_string();
-        if !crate::infra::compose::is_compose(&path, &whole) {
+        if !ide_buildfiles::compose::is_compose(&path, &whole) {
             return None;
         }
-        let (decl, origin) = crate::infra::compose::resolve(&whole, offset)?;
+        let (decl, origin) = ide_buildfiles::compose::resolve(&whole, offset)?;
         let range = ide_core::Range::new(pos_at(text, decl.from), pos_at(text, decl.to));
         self.note.set(None);
         *self.definitions.borrow_mut() = vec![Location { path: path.clone().into(), range, uri: None }];
@@ -176,14 +176,14 @@ impl Provider {
         })
     }
 
-    /// Go to Declaration by Rails conventions (`rails.rs`), which ruby-lsp does not know: a callback's method
-    /// symbol, a route's controller action. The targets and the byte range of the name it was asked on.
     /// PHPDoc's `{@inheritDoc}` at `offset`.
     fn inherit_doc(&self, text: &Rope, offset: usize, cx: &App) -> Option<InheritDoc> {
         let php = self.view.upgrade().is_some_and(|v| v.read(cx).language == "php");
         php.then(|| self.backend.host.syntax().php_inherit_doc(&text.to_string(), offset)).flatten()
     }
 
+    /// Go to Declaration by Rails conventions (`rails.rs`), which ruby-lsp does not know: a callback's method
+    /// symbol, a route's controller action. The targets and the byte range of the name it was asked on.
     fn rails_definition(path: &Path, text: &Rope, offset: usize) -> Option<(Vec<Location>, Range<usize>)> {
         let source = text.to_string();
         let routes = crate::lang::ruby::rails::is_routes(path).is_some();

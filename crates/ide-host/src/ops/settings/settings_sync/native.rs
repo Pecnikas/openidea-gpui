@@ -1,13 +1,19 @@
-//! GPUI stores the same template JSON as the web frontend in private configuration files.
+//! The template files of this app, synced as the same JSON entries that the web client keeps in its own storage.
 //! Never use remote storage keys as paths.
 use super::{Files, Host, IdeError, IdeResult, Json, Storage};
 use ide_core::error::ErrorKind;
 
+/// The template files in the configuration folder.
+pub const LIVE_TEMPLATES: &str = "live-templates.json";
+pub const LIVE_TEMPLATE_OPTIONS: &str = "live-template-options.json";
+pub const POSTFIX_TEMPLATES: &str = "postfix-templates.json";
+pub const EMMET: &str = "emmet.json";
+
 const FILES: [(&str, &str); 4] = [
-    ("openidea.liveTemplates.v1", "live-templates.json"),
-    ("openidea.liveTemplates.options.v1", "live-template-options.json"),
-    ("openidea.postfix.v1", "postfix-templates.json"),
-    ("openidea.emmet.settings", "emmet.json"),
+    ("openidea.liveTemplates.v1", LIVE_TEMPLATES),
+    ("openidea.liveTemplates.options.v1", LIVE_TEMPLATE_OPTIONS),
+    ("openidea.postfix.v1", POSTFIX_TEMPLATES),
+    ("openidea.emmet.settings", EMMET),
 ];
 
 fn known(key: &str) -> bool {

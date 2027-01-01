@@ -1,8 +1,7 @@
-//! Agent memory (`MemoryPage.tsx`, `memoryModel.ts`): the Memory page of Agent Settings lists the instruction files,
-//! path-scoped rules and agents' cross-session auto-memories, grouped by where they were found. It sets how each loads
-//! (Auto, Always, Off) for the user or the workspace without touching the file, sets the auto-memory policy and resets
-//! an agent's learned notes, adds a new instruction or rule file, promotes an auto-memory note into `AGENTS.md`, and
-//! deletes a note.
+//! Agent memory: the Memory page of Agent Settings lists the instruction files, path-scoped rules and agents'
+//! cross-session auto-memories, grouped by where they were found. It sets how each loads (Auto, Always, Off) for the
+//! user or the workspace without touching the file, sets the auto-memory policy and resets an agent's learned notes,
+//! adds a new instruction or rule file, promotes an auto-memory note into `AGENTS.md`, and deletes a note.
 
 use super::agents::{field, form_page};
 use crate::ai::agent::{AgentPanel, AgentPanelEvent, icon_button};

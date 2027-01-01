@@ -119,7 +119,7 @@ impl Repo {
         if paths.is_empty() {
             return Ok(());
         }
-        let scratch = cli::TempIndex::new(self);
+        let scratch = cli::TempIndex::new(&self.git_dir);
         fs::copy(&index, scratch.path())?;
         let args = ["--literal-pathspecs", "rm", "--cached", "-q", "--"];
         cli::run_paths_env(self.root(), &args, &paths, None, &scratch.env())?;

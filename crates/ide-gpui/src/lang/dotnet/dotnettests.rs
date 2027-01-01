@@ -1,4 +1,4 @@
-//! `dotnet test` results (web `run/testing/dotnet.ts`): the run writes a TRX report per test assembly and target
+//! `dotnet test` results: the run writes a TRX report per test assembly and target
 //! framework, `dotnet` prints where, and the tree is read from them once the run ends. Under VSTest the IDE asks for
 //! the report itself and deletes it when it is read; a Microsoft.Testing.Platform run writes one when its project has
 //! the TrxReport extension and the configuration passes `--report-trx`.

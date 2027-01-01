@@ -1,7 +1,6 @@
 //! File Colors (Appearance & Behavior › File Colors): files of a scope get a tinted background on
 //! their editor tab and in the project view; the first entry whose scope holds a file decides. A tab's
-//! own colour (File Color in its menu) is a scope named after the file plus an entry in front, as the
-//! web's `platform/fileColors.ts` keeps them.
+//! own colour (File Color in its menu) is a scope named after the file plus an entry in front.
 
 use crate::backend::Backend;
 use gpui_kit::{App, Global, Hsla};

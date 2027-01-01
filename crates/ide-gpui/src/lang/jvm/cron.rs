@@ -351,8 +351,10 @@ pub fn scheduled(text: &str) -> Vec<Literal<'_>> {
             _ if code.starts_with("@Scheduled") => depth = 1,
             "(" if depth > 0 => depth += 1,
             ")" => depth = depth.saturating_sub(1),
-            _ if depth == 1 && after_cron && code.starts_with('"') && !code.starts_with("\"\"\"") => {
-                value = Some(Literal { expression: &code[1..code.len() - 1], end: at + code.len(), dialect });
+            _ if depth == 1 && after_cron && !code.starts_with("\"\"\"") => {
+                // A quote alone is a string that is still being typed.
+                let expression = code.strip_prefix('"').and_then(|c| c.strip_suffix('"'));
+                value = expression.map(|expression| Literal { expression, end: at + code.len(), dialect });
             }
             _ => {}
         }
@@ -481,5 +483,14 @@ mod tests {
         let kotlin = "import io.quarkus.scheduler.*\n@Scheduled(cron = \"0 15 10 * * ?\")\nfun a() {}\n";
         assert_eq!(found(kotlin), [("0 15 10 * * ?".to_owned(), Dialect::Quartz)]);
         assert!(found("@Scheduled(cron = \"0 0 9 * * *\") void a() {}").is_empty());
+        // As it is typed, the line that follows included.
+        for text in [java, kotlin] {
+            for (at, _) in text.char_indices() {
+                found(&text[..at]);
+                let rest = text[at..].find('\n').map_or("", |end| &text[at + end..]);
+                found(&format!("{}{rest}", &text[..at]));
+            }
+        }
+        assert!(found(&java.replace("0 0 9 * * *\"", "")).is_empty(), "an open string");
     }
 }

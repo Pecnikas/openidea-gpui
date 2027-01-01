@@ -143,7 +143,7 @@ fn may_clean(root: &Path, model: &BuildModel, id: &str) -> IdeResult<bool> {
     // `-am` also builds what only the tests need.
     let warn = |event| {
         if let crate::compile::BuildEvent::Output { text, .. } = event {
-            tracing::warn!("{}", text.trim());
+            tracing::warn!(target: ide_core::redact::PROGRAM_OUTPUT, "{}", text.trim());
         }
     };
     crate::compile::launch_may_clean(root, model, &root.join(&project.dir), true, &CancellationToken::new(), &warn)

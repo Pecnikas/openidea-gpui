@@ -1,5 +1,5 @@
-//! The Stash tab of the Commit window (`StashesPanel.tsx`): the stashes of the repository, the files of the
-//! selected one, Stash Changes, Apply, Pop and Drop.
+//! The Stash tab of the Commit window: the stashes of the repository, the files of the selected one, Stash Changes,
+//! Apply, Pop and Drop.
 
 use super::tool;
 use crate::shell::workspace::Workspace;
@@ -146,6 +146,8 @@ pub struct StashPanel {
     selected: Option<String>,
     files: Vec<ChangedFile>,
     files_of: Option<String>,
+    /// Why the files of `files_of` could not be read.
+    files_error: Option<String>,
     by_dir: bool,
     closed: HashSet<String>,
     _git: Subscription,
@@ -163,6 +165,7 @@ impl StashPanel {
             selected: None,
             files: Vec::new(),
             files_of: None,
+            files_error: None,
             by_dir: false,
             closed: HashSet::new(),
             _git: subscription,
@@ -193,7 +196,7 @@ impl StashPanel {
 
     fn load_files(&mut self, cx: &mut Context<Self>) {
         let Some(stash) = self.current(cx) else {
-            (self.files_of, self.files) = (None, Vec::new());
+            (self.files_of, self.files, self.files_error) = (None, Vec::new(), None);
             return;
         };
         if self.files_of.as_ref() == Some(&stash.id) {
@@ -201,13 +204,17 @@ impl StashPanel {
         }
         self.files_of = Some(stash.id.clone());
         self.files.clear();
+        self.files_error = None;
         self.closed.clear();
         let task = self.git.read(cx).stash_files(stash.id.clone(), cx);
         cx.spawn(async move |this, cx| {
-            let files = task.await.unwrap_or_default();
+            let files = task.await;
             this.update(cx, |this, cx| {
                 if this.files_of.as_ref() == Some(&stash.id) {
-                    this.files = files;
+                    match files {
+                        Ok(files) => this.files = files,
+                        Err(e) => this.files_error = Some(e.message),
+                    }
                     cx.notify();
                 }
             })
@@ -268,7 +275,14 @@ impl Render for StashPanel {
                             .on_click(cx.listener(|this, _, _, cx| this.set_by_dir(!this.by_dir, cx))),
                     ),
             )
-            .when(stashes.is_empty(), |d| {
+            .children(
+                self.git
+                    .read(cx)
+                    .stash_error
+                    .clone()
+                    .map(|e| div().debug_selector(|| "stash-error".to_owned()).p_2().text_color(p.fg_muted).child(e)),
+            )
+            .when(stashes.is_empty() && self.git.read(cx).stash_error.is_none(), |d| {
                 d.child(div().p_2().text_color(p.fg_muted).child(crate::app::locale::text("No stashes")))
             })
             .child(div().id("stash-list").flex_none().max_h(relative(0.5)).overflow_y_scroll().children(
@@ -290,6 +304,11 @@ impl Render for StashPanel {
                         .child(div().truncate().child(s.message.clone()))
                 }),
             ))
+            .children(
+                self.files_error.clone().map(|e| {
+                    div().debug_selector(|| "stash-files-error".to_owned()).p_2().text_color(p.fg_muted).child(e)
+                }),
+            )
             .child(div().id("stash-files").flex_1().min_h_0().overflow_y_scroll().children(
                 file_rows(&self.files, self.by_dir, &self.closed).into_iter().enumerate().map(|(n, row)| {
                     let base = div()

@@ -530,7 +530,7 @@ impl Cx<'_> {
         Ok(Found { config, members, ignored })
     }
 
-    /// Keep Docker's form fields; the frontend resolves the server name to a saved connection
+    /// Keep Docker's form fields; the window resolves the server name to a saved connection
     /// and uses the native Dockerfile type to generate the platform's run and stop commands.
     fn dockerfile(&self, name: &str, c: &El, ignored: &mut Vec<String>) -> Res<RunConfig> {
         let deployment = c.child("deployment").ok_or(SkipReason::NothingToRun)?;
