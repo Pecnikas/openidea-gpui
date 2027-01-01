@@ -1,7 +1,6 @@
-//! Languages & Frameworks › Ruby (web: `LanguagePages.tsx` `RubyPage`, `LanguageServersPage.tsx`): the interpreter
-//! row shared with the status bar item (`languages.ruby.interpreter`; Auto means `.ruby-version`, mise or asdf, else
-//! `ruby` on PATH), the language server in use (ruby-lsp, else Solargraph) with Install / Reinstall, and where
-//! RuboCop comes from. Writing the interpreter restarts ruby-lsp on it.
+//! Languages & Frameworks › Ruby: the interpreter row shared with the status bar item (`languages.ruby.interpreter`;
+//! Auto means `.ruby-version`, mise or asdf, else `ruby` on PATH), the language server in use (ruby-lsp, else
+//! Solargraph) with Install / Reinstall, and where RuboCop comes from. Writing the interpreter restarts ruby-lsp on it.
 
 use crate::app::locale::Note;
 use crate::config::settings::pages::sdk_picker;

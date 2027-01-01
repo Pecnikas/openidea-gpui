@@ -40,8 +40,9 @@ pub enum BuildTool {
 
 /// The build tool `line` calls and what it passes to it; `mvnd` is left to the shell.
 pub fn tool_line(line: &str) -> Option<(BuildTool, &str)> {
-    static CALL: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)^(?:\.[/\\])?(?:(mvnw?(?:\.cmd)?)|gradlew?(?:\.bat)?)(?:\s+|$)").unwrap());
+    static CALL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:\.[/\\])?(?:(mvnw?(?:\.cmd)?)|gradlew?(?:\.bat)?)(?:\s+|$)").expect("a valid pattern")
+    });
     let found = CALL.captures(line)?;
     let tool = if found.get(1).is_some() { BuildTool::Maven } else { BuildTool::Gradle };
     Some((tool, line[found[0].len()..].trim()))
@@ -135,7 +136,8 @@ fn after_prompt(line: &str) -> Option<&str> {
 fn heredoc_end(lines: &[String], index: usize, command: &str) -> Option<usize> {
     static HEREDOC: LazyLock<Regex> = LazyLock::new(|| {
         // `<<<` is a here-string.
-        Regex::new(r#"(?:^|[^<])<<(-?)[ \t]*(?:'([A-Za-z_][\w.-]*)'|"([A-Za-z_][\w.-]*)"|([A-Za-z_][\w.-]*))"#).unwrap()
+        Regex::new(r#"(?:^|[^<])<<(-?)[ \t]*(?:'([A-Za-z_][\w.-]*)'|"([A-Za-z_][\w.-]*)"|([A-Za-z_][\w.-]*))"#)
+            .expect("a valid pattern")
     });
     let found = HEREDOC.captures(command)?;
     let word = found.iter().skip(2).flatten().next()?.as_str();

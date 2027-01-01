@@ -1,4 +1,4 @@
-//! Declarative pages of the Settings window (web: `features/settings/pages/spec.ts`).
+//! Declarative pages of the Settings window.
 //!
 //! A page is a list of sections of options; each option edits one dotted key of `settings.toml`
 //! (`editor.fontSize`). Option labels double as the search index, so a page is found by any of its
