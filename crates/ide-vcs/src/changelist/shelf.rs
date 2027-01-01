@@ -257,7 +257,7 @@ pub fn save(
 
 /// `before` with the text hunks (`@@`) of the unified diff `section` applied, each where it
 /// says; `None` when a hunk's old lines are not there. Property changes (`##`) are not text.
-fn apply_hunks(before: &str, section: &str) -> Option<String> {
+pub(crate) fn apply_hunks(before: &str, section: &str) -> Option<String> {
     let old: Vec<&str> = before.split_inclusive('\n').collect();
     let same = |a: &str, b: &str| a.strip_suffix('\n').unwrap_or(a) == b.strip_suffix('\n').unwrap_or(b);
     let mut out = String::with_capacity(before.len());

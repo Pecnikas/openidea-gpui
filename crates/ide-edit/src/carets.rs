@@ -1,7 +1,7 @@
 //! Caret gestures of the web editor: column mode blocks (`cm/columnMode.ts`, `visibleColumn.ts`) and unselect occurrence
 //! (`cm/editing.ts`), as pure functions over the text and the selections.
 
-use crate::edit::actions::Sel;
+use crate::command::Sel;
 
 const WIDE: [(u32, u32); 24] = [
     (0x1100, 0x115f),
