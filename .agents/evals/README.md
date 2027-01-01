@@ -16,7 +16,7 @@ folder without history, and the tests that came with the fix decide whether it i
 Needs Python 3.11, Rust, about 30 GB of disk and a login of the agent. From the root of the repository:
 
 ```sh
-python3 .agents/evals/run.py verify                 # once: fetches, builds, checks the tasks themselves
+python3 .agents/evals/run.py verify                 # once, about half an hour: builds, checks the tasks
 python3 .agents/evals/run.py run --agent claude --tasks vfs-rename --runs 1     # a try
 python3 .agents/evals/run.py run --agent claude
 python3 .agents/evals/run.py run --agent codex
@@ -34,7 +34,7 @@ python3 .agents/evals/run.py report
 - The old commits take SQLx from the address in their own `Cargo.lock`; `verify` needs the network for that.
 
 All six tasks, three arms, three runs are 54 runs for each agent. In a trial of Claude Code on a cloud machine with 4 CPUs the
-easiest task took 2 to 3 minutes and $0.80 to $0.90, a harder one 4 to 6 minutes and about $1.80. So expect three hours or
+easiest task took 2 to 3 minutes and $0.80 to $0.90, a harder one 4 to 6 minutes and $1.70 to $2.20. So expect three hours or
 more and $50 to $150 for 54 runs, and start with `--runs 1`. Codex was not tried. `--max-usd` and `--minutes` limit one run.
 
 ## Read it
