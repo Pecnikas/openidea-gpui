@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests of observe.py: python3 scripts/test-selection/test_observe.py"""
 
+import subprocess
 import unittest
+from unittest import mock
 
 import observe
 
@@ -58,6 +60,18 @@ def record(branch="a", tree="1", failed=(), planned=False, jobs=None, flaky=(), 
         "plan": {"everything": None, "jobs": ["linux"]}, "flaky": list(flaky),
         "failed": [{"test": test, "job": "Linux", "planned": planned} for test in failed],
     }
+
+
+class ApiTest(unittest.TestCase):
+    def test_a_log_with_colours_is_read_by_a_gh_that_asks_for_an_option(self):
+        def gh(command, **_):
+            if "--allow-escape-sequences" in command:
+                return subprocess.CompletedProcess(command, 0, b"log", b"")
+            refused = b"the response contains terminal escape sequences; pass --allow-escape-sequences to output it anyway"
+            return subprocess.CompletedProcess(command, 1, b"", refused)
+
+        with mock.patch("subprocess.run", gh):
+            self.assertEqual(observe.api("logs", binary=True), b"log")
 
 
 class JudgeTest(unittest.TestCase):
