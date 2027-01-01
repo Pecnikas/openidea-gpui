@@ -18,7 +18,11 @@ fn tool_dir(name: &str) -> Option<PathBuf> {
 }
 
 fn rig(cx: &mut TestAppContext, settings: &str) -> Option<Rig> {
-    let gopls = tool_dir("gopls")?;
+    let gopls = tool_dir("gopls");
+    if gopls.is_none() {
+        common::skipped("gopls", "gopls is not installed");
+    }
+    let gopls = gopls?;
     let settings = settings.to_owned();
     let mut rig =
         rig_prepared(cx, &[("go.mod", b"module demo\n\ngo 1.21\n"), ("main.go", MAIN.as_bytes())], false, |project| {
@@ -71,7 +75,7 @@ fn settled(rig: &mut Rig, file: &Path, until: impl Fn(&[String]) -> bool) -> Vec
 #[gpui_kit::test]
 #[ignore = "needs gopls"]
 fn staticcheck_and_analyses_follow_the_go_settings(cx: &mut TestAppContext) {
-    let Some(mut on) = rig(cx, "[languages.go]\nstaticcheck = true\n") else { return eprintln!("skipped: no gopls") };
+    let Some(mut on) = rig(cx, "[languages.go]\nstaticcheck = true\n") else { return };
     let file = open(&mut on);
     let found = settled(&mut on, &file, |p| {
         p.iter().any(|m| m.contains("unusedresult")) && p.iter().any(|m| m.contains("S1002"))
@@ -95,9 +99,9 @@ fn staticcheck_and_analyses_follow_the_go_settings(cx: &mut TestAppContext) {
 #[ignore = "needs golangci-lint"]
 fn golangci_lint_issues_reach_problems_and_nolint_silences_them(cx: &mut TestAppContext) {
     if tool_dir("golangci-lint").is_none() || tool_dir("go").is_none() && !Path::new("/usr/local/go/bin/go").is_file() {
-        return eprintln!("skipped: no golangci-lint or go");
+        return common::skipped("golangci-lint", "golangci-lint or go is not installed");
     }
-    let Some(mut rig) = rig(cx, "") else { return eprintln!("skipped: no gopls") };
+    let Some(mut rig) = rig(cx, "") else { return };
     let file = open(&mut rig);
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.golangci_lint(cx)));
     let found = settled(&mut rig, &file, |p| p.iter().any(|m| m.starts_with("golangci-lint: errcheck")));

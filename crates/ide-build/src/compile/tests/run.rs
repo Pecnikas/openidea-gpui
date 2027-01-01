@@ -107,10 +107,8 @@ fn nested_step_event_includes_relative_working_directory() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Unix paths and shells")]
 fn runs_a_failing_build_and_reports_messages() {
-    if cfg!(windows) {
-        return;
-    }
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().join("p");
     write(&root, "main.go", "package main\n");
