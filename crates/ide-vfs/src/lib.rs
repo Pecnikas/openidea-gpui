@@ -1,5 +1,7 @@
 //! File system access for the IDE. The UI never touches the disk directly.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod archive;
 mod bytes;
 mod compare;
