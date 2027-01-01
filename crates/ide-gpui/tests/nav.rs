@@ -295,6 +295,158 @@ fn mouse_buttons_4_and_5_go_back_and_forward(cx: &mut TestAppContext) {
     rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
 }
 
+/// The place of the text of the active editor, and how far it is scrolled to the right.
+fn text_of(rig: &Rig) -> (gpui_kit::Point<gpui_kit::Pixels>, gpui_kit::Pixels) {
+    use gpui_kit::{point, px};
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    view.read_with(&rig.cx, |v, cx| {
+        let s = v.state.read(cx);
+        let b = s.input_bounds();
+        (point(b.origin.x + px(200.), b.origin.y + px(10.)), -s.scroll_offset().x)
+    })
+}
+
+fn scroll(rig: &mut Rig, phase: gpui_kit::TouchPhase, x: f32, y: f32) {
+    use gpui_kit::{ScrollDelta, ScrollEvent, point, px};
+    let (position, _) = text_of(rig);
+    let delta = ScrollDelta::Pixels(point(px(x), px(y)));
+    rig.cx.simulate_event(ScrollEvent { position, delta, touch_phase: phase, ..Default::default() });
+    rig.cx.run_until_parked();
+}
+
+/// Two fingers that move ten times by `x` and `y`, lift, and leave some momentum.
+fn swipe(rig: &mut Rig, x: f32, y: f32) {
+    use gpui_kit::TouchPhase::{Ended, Moved, Started};
+    scroll(rig, Started, 0., 0.);
+    (0..10).for_each(|_| scroll(rig, Moved, x, y));
+    scroll(rig, Ended, 0., 0.);
+    (0..10).for_each(|_| scroll(rig, Moved, x, y));
+}
+
+fn until_active(rig: &mut Rig, name: &str) {
+    let (ws, file) = (rig.ws.clone(), rig.project().join(name));
+    rig.until(name, |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).unwrap().read(cx).path == file));
+    rig.cx.run_until_parked();
+}
+
+/// `a.fk`, `b.fk` and `c.fk` opened in this order, with the system setting on.
+fn rig_for_swipes(cx: &mut TestAppContext, b: &[u8]) -> Rig {
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", b"x\n"), ("b.fk", b), ("c.fk", b"z\n")]);
+    rig.cx.update(|_, cx| {
+        ide_gpui::keymap::bind(cx);
+        ide_gpui::swipe::set_enabled(true, cx);
+    });
+    ["a.fk", "b.fk", "c.fk"].iter().for_each(|name| open(&mut rig, name));
+    rig
+}
+
+#[gpui_kit::test]
+fn a_two_finger_swipe_right_goes_back_and_left_goes_forward(cx: &mut TestAppContext) {
+    let mut rig = rig_for_swipes(cx, b"y\n");
+    swipe(&mut rig, 20., 1.);
+    until_active(&mut rig, "b.fk");
+    assert_eq!(active(&rig), rig.project().join("b.fk"), "one step, whatever the momentum");
+    // Typing hides the pointer's hover; the swipe works all the same.
+    rig.cx.simulate_keystrokes("right");
+    swipe(&mut rig, 20., 1.);
+    until_active(&mut rig, "a.fk");
+    swipe(&mut rig, 20., 1.);
+    assert_eq!(active(&rig), rig.project().join("a.fk"), "nothing is left to go back to");
+    swipe(&mut rig, -20., 1.);
+    until_active(&mut rig, "b.fk");
+    swipe(&mut rig, -20., 1.);
+    until_active(&mut rig, "c.fk");
+    swipe(&mut rig, -20., 1.);
+    assert_eq!(active(&rig), rig.project().join("c.fk"), "nothing is left to go forward to");
+
+    rig.cx.update(|_, cx| ide_gpui::swipe::set_enabled(false, cx));
+    swipe(&mut rig, 20., 1.);
+    assert_eq!(active(&rig), rig.project().join("c.fk"), "the system setting is off");
+    rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+}
+
+#[gpui_kit::test]
+fn a_swipe_over_a_popup_of_the_editor_does_not_navigate(cx: &mut TestAppContext) {
+    use gpui_kit::TouchPhase::{Ended, Moved, Started};
+    use gpui_kit::{ScrollDelta, ScrollEvent, point, px};
+    let mut rig = rig_for_swipes(cx, b"y\n");
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    rig.cx.simulate_keystrokes("f1");
+    let v = view.clone();
+    rig.until_clocked("the documentation", |cx| v.read_with(cx, |v, _| v.quick_doc().is_some()));
+    rig.cx.run_until_parked();
+    let position = rig.cx.debug_bounds("quick-doc-prose").expect("the documentation").center();
+    for (touch_phase, x) in [(Started, 0.), (Moved, 200.), (Ended, 0.)] {
+        let delta = ScrollDelta::Pixels(point(px(x), px(0.)));
+        rig.cx.simulate_event(ScrollEvent { position, delta, touch_phase, ..Default::default() });
+        rig.cx.run_until_parked();
+    }
+    assert_eq!(active(&rig), rig.project().join("c.fk"));
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    swipe(&mut rig, 20., 0.);
+    until_active(&mut rig, "b.fk");
+    rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+}
+
+#[gpui_kit::test]
+fn a_vertical_scroll_does_not_navigate(cx: &mut TestAppContext) {
+    let tall = "y\n".repeat(500);
+    let mut rig = rig_for_swipes(cx, tall.as_bytes());
+    swipe(&mut rig, 5., -30.);
+    assert_eq!(active(&rig), rig.project().join("c.fk"));
+    swipe(&mut rig, 20., 0.);
+    until_active(&mut rig, "b.fk");
+    swipe(&mut rig, 5., -30.);
+    swipe(&mut rig, -5., -30.);
+    assert_eq!(active(&rig), rig.project().join("b.fk"));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let y = view.read_with(&rig.cx, |v, cx| v.state.read(cx).scroll_y_f64());
+    assert!(y < -500., "the text scrolled: {y}");
+    rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+}
+
+#[gpui_kit::test]
+fn a_swipe_over_long_lines_scrolls_them_and_navigates_only_from_their_edge(cx: &mut TestAppContext) {
+    use gpui_kit::px;
+    let long = format!("{}\n", "long line ".repeat(60));
+    let mut rig = rig_for_swipes(cx, long.as_bytes());
+    let b = rig.project().join("b.fk");
+    swipe(&mut rig, 20., 0.);
+    until_active(&mut rig, "b.fk");
+    assert_eq!(text_of(&rig).1, px(0.));
+
+    swipe(&mut rig, -20., 0.);
+    assert_eq!(active(&rig), b, "the text scrolls instead");
+    assert_eq!(text_of(&rig).1, px(400.), "by the fingers and the momentum");
+    swipe(&mut rig, 200., 0.);
+    assert_eq!(active(&rig), b, "the left edge was reached on the way");
+    assert_eq!(text_of(&rig).1, px(0.));
+
+    swipe(&mut rig, -1000., 0.);
+    assert_eq!(active(&rig), b, "the right edge was reached on the way");
+    swipe(&mut rig, -20., 0.);
+    until_active(&mut rig, "c.fk");
+    swipe(&mut rig, 20., 0.);
+    until_active(&mut rig, "b.fk");
+    swipe(&mut rig, 1000., 0.);
+    assert_eq!(active(&rig), b);
+    swipe(&mut rig, 20., 0.);
+    until_active(&mut rig, "a.fk");
+
+    // Forward into the long line: the momentum does not scroll it.
+    swipe(&mut rig, -20., 0.);
+    until_active(&mut rig, "b.fk");
+    assert_eq!(text_of(&rig).1, px(0.));
+
+    // Soft wrap leaves nothing to scroll.
+    rig.cx.dispatch_action(ide_gpui::viewopts::ToggleSoftWrap);
+    rig.cx.run_until_parked();
+    swipe(&mut rig, -20., 0.);
+    until_active(&mut rig, "c.fk");
+    rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+}
+
 #[gpui_kit::test]
 fn cmd_shift_e_lists_the_recent_places_newest_first(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"    x\n"), ("b.fk", b"y\n")]);
