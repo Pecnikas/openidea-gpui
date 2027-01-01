@@ -86,7 +86,7 @@ The diff toolbar also has **Stage Change (git add hunk)** if you prefer the stag
 
 ### Changelists
 
-Changelists group local changes without touching Git. The default list is called **Changes**; new changes go to the active list. Changelists are saved per project in `.openidea/changelists.json`.
+Changelists group local changes without touching Git. The default list is called **Changes**; new changes go to the active list. Changelists are saved per project in `.openidea/changelists.json`. If that file is damaged, the Commit window says so, and the next change to a list keeps it as `changelists.json.damaged` beside the new one.
 
 - **New Changelist…**, **Edit Changelist…** (`F2` or `⇧F6` / `Shift+F6`), **Delete Changelist**, **Set Active Changelist**.
 - **Move to Another Changelist…** (`⇧⌘M` / `Alt+Shift+M`), or drag files between lists.

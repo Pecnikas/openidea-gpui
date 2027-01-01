@@ -458,7 +458,7 @@ pub struct Workspace {
     remote_secret: Entity<InputState>,
     loading: bool,
     /// Files asked for while the project was still loading.
-    pending: Vec<PathBuf>,
+    pending: Vec<(PathBuf, Option<Pos>)>,
     welcome: Entity<Welcome>,
     tree: Entity<Tree>,
     pub(crate) editors: Entity<EditorArea>,
@@ -5694,7 +5694,7 @@ impl Workspace {
             .update(cx, |_, window, cx| {
                 window.activate_window();
                 if let Some(file) = file {
-                    ws.update(cx, |w, cx| w.open_in_project(file, window, cx)).ok();
+                    ws.update(cx, |w, cx| w.open_in_project(file, None, window, cx)).ok();
                 }
             })
             .ok();
@@ -5773,15 +5773,27 @@ impl Workspace {
     }
 
     /// Opens a file as a tab, after the project when it is still loading; without a project, in the
-    /// folder the file belongs to.
-    pub fn open_in_project(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// folder the file belongs to. The caret goes to `pos`.
+    pub fn open_in_project(&mut self, file: PathBuf, pos: Option<Pos>, window: &mut Window, cx: &mut Context<Self>) {
         if self.project.is_some() && !self.loading {
-            self.open_file(file, None, window, cx);
+            self.open_file(file, pos, window, cx);
         } else if self.loading || self.claim.is_some() {
-            self.pending.push(file);
+            self.pending.push((file, pos));
         } else {
+            if pos.is_some() {
+                self.pending.push((file.clone(), pos));
+            }
             let (root, file) = resolve_start(file);
             self.open_project(root, file, window, cx);
+        }
+    }
+
+    /// Puts the caret at `pos` in the file this window was just opened for, which may still load.
+    pub fn go_to_opened(&mut self, file: PathBuf, pos: Pos, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project.is_some() && !self.loading {
+            self.open_file(file, Some(pos), window, cx);
+        } else {
+            self.pending.push((file, Some(pos)));
         }
     }
 
@@ -6331,8 +6343,9 @@ impl Workspace {
                         this.publish_order = None;
                         this.publish_restore = None;
                         this.session_root = (!this.is_sharing()).then_some(root);
-                        for file in file.into_iter().chain(std::mem::take(&mut this.pending)) {
-                            this.open_file(file, None, window, cx);
+                        let asked = file.into_iter().map(|file| (file, None));
+                        for (file, pos) in asked.chain(std::mem::take(&mut this.pending)) {
+                            this.open_file(file, pos, window, cx);
                         }
                         this.offer_recovery(window, cx);
                         this.check_npm_install(None, cx);

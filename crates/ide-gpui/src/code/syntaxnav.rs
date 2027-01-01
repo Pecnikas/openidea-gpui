@@ -30,13 +30,14 @@ enum Role {
 }
 
 fn role(at: Option<&NodeAt>) -> Role {
-    static TYPE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(^|_)type_identifier$|^user_type$|^scoped_type_identifier$").unwrap());
+    static TYPE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(^|_)type_identifier$|^user_type$|^scoped_type_identifier$").expect("a valid pattern")
+    });
     static TYPE_PARENT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new("^(generic_type|user_type|nullable_type|type_annotation|type_arguments|scoped_type_identifier|qualified_type|array_type)$").unwrap()
+        Regex::new("^(generic_type|user_type|nullable_type|type_annotation|type_arguments|scoped_type_identifier|qualified_type|array_type)$").expect("a valid pattern")
     });
     static CALL: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(^|_)(call|invocation)(_expression)?$|^call$").unwrap());
+        LazyLock::new(|| Regex::new(r"(^|_)(call|invocation)(_expression)?$|^call$").expect("a valid pattern"));
     let Some(at) = at else { return Role::Other };
     let parent = at.ancestors.first().map_or("", |p| p.kind.as_str());
     let field = at.node.field.as_deref();

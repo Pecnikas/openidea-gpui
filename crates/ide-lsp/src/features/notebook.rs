@@ -272,6 +272,7 @@ impl LspManager {
                     detected_schema: None,
                     helm_schema: None,
                     notebook: Some(path.to_owned()),
+                    opened: std::time::Instant::now(),
                     changed: std::time::Instant::now(),
                     flutter_outline: None,
                     symbols: None,
