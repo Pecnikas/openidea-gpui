@@ -1026,6 +1026,33 @@ fn a_type_form_writes_its_command_line_and_keeps_the_params_it_does_not_show(cx:
 }
 
 #[gpui_kit::test]
+fn a_nextest_configuration_offers_the_profiles_of_the_project(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    std::fs::create_dir_all(rig.project().join(".config")).unwrap();
+    std::fs::write(rig.project().join(".config/nextest.toml"), "[profile.ci]\nretries = 2\n").unwrap();
+    let mut config = sh("tests", "");
+    config.kind = "cargo".into();
+    config.command = "cargo".into();
+    config.args = vec!["test".into()];
+    saved(&mut rig, config);
+    let form = open_form(&mut rig, false);
+    assert!(rig.cx.debug_bounds("cfg-p-nextestProfile-1").is_none(), "nothing of nextest for `cargo test`");
+    click(&mut rig, "cfg-p-command-nextest");
+    click(&mut rig, "cfg-p-nextestProfile-1");
+    rig.cx.update(|window, cx| form.update(cx, |f, cx| f.set_param("retries", "some", window, cx)));
+    assert!(form.read_with(&rig.cx, |f, cx| f.errors(cx).contains_key("retries")));
+    rig.cx.update(|window, cx| form.update(cx, |f, cx| f.set_param("retries", "3", window, cx)));
+    assert!(form.read_with(&rig.cx, |f, cx| f.errors(cx).is_empty()));
+    let config = form.read_with(&rig.cx, |f, cx| f.config(cx));
+    assert_eq!(config.args, ["nextest", "run", "--profile", "ci", "--retries", "3"]);
+    // The first chip is nextest's default profile, which needs no option.
+    click(&mut rig, "cfg-p-nextestProfile-0");
+    let config = form.read_with(&rig.cx, |f, cx| f.config(cx));
+    assert_eq!(config.args, ["nextest", "run", "--retries", "3"]);
+}
+
+#[gpui_kit::test]
 fn a_command_the_type_cannot_show_stays_a_command(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
