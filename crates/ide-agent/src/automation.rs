@@ -491,10 +491,6 @@ pub struct AutomationSnapshot {
     pub host: SchedulerHostStatus,
 }
 
-// ---------------------------------------------------------------------------
-// 5-Field Cron + IANA Timezone Parser & Evaluator
-// ---------------------------------------------------------------------------
-
 #[derive(Clone, Debug)]
 pub struct CronSchedule {
     minutes: u64,
@@ -824,10 +820,6 @@ pub fn parse_interval_secs(raw: &str, min_secs: u64, max_secs: u64) -> IdeResult
     }
     Ok(secs.max(min_secs))
 }
-
-// ---------------------------------------------------------------------------
-// Portable `.automation.md` Import & Export
-// ---------------------------------------------------------------------------
 
 /// Portable fields parsed from or serialized to a `.automation.md` file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]

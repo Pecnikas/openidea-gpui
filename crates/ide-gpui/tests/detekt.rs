@@ -85,7 +85,7 @@ fn edit_and_save(rig: &mut Rig, file: &Path) {
     rig.cx.update(|window, cx| view.update(cx, |v, cx| v.append_text("// edited\n".into(), window, cx)));
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-    rig.cx.dispatch_action(ide_gpui::workspace::Save);
+    rig.cx.dispatch_action(ide_gpui::shell::workspace::Save);
 }
 
 fn root(rig: &Rig) -> PathBuf {
@@ -96,7 +96,7 @@ fn found(rig: &Rig, file: &Path) -> Vec<ide_core::Diagnostic> {
     rig.ws.read_with(&rig.cx, |w, cx| w.intel().read(cx).diagnostics_for(file))
 }
 
-fn open(rig: &mut Rig, file: &Path) -> gpui_kit::Entity<ide_gpui::editor::DocView> {
+fn open(rig: &mut Rig, file: &Path) -> gpui_kit::Entity<ide_gpui::edit::editor::DocView> {
     let f = file.to_path_buf();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(f.clone(), None, window, cx)));
     let (ws, f) = (rig.ws.clone(), file.to_path_buf());

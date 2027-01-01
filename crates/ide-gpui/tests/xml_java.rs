@@ -20,7 +20,7 @@ fn a_bean_class_leads_to_the_class_and_its_package_to_the_folder(cx: &mut TestAp
         ],
     );
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let ws = rig.ws.clone();
     let beans = rig.project().join("src/main/resources/beans.xml");
     let outer = rig.project().join("src/main/java/com/acme/Outer.java");
@@ -38,7 +38,7 @@ fn a_bean_class_leads_to_the_class_and_its_package_to_the_folder(cx: &mut TestAp
                 w.active_editor(cx).is_some_and(|v| {
                     let v = v.read(cx);
                     let s = v.state.read(cx);
-                    v.path == outer && ide_gpui::lsp::pos_at(s.text(), s.cursor()).line == line
+                    v.path == outer && ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line == line
                 })
             });
             let in_xml = w.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path != outer));
@@ -73,7 +73,7 @@ fn a_dtd_is_generated_for_a_writable_xml_file_only(cx: &mut TestAppContext) {
         });
         rig.cx.update(|window, _| window.refresh());
         rig.cx.run_until_parked();
-        rig.cx.dispatch_action(ide_gpui::xmldtd::GenerateDtd);
+        rig.cx.dispatch_action(ide_gpui::lang::markup::xmldtd::GenerateDtd);
         rig.cx.run_until_parked();
         ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).text(cx))
     };
@@ -94,7 +94,7 @@ fn a_class_that_is_nowhere_is_left_to_the_xml_server(cx: &mut TestAppContext) {
         std::fs::write(languages.join("xml.toml"), xml).unwrap();
     });
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (ws, file) = (rig.ws.clone(), rig.project().join("beans.xml"));
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
     rig.until("the XML", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == file)));

@@ -10,7 +10,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::bytecode::{BytecodeView, Mode};
+use ide_gpui::lang::jvm::bytecode::{BytecodeView, Mode};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -30,7 +30,7 @@ fn wait_for(rig: &mut Rig, what: &str, limit: Duration, done: impl Fn(&mut Rig) 
     }
 }
 
-fn open(rig: &mut Rig, file: &Path) -> Entity<ide_gpui::editor::DocView> {
+fn open(rig: &mut Rig, file: &Path) -> Entity<ide_gpui::edit::editor::DocView> {
     let f = file.to_path_buf();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(f.clone(), None, window, cx)));
     let ws = rig.ws.clone();
@@ -67,7 +67,7 @@ fn show_bytecode_builds_lists_the_classes_and_decompiles(cx: &mut TestAppContext
     // Kotlin, never compiled: the build runs, then the listing of `Prices` and the file facade `PricesKt`.
     let kotlin = root.join("src/main/kotlin/shop/Prices.kt");
     open(&mut rig, &kotlin);
-    rig.cx.dispatch_action(ide_gpui::bytecode::ShowBytecode);
+    rig.cx.dispatch_action(ide_gpui::lang::jvm::bytecode::ShowBytecode);
     let k = kotlin.clone();
     wait_for(&mut rig, "the Kotlin bytecode tab", Duration::from_secs(400), |r| bytecode_tab(r, &k).is_some());
     let tab = bytecode_tab(&rig, &kotlin).unwrap();
@@ -93,7 +93,7 @@ fn show_bytecode_builds_lists_the_classes_and_decompiles(cx: &mut TestAppContext
     state.update_in(&mut rig.cx, |s, window, cx| {
         s.set_cursor_position(gpui_kit::component::input::Position::new(8, 10), window, cx)
     });
-    rig.cx.dispatch_action(ide_gpui::bytecode::ShowBytecode);
+    rig.cx.dispatch_action(ide_gpui::lang::jvm::bytecode::ShowBytecode);
     let j = java.clone();
     wait_for(&mut rig, "the Java bytecode tab", Duration::from_secs(400), |r| bytecode_tab(r, &j).is_some());
     let tab_java = bytecode_tab(&rig, &java).unwrap();

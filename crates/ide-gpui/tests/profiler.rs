@@ -9,8 +9,8 @@ mod common;
 
 use common::{Rig, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
-use ide_gpui::profiler::{self, Pane, ProfilerView};
-use ide_gpui::workspace::Workspace;
+use ide_gpui::exec::profiler::{self, Pane, ProfilerView};
+use ide_gpui::shell::workspace::Workspace;
 use ide_profiler::ProfileMode;
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
@@ -48,7 +48,7 @@ main();
 ";
 
 fn has(tool: &str, flag: &str) -> bool {
-    Command::new(tool).arg(flag).output().is_ok_and(|o| o.status.success())
+    ide_core::needs::works(if tool == "java" { "jdk" } else { tool }, tool, &[flag])
 }
 
 fn sel(s: String) -> &'static str {
@@ -150,7 +150,6 @@ fn write(rig: &Rig, name: &str, text: &str) -> PathBuf {
 #[gpui_kit::test]
 fn a_python_run_under_cprofile_opens_in_the_profiler_tab(cx: &mut TestAppContext) {
     if !has("python3", "--version") {
-        eprintln!("no python3: skipped");
         return;
     }
     let mut rig = rig(cx);
@@ -227,7 +226,6 @@ fn a_python_run_under_cprofile_opens_in_the_profiler_tab(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn a_node_run_and_a_saved_cpuprofile_open_in_the_profiler_tab(cx: &mut TestAppContext) {
     if !has("node", "--version") {
-        eprintln!("no node: skipped");
         return;
     }
     let mut rig = rig(cx);
@@ -268,7 +266,6 @@ fn a_node_run_and_a_saved_cpuprofile_open_in_the_profiler_tab(cx: &mut TestAppCo
 #[gpui_kit::test]
 fn an_npm_script_profiles_its_node_process_and_a_cpuprofile_opens_from_the_project_tree(cx: &mut TestAppContext) {
     if !has("npm", "--version") {
-        eprintln!("no npm: skipped");
         return;
     }
     let mut rig = rig(cx);
@@ -300,7 +297,7 @@ fn an_npm_script_profiles_its_node_process_and_a_cpuprofile_opens_from_the_proje
     let saved = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).next().expect("a .cpuprofile");
     let before = profiler_tabs(&rig.ws, &mut rig.cx).len();
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
-    rig.cx.update(|_, cx| tree.update(cx, |_, cx| cx.emit(ide_gpui::tree::TreeEvent::Open(saved.clone()))));
+    rig.cx.update(|_, cx| tree.update(cx, |_, cx| cx.emit(ide_gpui::project::tree::TreeEvent::Open(saved.clone()))));
     rig.cx.run_until_parked();
     let ws = rig.ws.clone();
     rig.until("the snapshot's tab", |cx| profiler_tabs(&ws, cx).len() == before + 1);
@@ -354,7 +351,6 @@ fn gradle_tests_without_async_profiler_offer_it_and_a_gradle_run_records_with_jf
 #[gpui_kit::test]
 fn a_java_program_without_async_profiler_records_with_jfr(cx: &mut TestAppContext) {
     if !has("java", "-version") {
-        eprintln!("no java: skipped");
         return;
     }
     let mut rig = rig(cx);
@@ -388,7 +384,7 @@ fn a_saved_flight_recording_opens_from_the_project_tree(cx: &mut TestAppContext)
     let file = rig.project().join("server.jfr");
     std::fs::write(&file, include_bytes!("../../ide-profiler/testdata/busy.jfr")).unwrap();
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
-    rig.cx.update(|_, cx| tree.update(cx, |_, cx| cx.emit(ide_gpui::tree::TreeEvent::Open(file.clone()))));
+    rig.cx.update(|_, cx| tree.update(cx, |_, cx| cx.emit(ide_gpui::project::tree::TreeEvent::Open(file.clone()))));
     let view = profiler_tab(&mut rig);
     assert_eq!(
         view.read_with(&rig.cx, |v, _| (v.profile().profiler.clone(), v.profile().mode)),
@@ -399,8 +395,7 @@ fn a_saved_flight_recording_opens_from_the_project_tree(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_yappi_run_shows_one_thread_or_all_of_them(cx: &mut TestAppContext) {
     let python = std::env::var("YAPPI_PYTHON").unwrap_or_else(|_| "python3".into());
-    if !Command::new(&python).args(["-c", "import yappi"]).output().is_ok_and(|o| o.status.success()) {
-        eprintln!("no yappi: skipped");
+    if !ide_core::needs::works("yappi", &python, &["-c", "import yappi"]) {
         return;
     }
     let mut rig = rig(cx);

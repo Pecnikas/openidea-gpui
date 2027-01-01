@@ -4,8 +4,8 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;
-use ide_gpui::loadchanges::LoadTool;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::lang::jvm::build::loadchanges::LoadTool;
+use ide_gpui::shell::workspace::ToolId;
 use std::time::Duration;
 
 const FILES: &[(&str, &[u8])] = &[
@@ -26,7 +26,9 @@ const FILES: &[(&str, &[u8])] = &[
     ),
 ];
 
-fn rig_maven(cx: &mut TestAppContext) -> (common::Rig, gpui_kit::Entity<ide_gpui::maven::MavenPanel>) {
+fn rig_maven(
+    cx: &mut TestAppContext,
+) -> (common::Rig, gpui_kit::Entity<ide_gpui::lang::jvm::build::maven::MavenPanel>) {
     let mut rig = rig_with(cx, FILES);
     rig.trust();
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Maven, cx)));
@@ -35,7 +37,12 @@ fn rig_maven(cx: &mut TestAppContext) -> (common::Rig, gpui_kit::Entity<ide_gpui
     (rig, panel)
 }
 
-fn key_of(rig: &common::Rig, panel: &gpui_kit::Entity<ide_gpui::maven::MavenPanel>, label: &str, nth: usize) -> String {
+fn key_of(
+    rig: &common::Rig,
+    panel: &gpui_kit::Entity<ide_gpui::lang::jvm::build::maven::MavenPanel>,
+    label: &str,
+    nth: usize,
+) -> String {
     let rows = panel.read_with(&rig.cx, |p, cx| p.rows(cx));
     rows.into_iter().filter(|r| r.label == label).nth(nth).unwrap_or_else(|| panic!("no row {label}")).key
 }
@@ -107,7 +114,9 @@ fn a_changed_pom_offers_to_load_the_changes(cx: &mut TestAppContext) {
     let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let seen = asked.clone();
     let _events = rig.cx.update(|_, cx| {
-        cx.subscribe(&changes, move |_, e: &ide_gpui::loadchanges::LoadRequested, _| seen.borrow_mut().push(e.0))
+        cx.subscribe(&changes, move |_, e: &ide_gpui::lang::jvm::build::loadchanges::LoadRequested, _| {
+            seen.borrow_mut().push(e.0)
+        })
     });
     changes.update(&mut rig.cx, |c, cx| c.set(LoadTool::Maven, [(pom, None)].into(), cx));
     rig.cx.run_until_parked();
@@ -166,11 +175,11 @@ fn a_module_entry_leads_to_the_pom_of_the_module(cx: &mut TestAppContext) {
     let editor = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
     let state = editor.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.update(|window, cx| {
-        ide_gpui::keymap::bind(cx);
+        ide_gpui::shell::keymap::bind(cx);
         state.update(cx, |s, cx| {
             s.focus(window, cx);
             let at = s.text().to_string().find("app</module>").unwrap() + 1;
-            let pos = ide_gpui::lsp::pos_at(s.text(), at);
+            let pos = ide_gpui::code::lsp::pos_at(s.text(), at);
             s.set_cursor_position(gpui_kit::component::input::Position::new(pos.line, pos.col), window, cx);
         })
     });
@@ -277,7 +286,7 @@ fn the_wrapper_is_generated_and_sources_are_downloaded_with_the_projects_maven(c
     let said = |cx: &gpui_kit::VisualTestContext, text: &str| {
         ws.read_with(cx, |w, cx| w.overlay().read(cx).log().iter().any(|e| e.text == text))
     };
-    rig.cx.dispatch_action(ide_gpui::maven::GenerateMavenWrapper);
+    rig.cx.dispatch_action(ide_gpui::lang::jvm::build::maven::GenerateMavenWrapper);
     rig.until("the wrapper", |cx| said(cx, "Maven Wrapper generated"));
     assert_eq!(std::fs::read_to_string(project.join("mvnw.cmd")).unwrap(), "generated\n");
     rig.until("its reload", |cx| panel.read_with(cx, |p, _| !p.is_syncing()));
@@ -328,7 +337,7 @@ fn the_effective_pom_of_the_last_reload_opens_and_follows_the_next_one(cx: &mut 
     rig.until("the effective POM", |cx| shown(cx) == of("1"));
     let path = rig.ws.read_with(&rig.cx, |w, cx| {
         let view = w.active_editor(cx).unwrap();
-        ide_gpui::deco_ui::crumbs(view.read(cx), None, cx).into_iter().next().map(|c| c.label)
+        ide_gpui::edit::paint::deco_ui::crumbs(view.read(cx), None, cx).into_iter().next().map(|c| c.label)
     });
     assert_eq!(path.as_deref(), Some("Effective POM (app/pom.xml)"), "not the code its path carries");
     let note = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).note());
@@ -362,7 +371,7 @@ fn a_separate_pom_is_added_from_the_tree_and_unlinked_again(cx: &mut TestAppCont
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
     tree.update_in(&mut rig.cx, |t, window, cx| {
         t.select(folder.clone(), cx);
-        t.run_command(ide_gpui::tree::cmd::ADD_MAVEN, window, cx);
+        t.run_command(ide_gpui::project::tree::cmd::ADD_MAVEN, window, cx);
     });
     count(&mut rig, 3);
     assert_eq!(addable(&rig, &folder), None);
@@ -398,7 +407,7 @@ fn trusting_in_the_first_open_question_fills_the_window(cx: &mut TestAppContext)
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.maven().clone());
     rig.until("the refusal", |cx| panel.read_with(cx, |p, _| p.error().is_some()));
     let root = rig.ws.read_with(&rig.cx, |w, _| w.project().unwrap().root.clone());
-    let trust = ide_gpui::trust::Decision::TrustProject;
+    let trust = ide_gpui::app::trust::Decision::TrustProject;
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.decide_trust(root, trust, cx)));
     rig.until("the POMs", |cx| {
         panel.read_with(cx, |p, _| p.error().is_none() && p.model().is_some_and(|m| m.projects.len() == 2))

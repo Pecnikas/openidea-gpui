@@ -5,7 +5,7 @@ mod common;
 use common::{Rig, git_cli, rig_with};
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -61,7 +61,7 @@ fn annotate_and_inline_blame_follow_edits_and_open_a_popup_on_click(cx: &mut Tes
     wait(&mut rig, "the blame", |cx| blame.read_with(cx, |b, _| b.is_fresh() && b.lines().len() == 10));
     blame.read_with(&rig.cx, |b, _| {
         assert_eq!(b.lines()[0].author, "Tester");
-        assert!(!ide_gpui::blame::uncommitted(&b.lines()[3]));
+        assert!(!ide_gpui::vcs::blame::uncommitted(&b.lines()[3]));
     });
 
     // an edit marks its row uncommitted at once (no popup for it), and the blame comes back after the debounce
@@ -73,7 +73,7 @@ fn annotate_and_inline_blame_follow_edits_and_open_a_popup_on_click(cx: &mut Tes
     rig.cx.run_until_parked();
     blame.read_with(&rig.cx, |b, _| {
         assert!(!b.is_fresh());
-        assert!(ide_gpui::blame::uncommitted(&b.lines()[3]) && !ide_gpui::blame::uncommitted(&b.lines()[2]));
+        assert!(ide_gpui::vcs::blame::uncommitted(&b.lines()[3]) && !ide_gpui::vcs::blame::uncommitted(&b.lines()[2]));
     });
     rig.cx.update(|_, cx| {
         blame.update(cx, |b, cx| b.open_popup(3, gpui_kit::point(gpui_kit::px(10.), gpui_kit::px(10.)), cx))
@@ -81,7 +81,7 @@ fn annotate_and_inline_blame_follow_edits_and_open_a_popup_on_click(cx: &mut Tes
     assert!(blame.read_with(&rig.cx, |b, _| b.popup_line().is_none()), "off for an edited line");
     wait(&mut rig, "the blame again", |cx| blame.read_with(cx, |b, _| b.is_fresh()));
     blame.read_with(&rig.cx, |b, _| {
-        assert!(ide_gpui::blame::uncommitted(&b.lines()[3]) && !ide_gpui::blame::uncommitted(&b.lines()[4]))
+        assert!(ide_gpui::vcs::blame::uncommitted(&b.lines()[3]) && !ide_gpui::vcs::blame::uncommitted(&b.lines()[4]))
     });
 
     // a click on a committed row opens the popup with the full message
@@ -185,25 +185,25 @@ fn the_gutter_menu_goes_back_a_revision_ignores_whitespace_and_ignores_a_commit(
     let at = gpui_kit::point(gpui_kit::px(10.), gpui_kit::px(10.));
     rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.open_menu(1, at, cx)));
     assert_eq!(blame.read_with(&rig.cx, |b, _| b.menu_open()), Some(1));
-    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(1, ide_gpui::blame::item::PREVIOUS, at, cx)));
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(1, ide_gpui::vcs::blame::item::PREVIOUS, at, cx)));
     wait(&mut rig, "the previous revision", |cx| {
         blame.read_with(cx, |b, _| b.revision() == Some(first.as_str()) && b.is_fresh())
     });
     let back = commits(&rig);
     assert_eq!(back[0], first);
-    assert!(ide_gpui::blame::uncommitted(&blame.read_with(&rig.cx, |b, _| b.lines()[1].clone())), "{back:?}");
+    assert!(ide_gpui::vcs::blame::uncommitted(&blame.read_with(&rig.cx, |b, _| b.lines()[1].clone())), "{back:?}");
 
-    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(0, ide_gpui::blame::item::CURRENT, at, cx)));
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(0, ide_gpui::vcs::blame::item::CURRENT, at, cx)));
     wait(&mut rig, "the current revision", |cx| blame.read_with(cx, |b, _| b.revision().is_none() && b.is_fresh()));
     assert_eq!(commits(&rig)[1], second);
 
-    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(0, ide_gpui::blame::item::WHITESPACE, at, cx)));
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(0, ide_gpui::vcs::blame::item::WHITESPACE, at, cx)));
     let third_line = third.clone();
     wait(&mut rig, "whitespace counted", |cx| {
         blame.read_with(cx, |b, _| b.is_fresh() && b.lines().get(2).is_some_and(|l| l.commit == third_line))
     });
 
-    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(1, ide_gpui::blame::item::IGNORE, at, cx)));
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(1, ide_gpui::vcs::blame::item::IGNORE, at, cx)));
     let ignored = dir.join(".git-blame-ignore-revs");
     wait(&mut rig, "the ignore list", |_| std::fs::read_to_string(&ignored).is_ok_and(|t| t.contains(&second)));
     let gone = second.clone();
@@ -211,7 +211,7 @@ fn the_gutter_menu_goes_back_a_revision_ignores_whitespace_and_ignores_a_commit(
         blame.read_with(cx, |b, _| b.is_fresh() && b.lines().get(1).is_some_and(|l| l.commit != gone))
     });
 
-    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(0, ide_gpui::blame::item::CLOSE, at, cx)));
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.run_menu(0, ide_gpui::vcs::blame::item::CLOSE, at, cx)));
     assert!(!blame.read_with(&rig.cx, |b, _| b.annotate));
 }
 
