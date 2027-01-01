@@ -45,7 +45,7 @@ pub fn literal_at(language: &str, text: &str, at: usize) -> Option<Literal> {
         })
     };
     let language = ide_core::LanguageId::new(language);
-    crate::edit::literals::SYNTAX.with_parsed(&language, text, &|| false, |p| find(p.tree.root_node())).ok()?
+    ide_edit::literals::SYNTAX.with_parsed(&language, text, &|| false, |p| find(p.tree.root_node())).ok()?
 }
 
 /// `source` as a literal; `None` while its text would not end where the literal does (`a\`, `[a`).
