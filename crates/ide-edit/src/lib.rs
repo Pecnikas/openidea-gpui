@@ -5,7 +5,11 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
+pub mod carets;
+pub mod command;
 pub mod docsync;
+pub mod humps;
+pub mod identcase;
 pub mod jsxtags;
 pub mod literals;
 pub mod marktags;

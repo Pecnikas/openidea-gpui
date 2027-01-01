@@ -153,7 +153,7 @@ pub fn device_tasks(modules: &[AndroidModule]) -> Option<Regex> {
     (!tasks.is_empty()).then(|| Regex::new(&format!("^(?:(?:{}):?)?(?:{})$", any(paths), any(tasks))).ok()).flatten()
 }
 
-static GRADLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[\\/])gradlew?(\.bat)?$").unwrap());
+static GRADLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[\\/])gradlew?(\.bat)?$").expect("a valid pattern"));
 
 /// Whether `config` runs on the chosen Android device: the Android run configuration, or a Gradle run of a device
 /// task. One that names its device itself does not.
@@ -182,7 +182,7 @@ pub async fn with_sdk<T: Send + 'static>(
 
 /// `host:port` as adb takes it; never an option.
 fn is_address(value: &str) -> bool {
-    static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^\s:-]\S*:\d{1,5}$").unwrap());
+    static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[^\s:-]\S*:\d{1,5}$").expect("a valid pattern"));
     ADDRESS.is_match(value.trim())
 }
 

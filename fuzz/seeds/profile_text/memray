@@ -1,0 +1,2 @@
+allocator,num_allocations,size,tid,thread_name,stack_trace
+malloc,2,1024,1,"main","run;a.py;3|main;a.py;9"

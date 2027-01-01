@@ -1,7 +1,7 @@
 //! Shared scenarios, replayed from transcripts recorded with real agents.
 //!
 //! Record (spends a few cheap turns; the agent must be installed and signed in):
-//! `OPENIDEA_RECORD=claude-acp@v2 cargo test -p ide-agent replay_tests::record -- --ignored`
+//! `OPENIDEA_RECORD=claude-acp@v2 cargo test -p ide-agent tests::replay::tests::record -- --ignored`
 //! writes `tests/fixtures/acp/<agent>[@<variant>]/<scenario>.jsonl`; the variant only
 //! names the setup (`claude-acp@v1` ran with `CLAUDE_AGENT_ACP_EXPERIMENTAL_V2=0`). Every fixture found is replayed
 //! by `recorded_scenarios`.
