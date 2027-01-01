@@ -55,8 +55,21 @@ fn env_strings(rc: &RunConfig) -> Vec<String> {
     rc.env.iter().map(|(k, v)| format!("{k}={v}")).collect()
 }
 
-/// The cargo build flags of a `cargo nextest run` line and its positional test filters; nextest's own flags drop out.
-fn nextest_cargo_flags(args: &[String]) -> (Vec<String>, Vec<String>) {
+/// What debugging takes from the options of a `cargo nextest run` line.
+#[derive(Default)]
+struct NextestLine {
+    /// The build flags as `cargo test` spells them.
+    cargo: Vec<String>,
+    /// The positional test filters.
+    filters: Vec<String>,
+    /// The options that `cargo nextest list` needs to select the same tests.
+    list: Vec<String>,
+    /// Whether `-E` selects tests: the test harness does not know that language.
+    filterset: bool,
+}
+
+/// Options that only matter to a run, such as the retries, drop out.
+fn nextest_line(args: &[String]) -> NextestLine {
     const VALUE: [&str; 12] = [
         "-p",
         "--package",
@@ -90,6 +103,7 @@ fn nextest_cargo_flags(args: &[String]) -> (Vec<String>, Vec<String>) {
         "--ignore-rust-version",
         "--future-incompat-report",
     ];
+    const SELECT_VALUE: [&str; 6] = ["-E", "--filterset", "--filter-expr", "-P", "--profile", "--run-ignored"];
     const NEXTEST_FLAG: [&str; 12] = [
         "--no-fail-fast",
         "--fail-fast",
@@ -104,28 +118,41 @@ fn nextest_cargo_flags(args: &[String]) -> (Vec<String>, Vec<String>) {
         "--cargo-verbose",
         "--no-run",
     ];
-    let (mut cargo, mut filters) = (Vec::new(), Vec::new());
+    let mut line = NextestLine::default();
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        let name = a.split_once('=').map_or(a.as_str(), |(n, _)| n);
+        // `-Etest(a)` is `-E test(a)`.
+        let attached = a.len() > 2 && a.starts_with("-E");
+        let name = if attached { "-E" } else { a.split_once('=').map_or(a.as_str(), |(n, _)| n) };
         if name == "--cargo-profile" {
-            cargo.push("--profile".to_owned());
-            cargo.extend(a.split_once('=').map(|(_, v)| v.to_owned()).or_else(|| it.next().cloned()));
+            let value = a.split_once('=').map(|(_, v)| v.to_owned()).or_else(|| it.next().cloned());
+            line.cargo.push("--profile".to_owned());
+            line.cargo.extend(value.clone());
+            line.list.push(name.to_owned());
+            line.list.extend(value);
         } else if VALUE.contains(&name) {
-            cargo.push(a.clone());
-            if name == a {
-                cargo.extend(it.next().cloned());
-            }
+            let option: Vec<String> =
+                [Some(a), (name == a).then(|| it.next()).flatten()].into_iter().flatten().cloned().collect();
+            line.cargo.extend(option.iter().cloned());
+            line.list.extend(option);
         } else if FLAG.contains(&name) {
-            cargo.push(a.clone());
+            line.cargo.push(a.clone());
+            line.list.push(a.clone());
+        } else if SELECT_VALUE.contains(&name) {
+            line.filterset |= SELECT_VALUE[..3].contains(&name);
+            line.list.push(a.clone());
+            line.list.extend((name == a).then(|| it.next()).flatten().cloned());
         } else if !a.starts_with('-') {
-            filters.push(a.clone());
+            line.filters.push(a.clone());
+            line.list.push(a.clone());
+        } else if name == "--ignore-default-filter" {
+            line.list.push(a.clone());
         } else if name == a && !NEXTEST_FLAG.contains(&name) {
             // shortcut: an unknown nextest flag is taken to have a value; add value-less ones to NEXTEST_FLAG when a nextest release brings new boolean flags
             it.next();
         }
     }
-    (cargo, filters)
+    line
 }
 
 /// The value of `flag` in `args`, as `--flag value` or `--flag=value`.
@@ -156,7 +183,15 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
     let cargo = if sub == "test" || sub == "nextest" {
         // nextest builds the same test binaries as `cargo test`; its own `run` subcommand is not an argument.
         let rest = if sub == "nextest" { rest.strip_prefix(&["run".to_owned()][..]).unwrap_or(rest) } else { rest };
-        let (rest, filters) = if sub == "nextest" { nextest_cargo_flags(rest) } else { (rest.to_vec(), Vec::new()) };
+        let nextest = (sub == "nextest").then(|| nextest_line(rest));
+        // nextest itself says which tests its filter language selects.
+        let list = nextest.as_ref().filter(|n| n.filterset).map(|n| {
+            let dashes = (!program_args.is_empty()).then(|| "--".to_owned());
+            let toolchain = toolchain.map(str::to_owned).into_iter();
+            let list = toolchain.chain(["nextest", "list", "--message-format", "json"].map(str::to_owned));
+            list.chain(n.list.iter().cloned()).chain(dashes).chain(program_args.iter().cloned()).collect::<Vec<_>>()
+        });
+        let (rest, filters) = nextest.map_or_else(|| (rest.to_vec(), Vec::new()), |n| (n.cargo, n.filters));
         harness.extend(filters);
         let args: Vec<&str> = toolchain
             .into_iter()
@@ -164,10 +199,14 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
             .chain(rest.iter().map(String::as_str).filter(|a| *a != "--no-run"))
             .collect();
         // An integration test's build brings the package's programs along.
-        match named_target(&rest) {
+        let mut cargo = match named_target(&rest) {
             Some((kind, name)) => json!({ "args": args, "filter": { "name": name, "kind": kind } }),
             None => json!({ "args": args }),
+        };
+        if let Some(list) = list {
+            cargo["nextestList"] = json!(list);
         }
+        cargo
     } else if sub == "bench" {
         // Built without optimisation unless a profile is chosen, so breakpoints bind; the harness benchmarks only
         // with `--bench`, which `cargo bench` passes it.
@@ -1273,8 +1312,28 @@ mod tests {
         let args =
             ["nextest", "run", "--profile", "ci", "-E", "test(foo)", "-p", "app", "--no-fail-fast", "--release", "foo"];
         let l = launch(&rc("cargo", "cargo", &args, Some("codelldb")));
-        assert_eq!(extra(&l)["cargo"], json!({ "args": ["test", "--no-run", "-p", "app", "--release"] }));
+        assert_eq!(extra(&l)["cargo"]["args"], json!(["test", "--no-run", "-p", "app", "--release"]));
         assert_eq!(l.args, ["foo"]);
+    }
+
+    /// The debugger starts the test binary itself, which does not know `-E`: nextest is asked for the names.
+    #[test]
+    fn debugging_a_nextest_filterset_asks_nextest_for_its_tests() {
+        let list = |args: &[&str]| {
+            let args: Vec<&str> = ["nextest", "run"].iter().chain(args).copied().collect();
+            extra(&launch(&rc("cargo", "cargo", &args, Some("codelldb"))))["cargo"]["nextestList"].clone()
+        };
+        let head = ["nextest", "list", "--message-format", "json"];
+        let whole = |rest: &[&str]| json!(head.iter().chain(rest).collect::<Vec<_>>());
+        let args = ["--profile", "ci", "--retries", "2", "-E", "test(a)", "--cargo-profile=fast", "-p", "app", "foo"];
+        let kept = ["--profile", "ci", "-E", "test(a)", "--cargo-profile", "fast", "-p", "app", "foo"];
+        assert_eq!(list(&args), whole(&kept));
+        for filter in ["-Etest(=a)", "--filterset=test(=a)"] {
+            assert_eq!(list(&[filter, "--lib", "--", "--skip", "b"]), whole(&[filter, "--lib", "--", "--skip", "b"]));
+        }
+        assert_eq!(list(&["--profile", "ci", "foo"]), json!(null), "names reach the test binary as they are");
+        let l = launch(&rc("cargo", "cargo", &["+nightly", "nextest", "run", "-E", "all()"], Some("codelldb")));
+        assert_eq!(extra(&l)["cargo"]["nextestList"][0], "+nightly");
     }
 
     #[test]
