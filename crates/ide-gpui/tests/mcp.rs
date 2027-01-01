@@ -489,3 +489,55 @@ fn an_agent_finds_the_run_points_of_a_java_file(cx: &mut TestAppContext) {
     assert_eq!(shown, [(Some(3), Some("CartTest")), (Some(5), Some("CartTest.adds"))], "{found}");
     stop(&mut rig);
 }
+
+/// The problems of a file the IDE checks itself, as the Problems window lists them, and what the client is told of them.
+#[gpui_kit::test]
+fn an_agent_gets_the_problems_the_window_shows(cx: &mut TestAppContext) {
+    let _server = SERVER.lock().unwrap_or_else(|e| e.into_inner());
+    let text = b"FROM alpine\nRUM echo hello\nEXPOSE 99999\n";
+    let mut rig = rig_with(cx, &[("Dockerfile", text), ("other/Dockerfile", text)]);
+    rig.trust();
+    let (url, token) = serve(&mut rig);
+    let path = rig.project().join("Dockerfile");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    rig.until("the problems", |cx| intel.read_with(cx, |i, _| i.diagnostics_for(&path).len() >= 2));
+    let shown = |rig: &common::Rig| {
+        let of = intel.read_with(&rig.cx, |i, _| i.diagnostics_for(&path));
+        of.into_iter().map(|d| (d.range.start.line as u64 + 1, d.message)).collect::<std::collections::BTreeSet<_>>()
+    };
+    let ask = |rig: &mut common::Rig, id: u32| {
+        rig.cx.executor().advance_clock(Duration::from_millis(400));
+        rig.cx.run_until_parked();
+        let answer = call(&url, &token, id, "get_project_problems", serde_json::json!({ "errorsOnly": false }));
+        let told = tool_text(&wait(rig, &answer).expect("an answer"));
+        serde_json::from_str::<serde_json::Value>(&told).unwrap()
+    };
+    let mut told = serde_json::Value::Null;
+    for id in 1..100 {
+        told = ask(&mut rig, id);
+        if told["total"] != 0 {
+            break;
+        }
+    }
+    let files = told["files"].as_array().unwrap();
+    assert_eq!(files.len(), 1, "{told}");
+    let problems = files[0]["problems"].as_array().unwrap().iter();
+    let listed: std::collections::BTreeSet<_> =
+        problems.map(|p| (p["line"].as_u64().unwrap(), p["description"].as_str().unwrap().to_owned())).collect();
+    assert_eq!(listed, shown(&rig));
+
+    // They go with the tab.
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.editors().clone().update(cx, |e, cx| e.close_active(window, cx)))
+    });
+    rig.until("no problems", |cx| intel.read_with(cx, |i, _| i.diagnostics_for(&path).is_empty()));
+    for id in 100..200 {
+        told = ask(&mut rig, id);
+        if told["total"] == 0 {
+            break;
+        }
+    }
+    assert_eq!(told["total"], 0, "{told}");
+    stop(&mut rig);
+}

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 ///
 /// A line per format, nothing else: branches that each add one do not collide. Keep them in alphabetical order.
 pub static SUPPORTED: &[(&str, &dyn Support)] = &[
+    ("go.sum", &crate::manifests::links::GoSum),
     ("graphql", &crate::graphql::Graphql),
     ("hocon", &crate::conf::Hocon),
     ("just", &crate::just::Just),
@@ -113,7 +114,8 @@ pub trait Support: Sync {
     fn release(&self) {}
 }
 
-/// A place in a file. `file`: its path and text, `None` for the file asked about.
+/// A place in a file. `file`: its path and text, `None` for the file asked about. The text is the one that
+/// [`Context::read`] or [`crate::Files::read`] gave, with `\n` line ends like the text of an editor.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub file: Option<(PathBuf, String)>,

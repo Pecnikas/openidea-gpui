@@ -2,16 +2,18 @@
 
 use super::super::{ConfFiles, Location, MAX_CONF_BYTES, Span, normalized};
 use super::parse::{Directive, Nginx, Word};
+use super::place::{self, Installed};
 use super::reference::{Family, Reference};
 use super::{is_table, parse_with};
 use crate::registry::wildcard_match;
+use std::cell::OnceCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const MAX_FILES: usize = 256;
 
 /// Folders nginx is installed to. A project keeps the files that go there next to its own `nginx.conf`.
-const PREFIXES: &[&str] = &[
+pub(super) const PREFIXES: &[&str] = &[
     "/etc/nginx/",
     "/usr/local/nginx/conf/",
     "/usr/local/etc/nginx/",
@@ -28,19 +30,19 @@ pub struct Context {
 }
 
 impl Context {
-    fn new(family: Option<Family>, name: &str) -> Self {
+    pub(super) fn named(family: Option<Family>, name: &str) -> Self {
         Self { family, name: Some(name.to_owned()) }
     }
 
     /// The context inside of the block of `directive`.
     pub(crate) fn inside(&self, directive: &str) -> Self {
         match directive {
-            "http" | "stream" | "mail" | "mgmt" => Self::new(Family::of(directive), directive),
+            "http" | "stream" | "mail" | "mgmt" => Self::named(Family::of(directive), directive),
             "if" => match self.name.as_deref() {
-                Some(name @ ("server" | "location")) => Self::new(self.family, &format!("if in {name}")),
+                Some(name @ ("server" | "location")) => Self::named(self.family, &format!("if in {name}")),
                 _ => Self { family: self.family, name: None },
             },
-            _ => Self::new(self.family, directive),
+            _ => Self::named(self.family, directive),
         }
     }
 }
@@ -114,13 +116,18 @@ impl Site {
     /// neighbours in `conf.d` or `sites-enabled`.
     pub fn load(path: &Path, files: &dyn ConfFiles, cancelled: &dyn Fn() -> bool) -> Self {
         let path = normalized(path);
-        let mut loader = Loader { files, cancelled, root: PathBuf::new(), stack: Vec::new() };
+        let installed = OnceCell::new();
+        let installed = || *installed.get_or_init(|| place::installed(&path, files));
+        let mut loader =
+            Loader { files, cancelled, root: PathBuf::new(), stack: Vec::new(), asked: &path, installed: &installed };
         for dir in path.ancestors().skip(1).take(4) {
             let main = dir.join("nginx.conf");
             loader.root = dir.to_owned();
             let mut site = Self::empty();
-            if site.read(&main, Context::new(None, "main"), &mut loader).is_some()
+            // An `nginx.conf` that is a part itself may be included by another one above it.
+            if site.read(&main, Context::named(None, "main"), &mut loader).is_some()
                 && site.files.iter().any(|f| f.path == path)
+                && (main != path || site.files[0].context.name.as_deref() == Some("main"))
             {
                 site.whole = true;
                 return site;
@@ -129,9 +136,10 @@ impl Site {
         let mut site = Self::empty();
         let dir = path.parent().unwrap_or(Path::new("")).to_owned();
         loader.root.clone_from(&dir);
-        let context = guessed_context(&path);
-        site.read(&path, context.clone(), &mut loader);
-        if context.name.is_some() && site.files.first().is_some_and(|f| f.context.name.as_deref() != Some("main")) {
+        site.read(&path, place::by_name(&path), &mut loader);
+        // The files of `conf.d` know each other's names; those a site keeps for its locations do not come into it.
+        let context = site.files.first().map(|f| f.context.clone()).unwrap_or_default();
+        if place::has_neighbours(&path) && context == Context::named(Some(Family::Http), "http") {
             let mut names = files.list(&dir);
             names.sort();
             for name in names.iter().filter(|n| n.ends_with(".conf")) {
@@ -167,7 +175,15 @@ impl Site {
         let text = loader.files.read(path).filter(|t| t.len() <= MAX_CONF_BYTES)?;
         let tree = parse_with(&text, &self.reference);
         let top = |name: &str| tree.directives.iter().any(|d| d.is(name) && d.block.is_some());
-        let context = if top("http") || top("events") { Context::new(None, "main") } else { context };
+        let context = if top("http") || top("events") {
+            Context::named(None, "main")
+        } else if loader.stack.is_empty() {
+            // Nothing includes it here: its content tells what would.
+            let installed = (path == loader.asked).then(loader.installed).flatten();
+            place::infer(&tree.directives, context, installed, &self.reference)
+        } else {
+            context
+        };
         let index = self.files.len();
         let directives = tree.directives.clone();
         self.files.push(SiteFile { path: path.to_owned(), text: text.clone(), tree, context: context.clone() });
@@ -201,7 +217,7 @@ impl Site {
                     if entry.is("include")
                         && let [target] = entry.args.as_slice()
                     {
-                        let inside = Context::new(context.family, name);
+                        let inside = Context::named(context.family, name);
                         self.include(target, file, &inside, loader);
                     }
                 }
@@ -314,26 +330,14 @@ struct Loader<'a> {
     /// The folder of `nginx.conf`: relative includes start there.
     root: PathBuf,
     stack: Vec<PathBuf>,
+    asked: &'a Path,
+    /// Where the file asked about goes in an image.
+    installed: &'a dyn Fn() -> Option<Installed>,
 }
 
 fn named(word: &Word, file: usize) -> Named {
     let span = if word.quoted { Span::new(word.span.start + 1, word.span.end - 1) } else { word.span };
     Named { name: word.value.clone(), file, span }
-}
-
-/// The context of a file by its place, when nothing that includes it is known.
-fn guessed_context(path: &Path) -> Context {
-    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    let folder = path.parent().and_then(|d| d.file_name()).and_then(|n| n.to_str()).unwrap_or_default();
-    if folder.starts_with("stream") || folder.starts_with("tcp") || name.starts_with("stream") {
-        return Context { family: Some(Family::Stream), name: None };
-    }
-    match folder {
-        "conf.d" | "sites-available" | "sites-enabled" | "vhosts" | "http.d" => {
-            Context::new(Some(Family::Http), "http")
-        }
-        _ => Context::default(),
-    }
 }
 
 /// The files of a path whose parts may have wildcards, by name.

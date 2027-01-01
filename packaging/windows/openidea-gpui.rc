@@ -1,0 +1,37 @@
+// Compiled into openidea-gpui.exe by crates/ide-gpui/build.rs, which writes version.h.
+#pragma code_page(65001)
+#include "version.h"
+
+// GPUI loads the icon of its windows from resource 1; Explorer takes the first icon of the file.
+1 ICON "AppIcon.ico"
+
+1 VERSIONINFO
+FILEVERSION VERSION_NUMBERS
+PRODUCTVERSION VERSION_NUMBERS
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS 0x40004L
+FILETYPE 0x1L
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            // The taskbar and Task Manager show the description as the name of the app.
+            VALUE "FileDescription", "OpenIDEA GPUI"
+            VALUE "ProductName", "OpenIDEA GPUI"
+            VALUE "Comments", "Native desktop front end for the OpenIDEA IDE"
+            VALUE "CompanyName", "OpenIDEA contributors"
+            VALUE "LegalCopyright", "Copyright 2026 OpenIDEA contributors and Pecnikas. Apache License 2.0"
+            VALUE "InternalName", "openidea-gpui"
+            VALUE "OriginalFilename", "openidea-gpui.exe"
+            VALUE "FileVersion", VERSION
+            VALUE "ProductVersion", VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0409, 0x04B0
+    END
+END

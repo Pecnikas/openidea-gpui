@@ -500,6 +500,9 @@ impl File<'_> {
 
     /// Where the symbol at `pos` is defined; `None` without an answer.
     async fn definition(&self, pos: Pos) -> Option<(PathBuf, Pos)> {
+        if let Some(own) = self.call.project().formats.declaration(self.doc, pos).await {
+            return Some((PathBuf::from(&*own.path), own.range.start));
+        }
         let host = self.call.host();
         let found = crate::ops::lsp::lsp_goto(&host, self.call.window(), self.doc, pos, GotoKind::Definition).await;
         let loc = found.ok()?.into_iter().find(|l| l.uri.is_none())?;
@@ -562,6 +565,10 @@ impl File<'_> {
 
     /// Positions of `name` as an identifier (outside comments and strings when a grammar knows them).
     async fn identifiers(&self, name: &str) -> Vec<Pos> {
+        // The names of a configuration file are often no identifiers to its grammar; the IDE's own check knows them.
+        if self.call.project().formats.finds_names(self.doc) {
+            return word_positions(self.text, name);
+        }
         let host = self.call.host();
         match crate::ops::syntax::syntax_identifiers(&host, self.call.window(), self.doc, name.to_owned(), None).await {
             Ok(found) if !found.is_empty() => found.into_iter().map(|o| o.range.start).collect(),
@@ -680,11 +687,12 @@ async fn by_position(file: &File<'_>, line: i64, column: i64, name: &str) -> Ide
     }
     let pos = Pos::new(line as u32 - 1, column as u32 - 1);
     let word = word_at(&units, pos.col as usize);
-    let in_code = file
-        .identifiers(name)
-        .await
-        .iter()
-        .any(|p| p.line == pos.line && p.col <= pos.col && pos.col <= p.col + units_len(name));
+    let here = |p: &Pos| p.line == pos.line && p.col <= pos.col && pos.col <= p.col + units_len(name);
+    let found = file.identifiers(name).await.into_iter().find(here);
+    let in_code = found.is_some();
+    // A stage or an anchor may be called `go-build`, which is no word.
+    let own = found.filter(|_| file.call.project().formats.finds_names(file.doc));
+    let word = own.map(|p| (p.col as usize, name.to_owned())).or(word);
     Ok(match word {
         Some((start, w)) if w == name && in_code => {
             let at = Pos::new(pos.line, start as u32);

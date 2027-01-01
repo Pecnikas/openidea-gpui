@@ -64,6 +64,13 @@ Import and export work on the settings dialog's staged state like the other cont
 
 The selected profile filters what the editor, the Problems tool window and Inspect Code show.
 
+## CI files
+
+GitLab CI and GitHub Actions files are checked for names that stand for nothing. The checks need no language server and no network; **Show Context Actions** offers the closest name that exists. Each check is an inspection of its own, in the groups **GitLab CI** and **GitHub Actions**.
+
+- **GitLab CI**: a `stage` that `stages` does not list; a job in `needs`, `dependencies`, `extends` or `!reference` that the pipeline does not have; a key that `!reference` does not find; `needs` and `extends` that go in circles. The pipeline is the `.gitlab-ci.yml` at the root of the repository with its local includes, and included files are checked as a part of it. When something is included from another project, a URL, a template or a component, a name may come from there and is not reported.
+- **GitHub Actions**: a job in `needs` that does not exist, and jobs that wait for each other; `uses: ./…` without an action or workflow in the repository; an unknown property of a context in an expression, such as `github.repositry`, `needs.build.outputs.x` or `matrix.x`. What only a run can know, such as the outputs of other actions, variables written to `$GITHUB_ENV` and matrices made with `fromJSON`, is not reported.
+
 ## Analyze a whole scope
 
 | Action                   | macOS | Windows / Linux |

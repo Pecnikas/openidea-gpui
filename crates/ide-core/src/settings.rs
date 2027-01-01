@@ -2277,6 +2277,7 @@ pub struct RustSettings {
     pub check_args: String,
     /// Extra arguments for rustfmt (rust-analyzer `rustfmt.extraArgs`), space-separated.
     pub rustfmt_args: String,
+    pub inlay_hints: RustInlayHints,
     /// `cargo` | `nextest`: what runs the tests of the gutter and Rerun Failed (`cargo test` or `cargo nextest run`).
     pub test_runner: String,
     /// Features chosen in the Cargo tool window, as `package/feature`: rust-analyzer's `cargo.features`, and
@@ -2299,10 +2300,49 @@ impl Default for RustSettings {
             check_command: "check".into(),
             check_args: String::new(),
             rustfmt_args: String::new(),
+            inlay_hints: RustInlayHints::default(),
             test_runner: "cargo".into(),
             features: Vec::new(),
             profile: "dev".into(),
             debug_raw_view: false,
+        }
+    }
+}
+
+/// The inlay hints of rust-analyzer that Settings › Editor › Inlay Hints does not tell apart (`inlayHints`). The
+/// defaults are the server's.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(default, rename_all = "camelCase")]
+pub struct RustInlayHints {
+    /// The type after each line of a method chain.
+    pub chaining: bool,
+    /// What a closing brace ends, in blocks of 25 lines and more.
+    pub closing_braces: bool,
+    /// The return type of every closure, not only of those with a block.
+    pub closure_return_types: bool,
+    /// What a closure captures, and how.
+    pub closure_captures: bool,
+    /// Elided lifetimes of functions.
+    pub lifetimes: bool,
+    /// The dereferences and borrows the compiler adds: `&mut *`.
+    pub adjustments: bool,
+    /// `ref` and `&` that a pattern leaves out.
+    pub binding_modes: bool,
+    /// The values of enum variants without fields.
+    pub discriminants: bool,
+}
+
+impl Default for RustInlayHints {
+    fn default() -> Self {
+        Self {
+            chaining: true,
+            closing_braces: true,
+            closure_return_types: false,
+            closure_captures: false,
+            lifetimes: false,
+            adjustments: false,
+            binding_modes: false,
+            discriminants: false,
         }
     }
 }

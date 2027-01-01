@@ -901,6 +901,27 @@ pub fn contexts(text: &str, path: &str, dockerfile: &str) -> Vec<String> {
     builds.filter(|b| b.file.as_deref() == Some(dockerfile)).filter_map(|b| b.folder).collect()
 }
 
+/// A `target` with the Dockerfile it is a stage of, from the project's root.
+pub struct StageTarget {
+    pub name: String,
+    pub at: Span,
+    pub dockerfile: String,
+}
+
+/// The targets written out in the Compose file `path`.
+pub fn targets(text: &str, document: &Node, path: &str) -> Vec<StageTarget> {
+    let builds = services(document).iter().filter_map(|s| build(text, &s.value, parent(path)));
+    let target = |b: Build<'_>| {
+        let of = b.target.filter(|t| t.exact)?;
+        Some(StageTarget { name: of.value.to_owned(), at: of.at, dockerfile: b.file? })
+    };
+    let mut found: Vec<StageTarget> = builds.filter_map(target).collect();
+    // Services can share a `build` by an alias.
+    found.sort_by_key(|t| t.at.start);
+    found.dedup_by(|a, b| a.at == b.at);
+    found
+}
+
 /// Whether a file called `name` can give a Dockerfile its context.
 pub fn is_compose_name(name: &str) -> bool {
     names_compose(name)

@@ -1,0 +1,17 @@
+[versions]
+ktor = "3.0.1"
+ktlint = "12.1.1"
+guava = { strictly = "[32.0, 34.0)", prefer = "33.3.1-jre" }
+
+[libraries]
+ktor-client = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
+ktor-server = { group = "io.ktor", name = "ktor-server-core", version.ref = "ktor" }
+guava = { module = "com.google.guava:guava", version.ref = "guava" }
+okio = "com.squareup.okio:okio:3.9.1"
+
+[bundles]
+ktor = ["ktor-client", "ktor-server"]
+
+[plugins]
+ktlint = { id = "org.jlleitschuh.gradle.ktlint", version.ref = "ktlint" }
+shadow = "com.gradleup.shadow:8.3.5"

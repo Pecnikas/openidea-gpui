@@ -11,7 +11,8 @@ pub(crate) use diagnostic_styles::*;
 #[cfg(feature = "tree-sitter")]
 mod input_adapter;
 #[cfg(feature = "tree-sitter")]
-pub(crate) use input_adapter::input_highlighter_factory;
+/// OpenIDEA: public, so that the application can lay colours of its own over those of a grammar.
+pub use input_adapter::input_highlighter_factory;
 
 // The lighter highlighter, used when tree-sitter is not enabled.
 #[cfg(all(feature = "syntect", not(feature = "tree-sitter")))]

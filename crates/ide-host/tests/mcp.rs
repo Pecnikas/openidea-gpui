@@ -1919,7 +1919,8 @@ async fn a_configuration_left_running_is_stopped_by_its_run_id() {
         id: "server".into(),
         name: "Server".into(),
         kind: "shell".into(),
-        command: if cfg!(windows) { "ping -n 60 127.0.0.1" } else { "sleep 60" }.into(),
+        // By its path: `cargo test` adds a folder per native library to PATH, and cmd reads none longer than 8191.
+        command: if cfg!(windows) { r"%SystemRoot%\System32\ping.exe -n 60 127.0.0.1" } else { "sleep 60" }.into(),
         args: vec![],
         cwd: None,
         env: Default::default(),
