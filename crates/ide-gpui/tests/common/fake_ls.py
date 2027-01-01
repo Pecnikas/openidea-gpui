@@ -135,7 +135,7 @@ def handle(req):
             "typeHierarchyProvider": True,
             "callHierarchyProvider": True,
             "documentHighlightProvider": True,
-            "codeActionProvider": True,
+            "codeActionProvider": {"resolveProvider": True} if "FAKE_LS_INLINE" in os.environ else True,
             "documentFormattingProvider": True,
             "documentRangeFormattingProvider": True,
             **({"documentOnTypeFormattingProvider": {"firstTriggerCharacter": ";", "moreTriggerCharacter": [] if os.environ.get("FAKE_LS_ONTYPE") == "semicolon" else ["}"]}}
@@ -271,6 +271,12 @@ def handle(req):
         if uri.endswith("/refused.fk"):
             reply(req, [{"title": "Refused fix", "kind": "quickfix", "command": {"title": "Refused", "command": "fake.none"}}])
             return
+        if "FAKE_LS_INLINE" in os.environ:
+            inline = lambda title, kind, id: {"title": title, "kind": kind, "data": {"id": id, "codeActionParams": params}}
+            reply(req, [inline('Inline variable "sum"', "refactor.inline.variable", "")] if uri.endswith(".go") else
+                  [inline("Inline `next`", "refactor.inline", "inline_call:RefactorInline:0:"),
+                   inline("Inline into all callers", "refactor.inline", "inline_into_callers:RefactorInline:0:")])
+            return
         at = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
         if uri.endswith("/moved.fk"):
             # jdtls leaves a move to its client and resolves a refused refactoring to no edit at all.
@@ -296,6 +302,25 @@ def handle(req):
               + ([{"title": "Ask first", "kind": "refactor.rewrite",
                    "command": {"title": "Ask first", "command": "fake.form", "arguments": [uri]}}]
                  if lines_of(uri)[0].startswith("ask ") else []))
+    elif method == "codeAction/resolve":
+        # What gopls and rust-analyzer answer: the value for the one use asked for, the body for the call.
+        asked_at = params["data"]["codeActionParams"]
+        uri, pos = asked_at["textDocument"]["uri"], asked_at["range"]["start"]
+        if "callers" in params["data"]["id"]:
+            changes = {}
+            for path in pathlib.Path(uri[len("file://"):]).parent.glob("*.rs"):
+                text = docs.get(path.as_uri()) or path.read_text()
+                new = re.sub(r"next\((\w)\)", r"\1 + 1", re.sub(r"fn next.*", "", text))
+                whole = {"start": {"line": 0, "character": 0}, "end": {"line": text.count("\n"), "character": 0}}
+                changes[path.as_uri()] = [{"range": whole, "newText": new}]
+        else:
+            length, value = (3, "(a + b)") if uri.endswith(".go") else (len("next(y)"), "y + 1")
+            end = {"line": pos["line"], "character": pos["character"] + length}
+            changes = {uri: [{"range": {"start": pos, "end": end}, "newText": value}]}
+        reply(req, {**params, "edit": {"changes": changes}})
+    elif method == "textDocument/references" and "FAKE_LS_INLINE" in os.environ:
+        uri = params["textDocument"]["uri"]
+        reply(req, [{"uri": uri, "range": at} for at in occurrences(uri, "sum")])
     elif method == "textDocument/codeLens":
         reply(req, lenses(params["textDocument"]["uri"]))
     elif method == "codeLens/resolve":

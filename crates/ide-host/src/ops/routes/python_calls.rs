@@ -26,7 +26,11 @@ pub(super) fn call_at(text: &str, at: usize) -> Option<Call> {
         return None;
     }
     let src = Source::new(text, Lang::Python);
-    let literal = src.literal_around(at)?;
+    call_of(&src, src.literal_around(at)?)
+}
+
+/// The call whose path is the string at `literal`.
+fn call_of(src: &Source, literal: Range<usize>) -> Option<Call> {
     let b = src.bytes();
     let start = b[..literal.start].iter().rposition(|c| !is_word(*c)).map_or(0, |n| n + 1);
     let prefix = src.code[start..literal.start].to_ascii_lowercase();
@@ -49,7 +53,7 @@ pub(super) fn call_at(text: &str, at: usize) -> Option<Call> {
     };
     let quotes = if b[literal.clone()].starts_with(&[b[literal.start]; 3]) && literal.len() >= 6 { 3 } else { 1 };
     let bytes = literal.start + quotes..literal.end - quotes;
-    let path = path_of(text.get(bytes.clone())?, prefix.contains('f'))?;
+    let path = path_of(src.text.get(bytes.clone())?, prefix.contains('f'))?;
     let segments: Vec<String> = path.split('/').filter(|s| !s.is_empty()).map(str::to_owned).collect();
     let called = Called { slash: !segments.is_empty() && path.ends_with('/'), segments, open: false };
     Some(Call { method, called, bytes })
@@ -100,12 +104,28 @@ pub(super) fn answering(call: &Call, all: &[Endpoint]) -> Vec<Endpoint> {
     found.into_iter().filter(|(g, p, _)| (*g, *p) == best).map(|(_, _, e)| e.clone()).collect()
 }
 
-/// What a FastAPI function reads from a request besides its path: the query parameters (`name`, or `name=default`) and
-/// whether there is a JSON body. A parameter whose type says neither is left out.
-pub(super) fn inputs(src: &Source, open: usize, url: &str, known: &dyn Fn(&str) -> bool) -> (Vec<String>, bool) {
+/// A parameter that is read from the body.
+#[derive(Debug)]
+pub(super) struct Input {
+    pub name: String,
+    /// Its type, and that with its default.
+    pub kind: Range<usize>,
+    pub whole: Range<usize>,
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Inputs {
+    /// `name`, or `name=default`.
+    pub query: Vec<String>,
+    pub body: Vec<Input>,
+}
+
+/// What a FastAPI function reads from a request besides its path: the query parameters and the JSON body. A parameter
+/// whose type says neither is left out.
+pub(super) fn inputs(src: &Source, open: usize, url: &str, known: &dyn Fn(&str) -> bool) -> Inputs {
     const SIMPLE: &[&str] =
         &["str", "int", "float", "bool", "date", "datetime", "time", "timedelta", "UUID", "Decimal", "Literal"];
-    let (mut query, mut body) = (Vec::new(), false);
+    let (mut query, mut body) = (Vec::new(), Vec::new());
     for (name, range) in src.arguments(open) {
         let Some(name) = name else { continue };
         if url.contains(&format!("{{{name}}}")) {
@@ -116,8 +136,9 @@ pub(super) fn inputs(src: &Source, open: usize, url: &str, known: &dyn Fn(&str) 
             continue;
         }
         let (kind, default) = split_default(src, range.clone());
+        let input = Input { name: name.to_owned(), kind: kind.clone(), whole: range.clone() };
         if has("Body") {
-            body = true;
+            body.push(input);
             continue;
         }
         let kind = src.code[kind].trim();
@@ -141,10 +162,12 @@ pub(super) fn inputs(src: &Source, open: usize, url: &str, known: &dyn Fn(&str) 
             }
         } else {
             let of = types.get(usize::from(list));
-            body |= of.is_some_and(|t| known(t) || matches!(*t, "dict" | "Dict"));
+            if of.is_some_and(|t| known(t) || matches!(*t, "dict" | "Dict")) {
+                body.push(input);
+            }
         }
     }
-    (query, body)
+    Inputs { query, body }
 }
 
 fn encoded(text: &str) -> String {
@@ -152,7 +175,7 @@ fn encoded(text: &str) -> String {
 }
 
 /// `int = 5`: where the type and the default are.
-fn split_default(src: &Source, range: Range<usize>) -> (Range<usize>, Option<Range<usize>>) {
+pub(super) fn split_default(src: &Source, range: Range<usize>) -> (Range<usize>, Option<Range<usize>>) {
     let b = src.bytes();
     let mut depth = 0i32;
     for i in range.clone() {
@@ -164,6 +187,67 @@ fn split_default(src: &Source, range: Range<usize>) -> (Range<usize>, Option<Ran
         }
     }
     (range, None)
+}
+
+/// A call of an endpoint, and the function it is in.
+pub(super) struct Caller {
+    pub name: String,
+    pub method: String,
+    pub url: String,
+    pub line: u32,
+    pub col: u32,
+    /// A part known only at run time has to be right for it.
+    pub guessed: bool,
+}
+
+/// The calls in `text` that `endpoint`, one of `all`, answers.
+pub(super) fn callers(text: &str, endpoint: &Endpoint, all: &[Endpoint]) -> Vec<Caller> {
+    let src = Source::new(text, Lang::Python);
+    let mut out = Vec::new();
+    for literal in src.literal_ranges() {
+        let Some(call) = call_of(&src, literal) else { continue };
+        let same = |e: &Endpoint| e.path == endpoint.path && e.line == endpoint.line && e.url == endpoint.url;
+        if !answering(&call, all).iter().any(same) {
+            continue;
+        }
+        let guessed = fit(&endpoint.url, &call.called).is_some_and(|f| f.guessed);
+        let (line, col) = src.position(call.bytes.start);
+        let url = text[call.bytes.clone()].to_owned();
+        out.push(Caller {
+            name: function_around(&src, call.bytes.start),
+            method: call.method,
+            url,
+            line,
+            col,
+            guessed,
+        });
+    }
+    out
+}
+
+/// `TestItems.test_one`: the function and the classes an offset is in.
+fn function_around(src: &Source, at: usize) -> String {
+    let code = &src.code[..at];
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let mut lines = code.rsplit('\n');
+    let mut least = lines.next().map_or(0, indent);
+    let mut names: Vec<&str> = Vec::new();
+    for line in lines.filter(|l| !l.trim().is_empty()) {
+        if least == 0 {
+            break;
+        }
+        // A line of brackets may stand further left than the statement it is in.
+        let (own, text) = (indent(line), line.trim_start());
+        if own >= least || text.starts_with([')', ']', '}']) {
+            continue;
+        }
+        let text = text.strip_prefix("async ").map_or(text, str::trim_start);
+        let Some(name) = text.strip_prefix("def ").or_else(|| text.strip_prefix("class ")) else { continue };
+        names.push(name.trim_start().split(|c: char| !is_word_char(c)).next().unwrap_or_default());
+        least = own;
+    }
+    names.reverse();
+    names.join(".")
 }
 
 #[cfg(test)]
@@ -227,14 +311,26 @@ mod tests {
     }
 
     #[test]
+    fn the_clients_of_a_route_are_its_calls_with_their_functions() {
+        let all = [endpoint("GET", "/items/{id}"), Endpoint { line: 9, ..endpoint("GET", "/items/recent") }];
+        let text = "client.get('/items/1')\r\n\r\nclass TestИмя:\r\n    async def test_one(self, client):\r\n        if client:\r\n            r = await client.get(\r\n                f'/items/{n}',\r\n            )\r\n        client.get('/items/recent')\r\n        client.post('/items/2')\r\n\r\ndef test_two(client):\r\n    assert client.get('/items/2?x=1')\r\n";
+        let found = callers(text, &all[0], &all);
+        let shown: Vec<_> = found.iter().map(|c| (c.name.as_str(), c.url.as_str(), c.line, c.col)).collect();
+        assert_eq!(
+            shown,
+            [("", "/items/1", 0, 12), ("TestИмя.test_one", "/items/{n}", 6, 18), ("test_two", "/items/2?x=1", 12, 23)]
+        );
+    }
+
+    #[test]
     fn a_function_s_parameters_make_its_request() {
         let text = "def read(id: int, q: str, limit: int = 10, name: str = \"a b\", on: bool = True, no: str | None = None, page: Annotated[int, Query(ge=1)] = 1, item: Item, db: Session = Depends(get_db), agent: str = Header(), *, who: CurrentUser): ...";
         let src = Source::new(text, Lang::Python);
         let open = text.find('(').unwrap();
-        let (query, body) = inputs(&src, open, "/items/{id}", &|t| t == "Item");
+        let Inputs { query, body } = inputs(&src, open, "/items/{id}", &|t| t == "Item");
         assert_eq!(query, ["q", "limit=10", "name=a+b", "on=true", "page=1"]);
-        assert!(body);
-        assert_eq!(inputs(&src, open, "/", &|_| false).0[0], "id");
-        assert!(!inputs(&src, open, "/", &|_| false).1);
+        assert_eq!(body.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["item"]);
+        assert_eq!(inputs(&src, open, "/", &|_| false).query[0], "id");
+        assert!(inputs(&src, open, "/", &|_| false).body.is_empty());
     }
 }

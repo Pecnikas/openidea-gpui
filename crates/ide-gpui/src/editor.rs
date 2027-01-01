@@ -1959,6 +1959,11 @@ impl DocView {
         if crate::headersource::applies(&self.path) {
             return self.related_symbol(window, cx);
         }
+        // A gRPC method in Kotlin, or the call it serves.
+        let served = self.decor.marks.rpc_at(self.state.read(cx).cursor_position().line);
+        if !served.is_empty() {
+            return crate::koin::go_to(self, served, cx);
+        }
         if matches!(self.language.as_str(), "go" | "proto") {
             return self.go_related(window, cx);
         }
@@ -5592,6 +5597,8 @@ impl Render for DocView {
                         .min_h_0()
                         .flex()
                         .flex_row()
+                        .relative()
+                        .child(crate::swipe::layer(&self.state))
                         .children(crate::blame::Blame::strip(&self.blame, cx))
                         .child(
                             div()

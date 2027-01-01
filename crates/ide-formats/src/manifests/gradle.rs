@@ -1,48 +1,18 @@
-//! Gradle build scripts in Kotlin and Groovy: what is declared in `dependencies`, `plugins` and `repositories`.
-//!
-//! The Kotlin grammar colours the rest of a `.gradle.kts`, but it takes the words of Gradle's own language for any call:
-//! blocks, tasks and infix words get the colour of a function here. Groovy has no grammar here, so a `.gradle` is coloured
-//! whole. Both look the same, at once and without a language server.
+//! Gradle build scripts in Groovy, as IntelliJ IDEA colours them: properties and strings stand out, calls don't. Groovy
+//! has no grammar here, so a `.gradle` is coloured whole. What a string says by its place, such as the coordinates of a
+//! dependency, is shared with [`super::gradle_kotlin`].
 
+use super::gradle_words::PROJECT_PROPERTIES;
 use super::{Paints, Role, versions};
 use crate::value::Span;
 
 /// An open bracket and the word before it.
-struct Open<'t> {
-    brace: bool,
-    of: &'t str,
+pub(super) struct Open<'t> {
+    pub brace: bool,
+    pub of: &'t str,
     /// The commas so far.
-    commas: usize,
+    pub commas: usize,
 }
-
-/// Before a bracket in Kotlin these are no calls.
-const KOTLIN_KEYWORDS: &[&str] = &[
-    "as",
-    "by",
-    "catch",
-    "class",
-    "constructor",
-    "do",
-    "else",
-    "finally",
-    "for",
-    "fun",
-    "if",
-    "import",
-    "in",
-    "init",
-    "is",
-    "object",
-    "return",
-    "super",
-    "this",
-    "throw",
-    "try",
-    "val",
-    "var",
-    "when",
-    "while",
-];
 
 /// What takes the name of a task, a source set or a configuration.
 const NAMED: &[&str] = &[
@@ -64,7 +34,7 @@ fn holds_version(label: &str) -> bool {
 }
 
 /// The length of the type arguments `rest` starts with: `<Copy>`.
-fn type_arguments(rest: &str) -> usize {
+pub(super) fn type_arguments(rest: &str) -> usize {
     let named = |c: char| is_word(c) || matches!(c, '<' | '>' | '.' | ',' | ' ' | '*' | '?');
     let end = rest.find(|c| !named(c)).unwrap_or(rest.len());
     if rest.starts_with('<') && rest[..end].trim_end().ends_with('>') { end } else { 0 }
@@ -120,24 +90,32 @@ const KEYWORDS: &[&str] = &[
     "while",
 ];
 
-fn is_word(c: char) -> bool {
+pub(super) fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
-/// What a configuration is for, by the endings Gradle's plugins give them: `debugImplementation`, `testFixturesApi`.
-fn scope(name: &str) -> Role {
-    let lower = name.to_ascii_lowercase();
-    if lower.contains("test") {
-        Role::ScopeTest
-    } else if lower.ends_with("api") {
-        Role::ScopeApi
-    } else {
-        Role::Scope
-    }
+/// A string with its quotes.
+pub(super) struct Quoted {
+    /// Of the contents.
+    pub start: usize,
+    pub end: usize,
+    /// With the quotes that are there.
+    pub len: usize,
+    /// Whether `$` starts a template.
+    pub templates: bool,
 }
 
-/// The string at the start of `rest`: how long its quotes are, where its contents end, and whether `$` is a template.
-fn string(rest: &str, groovy: bool) -> (usize, usize, bool) {
+/// The string at the start of `rest`.
+pub(super) fn string(rest: &str, groovy: bool) -> Quoted {
+    let (quotes, end, templates) = quoted(rest, groovy);
+    // A line end or the end of the text may be where the quote should be.
+    let closed = rest[end..].starts_with(rest.as_bytes()[0] as char);
+    let len = if closed { (end + quotes).min(rest.len()) } else { end };
+    Quoted { start: quotes.min(end), end, len, templates }
+}
+
+/// How long the quotes are, where the contents end, and whether `$` is a template.
+fn quoted(rest: &str, groovy: bool) -> (usize, usize, bool) {
     /// A template that is never closed is not looked for further than this.
     const MAX: usize = 1000;
     let quote = rest.as_bytes()[0];
@@ -171,7 +149,7 @@ fn string(rest: &str, groovy: bool) -> (usize, usize, bool) {
 }
 
 /// The templates of a string: `$name`, `${…}`.
-fn templates(text: &str, span: Span) -> Vec<Span> {
+pub(super) fn templates(text: &str, span: Span) -> Vec<Span> {
     let (mut out, mut at) = (Vec::new(), span.start);
     while let Some(dollar) = text[at..span.end].find('$').map(|n| at + n) {
         let rest = &text[dollar + 1..span.end];
@@ -189,7 +167,7 @@ fn templates(text: &str, span: Span) -> Vec<Span> {
 }
 
 /// Lays `parts` over `span` and fills what is between them with plain text, and with `templates`.
-fn whole_string(span: Span, parts: Paints, templates: &[Span], out: &mut Paints) {
+pub(super) fn whole_string(span: Span, parts: Paints, templates: &[Span], out: &mut Paints) {
     let mut all: Paints = templates.iter().map(|t| (t.clone(), Role::Variable)).collect();
     for (part, role) in parts {
         let mut from = part.start;
@@ -213,10 +191,9 @@ fn whole_string(span: Span, parts: Paints, templates: &[Span], out: &mut Paints)
     out.push((at..span.end, Role::Text));
 }
 
-/// Whether a call or a string ends right before the word after `before`.
-fn closes_call(before: &str) -> bool {
-    before.len() > before.trim_end_matches([' ', '\t']).len()
-        && before.trim_end_matches([' ', '\t']).ends_with([')', '"', '\''])
+/// Whether `after` a word is the `=` that assigns to it.
+pub(super) fn assigns(after: &str) -> bool {
+    after.starts_with('=') && !after.starts_with("==")
 }
 
 /// Whether the word after `before` is a part of `libs.ktor.client`.
@@ -227,7 +204,7 @@ fn path_of_catalog(before: &str) -> bool {
 }
 
 /// What a string says by where it is.
-fn contents(text: &str, span: Span, open: &[Open<'_>], word: &str, label: &str) -> Paints {
+pub(super) fn contents(text: &str, span: Span, open: &[Open<'_>], word: &str, label: &str) -> Paints {
     let (value, start) = (&text[span.clone()], span.start);
     let mut out = Vec::new();
     let within = |names: &[&str]| open.iter().rev().take(32).any(|o| o.brace && names.contains(&o.of));
@@ -247,6 +224,8 @@ fn contents(text: &str, span: Span, open: &[Open<'_>], word: &str, label: &str) 
             return out;
         }
         "path" if call == "project" => return only(Role::Source),
+        // That of a task is a word for people.
+        "group" | "groupId" if declares || open.is_empty() => return only(Role::Group),
         "group" | "because" => return out,
         _ => {}
     }
@@ -261,8 +240,8 @@ fn contents(text: &str, span: Span, open: &[Open<'_>], word: &str, label: &str) 
         },
         _ if NAMED.contains(&call) && !value.contains([' ', '/']) => return only(Role::Package),
         "version" | "strictly" | "prefer" | "require" | "reject" => versions::range(value, start, &mut out),
-        "id" | "kotlin" if within(&["plugins", "dependencies"]) => return only(Role::Package),
-        "plugin" => return only(Role::Package),
+        "id" | "kotlin" if within(&["plugins", "dependencies"]) => versions::plugin(value, start, &mut out),
+        "plugin" => versions::plugin(value, start, &mut out),
         "project" | "include" | "includeBuild" | "includeFlat" => return only(Role::Source),
         "because" => {}
         _ if value.contains("://") && within(&["repositories", "maven", "ivy"]) => return only(Role::Source),
@@ -272,7 +251,8 @@ fn contents(text: &str, span: Span, open: &[Open<'_>], word: &str, label: &str) 
     out
 }
 
-pub(super) fn paint(text: &str, groovy: bool, out: &mut Paints) {
+/// The script is read word by word; `open` tells which call or block a string is in.
+pub(super) fn paint(text: &str, out: &mut Paints) {
     let bytes = text.as_bytes();
     let mut open: Vec<Open<'_>> = Vec::new();
     // The last word outside of inner brackets, and the one before the `:` or `=` of a named argument.
@@ -286,7 +266,7 @@ pub(super) fn paint(text: &str, groovy: bool, out: &mut Paints) {
         let len = match c {
             '\n' | ';' => {
                 (first, label) = (true, "");
-                // `implementation(…)` can go on, `version` and `id` of a line before don't matter to the next one.
+                // A call in brackets can go on, a word of the line before doesn't matter to the next one.
                 if open.last().is_none_or(|o| o.brace) {
                     word = "";
                 }
@@ -296,40 +276,20 @@ pub(super) fn paint(text: &str, groovy: bool, out: &mut Paints) {
                 first = was_first;
                 c.len_utf8()
             }
-            '/' if rest.starts_with("//") => {
-                let len = rest.lines().next().unwrap_or_default().len();
-                if groovy {
-                    out.push((at..at + len, Role::Comment));
-                }
-                len
-            }
-            '/' if rest.starts_with("/*") => {
-                let len = rest[2..].find("*/").map_or(rest.len(), |end| end + 4);
-                if groovy {
-                    out.push((at..at + len, Role::Comment));
-                }
+            '/' if rest.starts_with("//") || rest.starts_with("/*") => {
+                let len = comment(rest);
                 first = was_first;
+                out.push((at..at + len, Role::Comment));
                 len
             }
             '"' | '\'' => {
-                let (quotes, end, has_templates) = string(rest, groovy);
-                let span = at + quotes.min(end)..at + end;
-                let len = (end + quotes).min(rest.len());
-                // A line end or the end of the text may be where the quote should be.
-                let len = if rest[end..].starts_with(c) { len } else { end };
+                let found = string(rest, true);
+                let span = at + found.start..at + found.end;
                 let parts = contents(text, span.clone(), &open, word, label);
-                let templates = if has_templates { templates(text, span.clone()) } else { Vec::new() };
-                if groovy {
-                    whole_string(at..at + len, parts, &templates, out);
-                } else {
-                    // Templates are the grammar's.
-                    let mut own = Vec::new();
-                    whole_string(span, parts.clone(), &templates, &mut own);
-                    own.retain(|(s, role)| *role != Role::Variable && parts.iter().any(|(p, _)| p.contains(&s.start)));
-                    out.append(&mut own);
-                }
+                let templates = if found.templates { templates(text, span) } else { Vec::new() };
+                whole_string(at..at + found.len, parts, &templates, out);
                 label = "";
-                len
+                found.len
             }
             '(' | '[' | '{' => {
                 open.push(Open { brace: c == '{', of: word, commas: 0 });
@@ -360,33 +320,25 @@ pub(super) fn paint(text: &str, groovy: bool, out: &mut Paints) {
                 let name = &rest[..len];
                 let after = rest[len..].trim_start_matches([' ', '\t']);
                 let member = text[..at].ends_with('.');
-                let declares =
-                    matches!(open.last(), Some(o) if o.brace && matches!(o.of, "dependencies" | "constraints"));
-                // `register<Copy>("…")`
-                let generic = after[type_arguments(after)..].trim_start_matches([' ', '\t']);
-                let opens = generic.starts_with(['(', '{']);
-                let calls = after.starts_with(['(', '"', '\''])
-                    || after.len() < rest.len() - len && after.starts_with(|c: char| c.is_alphabetic());
-                let keyword = groovy && !member && KEYWORDS.contains(&name);
+                let keyword = !member && KEYWORDS.contains(&name);
                 let role = if keyword {
                     Some(Role::Keyword)
-                } else if declares && was_first && calls && !matches!(name, "val" | "var" | "for" | "if" | "else") {
-                    Some(scope(name))
-                } else if !member && matches!(name, "version" | "apply") && closes_call(&text[..at]) {
-                    // `id("…") version "…" apply false`
-                    Some(Role::Scope)
-                } else if member && path_of_catalog(&text[..at]) && groovy {
-                    Some(Role::Package)
-                } else if !groovy {
-                    // A type with brackets is a constructor, and a name after `fun` is declared.
-                    let call = opens && c.is_lowercase() && !KOTLIN_KEYWORDS.contains(&name) && word != "fun";
-                    call.then_some(Role::Scope)
+                } else if c == '@' {
+                    Some(Role::Annotation)
                 } else if c.is_ascii_digit() {
                     Some(Role::Version)
-                } else if c == '@' {
-                    Some(Role::ScopeTest)
-                } else if opens || was_first && calls && !after.starts_with("instanceof") {
-                    Some(Role::Scope)
+                } else if after.starts_with(':')
+                    && !after.starts_with("::")
+                    && open.last().is_none_or(|o| !o.brace || !was_first)
+                {
+                    // The key of a map, or of a call's named arguments.
+                    Some(Role::Text)
+                } else if assigns(after) && (member || was_first) || member && path_of_catalog(&text[..at]) {
+                    Some(Role::Field)
+                } else if member && after.starts_with('(') && word.starts_with(char::is_uppercase) {
+                    Some(Role::Static)
+                } else if !member && after.starts_with('.') && PROJECT_PROPERTIES.binary_search(&name).is_ok() {
+                    Some(Role::Field)
                 } else {
                     None
                 };
@@ -394,12 +346,18 @@ pub(super) fn paint(text: &str, groovy: bool, out: &mut Paints) {
                 if !keyword {
                     word = name;
                 }
-                // The types are no words of their own: `register` is what the bracket after them belongs to.
-                let types = type_arguments(after);
-                if opens && types > 0 { rest.len() - after.len() + types } else { len }
+                len
             }
             _ => c.len_utf8(),
         };
         at += len;
     }
+}
+
+/// The length of the comment that `rest` starts with.
+pub(super) fn comment(rest: &str) -> usize {
+    if rest.starts_with("//") {
+        return rest.lines().next().unwrap_or_default().len();
+    }
+    rest[2..].find("*/").map_or(rest.len(), |end| end + 4)
 }

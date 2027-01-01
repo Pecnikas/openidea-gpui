@@ -408,7 +408,8 @@ fn attach_cfml_scripts(
     }
 }
 
-fn insert_by_range(items: &mut Vec<OutlineItem>, decl: OutlineItem) {
+/// Puts `decl` into the innermost of `items` that covers it.
+pub fn insert_by_range(items: &mut Vec<OutlineItem>, decl: OutlineItem) {
     let encloses = |outer: &ide_core::Range, inner: &ide_core::Range| {
         (outer.start.line, outer.start.col) <= (inner.start.line, inner.start.col)
             && (inner.end.line, inner.end.col) <= (outer.end.line, outer.end.col)
