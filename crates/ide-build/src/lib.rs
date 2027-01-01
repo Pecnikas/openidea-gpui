@@ -526,15 +526,18 @@ pub fn affects_build(rel: &Path) -> bool {
 #[cfg(test)]
 pub(crate) fn working_javac() -> Option<std::path::PathBuf> {
     let exe = if cfg!(windows) { "javac.exe" } else { "javac" };
-    let javac =
-        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(exe)).find(|p| p.is_file()))?;
+    let on_path = std::env::var_os("PATH").unwrap_or_default();
+    let Some(javac) = std::env::split_paths(&on_path).map(|d| d.join(exe)).find(|p| p.is_file()) else {
+        ide_core::needs::skipped("jdk", "javac is not on PATH");
+        return None;
+    };
     let out = std::process::Command::new(&javac).arg("-version").env_remove("JAVA_TOOL_OPTIONS").output().ok()?;
     // JDK 8 prints the version on stderr, later ones on stdout.
     let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
     let version =
         text.lines().any(|l| l.strip_prefix("javac ").is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit())));
     if !(out.status.success() && version) {
-        eprintln!("skipped: needs a JDK's javac on PATH, {} is not one", javac.display());
+        ide_core::needs::skipped("jdk", &format!("{} is not a JDK's javac", javac.display()));
         return None;
     }
     Some(javac)

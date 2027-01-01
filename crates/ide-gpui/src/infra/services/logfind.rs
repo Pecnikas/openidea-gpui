@@ -2,7 +2,7 @@
 
 use super::ServicesPanel;
 use crate::edit::find::icon_button;
-use crate::ui::quick::QuickClose;
+use crate::navigate::quick::QuickClose;
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::*;

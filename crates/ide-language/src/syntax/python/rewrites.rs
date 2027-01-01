@@ -1,5 +1,4 @@
-//! PyCharm's Python rewrites at the caret, as the web version's `semantic/python/{collections,deMorgan,conditional,
-//! splitIf,dictForm,lambdaToFunction,flipComparison}.ts`: converting a literal between list, tuple and set,
+//! PyCharm's Python rewrites at the caret: converting a literal between list, tuple and set,
 //! De Morgan's laws, a conditional expression as if/else, splitting and joining an `if`, a dict literal
 //! as `dict()` and back, a lambda as a function, and flipping a comparison.
 
