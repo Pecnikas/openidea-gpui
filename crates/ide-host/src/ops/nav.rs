@@ -1,4 +1,5 @@
 use super::pydantic_fields::{PydanticFieldAt, check as pydantic_check, field_at as pydantic_field_at};
+use super::pytest_fixture_types::{FixtureTypes, fixture_types};
 use super::pytest_fixtures::{
     PytestFixtureAt, PytestFixtureRename, PytestFixtureTarget, PytestFixtureUsages, PytestMarker, fixture_at,
     fixture_target, fixture_usages, markers as pytest_markers, rename_fixture,
@@ -883,6 +884,20 @@ pub async fn nav_pytest_fixtures(host: &Host, window: &str, doc: DocId, pos: Pos
     .await
 }
 
+/// Add Fixture Types: the types of the fixtures that the test or fixture at `at` asks for without one, and their imports.
+#[command(trust = always)]
+pub async fn nav_pytest_fixture_types(
+    host: &Host,
+    window: &str,
+    path: IpcPath,
+    text: String,
+    at: u32,
+) -> IdeResult<Option<FixtureTypes>> {
+    let project = host.project(window)?;
+    let syntax = host.syntax();
+    blocking(move || Ok(fixture_types(&project, &syntax, &path, &text, at as usize))).await
+}
+
 /// The pytest markers the project registers, for completion after `pytest.mark.`.
 #[command(trust = always)]
 pub async fn nav_pytest_markers(host: &Host, window: &str) -> IdeResult<Vec<PytestMarker>> {
@@ -1084,6 +1099,7 @@ ide_command::domain!(
     nav_pytest_fixture_target,
     nav_pytest_fixture_usages,
     nav_pytest_fixtures, nav_pytest_markers,
+    nav_pytest_fixture_types,
     nav_python_file_classes,
     nav_python_library_classes,
     nav_python_library_imports,

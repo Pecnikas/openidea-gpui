@@ -148,7 +148,9 @@ Ruff 只为位于 Ruff 配置之下的文件启动：`ruff.toml`、`.ruff.toml`�
 
 也可以在 **运行 › 编辑配置…** 中新建 **Python**（脚本或模块）、**pytest** 和 **Django 测试** 配置。详见[运行配置](/zh/guide/run)和[测试](/zh/guide/testing)。
 
-在测试中，fixture 名称可在参数、`usefixtures("…")` 和 `getfixturevalue("…")` 中补全，**转到声明**、**查找用法** 和 **重命名** 遵循 pytest 自身的规则：测试所在的类及其外层类、模块、上级的 `conftest.py`、`pytest_plugins`、已安装的插件（`mocker`、pytest-django 的 `client`）以及 pytest 本身。在 `pytest.mark.` 之后，可补全 pytest 配置中或 `conftest.py` 里用 `addinivalue_line("markers", …)` 注册的标记。
+在测试中，fixture 名称可在参数、`usefixtures("…")` 和 `getfixturevalue("…")` 中补全，**转到声明**、**查找用法** 和 **重命名** 遵循 pytest 自身的规则：测试所在的类及其外层类、模块、上级的 `conftest.py`、`pytest_plugins`、已安装的插件（`mocker`、pytest-django 的 `client`）以及 pytest 本身。在测试或 fixture 的函数头上按 Alt+Enter 选择 **Add fixture types for function '…'**，会为参数加上 pytest 传入的 fixture 的类型并添加导入，语言服务器便能补全和检查它们：`def test_read(client)` 变为 `def test_read(client: TestClient)`。类型取自 fixture 的返回注解（去掉外层的生成器），否则取它返回或 yield 的类。类型未知或无法导入的 fixture（例如在 `conftest.py` 中定义的类）保持不变。
+
+在 `pytest.mark.` 之后，可补全 pytest 配置中或 `conftest.py` 里用 `addinivalue_line("markers", …)` 注册的标记。
 
 | 操作           | macOS | Windows / Linux  |
 | -------------- | ----- | ---------------- |
@@ -182,6 +184,19 @@ Python 调试使用 debugpy。开始调试时如果缺少 debugpy，OpenIDEA 会
 
 - **设置 › 构建、执行、部署 › Python 调试器**：**调试时自动附加到子进程** 和 **兼容 Gevent**。
 - **设置 › 构建、执行、部署 › 调试器 › 单步执行**：**不要步入库脚本**（即 debugpy 的 `justMyCode`）。
+
+### 数组、DataFrame 和张量
+
+程序暂停时，**变量** 中的 NumPy 数组、pandas 和 polars 的 DataFrame 与 Series 以及 PyTorch 张量会在类型旁显示形状和元素类型，例如 `ndarray (3, 4) float64` 或 `Tensor (32, 3, 224, 224) float32 cuda:0 grad`。
+
+点击该值旁的 **View as Table**，或在它的右键菜单、监视的右键菜单以及“查找操作”中选择，会在编辑器标签页中打开表格：
+
+- 只从程序读取显示的部分：每次 200 行、100 列，用 **上一页** 和 **下一页** 查看其余部分。GPU 上的张量逐部分复制到内存。
+- 行和列从 0 开始计数。DataFrame 显示列名；索引显示为第一列，除非它只是行号。
+- 超过两维的值显示最后两维。在 **Slice** 中输入其他维度的索引，例如 `0, 3, :, :` 或 `-1`，然后按 Enter。
+- 标签页跟随程序：下次暂停时在选中的帧里重新读取同一部分。程序运行时和结束后保留上次暂停时的值。
+
+稀疏张量没有表格视图。
 
 断点、单步和调试工具窗口的用法见[调试](/zh/guide/debugging)。
 

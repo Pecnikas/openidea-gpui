@@ -40,6 +40,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+mod arrays;
 mod coroutines;
 mod deadlocks;
 mod dotnettests;
@@ -57,6 +58,7 @@ mod typesource;
 mod xcode;
 pub(crate) use xcode::translated as xcode_reason;
 
+pub use arrays::{ArrayView, tab_key as array_tab_key};
 pub use evaluate::{EvaluateBox, open_evaluate};
 pub use memory::{Dump, DumpThread, Memory, StackLine, find_source, parse_dump, size, stack_line};
 
@@ -109,6 +111,7 @@ actions!(
         MoveWatchDown,
         MarkObject,
         PinToTop,
+        ViewAsTable,
         ReloadChangedClasses
     ]
 );
@@ -150,6 +153,8 @@ pub struct Node {
     pub variable: Option<String>,
     pub evaluate_name: Option<String>,
     pub read_only: bool,
+    /// `(3, 4) float64` of a Python array; empty when it has none, `None` before it was asked for.
+    pub shape: Option<String>,
 }
 
 impl Node {
@@ -165,6 +170,7 @@ impl Node {
             evaluate_name: v.evaluate_name,
             read_only: v.read_only,
             variable: None,
+            shape: None,
         }
     }
 
@@ -180,6 +186,7 @@ impl Node {
             variable: None,
             evaluate_name: None,
             read_only: true,
+            shape: None,
         }
     }
 
@@ -610,6 +617,7 @@ const EDIT_INLINE: usize = 33;
 const REMOVE_INLINE: usize = 34;
 const SET_NEXT: usize = 35;
 const PIN: usize = 36;
+const VIEW_TABLE: usize = 37;
 const TARGET: usize = 100;
 
 /// How many of the first scopes hold the frame's own variables, opened at a stop and shown at the line ends: the
@@ -1302,6 +1310,8 @@ impl Debugger {
                     Err(e) => s.say(Kind::Err, &format!("{}\n", e.message)),
                 }
                 s.watches = watches.unwrap_or_default();
+                this.fetch_shapes(cx);
+                let s = this.session_mut(id);
                 for scope in 0..local_scopes(&s.scopes) {
                     this.toggle_node(vec![scope], cx);
                 }
@@ -1476,6 +1486,7 @@ impl Debugger {
                         node.children = Some(children);
                     }
                     this.fetch_threads(id, epoch, cx);
+                    this.fetch_shapes(cx);
                     this.sync_values(cx);
                     cx.notify();
                 })
@@ -2416,6 +2427,11 @@ impl Debugger {
                 }
             }
             JUMP_SOURCE => self.show_execution_point(cx),
+            VIEW_TABLE => {
+                if let Some((_, menu)) = &menu {
+                    self.view_as_table(menu, cx);
+                }
+            }
             PIN => {
                 if let Some((_, DbgMenu::Variable(path))) = menu {
                     self.toggle_pin(&path, cx);
@@ -4493,6 +4509,9 @@ impl Render for DebugPanel {
                     })
                     .collect();
             }
+            if d.table_expression(&which).is_some() {
+                rows.splice(0..0, [Row::item(VIEW_TABLE, "View as Table"), Row::Sep]);
+            }
             rows.extend(d.mark_rows(&which).into_iter().flatten());
             if let DbgMenu::Variable(path) = &which
                 && let Some(pinned) = d.is_pinned(path)
@@ -4921,7 +4940,7 @@ impl Render for DebugPanel {
         let selected_var = self.debugger.read(cx).selected_var().map(<[usize]>::to_vec);
         let var_rows = variables.into_iter().enumerate().map(|(i, row)| {
             let debugger = self.debugger.clone();
-            let VarRow { path, depth, name, value, mark, type_name, expandable, open, pinned } = row;
+            let VarRow { path, depth, name, value, mark, type_name, expandable, open, pinned, table } = row;
             let selected = selected_var.as_ref() == Some(&path);
             div()
                 .id(("dbg-var", i))
@@ -4958,6 +4977,22 @@ impl Render for DebugPanel {
                         .child(format!("[{mark}]"))
                 }))
                 .child(div().flex_1().min_w_0().truncate().text_color(theme.muted_foreground).child(value))
+                .when(table, |d| {
+                    let (debugger, path) = (debugger.clone(), path.clone());
+                    d.child(
+                        div()
+                            .id(("dbg-var-table", i))
+                            .debug_selector(move || format!("dbg-var-table-{i}"))
+                            .flex_none()
+                            .text_color(p.accent)
+                            .hover(|s| s.underline())
+                            .child(crate::locale::text("View as Table"))
+                            .on_click(move |_, _, cx| {
+                                cx.stop_propagation();
+                                debugger.update(cx, |d, cx| d.view_as_table(&DbgMenu::Variable(path.clone()), cx))
+                            }),
+                    )
+                })
                 .children(type_name.map(|t| {
                     div()
                         .debug_selector(move || format!("dbg-var-type-{i}"))
@@ -5321,6 +5356,9 @@ impl Render for DebugPanel {
             .on_action(cx.listener(|this, _: &MoveWatchUp, _, cx| {
                 this.debugger.update(cx, |d, cx| d.move_selected_watch(-1, cx))
             }))
+            .on_action(cx.listener(|this, _: &ViewAsTable, _, cx| {
+                this.debugger.update(cx, |d, cx| d.view_selected_as_table(cx))
+            }))
             .on_action(cx.listener(|this, _: &MarkObject, _, cx| this.debugger.update(cx, |d, cx| d.mark_selected(cx))))
             .on_action(
                 cx.listener(|this, _: &PinToTop, _, cx| this.debugger.update(cx, |d, cx| d.toggle_selected_pin(cx))),
@@ -5354,6 +5392,8 @@ pub struct VarRow {
     pub open: bool,
     /// Pin to Top put it first in its object.
     pub pinned: bool,
+    /// An array or a data frame: View as Table opens it.
+    pub table: bool,
 }
 
 impl Debugger {
@@ -5369,9 +5409,10 @@ impl Debugger {
                     name: n.name.clone(),
                     value: n.value.clone(),
                     mark: s.mark(&n.value, n.type_name.as_deref()).map(str::to_owned),
-                    type_name: n.type_name.as_deref().map(crate::dbgdata::short_type),
+                    type_name: n.shaped_type(),
                     expandable: n.reference > 0,
                     open: n.open,
+                    table: n.shape.as_deref().is_some_and(|s| !s.is_empty()),
                 })
                 .collect()
         })
