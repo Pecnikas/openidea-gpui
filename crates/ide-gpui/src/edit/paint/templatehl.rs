@@ -1355,7 +1355,7 @@ mod tests {
     #[test]
     fn a_wide_space_in_an_http_request_line() {
         for space in ['\u{a0}', '\u{3000}'] {
-            let text = format!("GET http://x.y/a{space}HTTP/1.1\n\nGET http://x.y/b{space}c\n");
+            let text = format!("GET http://x.y/a{space}HTTP/1.1\n###\nGET http://x.y/b{space}c\n");
             let tokens = named(http, &text);
             has(&tokens, "http://x.y/a", "link_uri");
             has(&tokens, "HTTP/1.1", "keyword");
