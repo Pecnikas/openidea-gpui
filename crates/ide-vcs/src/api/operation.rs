@@ -14,8 +14,6 @@ use ide_core::{CancellationToken, IdeResult};
 use std::path::{Path, PathBuf};
 
 impl Repo {
-    // ---- in-progress operations, history rewriting, tags ----
-
     /// Continues the merge / rebase / cherry-pick / revert in progress; fails while
     /// conflicts are unresolved.
     pub fn continue_operation(&self, cancel: &CancellationToken, on_output: &dyn Fn(String)) -> IdeResult<()> {

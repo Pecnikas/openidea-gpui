@@ -221,7 +221,7 @@ pub fn plugin_repositories(settings: &str) -> Vec<String> {
     let mut found: Vec<(usize, String)> = Vec::new();
     for (name, address) in [
         ("gradlePluginPortal", PLUGIN_PORTAL),
-        ("mavenCentral", "https://repo1.maven.org/maven2"),
+        ("mavenCentral", super::maven::CENTRAL),
         ("google", "https://dl.google.com/dl/android/maven2"),
     ] {
         found.extend(words(settings, &code, block.clone(), name).map(|at| (at, address.to_owned())));

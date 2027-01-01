@@ -20,7 +20,8 @@ pub fn wrap(abbreviation: &str, text: &str, syntax: &str) -> Option<String> {
 /// Whether every tag in `text` is opened and closed there. Names in capitals are components, never void elements.
 fn balanced(text: &str) -> bool {
     static TAG: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"<!--(?s:.*?)-->|<(/?)([A-Za-z][\w:.-]*)(?:[^>"']|"[^"]*"|'[^']*')*?(/?)>"#).unwrap()
+        Regex::new(r#"<!--(?s:.*?)-->|<(/?)([A-Za-z][\w:.-]*)(?:[^>"']|"[^"]*"|'[^']*')*?(/?)>"#)
+            .expect("a valid pattern")
     });
     let mut open: Vec<&str> = Vec::new();
     for c in TAG.captures_iter(text) {
@@ -41,8 +42,8 @@ fn balanced(text: &str) -> bool {
 /// code, a script or a style. `whole`: nothing is selected, so `range` must not have only one tag of an element or of a
 /// template block either.
 pub fn syntax(language: &str, text: &str, range: Range<usize>, whole: bool) -> Option<&'static str> {
-    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{(?s:.*?)(?:\}\}|$)").unwrap());
-    static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{(?:[#:/]|%)").unwrap());
+    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{(?s:.*?)(?:\}\}|$)").expect("a valid pattern"));
+    static BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{(?:[#:/]|%)").expect("a valid pattern"));
     if ide_edit::jsxtags::is_jsx(language) {
         return ide_edit::jsxtags::is_part(language, text, range).then_some("jsx");
     }
@@ -103,7 +104,7 @@ mod tests {
     #[test]
     fn the_text_is_not_read_as_a_snippet() {
         let text = "${1:x} \\ $y";
-        assert_eq!(ide_edit::snippet::parse(&html("p", text).unwrap()).text, format!("<p>{text}</p>"));
+        assert_eq!(crate::edit::snippets::snippet::parse(&html("p", text).unwrap()).text, format!("<p>{text}</p>"));
     }
 
     #[test]

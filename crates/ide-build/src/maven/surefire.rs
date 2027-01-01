@@ -297,7 +297,7 @@ mod tests {
         );
         let config = surefire_config(root, &cache, &model(root), root, Some(&repo)).unwrap();
         assert_eq!(config.arg_line, [agent]);
-        // Without a known repository the expression resolves to nothing, as before.
+        // Without a known repository the expression resolves to nothing.
         let config = surefire_config(root, &cache, &model(root), root, None).unwrap();
         assert_eq!(config.arg_line, ["-javaagent:/org/aspectj/aspectjweaver/1.9.9.1/aspectjweaver-1.9.9.1.jar"]);
     }

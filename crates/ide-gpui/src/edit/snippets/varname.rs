@@ -90,8 +90,9 @@ fn uses_name(expr: &str, name: &str, language: &str) -> bool {
     if c_family(language) {
         return stands_in(expr, name, language);
     }
-    let string = STRING
-        .get_or_init(|| Regex::new(r#"(?s)`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\[^\n])*"|'(?:[^'\\]|\\[^\n])*'"#).unwrap());
+    let string = STRING.get_or_init(|| {
+        Regex::new(r#"(?s)`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\[^\n])*"|'(?:[^'\\]|\\[^\n])*'"#).expect("a valid pattern")
+    });
     // Strings that may interpolate the name; one with quotes inside its braces comes in pieces.
     let interpolates = |s: &str| {
         let kind = if is_ts(language) { s.starts_with('`') } else { matches!(language, "python" | "csharp") };
@@ -100,11 +101,11 @@ fn uses_name(expr: &str, name: &str, language: &str) -> bool {
     let interpolated: Vec<&str> = string.find_iter(expr).map(|m| m.as_str()).filter(|s| interpolates(s)).collect();
     let mut code = string.replace_all(expr, "\"\"").into_owned();
     if is_ts(language) || language == "csharp" {
-        let keys = KEYS.get_or_init(|| Regex::new(r"([{(,]\s*)[\w$]+(\s*:)([^:]|$)").unwrap());
+        let keys = KEYS.get_or_init(|| Regex::new(r"([{(,]\s*)[\w$]+(\s*:)([^:]|$)").expect("a valid pattern"));
         code = keys.replace_all(&code, "$1$2$3").into_owned();
     }
     if language == "python" {
-        let arguments = ARGUMENTS.get_or_init(|| Regex::new(r"([(,]\s*)\w+(\s*=)([^=]|$)").unwrap());
+        let arguments = ARGUMENTS.get_or_init(|| Regex::new(r"([(,]\s*)\w+(\s*=)([^=]|$)").expect("a valid pattern"));
         code = arguments.replace_all(&code, "$1$2$3").into_owned();
     }
     stands_in(&code, name, language) || interpolated.iter().any(|s| stands_in(s, name, language))
@@ -120,7 +121,8 @@ pub fn suggest_variable_name(expr: &str, language: &str, fallback: &str) -> Stri
     let (c_family, php) = (c_family(language), language == "php");
     let mut source = expr.to_owned();
     if php {
-        let string = STRING.get_or_init(|| Regex::new(r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'"#).unwrap());
+        let string =
+            STRING.get_or_init(|| Regex::new(r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'"#).expect("a valid pattern"));
         source = string.replace_all(&source, "").replace('$', "");
     }
     if c_family || language == "csharp" {
@@ -132,12 +134,13 @@ pub fn suggest_variable_name(expr: &str, language: &str, fallback: &str) -> Stri
         }
     }
     // `std::map<int, std::vector<int>>`
-    let nested = NESTED.get_or_init(|| Regex::new(r"<[^<>]*>").unwrap());
+    let nested = NESTED.get_or_init(|| Regex::new(r"<[^<>]*>").expect("a valid pattern"));
     while c_family && nested.is_match(&source) {
         source = nested.replace_all(&source, "").into_owned();
     }
-    let generic = GENERIC.get_or_init(|| Regex::new(r"<[^<>()]*>").unwrap());
-    let calls = CALLS.get_or_init(|| Regex::new(r"\((?:[^()]|\([^()]*\))*\)|\[(?:[^\[\]])*\]").unwrap());
+    let generic = GENERIC.get_or_init(|| Regex::new(r"<[^<>()]*>").expect("a valid pattern"));
+    let calls =
+        CALLS.get_or_init(|| Regex::new(r"\((?:[^()]|\([^()]*\))*\)|\[(?:[^\[\]])*\]").expect("a valid pattern"));
     let cleaned = calls.replace_all(&generic.replace_all(&source, ""), "").replace(['?', '!', '&', '*'], "");
     let parts: Vec<&str> = cleaned
         .split(|c: char| c == '.' || c.is_whitespace() || (php && c == '\\'))
@@ -153,7 +156,7 @@ pub fn suggest_variable_name(expr: &str, language: &str, fallback: &str) -> Stri
     if word == "new" || word.is_empty() {
         word = at(2).to_owned();
     }
-    let get = GET.get_or_init(|| Regex::new(r"^(get|is|has|to|as)([A-Z_].*)$").unwrap());
+    let get = GET.get_or_init(|| Regex::new(r"^(get|is|has|to|as)([A-Z_].*)$").expect("a valid pattern"));
     if let Some(m) = get.captures(&word) {
         word = m[2].strip_prefix('_').unwrap_or(&m[2]).to_owned();
     }
@@ -171,7 +174,7 @@ pub fn suggest_variable_name(expr: &str, language: &str, fallback: &str) -> Stri
         decapitalize(if camel.is_empty() { &word } else { &camel })
     };
     // `const user = user(id)`: the new name hides the function in its own initializer.
-    let zig_type = ZIG_TYPE.get_or_init(|| Regex::new(r"^[iuf]\d+$").unwrap());
+    let zig_type = ZIG_TYPE.get_or_init(|| Regex::new(r"^[iuf]\d+$").expect("a valid pattern"));
     let taken = |n: &str| {
         // `$class` is a name like any other; `$user = $user["id"]` loses the variable it reads.
         if php {
