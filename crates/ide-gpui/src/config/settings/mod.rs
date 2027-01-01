@@ -1,6 +1,5 @@
-//! The Settings window (web: `features/settings/window/SettingsWindow.tsx`): a page tree with search,
-//! Global / This project scope, Apply / OK / Cancel and Reset, over the same `settings.toml` layers
-//! the web version writes (`ide_host::ops::project::settings_set`).
+//! The Settings window: a page tree with search, Global / This project scope, Apply / OK / Cancel and Reset, over the
+//! layers of `settings.toml` (`ide_host::ops::project::settings_set`).
 //!
 //! Pages come from a registry any feature adds to: build a [`PageSpec`] and call [`register`] from
 //! the feature's init (see `pages/` for the built-in ones). Edits stay in the dialog's [`Draft`]

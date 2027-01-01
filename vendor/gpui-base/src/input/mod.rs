@@ -127,6 +127,7 @@ pub use lsp::{
     CompletionMenuOptions, CompletionMenuState, CompletionProvider, DefinitionProvider, DocumentColorProvider,
     DocumentRangeSemanticTokensProvider, HoverCard, HoverPopoverState, HoverProvider, InputOverlayKind, Lsp,
     ShowDocumentHandler, highlight_characters, highlight_contains, highlight_prefix,
+    order_code_actions,
 };
 pub use lsp_types::Position;
 pub use mask_pattern::MaskPattern;

@@ -9,8 +9,20 @@ use ide_core::{IdeError, IdeResult};
 use std::time::Duration;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const LATEST: &str = "https://api.github.com/repos/Pecnikas/openidea-gpui/releases/latest";
-const RELEASES: &str = "https://github.com/Pecnikas/openidea-gpui/releases";
+/// The repository the releases are published in.
+const REPOSITORY: &str = "Pecnikas/openidea-gpui";
+/// How long GitHub may take to answer.
+const ANSWER_LIMIT: Duration = Duration::from_secs(15);
+/// Largest release description that is read.
+const METADATA_LIMIT: usize = 512 * 1024;
+
+fn latest_url() -> String {
+    format!("https://api.github.com/repos/{REPOSITORY}/releases/latest")
+}
+
+fn releases_url() -> String {
+    format!("https://github.com/{REPOSITORY}/releases")
+}
 
 pub(super) fn page() -> PageSpec {
     PageSpec::new("tools.updates", groups::TOOLS, "Updates")
@@ -73,10 +85,10 @@ fn parse_release(bytes: &[u8], current: &str) -> IdeResult<Release> {
 async fn check() -> IdeResult<Release> {
     let unavailable = |_| IdeError::invalid("Cannot check for updates. Check the connection and HTTP proxy.");
     let mut response = ide_http::client::shared_without_redirects()?
-        .get(LATEST)
+        .get(latest_url())
         .header("User-Agent", concat!("OpenIDEA-GPUI/", env!("CARGO_PKG_VERSION")))
         .header("Accept", "application/vnd.github+json")
-        .timeout(Duration::from_secs(15))
+        .timeout(ANSWER_LIMIT)
         .send()
         .await
         .map_err(unavailable)?;
@@ -87,8 +99,8 @@ async fn check() -> IdeResult<Release> {
     }
     let mut bytes = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(unavailable)? {
-        if bytes.len() + chunk.len() > 512 * 1024 {
-            return Err(IdeError::invalid("Release metadata exceeds 512 KiB."));
+        if bytes.len() + chunk.len() > METADATA_LIMIT {
+            return Err(IdeError::invalid(format!("Release metadata exceeds {} KiB.", METADATA_LIMIT / 1024)));
         }
         bytes.extend_from_slice(&chunk);
     }
@@ -138,31 +150,25 @@ impl Render for Updates {
             None if self.checking => text("Checking for updates…"),
             None => text("Checks GitHub only on request. Updates are installed manually."),
         };
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(format!("OpenIDEA GPUI {VERSION} · Pecnikas/openidea-gpui"))
-            .child(status)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .child(
-                        Button::new("check-update")
-                            .small()
-                            .label(text("Check Now"))
-                            .disabled(self.checking)
-                            .on_click(cx.listener(|this, _, _, cx| this.check(cx))),
-                    )
-                    .child(
-                        Button::new("open-releases")
-                            .small()
-                            .label(text("View Releases on GitHub"))
-                            .on_click(|_, _, cx| cx.open_url(RELEASES)),
-                    ),
-            )
+        div().flex().flex_col().gap_2().child(format!("OpenIDEA GPUI {VERSION} · {REPOSITORY}")).child(status).child(
+            div()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    Button::new("check-update")
+                        .small()
+                        .label(text("Check Now"))
+                        .disabled(self.checking)
+                        .on_click(cx.listener(|this, _, _, cx| this.check(cx))),
+                )
+                .child(
+                    Button::new("open-releases")
+                        .small()
+                        .label(text("View Releases on GitHub"))
+                        .on_click(|_, _, cx| cx.open_url(&releases_url())),
+                ),
+        )
     }
 }
 
@@ -181,6 +187,6 @@ mod tests {
         assert!(parse_release(br#"{"tag_name":"v1.0.0","draft":false,"prerelease":true}"#, "0.1.0").is_err());
         assert!(parse_release(br#"{"tag_name":"not-a-version","draft":false,"prerelease":false}"#, "0.1.0").is_err());
         assert_eq!(version("0.02.0"), None);
-        assert!(LATEST.contains("/repos/Pecnikas/openidea-gpui/"));
+        assert_eq!(latest_url(), "https://api.github.com/repos/Pecnikas/openidea-gpui/releases/latest");
     }
 }

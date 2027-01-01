@@ -1,8 +1,7 @@
-//! MCP servers (`McpServersPage.tsx`, `McpPicker.tsx`, `mcpModel.ts`): the Agent Settings page that lists the
-//! built-in IDE server and the Global (`settings.toml`) and Project (`.openidea/settings.toml`) servers, adds and
-//! edits them as fields or JSON, tests them, approves Project servers written outside OpenIDEA, and imports the
-//! servers other agents' configs declare; and the composer's picker that turns servers on or off for one session.
-//! Agent Settings' tabs and their switching live here too.
+//! MCP servers: the Agent Settings page that lists the built-in IDE server and the Global (`settings.toml`) and Project
+//! (`.openidea/settings.toml`) servers, adds and edits them as fields or JSON, tests them, approves Project servers
+//! written outside OpenIDEA, and imports the servers other agents' configs declare; and the composer's picker that
+//! turns servers on or off for one session. Agent Settings' tabs and their switching live here too.
 
 pub mod catalog;
 
