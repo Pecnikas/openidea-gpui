@@ -835,6 +835,7 @@ fn a_plugin_keeps_a_process_running_behind_a_handle() {
     // reads stdin and reports its environment. Machines running these tests have
     // git; without one, there is nothing to run and nothing to check.
     if f.host.set_capability("misbehave", "process:git", true).is_err() {
+        ide_core::needs::skipped("git", "git is not installed");
         return;
     }
 
@@ -1088,6 +1089,7 @@ fn a_reporting_task_outlives_its_background_budget() {
     });
     f.install(&misbehave_pkg());
     if f.host.set_capability("misbehave", "process:git", true).is_err() {
+        ide_core::needs::skipped("git", "git is not installed");
         return;
     }
 
@@ -8635,7 +8637,7 @@ fn net_http_setting_grants_reach_plain_http_per_transport() {
     // of `net_capability`: its plain HTTP needs the `net.http:` grant.
     // macOS only configures 127.0.0.1 on lo0 by default.
     let Ok(listener) = std::net::TcpListener::bind("127.0.0.2:0") else {
-        eprintln!("skipped: 127.0.0.2 is not bound to a loopback interface here");
+        ide_core::needs::skipped("loopback-127.0.0.2", "127.0.0.2 is not a loopback address here");
         return;
     };
     let port = listener.local_addr().unwrap().port();

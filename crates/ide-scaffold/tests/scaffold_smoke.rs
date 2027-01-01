@@ -47,7 +47,7 @@ macro_rules! smoke {
     ($($name:ident: $generator:literal, [$(($k:literal, $v:literal)),* $(,)?], [$($arg:literal),* $(,)?];)*) => {
         $(
             #[test]
-            #[ignore]
+            #[ignore = "creates a real project and builds it with its toolchain"]
             fn $name() {
                 smoke($generator, &[$(($k, $v)),*], &[$($arg),*]);
             }
@@ -155,7 +155,7 @@ fn swift() {
 /// an environment the base interpreter becomes the project interpreter.
 #[cfg(unix)]
 #[test]
-#[ignore]
+#[ignore = "needs uv, poetry and python3"]
 fn python_environments_run_the_sample_from_the_project_folder() {
     for environment in ["uv", "venv", "poetry", "none"] {
         let tmp = tempfile::tempdir().unwrap();
@@ -197,7 +197,7 @@ fn python_environments_run_the_sample_from_the_project_folder() {
 
 /// A JavaScript project without Git keeps the edited package name and Gleam's starter files.
 #[test]
-#[ignore]
+#[ignore = "needs gleam and node"]
 fn gleam_javascript() {
     let (_tmp, dir) = create_project("gleam", false, &[("target", "javascript"), ("package", "web_demo")]);
     assert_eq!(dir.file_name().unwrap(), "smoke-app");

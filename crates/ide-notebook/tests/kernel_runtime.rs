@@ -927,10 +927,10 @@ fn timings(outputs: &[KernelOutput]) -> std::collections::BTreeMap<String, Strin
         .collect()
 }
 
-/// Not ignored: CI sets OPENIDEA_TEST_PYTHON; without it there is nothing to run against.
+/// Not ignored: without OPENIDEA_TEST_PYTHON there is nothing to run against.
 #[tokio::test]
 async fn real_kernel_times_successful_failed_and_interrupted_runs() {
-    if std::env::var_os("OPENIDEA_TEST_PYTHON").is_none() {
+    if ide_core::needs::variable("OPENIDEA_TEST_PYTHON", "ipykernel").is_none() {
         return;
     }
     let root = tempfile::tempdir().unwrap();

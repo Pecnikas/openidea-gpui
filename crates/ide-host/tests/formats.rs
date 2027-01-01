@@ -385,7 +385,7 @@ fn resident_kb() -> u64 {
 /// `cargo test -p ide-host --test formats -- --ignored --nocapture memory`
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "a measurement; needs network access to SchemaStore"]
+#[ignore = "measurement: needs the network for SchemaStore"]
 async fn memory_before_while_open_and_after() {
     let deployment = "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: a\nspec:\n  replicas: two\n";
     let files = [

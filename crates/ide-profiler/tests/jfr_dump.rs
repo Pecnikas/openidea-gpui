@@ -37,7 +37,7 @@ fn java() -> Option<PathBuf> {
 #[test]
 fn a_recording_dumped_before_the_jvm_is_killed_opens_like_one_written_on_exit() {
     let Some(java) = java() else {
-        eprintln!("skipped: no JDK with jcmd");
+        ide_core::needs::skipped("jdk", "no JDK with jcmd");
         return;
     };
     let dir = tempfile::tempdir().unwrap();

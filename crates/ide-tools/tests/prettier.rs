@@ -35,18 +35,18 @@ fn format(
 #[ignore = "requires Node.js/npm and network; installs real Prettier into a temporary managed directory"]
 fn real_prettier_config_ignore_languages_ranges_and_errors() {
     if std::env::var_os("OPENIDEA_TEST_OFFLINE").is_some() {
-        eprintln!("SKIP real Prettier: OPENIDEA_TEST_OFFLINE is set; npm network access is disabled");
+        ide_core::needs::skipped("network", "OPENIDEA_TEST_OFFLINE is set");
         return;
     }
     let temp = tempfile::tempdir().unwrap();
     let tools = Tools::new(&temp.path().join("app-data"));
     let info = tools.info("prettier", &[]).unwrap();
     if !info.can_install {
-        eprintln!("SKIP real Prettier: {}", info.unavailable_reason.unwrap_or_default());
+        ide_core::needs::skipped("npm", &info.unavailable_reason.unwrap_or_default());
         return;
     }
     tools.install("prettier", &[], &Default::default(), &|_| {}).expect(
-        "Prettier managed install failed; offline environments may set OPENIDEA_TEST_OFFLINE=1 (reported as SKIP)",
+        "Prettier managed install failed; offline environments may set OPENIDEA_TEST_OFFLINE=1 (reported as skipped)",
     );
     let project = temp.path().join("project with spaces");
     std::fs::create_dir_all(project.join("docs/nested")).unwrap();

@@ -43,13 +43,13 @@ func TestAdd(t *testing.T) {
 ";
 
 fn go() -> bool {
-    Command::new("go").arg("version").output().is_ok_and(|o| o.status.success())
+    ide_core::needs::works("go", "go", &["version"])
 }
 
 #[test]
 fn a_go_test_run_with_coverage_marks_lines_and_reports_the_package_percentage() {
     if !go() {
-        return eprintln!("skipped: no go");
+        return;
     }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();

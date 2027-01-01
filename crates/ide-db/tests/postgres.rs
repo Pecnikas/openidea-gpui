@@ -5,11 +5,11 @@ use ide_core::{CancellationToken, IdeResult};
 use ide_db::{ConsoleId, DataSource, DbDriver, DbManager, DbPersistence, DbTableKind, QueryResult};
 
 fn server() -> Option<(String, u16, String, String)> {
-    endpoint("OPENIDEA_TEST_POSTGRES")
+    endpoint("OPENIDEA_TEST_POSTGRES", "postgres")
 }
 
-fn endpoint(variable: &str) -> Option<(String, u16, String, String)> {
-    let v = std::env::var(variable).ok()?;
+fn endpoint(variable: &str, need: &str) -> Option<(String, u16, String, String)> {
+    let v = ide_core::needs::variable(variable, need)?;
     let mut it = v.splitn(4, ':');
     Some((it.next()?.into(), it.next()?.parse().ok()?, it.next()?.into(), it.next().unwrap_or("").into()))
 }
@@ -19,7 +19,7 @@ fn endpoint(variable: &str) -> Option<(String, u16, String, String)> {
 /// which keeps the startup option in use and fails the fallback assertion below.
 #[tokio::test]
 async fn transaction_pooler_runs_read_only_work_on_the_assigned_backend() -> IdeResult<()> {
-    let Some((host, port, user, password)) = endpoint("OPENIDEA_TEST_PGBOUNCER") else { return Ok(()) };
+    let Some((host, port, user, password)) = endpoint("OPENIDEA_TEST_PGBOUNCER", "pgbouncer") else { return Ok(()) };
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let ssh = std::sync::Arc::new(ide_ssh::SshManager::new(root.join("ssh-passwords.json")));
@@ -743,6 +743,8 @@ async fn dumps_and_restores_with_the_client_tools() -> IdeResult<()> {
     };
     // Other major versions write or refuse what this server needs; the dialogs warn about that instead.
     if [DbTool::PgDump, DbTool::PgRestore, DbTool::Psql].into_iter().any(|t| major(t) != Some(server)) {
+        let why = format!("the client tools of PostgreSQL {server} are not installed");
+        ide_core::needs::skipped("postgres-client", &why);
         return Ok(());
     }
     create_schemas(&db).await;

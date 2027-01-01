@@ -612,10 +612,12 @@ mod tests {
             fn GetACP() -> u32;
         }
         let Some(page @ (437 | 850)) = console_code_page() else {
+            ide_core::needs::skipped("oem-code-page", "the console uses neither code page 437 nor 850");
             return;
         };
         // SAFETY: GetACP reads the system ANSI code page and has no preconditions.
         if page == unsafe { GetACP() } {
+            ide_core::needs::skipped("oem-code-page", "the console uses the ANSI code page");
             return;
         }
         // Give cmd its own console so chcp only changes this launcher's output.
