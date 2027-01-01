@@ -24,11 +24,14 @@
 //! backend's own commands (changelists, locks…) reach its concrete type by
 //! upcasting to `&dyn Any` and downcasting.
 
-use crate::{
-    BackendChangelist, BlameLine, BlockHistory, Branch, ChangedFile, Commit, CommitOptions, ConflictDetail,
-    ConflictSide, FileStatus, LineHunk, LogDetails, LogQuery, MergeVersions, PendingChange, Repo, RevisionChange,
-    TextEncoding, VcsKind,
-};
+use crate::api::Repo;
+use crate::model::branch::Branch;
+use crate::model::changelist::BackendChangelist;
+use crate::model::commit::CommitOptions;
+use crate::model::conflict::{ConflictDetail, ConflictSide, MergeVersions};
+use crate::model::history::{BlameLine, BlockHistory, Commit, LogDetails, LogQuery};
+use crate::model::status::{ChangedFile, FileStatus, LineHunk, RevisionChange, VcsKind};
+use crate::{PendingChange, TextEncoding};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use std::any::Any;
 use std::path::{Path, PathBuf};
