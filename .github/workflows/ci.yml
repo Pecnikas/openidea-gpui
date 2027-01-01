@@ -244,6 +244,10 @@ jobs:
           cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp || status=$?
           scripts/skip-report.sh "$OPENIDEA_SKIP_LOG"
           exit "$status"
+      # Out of the folder that the cache keeps: they build in a minute.
+      - name: Test the plugin SDK and the plugins
+        if: '!cancelled()'
+        run: CARGO_TARGET_DIR="$RUNNER_TEMP/target" .github/scripts/plugin-tests.sh
       # Only from a run whose tests passed: a key is saved once, and later runs hit it and save nothing, so a
       # repository saved part-filled by a failed run would stay so. Without the markers of failed downloads, which
       # would keep the next runs from trying them again.
