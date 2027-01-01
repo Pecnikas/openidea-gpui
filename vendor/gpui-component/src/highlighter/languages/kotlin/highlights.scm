@@ -86,6 +86,6 @@
 [
 	(this_expression)
 	(super_expression)
-] @variable.special
+] @keyword
 
 (identifier) @variable

@@ -1192,7 +1192,7 @@ fn dsl(id: &str, red_green: bool) -> [(&'static str, u32); 5] {
 /// Groovy: calls of extensions and of functions at the top level of a file, both `DEFAULT_STATIC_METHOD`; Groovy's static
 /// methods; properties at the top level of a file and extensions, both `DEFAULT_STATIC_FIELD`; what a `var` declares; the
 /// name of an argument; the braces of a lambda.
-fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::Value); 9] {
+fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::Value); 10] {
     let (function, argument) = match id {
         "dark" if !red_green => (0x57aaf7, 0x56c1d6),
         "light" if !red_green => (0x00627a, 0x4a86e8),
@@ -1203,6 +1203,8 @@ fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::V
     [
         ("function.extension", italic(h(function))),
         ("function.package", italic(h(function))),
+        // IDEA leaves calls of `suspend` functions plain; they are lost between coloured neighbours then.
+        ("function.suspend", style(h(function))),
         ("function.static", italic(h(if id == "dark" && !red_green { 0xc77dba } else { s.plain }))),
         ("property.package", italic(h(s.property))),
         ("property.package.mutable", underlined.clone()),
@@ -1482,6 +1484,7 @@ pub const LANGUAGE_ATTRIBUTES: &[(&str, &str, &[&str], &[&str])] = &[
     ("kotlin.pathParameter", "DSL › Path parameter", KOTLIN, &["dsl.parameter"]),
     ("kotlin.extensionFunctionCall", "Functions › Extension function call", KOTLIN, &["function.extension"]),
     ("kotlin.packageFunctionCall", "Functions › Package-level function call", KOTLIN, &["function.package"]),
+    ("kotlin.suspendFunctionCall", "Functions › Suspend function call", KOTLIN, &["function.suspend"]),
     ("kotlin.packageProperty", "Properties and Variables › Package-level property", KOTLIN, &["property.package"]),
     ("kotlin.mutableVariable", "Properties and Variables › Var", KOTLIN, &["variable.mutable", "property.mutable"]),
     ("kotlin.namedArgument", "Named argument", KOTLIN, &["argument.named"]),
@@ -1594,7 +1597,7 @@ const SYNTAX_TOKENS: &[(&str, &[&str])] = &[
 ];
 
 /// The syntax colours the words of a DSL take in a theme file that has none for them.
-const DSL_LIKE: [(&str, &str); 10] = [
+const DSL_LIKE: [(&str, &str); 11] = [
     ("dsl.style1", "keyword"),
     ("dsl.style2", "property"),
     ("dsl.style3", "number"),
@@ -1602,6 +1605,7 @@ const DSL_LIKE: [(&str, &str); 10] = [
     ("dsl.parameter", "string.escape"),
     ("function.extension", "function"),
     ("function.package", "function"),
+    ("function.suspend", "function"),
     ("function.static", "variable"),
     ("property.package", "property"),
     ("argument.named", "number"),
