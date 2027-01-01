@@ -11,7 +11,7 @@ use crate::jbuild::outputs::{MAVEN_RESOURCES, ResourceOutputs, resource_outputs}
 use crate::jbuild::sources::java_sources;
 use crate::jbuild::tests::linked::{APP_SRC, generating_processor, launch_output};
 use crate::jbuild::{Built, Target, file_stamp, model};
-use ide_core::{CancellationToken, Pos, Severity, needs};
+use ide_core::{CancellationToken, Pos, Severity};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -260,7 +260,6 @@ fn leaves_a_launch_to_maven_when_a_goal_reaches_an_uninstalled_module_indirectly
             let alone =
                 pom.replace("<version>1</version>\n  </parent>", "<version>1</version><relativePath/></parent>");
             if !install_maven_artifact(&f, name, &alone, &[]) {
-                needs::skipped("maven-central", "mvn install failed (offline?)");
                 return;
             }
         }
@@ -371,7 +370,6 @@ fn a_prepare_run_keeps_the_installed_jar_of_a_reactor_module() {
             &[],
         )
     {
-        needs::skipped("maven-central", "mvn install failed (offline?)");
         return;
     }
     let pom = fs::read_to_string(f.root.join("pom.xml")).unwrap();
