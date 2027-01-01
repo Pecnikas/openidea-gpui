@@ -7,8 +7,8 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::component::input::Paste;
 use gpui_kit::{Action as _, ClipboardItem, Entity, Modifiers, TestAppContext};
-use ide_gpui::editor::DocView;
-use ide_gpui::jsonstructs::{JsonStructsDialog, PasteJsonAsStructs};
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::lang::json::jsonstructs::{JsonStructsDialog, PasteJsonAsStructs};
 
 const SERDE: &[u8] = b"[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\nserde = { version = \"1\", features = [\"derive\"] }\n";
 const PLAIN: &[u8] = b"[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
@@ -19,7 +19,7 @@ const JSON: &str =
 
 fn open(cx: &mut TestAppContext, cargo: &[u8], clipboard: &str) -> Rig {
     let mut rig = rig_with(cx, &[("Cargo.toml", cargo), ("src/main.rs", MAIN.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("src/main.rs");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();

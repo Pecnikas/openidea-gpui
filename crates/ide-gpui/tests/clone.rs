@@ -6,7 +6,7 @@ mod common;
 use common::gh::fake_gh;
 use common::{Rig, rig};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::clone::CloneDialog;
+use ide_gpui::vcs::clone::CloneDialog;
 use std::path::{Path, PathBuf};
 
 fn git(dir: &Path, args: &[&str]) -> String {

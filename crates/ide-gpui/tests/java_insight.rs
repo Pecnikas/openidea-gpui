@@ -4,7 +4,7 @@ mod common;
 
 use common::Rig;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::decor::MarkKind;
+use ide_gpui::edit::paint::decor::MarkKind;
 use std::time::Duration;
 
 /// A trusted project whose Java files the fake server answers for.
@@ -15,12 +15,12 @@ fn rig_java(cx: &mut TestAppContext, files: &[(&str, &[u8])]) -> Rig {
         let java = fake.replace("id = \"fake\"", "id = \"java\"").replace("[\"fk\"]", "[\"java\"]");
         std::fs::write(languages.join("java.toml"), java.replace("\n\n", "\ntree-sitter = \"java\"\n\n")).unwrap();
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig
 }
 
 /// Opens `name` and puts the caret after `before`.
-fn open_at(rig: &mut Rig, name: &str, before: &str) -> Entity<ide_gpui::editor::DocView> {
+fn open_at(rig: &mut Rig, name: &str, before: &str) -> Entity<ide_gpui::edit::editor::DocView> {
     let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
     let ws = rig.ws.clone();
@@ -64,7 +64,7 @@ fn a_call_that_reaches_its_own_method_gets_the_recursion_icon(cx: &mut TestAppCo
 ";
     let mut rig = rig_java(cx, &[("Calc.java", text.as_bytes())]);
     let view = open_at(&mut rig, "Calc.java", "class ");
-    let recursive = |v: &ide_gpui::editor::DocView, row| {
+    let recursive = |v: &ide_gpui::edit::editor::DocView, row| {
         (0..3).any(|n| v.decor.marks.nth(row, n).is_some_and(|m| matches!(m.kind, MarkKind::Recursive)))
     };
     rig.until_clocked("the icon", |cx| view.read_with(cx, |v, _| recursive(v, 2)));
@@ -106,7 +106,7 @@ fn go_to_declaration_of_a_package_segment_selects_its_folder(cx: &mut TestAppCon
 }
 
 /// Runs the action called `title` from Show Context Actions at the caret of `view`.
-fn context_action(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, title: &'static str) {
+fn context_action(rig: &mut Rig, view: &Entity<ide_gpui::edit::editor::DocView>, title: &'static str) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.simulate_keystrokes("alt-enter");
     let s = state.clone();
@@ -124,7 +124,7 @@ fn context_action(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, title
     rig.cx.run_until_parked();
 }
 
-fn text_of(rig: &Rig, view: &Entity<ide_gpui::editor::DocView>) -> String {
+fn text_of(rig: &Rig, view: &Entity<ide_gpui::edit::editor::DocView>) -> String {
     view.read_with(&rig.cx, |v, cx| v.text(cx))
 }
 
@@ -177,7 +177,7 @@ fn the_sql_of_a_mybatis_annotation_is_coloured_as_sql(cx: &mut TestAppContext) {
     ]
     .map(String::from)
     .to_vec();
-    let styles = rig.cx.update(|_, cx| ide_gpui::syntax::line_styles("java", &lines, cx));
+    let styles = rig.cx.update(|_, cx| ide_gpui::edit::paint::syntax::line_styles("java", &lines, cx));
     let colour = |line: usize, word: &str| {
         let at = lines[line].find(word).unwrap();
         styles[line].iter().rev().find(|(r, _)| r.contains(&at)).and_then(|(_, s)| s.color)
@@ -205,7 +205,7 @@ fn the_queries_jpa_and_spring_data_name_are_coloured_as_sql(cx: &mut TestAppCont
     ]
     .map(String::from)
     .to_vec();
-    let styles = rig.cx.update(|_, cx| ide_gpui::syntax::line_styles("java", &lines, cx));
+    let styles = rig.cx.update(|_, cx| ide_gpui::edit::paint::syntax::line_styles("java", &lines, cx));
     let colour = |line: usize, word: &str| {
         let at = lines[line].rfind(word).unwrap();
         styles[line].iter().rev().find(|(r, _)| r.contains(&at)).and_then(|(_, s)| s.color)
@@ -312,7 +312,7 @@ fn mistakes_in_a_pom_are_marked_and_what_is_missing_is_added(cx: &mut TestAppCon
     until(&mut rig, &["Dependency 'org.demo:lib' has no version"]);
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| {
-        let at = ide_gpui::lsp::pos_at(s.text(), s.text().to_string().find("<dependency>").unwrap() + 3);
+        let at = ide_gpui::code::lsp::pos_at(s.text(), s.text().to_string().find("<dependency>").unwrap() + 3);
         s.set_cursor_position(gpui_kit::component::input::Position::new(at.line, at.col), window, cx)
     });
     context_action(&mut rig, &view, "Add <version>");
@@ -345,7 +345,7 @@ fn a_maven_property_leads_to_its_value_and_lists_its_usages(cx: &mut TestAppCont
     rig.cx.update(|_, cx| {
         let task = backend.call(cx, move |host, w| async move {
             let (id, pos) = (ide_core::RequestId::next(), ide_core::Pos::new(4, 18));
-            ide_gpui::hints::references(&host, &w, id, doc, pos, false).await
+            ide_gpui::code::hints::references(&host, &w, id, doc, pos, false).await
         });
         cx.spawn(async move |_| *to.borrow_mut() = Some(task.await)).detach()
     });
@@ -368,7 +368,7 @@ fn the_javadoc_templates_decide_what_a_comment_opener_writes(cx: &mut TestAppCon
     let config = rig.ws.read_with(&rig.cx, |w, _| w.backend().dirs.config.clone());
     std::fs::create_dir_all(&config).unwrap();
     let templates = r##"{"code": {"JavaDoc Method": ["$COMMENT_PREFIX @author Ann", "#foreach($p in $PARAMS)", "@param $p", "#end"]}}"##;
-    std::fs::write(config.join(ide_gpui::newfile::SETTINGS_FILE), templates).unwrap();
+    std::fs::write(config.join(ide_gpui::project::newfile::SETTINGS_FILE), templates).unwrap();
     let view = open_at(&mut rig, "A.java", "/**");
     rig.cx.simulate_keystrokes("end enter");
     rig.cx.run_until_parked();
@@ -444,7 +444,7 @@ fn a_dependency_is_typed_with_completion_and_an_artifact_brings_its_group_and_ve
         let settings = format!("[languages.java.maven]\nlocalRepository = {:?}\n", repo.display().to_string());
         std::fs::write(base.join("config/settings.toml"), settings).unwrap();
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open_at(&mut rig, "pom.xml", "<dependencies>\n    ");
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let offered = |rig: &mut Rig, label: &'static str| {

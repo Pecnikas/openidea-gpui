@@ -6,7 +6,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext, point, px};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
 
 const DOCKER: &str = r#"#!/bin/sh
 echo "$@" >> "$OPENIDEA_TEST_DOCKER_LOG"
@@ -79,7 +79,7 @@ fn containers_open_terminals_and_images_are_pushed(cx: &mut TestAppContext) {
     click(&mut rig, "svc-images");
     let folded = panel.read_with(&rig.cx, |p, _| p.labels());
     assert!(!folded.iter().any(|l| l.contains("app:latest")), "images start folded: {folded:?}");
-    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.toggle(ide_gpui::services::Node::Images, cx)));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.toggle(ide_gpui::infra::services::Node::Images, cx)));
     menu(&mut rig, "svc-image-app:latest", "svc-menu-2");
     let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     assert!(overlay.read_with(&rig.cx, |o, _| o.is_open()));

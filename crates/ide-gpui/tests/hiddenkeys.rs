@@ -4,8 +4,8 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Action as _, TestAppContext};
-use ide_gpui::actions::DuplicateLine;
-use ide_gpui::prompt::{Choice, Prompt};
+use ide_gpui::edit::actions::DuplicateLine;
+use ide_gpui::ui::prompt::{Choice, Prompt};
 
 fn setup(cx: &mut TestAppContext, input: Option<&str>) -> Rig {
     let mut rig = rig_with(cx, &[("a.txt", b"foo\n")]);

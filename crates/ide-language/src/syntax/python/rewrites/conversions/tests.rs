@@ -1,6 +1,4 @@
-//! The cases of the web version's `semantic/python/*.test.ts` for [`super`]. `¦` is the caret.
-//! Its parser cannot read the quotes of a string inside the fields of that string, nor `match` before a bracket or a
-//! sign; those cases have the result here instead of none.
+//! `¦` is the caret.
 
 use super::PythonFile;
 use crate::{Intention, IntentionStyle, LanguageId, Syntax};
@@ -898,10 +896,10 @@ fn the_negation_names_both_operators() {
 
 type Case = (Vec<String>, String, String, Option<String>);
 
-/// A backslash joins these lines with or without the parentheses the web version writes.
+/// A backslash joins these lines without parentheses.
 const JOINED: &[&str] = &["¦if c:\n    x = a + \\\n", "¦if a and \\\n"];
 
-/// `intention_cases.json` holds the texts of the web version's tests with what its intentions made of them:
+/// `intention_cases.json` holds texts with what the intentions make of them:
 /// `[titles, unit, text with the caret, text after or null]`.
 #[test]
 fn intentions_are_those_of_the_web_version() {

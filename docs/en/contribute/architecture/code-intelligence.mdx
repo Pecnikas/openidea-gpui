@@ -75,7 +75,7 @@ The structure service is a **fallback**: features use it only when the language 
 | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ide-lsp`                                               | Results of all servers serving a language. Locations are de-duplicated by file and start; rename edits are merged into one workspace edit.                                                                                                                        |
 | `ide-host::ops::lsp`                                    | Plugin providers' results are added to the servers': plugin completion items are appended to the server's list, plugin locations and highlights are added if not already present. Plugins are called only when their declaration matches the document's language. |
-| Search Everywhere (`crates/ide-gpui/src/everywhere.rs`) | Symbols from the IDE's index and the language servers' workspace symbols, merged and ranked in the app. The index answers immediately; server results join when they arrive.                                                                                       |
+| Search Everywhere (`crates/ide-gpui/src/navigate/everywhere.rs`) | Symbols from the IDE's index and the language servers' workspace symbols, merged and ranked in the app. The index answers immediately; server results join when they arrive.                                                                                       |
 
 ## LSP instead of a PSI-like model
 

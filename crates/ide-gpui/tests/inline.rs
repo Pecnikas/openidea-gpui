@@ -5,7 +5,7 @@ mod common;
 
 use common::{Rig, rig_fake_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
