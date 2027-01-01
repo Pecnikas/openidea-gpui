@@ -39,5 +39,5 @@ python3 .agents/evals/run.py report
 outside tests, `workspace runs` the builds of everything, which the rules forbid on a machine with little memory. Then the price: `lines` of the change,
 `turns`, tokens, dollars (Claude Code only) and minutes, as medians.
 
-With three runs of four tasks an arm has 12 results. That shows a big difference and not a small one: 10 of 12 against 8 of
-12 is chance. Keep a part of the harness when it solves more, or solves as much while breaking fewer rules or costing less.
+With three runs of six tasks an arm has 18 results. That shows a big difference and not a small one: 15 of 18 against 12
+of 18 is chance. Keep a part of the harness when it solves more, or solves as much while breaking fewer rules or costing less.
