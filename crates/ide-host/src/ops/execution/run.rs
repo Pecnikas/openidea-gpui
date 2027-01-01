@@ -905,8 +905,12 @@ async fn start_inner(
                         .await
                         .unwrap_or_default();
                     if newer {
-                        LAST_IMPORT.lock().insert(project.root.clone(), std::time::SystemTime::now());
-                        reimport_gradle(&project).await;
+                        let started = std::time::SystemTime::now();
+                        match reimport_gradle(&project).await {
+                            Ok(true) => drop(LAST_IMPORT.lock().insert(project.root.clone(), started)),
+                            Ok(false) => {}
+                            Err(e) => tracing::warn!("Re-importing Gradle after a build: {e}"),
+                        }
                     }
                 });
             }
@@ -983,15 +987,43 @@ fn kotlin_outputs_after(root: &Path, since: Option<std::time::SystemTime>) -> bo
     walk(root, 5, since)
 }
 
-async fn reimport_gradle(project: &crate::Project) {
+/// How long jdtls may take for the import it is still at when a build ends.
+const REIMPORT_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
+/// The pauses before jdtls is asked again for a re-import it refused or did not finish.
+const REIMPORT_DELAYS: [std::time::Duration; 3] =
+    [std::time::Duration::from_secs(2), std::time::Duration::from_secs(10), std::time::Duration::from_secs(30)];
+
+/// Has a running jdtls import the Gradle build again. One that is still importing knows none of the project's files
+/// and would drop the request, so it is sent after that import, and again when it fails. `false` when none runs.
+async fn reimport_gradle(project: &crate::Project) -> IdeResult<bool> {
+    use ide_core::event::ServerStatus;
     let files: Vec<PathBuf> = ["settings.gradle.kts", "settings.gradle", "build.gradle.kts", "build.gradle"]
         .iter()
         .map(|f| project.root.join(f))
         .filter(|f| f.is_file())
         .collect();
-    if let Err(e) = project.lsp.java_update_project_configs(&files, None).await {
-        tracing::debug!("Re-importing Gradle after a build: {e}");
+    let (lsp, cancel) = (&project.lsp, &project.closed);
+    // Waiting for a server starts it, which a build alone is no reason for.
+    let runs = || {
+        let up = |s: &ServerStatus| matches!(s, ServerStatus::Starting | ServerStatus::Ready | ServerStatus::Busy);
+        lsp.servers().iter().any(|s| s.name == "jdtls" && up(&s.status))
+    };
+    let deadline = tokio::time::Instant::now() + REIMPORT_WAIT;
+    let mut delays = REIMPORT_DELAYS.iter();
+    while !files.is_empty() && runs() {
+        let asked = match lsp.wait_jdtls_imported(&project.root, deadline, cancel).await {
+            Ok(()) => lsp.java_update_project_configs(&files, Some(cancel)).await,
+            Err(e) => Err(e),
+        };
+        let Err(e) = asked else { return Ok(true) };
+        let Some(delay) = delays.next().filter(|_| !cancel.is_cancelled()) else { return Err(e) };
+        tracing::info!("Re-importing Gradle after a build: {e}; trying again in {} s", delay.as_secs());
+        tokio::select! {
+            () = cancel.cancelled() => return Err(IdeError::cancelled()),
+            () = tokio::time::sleep(*delay) => {}
+        }
     }
+    Ok(false)
 }
 
 const NO_TOOLCHAIN: &str = "Cannot find a Java installation on your machine";

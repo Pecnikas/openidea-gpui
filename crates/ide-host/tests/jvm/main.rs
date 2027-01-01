@@ -6,6 +6,7 @@ mod android_env_overhead;
 mod android_problems;
 mod debug_jvm_memory_ipc;
 mod gradle_linkage;
+mod gradle_reimport;
 mod gradle_toolchain_e2e;
 mod groovy_excluded_classpath;
 mod java_analyzer_encoding;
