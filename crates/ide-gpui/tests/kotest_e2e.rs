@@ -182,7 +182,13 @@ fn kotest_specs_run_from_the_gutter_a_junit_configuration_and_rerun_failed(cx: &
     rig.cx.update(|_, cx| panel.update(cx, |_, cx| cx.emit(TestEvt::RerunFailed)));
     let r = run.clone();
     rig.until("the rerun", |cx| r.read_with(cx, |r, _| r.exit_code(3).is_none()));
-    let (code, _, counts) = finished(&mut rig, 3);
-    assert_ne!(code, Some(0));
-    assert_eq!((counts.passed, counts.failed), (0, 2), "only the failed tests ran again: {counts:?}");
+    // Specs with different failed tests rerun one after the other, each in a tab of its own.
+    for (tab, spec) in [(3, "shop.CartSpec"), (4, "shop.OrderSpec")] {
+        let r = run.clone();
+        rig.until("the rerun's tab", |cx| r.read_with(cx, |r, _| r.tab_count() > tab));
+        let (code, panel, counts) = finished(&mut rig, tab);
+        assert_ne!(code, Some(0));
+        assert_eq!((counts.passed, counts.failed), (0, 1), "only the failed test of {spec} ran again: {counts:?}");
+        assert_eq!(panel.read_with(&rig.cx, |p, _| p.failed())[0][0], spec);
+    }
 }
