@@ -245,8 +245,8 @@ pub fn vite_path(file: &Path, text: &str, offset: usize) -> Option<PathBuf> {
     let root = ROOT.captures(text).map(|found| dir.join(&found[1])).filter(|root| root.is_dir());
     // `/src` starts at the root of the site.
     let inside = written.trim_start_matches('/');
-    let places = [Some(dir), root.as_deref()].into_iter().flatten().map(|base| base.join(inside));
-    let found = places.filter(|path| !inside.is_empty() && path.exists()).last()?;
+    let mut places = [root.as_deref(), Some(dir)].into_iter().flatten().map(|base| base.join(inside));
+    let found = places.find(|path| !inside.is_empty() && path.exists())?;
     dunce::canonicalize(found).ok()
 }
 
