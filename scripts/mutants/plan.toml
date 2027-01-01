@@ -66,8 +66,8 @@ ide-jvm-inspect = "its tests are in ide-dap"
 # Files that write the user's files or decide whether SQL is dangerous, every mutant: `mise run mutants data`.
 [files.data]
 ide-vfs = ["src/encoding.rs", "src/ops.rs"]
-ide-vcs = ["src/patch.rs", "src/patch/", "src/shelf.rs", "src/diff.rs"]
-ide-db = ["src/unsafe_sql.rs", "src/split.rs"]
+ide-vcs = ["src/changelist/patch/", "src/changelist/shelf.rs", "src/worktree/diff.rs"]
+ide-db = ["src/sql/unsafe_sql.rs", "src/sql/split/"]
 ide-notebook = ["src/document.rs", "src/document/raw.rs"]
 
 # Tier a: small crates without the system around them, every mutant.
