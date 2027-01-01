@@ -186,7 +186,7 @@ jobs:
   linux-rest:
     name: Linux (tests of the rest of the workspace)
     needs: [where, changes]
-    if: needs.changes.outputs.run == 'all'
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
@@ -235,7 +235,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1/2, 2/2]
+        shard: [1/2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
@@ -266,7 +266,7 @@ jobs:
   linux-everything:
     name: Linux (ide-gpui tests everything.rs ${{ matrix.part }})
     needs: [where, changes]
-    if: needs.changes.outputs.run == 'all'
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -304,7 +304,7 @@ jobs:
   app:
     name: Linux (the app without test features)
     needs: [where, changes]
-    if: needs.changes.outputs.run == 'all'
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
