@@ -1,8 +1,8 @@
 name: CI
-# Two Linux jobs, ide-host with ide-lsp and everything.rs, run on the project's own runner
-# (scripts/selfhost-runner/README.md) when the repository variable SELFHOSTED_RUNNERS is `true`; that runner takes
-# one job at a time, and the two together take less than the longest job left on GitHub's runners. Pull requests
-# from forks always run on GitHub's.
+# The Linux tests run in one of two layouts:
+# - on the project's own runner (scripts/selfhost-runner/README.md), one after another in a single job, when the
+#   repository variable SELFHOSTED_RUNNERS is `true`: it takes one job at a time and keeps its build folder;
+# - else on GitHub's runners, side by side. Pull requests from forks always run there.
 on:
   push:
     branches: [main]
@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: "Where the jobs marked for the project's own runner run; auto: as the variable SELFHOSTED_RUNNERS says"
+        description: "Where the Linux tests run; auto: as the variable SELFHOSTED_RUNNERS says"
         type: choice
         options: [auto, self-hosted, github]
         default: auto
@@ -33,15 +33,31 @@ env:
   RUST_BACKTRACE: 1
 
 jobs:
-  linux:
-    name: Linux (build, ide-host and ide-lsp tests)
-    runs-on: &owner-runner >-
-      ${{ fromJSON(
-      (contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name)
-        || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository))
-      && inputs.runner != 'github' && (inputs.runner == 'self-hosted' || vars.SELFHOSTED_RUNNERS == 'true')
-      && '["self-hosted", "Linux", "X64", "home"]' || '["ubuntu-24.04"]') }}
-    timeout-minutes: 150
+  where:
+    name: Choose the runner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      own: ${{ steps.choose.outputs.own }}
+    steps:
+      - id: choose
+        env:
+          TRUSTED: >-
+            ${{ contains(fromJSON('["push", "workflow_dispatch", "schedule"]'), github.event_name)
+            || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) }}
+          OWN: ${{ inputs.runner == 'self-hosted' || (inputs.runner != 'github' && vars.SELFHOSTED_RUNNERS == 'true') }}
+        run: |
+          [ "$TRUSTED" = true ] && [ "$OWN" = true ] && own=true || own=false
+          echo "own=$own" | tee -a "$GITHUB_OUTPUT"
+
+  # Every Linux test. Each part runs whatever became of the ones before it.
+  linux-own:
+    name: Linux (all tests, project's runner)
+    needs: where
+    if: needs.where.outputs.own == 'true'
+    runs-on: [self-hosted, Linux, X64, home]
+    timeout-minutes: 300
     defaults:
       run:
         shell: bash .github/scripts/selfhosted/as-test-user.sh {0}
@@ -49,8 +65,52 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - id: setup
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: none
+          save-cache: "false"
+      - uses: ./.github/actions/maven-mirror
+      - uses: ./.github/actions/dotnet-tools
+      - name: rust-analyzer
+        run: rustup component add rust-analyzer rust-src
+      - name: Build
+        run: cargo build --locked -p ide-gpui
+      - name: Test the rest of the workspace
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp
+      - name: Test ide-host and ide-lsp
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: .github/scripts/cargo-test-each.sh ide-host ide-lsp
+      # In this checkout's config and not in the environment, which the programs the debug tests build would
+      # inherit: lldb needs their debug info.
+      - name: Keep the dev profile to this checkout
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
+      - name: Test ide-gpui
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
+          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard 1/1 --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
+      - name: Test ide-gpui everything.rs
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
+          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard alone --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
+      - name: Leave nothing running
+        if: always()
+        shell: bash
+        run: .github/scripts/selfhosted/cleanup.sh
+
+  linux:
+    name: Linux (build, ide-host and ide-lsp tests)
+    needs: where
+    if: needs.where.outputs.own != 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
-        if: runner.environment == 'github-hosted'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
@@ -63,7 +123,6 @@ jobs:
       - uses: ./.github/actions/maven-mirror
       # Saved by the job below.
       - name: Restore the Maven repository
-        if: runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
@@ -73,13 +132,11 @@ jobs:
       # One test binary at a time: all of them at once do not fit on the runner's disk.
       - name: Test ide-host and ide-lsp
         run: .github/scripts/cargo-test-each.sh ide-host ide-lsp
-      - name: Leave nothing running on the project's runner
-        if: always() && runner.environment == 'self-hosted'
-        shell: bash
-        run: .github/scripts/selfhosted/cleanup.sh
 
   linux-rest:
     name: Linux (tests of the rest of the workspace)
+    needs: where
+    if: needs.where.outputs.own != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
@@ -121,6 +178,8 @@ jobs:
 
   linux-gpui:
     name: Linux (ide-gpui tests ${{ matrix.shard }})
+    needs: where
+    if: needs.where.outputs.own != 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     strategy:
@@ -156,17 +215,13 @@ jobs:
   # tests/everything.rs takes longer than all the other targets of a shard together.
   linux-everything:
     name: Linux (ide-gpui tests everything.rs)
-    runs-on: *owner-runner
+    needs: where
+    if: needs.where.outputs.own != 'true'
+    runs-on: ubuntu-24.04
     timeout-minutes: 150
-    defaults:
-      run:
-        shell: bash .github/scripts/selfhosted/as-test-user.sh {0}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: Free disk space
-        if: runner.environment == 'github-hosted'
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
@@ -177,10 +232,8 @@ jobs:
       - uses: ./.github/actions/maven-mirror
       - name: rust-analyzer
         run: rustup component add rust-analyzer rust-src
-      # Ubuntu's default (1) lets only a parent attach, which is enough for the debug session of this test: the
-      # project's runner keeps it.
+      # The debug test attaches lldb-dap to the program it starts; Ubuntu's default (1) lets only a parent attach.
       - name: Allow ptrace
-        if: runner.environment == 'github-hosted'
         run: sudo sysctl -w kernel.yama.ptrace_scope=0
       # In this checkout's config and not in the environment, which the programs the debug tests build would
       # inherit: lldb needs their debug info.
@@ -191,10 +244,6 @@ jobs:
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard alone --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
-      - name: Leave nothing running on the project's runner
-        if: always() && runner.environment == 'self-hosted'
-        shell: bash
-        run: .github/scripts/selfhosted/cleanup.sh
 
   macos:
     name: macOS arm64 (build and Linux exclusions)
