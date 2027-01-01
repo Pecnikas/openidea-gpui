@@ -273,6 +273,7 @@ fn expand_command(opts: Opts, mut f: ItemFn) -> syn::Result<T2> {
         }
     });
     let module = format_ident!("__cmd_{}", name);
+    let unique = format_ident!("__command_{}", name);
     let name_str = name.unraw().to_string();
     // The remote window's branch, at the top of the implementation.
     let sent = match forward {
@@ -307,6 +308,14 @@ fn expand_command(opts: Opts, mut f: ItemFn) -> syn::Result<T2> {
 
         // Resolves only if this module's `domain!` lists the command.
         const _: () = self::__listed::#name;
+
+        // An exported macro lives at the root of the crate, so two commands with one name clash wherever they are;
+        // else the later one would take the place of the earlier, with its trust class.
+        #[doc(hidden)]
+        #[macro_export]
+        macro_rules! #unique {
+            () => {};
+        }
 
         #[doc(hidden)]
         #[allow(non_snake_case)]
