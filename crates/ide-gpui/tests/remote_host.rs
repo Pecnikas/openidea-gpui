@@ -246,6 +246,6 @@ fn a_file_of_a_commit_is_uploaded_as_it_was_there(cx: &mut TestAppContext) {
     right_click(&mut rig, "git-details-file-0");
     click(&mut rig, &format!("git-files-menu-{}", 1 << 20));
     let sent = deployed.join("index.html");
-    rig.until("the upload", |_| sent.exists());
+    rig.until("the upload", |_| common::holds(&sent, |text| !text.is_empty()));
     assert_eq!(std::fs::read_to_string(sent).unwrap(), "<p>\n", "not the text on disk");
 }

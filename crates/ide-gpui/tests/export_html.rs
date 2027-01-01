@@ -69,7 +69,7 @@ fn the_project_view_exports_a_page_per_file(cx: &mut TestAppContext) {
     };
     drop(export(&mut rig));
     let out = root.join("exportToHTML");
-    rig.until("the last page", |_| out.join("c.txt.html").exists());
+    rig.until("the last page", |_| common::holds(&out.join("c.txt.html"), |page| page.ends_with("</html>\n")));
     let page = std::fs::read_to_string(out.join("src/a.rs.html")).unwrap();
     assert!(page.contains("one") && page.contains("<span style=\"color: #"), "the text has its colours: {page}");
     assert!(out.join("src/in/b.txt.html").exists());

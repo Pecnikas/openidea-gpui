@@ -401,6 +401,11 @@ fn dismiss(ws: &Entity<Workspace>, cx: &mut TestAppContext, unwanted: fn(&str, &
     });
 }
 
+/// Whether the text file `path` is there and `complete`: a file shows up before what goes into it is written.
+pub fn holds(path: &Path, complete: impl FnOnce(&str) -> bool) -> bool {
+    std::fs::read_to_string(path).is_ok_and(|text| complete(&text))
+}
+
 /// Runs git in `dir`, as a user would in a terminal next to the IDE, and returns its output; panics if it fails.
 pub fn git_cli(dir: &Path, args: &[&str]) -> String {
     git_cli_env(dir, args, &[])

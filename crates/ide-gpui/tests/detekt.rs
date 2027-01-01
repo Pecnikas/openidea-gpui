@@ -284,7 +284,9 @@ fn a_save_during_a_project_run_and_a_cancel_leave_the_results_alone(cx: &mut Tes
     });
     std::fs::write(bin.join("hang"), "").unwrap();
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.run_detekt(cx)));
-    rig.until("the task and the tool", |_| !ids.borrow().is_empty() && bin.join("pid").exists());
+    rig.until("the task and the tool", |_| {
+        !ids.borrow().is_empty() && common::holds(&bin.join("pid"), |pid| pid.ends_with('\n'))
+    });
     let pid = std::fs::read_to_string(bin.join("pid")).unwrap().trim().to_owned();
     let alive = || std::process::Command::new("kill").args(["-0", &pid]).output().unwrap().status.success();
     assert!(alive());

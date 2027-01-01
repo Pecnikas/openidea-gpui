@@ -2008,7 +2008,7 @@ fn sessions_from_other_apps_are_imported_and_forked(cx: &mut TestAppContext) {
     a.update(|p, window, cx| p.task_command(&task, 11, window, cx));
     until(a.cx(), "the save dialog", |cx| cx.did_prompt_for_new_path());
     a.cx().simulate_new_path_selection(move |_| Some(target));
-    until(a.cx(), "the exported file", |_| exported.exists());
+    until(a.cx(), "the exported file", |_| common::holds(&exported, |text| text.contains("\n\n## You\n\n")));
     let text = std::fs::read_to_string(&exported).unwrap();
     assert!(text.starts_with("# Fix the parser\n\n- **Agent:** ") && text.contains("\n\n## You\n\n"), "{text}");
     a.update(|p, window, cx| p.delete(&task, window, cx));

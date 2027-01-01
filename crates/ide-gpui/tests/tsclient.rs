@@ -143,7 +143,7 @@ fn insert_creates_a_new_file(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &files(None));
     let (_, client) = preview(&mut rig, false);
     click(&mut rig, "edit-preview-apply");
-    rig.until("the new file", |_| client.is_file());
+    rig.until("the new file", |_| common::holds(&client, |text| !text.is_empty()));
     let ts = open(&mut rig, &client);
     let written = text(&rig, &ts);
     assert!(written.starts_with("export interface Transport {"), "{written}");

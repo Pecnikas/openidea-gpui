@@ -1648,7 +1648,7 @@ fn new_cpp_class_writes_a_header_and_a_source_that_compiles(cx: &mut TestAppCont
     rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value("Point".to_owned(), window, cx)));
     rig.cx.simulate_keystrokes("enter");
     let source = root.join("Point.cpp");
-    until(&mut rig, "the class files", |_| source.is_file());
+    until(&mut rig, "the class files", |_| common::holds(&source, |text| text.ends_with('\n')));
     let header = std::fs::read_to_string(root.join("Point.h")).unwrap();
     assert_eq!(header, "#pragma once\n\nclass Point {\n\n};\n");
     assert_eq!(std::fs::read_to_string(&source).unwrap(), "#include \"Point.h\"\n");
@@ -1718,7 +1718,7 @@ fn build_project_on_a_makefile_project_shows_its_error_and_generates_a_compilati
     // Build › Generate Compilation Database records the compilation for clangd, building nothing.
     rig.cx.dispatch_action(ide_gpui::menus::GenerateCompilationDatabase);
     let database = root.join("compile_commands.json");
-    until(&mut rig, "the compilation database", |_| database.is_file());
+    until(&mut rig, "the compilation database", |_| common::holds(&database, |text| text.trim_end().ends_with(']')));
     let text = std::fs::read_to_string(&database).unwrap();
     assert!(text.contains("util.c") && text.contains("-I../include"), "{text}");
     assert!(!root.join("lib/util.o").exists());

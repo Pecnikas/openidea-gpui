@@ -166,7 +166,7 @@ fn regenerate_runs_the_only_code_generation_task(cx: &mut TestAppContext) {
     assert_eq!(ran(&rig), Vec::<String>::new(), "nothing runs on its own");
     rig.cx.dispatch_action(ide_gpui::jooq::RegenerateJooqSources);
     let marks: PathBuf = rig.project().join("ran");
-    until(&mut rig, "the task", move |_| marks.exists());
+    until(&mut rig, "the task", move |_| common::holds(&marks, |ran| ran.ends_with('\n')));
     assert_eq!(ran(&rig), [":jooqCodegen"]);
 }
 
@@ -200,7 +200,7 @@ fn regenerate_asks_which_of_several_tasks_and_says_when_there_is_none(cx: &mut T
     assert_eq!(ran(&rig), Vec::<String>::new());
     rig.cx.simulate_keystrokes("down enter");
     let marks: PathBuf = rig.project().join("ran");
-    until(&mut rig, "the chosen task", move |_| marks.exists());
+    until(&mut rig, "the chosen task", move |_| common::holds(&marks, |ran| ran.ends_with('\n')));
     assert_eq!(ran(&rig), [":jooqCodegenMain"]);
 }
 
@@ -243,7 +243,7 @@ fn a_banner_offers_to_regenerate_classes_behind_the_migrations(cx: &mut TestAppC
     put_caret(&mut rig, &class, "", "Orders");
     click(&mut rig, "jooq-stale-regenerate");
     let marks = rig.project().join("ran");
-    until(&mut rig, "the task", move |_| marks.exists());
+    until(&mut rig, "the task", move |_| common::holds(&marks, |ran| ran.ends_with('\n')));
     assert_eq!(ran(&rig), [":jooqCodegen"]);
 
     // The banner goes once the classes have the column.

@@ -268,7 +268,7 @@ fn a_created_file_is_deleted_only_after_a_confirmation(cx: &mut TestAppContext) 
         o.balloons().iter().find(|b| b.text.contains("Agent changes undone")).unwrap().actions[0].1.clone()
     });
     a.cx().update(|window, cx| action(window, cx));
-    until(a.cx(), "the file back", |_| file.exists());
+    until(a.cx(), "the file back", |_| common::holds(&file, |text| !text.is_empty()));
 }
 
 #[gpui_kit::test]

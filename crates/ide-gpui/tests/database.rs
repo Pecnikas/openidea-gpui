@@ -97,7 +97,7 @@ fn a_sqlite_file_connects_runs_queries_keeps_errors_in_the_console_edits_cells_a
     let csv = rig.dir.path().join("people.csv");
     let target = csv.clone();
     rig.cx.simulate_new_path_selection(move |_| Some(target));
-    rig.until("the export", |_| csv.exists());
+    rig.until("the export", |_| common::holds(&csv, |text| text.ends_with("Jr.\"\n")));
     assert_eq!(std::fs::read_to_string(&csv).unwrap(), "id,name\n1,Ann\n2,\"Bob, Jr.\"\n");
 
     // Refresh shows the new table; a double-click opens it and a cell is edited in place.
@@ -1081,8 +1081,12 @@ fn a_table_is_exported_as_an_excel_workbook(cx: &mut TestAppContext) {
     let file = rig.dir.path().join("n.xlsx");
     let target = file.clone();
     rig.cx.simulate_new_path_selection(move |_| Some(target));
-    rig.until("the export", |_| file.exists());
-    let mut zip = zip::ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+    let mut book = None;
+    rig.until("the export", |_| {
+        book = std::fs::File::open(&file).ok().and_then(|file| zip::ZipArchive::new(file).ok());
+        book.is_some()
+    });
+    let mut zip = book.unwrap();
     let sheet = std::io::read_to_string(zip.by_name("xl/worksheets/sheet1.xml").unwrap()).unwrap();
     assert!(sheet.contains("<c r=\"A2\"><v>7</v></c>") && sheet.contains(">=1+1</t>"), "{sheet}");
     let book = std::io::read_to_string(zip.by_name("xl/workbook.xml").unwrap()).unwrap();

@@ -903,7 +903,7 @@ fn inspection_profiles_are_managed_on_their_page(cx: &mut TestAppContext) {
     let out = target.clone();
     rig.cx.simulate_new_path_selection(move |_| Some(out));
     rig.cx.run_until_parked();
-    rig.until("the file", |_| target.exists());
+    rig.until("the file", |_| common::holds(&target, |text| serde_json::from_str::<Json>(text).is_ok()));
     assert_eq!(serde_json::from_str::<Json>(&std::fs::read_to_string(&target).unwrap()).unwrap(), strict);
 
     // The severity menu: All severities, then Error.
