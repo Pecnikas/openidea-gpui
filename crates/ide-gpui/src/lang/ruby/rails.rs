@@ -3,6 +3,7 @@
 //! symbols of callbacks (`before_action :load_user`) and of the conditions of any call (`validates :name, if: :admin?`),
 //! and on the controller actions of `config/routes.rb`.
 
+use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -339,8 +340,8 @@ fn namespace_at(text: &str, line_start: usize) -> String {
 /// `namespace` blocks, else the method symbol of a callback or of an `if:` or `unless:`.
 pub fn reference_at(text: &str, offset: usize, routes: bool) -> Option<Reference> {
     let offset = offset.min(text.len());
-    let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[offset..].find('\n').map_or(text.len(), |i| offset + i);
+    let start = line_start(text, offset);
+    let end = line_end(text, offset);
     let line = &text[start..end];
     let col = offset - start;
     if routes {

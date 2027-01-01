@@ -5,6 +5,7 @@ use crate::edit::actions::{Out, Sel};
 use crate::edit::editor::DocView;
 use gpui_kit::{Context, Window};
 use ide_edit::literals::literal_at;
+use ide_text::line_start;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -36,7 +37,7 @@ fn leaves_open(line: &str) -> bool {
 
 /// The line break at `caret`; `None` leaves it to the editor.
 fn enter(text: &str, caret: usize, unit: &str) -> Option<Out> {
-    let start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, caret);
     let line = text[start..caret].trim_end();
     let indent = &line[..line.len() - line.trim_start().len()];
     let after = text[caret..].split('\n').next().unwrap_or("").trim();
