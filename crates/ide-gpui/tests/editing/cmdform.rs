@@ -1,7 +1,7 @@
 //! A language server's command that asks for input first (gopls' interactive refactorings): its fields are asked one
 //! by one, a rejected answer again, and the command runs with the answers.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake_with};
 use gpui_kit::{Entity, TestAppContext};

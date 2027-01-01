@@ -1,6 +1,6 @@
 //! Git through a real host and temporary repositories: changes, commit, revert, hunks, branches, remotes, log.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, git_cli_env, git_conflict, rig};
 use gpui_kit::component::input::EditorState;

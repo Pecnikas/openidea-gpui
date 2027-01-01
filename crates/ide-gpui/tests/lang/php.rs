@@ -1,6 +1,6 @@
 //! PHP in the editor.
 
-mod common;
+use crate::common;
 
 use common::{rig_fake_with, rig_with, toml_str};
 use gpui_kit::TestAppContext;

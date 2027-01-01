@@ -1,6 +1,6 @@
 //! The window wears the web version's palettes, switches at run time, and the bundled fonts are known.
 
-mod common;
+use crate::common;
 
 use common::rig;
 use gpui_kit::component::ActiveTheme as _;

@@ -1,7 +1,7 @@
 //! Configuration files in the editor without a language server: JSON Schema mappings written into `settings.toml` by
 //! hand reach an open file, the status bar shows the schema, and a restored tab nobody looks at starts nothing.
 
-mod common;
+use crate::common;
 
 use common::rig_prepared;
 use gpui_kit::TestAppContext;

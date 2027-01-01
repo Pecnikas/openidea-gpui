@@ -1,6 +1,6 @@
 //! Generate (Cmd+N), Alt+Enter, Optimize Imports and auto-import completion on Rust against a real rust-analyzer.
 
-mod common;
+use crate::common;
 
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};

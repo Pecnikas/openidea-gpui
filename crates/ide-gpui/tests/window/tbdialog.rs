@@ -1,6 +1,6 @@
 //! Customize Main Toolbar: dragging an entry reorders the title bar; Restore Defaults brings back the original order.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig};
 use gpui_kit::{Modifiers, MouseButton, TestAppContext};

@@ -2,7 +2,7 @@
 //! percentages, Enter on a file opens it, the open editor gets green / yellow / red stripes, and Hide Coverage takes
 //! them away until Show Coverage.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::component::input::RopeExt as _;

@@ -1,6 +1,6 @@
 //! A refactoring over several files is one undo step, as the web does through the host's history.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};

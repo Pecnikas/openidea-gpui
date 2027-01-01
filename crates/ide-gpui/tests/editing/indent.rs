@@ -1,6 +1,6 @@
 //! Indentation as the web does it: the file's own indent first, auto indent on Enter in every language.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};

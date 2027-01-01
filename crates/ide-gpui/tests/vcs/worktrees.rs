@@ -1,6 +1,6 @@
 //! Worktrees of the Git window and New Worktree from the branch menu, against real repositories.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};

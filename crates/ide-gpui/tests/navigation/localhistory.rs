@@ -1,7 +1,7 @@
 //! Local History: the editor menu opens the revisions of the file; a click on a revision diffs it against the text on
 //! disk and Revert writes it back.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Modifiers, MouseButton, TestAppContext};

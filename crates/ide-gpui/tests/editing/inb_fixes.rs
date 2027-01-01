@@ -1,7 +1,7 @@
 //! The Remote Host list follows the project and ignores stale loads, Run Again repeats the request that is shown, and
 //! Upload acts on the notebook in front.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;

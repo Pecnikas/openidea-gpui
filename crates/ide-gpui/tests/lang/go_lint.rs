@@ -1,9 +1,9 @@
 //! Go inspections with the real tools: gopls' staticcheck and analyses follow `languages.go`, and
 //! Run golangci-lint lists its issues in Problems, where a `//nolint` comment silences one. Runs on
 //! request, with gopls (and golangci-lint) on `PATH` or in `~/go/bin`:
-//! `cargo test -p ide-gpui --test go_lint -- --ignored --nocapture --test-threads=1`.
+//! `cargo test -p ide-gpui --test lang go_lint:: -- --ignored --nocapture --test-threads=1`.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;

@@ -1,6 +1,6 @@
 //! The Hierarchy tool window: type and call hierarchy through the fake language server.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake, rig_with};
 use gpui_kit::component::input::Position;

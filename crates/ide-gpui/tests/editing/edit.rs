@@ -1,6 +1,6 @@
 //! Editing commands through the real keys of the web keymap.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};

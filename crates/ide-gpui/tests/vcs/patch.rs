@@ -1,6 +1,6 @@
 //! Apply Patch, Create Patch from Local Changes and shelves exported or imported as patches, against real repositories.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, rig, rig_prepared};
 use gpui_kit::component::WindowExt as _;

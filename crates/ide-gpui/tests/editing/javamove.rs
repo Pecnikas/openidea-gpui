@@ -1,7 +1,7 @@
 //! Refactorings jdtls leaves to its client: Move asks for the destination, confirms the problems the server found and
 //! applies its edit; one it refuses says so.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake};
 use gpui_kit::{Entity, TestAppContext};

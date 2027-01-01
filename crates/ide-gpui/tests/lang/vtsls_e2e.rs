@@ -2,7 +2,7 @@
 //! Runs on request (`-- --ignored`) with `vtsls` on PATH (`npm i -g @vtsls/language-server typescript`, the versions in
 //! `.github/tool-versions.env`); without it the tests fail.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};

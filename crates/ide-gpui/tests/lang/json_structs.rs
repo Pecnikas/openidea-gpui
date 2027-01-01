@@ -2,7 +2,7 @@
 //! insert, and Insert adds it at the caret's place as one undo step; cancelling or a sample that does not read
 //! writes nothing, and the ordinary paste still pastes the text as it is.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::component::input::Paste;

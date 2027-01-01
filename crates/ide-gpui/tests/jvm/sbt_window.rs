@@ -1,7 +1,7 @@
 //! The sbt tool window over a build whose launcher is a stand-in that prints what the report plugin does.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::{Entity, TestAppContext};

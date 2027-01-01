@@ -1,6 +1,6 @@
 //! The LSP Console: opened from the language server popup, it records a server's requests once tracing is on.
 
-mod common;
+use crate::common;
 
 use common::rig_fake;
 use gpui_kit::{Modifiers, TestAppContext};

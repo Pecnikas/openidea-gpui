@@ -2,7 +2,7 @@
 //! executables of this computer (one Gradle task each) next to the JVM run, and explains what cannot run.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake_with};
 use gpui_kit::{Modifiers, MouseButton, TestAppContext, point, px};

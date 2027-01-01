@@ -26,10 +26,10 @@ ide-db pg_console_transactions console_transactions_have_independent_commit_stop
 ide-db ssh_tunnel mongodb_connects_through_the_tunnel
 ide-docker podman services_uses_podman_only_for_the_default_connection PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin no-groups
 ide-formats compose compose_agrees_on_what_it_refuses
-ide-gpui remote a_project_on_a_real_ssh_host
-ide-gpui remote a_project_reopened_in_its_container
-ide-gpui remote a_real_server_in_a_wsl_distribution
-ide-gpui services usage_follows_only_visible_selection OPENIDEA_DOCKER=/run/testenv/fake_usage.py
+ide-gpui tools remote::a_project_on_a_real_ssh_host
+ide-gpui tools remote::a_project_reopened_in_its_container
+ide-gpui tools remote::a_real_server_in_a_wsl_distribution
+ide-gpui tools services::usage_follows_only_visible_selection OPENIDEA_DOCKER=/run/testenv/fake_usage.py
 ide-host remote container_php_real::reads_the_php_of_docker_and_compose_targets
 ide-host remote container_python_real::compose_target_is_the_python_interpreter OPENIDEA_DOCKER_TEST_DIR=/tmp/testenv/python
 ide-host remote docker_run_targets_real::debugs_go_in_docker_and_compose_containers
@@ -49,7 +49,7 @@ ide-db lib engine::oracle::tests::a_pooled_connection_runs_queries
 ide-db mysql *
 ide-db postgres *
 ide-db sqlserver *
-ide-gpui database_servers *
+ide-gpui tools database_servers::*
 ide-host lib ops::db::tests::a_mysql_script_inserts_into_the_table_it_locked
 ide-host lib ops::db::tests::server_scripts_keep_their_settings_to_themselves
 ide-host agents mcp::dev_container_tools_work_on_the_containers_of_the_project_only

@@ -1,6 +1,6 @@
 //! Code lens rows above declarations: usages from the fake server, authors from git blame.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake, rig_fake_with};
 use gpui_kit::{Entity, Modifiers, TestAppContext};

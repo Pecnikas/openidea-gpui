@@ -1,6 +1,6 @@
 //! The GitHub Actions tool window against the fake `gh` of `common/fake_gh.py` and a real temporary repository.
 
-mod common;
+use crate::common;
 
 use common::gh::{FakeGh, fake_gh};
 use common::{Rig, rig_prepared};

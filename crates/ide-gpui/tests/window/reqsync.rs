@@ -2,7 +2,7 @@
 //! blocks Apply until chosen, Cancel writes nothing, Apply appends, and a second scan has nothing left to propose.
 //! Needs `python3` with `venv`; the interpreter's packages are hand-written dist-info folders, no network.
 
-mod common;
+use crate::common;
 
 use common::rig_prepared;
 use gpui_kit::TestAppContext;

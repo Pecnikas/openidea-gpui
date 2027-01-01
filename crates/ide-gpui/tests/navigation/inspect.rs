@@ -1,7 +1,7 @@
 //! Inspect Code against the fake language server (`.fk` files, `Unresolved…` names are errors with an import fix):
 //! the Inspection Results tree, opening a problem, Fix All of an inspection and Code Cleanup as one undo step.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake, rig_fake_with};
 use gpui_kit::TestAppContext;

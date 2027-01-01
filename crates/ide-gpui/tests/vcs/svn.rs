@@ -1,7 +1,7 @@
 //! A Subversion working copy as the project, against a repository `svnadmin` made: its changes, a commit, and
 //! what the Subversion menu does.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::component::WindowExt as _;

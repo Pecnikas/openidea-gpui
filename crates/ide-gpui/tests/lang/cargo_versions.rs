@@ -2,7 +2,7 @@
 //! asked when only the configured registries may be used. crates.io's answers come from a seeded cache, so the
 //! tests run offline and do not change with new releases.
 
-mod common;
+use crate::common;
 
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};

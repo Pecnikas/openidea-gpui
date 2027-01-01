@@ -1,6 +1,6 @@
 //! A .NET assembly as an editor tab.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;

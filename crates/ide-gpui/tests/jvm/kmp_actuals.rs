@@ -2,7 +2,7 @@
 //! offered, Enter writes the stub, and a second run finds nothing to add. An actual in `nativeMain` serves
 //! `iosArm64Main`.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake_with, rig_with};
 use gpui_kit::component::input::Position;

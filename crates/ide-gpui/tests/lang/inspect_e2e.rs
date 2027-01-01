@@ -2,10 +2,10 @@
 //! the unused local, Enter opens a problem at its line, Apply Fix on a file of the unused-import inspection removes
 //! both imports, and Code Cleanup organizes another file's imports as one undo step.
 //!
-//! `PATH=<folder with jdtls>:$PATH cargo test -p ide-gpui --test inspect_e2e -- --ignored --nocapture`
+//! `PATH=<folder with jdtls>:$PATH cargo test -p ide-gpui --test lang inspect_e2e:: -- --ignored --nocapture`
 //! (jdtls needs JDK 25; Gradle 8 imports the module).
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;

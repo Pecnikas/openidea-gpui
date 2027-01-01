@@ -1,7 +1,7 @@
 //! The askpass dialog: a credential prompt sent to the app's askpass server the way the helper program does for
 //! `ssh` and `git` is shown in the active window, and what is answered there goes back to the asking process.
 
-mod common;
+use crate::common;
 
 use gpui_kit::{Modifiers, VisualTestContext, point, px};
 use serde_json::{Value, json};

@@ -263,17 +263,13 @@ jobs:
         run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   linux-gpui:
-    name: Linux (ide-gpui tests ${{ matrix.shard }})
+    name: Linux (ide-gpui tests)
     needs: [where, changes]
     if: needs.changes.outputs.run == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
       OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1/2, 2/2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
@@ -283,8 +279,9 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: ci-linux-gpui
-          save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == '1/2' }}
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           compiler-cache: "true"
+          nextest: "true"
       - uses: ./.github/actions/maven-mirror
       - name: rust-analyzer
         run: rustup component add rust-analyzer rust-src
@@ -299,7 +296,7 @@ jobs:
       - name: Test ide-gpui
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard ${{ matrix.shard }} --skips .github/linux-test-skips.txt ide-gpui
+          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt ide-gpui
       - name: What the compiler cache did
         if: always() && runner.environment == 'github-hosted'
         run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
@@ -337,6 +334,7 @@ jobs:
         with:
           cache-key: ci-macos
           save-cache: ${{ github.ref == 'refs/heads/main' }}
+          nextest: "true"
           compiler-cache: "true"
       # In this checkout's config and not in the environment, which the programs the debug tests build would
       # inherit: lldb needs their debug info.

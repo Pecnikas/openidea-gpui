@@ -2,7 +2,7 @@
 //! proxy, runs the real `go get` in the folder of the chosen go.mod and reports what changed. The tests of this
 //! binary share one process environment (one proxy, one search server).
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_opened, rig_prepared};
 use gpui_kit::TestAppContext;

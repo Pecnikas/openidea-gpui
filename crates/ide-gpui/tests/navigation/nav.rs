@@ -1,6 +1,6 @@
 //! Back and forward across files with cmd-[ and cmd-], usages popup and super method.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake};
 use gpui_kit::TestAppContext;

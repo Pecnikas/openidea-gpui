@@ -1,6 +1,6 @@
 //! Sass members of other files in an open stylesheet: Go to Declaration and completion. No language server is needed.
 
-mod common;
+use crate::common;
 
 use gpui_kit::TestAppContext;
 

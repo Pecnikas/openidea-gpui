@@ -1,7 +1,7 @@
 //! The rewrites Show Context Actions (Alt+Enter) offers next to the language servers' actions, and the smart key that
 //! starts a Ruby interpolation.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake_with, rig_prepared, toml_str};
 use gpui_kit::component::input::EditorState;

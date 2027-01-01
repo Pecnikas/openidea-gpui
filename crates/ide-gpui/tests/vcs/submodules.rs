@@ -1,7 +1,7 @@
 //! Submodules: both repositories listed, a commit in each, the pointer change and Update on pull, against real
 //! repositories.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};

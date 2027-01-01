@@ -1,7 +1,7 @@
 //! The Pull Requests tool window against the fake `gh` of `common/fake_gh.py` and a real temporary repository whose
 //! `fix` branch is pull request #7.
 
-mod common;
+use crate::common;
 
 use common::gh::{FakeGh, fake_gh};
 use common::{Rig, rig_prepared};

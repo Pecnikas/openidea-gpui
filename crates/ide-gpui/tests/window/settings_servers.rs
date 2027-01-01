@@ -2,7 +2,7 @@
 //! `settings.toml`, bad input stays out of the draft, other entries survive every edit, and an
 //! untrusted project starts nothing.
 
-mod common;
+use crate::common;
 
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use ide_gpui::config::settings::pages::languages::servers::{Field, ServersView};

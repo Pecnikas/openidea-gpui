@@ -1,7 +1,7 @@
 //! The edit preview dialog: Space toggles a row, a blocked row stays unchecked, Enter hands the checked indexes to the
 //! caller, an error stays in the dialog and Escape applies nothing.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig};
 use gpui_kit::{Task, TestAppContext};

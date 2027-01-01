@@ -1,7 +1,7 @@
 //! Replace Deprecated Usages: the preview lists the usages, one is unchecked, one needs review, the rest are applied with
 //! their imports, and one undo restores every file.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::{AppContext, Entity, TestAppContext};

@@ -1,6 +1,6 @@
 //! The built-in server: off until it is switched on; a link opens the file at its line, one from a web page asks.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::TestAppContext;

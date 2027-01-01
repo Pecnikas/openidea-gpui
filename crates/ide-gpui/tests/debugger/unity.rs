@@ -1,7 +1,7 @@
 //! The Unity Editor controls beside the run widget, with a stand-in for the Editor: it answers on the port the OpenIDEA
 //! package for Unity listens on.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;

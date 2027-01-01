@@ -2,7 +2,7 @@
 //! IDE on this machine (the real `go` and `dlv`, the "container" being the project folder itself).
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};

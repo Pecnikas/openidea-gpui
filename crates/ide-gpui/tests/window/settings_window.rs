@@ -1,7 +1,7 @@
 //! The Settings window: Cmd+, opens it, the search goes to a page, Apply writes `settings.toml` and
 //! the live IDE follows, Reset drops the edits not applied yet, and other features add pages.
 
-mod common;
+use crate::common;
 
 use gpui_kit::TestAppContext;
 use gpui_kit::component::WindowExt as _;

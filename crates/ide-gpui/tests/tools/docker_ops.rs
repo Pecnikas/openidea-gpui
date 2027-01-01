@@ -3,7 +3,7 @@
 //! `OPENIDEA_DOCKER` names the script for the whole process.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Modifiers, MouseButton, TestAppContext};

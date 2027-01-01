@@ -1,6 +1,6 @@
 //! Interactively Rebase from Here: the plan dialog and a rebase that stops, against real repositories.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, TestAppContext};

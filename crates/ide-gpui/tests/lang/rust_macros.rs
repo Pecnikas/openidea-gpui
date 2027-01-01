@@ -1,7 +1,7 @@
 //! Expand Macro Recursively against a real rust-analyzer: a `vec!` call and a macro calling it open the expansion popup,
 //! Copy puts it on the clipboard, Open in Scratch File opens it in an editor, and a place without a macro says so.
 
-mod common;
+use crate::common;
 
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};

@@ -1,6 +1,6 @@
 //! The hover waits 500 ms as web does.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake};
 use gpui_kit::{Modifiers, MouseMoveEvent, TestAppContext};

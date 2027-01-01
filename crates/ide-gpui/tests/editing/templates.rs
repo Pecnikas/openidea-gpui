@@ -1,6 +1,6 @@
 //! Live and postfix templates through real keys: Tab on an abbreviation, the completion list, comments, undo.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake_with, rig_with};
 use gpui_kit::component::input::EditorState;

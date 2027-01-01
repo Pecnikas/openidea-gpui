@@ -2,7 +2,7 @@
 //! Stop. Each test is skipped unless `OPENIDEA_TEST_MYSQL` / `OPENIDEA_TEST_POSTGRES` (`host:port:user:password`)
 //! names a throwaway server.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};

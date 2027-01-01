@@ -1,6 +1,6 @@
 //! Breakpoints in the editor gutter, and a real debug session of a tiny cargo project through the host and lldb-dap.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, point, px};
@@ -2410,7 +2410,7 @@ fn the_coroutines_tab_lists_a_kotlin_stops_coroutines_and_opens_where_one_is_sus
     let dir = rig.project();
     let source = dir.join("src/main/kotlin/com/example/orders");
     std::fs::create_dir_all(&source).unwrap();
-    let orders = include_str!("../../../fixtures/kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt");
+    let orders = include_str!("../../../../fixtures/kotlin-coroutines/src/main/kotlin/com/example/orders/Orders.kt");
     std::fs::write(source.join("Orders.kt"), orders).unwrap();
     let file = dunce::canonicalize(&dir).unwrap().join("src/main/kotlin/com/example/orders/Orders.kt");
     let line = |text: &str| orders.lines().position(|l| l.contains(text)).unwrap() as u32;

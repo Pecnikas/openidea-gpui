@@ -1,7 +1,7 @@
 //! Imports on paste with the real gopls (needs `go` and gopls on the machine, so it runs on request):
-//! `cargo test -p ide-gpui --test importpaste_gopls -- --ignored --nocapture`.
+//! `cargo test -p ide-gpui --test lang importpaste_gopls:: -- --ignored --nocapture`.
 
-mod common;
+use crate::common;
 
 use common::rig_prepared;
 use gpui_kit::component::input::{Paste, Position};

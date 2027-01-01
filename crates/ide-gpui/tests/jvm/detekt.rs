@@ -5,7 +5,7 @@
 
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::TestAppContext;

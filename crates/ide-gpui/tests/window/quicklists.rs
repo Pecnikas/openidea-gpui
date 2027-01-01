@@ -1,5 +1,5 @@
 //! Quick Lists: put together in Settings, opened by their shortcut, the picked action runs.
-mod common;
+use crate::common;
 
 use gpui_kit::{AppContext as _, Focusable as _, TestAppContext};
 use ide_gpui::config::settings::pages::quick_lists::QuickListsView;

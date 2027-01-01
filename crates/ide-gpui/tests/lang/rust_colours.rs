@@ -1,14 +1,14 @@
 //! The colours of a Rust file before and after a real rust-analyzer has answered: what the grammar already shows keeps
 //! its colour, so nothing blinks when the semantic tokens come.
 
-mod common;
+use crate::common;
 
 use gpui_kit::component::highlighter::SyntaxHighlighter;
 use gpui_kit::{Hsla, TestAppContext};
 use ide_gpui::ui::theme::Setting;
 use std::collections::BTreeMap;
 
-const SOURCE: &str = include_str!("fixtures/rust_roles.rs");
+const SOURCE: &str = include_str!("../fixtures/rust_roles.rs");
 
 /// What takes the declarations, line by line: links in documentation and the variables of its examples, imported
 /// traits, a variable that holds a closure where it is called, and a static where it is used.

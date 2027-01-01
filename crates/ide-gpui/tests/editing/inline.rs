@@ -1,7 +1,7 @@
 //! Inline where the server's own edit is not enough: gopls leaves a variable nobody uses any more, rust-analyzer
 //! leaves out brackets. The fake server answers as they do; one undo brings the old text back.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake_with};
 use gpui_kit::{Entity, TestAppContext};

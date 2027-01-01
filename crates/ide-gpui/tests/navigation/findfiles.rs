@@ -1,6 +1,6 @@
 //! Find in Files: the popup, scopes, the preview, tabs and the replace with excluded rows.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake, rig_with};
 use gpui_kit::{Entity, TestAppContext};

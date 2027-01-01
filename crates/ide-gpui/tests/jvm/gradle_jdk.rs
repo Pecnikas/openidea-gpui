@@ -1,7 +1,7 @@
 //! A Gradle project on a Mac without a system JDK: the app's JDK folder is scanned, a Gradle/Java mismatch offers
 //! the JDK the project's Gradle runs on, and the gutter test run gets that JDK as JAVA_HOME.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake_with};
 use gpui_kit::TestAppContext;

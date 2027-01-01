@@ -2,7 +2,7 @@
 //! product and a test with lldb-dap, Resolve Swift Packages and External Libraries, the Swift Throw
 //! breakpoint, SwiftLint. Skipped without `swift` (and `lldb-dap`, `swiftlint`).
 
-mod common;
+use crate::common;
 
 use common::Rig;
 use gpui_kit::{Entity, Modifiers, TestAppContext};
@@ -571,9 +571,9 @@ esac
     rig.trust();
     let root = rig.project().canonicalize().unwrap();
     for (name, data) in [
-        ("report.json", include_str!("../../ide-coverage/tests/fixtures/xccov-report.json")),
-        ("archive.json", include_str!("../../ide-coverage/tests/fixtures/xccov-archive.json")),
-        ("tests.json", include_str!("fixtures/xcresult-tests.json")),
+        ("report.json", include_str!("../../../ide-coverage/tests/fixtures/xccov-report.json")),
+        ("archive.json", include_str!("../../../ide-coverage/tests/fixtures/xccov-archive.json")),
+        ("tests.json", include_str!("../fixtures/xcresult-tests.json")),
     ] {
         fs::write(root.join(name), data.replace("/Users/me/CovDemo", &root.to_string_lossy())).unwrap();
     }

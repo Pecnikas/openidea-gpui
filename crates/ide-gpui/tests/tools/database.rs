@@ -1,6 +1,6 @@
 //! The Database tool window against a real SQLite file: connect, query, a SQL error, a cell edit, CSV export.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};

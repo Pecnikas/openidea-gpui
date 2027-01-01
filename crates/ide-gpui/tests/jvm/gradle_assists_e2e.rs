@@ -3,9 +3,9 @@
 //! `"org.jetbrains.kotlinx:kotlinx-coroutines-` offers the artifacts of the local repository
 //! (Settings › Maven), which Central's search tops up.
 //!
-//! `cargo test -p ide-gpui --test gradle_assists_e2e -- --ignored --nocapture` (needs Maven Central).
+//! `cargo test -p ide-gpui --test jvm gradle_assists_e2e:: -- --ignored --nocapture` (needs Maven Central).
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};

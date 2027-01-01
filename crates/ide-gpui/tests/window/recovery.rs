@@ -498,7 +498,7 @@ fn holder_process() {
 fn a_killed_process_leaves_files_that_are_offered() {
     let dir = tempfile::tempdir().unwrap();
     let mut child = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["holder_process", "--exact", "--nocapture"])
+        .args(["recovery::holder_process", "--exact", "--nocapture"])
         .env("OPENIDEA_RECOVERY_HOLDER", dir.path())
         .spawn()
         .unwrap();

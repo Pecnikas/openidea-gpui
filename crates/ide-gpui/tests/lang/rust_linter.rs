@@ -2,7 +2,7 @@
 //! Code › Rust External Linter, its warning after a save, the background task while it runs, and its fix
 //! applied with Alt+Enter.
 
-mod common;
+use crate::common;
 
 use gpui_kit::component::input::Position;
 use gpui_kit::{TestAppContext, VisualTestContext};

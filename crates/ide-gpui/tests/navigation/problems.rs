@@ -1,6 +1,6 @@
 //! The Problems window: File and Project tabs, severity filters, collapse and the preview.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::component::input::Position;

@@ -5,7 +5,7 @@
 //! imports yappi: `YAPPI_PYTHON`, else `python3`.
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
@@ -382,7 +382,7 @@ fn a_saved_flight_recording_opens_from_the_project_tree(cx: &mut TestAppContext)
     let mut rig = rig(cx);
     rig.trust();
     let file = rig.project().join("server.jfr");
-    std::fs::write(&file, include_bytes!("../../ide-profiler/testdata/busy.jfr")).unwrap();
+    std::fs::write(&file, include_bytes!("../../../ide-profiler/testdata/busy.jfr")).unwrap();
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
     rig.cx.update(|_, cx| tree.update(cx, |_, cx| cx.emit(ide_gpui::project::tree::TreeEvent::Open(file.clone()))));
     let view = profiler_tab(&mut rig);

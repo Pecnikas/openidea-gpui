@@ -1,7 +1,7 @@
 //! Rust against a connected SQLite database: SQL in strings, the columns a `FromRow` struct needs and Diesel's
 //! `table!`. Nothing is said of the database before it is connected.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::component::input::Position;

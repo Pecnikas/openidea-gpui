@@ -1,7 +1,7 @@
 //! Fill Missing Arguments: a fill from the host is one snippet edit whose tab stops walk the values, undone in one step;
 //! several fills are listed to pick from.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake, rig_with};
 use gpui_kit::TestAppContext;

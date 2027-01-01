@@ -1,7 +1,7 @@
 //! The Cargo tool window on a real Cargo project (`cargo metadata`): its button, members, targets and features,
 //! the feature checkbox and profile switch stored in the Rust settings, and Enter on a binary running it with them.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::{KeyUpEvent, Keystroke, Modifiers, TestAppContext};

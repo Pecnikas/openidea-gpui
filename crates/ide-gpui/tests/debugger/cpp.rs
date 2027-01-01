@@ -2,9 +2,9 @@
 //! selected target with their problems, and clangd's code intelligence on `fixtures/cpp-cmake`.
 //!
 //! Needs `cmake`, a C++ compiler and `clangd` on PATH; the tests that use them are ignored by default:
-//! `cargo test -p ide-gpui --test cpp -- --ignored --test-threads 1`.
+//! `cargo test -p ide-gpui --test debugger cpp:: -- --ignored --test-threads 1`.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};

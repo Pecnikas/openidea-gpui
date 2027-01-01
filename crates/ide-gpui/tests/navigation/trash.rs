@@ -1,7 +1,7 @@
 //! Deleting where the Trash cannot take the file. In its own binary: it points the Trash of the process elsewhere.
 #![cfg(target_os = "linux")]
 
-mod common;
+use crate::common;
 use common::*;
 use gpui_kit::TestAppContext;
 

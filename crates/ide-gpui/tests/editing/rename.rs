@@ -1,6 +1,6 @@
 //! Rename in place through real keys against the fake language server.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake};
 use gpui_kit::{Entity, TestAppContext};

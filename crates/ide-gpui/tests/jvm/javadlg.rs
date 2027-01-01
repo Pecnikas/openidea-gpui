@@ -2,7 +2,7 @@
 //! answer in the card
 //! (the real jdtls run of the edit itself is `mixed_usages_e2e pull_up_moves_a_method_to_the_superclass` for the shared path).
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake};
 use gpui_kit::{Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext};

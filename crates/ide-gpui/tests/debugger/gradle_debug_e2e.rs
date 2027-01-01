@@ -3,9 +3,9 @@
 //! attaches. Also the classpath build of a gutter Run of the Kotlin `main` (toolchain 17 of the build).
 //! Real jdtls, kotlin-lsp and java-debug from a copy of `GPUI_CHECK_DATA` (default `/private/tmp/gpui-check/data`).
 //!
-//! `cargo test -p ide-gpui --test gradle_debug_e2e -- --ignored --nocapture`; `GPUI_KOTLIN_BP=0` sets no Kotlin breakpoint (java-debug), `GPUI_SETTLE=<s>` waits before the debug.
+//! `cargo test -p ide-gpui --test debugger gradle_debug_e2e:: -- --ignored --nocapture`; `GPUI_KOTLIN_BP=0` sets no Kotlin breakpoint (java-debug), `GPUI_SETTLE=<s>` waits before the debug.
 
-mod common;
+use crate::common;
 
 use ide_core::{DocId, IdeEvent, Pos};
 use ide_dap::Breakpoint;

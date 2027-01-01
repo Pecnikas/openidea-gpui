@@ -1,6 +1,6 @@
 //! The Git Log through a real host: copy actions, containing branches, branch comparison and the Select… popup.
 
-mod common;
+use crate::common;
 
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};

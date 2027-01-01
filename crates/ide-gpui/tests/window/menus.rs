@@ -1,6 +1,6 @@
 //! The menus list every area, and an item is available only while its action can run.
 
-mod common;
+use crate::common;
 
 use common::rig;
 use gpui_kit::{MenuItem, TestAppContext};

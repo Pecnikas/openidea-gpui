@@ -1,8 +1,8 @@
 //! Install from the "gopls is not installed" balloon starts gopls for the open Go file: a real `go install` into the
 //! app's tools folder, then a real hover. Needs `go` and the module proxy, so it runs on request:
-//! `GOMODCACHE=<dir> cargo test -p ide-gpui --test gopls_install -- --ignored`.
+//! `GOMODCACHE=<dir> cargo test -p ide-gpui --test lang gopls_install:: -- --ignored`.
 
-mod common;
+use crate::common;
 
 use common::rig_prepared;
 use gpui_kit::TestAppContext;

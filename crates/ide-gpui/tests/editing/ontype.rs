@@ -1,7 +1,7 @@
 //! TypeScript: typing `;` or `}` formats the statement or block with the language service (`textDocument/onTypeFormatting`),
 //! against the fake language server standing in for vtsls. It answers a typed character with the character and a `!`.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake_with, toml_str};
 use gpui_kit::component::input::EditorState;

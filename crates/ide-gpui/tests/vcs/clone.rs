@@ -1,7 +1,7 @@
 //! Get from Version Control against real temporary repositories; the GitHub source against the fake `gh`.
 //! Its own test binary: the cancel test sets `GIT_SSH_COMMAND` for the whole process.
 
-mod common;
+use crate::common;
 
 use common::gh::fake_gh;
 use common::{Rig, rig};

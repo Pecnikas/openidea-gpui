@@ -1,6 +1,6 @@
 //! Replies that arrive late or out of order must not leave a stale or empty result behind.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::{AppContext as _, TestAppContext};

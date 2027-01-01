@@ -2,7 +2,7 @@
 //! Style indents reach Reformat Code, the soft wrap and font options reach open editors, and the
 //! list editors write the records other features read.
 
-mod common;
+use crate::common;
 
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};

@@ -1,6 +1,6 @@
 //! Compare Directories on real folders: the tree of differences, a file's diff, and Copy to Right.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;

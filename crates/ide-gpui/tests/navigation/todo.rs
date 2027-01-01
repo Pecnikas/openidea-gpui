@@ -1,6 +1,6 @@
 //! The TODO window: the comments with TODO or FIXME of real files, through the real project search.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{AppContext as _, Entity, Modifiers, MouseButton, TestAppContext};

@@ -1,6 +1,6 @@
 //! The Data view of a CSV file: only the cells in view are built, and the grid keeps undo, redo and save.
 
-mod common;
+use crate::common;
 
 use common::{Rig, UNDO, rig_with};
 use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, ScrollDelta, ScrollEvent, TestAppContext};

@@ -1,7 +1,7 @@
 //! Start SSH Session against an in-process SSH server: the host key is trusted, and a Terminal tab runs the login
 //! shell in the configuration's start directory. Its own test binary: it moves the home folder.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;

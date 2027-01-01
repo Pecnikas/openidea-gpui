@@ -1,6 +1,6 @@
 //! The find and replace bar of the editor through real keys.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::component::input::BufferPoint;

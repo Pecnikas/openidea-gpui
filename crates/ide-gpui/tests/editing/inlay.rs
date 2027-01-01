@@ -1,6 +1,6 @@
 //! Inlay hints drawn inside the text, served by the fake language server.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake};
 use gpui_kit::component::input::EditorState;

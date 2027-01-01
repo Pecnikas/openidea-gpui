@@ -1,6 +1,6 @@
 //! Editor actions without a default shortcut, run as the menus and Find Action run them.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Action, Entity, TestAppContext};

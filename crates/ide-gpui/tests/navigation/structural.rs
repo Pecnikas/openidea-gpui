@@ -1,5 +1,5 @@
 //! Exercise the real syntax engine, project settings and multi-document undo through GPUI.
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};

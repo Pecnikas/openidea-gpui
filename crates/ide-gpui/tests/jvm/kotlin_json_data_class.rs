@@ -1,7 +1,7 @@
 //! JSON to Kotlin Data Class: the action starts from the selected JSON (never the clipboard), shows the classes with
 //! editable names, and Insert adds the code and the imports it needs as one undo step.
 
-mod common;
+use crate::common;
 
 use common::rig_with;
 use gpui_kit::{Action as _, ClipboardItem, Modifiers, TestAppContext};

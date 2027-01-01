@@ -2,7 +2,7 @@
 //! names, asks for a type for each field the sample leaves open, and Insert adds the code and the import it needs as
 //! one undo step; cancelling or a sample that does not read writes nothing, and the ordinary paste is unchanged.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::component::input::Paste;

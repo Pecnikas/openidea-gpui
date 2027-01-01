@@ -1,7 +1,7 @@
 //! Keys that know the language: linked tags, Enter in YAML and in JavaScript chains, Tab in the completion list, the
 //! lists of `.editorconfig`, the cron hints and `uses:` in GitHub workflows.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake, rig_with};
 use gpui_kit::component::input::{EditorState, Position};

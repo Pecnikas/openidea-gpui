@@ -1,6 +1,6 @@
 //! GitHub views against the fake `gh` of `common/fake_gh.py` and real temporary repositories.
 
-mod common;
+use crate::common;
 
 use common::gh::fake_gh;
 use common::{Rig, git_cli, rig};

@@ -2,7 +2,7 @@
 //! host's answers, and the Thread Dump tab on a real JVM's `Thread.print` (`javac` and `java` from the PATH).
 #![cfg(unix)]
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig};
 use gpui_kit::{ClipboardItem, Entity, Modifiers, TestAppContext};

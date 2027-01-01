@@ -3,10 +3,10 @@
 //! Java file the listing opens at the method around the caret; Decompile shows the Kotlin class as Java and Show
 //! Bytecode goes back.
 //!
-//! `PATH=<folder with jdtls>:$PATH cargo test -p ide-gpui --test bytecode_e2e -- --ignored --nocapture`
+//! `PATH=<folder with jdtls>:$PATH cargo test -p ide-gpui --test jvm bytecode_e2e:: -- --ignored --nocapture`
 //! (needs `gradle`, JDK 25 for jdtls and Maven Central).
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};

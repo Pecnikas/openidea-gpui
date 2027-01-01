@@ -4,7 +4,7 @@
 
 #![allow(clippy::single_range_in_vec_init)]
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{AppContext as _, ClipboardItem, Focusable as _, Modifiers, MouseButton, TestAppContext, px};

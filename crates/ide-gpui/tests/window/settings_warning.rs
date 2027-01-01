@@ -1,6 +1,6 @@
 //! An invalid value in a `settings.toml` is named in a warning that opens the file.
 
-mod common;
+use crate::common;
 use common::*;
 use gpui_kit::TestAppContext;
 

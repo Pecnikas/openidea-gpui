@@ -1,6 +1,6 @@
 //! Vim mode through real keys: Tools › Vim, `dw`, `ciw`, `/`, `dd` `p` `u`, the status bar mode and the rc file.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Focusable as _, TestAppContext};

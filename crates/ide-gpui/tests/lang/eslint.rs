@@ -2,9 +2,9 @@
 //! `npm install` there): problems in a JavaScript file with a flat and a legacy configuration, Fix ESLint Problems,
 //! Code Cleanup on save, and the notification when the project has no eslint. Runs on request, with the server on
 //! `PATH` or in `OPENIDEA_ESLINT_SERVER_DIR`:
-//! `cargo test -p ide-gpui --test eslint -- --ignored --nocapture --test-threads=1`.
+//! `cargo test -p ide-gpui --test lang eslint:: -- --ignored --nocapture --test-threads=1`.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;

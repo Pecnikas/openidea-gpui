@@ -2,9 +2,9 @@
 //! the name is renamed in place at once (selected, its use linked), typing replaces both and Enter renames through
 //! the server. Inline on the new local puts the value back.
 //!
-//! `PATH=<folders with rust-analyzer and gopls>:$PATH cargo test -p ide-gpui --test introduce_e2e -- --ignored --nocapture`
+//! `PATH=<folders with rust-analyzer and gopls>:$PATH cargo test -p ide-gpui --test lang introduce_e2e:: -- --ignored --nocapture`
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};

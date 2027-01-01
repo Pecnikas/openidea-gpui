@@ -1,6 +1,6 @@
 //! The right-click menu of the editor text is drawn by the app, in the web's order, and runs its items.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{ClipboardItem, Focusable, Modifiers, MouseButton, TestAppContext};

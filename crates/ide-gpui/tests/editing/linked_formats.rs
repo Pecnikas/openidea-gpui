@@ -1,7 +1,7 @@
 //! justfiles, GraphQL documents and requirements files in the editor: problems without a server, and the recipe at the
 //! caret as what Run starts.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_with};
 use gpui_kit::TestAppContext;

@@ -1,6 +1,6 @@
 //! Reformat Code (cmd-alt-l) for a selection or the file, and Optimize Imports (ctrl-alt-o), against the fake language server.
 
-mod common;
+use crate::common;
 
 use common::{Rig, rig_fake};
 use gpui_kit::TestAppContext;

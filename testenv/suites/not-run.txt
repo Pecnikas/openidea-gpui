@@ -20,8 +20,8 @@ ide-android device streams_batches_and_stops_on_cancel # an Android device
 ide-dap unity real_editor_attach_breakpoint_step_variables_and_detach # a licence of Unity
 
 # macOS
-ide-gpui xcode_e2e an_ios_app_on_a_simulator_stops_at_its_breakpoint_and_stop_ends_the_run # macOS with Xcode
-ide-gpui xcode_e2e xctest_and_swift_testing_results_fill_the_tree_and_rerun_failed_runs_only_the_failures # macOS with Xcode
+ide-gpui debugger xcode_e2e::an_ios_app_on_a_simulator_stops_at_its_breakpoint_and_stop_ends_the_run # macOS with Xcode
+ide-gpui debugger xcode_e2e::xctest_and_swift_testing_results_fill_the_tree_and_rerun_failed_runs_only_the_failures # macOS with Xcode
 ide-scaffold lib xcode_builds_and_tests_apple_projects # macOS with Xcode
 ide-scaffold scaffold_smoke apple_app_ios # macOS with Xcode
 ide-scaffold scaffold_smoke apple_app_macos # macOS with Xcode
