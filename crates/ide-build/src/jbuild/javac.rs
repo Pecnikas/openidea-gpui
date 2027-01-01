@@ -1,7 +1,10 @@
 //! Resident javac processes (`toolkits/java/java-build`, `ai.openidea.javac.Server`): one JVM per JDK
 //! and JVM options, kept warm between builds, compiling independent source sets concurrently.
-use super::*;
+use ide_core::{CancellationToken, IdeError, IdeResult};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -552,6 +555,8 @@ impl Drop for JavacPool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::path::Path;
 
     fn strings(xs: &[&str]) -> Vec<String> {
         xs.iter().map(|s| (*s).to_owned()).collect()

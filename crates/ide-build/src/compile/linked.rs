@@ -1,6 +1,19 @@
 //! Resolve linked artifacts in delegated Maven launches, from compilation through the classpath probe.
 use super::*;
+use crate::compile::fingerprint::launch_fingerprint;
+use crate::compile::launch::{
+    EXTENSIONS, add_extension, launch_failure, launch_file, launch_reactor, merged_launch_plan, own_extensions,
+};
+use crate::compile::plans::maven::{
+    has_reactor_test_jar, is_test_jar_dependency, maven_launch_projects, maven_reactor,
+};
+use crate::compile::plans::{rel_str, subdir};
+use crate::compile::runner::{claim_maven_outputs, run_sharing_outputs};
+use crate::{BuildModel, maven};
+use ide_core::{CancellationToken, IdeError, IdeResult};
 use std::collections::BTreeSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 const ARTIFACTS: &str = "-Dopenidea.launch.artifacts=";
 type Reactor<'a> = (usize, &'a str);
@@ -253,7 +266,13 @@ pub(super) fn enable_if_linked(step: &mut BuildStep) -> IdeResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BuildModel;
+    use crate::compile::launch::build_for_launch;
+    use crate::compile::single::module_classpath;
+    use ide_core::CancellationToken;
+
     use std::fs;
+    use std::path::{Path, PathBuf};
 
     fn member(root: &Path, name: &str, deps: &str) -> (PathBuf, BuildModel) {
         let dir = root.join(name);
