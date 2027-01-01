@@ -31,7 +31,9 @@ pub use encoding::{json, jsonc, text, utf8};
 pub use error::{IdeError, IdeResult};
 pub use event::{EventSink, IdeEvent, NullSink, SharedSink};
 pub use files::subtrees::Subtrees;
-pub use files::{atomic_file, host_path, ignored, network_path, private_temp, real_path, replace, subtrees, wsl};
+pub use files::{
+    atomic_file, host_path, ignored, network_path, private_temp, real_path, replace, subtrees, user_file, wsl,
+};
 pub use ids::*;
 pub use ipc::ipc_bytes::IpcBytes;
 pub use ipc::ipc_path::IpcPath;
