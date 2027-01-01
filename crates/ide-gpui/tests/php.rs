@@ -9,7 +9,7 @@ use gpui_kit::TestAppContext;
 fn alt_enter_on_a_string_replaces_its_quotes(cx: &mut TestAppContext) {
     let source = "<?php\n$a = 'say \"hi\"';\n";
     let mut rig = rig_with(cx, &[("a.php", source.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let file = dunce::canonicalize(rig.project()).unwrap().join("a.php");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
@@ -42,7 +42,7 @@ fn alt_enter_on_a_string_replaces_its_quotes(cx: &mut TestAppContext) {
 fn the_keywords_no_server_lists_are_completed_where_they_fit(cx: &mut TestAppContext) {
     let source = "<?php\ntry { a(); } \n";
     let mut rig = rig_with(cx, &[("a.php", source.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = dunce::canonicalize(rig.project()).unwrap().join("a.php");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -77,7 +77,7 @@ fn go_to_declaration_on_inherit_doc_goes_to_the_super_method(cx: &mut TestAppCon
         let server = format!("[languageServers.intelephense]\ncommand = \"python3\"\nargs = [{fake}]\n");
         std::fs::write(root.join(".openidea/settings.toml"), server).unwrap();
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = dunce::canonicalize(rig.project()).unwrap().join("a.php");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();

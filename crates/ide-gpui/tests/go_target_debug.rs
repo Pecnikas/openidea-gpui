@@ -6,8 +6,8 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::debug::Debugger;
-use ide_gpui::prompt::Overlay;
+use ide_gpui::debugger::debug::Debugger;
+use ide_gpui::ui::prompt::Overlay;
 use ide_run::RunConfig;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -77,7 +77,7 @@ impl Fake {
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|f| f.is_file()))
+    ide_core::process::find_executable(name, &std::env::var_os("PATH")?)
 }
 
 /// The stand-in, once per process (`OPENIDEA_DOCKER` is looked up once), cleaned for each test.
@@ -126,7 +126,7 @@ fn project(cx: &mut TestAppContext) -> (Rig, Entity<Debugger>, RunConfig, PathBu
         &targets.to_string(),
     )
     .unwrap();
-    let ty = ide_gpui::runtypes::type_for("go").unwrap();
+    let ty = ide_gpui::exec::runtypes::type_for("go").unwrap();
     let mut params = ty.new_params();
     params.extend(
         [("goKind", "run"), ("scope", "package"), ("target", "."), ("module", "svc")]
@@ -182,7 +182,7 @@ fn stop_and_wait(rig: &mut Rig, dbg: &Entity<Debugger>) {
     rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
 }
 
-fn running_run(rig: &Rig) -> Entity<ide_gpui::run::Run> {
+fn running_run(rig: &Rig) -> Entity<ide_gpui::exec::run::Run> {
     rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone())
 }
 
@@ -202,7 +202,7 @@ fn break_in_main(rig: &mut Rig, root: &Path) -> u32 {
 fn the_first_debug_run_asks_once_then_the_breakpoint_in_the_local_file_is_hit(cx: &mut TestAppContext) {
     let (_guard, fake) = fake();
     if on_path("dlv").is_none() || on_path("go").is_none() {
-        common::skipped("needs delve and go");
+        common::skipped("dlv", "needs delve and go");
         return;
     }
     fake.mode("ready");
@@ -249,7 +249,7 @@ fn the_first_debug_run_asks_once_then_the_breakpoint_in_the_local_file_is_hit(cx
 fn a_target_without_delve_asks_before_installing_and_only_that_answer_lets_the_script_install(cx: &mut TestAppContext) {
     let (_guard, fake) = fake();
     if on_path("dlv").is_none() || on_path("go").is_none() {
-        common::skipped("needs delve and go");
+        common::skipped("dlv", "needs delve and go");
         return;
     }
     fake.mode("nodelve");
@@ -320,7 +320,7 @@ fn stop_in_debug_while_waiting_ends_the_run_and_nothing_else(cx: &mut TestAppCon
     let run = running_run(&rig);
     assert!(dbg.read_with(&rig.cx, |d, cx| d.can_stop(cx) && !d.is_live()), "Stop is enabled while waiting");
     rig.cx.run_until_parked();
-    rig.cx.dispatch_action(ide_gpui::debug::StopDebug);
+    rig.cx.dispatch_action(ide_gpui::debugger::debug::StopDebug);
     let r = run.clone();
     rig.until("the end of the run", |cx| r.read_with(cx, |r, _| r.exit_code(0).is_some()));
     assert!(dbg.read_with(&rig.cx, |d, _| d.message().is_none()), "a stop is not an error");
@@ -355,7 +355,7 @@ fn a_go_remote_configuration_is_not_started_on_its_target(cx: &mut TestAppContex
 fn debugging_again_does_not_ask_to_stop_the_run_of_the_session_it_replaces(cx: &mut TestAppContext) {
     let (_guard, fake) = fake();
     if on_path("dlv").is_none() || on_path("go").is_none() {
-        common::skipped("needs delve and go");
+        common::skipped("dlv", "needs delve and go");
         return;
     }
     fake.mode("ready");
@@ -408,7 +408,7 @@ fn stop_right_after_debug_is_chosen_starts_nothing(cx: &mut TestAppContext) {
 fn the_before_launch_steps_run_once(cx: &mut TestAppContext) {
     let (_guard, fake) = fake();
     if on_path("dlv").is_none() || on_path("go").is_none() {
-        common::skipped("needs delve and go");
+        common::skipped("dlv", "needs delve and go");
         return;
     }
     fake.mode("ready");

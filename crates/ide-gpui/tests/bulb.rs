@@ -8,7 +8,7 @@ use gpui_kit::{Modifiers, MouseButton, TestAppContext};
 #[gpui_kit::test]
 fn the_bulb_floats_left_of_the_text_and_a_click_opens_the_fixes(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -46,7 +46,7 @@ fn cmd_click_in_the_text_puts_the_caret_there_and_goes_to_the_definition(cx: &mu
         }
     }
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();

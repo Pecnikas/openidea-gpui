@@ -750,6 +750,7 @@ impl Checker<'_> {
             }
         } else if used.kind == StageUseKind::CopyFrom && !text.is_empty() && text.bytes().all(|c| c.is_ascii_digit()) {
             let message = match stages.len() {
+                0 => "There is no stage yet: a stage starts with `FROM`".to_owned(),
                 1 => "There is only stage 0".to_owned(),
                 n => format!("There is no stage {text}: stages are numbered from 0 to {}", n - 1),
             };

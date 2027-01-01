@@ -44,7 +44,7 @@ fn a_missing_server_offers_its_install_and_a_missing_jdk_offers_the_download(cx:
         .iter()
         .find(|t| {
             t.kind == ide_tools::ToolKind::LanguageServer
-                && ide_gpui::toolprompt::installable(&tools, &t.name, &Default::default(), &Default::default())
+                && ide_gpui::code::toolprompt::installable(&tools, &t.name, &Default::default(), &Default::default())
                     .is_some()
         })
         .expect("a language server that is missing and installable");
@@ -90,14 +90,22 @@ fn a_warning_of_a_running_server_is_shown_once(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_muted_offer_stays_away_in_that_project_until_it_is_restored(cx: &mut TestAppContext) {
-    use ide_gpui::mutes;
+    use ide_gpui::config::mutes;
     let mut rig = rig(cx);
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let offer = |rig: &mut common::Rig| {
         let topic = mutes::Topic { key: "install:gopls".into(), name: "Install gopls".into() };
         rig.cx.update(|_, cx| {
-            mutes::offer(&overlay, &backend, topic, ide_gpui::prompt::Level::Warning, "gopls?".into(), Vec::new(), cx)
+            mutes::offer(
+                &overlay,
+                &backend,
+                topic,
+                ide_gpui::ui::prompt::Level::Warning,
+                "gopls?".into(),
+                Vec::new(),
+                cx,
+            )
         });
         overlay.read_with(&rig.cx, |o, _| o.log().last().map(|e| (e.id, e.actions.len())))
     };

@@ -9,14 +9,12 @@ use common::rig_with;
 use gpui_kit::TestAppContext;
 
 fn on_path(tool: &str) -> bool {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    ide_core::process::find_executable(tool, &path).is_some()
+    ide_core::needs::on_path(tool).is_some()
 }
 
 #[gpui_kit::test]
 fn real_kotlinc_runs_a_kt_file_and_a_kts_script(cx: &mut TestAppContext) {
     if !on_path("kotlinc") || !on_path("java") {
-        eprintln!("skipped: needs kotlinc and java on the PATH");
         return;
     }
     let files: &[(&str, &[u8])] = &[
@@ -31,9 +29,9 @@ fn real_kotlinc_runs_a_kt_file_and_a_kts_script(cx: &mut TestAppContext) {
     let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
     let console = |rig: &mut common::Rig, rel: &str, args: &str| {
         let file = rig.project().canonicalize().unwrap().join(rel);
-        let found = ide_gpui::targets::find(rel, &std::fs::read_to_string(&file).unwrap());
-        let mut config = ide_gpui::targets::config(&found[0], &file, rel).unwrap();
-        let ty = ide_gpui::runtypes::type_for("kotlin-file").unwrap();
+        let found = ide_gpui::exec::targets::find(rel, &std::fs::read_to_string(&file).unwrap());
+        let mut config = ide_gpui::exec::targets::config(&found[0], &file, rel).unwrap();
+        let ty = ide_gpui::exec::runtypes::type_for("kotlin-file").unwrap();
         let mut params = config.extras.params.clone();
         params.insert("programArgs".into(), args.into());
         config = ty.apply(config, params);

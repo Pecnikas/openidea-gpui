@@ -1,9 +1,9 @@
 //! Questions about a plugin's approved executable that another file replaced since: what changed, and the approval of
 //! exactly the file that was shown.
 
-use crate::locale::{message, messages, text as tr};
-use crate::prompt::{Choice, Level, NoticeAction, Prompt};
-use crate::workspace::Workspace;
+use crate::app::locale::{message, messages, text as tr};
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Choice, Level, NoticeAction, Prompt};
 use gpui_kit::*;
 use ide_host::plugins::{PluginProgram, commands};
 use ide_plugin::ProgramChange;
@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 /// What the user is told before a replaced executable is approved.
 pub(super) fn change_text(plugin: &str, change: &ProgramChange, remote: bool) -> String {
-    let date = |ms: Option<u64>| ms.map_or(tr("Unknown").to_string(), |ms| crate::difftab::stamp(ms as f64));
+    let date = |ms: Option<u64>| ms.map_or(tr("Unknown").to_string(), |ms| crate::vcs::difftab::stamp(ms as f64));
     let file = |size: Option<u64>, modified: Option<u64>| match size {
         Some(size) => {
             messages("{size} bytes \u{b7} modified {time}", &[("size", &size.to_string()), ("time", &date(modified))])
