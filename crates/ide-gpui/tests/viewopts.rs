@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext, point, px};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 fn open(rig: &mut Rig, name: &str, tabs: usize) -> Entity<DocView> {
     let file = rig.project().join(name);
@@ -26,16 +26,16 @@ fn zoom_changes_the_row_height_of_open_editors(cx: &mut TestAppContext) {
     let after = state.read_with(&rig.cx, |s, _| s.line_height());
     // The next start takes it again.
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    ide_gpui::viewopts::set_editor_zoom(0);
-    ide_gpui::viewopts::restore_editor_zoom(&backend);
-    assert_eq!(ide_gpui::viewopts::editor_zoom(), 4);
+    ide_gpui::shell::viewopts::set_editor_zoom(0);
+    ide_gpui::shell::viewopts::restore_editor_zoom(&backend);
+    assert_eq!(ide_gpui::shell::viewopts::editor_zoom(), 4);
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.zoom_editors(0, cx)));
     assert!(after > before, "{before:?} -> {after:?}");
 }
 
 #[gpui_kit::test]
 fn the_line_height_can_be_a_multiple_of_the_font_height(cx: &mut TestAppContext) {
-    use ide_gpui::theme::{Setting, set_setting};
+    use ide_gpui::ui::theme::{Setting, set_setting};
     let mut rig = rig_with(cx, &[("a.rs", b"fn main() {}\n")]);
     let view = open(&mut rig, "a.rs", 1);
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -113,13 +113,13 @@ fn the_ide_zoom_zooms_the_window_and_hand_edited_values_are_clamped(cx: &mut Tes
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.zoom_ide(0, window, cx)));
 
     let hand_edited = ide_core::settings::AppearanceSettings { zoom: 1000, ..Default::default() };
-    assert_eq!(ide_gpui::theme::Setting::from(&hand_edited).zoom, 300);
+    assert_eq!(ide_gpui::ui::theme::Setting::from(&hand_edited).zoom, 300);
     let hand_edited = ide_core::settings::AppearanceSettings { zoom: 5, ..Default::default() };
-    let setting = ide_gpui::theme::Setting::from(&hand_edited);
+    let setting = ide_gpui::ui::theme::Setting::from(&hand_edited);
     assert_eq!(setting.zoom, 50);
-    rig.cx.cx.update(|cx| ide_gpui::theme::set_setting(setting, false, cx));
+    rig.cx.cx.update(|cx| ide_gpui::ui::theme::set_setting(setting, false, cx));
     assert_eq!(zoom(&mut rig).0, 0.5);
-    rig.cx.cx.update(|cx| ide_gpui::theme::set_setting(Default::default(), false, cx));
+    rig.cx.cx.update(|cx| ide_gpui::ui::theme::set_setting(Default::default(), false, cx));
 }
 
 #[gpui_kit::test]
@@ -158,7 +158,8 @@ fn the_inlay_hints_action_flips_the_setting(cx: &mut TestAppContext) {
     let on = move || ide_host::ops::project::settings_get(&backend.host, &backend.window).editor.inlay_hints;
     assert!(on());
     for want in [false, true] {
-        rig.cx.update(|window, cx| window.dispatch_action(ide_gpui::viewopts::ToggleInlayHints.boxed_clone(), cx));
+        rig.cx
+            .update(|window, cx| window.dispatch_action(ide_gpui::shell::viewopts::ToggleInlayHints.boxed_clone(), cx));
         let check = on.clone();
         rig.until("the setting", move |_| check() == want);
     }

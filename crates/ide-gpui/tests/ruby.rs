@@ -9,11 +9,11 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::debug::Debugger;
-use ide_gpui::run::Run;
-use ide_gpui::targets;
-use ide_gpui::testtree::Status::{Failed, Passed};
-use ide_gpui::testtree::{self, RECORD_MARK};
+use ide_gpui::debugger::debug::Debugger;
+use ide_gpui::exec::run::Run;
+use ide_gpui::exec::targets;
+use ide_gpui::testing::testtree::Status::{Failed, Passed};
+use ide_gpui::testing::testtree::{self, RECORD_MARK};
 use std::path::{Path, PathBuf};
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -115,7 +115,7 @@ fn rake_debug_uses_the_tasks_pattern_libraries_and_prerequisites() {
     let mut c = config("rake", "rake", &["test", "TESTOPTS=--name='Book spec#test_price' -v"], root, true);
     c.debug_adapter = Some("rdbg".into());
     for _ in 0..2 {
-        let launch = ide_gpui::launch::launch_config(&c, root.to_str().unwrap()).unwrap();
+        let launch = ide_gpui::exec::launch::launch_config(&c, root.to_str().unwrap()).unwrap();
         let out = std::process::Command::new(launch.program.unwrap())
             .args(launch.args)
             .envs(launch.env)
@@ -353,11 +353,11 @@ fn rdbg_stops_in_a_minitest_test_and_an_rspec_example_from_the_gutter(cx: &mut T
     resume_and_wait_end(&mut rig, &dbg);
 }
 
-fn rubies(rig: &Rig) -> Entity<ide_gpui::rubies::Rubies> {
+fn rubies(rig: &Rig) -> Entity<ide_gpui::lang::ruby::rubies::Rubies> {
     rig.ws.read_with(&rig.cx, |w, cx| w.status_bar().read(cx).rubies().clone())
 }
 
-fn ruby_label(rig: &mut Rig, rubies: &Entity<ide_gpui::rubies::Rubies>) -> String {
+fn ruby_label(rig: &mut Rig, rubies: &Entity<ide_gpui::lang::ruby::rubies::Rubies>) -> String {
     let r = rubies.clone();
     rig.until("the project Ruby", move |cx| r.read_with(cx, |r, _| !r.busy() && r.status().is_some()));
     rubies.read_with(&rig.cx, |r, _| r.status().unwrap().label())
@@ -419,7 +419,7 @@ fn the_status_bar_names_the_project_ruby_and_a_chosen_one_runs_the_project(cx: &
 fn a_new_ruby_script_configuration_from_its_form_runs_the_script(cx: &mut TestAppContext) {
     let mut rig = shelf(&mut *cx);
     let root = rig.project().canonicalize().unwrap();
-    let ty = ide_gpui::runtypes::type_for("ruby").unwrap();
+    let ty = ide_gpui::exec::runtypes::type_for("ruby").unwrap();
     let mut params = ty.new_params();
     params.insert("script".into(), "bin/shelf".into());
     params.insert("bundler".into(), "true".into());
@@ -483,7 +483,7 @@ fn a_gemfile_with_missing_gems_offers_install_and_shows_the_locked_versions(cx: 
 }
 
 /// Opens `rel` and puts the caret on the first `needle`, plus `skip` columns.
-fn open_at(rig: &mut Rig, rel: &str, needle: &str, skip: u32) -> Entity<ide_gpui::editor::DocView> {
+fn open_at(rig: &mut Rig, rel: &str, needle: &str, skip: u32) -> Entity<ide_gpui::edit::editor::DocView> {
     let file = rig.project().join(rel);
     let text = std::fs::read_to_string(&file).unwrap();
     let (row, line) = text.lines().enumerate().find(|(_, l)| l.contains(needle)).unwrap();
@@ -507,7 +507,7 @@ fn caret(rig: &Rig) -> (std::path::PathBuf, u32) {
     rig.ws.read_with(&rig.cx, |w, cx| {
         let v = w.editors().read(cx).active().unwrap().read(cx);
         let s = v.state.read(cx);
-        (v.path.clone(), ide_gpui::lsp::pos_at(s.text(), s.cursor()).line)
+        (v.path.clone(), ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line)
     })
 }
 
@@ -533,7 +533,7 @@ fn related_symbol_and_go_to_declaration_follow_rails_conventions(cx: &mut TestAp
 
     // From the index action, the index view alone.
     open_at(&mut rig, "app/controllers/users_controller.rb", "User.all", 0);
-    rig.cx.dispatch_action(ide_gpui::lsp::GotoRelated);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::GotoRelated);
     let want = root.join("app/views/users/index.html.erb");
     let (ws, w) = (rig.ws.clone(), want.clone());
     rig.until("the action's view", move |cx| {
@@ -541,7 +541,7 @@ fn related_symbol_and_go_to_declaration_follow_rails_conventions(cx: &mut TestAp
     });
 
     // From the view back to the action.
-    rig.cx.dispatch_action(ide_gpui::lsp::GotoRelated);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::GotoRelated);
     let file = root.join("app/controllers/users_controller.rb");
     let f = file.clone();
     let ws = rig.ws.clone();
@@ -576,11 +576,13 @@ fn console_ready(rig: &mut Rig, other_than: Option<ide_core::RunId>) -> (usize, 
     let r = run.clone();
     rig.until("the IRB prompt", move |cx| {
         r.read_with(cx, |r, cx| {
-            r.ready_tab(ide_gpui::irb::CONFIG_ID, cx).and_then(|t| r.run_id(t)).is_some_and(|id| Some(id) != other_than)
+            r.ready_tab(ide_gpui::lang::ruby::irb::CONFIG_ID, cx)
+                .and_then(|t| r.run_id(t))
+                .is_some_and(|id| Some(id) != other_than)
         })
     });
     run.read_with(&rig.cx, |r, cx| {
-        let tab = r.ready_tab(ide_gpui::irb::CONFIG_ID, cx).unwrap();
+        let tab = r.ready_tab(ide_gpui::lang::ruby::irb::CONFIG_ID, cx).unwrap();
         (tab, r.run_id(tab).unwrap())
     })
 }
@@ -599,24 +601,29 @@ fn console_shows(rig: &mut Rig, tab: usize, what: &'static str) {
 fn the_irb_console_runs_on_the_bundle_takes_a_selection_and_restarts(cx: &mut TestAppContext) {
     let mut rig = shelf(&mut *cx);
     std::fs::write(rig.project().join("sample.rb"), "puts \"count=#{Shelf::Library.new.count + 42}\"\n").unwrap();
-    rig.cx.dispatch_action(ide_gpui::irb::RunIrbConsole);
+    rig.cx.dispatch_action(ide_gpui::lang::ruby::irb::RunIrbConsole);
     let (tab, first) = console_ready(&mut rig, None);
     let config = run(&rig).read_with(&rig.cx, |r, _| r.selected_config().cloned());
-    assert!(config.is_none_or(|c| c.id != ide_gpui::irb::CONFIG_ID), "the console is no saved configuration");
+    assert!(
+        config.is_none_or(|c| c.id != ide_gpui::lang::ruby::irb::CONFIG_ID),
+        "the console is no saved configuration"
+    );
     let run = run(&rig);
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.send_input(tab, "require \"shelf\"\nShelf::VERSION\n".into(), cx)));
     console_shows(&mut rig, tab, "\"0.1.0\"");
 
     // The caret's line of a Ruby file, sent from the editor.
     open_at(&mut rig, "sample.rb", "puts", 0);
-    rig.cx.dispatch_action(ide_gpui::irb::ExecuteSelectionInIrbConsole);
+    rig.cx.dispatch_action(ide_gpui::lang::ruby::irb::ExecuteSelectionInIrbConsole);
     console_shows(&mut rig, tab, "count=42");
     let focused = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).path.clone());
     assert!(focused.ends_with("sample.rb"));
 
     // Restart: a new IRB, which has not loaded the library yet.
     let root = rig.project();
-    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.kill_and_restart(ide_gpui::irb::console_config(&root), cx)));
+    rig.cx.update(|_, cx| {
+        run.update(cx, |r, cx| r.kill_and_restart(ide_gpui::lang::ruby::irb::console_config(&root), cx))
+    });
     let (tab, second) = console_ready(&mut rig, Some(first));
     assert_ne!(first, second);
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.send_input(tab, "defined?(Shelf) ? :loaded : :fresh\n".into(), cx)));
@@ -642,7 +649,7 @@ fn execute_selection_starts_irb_survives_a_stop_and_closing_the_tab_ends_it(cx: 
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let line = "File.write(\"irb.pid\", Process.pid.to_s); puts \"started=#{6 * 7}\"";
     rig.cx.update(|window, cx| state.update(cx, |s, cx| s.insert(line.to_owned(), window, cx)));
-    rig.cx.dispatch_action(ide_gpui::irb::ExecuteSelectionInIrbConsole);
+    rig.cx.dispatch_action(ide_gpui::lang::ruby::irb::ExecuteSelectionInIrbConsole);
     let (tab, _) = console_ready(&mut rig, None);
     console_shows(&mut rig, tab, "started=42");
 
@@ -656,7 +663,7 @@ fn execute_selection_starts_irb_survives_a_stop_and_closing_the_tab_ends_it(cx: 
             s.set_cursor_position(gpui_kit::component::input::Position::new(0, 0), window, cx);
         })
     });
-    rig.cx.dispatch_action(ide_gpui::irb::ExecuteSelectionInIrbConsole);
+    rig.cx.dispatch_action(ide_gpui::lang::ruby::irb::ExecuteSelectionInIrbConsole);
     console_shows(&mut rig, tab, "again=48");
 
     let pid: i32 = std::fs::read_to_string(rig.project().join("irb.pid")).unwrap().trim().parse().unwrap();

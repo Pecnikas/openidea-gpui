@@ -6,9 +6,9 @@ mod common;
 use common::{Rig, rig_prepared};
 use gpui_kit::component::input::{GoToDefinition, Position};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use ide_gpui::decor::{self, MarkKind};
-use ide_gpui::lsp::{IntelEvent, pos_at};
-use ide_gpui::workspace::Workspace;
+use ide_gpui::code::lsp::{IntelEvent, pos_at};
+use ide_gpui::edit::paint::decor::{self, MarkKind};
+use ide_gpui::shell::workspace::Workspace;
 use std::cell::RefCell;
 use std::path::Path;
 use std::rc::Rc;
@@ -34,7 +34,7 @@ fn copy_dir(from: &Path, to: &Path) {
 fn shop(cx: &mut TestAppContext) -> Rig {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ktor-app/src");
     let mut rig = rig_prepared(cx, &[], false, |project| copy_dir(&fixture, &project.join("src")));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     rig
 }

@@ -6,8 +6,8 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};
 use ide_core::remote_settings::{DeploymentGroup, DeploymentMapping, DeploymentServer, DeploymentType};
-use ide_gpui::deploy::{ConfigDialog, RemoteHostPanel, SyncDialog};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::infra::deploy::{ConfigDialog, RemoteHostPanel, SyncDialog};
+use ide_gpui::shell::workspace::ToolId;
 use std::path::Path;
 
 fn set(rig: &mut Rig, key: &str, value: impl serde::Serialize) {
@@ -87,7 +87,7 @@ fn without_a_default_a_server_is_chosen_and_its_files_compare_with_the_project(c
     let file = rig.project().join("index.html");
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     rig.until("the editor", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.dispatch_action(ide_gpui::deploy::UploadToDefaultServer);
+    rig.cx.dispatch_action(ide_gpui::infra::deploy::UploadToDefaultServer);
     rig.cx.run_until_parked();
     assert!(log(&rig).iter().any(|m| m.starts_with("Choose the default deployment server")), "{:?}", log(&rig));
 
@@ -141,7 +141,7 @@ fn compare_with_deployed_version_shows_the_editor_text(cx: &mut TestAppContext) 
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
     rig.until("the editor", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
     rig.cx.simulate_input("unsaved ");
-    rig.cx.dispatch_action(ide_gpui::deploy::CompareWithDeployed);
+    rig.cx.dispatch_action(ide_gpui::infra::deploy::CompareWithDeployed);
     let w = ws.clone();
     rig.until("the diff", |cx| w.read_with(cx, |w, cx| w.editors().read(cx).diff_tab().is_some()));
     let tab = ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).diff_tab().unwrap().0);
@@ -225,7 +225,7 @@ fn a_file_of_a_commit_is_uploaded_as_it_was_there(cx: &mut TestAppContext) {
     let git = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.init_repository(cx)));
     let g = git.clone();
-    rig.until("init", |cx| g.read_with(cx, |g, _| g.busy.is_none() && g.repo == ide_gpui::git::RepoState::Repo));
+    rig.until("init", |cx| g.read_with(cx, |g, _| g.busy.is_none() && g.repo == ide_gpui::vcs::git::RepoState::Repo));
     common::git_cli(&dir, &["add", "index.html"]);
     let who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
     common::git_cli(&dir, &[&who[..], &["commit", "-m", "first"]].concat());

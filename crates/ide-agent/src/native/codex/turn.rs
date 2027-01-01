@@ -55,7 +55,9 @@ impl CodexShim {
     fn clear_stopping(&self, roots: &[&str]) {
         let mut state = self.state.lock();
         for id in state.subagent_tree(roots) {
-            state.threads.get_mut(&id).unwrap().stopping = false;
+            if let Some(thread) = state.threads.get_mut(&id) {
+                thread.stopping = false;
+            }
         }
     }
 
@@ -64,7 +66,7 @@ impl CodexShim {
         {
             let mut state = self.state.lock();
             for id in state.subagent_tree(roots) {
-                let t = state.threads.get_mut(&id).unwrap();
+                let Some(t) = state.threads.get_mut(&id) else { continue };
                 t.stopping = true;
                 if let Some(turn) = &t.turn {
                     self.interrupt(&id, turn);

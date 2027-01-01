@@ -2,7 +2,7 @@ mod common;
 
 use common::{Rig, rig, rig_with};
 use gpui_kit::{AppContext as _, IntoElement, Render, WindowOptions, WindowVisibility, div};
-use ide_gpui::theme::{self, Setting};
+use ide_gpui::ui::theme::{self, Setting};
 use std::time::Duration;
 
 struct Blank;
@@ -130,7 +130,7 @@ fn trim_off_trims_nothing(cx: &mut gpui_kit::TestAppContext) {
 fn the_caret_stops_repainting_after_ten_quiet_seconds(cx: &mut gpui_kit::TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"hello\n")]);
     activate(&mut rig);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.txt");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -153,5 +153,5 @@ fn the_caret_stops_repainting_after_ten_quiet_seconds(cx: &mut gpui_kit::TestApp
 
     rig.cx.update(|_, cx| theme::set_setting(Setting { theme: "dark".into(), ..Setting::default() }, false, cx));
     let policy = rig.cx.update(|_, cx| cx.global::<gpui_kit::component::Theme>().cursor_blink);
-    assert_eq!(policy, ide_gpui::gfx::caret_policy(ide_gpui::gfx::config()));
+    assert_eq!(policy, ide_gpui::ui::gfx::caret_policy(ide_gpui::ui::gfx::config()));
 }

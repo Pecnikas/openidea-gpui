@@ -6,7 +6,7 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use ide_gpui::httpclient::{ResponseView, Source, TAB_KEY};
+use ide_gpui::http::httpclient::{ResponseView, Source, TAB_KEY};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -61,7 +61,7 @@ fn a_run_directive_sends_the_named_request_of_another_file_and_scripts_share_glo
     let view = send(&mut rig, path.clone(), text.clone(), 0);
     let (error, urls, lines) = view.read_with(&rig.cx, |v, _| {
         let urls: Vec<String> = v.steps.iter().chain(&v.exchange).map(|e| e.request.url.clone()).collect();
-        let lines = v.exchange.as_ref().map(ide_gpui::httpclient::script_lines).unwrap_or_default();
+        let lines = v.exchange.as_ref().map(ide_gpui::http::httpclient::script_lines).unwrap_or_default();
         (v.error.clone(), urls, lines)
     });
     assert_eq!(error, None);
@@ -69,7 +69,7 @@ fn a_run_directive_sends_the_named_request_of_another_file_and_scripts_share_glo
     assert!(lines.iter().any(|(failed, l)| !failed && l.contains("PASS  ok")), "{lines:?}");
 
     let view = send(&mut rig, path, text, 1);
-    let body = view.read_with(&rig.cx, |v, _| v.exchange.as_ref().map(ide_gpui::httpclient::body_text));
+    let body = view.read_with(&rig.cx, |v, _| v.exchange.as_ref().map(ide_gpui::http::httpclient::body_text));
     assert!(body.as_deref().is_some_and(|b| b.contains("t-1")), "the token of the first request is sent: {body:?}");
 }
 
@@ -161,7 +161,7 @@ fn a_shortcut_runs_the_request_at_the_caret_or_the_nearest_above(cx: &mut TestAp
             let view = ws.read_with(cx, |w, cx| {
                 w.editors()
                     .read(cx)
-                    .extra(ide_gpui::httpclient::TAB_KEY)
+                    .extra(ide_gpui::http::httpclient::TAB_KEY)
                     .and_then(|v| v.downcast::<ResponseView>().ok())
             });
             view.is_some_and(|v| v.read_with(cx, |v, _| v.title().contains(path)))
@@ -177,7 +177,7 @@ fn a_broken_json_body_is_a_problem_until_it_is_right(cx: &mut TestAppContext) {
     let ws = rig.ws.clone();
     let path = rig.project().join("r.http");
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
-    let found = |cx: &mut gpui_kit::VisualTestContext, ws: &Entity<ide_gpui::workspace::Workspace>| {
+    let found = |cx: &mut gpui_kit::VisualTestContext, ws: &Entity<ide_gpui::shell::workspace::Workspace>| {
         ws.read_with(cx, |w, cx| {
             let editor = w.active_editor(cx)?.read(cx);
             Some((0..editor.text(cx).len()).flat_map(|at| editor.diagnostics_at(at)).collect::<Vec<String>>())
@@ -330,7 +330,7 @@ fn a_response_line_saves_to_a_file_that_opens_from_the_tab(cx: &mut TestAppConte
 /// Opens `name` with the caret at the byte `at`.
 fn open_at(rig: &mut Rig, name: &str, at: usize) -> Entity<EditorState> {
     let (ws, path) = (rig.ws.clone(), rig.project().join(name));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let open = path.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(open, None, window, cx)));
     let active = move |cx: &VisualTestContext| {
@@ -540,7 +540,7 @@ fn a_url_in_code_becomes_a_request(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, cx| w.active_editor(cx).map(|v| (v.read(cx).path.clone(), v.read(cx).text(cx))))
     };
     rig.until("the request", |cx| {
-        written(cx).is_some_and(|(path, _)| path.ends_with(ide_gpui::endpoints::REQUESTS_FILE))
+        written(cx).is_some_and(|(path, _)| path.ends_with(ide_gpui::http::endpoints::REQUESTS_FILE))
     });
     assert_eq!(written(&rig.cx).unwrap().1, "### GET https://a.test/users\nGET https://a.test/users\n");
 }
@@ -564,7 +564,7 @@ fn requests_move_to_a_new_file_after_what_breaks_is_confirmed(cx: &mut TestAppCo
     let mut rig = rig_with(cx, &[("a.http", source.as_bytes())]);
     rig.trust();
     let state = open_at(&mut rig, "a.http", source.find("/login").unwrap());
-    rig.cx.dispatch_action(ide_gpui::lsp::RefactorMove);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::RefactorMove);
     let ws = rig.ws.clone();
     let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     rig.until("the card", |cx| view.read_with(cx, |v, _| v.moving.is_some()));
@@ -605,7 +605,7 @@ fn the_response_tools_and_the_move_card_fit_a_small_window(cx: &mut TestAppConte
         assert!(at.right() < window.width, "{tool}: {at:?}");
     }
     open_at(&mut rig, "a.http", 0);
-    rig.cx.dispatch_action(ide_gpui::lsp::RefactorMove);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::RefactorMove);
     rig.until("the card", |cx| {
         settle(cx);
         cx.debug_bounds("move-cancel").is_some()

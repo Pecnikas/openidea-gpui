@@ -9,7 +9,7 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
 
 const FILES: &[(&str, &[u8])] = &[
     ("settings.gradle.kts", b"rootProject.name = \"shop\"\ninclude(\":app\", \":core\")\nincludeBuild(\"lib\")\n"),

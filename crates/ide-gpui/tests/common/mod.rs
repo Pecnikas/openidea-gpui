@@ -5,8 +5,7 @@ use gpui_kit::{
     VisualTestContext, WindowOptions,
 };
 use ide_gpui::backend::{Backend, Dirs};
-use ide_gpui::workspace::Workspace;
-use std::io::Write as _;
+use ide_gpui::shell::workspace::Workspace;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -235,14 +234,14 @@ pub fn rig_opened(
     prepare(&project);
     let base = dir.path().to_path_buf();
     if decided {
-        ide_gpui::trust::record_restricted(&Dirs::under(&base).data, &project);
+        ide_gpui::app::trust::record_restricted(&Dirs::under(&base).data, &project);
     }
     let start = project.clone();
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         Backend::init(cx, Dirs::under(&base)).unwrap();
         // Never the developer's own ~/.ideavimrc.
-        ide_gpui::vim::set_rc_home(base.join("home"), cx);
+        ide_gpui::edit::vim::set_rc_home(base.join("home"), cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| Workspace::new(Some(start), window, cx))
         })
@@ -494,13 +493,8 @@ pub fn make_executable(path: &Path) {
     ide_core::script::make_executable(path);
 }
 
-/// Set where a test must not pass without running: the CI job that runs the tests excluded on Linux.
-pub const NO_SKIP: &str = "OPENIDEA_TEST_NO_SKIP";
-
-/// Says why the test skips itself (it then returns); where [`NO_SKIP`] is set, fails it instead.
-pub fn skipped(reason: &str) {
-    assert!(std::env::var_os(NO_SKIP).is_none(), "{reason}, and {NO_SKIP} is set: the test has to run here");
-    // Past the test harness, which keeps what a passing test prints to itself.
-    let test = std::thread::current().name().unwrap_or("a test").to_owned();
-    writeln!(std::io::stderr(), "SKIPPED {test}: {reason}").ok();
+/// [`ide_core::needs::skipped`], for the many files that have `common` at hand.
+#[track_caller]
+pub fn skipped(need: &str, why: &str) {
+    ide_core::needs::skipped(need, why);
 }

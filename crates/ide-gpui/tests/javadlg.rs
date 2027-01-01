@@ -7,9 +7,9 @@ mod common;
 use common::{Rig, rig_fake};
 use gpui_kit::{Entity, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, TestAppContext};
 use ide_core::{FileEdit, IpcPath, Pos, Range, TextEdit, WorkspaceEdit};
-use ide_gpui::editor::DocView;
-use ide_gpui::javadlg::{InterfaceCard, IntroduceCard, SignatureCard};
-use ide_gpui::pullup::Dialog;
+use ide_gpui::code::refactor::pullup::Dialog;
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::lang::jvm::java::javadlg::{InterfaceCard, IntroduceCard, SignatureCard};
 use ide_lsp::types::{
     ExtractInterfaceInfo, HierarchyChoice, HierarchyClass, HierarchyMember, HierarchyMemberKind, HierarchyMembers,
     HierarchyRefactoring, InterfaceMember, KotlinIntroduceInfo, MethodSignature, ProblemSeverity, RefactoringProblem,
@@ -117,7 +117,7 @@ fn the_interface_card_needs_members_and_sends_them_to_the_host(cx: &mut TestAppC
 #[gpui_kit::test]
 fn the_cards_work_from_the_keyboard(cx: &mut TestAppContext) {
     let (mut rig, view) = view(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let typed = |rig: &mut Rig, keys: &str| {
         rig.cx.update(|window, _| window.refresh());
         rig.cx.run_until_parked();
@@ -385,7 +385,7 @@ fn the_kotlin_superclass_card_moves_the_chosen_members_to_a_new_class(cx: &mut T
         s.focus(window, cx);
         s.set_selected_range(at..at, cx);
     });
-    rig.cx.dispatch_action(ide_gpui::lsp::RefactorSuperclass);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::RefactorSuperclass);
     let card = |rig: &Rig| {
         view.read_with(&rig.cx, |v, cx| {
             v.iface.as_ref().map(|c| {
@@ -668,7 +668,7 @@ fn the_python_preview_lists_changes_and_what_is_left_and_cancel_writes_nothing(c
 #[gpui_kit::test]
 fn a_python_preview_of_a_changed_file_is_refused_then_apply_and_one_undo_restore_both_files(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\n"), ("b.fk", b"let value = 2;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (a, b) = (rig.project().join("a.fk"), rig.project().join("b.fk"));
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(a.clone(), None, window, cx)));
     let ws = rig.ws.clone();
@@ -712,7 +712,7 @@ fn a_python_preview_of_a_changed_file_is_refused_then_apply_and_one_undo_restore
 #[gpui_kit::test]
 fn enter_applies_the_python_preview_and_escape_closes_it_and_a_late_answer_is_ignored(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\n"), ("b.fk", b"let value = 2;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (a, b) = (rig.project().join("a.fk"), rig.project().join("b.fk"));
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(a.clone(), None, window, cx)));
     let ws = rig.ws.clone();
@@ -752,7 +752,7 @@ fn enter_applies_the_python_preview_and_escape_closes_it_and_a_late_answer_is_ig
 #[gpui_kit::test]
 fn after_back_and_after_a_refused_edit_enter_stays_out_of_the_source_file(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\n"), ("b.fk", b"let value = 2;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (a, b) = (rig.project().join("a.fk"), rig.project().join("b.fk"));
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(a.clone(), None, window, cx)));
     let ws = rig.ws.clone();
@@ -782,7 +782,7 @@ fn after_back_and_after_a_refused_edit_enter_stays_out_of_the_source_file(cx: &m
 #[gpui_kit::test]
 fn enter_on_a_focused_preview_button_does_not_apply_the_edit(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\n"), ("b.fk", b"let value = 2;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (a, b) = (rig.project().join("a.fk"), rig.project().join("b.fk"));
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(a.clone(), None, window, cx)));
     let ws = rig.ws.clone();
@@ -808,7 +808,7 @@ fn enter_on_a_focused_preview_button_does_not_apply_the_edit(cx: &mut TestAppCon
 #[gpui_kit::test]
 fn a_failed_apply_gives_the_card_back_to_the_user(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\n"), ("b.fk", b"let value = 2;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (a, b) = (rig.project().join("a.fk"), rig.project().join("b.fk"));
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(a.clone(), None, window, cx)));
     let ws = rig.ws.clone();
@@ -851,7 +851,7 @@ fn a_refused_refactoring_tells_only_the_reason(cx: &mut TestAppContext) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(0..3, cx)));
-    rig.cx.dispatch_action(ide_gpui::lsp::RefactorParameter);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::RefactorParameter);
     told(&mut rig, "Select an expression inside a function");
 }
 
@@ -860,7 +860,7 @@ fn a_refactoring_the_server_does_not_offer_says_so(cx: &mut TestAppContext) {
     let (mut rig, view) = view(cx);
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
-    rig.cx.dispatch_action(ide_gpui::lsp::RefactorTypeAlias);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::RefactorTypeAlias);
     told(&mut rig, "Cannot perform refactoring. The language server does not offer it here");
 }
 
@@ -871,7 +871,7 @@ fn change_signature_asks_for_the_go_function(cx: &mut TestAppContext) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(17..17, cx)));
-    rig.cx.dispatch_action(ide_gpui::lsp::RefactorSignature);
+    rig.cx.dispatch_action(ide_gpui::code::lsp::RefactorSignature);
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let executor = rig.cx.executor();
     let says = |cx: &gpui_kit::VisualTestContext, what: &str| {

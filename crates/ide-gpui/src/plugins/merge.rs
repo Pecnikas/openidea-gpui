@@ -1,10 +1,10 @@
 //! The merge editors plugins provide: a choice in Settings › Version Control › Confirmation, and what the Conflicts
 //! dialog runs for a file when one is chosen.
 
+use super::ui::when;
 use super::ui::{self, RunCommand};
-use super::when;
 use crate::backend::Backend;
-use crate::settings::Opt;
+use crate::config::settings::Opt;
 use gpui_kit::{App, SharedString};
 use std::path::Path;
 
@@ -21,10 +21,10 @@ pub fn setting(cx: &App) -> Opt {
     choices.sort_by_key(|(_, name)| name.to_lowercase());
     let stored = Backend::settings(cx).map(|s| s.vcs.merge_editor).unwrap_or_default();
     if !stored.is_empty() && !choices.iter().any(|(id, _)| *id == stored) {
-        let label = crate::locale::message("{name} (not available)", "name", &stored);
+        let label = crate::app::locale::message("{name} (not available)", "name", &stored);
         choices.push((stored.into(), label.into()));
     }
-    choices.insert(0, (SharedString::default(), crate::locale::text("Built-in")));
+    choices.insert(0, (SharedString::default(), crate::app::locale::text("Built-in")));
     Opt::select_owned(KEY, "Merge editor", choices).hint(
         "Resolve Conflicts opens files in this editor. Plugins that provide a merge editor are listed once enabled; the built-in editor opens while the chosen plugin is unavailable.",
     )
