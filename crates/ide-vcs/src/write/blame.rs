@@ -69,7 +69,7 @@ fn config_file(r: &Repo, value: &BStr) -> Option<PathBuf> {
     if value.is_empty() {
         return None;
     }
-    // `~user/` stays literal, as before: looking a user up (`getpwnam`) isn't thread-safe.
+    // `~user/` stays literal: looking a user up (`getpwnam`) isn't thread-safe.
     if let Some(rest) = value.strip_prefix("~/") {
         // The home of the git child, whose environment may come from the project (direnv).
         let home = ide_core::process::host_var_os_in(r.root(), "HOME")
@@ -326,9 +326,11 @@ fn lone_cr_blame(
                 (Some(origin), None) => {
                     let starts = starts.entry(&line.commit).or_insert_with(|| {
                         let file = crate::repo::blob_at(&repo, history, &line.commit).ok().flatten()?;
-                        let mut starts = vec![0];
+                        let mut next = 0;
+                        let mut starts = vec![next];
                         for line in decode(&file, encoding).split_inclusive('\n') {
-                            starts.push(starts.last().unwrap() + editor_lines(line) as u32);
+                            next += editor_lines(line) as u32;
+                            starts.push(next);
                         }
                         Some(starts)
                     });

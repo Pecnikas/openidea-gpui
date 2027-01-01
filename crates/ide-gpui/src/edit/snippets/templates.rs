@@ -811,7 +811,9 @@ pub(crate) fn local_time() -> libc::tm {
 
 pub(crate) fn format_tm(format: &str, tm: &libc::tm) -> String {
     static TOKENS: OnceLock<Regex> = OnceLock::new();
-    let re = TOKENS.get_or_init(|| Regex::new(r"yyyy|yy|MMMM|MMM|MM|M|dd|d|HH|H|mm|ss|EEEE|EEE|'[^']*'").unwrap());
+    let re = TOKENS.get_or_init(|| {
+        Regex::new(r"yyyy|yy|MMMM|MMM|MM|M|dd|d|HH|H|mm|ss|EEEE|EEE|'[^']*'").expect("a valid pattern")
+    });
     let (year, month, day) = (tm.tm_year + 1900, tm.tm_mon as usize, tm.tm_mday);
     re.replace_all(format, |c: &regex::Captures| {
         let t = &c[0];
@@ -858,11 +860,12 @@ fn enclosing(env: &Env, class: bool) -> String {
     static FUNC: OnceLock<Regex> = OnceLock::new();
     let re = if class {
         CLASS.get_or_init(|| {
-            Regex::new(r"\b(?:class|interface|struct|enum|trait|object|record|impl(?:<[^>\n]*>)?(?:\s+[\w:<>]+\s+for)?)\s+([A-Za-z_$][\w$]*)").unwrap()
+            Regex::new(r"\b(?:class|interface|struct|enum|trait|object|record|impl(?:<[^>\n]*>)?(?:\s+[\w:<>]+\s+for)?)\s+([A-Za-z_$][\w$]*)").expect("a valid pattern")
         })
     } else {
         FUNC.get_or_init(|| {
-            Regex::new(r"\b(?:fn|def|func|function|fun)\s+(?:\([^)\n]*\)\s*)?([A-Za-z_$][\w$]*)\s*[(<]").unwrap()
+            Regex::new(r"\b(?:fn|def|func|function|fun)\s+(?:\([^)\n]*\)\s*)?([A-Za-z_$][\w$]*)\s*[(<]")
+                .expect("a valid pattern")
         })
     };
     scan_back(&env.before, re)
@@ -934,7 +937,8 @@ fn replace_all(text: &str, pattern: &str, replacement: &str) -> Option<String> {
 fn space_separated(s: &str) -> String {
     static CASES: OnceLock<[Regex; 3]> = OnceLock::new();
     let [camel, acronym, other] = CASES.get_or_init(|| {
-        [r"([\p{Ll}\p{Nd}])(\p{Lu})", r"(\p{Lu}+)(\p{Lu}\p{Ll})", r"[^\p{L}\p{Nd}]+"].map(|r| Regex::new(r).unwrap())
+        [r"([\p{Ll}\p{Nd}])(\p{Lu})", r"(\p{Lu}+)(\p{Lu}\p{Ll})", r"[^\p{L}\p{Nd}]+"]
+            .map(|r| Regex::new(r).expect("a valid pattern"))
     });
     let split = camel.replace_all(s, "$1 $2");
     let split = acronym.replace_all(&split, "$1 $2");
@@ -945,7 +949,8 @@ fn space_separated(s: &str) -> String {
 fn escape_string(s: &str) -> String {
     static HIDDEN: OnceLock<Regex> = OnceLock::new();
     let hidden = HIDDEN.get_or_init(|| {
-        Regex::new(r"^[\p{Cn}\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}\x{FE00}-\x{FE0F}\x{10000}-\x{10FFFF}]$").unwrap()
+        Regex::new(r"^[\p{Cn}\p{Cc}\p{Cf}\p{Co}\p{Zl}\p{Zp}\x{FE00}-\x{FE0F}\x{10000}-\x{10FFFF}]$")
+            .expect("a valid pattern")
     });
     let mut out = String::new();
     for c in s.chars() {
@@ -1526,7 +1531,7 @@ pub fn heredocs_end(text: &str, line_end: usize) -> usize {
         let pattern = format!(
             r#""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|(?:^|\s)#.*|<<([~-]?)(?:{quoted}|([\p{{L}}_][\p{{L}}\p{{N}}_]*))"#
         );
-        Regex::new(&pattern).unwrap()
+        Regex::new(&pattern).expect("a valid pattern")
     });
     let mut end = line_end;
     for opener in openers.captures_iter(line_of(&text[..line_end])) {
@@ -1876,6 +1881,18 @@ mod tests {
         let mut off = User::default();
         off.postfix.disabled.push("rust.if".into());
         assert!(tab_row(&site("    a.if", "rust"), &off).is_none());
+    }
+
+    /// An arm without a pattern or a body does not compile.
+    #[test]
+    fn the_match_templates_of_rust_give_an_arm_that_compiles() {
+        let arm = |head: &str| format!("match {head} {{\n        _ => {{}},\n    }}");
+        assert_eq!(expand_postfix("rust", "value.match", None), Some(arm("value")));
+        let row = tab_row(&site("    match", "rust"), &User::default()).unwrap();
+        let snippet = snippet::parse(&row.snippet);
+        assert_eq!(snippet.text, arm(""));
+        let stops: Vec<&str> = snippet.stops.iter().map(|s| &snippet.text[s[0].clone()]).collect();
+        assert_eq!(stops, ["", "_", ""], "the value, the pattern, the body");
     }
 
     #[test]

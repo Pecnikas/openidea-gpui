@@ -587,7 +587,8 @@ fn wrap_signature(blocks: &mut [Block], document_language: &str) {
 /// A long one-line Kotlin data class declaration with one constructor parameter per line; `None` leaves it as it is.
 fn wrap_constructor(text: &str) -> Option<String> {
     static HEADER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^(?:\w+ )*data class [\p{L}\p{N}_]+(?:<[^()]+>)?(?: (?:\w+ )*constructor)? *\(").unwrap()
+        regex::Regex::new(r"^(?:\w+ )*data class [\p{L}\p{N}_]+(?:<[^()]+>)?(?: (?:\w+ )*constructor)? *\(")
+            .expect("a valid pattern")
     });
     let text = text.trim_end();
     if text.chars().count() <= 80 || text.contains('\n') {

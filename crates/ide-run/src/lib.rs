@@ -1,36 +1,29 @@
 //! Run configurations and process management.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
+mod java;
+mod reports;
+mod scripting;
+
+pub use config::{envfile, scope};
+pub use dotnet::{dotnet_tests, solution};
+pub use java::{gradle_jvm, java_agent, java_cmdline, java_hotswap, tomcat};
+pub use process::wrap;
+pub use reports::{junit, trx};
+pub use scripting::{plots, python_path, ruby_preload, ruby_reporter};
+pub use xcode::{simulator, xcode_clean, xcode_index, xcode_mac};
 mod config;
 mod detect;
 pub mod dotnet;
-pub mod dotnet_tests;
-pub mod envfile;
-mod external;
+
 pub mod go;
-pub mod gradle_jvm;
+
 pub mod import;
-pub mod java_agent;
-pub mod java_cmdline;
-pub mod java_hotswap;
-pub mod junit;
-pub mod plots;
+
 mod process;
-pub mod python_path;
-pub mod ruby_preload;
-pub mod ruby_reporter;
-pub mod scope;
-pub mod simulator;
-pub mod solution;
-pub mod tomcat;
-pub mod trx;
-mod utf8;
-#[cfg(windows)]
-mod windows_console;
-pub mod wrap;
+
 pub mod xcode;
-pub mod xcode_clean;
-pub mod xcode_index;
-pub mod xcode_mac;
 
 pub use detect::cmake::NEEDS_CONFIGURE as CMAKE_NEEDS_CONFIGURE;
 pub use detect::cmake::active_build_dir as cmake_active_build_dir;
@@ -41,9 +34,9 @@ pub use detect::cmake::{build_configs as cmake_build_configs, file_api as cmake_
 pub use detect::gpui::{arguments as gpui_arguments, dx_version as gpui_dx_version, has_library as gpui_has_library};
 pub use detect::meson::{APPLICATION as MESON_APPLICATION, BUILD_DIR as MESON_BUILD_DIR};
 pub use detect::{flask_app, python_string_lines, uses_pytest, uses_rspec};
-pub use process::{CondaEnvironment, DetachedProcessKills, DirectStop, ProcessManager, SecretEnv, StartOptions};
 #[cfg(windows)]
-pub use windows_console::{interrupt, let_children_be_interrupted, run_interrupt_helper};
+pub use process::windows_console::{interrupt, let_children_be_interrupted, run_interrupt_helper};
+pub use process::{CondaEnvironment, DetachedProcessKills, DirectStop, ProcessManager, SecretEnv, StartOptions};
 
 use ide_core::{IdeResult, RunId};
 use serde::{Deserialize, Serialize};
@@ -308,7 +301,7 @@ pub struct RunAttach {
     pub buffered: Vec<OutputChunk>,
 }
 
-pub use external::{EXTERNAL_PREFIX, ExternalDetection, is_plugin_owned, set_external_detection};
+pub use config::external::{EXTERNAL_PREFIX, ExternalDetection, is_plugin_owned, set_external_detection};
 
 /// What a Python run gets unless its configuration sets it: unbuffered output, and the variable loguru, colorama and
 /// others read to print colours although the console is a pipe.

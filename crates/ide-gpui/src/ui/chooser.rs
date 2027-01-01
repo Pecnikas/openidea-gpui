@@ -2,7 +2,7 @@
 //! New from Template). Up, Down and Escape are the quick open's keys; Enter picks the selected row, or the typed
 //! text when the list allows free text and nothing matches.
 
-use crate::ui::quick::{QuickClose, QuickDown, QuickUp, TickRow};
+use crate::navigate::quick::{QuickClose, QuickDown, QuickUp, TickRow};
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;

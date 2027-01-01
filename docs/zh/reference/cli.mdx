@@ -16,6 +16,7 @@ description: "在终端中用 openidea-gpui 打开项目和文件、比较文件
 ```sh
 openidea-gpui .                            # 把当前文件夹作为项目打开
 openidea-gpui ~/shop src/main.rs           # 一个项目和一个文件
+openidea-gpui src/main.rs:12:5             # 打开文件并定位到第 12 行第 5 列
 openidea-gpui --new-window notes.md        # 在单独的窗口中打开文件
 openidea-gpui                              # 启动应用
 ```
@@ -24,7 +25,7 @@ openidea-gpui                              # 启动应用
 - 如果前面给出的文件夹包含某个文件，该文件会在那个窗口中作为标签页打开；否则会连同它所在的 Git 仓库或文件夹一起打开。
 - `--new-window` 让文件在单独的窗口中打开，文件夹照常打开。
 - 相对路径按当前目录解析。
-- 不能指定行号或列号。
+- `<路径>:<行>` 和 `<路径>:<行>:<列>`（编译器输出的写法）会把光标放到该位置，除非存在以整个名称命名的文件。
 
 在 macOS 和 Linux 上，再次启动时会把参数交给正在运行的应用，然后返回。已打开的文件夹会切换到前台，文件会进入包含它的窗口；没有参数时应用切换到前台。设置 `OPENIDEA_GPUI_NEW_INSTANCE=1` 可以启动单独的进程。在 Windows 上，每次启动都是单独的进程。
 
@@ -39,11 +40,25 @@ openidea-gpui diff left.txt original.txt right.txt   # 原始版本在中间
 
 ## 选项
 
+<ParamField path="--file <path>">
+  要打开的文件。相对路径相对于同时给出的第一个文件夹解析，没有文件夹时相对于当前目录。文件必须存在。
+</ParamField>
+
+<ParamField path="--line <n>, --column <n>">
+  在 `--file` 的文件中放置光标的位置，从 1 开始计数。零和负数表示“未知”：打开文件但不定位。Unity 和 Godot 就是这样调用应用的，参见 [Unity](/zh/languages/unity)。
+</ParamField>
+
+<ParamField path="--new-window">在单独的窗口中打开文件。</ParamField>
+
+<ParamField path="-h, --help">输出用法。必须是唯一的参数。</ParamField>
+
 <ParamField path="-V, --version">输出版本和构建号。必须是唯一的参数。</ParamField>
 
 <ParamField path="--mcp-stdio [--project <path>]">
   通过标准输入输出把智能体连接到正在运行的应用。参见 [MCP](/zh/guide/mcp)。
 </ParamField>
+
+也可以写成 `--name=value`。遇到未知选项、缺少值或 `--file` 的文件不存在时，命令会输出错误和用法，并以 `2` 退出。
 
 ## 环境变量
 

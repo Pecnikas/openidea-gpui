@@ -225,7 +225,7 @@ fn the_parameter_info_delay_is_read_when_the_popup_is_due(cx: &mut TestAppContex
 
 #[gpui_kit::test]
 fn the_rows_editor_writes_scopes_and_file_type_patterns(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::files::{FILE_TYPE_COLUMNS, FILE_TYPES};
+    use ide_gpui::config::settings::pages::editor::files::{FILE_TYPE_COLUMNS, FILE_TYPES};
     use ide_gpui::config::settings::rows::{RECORDS, RowsView};
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     // A field the rows do not show, which the file type codec has to keep.
@@ -411,7 +411,7 @@ fn this_project_only_gives_the_project_its_own_background_image(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn a_file_type_of_ones_own_colours_its_open_files(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::files::{CUSTOM_TYPE_COLUMNS, CUSTOM_TYPES};
+    use ide_gpui::config::settings::pages::editor::files::{CUSTOM_TYPE_COLUMNS, CUSTOM_TYPES};
     use ide_gpui::config::settings::rows::RowsView;
     let mut rig = common::rig_with(cx, &[("a.acme", b"rule x ;; note\n(* a *) 12\n")]);
     let view = open(&mut rig, "a.acme");
@@ -473,7 +473,7 @@ fn a_todo_pattern_of_the_settings_shows_its_matches_in_the_todo_window(cx: &mut 
 
 #[gpui_kit::test]
 fn an_edited_live_template_expands_with_its_new_text_after_apply(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::templates::LiveTemplatesView;
+    use ide_gpui::config::settings::pages::editor::templates::LiveTemplatesView;
     use ide_gpui::edit::snippets::templates as t;
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let draft = draft(&mut rig);
@@ -513,7 +513,7 @@ fn an_edited_live_template_expands_with_its_new_text_after_apply(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn a_postfix_template_of_the_user_is_added_edited_and_deleted(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::postfix::PostfixView;
+    use ide_gpui::config::settings::pages::editor::postfix::PostfixView;
     use ide_gpui::edit::snippets::templates::CustomPostfix;
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let draft = draft(&mut rig);
@@ -546,7 +546,7 @@ fn a_postfix_template_of_the_user_is_added_edited_and_deleted(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn a_built_in_postfix_template_is_edited_copied_and_restored(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::postfix::{PostfixView, builtin};
+    use ide_gpui::config::settings::pages::editor::postfix::{PostfixView, builtin};
     use ide_gpui::edit::snippets::templates::CustomPostfix;
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let draft = draft(&mut rig);
@@ -579,7 +579,7 @@ fn a_built_in_postfix_template_is_edited_copied_and_restored(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn a_folded_live_template_group_hides_its_rows_until_a_template_is_saved_into_it(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::templates::LiveTemplatesView;
+    use ide_gpui::config::settings::pages::editor::templates::LiveTemplatesView;
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
     let draft = draft(&mut rig);
     let (view, window) = {
@@ -794,7 +794,8 @@ fn adding_jdk_homes_in_a_project_updates_the_global_sdk_registry(cx: &mut TestAp
 /// `local.properties` written while the page is open once the backend says the SDK changed.
 #[gpui_kit::test]
 fn the_android_page_shows_the_sdk_and_follows_its_changes(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::{android::SdkView, cmake::current};
+    use ide_gpui::config::settings::pages::build::cmake::current;
+    use ide_gpui::config::settings::pages::languages::android::SdkView;
     let mut rig = common::rig_with(cx, &[("settings.gradle", b"")]);
     let root = rig.project();
     let (first, second) = (root.join("sdk-a"), root.join("sdk-b"));

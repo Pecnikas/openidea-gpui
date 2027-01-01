@@ -1,5 +1,7 @@
 //! Running programs: run configurations and their forms, gutter targets, launch, builds, console links, coverage and profiling.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod build;
 pub mod buildtargets;
 pub mod coverage;

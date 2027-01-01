@@ -16,8 +16,6 @@ use crate::native::claude::{Turn, TurnEnd, Waiting, history};
 use serde_json::{Value, json};
 use std::path::PathBuf;
 
-// ---------- pure translations ----------
-
 #[test]
 fn prompts_become_user_messages() {
     let m = user_message(

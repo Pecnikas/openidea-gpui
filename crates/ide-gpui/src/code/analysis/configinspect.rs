@@ -212,7 +212,7 @@ static TAG: LazyLock<Regex> = LazyLock::new(|| {
         | <!(?:"[^"]*"|'[^']*'|<!--.*?-->|\[(?:"[^"]*"|'[^']*'|<!--.*?-->|[^\]"'])*\]|[^>"'\[])*>
         | <(?<name>[^\s/<>="'&!?]+)(?<rest>(?:"[^"]*"|'[^']*'|[^<>"'])*)>"#,
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 /// Collapse empty tag is among the actions of every tag, so it is no fix of its own here.
 fn empty_elements(text: &str) -> Vec<Found> {
@@ -270,7 +270,8 @@ fn undeclared(text: &str) -> Vec<(String, bool, Range<usize>)> {
 /// The undeclared names of the catalog `path`, when the build it is in or the project at `root` uses it. A settings
 /// script can add entries, `library("x", …)` next to `from(…)`, so the names it mentions are left out.
 fn unresolved_references(path: &Path, root: &Path, text: &str) -> Vec<Found> {
-    static LITERAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""([^"\n]*)"|'([^'\n]*)'"#).unwrap());
+    static LITERAL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#""([^"\n]*)"|'([^'\n]*)'"#).expect("a valid pattern"));
     let builds = [
         crate::lang::jvm::build::catalog::build_root(path, root),
         crate::lang::jvm::build::catalog::build_root(&root.join("x"), root),

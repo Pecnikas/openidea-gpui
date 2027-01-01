@@ -5,7 +5,7 @@
 use super::sync::{Sync, load_options, store_options};
 use crate::backend::{Backend, BackendEvent};
 use crate::lang::jvm::build::loadchanges::LoadTool;
-use crate::plugins::buildtools::{self, BuildNode};
+use crate::plugins::ui::buildtools::{self, BuildNode};
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::icons;
 use crate::ui::prompt::Level;
