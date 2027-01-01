@@ -2,6 +2,10 @@
 //! worktree task; each opens in a read-only diff, selected ones (or all) roll back, and a worktree task's changes are
 //! accepted into the project's checkout.
 
+pub mod diffcomments;
+pub mod review;
+pub mod strip;
+
 use super::{AgentPanel, AgentPanelEvent};
 use crate::ui::prompt::{Choice, Level, Prompt};
 use crate::ui::theme::{self, metrics};
@@ -170,7 +174,7 @@ impl AgentPanel {
     /// Opens a changed file of the shown task in a diff, its left side as `view` compares it.
     pub fn open_file_diff(&mut self, file: &AgentChange, view: AgentChangesView, cx: &mut Context<Self>) {
         let Some(task) = self.selected.clone() else { return };
-        let of = super::diffcomments::DiffOf::new(task.clone(), file, view);
+        let of = diffcomments::DiffOf::new(task.clone(), file, view);
         let path = file.path.0.clone();
         let base = base_path(file);
         let deleted = file.kind == ChangeKind::Deleted;
@@ -313,7 +317,8 @@ impl AgentPanel {
         cx: &mut Context<Self>,
     ) {
         let count = paths.len();
-        let names: Vec<_> = others.iter().filter_map(|id| self.task(id)).map(super::organize::display_title).collect();
+        let names: Vec<_> =
+            others.iter().filter_map(|id| self.task(id)).map(super::tasks::organize::display_title).collect();
         let lost = overlap_text(&names, count);
         let paths = Some(paths);
         let since = match view {
