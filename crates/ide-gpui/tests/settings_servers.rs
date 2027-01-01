@@ -5,8 +5,8 @@
 mod common;
 
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
-use ide_gpui::settings::pages::servers::{Field, ServersView};
-use ide_gpui::settings::{Draft, PageScope};
+use ide_gpui::config::settings::pages::servers::{Field, ServersView};
+use ide_gpui::config::settings::{Draft, PageScope};
 use serde_json::{Value as Json, json};
 
 fn draft(rig: &mut common::Rig) -> Entity<Draft> {
@@ -277,7 +277,7 @@ fn click(rig: &mut common::Rig, selector: &'static str) {
 
 #[gpui_kit::test]
 fn the_list_takes_the_checkbox_and_the_keyboard_without_mixing_them_up(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::cmake::current;
+    use ide_gpui::config::settings::pages::cmake::current;
     let mut rig = common::rig(cx);
     seed(
         &mut rig,
@@ -287,7 +287,8 @@ fn the_list_takes_the_checkbox_and_the_keyboard_without_mixing_them_up(cx: &mut 
         ],
     );
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    rig.cx.update(|window, cx| ide_gpui::settings::open(backend, Some("languages.languageServers"), window, cx));
+    rig.cx
+        .update(|window, cx| ide_gpui::config::settings::open(backend, Some("languages.languageServers"), window, cx));
     rig.until("the page", |cx| {
         cx.update(|window, cx| {
             window.refresh();
@@ -295,7 +296,7 @@ fn the_list_takes_the_checkbox_and_the_keyboard_without_mixing_them_up(cx: &mut 
         })
     });
     let v = rig.cx.update(|_, cx| current::<ServersView>(cx)).unwrap();
-    let settings = rig.cx.update(|_, cx| ide_gpui::settings::dialog_view(cx)).expect("Settings is open");
+    let settings = rig.cx.update(|_, cx| ide_gpui::config::settings::dialog_view(cx)).expect("Settings is open");
     let d = settings.read_with(&rig.cx, |s, _| s.draft.clone());
     let enabled = |rig: &mut common::Rig, name: &str| {
         rig.cx.update(|_, cx| d.read(cx).get(&format!("languageServers.{name}.enabled"), PageScope::Global))
@@ -459,10 +460,11 @@ fn an_untrusted_project_starts_nothing_and_a_trusted_one_follows_the_checkbox(cx
 
 #[gpui_kit::test]
 fn the_registered_page_takes_typing_and_stages_each_edit(cx: &mut TestAppContext) {
-    use ide_gpui::settings::pages::cmake::current;
+    use ide_gpui::config::settings::pages::cmake::current;
     let mut rig = common::rig(cx);
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    rig.cx.update(|window, cx| ide_gpui::settings::open(backend, Some("languages.languageServers"), window, cx));
+    rig.cx
+        .update(|window, cx| ide_gpui::config::settings::open(backend, Some("languages.languageServers"), window, cx));
     rig.until("the page", |cx| {
         cx.update(|window, cx| {
             window.refresh();
@@ -470,7 +472,7 @@ fn the_registered_page_takes_typing_and_stages_each_edit(cx: &mut TestAppContext
         })
     });
     let view = rig.cx.update(|_, cx| current::<ServersView>(cx)).unwrap();
-    let settings = rig.cx.update(|_, cx| ide_gpui::settings::dialog_view(cx)).expect("Settings is open");
+    let settings = rig.cx.update(|_, cx| ide_gpui::config::settings::dialog_view(cx)).expect("Settings is open");
     let d = settings.read_with(&rig.cx, |v, _| v.draft.clone());
     for (field, input) in [(Field::Name, "typed-ls"), (Field::Command, "typed-bin"), (Field::Languages, "python")] {
         rig.cx.update(|window, cx| view.update(cx, |v, cx| v.focus(field, window, cx)));

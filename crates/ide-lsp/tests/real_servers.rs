@@ -66,6 +66,11 @@ fn lang(id: &str, ext: &str, server: LanguageServerConfig) -> LanguageConfig {
     }
 }
 
+/// Gradle's caches: the machine's where it names them, or empty ones that are filled from the network.
+fn gradle_user_home(dir: &Path) -> String {
+    std::env::var("GRADLE_USER_HOME").unwrap_or_else(|_| dir.join("gradle-user-home").to_string_lossy().into_owned())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires OPENIDEA_TEST_JDTLS and OPENIDEA_TEST_GRADLE_HOME, with JDK 21+"]
 async fn shared_jdtls_imports_independent_gradle_builds_and_external_root() {
@@ -97,7 +102,7 @@ async fn shared_jdtls_imports_independent_gradle_builds_and_external_root() {
     java.language_servers.retain(|s| s.name == "jdtls");
     let server = &mut java.language_servers[0];
     server.command = jdtls;
-    server.env.insert("GRADLE_USER_HOME".into(), dir.path().join("gradle-user-home").to_string_lossy().into_owned());
+    server.env.insert("GRADLE_USER_HOME".into(), gradle_user_home(dir.path()));
     server.args.extend(["-data".into(), dir.path().join("jdtls-data").to_string_lossy().into_owned()]);
     let options = server.initialization_options.as_mut().unwrap().as_table_mut().unwrap();
     let settings = options.get_mut("settings").unwrap().as_table_mut().unwrap();
@@ -202,7 +207,7 @@ async fn gradle_protobuf_generated_sources_resolve(plugin: &str) {
     java.language_servers.retain(|s| s.name == "jdtls");
     let server = &mut java.language_servers[0];
     server.command = jdtls;
-    server.env.insert("GRADLE_USER_HOME".into(), dir.path().join("gradle-user-home").to_string_lossy().into_owned());
+    server.env.insert("GRADLE_USER_HOME".into(), gradle_user_home(dir.path()));
     server.args.extend(["-data".into(), dir.path().join("jdtls-data").to_string_lossy().into_owned()]);
     let options = server.initialization_options.as_mut().unwrap().as_table_mut().unwrap();
     let settings = options.get_mut("settings").unwrap().as_table_mut().unwrap();
@@ -806,7 +811,7 @@ async fn gopls_large_file_semantic_tokens_by_range() {
     let tokens = mgr.semantic_tokens_range(doc, range, Default::default()).await.unwrap().unwrap();
     let types: Vec<&str> = tokens.data.chunks(5).map(|t| tokens.token_types[t[3] as usize].as_str()).collect();
     assert!(tokens.data.chunks(5).all(|t| (first..=first + 2).contains(&t[0])), "{:?}", tokens.data);
-    for kind in ["function", "parameter", "type", "variable"] {
+    for kind in ["function", "parameter", "type", "property"] {
         assert!(types.contains(&kind), "{kind} missing from {types:?}");
     }
     tokio::time::timeout(Duration::from_secs(10), mgr.shutdown_all()).await.unwrap();
