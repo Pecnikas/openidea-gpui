@@ -39,13 +39,13 @@ These arguments belong to the application executable:
 | `--line <n>`                  | 1-based line. `0` and `-1` (what Unity sends when it has no position) mean "unknown": the file opens without a caret position.                                |
 | `--column <n>`                | 1-based column. Omitted or unknown, the caret goes to the start of the line.                                                                                  |
 
-`--file=...`, `--line=...` and `--column=...` also work. Invalid arguments or a missing file are reported as an error. Without a project folder, `--file` opens in an open project window that contains the file, or in LightEdit.
+`--file=...`, `--line=...` and `--column=...` also work. Invalid arguments or a missing file are reported as an error. Without a project folder, `--file` opens in an open project window that contains the file, or with the Git repository or folder around it. See [Command line](/en/reference/cli).
 
 If you call the executable yourself, quote paths as your shell requires.
 
 <Note>
-  On Windows, run Unity and OpenIDEA with the same permissions (both elevated or both not). If a running OpenIDEA does
-  not react to a double-click, restart both with matching permissions and try again.
+  On Windows, every start of OpenIDEA is a process of its own: each double-click opens another window instead of
+  focusing the one that has the project open.
 </Note>
 
 ## Unity project folders
