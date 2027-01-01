@@ -85,6 +85,7 @@ mod ruby_conditions;
 #[cfg(test)]
 mod ruby_conditions_tests;
 mod ruby_interpolation;
+mod rust_allow;
 mod rust_generate;
 mod script_tests;
 mod selection;
@@ -165,6 +166,7 @@ pub use python_models::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,
 };
 pub use python_property::PythonMethod;
+pub use rust_allow::AllowSite;
 pub use rust_generate::{RustField, RustStruct};
 pub use script_tests::{ScriptTest, merge_script_tests};
 pub use sqlx_rows::{SqlxQuery, SqlxStruct};

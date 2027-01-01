@@ -1281,6 +1281,11 @@ impl DocView {
         self.hints.set_values(hints, &state, cx);
     }
 
+    /// What is reported for the file, as the host sent it.
+    pub(crate) fn problems(&self, cx: &App) -> Vec<ide_core::Diagnostic> {
+        self.intel.read(cx).diagnostics_for(&self.path)
+    }
+
     /// The messages of the diagnostics that cover `offset`, for the hover popup.
     pub fn diagnostics_at(&self, offset: usize) -> Vec<String> {
         let covers = |d: &&Diag| d.range.start <= offset && offset < d.range.end.max(d.range.start + 1);

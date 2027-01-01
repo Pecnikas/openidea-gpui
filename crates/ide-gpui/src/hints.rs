@@ -751,6 +751,11 @@ impl CodeActionProvider for Fixes {
         plan_cache.take();
         let planned = std::sync::Arc::new(std::sync::Mutex::new(None));
         let plan_slot = planned.clone();
+        let rust_problems = (only.is_none() && self.provider.rust.get())
+            .then(|| self.provider.view().upgrade())
+            .flatten()
+            .map(|v| v.read(cx).problems(cx))
+            .unwrap_or_default();
         let ask = self.provider.ask(&self.slot, text.len(), cx, move |host, w, _, doc| async move {
             let mut found = ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, range, kinds).await;
             if let (Some(item), Ok(actions)) = (rust, found.as_mut()) {
@@ -758,12 +763,27 @@ impl CodeActionProvider for Fixes {
                 *plan_slot.lock().unwrap() = Some(plan);
             }
             let suppress = match ide_host::ops::doc::doc_snapshot(&host, &w, doc).await {
-                Ok(snap) => crate::golint::suppress_actions(&snap.path, &snap.text, range, Some(snap.version as i32)),
+                Ok(snap) => {
+                    let version = Some(snap.version as i32);
+                    let mut own = crate::golint::suppress_actions(&snap.path, &snap.text, range, version);
+                    if !rust_problems.is_empty() {
+                        let syntax = host.syntax();
+                        own.extend(crate::rustlint::actions(
+                            &syntax,
+                            &snap.path,
+                            &snap.text,
+                            &rust_problems,
+                            range,
+                            version,
+                        ));
+                    }
+                    own
+                }
                 Err(_) => Vec::new(),
             };
             match found {
                 Ok(actions) => Ok(actions.into_iter().chain(suppress).collect()),
-                // golangci-lint's issues need no language server.
+                // golangci-lint's issues and what a server reported need none that answers.
                 Err(_) if !suppress.is_empty() => Ok(suppress),
                 Err(e) => Err(e),
             }
@@ -915,6 +935,10 @@ impl CodeActionProvider for Fixes {
         }
         // A slot of its own: the list, asked again as the caret moves, must not cancel what was chosen from it.
         let (provider, slot) = (self.provider.clone(), Slot::default());
+        if let Some(url) = crate::rustlint::opens(&wanted) {
+            cx.open_url(url);
+            return Task::ready(Ok(()));
+        }
         if let Some(command) = crate::tsmove::needs_target(wanted.command.as_ref()) {
             // The kit calls this inside `state.update`: the chooser opens once that is over.
             window.defer(cx, move |window, cx| {
