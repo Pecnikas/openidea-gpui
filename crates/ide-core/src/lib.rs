@@ -22,7 +22,7 @@ pub mod updates;
 
 pub use config::{editor_settings, inspection_settings, proxy_settings, remote_settings, settings, workflow_settings};
 pub use encoding::text::*;
-pub use encoding::{jsonc, text, utf8};
+pub use encoding::{json, jsonc, text, utf8};
 pub use error::{IdeError, IdeResult};
 pub use event::{EventSink, IdeEvent, NullSink, SharedSink};
 pub use files::subtrees::Subtrees;
