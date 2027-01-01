@@ -6,6 +6,7 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Entity, TestAppContext};
+use ide_gpui::backend::BackendEvent;
 use ide_gpui::edit::editor::DocView;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -365,8 +366,10 @@ fn find_usages_lists_the_uses_in_other_files(cx: &mut TestAppContext) {
     rig.cx.simulate_keystrokes("alt-f7");
     let files =
         |rig: &Rig| panel.read_with(&rig.cx, |p, _| p.groups().iter().map(|g| g.rel.clone()).collect::<Vec<_>>());
-    wait_ticking(&mut rig, "the usages", 60, |rig| files(rig).iter().any(|f| f.ends_with("tests/cart.test.ts")));
-    assert!(files(&rig).iter().any(|f| f.ends_with("src/index.ts")), "{:?}", files(&rig));
+    wait_ticking(&mut rig, "the usages", 60, |rig| {
+        let files = files(rig);
+        ["tests/cart.test.ts", "src/index.ts"].iter().all(|name| files.iter().any(|f| f.ends_with(name)))
+    });
 }
 
 #[gpui_kit::test]
@@ -387,10 +390,13 @@ fn rename_changes_the_symbol_in_every_file(cx: &mut TestAppContext) {
             w.editors().read(cx).tabs().iter().find(|v| v.read(cx).path == cart).map(|v| v.read(cx).text(cx))
         })
     };
+    // The files of one edit change one after the other.
     wait_ticking(&mut rig, "the renamed use in cart.ts", 60, |rig| {
         open_cart(rig).unwrap_or_else(|| read(rig.project().join("src/cart.ts"))).contains("sumMoney(sum")
     });
-    assert!(text(&rig, &money).contains("export function sumMoney(a: Cents"));
+    wait_ticking(&mut rig, "the renamed function", 30, |rig| {
+        text(rig, &money).contains("export function sumMoney(a: Cents")
+    });
 }
 
 #[gpui_kit::test]
@@ -598,7 +604,7 @@ fn choosing_a_typescript_version_restarts_vtsls_on_it(cx: &mut TestAppContext) {
     };
     let bundled = version(&bin.join("../lib/node_modules/@vtsls/language-server/node_modules/typescript"));
     let Some(wanted) = version(&lib.join("..")).filter(|v| Some(v) != bundled.as_ref()) else {
-        eprintln!("no second TypeScript next to vtsls: skipped");
+        common::skipped("typescript", "no second TypeScript next to vtsls");
         return;
     };
     let doc = view.read_with(&rig.cx, |v, _| v.doc);
@@ -737,7 +743,9 @@ fn rename_in_one_package_changes_the_uses_in_the_other(cx: &mut TestAppContext) 
     wait_ticking(&mut rig, "the renamed use in package b", 60, |rig| b_text(rig).contains("sumCents(sum, line.price)"));
     let b = b_text(&rig);
     assert!(b.contains("import { sumCents, type Cents, formatCents } from \"@monorepo/a\";"), "{b}");
-    assert!(text(&rig, &a).contains("export function sumCents(a: Cents"));
+    wait_ticking(&mut rig, "the renamed function", 30, |rig| {
+        text(rig, &a).contains("export function sumCents(a: Cents")
+    });
 }
 
 /// A file no tsconfig includes is checked in an inferred project: hover, completion and its errors.
@@ -802,6 +810,17 @@ fn move_to_file_moves_a_function_and_rewrites_its_imports(cx: &mut TestAppContex
     });
     let labels = chooser.read_with(&rig.cx, |c, _| c.labels());
     assert_eq!(chooser.read_with(&rig.cx, |c, _| c.title().to_owned()), "Move to File");
+    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+    let applied = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = applied.clone();
+    rig.cx.update(|_, cx| {
+        cx.subscribe(&events, move |_, e: &BackendEvent, _| {
+            if matches!(e, BackendEvent::Ide(ide_core::IdeEvent::WorkspaceEditApplied { .. })) {
+                seen.set(true);
+            }
+        })
+        .detach()
+    });
     assert!(!labels.iter().any(|l| l == "src/money.ts"), "the file itself is no target: {labels:?}");
     assert!(labels.iter().any(|l| l == "tests/cart.test.ts"), "the project's other files are: {labels:?}");
     rig.cx.update(|window, cx| {
@@ -822,6 +841,8 @@ fn move_to_file_moves_a_function_and_rewrites_its_imports(cx: &mut TestAppContex
     wait_for(&mut rig, "the import of formatMoney from cart.ts", 60, move |rig| {
         text(rig, &index2).lines().any(|l| l.starts_with("import") && l.contains("formatMoney") && l.contains("./cart"))
     });
+    // The files change one after the other, and only then the editors know the edit as one that Undo takes back.
+    wait_for(&mut rig, "the applied edit", 30, |_| applied.get());
     assert!(cart_text(&rig).contains("export function formatMoney(value: Cents"), "{}", cart_text(&rig));
     assert!(!text(&rig, &money).contains("function formatMoney"), "{}", text(&rig, &money));
 
@@ -857,7 +878,9 @@ fn move_to_a_new_file_opens_the_created_module(cx: &mut TestAppContext) {
         }) && text(rig, &index).lines().any(|l| l.starts_with("import") && l.contains("./formatMoney"))
     });
     assert!(target.is_file());
-    assert!(!text(&rig, &money).contains("function formatMoney"));
+    wait_for(&mut rig, "the function gone from money.ts", 30, |rig| {
+        !text(rig, &money).contains("function formatMoney")
+    });
 }
 
 /// Types `typed` at the caret and accepts the completion `label`, waiting for vtsls to offer it.

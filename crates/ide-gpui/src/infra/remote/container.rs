@@ -256,6 +256,7 @@ mod tests {
     #[test]
     fn a_container_without_a_server_to_install_fails_before_its_build() {
         if std::env::var_os("OPENIDEA_SERVER_BINARY").is_some() {
+            ide_core::needs::skipped("no-server-binary", "OPENIDEA_SERVER_BINARY names the server");
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
