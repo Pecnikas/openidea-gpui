@@ -307,7 +307,7 @@ mod tests {
         let found = runs.into_iter().find(|(run, _)| run.contains(&at)).map(|(_, style)| style).unwrap_or_default();
         let plain = theme.style.syntax.style("variable").and_then(|s| s.color);
         let color = found.color.or(plain).expect("the colour of text");
-        let mut out = format!("#{:06x}", u32::from(gpui_kit::Rgba::from(color)) >> 8);
+        let mut out = crate::ideacolours::hex(color);
         if found.font_style == Some(gpui_kit::FontStyle::Italic) {
             out += " italic";
         }
@@ -347,7 +347,7 @@ mod tests {
     }
 
     /// Word by word as IntelliJ IDEA has it, but for what takes more than the file to know, and for the functions of
-    /// routes, which Ktor does not mark as the table assumes.
+    /// routes, which Ktor marked up to 3.3.1: the table is for the 3.6 of the fixture.
     #[test]
     fn kotlin_has_the_colours_of_idea_word_by_word() {
         let table = include_str!("../tests/idea_colours/kotlin.tsv");
@@ -368,14 +368,14 @@ mod tests {
             "OrderRoutes.kt: order",
             "Library.kt: libraryModule",
             "Orders.kt: LAZY",
+            // `doctags.rs` colours documentation.
+            "Application.kt: Started",
         ];
-        // `Route` has no `@KtorDsl` in any Ktor 3, and so neither have functions on it that are not marked themselves.
-        let unmarked = ["OrderRoutes.kt: orderById", "OrderRoutes.kt: authenticate"];
         // Marked up to 3.3.1: https://github.com/ktorio/ktor/blob/3.3.2/ktor-server/ktor-server-core/common/src/io/ktor/server/routing/RoutingNode.kt
         let until_3_3_1 = ["OrderRoutes.kt: route", "OrderRoutes.kt: get", "OrderRoutes.kt: delete"];
         for (version, known) in [
-            (KtorVersion(3, 3, 1), [&of_others[..], &unmarked].concat()),
-            (KtorVersion(3, 6, 0), [&of_others[..], &unmarked, &until_3_3_1].concat()),
+            (KtorVersion(3, 3, 1), [&of_others[..], &until_3_3_1].concat()),
+            (KtorVersion(3, 6, 0), of_others.to_vec()),
         ] {
             let (mut words, found) = with(version);
             let mut known: Vec<String> = known.into_iter().map(str::to_owned).collect();

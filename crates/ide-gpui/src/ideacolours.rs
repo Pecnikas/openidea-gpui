@@ -4,14 +4,16 @@ use crate::hints::{FileKind, TOKEN_TYPES, Token, token_name};
 use crate::theme;
 use gpui_kit::component::highlighter::{HighlightTheme, HighlightThemeStyle, SyntaxHighlighter};
 use gpui_kit::component::input::Rope;
-use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Rgba};
+use gpui_kit::{FontStyle, FontWeight, HighlightStyle, Hsla, Rgba};
 use std::path::Path;
 
+/// `#rrggbb`, rounded: the integer of a colour drops what the way over HSL took off.
+pub(crate) fn hex(color: Hsla) -> String {
+    let (c, byte) = (Rgba::from(color), |v: f32| (v * 255.).round() as u8);
+    format!("#{:02x}{:02x}{:02x}", byte(c.r), byte(c.g), byte(c.b))
+}
+
 fn shown(style: Option<HighlightStyle>, plain: &str) -> String {
-    let hex = |c| {
-        let (c, byte) = (Rgba::from(c), |v: f32| (v * 255.).round() as u8);
-        format!("#{:02x}{:02x}{:02x}", byte(c.r), byte(c.g), byte(c.b))
-    };
     let style = style.unwrap_or_default();
     let mut out = vec![style.color.map_or(plain.to_owned(), hex)];
     if style.font_weight.is_some_and(|w| w > FontWeight::MEDIUM) {

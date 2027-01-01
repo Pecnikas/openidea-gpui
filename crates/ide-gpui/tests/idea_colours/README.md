@@ -5,7 +5,8 @@ that key has in Islands Dark and Islands Light. `text` is the editor's default t
 do not have (the plugins for Go, JavaScript, CSS and SQL are closed: their rows have what the schemes name and the
 platform's default for a keyword, a string and the like).
 
-`src/ideacolours.rs` checks the editor against the tables of every language but Kotlin and Gradle. A note `server: …`
+`src/ideacolours.rs` checks the editor against the tables of every language but Kotlin and Gradle, which
+`src/paintedhl.rs` and `src/manifesthl.rs` check. A note `server: …`
 is the token of a language server the row is about.
 
 The tables come from the sources of IntelliJ IDEA 2026.3.2 (JetBrains/intellij-community, tag `idea/2026.3.2`, Apache
@@ -22,6 +23,9 @@ Kotlin calls of a DSL have one of four styles, `abs(hashCode(marker's qualified 
 | `io.ktor.util.KtorDsl` (Ktor 2) | 2 | `#c77dbb` | `#74118c` |
 | `org.koin.core.module.KoinApplicationDslMarker` (`startKoin`, `modules`) | 3 | `#0da19e` | `#008080` |
 | `org.gradle.kotlin.dsl.GradleDsl` (`plugins`, `id`, `alias`) | 4 | `#b3ae60` | `#800000` |
+
+Ktor 3 marks `routing` and the builders of plugins. It marked `route`, `get` and the other functions of a route up to
+3.3.1; since then they are extensions like any other, as in the table, which is for the 3.6 of the fixture.
 
 kotlinx.coroutines has no marker: `launch` and `async` are extensions, `runBlocking` a package function, and every call
 of a `suspend` function (`delay`, `withContext`, `call.respond`) is plain text.
