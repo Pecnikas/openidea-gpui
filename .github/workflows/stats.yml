@@ -10,49 +10,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: 0
   CARGO_PROFILE_DEV_STRIP: debuginfo
 jobs:
-  first:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: own-crates-test
-          save-cache: "true"
-          compiler-cache: "true"
-      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-      - run: |
-          for what in "test --no-run -p ide-gpui --test git"; do
-            s=$(date +%s); cargo $what --locked 2>&1 | tail -1
-            echo "MEASURE first $what: $(($(date +%s) - s)) s"
-            "$RUNNER_TEMP/sccache/sccache" --show-stats | grep -E 'hits|misses|errors|Cache location|Average|imeout'
-            "$RUNNER_TEMP/sccache/sccache" --zero-stats > /dev/null
-          done
-  same:
-    needs: first
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: own-crates-test
-          save-cache: "false"
-          compiler-cache: "true"
-      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-      - run: |
-          for what in "test --no-run -p ide-gpui --test git"; do
-            s=$(date +%s); cargo $what --locked 2>&1 | tail -1
-            echo "MEASURE same $what: $(($(date +%s) - s)) s"
-            "$RUNNER_TEMP/sccache/sccache" --show-stats | grep -E 'hits|misses|errors|Cache location|Average|imeout'
-            "$RUNNER_TEMP/sccache/sccache" --zero-stats > /dev/null
-          done
-  gpui-changed:
-    needs: first
+  without:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -66,32 +24,13 @@ jobs:
           save-cache: "false"
           compiler-cache: "true"
       - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-      - run: |
+      - env:
+          RUSTC_WRAPPER: ""
+          RUSTC_WORKSPACE_WRAPPER: ""
+        run: |
           for what in "test --no-run -p ide-gpui --test git"; do
             s=$(date +%s); cargo $what --locked 2>&1 | tail -1
-            echo "MEASURE gpui-changed $what: $(($(date +%s) - s)) s"
-            "$RUNNER_TEMP/sccache/sccache" --show-stats | grep -E 'hits|misses|errors|Cache location|Average|imeout'
-            "$RUNNER_TEMP/sccache/sccache" --zero-stats > /dev/null
-          done
-  host-changed:
-    needs: first
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: echo '// changed' >> crates/ide-host/src/lib.rs
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: own-crates-test
-          save-cache: "false"
-          compiler-cache: "true"
-      - run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
-      - run: |
-          for what in "test --no-run -p ide-gpui --test git"; do
-            s=$(date +%s); cargo $what --locked 2>&1 | tail -1
-            echo "MEASURE host-changed $what: $(($(date +%s) - s)) s"
+            echo "MEASURE without $what: $(($(date +%s) - s)) s"
             "$RUNNER_TEMP/sccache/sccache" --show-stats | grep -E 'hits|misses|errors|Cache location|Average|imeout'
             "$RUNNER_TEMP/sccache/sccache" --zero-stats > /dev/null
           done
