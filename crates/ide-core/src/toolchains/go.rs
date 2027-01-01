@@ -112,8 +112,8 @@ pub fn work_modules(text: &str) -> Vec<PathBuf> {
             }
             _ => {
                 let mut token = ch.to_string();
-                while chars.peek().is_some_and(|c| !c.is_whitespace() && *c != '(' && *c != ')') {
-                    token.push(chars.next().unwrap());
+                while let Some(c) = chars.next_if(|c| !c.is_whitespace() && *c != '(' && *c != ')') {
+                    token.push(c);
                 }
                 tokens.push(token);
             }

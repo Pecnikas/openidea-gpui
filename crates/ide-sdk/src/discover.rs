@@ -5,10 +5,11 @@ use crate::python::hatch_env_paths;
 use crate::{Sdk, SdkKind, bin_dir, exe, home_dir, pinned, venv_of};
 use ide_core::process::{host_var_os, host_var_os_in};
 use ide_core::version_managers::{self, Tool};
+use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(4);
@@ -887,11 +888,11 @@ pub(crate) fn is_shim(path: &Path) -> bool {
 fn version_cached(path: &Path, probe: Probe, run: impl FnOnce() -> Option<String>) -> Option<String> {
     let Some(fingerprint) = fingerprint(path).filter(|_| !is_shim(path)) else { return run() };
     let key = (path.to_path_buf(), probe, fingerprint);
-    if let Some(version) = VERSION_CACHE.lock().unwrap_or_else(|e| e.into_inner()).get(&key).cloned() {
+    if let Some(version) = VERSION_CACHE.lock().get(&key).cloned() {
         return Some(version);
     }
     let version = run()?;
-    let mut cache = VERSION_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut cache = VERSION_CACHE.lock();
     if cache.len() >= VERSION_CACHE_LIMIT {
         cache.clear();
     }

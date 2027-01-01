@@ -357,7 +357,8 @@ fn resolve_write_target(path: &Path, links_left: usize) -> Result<PathBuf, std::
                     return Err(std::io::Error::other("too many symbolic links"));
                 }
                 let target = std::fs::read_link(path)?;
-                let target = if target.is_absolute() { target } else { path.parent().unwrap().join(target) };
+                // An absolute target replaces the folder it is joined to.
+                let target = path.parent().map(|folder| folder.join(&target)).unwrap_or(target);
                 return resolve_write_target(&target, links_left - 1);
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}

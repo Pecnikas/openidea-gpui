@@ -9,6 +9,8 @@
 //! rope knows about; this matches CodeMirror (which splits on `\r\n`, `\r`, `\n`
 //! and stores lines without separators) and LSP.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 use ide_core::error::ErrorKind;
 use ide_core::{ChangeSet, IdeError, IdeResult, Pos, Range, TextChange, TextEdit};
 use serde::{Deserialize, Serialize};
