@@ -1,7 +1,9 @@
 use super::dotnet::dotnet_params;
+#[cfg(unix)]
+use super::native::RUN_DIR;
 use super::native::{
-    RUN_DIR, cc_line, cc_step_for, cc_words, cmd_word, compile_line, crate_name, kotlin_jar, kotlin_line,
-    rustc_compiles_for, rustc_step_for, rustc_words, sh_arg,
+    cc_line, cc_step_for, cc_words, cmd_word, compile_line, crate_name, kotlin_jar, kotlin_line, rustc_compiles_for,
+    rustc_step_for, rustc_words, sh_arg,
 };
 use super::*;
 use core::prelude::v1::test;
