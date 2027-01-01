@@ -24,13 +24,13 @@
       },
       {
         "label": "GitHub",
-        "href": "https://github.com/l0ng-ai/openidea"
+        "href": "https://github.com/Pecnikas/openidea-gpui"
       }
     ],
     "primary": {
       "type": "button",
       "label": "Download",
-      "href": "https://github.com/l0ng-ai/openidea/releases/latest"
+      "href": "https://github.com/Pecnikas/openidea-gpui/releases/latest"
     }
   },
   "navigation": {
@@ -253,13 +253,13 @@
             },
             {
               "label": "GitHub",
-              "href": "https://github.com/l0ng-ai/openidea"
+              "href": "https://github.com/Pecnikas/openidea-gpui"
             }
           ],
           "primary": {
             "type": "button",
             "label": "下载",
-            "href": "https://github.com/l0ng-ai/openidea/releases/latest"
+            "href": "https://github.com/Pecnikas/openidea-gpui/releases/latest"
           }
         },
         "tabs": [
@@ -475,8 +475,7 @@
   ],
   "footer": {
     "socials": {
-      "github": "https://github.com/l0ng-ai/openidea",
-      "discord": "https://discord.gg/AsZqMgxZm"
+      "github": "https://github.com/Pecnikas/openidea-gpui"
     }
   }
 }

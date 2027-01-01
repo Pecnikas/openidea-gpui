@@ -98,7 +98,7 @@ The **API** column is the oldest plugin API the manifest may admit when it decla
 
 - On grant, the IDE records the jar's content hash and checks it again before every launch. A changed jar is left out, with a line in the run console, until the user approves `java.agent` again. **Settings › Plugins** shows the agent's file name and arguments next to the permission.
 - The IDE adds one `-javaagent:<absolute path>[=<args>]` argument after the VM options of **Application**, **Spring Boot** and **JAR Application** configurations, for Run and Debug alike, and only for projects on this machine.
-- Tests, Maven and Gradle goals, application servers, remote JVM debug, run targets and remote projects get no agent in this version. See [README: Java agents](https://github.com/l0ng-ai/openidea/blob/main/plugins/README.md#java-agents-api-110).
+- Tests, Maven and Gradle goals, application servers, remote JVM debug, run targets and remote projects get no agent in this version. See [README: Java agents](https://github.com/Pecnikas/openidea-gpui/blob/main/plugins/README.md#java-agents-api-110).
 
 ## Files outside the project
 

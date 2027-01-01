@@ -2003,8 +2003,8 @@ pub struct AgentPluginPreview {
     pub description: String,
     pub formats: Vec<AgentPluginFormat>,
     pub capabilities: AgentPluginCapabilities,
-    pub files: Vec<crate::skill_installer::RemoteSkillFile>,
-    pub scan_warnings: Vec<crate::skill_installer::SkillScanWarning>,
+    pub files: Vec<crate::extensions::skill_installer::RemoteSkillFile>,
+    pub scan_warnings: Vec<crate::extensions::skill_installer::SkillScanWarning>,
     /// Per-harness install eligibility and existing installs for this plugin and marketplace.
     pub targets: Vec<AgentPluginInstallTarget>,
 }

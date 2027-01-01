@@ -5,8 +5,8 @@
 //! produce, so the editor can't tell the difference. Results are memoized per
 //! document version by the [`super::SyntaxCache`] like the grammars' answers.
 
-use super::highlight::SyntaxHighlightKind;
 use super::lines::LineIndex;
+use super::structure::highlight::SyntaxHighlightKind;
 use crate::{FoldKind, FoldRange};
 use ide_core::{LanguageId, OutlineItem, SymbolKind};
 use parking_lot::RwLock;
