@@ -1,7 +1,7 @@
 //! Pure translations between Copilot headless JSON-RPC payloads (`session.event`,
 //! permissions, slash commands, MCP servers) and ACP v1.
 
-use crate::LIMITS_UPDATE;
+use crate::acp::openidea::LIMITS_UPDATE;
 use crate::model::{AgentContextCategory, AgentContextUsage};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};

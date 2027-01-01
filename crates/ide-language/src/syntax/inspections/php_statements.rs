@@ -5,7 +5,7 @@ use super::php::walk;
 use super::php_modern::{is_clean, level_allows, own_type, tokens};
 use super::{Finding, fixed};
 use crate::syntax::intentions::{Ask, Intention};
-use crate::syntax::python_intentions::{indent_at, line_start};
+use crate::syntax::python::intentions::{indent_at, line_start};
 use crate::syntax::rewrites::{all_children, ancestors, child_of_kind, is_blank};
 use tree_sitter::Node;
 

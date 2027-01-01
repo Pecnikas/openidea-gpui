@@ -5,6 +5,10 @@ use std::{ops::Range, sync::Arc};
 use ide_core::{IdeError, IdeResult};
 use serde_json::Value;
 
+/// How deep objects and arrays may nest: what `serde_json` accepts for a `Value`, so that a
+/// notebook that opens can also be sent and read back. Reading, writing and dropping recurse.
+const MAX_DEPTH: usize = 128;
+
 #[derive(Clone, Debug)]
 struct Raw {
     text: Arc<str>,
@@ -74,7 +78,7 @@ impl Node {
         let start = usize::from(text.starts_with('\u{feff}')) * 3;
         serde_json::from_str::<serde::de::IgnoredAny>(&text[start..])
             .map_err(|e| IdeError::invalid(format!("Invalid notebook JSON: {e}")))?;
-        let mut parser = Parser { text: text.clone(), pos: start };
+        let mut parser = Parser { text: text.clone(), pos: start, depth: 0 };
         parser.space();
         let begin = parser.pos;
         let root = parser.node()?;
@@ -312,6 +316,7 @@ fn same_layout(a: &Layout, b: &Layout, count: usize) -> bool {
 struct Parser {
     text: Arc<str>,
     pos: usize,
+    depth: usize,
 }
 
 impl Parser {
@@ -341,6 +346,12 @@ impl Parser {
             b'{' | b'[' => {
                 let object = self.text.as_bytes()[self.pos] == b'{';
                 let close = if object { b'}' } else { b']' };
+                self.depth += 1;
+                if self.depth > MAX_DEPTH {
+                    return Err(IdeError::invalid(format!(
+                        "Invalid notebook JSON: nested more than {MAX_DEPTH} levels deep"
+                    )));
+                }
                 self.pos += 1;
                 let gap = self.pos;
                 self.space();
@@ -381,6 +392,7 @@ impl Parser {
                     }
                 }
                 self.pos += 1;
+                self.depth -= 1;
                 if object { Kind::Object(members, layout) } else { Kind::Array(values, layout) }
             }
             b'"' => {
