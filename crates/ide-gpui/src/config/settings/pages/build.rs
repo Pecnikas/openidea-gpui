@@ -1,6 +1,5 @@
-//! Build, Execution, Deployment (web: `pages/execution.tsx`, `pages/toolchains.tsx`): SDKs,
-//! Compiler, Console, Debugger (Data Views, Stepping) and Run/Debug. The debugger options are read when a
-//! session starts, the console ones when a console opens.
+//! Build, Execution, Deployment: SDKs, Compiler, Console, Debugger (Data Views, Stepping) and Run/Debug. The debugger
+//! options are read when a session starts, the console ones when a console opens.
 
 pub mod cmake;
 pub mod run_targets;
