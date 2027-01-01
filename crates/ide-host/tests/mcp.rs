@@ -5360,17 +5360,16 @@ async fn java_run_points_come_from_the_window() {
     let h = Harness::new();
     h.trust().await;
     std::fs::write(h.root.join("App.java"), "class App {\n  public static void main(String[] a) {}\n}\n").unwrap();
-    // Without a window there is no parser for Java.
-    let none = h.json("get_run_configurations", json!({"filePath": "App.java"})).await;
-    assert_eq!(none["runPoints"], json!([]));
-    h.host.mcp_requests.set_ready("main", true);
     let answer = json!([{"line": 2, "elementText": "main", "config": {
         "id": "app", "name": "App", "kind": "application", "command": "java",
         "args": ["-cp", "${classpath}", "App"], "cwd": null, "env": {}, "detected": true, "isTest": false,
         "debugAdapter": "java-debug",
     }}]);
     let call = h.json("get_run_configurations", json!({"filePath": "App.java"}));
+    // The window gets ready a while after the host has its project, and the call waits for it.
     let window = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        h.host.mcp_requests.set_ready("main", true);
         let (id, request) = h.request_in("main").await;
         h.host.mcp_requests.answer_with("main", id, true, None, Some(answer.to_string())).unwrap();
         request
@@ -5380,4 +5379,70 @@ async fn java_run_points_come_from_the_window() {
     let McpUiRequest::RunPoints { text, line, .. } = request else { panic!("not a run points request") };
     assert!(text.contains("class App"));
     assert_eq!(line, None);
+}
+
+/// An empty list would read as "nothing to run here".
+#[tokio::test(flavor = "multi_thread")]
+async fn jvm_run_points_without_a_window_are_an_error() {
+    let h = Harness::new();
+    let inventory = h.serve_inventory();
+    h.host.set_project_trust(&inventory, true, false).await.unwrap();
+    std::fs::write(inventory.join("src/App.kt"), "fun main() {}\n").unwrap();
+    for (tool, args) in [
+        ("get_run_configurations", json!({"filePath": "src/App.kt"})),
+        ("execute_run_configuration", json!({"filePath": "src/App.kt", "line": 1})),
+    ] {
+        let error = h.call_at(&inventory, tool, args).await.unwrap_err();
+        assert!(error.contains("need the project open in a window"), "{tool}: {error}");
+    }
+}
+
+/// Without a confirmation nothing else makes the call wait, and the run must not start outside the Run tool window.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_asked_for_while_the_window_opens_starts_in_it() {
+    let h = Harness::new();
+    h.trust().await;
+    h.set("runWithoutConfirmation", json!(true));
+    ide_run::save_user_configs(&h.root, &[windowless_config()]).unwrap();
+    let started = config_run_window(&h);
+    let run = h.json("execute_run_configuration", json!({"configurationName": "MCP test"}));
+    let window = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        h.host.mcp_requests.set_ready("main", true);
+    };
+    let (run, ()) = tokio::join!(run, window);
+    assert_eq!(run["exitCode"], 3, "{run}");
+    assert_eq!(started.lock().unwrap().len(), 1, "it ran without the window");
+}
+
+/// The same window tells its editors and problems a little after it is ready.
+#[tokio::test(flavor = "multi_thread")]
+async fn editors_and_problems_wait_for_the_first_report_of_an_opening_window() {
+    let h = Harness::new();
+    h.trust().await;
+    let path = h.root.join("src/a.txt");
+    let d = Diagnostic {
+        range: Range::point(Pos::new(0, 0)),
+        severity: Severity::Error,
+        message: "reported".into(),
+        source: None,
+        code: None,
+        unnecessary: false,
+        deprecated: false,
+        server: None,
+    };
+    let window = async {
+        let pause = || tokio::time::sleep(std::time::Duration::from_millis(200));
+        pause().await;
+        h.host.mcp_requests.set_ready("main", true);
+        pause().await;
+        h.host.mcp_reports.set_open_editors("main", vec![path.clone()]);
+        h.host.mcp_reports.set_focused_editor("main", None, true);
+        let items = vec![d];
+        h.host.mcp_reports.report_problems("main", true, vec![FileProblems { path: path.clone().into(), items }]);
+    };
+    let (open, problems, ()) =
+        tokio::join!(h.json("get_all_open_file_paths", json!({})), h.json("get_project_problems", json!({})), window);
+    assert_eq!(open["openFiles"], json!(["src/a.txt"]));
+    assert_eq!(problems["total"], 1, "{problems}");
 }

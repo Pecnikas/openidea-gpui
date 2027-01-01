@@ -5074,6 +5074,8 @@ impl Workspace {
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
                     crate::mcp::set_ready(&self.backend, *trusted, cx).detach();
+                    self.mcp_reported = None;
+                    self.schedule_mcp_report(window, cx);
                     self.mcp_problems = None;
                     self.schedule_mcp_problems(cx);
                     self.unity.update(cx, |u, cx| u.trust_changed(*trusted, cx));
@@ -6181,6 +6183,8 @@ impl Workspace {
                             this.ask_trust(root_for_trust.clone(), window, cx);
                         }
                         crate::mcp::set_ready(&this.backend, info.trusted, cx).detach();
+                        this.mcp_reported = None;
+                        this.schedule_mcp_report(window, cx);
                         this.mcp_problems = None;
                         this.schedule_mcp_problems(cx);
                         this.agent_panel().update(cx, |a, cx| a.attach(window, cx));

@@ -423,7 +423,7 @@ fn set_git_log_filter() -> Tool {
          Use it when the user asks to change, narrow or clear what the Git Log shows. It returns no history: to read history, use `git log`. \
          Each argument replaces that filter: omitted keeps it, an empty list clears it; pass at least one.",
         |call| async move {
-            call.needs_window()?;
+            call.needs_window().await?;
             let branches = list_arg(&call, "branches")?;
             let paths = list_arg(&call, "paths")?
                 .map(|paths| paths.iter().map(|p| log_filter_path(&call, p)).collect::<IdeResult<Vec<_>>>())
