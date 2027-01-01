@@ -43,6 +43,22 @@ fn two_code_cells() -> NotebookDocument {
     }).to_string())
 }
 
+#[test]
+fn json_nested_too_deep_is_refused() {
+    let nested = |levels: usize| {
+        let (open, close) = ("[".repeat(levels), "]".repeat(levels));
+        let text =
+            format!(r#"{{"nbformat": 4, "nbformat_minor": 5, "metadata": {{"x": {open}{close}}}, "cells": []}}"#);
+        NotebookDocument::from_text(PathBuf::from("deep.ipynb"), text)
+    };
+    assert_eq!(nested(100).unwrap().snapshot().metadata["x"].as_array().map(Vec::len), Some(1));
+    for levels in [200_000, 200] {
+        let error = nested(levels).err().expect("refused");
+        assert_eq!(error.kind, ErrorKind::InvalidInput);
+        assert!(error.message.contains("levels deep"), "{}", error.message);
+    }
+}
+
 /// New File named `x.ipynb` creates an empty file: it opens as an empty notebook, saving it
 /// unchanged leaves it empty, and an edit saves a real notebook.
 #[test]
