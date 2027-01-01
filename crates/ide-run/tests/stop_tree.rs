@@ -153,8 +153,8 @@ fn a_stop_kills_a_launch_whose_launcher_is_still_up() {
 /// or debug launch). Runs where a JDK is installed (CI's Windows runners have one).
 #[test]
 fn a_stop_kills_the_jvm_a_launcher_started() {
-    let Some(javac) = which_javac() else {
-        eprintln!("skipped: no javac on this machine");
+    let (Some(java), Some(javac)) = (on_path("java"), on_path("javac")) else {
+        eprintln!("skipped: no JDK on this machine");
         return;
     };
     let tmp = tempfile::tempdir().unwrap();
@@ -163,9 +163,9 @@ fn a_stop_kills_the_jvm_a_launcher_started() {
         "import java.net.ServerSocket;\n\
          public class HoldPort {\n\
              public static void main(String[] args) throws Exception {\n\
-                 ServerSocket server = new ServerSocket(Integer.parseInt(args[0]), 1, java.net.InetAddress.getByName(\"127.0.0.1\"));\n\
-                 System.out.println(\"listening\");\n\
-                 System.out.flush();\n\
+                 ServerSocket server = new ServerSocket(0, 1, java.net.InetAddress.getByName(\"127.0.0.1\"));\n\
+                 String port = String.valueOf(server.getLocalPort());\n\
+                 java.nio.file.Files.write(java.nio.file.Paths.get(args[0]), port.getBytes());\n\
                  Thread.sleep(Long.MAX_VALUE);\n\
              }\n\
          }\n",
@@ -178,22 +178,22 @@ fn a_stop_kills_the_jvm_a_launcher_started() {
         .expect("javac runs");
     assert!(status.success(), "the holder compiles; console:\n{}", console_log());
 
-    // A free port chosen by this process, handed to the JVM.
-    let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     let (sink, events) = channel_sink();
     let pm = ProcessManager::new();
-    let line = format!("java -cp \"{}\" HoldPort {port}", tmp.path().display());
+    // By its path: `cargo test` adds a folder per native library to PATH, and cmd reads none longer than 8191.
+    let (java, folder, file) = (java.display(), tmp.path().display(), tmp.path().join("port"));
+    let line = format!("\"{java}\" -cp \"{folder}\" HoldPort \"{}\"", file.display());
     let info = pm.start(tmp.path(), &config(&line), &StartOptions::default(), sink, capture_output()).expect("start");
-    // The JVM is cmd's child and announces itself on the run's console.
-    wait_for("the JVM to listen", || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
+    // The JVM is cmd's child.
+    let port = holder_port(tmp.path());
 
     pm.stop(info.id).unwrap();
     wait_exit(&events, info.id, Duration::from_secs(30));
     wait_for("the JVM's port to be free", || TcpListener::bind(("127.0.0.1", port)).is_ok());
 }
 
-/// `javac` as the run would resolve it: on the process's PATH.
-fn which_javac() -> Option<std::path::PathBuf> {
+/// A program of this process's PATH.
+fn on_path(program: &str) -> Option<std::path::PathBuf> {
     let path = std::env::var_os("PATH")?;
-    ide_core::process::find_executable("javac", &path)
+    ide_core::process::find_executable(program, &path)
 }
