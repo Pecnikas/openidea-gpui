@@ -253,7 +253,7 @@ pub struct Backend {
     pub store: Arc<Store>,
     tx: UnboundedSender<Tagged>,
     /// The folders and archives (`<archive>!`) External Libraries lists, which hold Java packages.
-    pub library_roots: Arc<Mutex<Vec<PathBuf>>>,
+    pub library_roots: Arc<parking_lot::Mutex<Vec<PathBuf>>>,
 }
 
 type FileStamp = Option<(std::time::SystemTime, u64)>;

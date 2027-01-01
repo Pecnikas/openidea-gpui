@@ -4002,12 +4002,13 @@ impl DocView {
         }
         let state = self.state.read(cx);
         let caret = state.selected_range();
-        if !caret.is_empty() || self.provider.is_none() || crate::edit::actions::selections(state).len() > 1 {
+        let on_line = caret.is_empty() && crate::edit::actions::selections(state).len() <= 1;
+        let Some(provider) = self.provider.clone().filter(|_| on_line) else {
             return self.surround_show(templates_only, None, cx);
-        }
+        };
         let text = state.text().clone();
         let line = lsp::pos_at(&text, text.line_start_offset(text.offset_to_point(caret.start).row));
-        let (provider, rev) = (self.provider.clone().unwrap(), self.decor.rev);
+        let rev = self.decor.rev;
         let task = provider.ask(&provider.action, text.len(), cx, move |host, w, id, doc| async move {
             ide_host::ops::syntax::syntax_structural_ranges(&host, &w, doc, line, Some(id)).await
         });
@@ -8494,11 +8495,10 @@ impl EditorArea {
         before: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(view) = self.at(from).and_then(|i| self.groups[i].tabs.get(index).cloned()) else { return };
+        let Some(tabs) = self.at(from).map(|i| &self.groups[i].tabs) else { return };
+        let (Some(view), alone) = (tabs.get(index).cloned(), tabs.len() < 2) else { return };
         let id = self.next_group;
-        if (from == anchor && self.groups[self.at(from).unwrap()].tabs.len() < 2)
-            || !self.layout.split_side(anchor, dir, id, before)
-        {
+        if (from == anchor && alone) || !self.layout.split_side(anchor, dir, id, before) {
             return;
         }
         self.next_group += 1;
@@ -9510,7 +9510,7 @@ impl EditorArea {
             self.groups[gi].extra_front.and_then(|i| self.groups[gi].extras.get(i)).map(|e| e.view.clone());
         let body = match views.get(self.groups[gi].active) {
             _ if extra_body.is_some() => div().size_full().children(extra_body).into_any_element(),
-            _ if diff_body.is_some() => div().size_full().child(diff_body.unwrap()).into_any_element(),
+            _ if diff_body.is_some() => div().size_full().children(diff_body).into_any_element(),
             Some(view) if live => {
                 let shown = self.mirrors.get(&(id, view.entity_id())).unwrap_or(view).clone();
                 div().size_full().child(shown).into_any_element()

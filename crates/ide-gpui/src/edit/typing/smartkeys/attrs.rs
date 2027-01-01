@@ -46,8 +46,8 @@ pub fn opens_value(language: &str, text: &str, at: usize) -> bool {
         return false;
     }
     // `a <b && c` in a template's code reads as a tag with attributes.
-    static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"]*"|'[^']*'"#).unwrap());
-    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&&|\|\||;|\s\?\s").unwrap());
+    static QUOTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"]*"|'[^']*'"#).expect("a valid pattern"));
+    static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&&|\|\||;|\s\?\s").expect("a valid pattern"));
     !CODE.is_match(&QUOTED.replace_all(&text[token.range.start..attr.range.start], ""))
 }
 
@@ -56,9 +56,10 @@ const PAIRED: &str = "a|abbr|b|big|blockquote|caption|cite|code|dd|del|details|d
 /// An opening HTML tag still missing its `>`, at the end of the text; its name is the second group.
 static OPEN_TAG: LazyLock<Regex> = LazyLock::new(|| {
     let attributes = r#"(?:\s+[a-z][\w-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'<>]+))?)*"#;
-    Regex::new(&format!(r"(?i)(^|.)<({PAIRED}){attributes}\s*$")).unwrap()
+    Regex::new(&format!(r"(?i)(^|.)<({PAIRED}){attributes}\s*$")).expect("a valid pattern")
 });
-static TYPE_PARAMETER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\s/*]*@param\s+<\w+$").unwrap());
+static TYPE_PARAMETER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[\s/*]*@param\s+<\w+$").expect("a valid pattern"));
 
 /// `text` without its inline tags (`{@code List<b>}`), whose text is not HTML; `true` when it ends inside one.
 fn without_inline_tags(text: &str) -> (String, bool) {
@@ -91,8 +92,9 @@ fn unpaired(text: &str, name: &str) -> (usize, usize) {
 
 /// Whether every HTML element opened in `html`, Javadoc text, is closed in it, but for those that need no closing tag.
 pub fn all_closed(html: &str) -> bool {
-    static TAG: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(&format!(r"(?i)<(?:/(?:{PAIRED})\s*|({PAIRED})\b[^<>]*)>")).unwrap());
+    static TAG: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(&format!(r"(?i)<(?:/(?:{PAIRED})\s*|({PAIRED})\b[^<>]*)>")).expect("a valid pattern")
+    });
     let (html, _) = without_inline_tags(html);
     html.is_empty()
         || TAG.captures_iter(&html).filter_map(|m| m.get(1)).all(|name| unpaired(&html, name.as_str()).0 == 0)
