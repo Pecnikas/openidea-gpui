@@ -3,16 +3,16 @@ title: "数据目录与日志"
 description: "OpenIDEA 把设置、用户数据、缓存、下载的工具和日志放在哪里，以及如何把可重建的数据移到其他磁盘。"
 ---
 
-OpenIDEA 的应用 id 是 `ai.l0ng.openidea`，下面所有目录都以它命名。
+OpenIDEA 的应用 id 是 `io.github.pecnikas.openidea-gpui`，下面所有目录都以它命名。
 
 ## 目录位置
 
 |                    | macOS                                            | Windows                                | Linux                                  |
 | ------------------ | ------------------------------------------------ | -------------------------------------- | -------------------------------------- |
-| 配置               | `~/Library/Application Support/ai.l0ng.openidea` | `%APPDATA%\ai.l0ng.openidea`           | `~/.config/ai.l0ng.openidea`           |
-| 用户数据           | `~/Library/Application Support/ai.l0ng.openidea` | `%APPDATA%\ai.l0ng.openidea`           | `~/.local/share/ai.l0ng.openidea`      |
-| 本地数据（可重建） | `~/Library/Application Support/ai.l0ng.openidea` | `%LOCALAPPDATA%\ai.l0ng.openidea`      | `~/.local/share/ai.l0ng.openidea`      |
-| 日志               | `~/Library/Logs/ai.l0ng.openidea`                | `%LOCALAPPDATA%\ai.l0ng.openidea\logs` | `~/.local/share/ai.l0ng.openidea/logs` |
+| 配置               | `~/Library/Application Support/io.github.pecnikas.openidea-gpui` | `%APPDATA%\io.github.pecnikas.openidea-gpui`           | `~/.config/io.github.pecnikas.openidea-gpui`           |
+| 用户数据           | `~/Library/Application Support/io.github.pecnikas.openidea-gpui` | `%APPDATA%\io.github.pecnikas.openidea-gpui`           | `~/.local/share/io.github.pecnikas.openidea-gpui`      |
+| 本地数据（可重建） | `~/Library/Application Support/io.github.pecnikas.openidea-gpui` | `%LOCALAPPDATA%\io.github.pecnikas.openidea-gpui`      | `~/.local/share/io.github.pecnikas.openidea-gpui`      |
+| 日志               | `~/Library/Logs/io.github.pecnikas.openidea-gpui`                | `%LOCALAPPDATA%\io.github.pecnikas.openidea-gpui\logs` | `~/.local/share/io.github.pecnikas.openidea-gpui/logs` |
 
 在 macOS 和 Linux 上，其中几项是同一个文件夹。**关于 OpenIDEA** 对话框会显示配置目录，并提供 **打开配置目录**。
 
@@ -55,7 +55,7 @@ OpenIDEA 的应用 id 是 `ai.l0ng.openidea`，下面所有目录都以它命名
 
 ## 移动本地数据
 
-本地数据可能很大（JDK、语言服务器、索引）。想把它放到其他磁盘，在启动 OpenIDEA 前把 `OPENIDEA_LOCAL_DATA_DIR` 设为一个绝对路径。IDE 随后会使用 `<OPENIDEA_LOCAL_DATA_DIR>/ai.l0ng.openidea`，不存在时自动创建。
+本地数据可能很大（JDK、语言服务器、索引）。想把它放到其他磁盘，在启动 OpenIDEA 前把 `OPENIDEA_LOCAL_DATA_DIR` 设为一个绝对路径。IDE 随后会使用 `<OPENIDEA_LOCAL_DATA_DIR>/io.github.pecnikas.openidea-gpui`，不存在时自动创建。
 
 在 Windows 上，例如：
 
@@ -71,7 +71,7 @@ setx OPENIDEA_LOCAL_DATA_DIR "E:\OpenIDEA"
 
 ## 移动配置、用户数据或日志
 
-其他几个目录各有一个变量，设置方法和 `OPENIDEA_LOCAL_DATA_DIR` 相同：设为绝对路径，OpenIDEA 启动时读取。IDE 随后会使用 `<路径>/ai.l0ng.openidea`，不存在时自动创建。
+其他几个目录各有一个变量，设置方法和 `OPENIDEA_LOCAL_DATA_DIR` 相同：设为绝对路径，OpenIDEA 启动时读取。IDE 随后会使用 `<路径>/io.github.pecnikas.openidea-gpui`，不存在时自动创建。
 
 | 变量                  | 移动的目录 |
 | --------------------- | ---------- |

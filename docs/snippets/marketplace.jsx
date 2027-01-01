@@ -10,27 +10,20 @@ export const Marketplace = ({ catalog: pluginCatalog, lang = "en" }) => {
       path: "Settings › Plugins › Marketplace",
       leadEnd: ".",
       plugins: "plugins",
-      publishers: "publishers",
-      downloads: "downloads",
-      downloadsLabel: "Downloads",
       listSep: ", ",
       search: "Search plugins",
-      sort: "Sort",
-      popular: "Popular",
-      az: "A–Z",
       category: "Category",
       official: "Official",
       empty: (q) => `No plugins match “${q}”.`,
       buildEyebrow: "Build a plugin",
       buildTitle: "Ship your plugin to every OpenIDEA user.",
       buildLead:
-        "Plugins are sandboxed WebAssembly components with a typed API. Themes, icon themes and languages need no code at all. Scaffold one in a minute, then list it through the community registry.",
+        "Plugins are sandboxed WebAssembly components with a typed API. Themes, icon themes and languages need no code at all. Scaffold one in a minute, then sign and publish it yourself.",
       quickstart: "Plugin quickstart",
       publish: "Publish to the marketplace",
-      term1: "# attach the .oiplugin to a release, then open a",
-      term2: "# pull request in l0ng-ai/openidea-plugins",
-      note: (d) =>
-        `Snapshot of the marketplace index from ${d}. The IDE always shows the current list. Community plugins are built and signed by their authors.`,
+      term1: "# attach the .oiplugin to a release, or list it",
+      term2: "# in a marketplace of your own",
+      note: "The official plugins of this repository. The IDE shows the current list.",
       close: "Close",
       version: "Version",
       categoriesLabel: "Categories",
@@ -62,26 +55,20 @@ export const Marketplace = ({ catalog: pluginCatalog, lang = "en" }) => {
       path: "设置 › 插件 › 插件市场",
       leadEnd: "中一键安装。",
       plugins: "个插件",
-      publishers: "位发布者",
-      downloads: "次下载",
-      downloadsLabel: "下载量",
       listSep: "、",
       search: "搜索插件",
-      sort: "排序",
-      popular: "最热门",
-      az: "按名称",
       category: "分类",
       official: "官方",
       empty: (q) => `没有与“${q}”匹配的插件。`,
       buildEyebrow: "开发插件",
       buildTitle: "把你的插件交到每一位 OpenIDEA 用户手中。",
       buildLead:
-        "插件是运行在沙箱中的 WebAssembly 组件，API 有完整类型。主题、图标主题和语言完全不用写代码。一分钟搭好脚手架，再通过社区登记仓库上架。",
+        "插件是运行在沙箱中的 WebAssembly 组件，API 有完整类型。主题、图标主题和语言完全不用写代码。一分钟搭好脚手架，再由你自己签名并发布。",
       quickstart: "插件快速开始",
       publish: "发布到插件市场",
-      term1: "# 把 .oiplugin 附加到 release，然后向",
-      term2: "# l0ng-ai/openidea-plugins 提交 pull request",
-      note: (d) => `插件市场索引快照，生成于 ${d}。IDE 中显示的始终是最新列表。社区插件由作者自行构建和签名。`,
+      term1: "# 把 .oiplugin 附加到 release，",
+      term2: "# 或列入你自建的插件市场",
+      note: "本仓库的官方插件。IDE 中显示的始终是最新列表。",
       close: "关闭",
       version: "版本",
       categoriesLabel: "分类",
@@ -121,8 +108,6 @@ export const Marketplace = ({ catalog: pluginCatalog, lang = "en" }) => {
     "other",
   ];
 
-  const formatCount = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, "")}k` : `${n}`);
-
   // Called as a function: snippet components cannot use each other as JSX tags.
 
   const pluginIcon = (plugin, size) =>
@@ -145,12 +130,10 @@ export const Marketplace = ({ catalog: pluginCatalog, lang = "en" }) => {
   const all = pluginCatalog.plugins;
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("all");
-  const [sort, setSort] = useState("popular");
   const [open, setOpen] = useState(null);
 
   const counts = {};
   for (const p of all) for (const c of p.categories) counts[c] = (counts[c] || 0) + 1;
-  const totalDownloads = all.reduce((s, p) => s + p.downloads, 0);
 
   const q = query.trim().toLowerCase();
   const shown = all
@@ -164,7 +147,7 @@ export const Marketplace = ({ catalog: pluginCatalog, lang = "en" }) => {
         p.id.toLowerCase().includes(q),
     )
     .slice()
-    .sort((a, b) => (sort === "name" ? a.name.localeCompare(b.name) : b.downloads - a.downloads));
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   const current = open && all.find((p) => p.id === open);
 
@@ -192,14 +175,6 @@ export const Marketplace = ({ catalog: pluginCatalog, lang = "en" }) => {
               <strong>{all.length}</strong>
               <span>{t.plugins}</span>
             </div>
-            <div>
-              <strong>{pluginCatalog.publishers}</strong>
-              <span>{t.publishers}</span>
-            </div>
-            <div>
-              <strong>{formatCount(totalDownloads)}</strong>
-              <span>{t.downloads}</span>
-            </div>
           </div>
         </div>
       </section>
@@ -219,14 +194,6 @@ export const Marketplace = ({ catalog: pluginCatalog, lang = "en" }) => {
               onChange={(e) => setQuery(e.target.value)}
             />
           </label>
-          <div className="oi-mk-sort" role="group" aria-label={t.sort}>
-            <button type="button" className={sort === "popular" ? "is-on" : ""} onClick={() => setSort("popular")}>
-              {t.popular}
-            </button>
-            <button type="button" className={sort === "name" ? "is-on" : ""} onClick={() => setSort("name")}>
-              {t.az}
-            </button>
-          </div>
         </div>
 
         <div className="oi-mk-chips" role="group" aria-label={t.category}>
@@ -254,21 +221,6 @@ export const Marketplace = ({ catalog: pluginCatalog, lang = "en" }) => {
               <p>{p.description}</p>
               <div className="oi-mk-card-foot">
                 <span className="oi-mk-tag">{categoryLabel(p.categories[0])}</span>
-                {p.downloads > 0 && (
-                  <span className="oi-mk-dl">
-                    <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-                      <path
-                        d="M8 2v8m0 0 3-3m-3 3L5 7M3 13h10"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    {formatCount(p.downloads)}
-                  </span>
-                )}
                 <span className="oi-mk-ver">v{p.version}</span>
               </div>
             </button>
@@ -315,7 +267,7 @@ export const Marketplace = ({ catalog: pluginCatalog, lang = "en" }) => {
           </div>
         </section>
 
-        <p className="oi-mk-note">{t.note(pluginCatalog.generatedAt)}</p>
+        <p className="oi-mk-note">{t.note}</p>
       </div>
 
       {current && (
@@ -349,10 +301,6 @@ export const Marketplace = ({ catalog: pluginCatalog, lang = "en" }) => {
                 <dd>{current.version}</dd>
               </div>
               <div>
-                <dt>{t.downloadsLabel}</dt>
-                <dd>{current.downloads ? current.downloads.toLocaleString(lang === "zh" ? "zh-CN" : "en-US") : "—"}</dd>
-              </div>
-              <div>
                 <dt>{t.categoriesLabel}</dt>
                 <dd>{current.categories.map(categoryLabel).join(t.listSep)}</dd>
               </div>
@@ -364,11 +312,14 @@ export const Marketplace = ({ catalog: pluginCatalog, lang = "en" }) => {
               </div>
             </dl>
             <div className="oi-mk-install">{t.install(current.name)}</div>
-            {current.homepage && (
-              <a className="oi-btn oi-btn-ghost oi-mk-home" href={current.homepage} target="_blank" rel="noreferrer">
-                {t.source} ↗
-              </a>
-            )}
+            <a
+              className="oi-btn oi-btn-ghost oi-mk-home"
+              href={`https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/${current.id.replace("openidea.", "")}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {t.source} ↗
+            </a>
           </div>
         </div>
       )}
@@ -395,7 +346,6 @@ export const FeaturedPlugins = ({ catalog: pluginCatalog, href }) => {
   return (
     <div className="oi-plug-grid">
       {pluginCatalog.plugins
-        .filter((p) => p.icon)
         .slice(0, 12)
         .map((p) => (
           <a key={p.id} className="oi-plug" href={href}>
