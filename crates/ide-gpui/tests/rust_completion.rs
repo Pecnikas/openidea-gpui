@@ -59,10 +59,8 @@ fn take(rig: &mut Rig, state: &Entity<EditorState>, at: Position, typed: &str, l
 
 #[gpui_kit::test]
 fn the_list_imports_types_and_inserts_postfixes_derives_and_macros(cx: &mut TestAppContext) {
-    let on_path = std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("rust-analyzer").is_file()));
-    if !on_path {
-        return common::skipped("rust-analyzer is not on PATH");
+    if !common::rust_analyzer() {
+        return common::skipped("rust-analyzer is not installed");
     }
     let manifest: &[u8] = b"[package]\nname = \"list\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
     let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/main.rs", MAIN.as_bytes())]);

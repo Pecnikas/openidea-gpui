@@ -89,7 +89,7 @@ fn every_field_is_asked_and_the_command_runs_with_the_answers(cx: &mut TestAppCo
     chooser_open(&mut rig, "Interface");
     let chooser = rig.ws.read_with(&rig.cx, |w, _| w.chooser().clone());
     rig.cx.update(|window, cx| chooser.update(cx, |c, cx| c.set_query("writ", window, cx)));
-    let (executor, c) = (rig.cx.executor(), chooser.clone());
+    let c = chooser.clone();
     rig.until_clocked("the searched entry", |cx| c.read_with(cx, |c, _| c.labels() == ["interface io.Writer"]));
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("enter");

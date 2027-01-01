@@ -405,7 +405,7 @@ fn the_kotlin_superclass_card_moves_the_chosen_members_to_a_new_class(cx: &mut T
     click(&mut rig, "iface-ok");
     let base = rig.project().join("AbstractShop.kt");
     // The host writes the new class off the UI thread: wait for it in real time, as `Rig::until` does.
-    let (executor, v) = (rig.cx.executor(), view.clone());
+    let v = view.clone();
     rig.until_clocked("the members moved to AbstractShop", move |cx| {
         v.read_with(cx, |v, cx| v.text(cx)).contains("class Shop : AbstractShop() {")
     });

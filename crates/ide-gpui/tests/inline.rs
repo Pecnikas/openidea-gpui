@@ -36,7 +36,7 @@ fn inline(rig: &mut Rig, view: &Entity<DocView>, title: &'static str, at: usize,
     let before = view.read_with(&rig.cx, |v, cx| v.text(cx));
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let fixes = state.read_with(&rig.cx, |s, _| s.lsp().code_action_providers[0].clone());
-    let (found, executor) = (Rc::new(RefCell::new(None)), rig.cx.executor());
+    let found = Rc::new(RefCell::new(None));
     rig.until_clocked("the action", |cx| {
         let (fixes, state, into) = (fixes.clone(), state.clone(), found.clone());
         cx.update(|window, cx| {
@@ -58,7 +58,7 @@ fn inline(rig: &mut Rig, view: &Entity<DocView>, title: &'static str, at: usize,
         fixes.perform_code_action(state.clone(), action, false, window, cx).detach()
     });
     let text = |rig: &mut Rig, what: &str, wanted: &str| {
-        let (executor, view) = (rig.cx.executor(), view.clone());
+        let view = view.clone();
         rig.until_clocked(what, |cx| {
             view.read_with(cx, |v, cx| v.text(cx)) != if what == "the edit" { before.as_str() } else { expected }
         });

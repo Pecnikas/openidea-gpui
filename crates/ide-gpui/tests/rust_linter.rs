@@ -16,10 +16,6 @@ const MAIN: &[u8] =
 /// Runs in every check and takes a while: the status bar shows only tasks that last.
 const BUILD: &[u8] = b"fn main() {\n    println!(\"cargo:rerun-if-changed=missing\");\n    std::thread::sleep(std::time::Duration::from_secs(2));\n}\n";
 
-fn on_path(tool: &str) -> bool {
-    std::env::var_os("PATH").is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(tool).is_file()))
-}
-
 /// The project under its real path, as the language server sees it: the temporary folder is reached through a
 /// link on macOS (/var -> /private/var).
 fn real(project: &std::path::Path) -> std::path::PathBuf {
@@ -36,7 +32,7 @@ fn settle(cx: &mut VisualTestContext) {
 #[gpui_kit::test]
 fn clippy_chosen_with_extra_arguments_reports_its_lint_on_save_and_alt_enter_applies_its_fix(cx: &mut TestAppContext) {
     let clippy = std::process::Command::new("cargo").args(["clippy", "--version"]).output();
-    if !on_path("rust-analyzer") || !clippy.is_ok_and(|o| o.status.success()) {
+    if !common::rust_analyzer() || !clippy.is_ok_and(|o| o.status.success()) {
         println!("skipped: rust-analyzer or cargo clippy is not installed");
         return;
     }
@@ -129,7 +125,7 @@ fn clippy_chosen_with_extra_arguments_reports_its_lint_on_save_and_alt_enter_app
 #[gpui_kit::test]
 fn a_lint_is_allowed_in_the_manifest_with_alt_enter(cx: &mut TestAppContext) {
     let clippy = std::process::Command::new("cargo").args(["clippy", "--version"]).output();
-    if !on_path("rust-analyzer") || !clippy.is_ok_and(|o| o.status.success()) {
+    if !common::rust_analyzer() || !clippy.is_ok_and(|o| o.status.success()) {
         return common::skipped("rust-analyzer or cargo clippy is not installed");
     }
     let manifest = [MANIFEST, b"\n[lints.clippy]\n# All of them.\nall = \"warn\"\n"].concat();
@@ -191,7 +187,7 @@ fn a_lint_is_allowed_in_the_manifest_with_alt_enter(cx: &mut TestAppContext) {
 /// clock after the last edit) makes the external tool report on the typed text.
 fn on_the_fly(cx: &mut TestAppContext, command: &str, typed: &str, message: &str) {
     let clippy = std::process::Command::new("cargo").args(["clippy", "--version"]).output();
-    if !on_path("rust-analyzer") || !clippy.is_ok_and(|o| o.status.success()) {
+    if !common::rust_analyzer() || !clippy.is_ok_and(|o| o.status.success()) {
         println!("skipped: rust-analyzer or cargo clippy is not installed");
         return;
     }

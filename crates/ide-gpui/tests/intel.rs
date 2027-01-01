@@ -1,5 +1,7 @@
 //! Code intelligence, search and quick open against a real host in a temp directory.
 
+mod common;
+
 use gpui_kit::component::input::{GoToDefinition, Position};
 use gpui_kit::{AppContext as _, Entity, Focusable as _, TestAppContext, VisualTestContext, WindowOptions};
 use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};
@@ -298,16 +300,10 @@ fn quick_open_finds_files_symbols_and_lines(cx: &mut TestAppContext) {
     rig.until_for(60, "the symbol", move |cx| q.read_with(cx, |q, _| q.items().iter().any(|i| i.label == "Widget")));
 }
 
-fn rust_analyzer_present() -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("rust-analyzer").is_file()))
-}
-
 #[gpui_kit::test]
 fn rust_analyzer_drives_diagnostics_completion_and_definition(cx: &mut TestAppContext) {
-    if !rust_analyzer_present() {
-        println!("skipped: rust-analyzer is not on PATH");
-        return;
+    if !common::rust_analyzer() {
+        return common::skipped("rust-analyzer is not installed");
     }
     let main = "mod shapes;\nuse shapes::Point;\n\nfn main() {\n    let p = Point { alpha: 1 };\n    let n: i32 = \"text\";\n    p.al\n}\n";
     let shapes = "pub struct Point {\n    pub alpha: i32,\n}\n";
@@ -395,9 +391,8 @@ fn rust_analyzer_drives_diagnostics_completion_and_definition(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn rust_analyzer_hints_and_ranked_completion_for_a_file_opened_before_the_server_is_ready(cx: &mut TestAppContext) {
-    if !rust_analyzer_present() {
-        println!("skipped: rust-analyzer is not on PATH");
-        return;
+    if !common::rust_analyzer() {
+        return common::skipped("rust-analyzer is not installed");
     }
     let main = "mod shapes;\nuse shapes::Point;\n\nfn main() {\n    let mut total = 0;\n    for i in 0..5 {\n        let p = Point { alpha: i, beta: i * 2 };\n        total += p.sum();\n    }\n}\n\nfn helper() -> i32 {\n    42\n}\n";
     let shapes = "#[derive(Debug)]\npub struct Point {\n    pub alpha: i32,\n    pub beta: i32,\n}\n\nimpl Point {\n    pub fn sum(&self) -> i32 {\n        self.alpha + self.beta\n    }\n}\n";

@@ -53,7 +53,7 @@ fn choose(rig: &mut Rig, view: &Entity<DocView>, title: &'static str) {
 fn moving_a_nested_type_asks_where_to(cx: &mut TestAppContext) {
     let (mut rig, view) = open(cx);
     choose(&mut rig, &view, "Move...");
-    let (ws, executor) = (rig.ws.clone(), rig.cx.executor());
+    let ws = rig.ws.clone();
     let list = move |cx: &gpui_kit::VisualTestContext| {
         ws.read_with(cx, |w, cx| Some(w.chooser().read(cx)).filter(|c| c.is_open()).map(|c| c.labels()))
     };
@@ -120,7 +120,7 @@ fn the_tab_follows_a_moved_file_through_undo_and_redo(cx: &mut TestAppContext) {
     rig.cx.update(|window, cx| {
         view.update(cx, |v, cx| v.java_move_answer(Move::new("moveResource", &Value::Null), answer, window, cx))
     });
-    let (ws, executor) = (rig.ws.clone(), rig.cx.executor());
+    let ws = rig.ws.clone();
     let shown = |rig: &mut Rig, path: &std::path::Path, text: &str| {
         rig.until_clocked("the tab of the file", |cx| {
             ws.read_with(cx, |w, cx| {
@@ -145,7 +145,7 @@ fn the_tab_follows_a_moved_file_through_undo_and_redo(cx: &mut TestAppContext) {
 fn a_refactoring_the_server_refuses_says_so(cx: &mut TestAppContext) {
     let (mut rig, view) = open(cx);
     choose(&mut rig, &view, "Inline Method");
-    let (overlay, executor) = (rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone()), rig.cx.executor());
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let said =
         "Cannot apply \u{201c}Inline Method\u{201d}: the language server did not do the refactoring and gave no reason";
     rig.until_clocked("the reason", |cx| {
