@@ -55,10 +55,24 @@ pub(super) fn npm(text: &str, base: usize, out: &mut Paints) {
     }
 }
 
+/// The length of the scope of an npm package: `@babel/` of `@babel/core`.
+pub(super) fn scope(name: &str) -> usize {
+    if name.starts_with('@') { name.find('/').map_or(0, |at| at + 1) } else { 0 }
+}
+
+/// The identifier of a Gradle plugin: `shadow` under `com.gradleup.`. Gradle's own ones have a name only.
+pub(super) fn plugin(text: &str, base: usize, out: &mut Paints) {
+    let group = text.rfind('.').map_or(0, |at| at + 1);
+    out.push((base..base + group, Role::Group));
+    out.push((base + group..base + text.len(), Role::Package));
+}
+
 /// `name@version`, also of a scope: `pnpm@9.1.0`, `@babel/core@^7`.
 pub(super) fn package(text: &str, base: usize, out: &mut Paints) {
     let name = text.get(1..).and_then(|rest| rest.find('@')).map_or(text.len(), |at| at + 1);
-    out.push((base..base + name, Role::Package));
+    let scope = scope(text);
+    out.push((base..base + scope, Role::Group));
+    out.push((base + scope..base + name, Role::Package));
     if name < text.len() {
         out.push((base + name..base + name + 1, Role::Separator));
         range(&text[name + 1..], base + name + 1, out);
@@ -75,14 +89,14 @@ pub(super) fn coordinates(text: &str, base: usize, out: &mut Paints) -> bool {
     let mut at = base;
     for (n, part) in parts.iter().enumerate() {
         if n > 0 {
-            out.push((at..at + 1, Role::Separator));
+            out.push((at..at + 1, Role::Joint));
             at += 1;
         }
         let end = at + part.len();
         // A template is coloured by the language of the script.
         let plain = part.find('$').map_or(end, |template| at + template);
         match n {
-            0 => out.push((at..plain, Role::Text)),
+            0 => out.push((at..plain, Role::Group)),
             1 => out.push((at..plain, Role::Package)),
             2 => {
                 let version = part.find('@').map_or(plain, |ext| plain.min(at + ext));
@@ -315,12 +329,14 @@ pub(super) fn catalog(text: &str, at: &At<'_>, out: &mut Paints) {
             range(value, start, out);
         }
         ("libraries", [] | ["module"]) => _ = coordinates(value, start, out),
-        ("libraries", ["name"]) | ("plugins", ["id"]) => out.push((span(), Role::Package)),
+        ("libraries", ["group"]) => out.push((span(), Role::Group)),
+        ("libraries", ["name"]) => out.push((span(), Role::Package)),
+        ("plugins", ["id"]) => plugin(value, start, out),
         ("plugins", []) => {
             let id = value.find(':').unwrap_or(value.len());
-            out.push((start..start + id, Role::Package));
+            plugin(&value[..id], start, out);
             if id < value.len() {
-                out.push((start + id..start + id + 1, Role::Separator));
+                out.push((start + id..start + id + 1, Role::Joint));
                 range(&value[id + 1..], start + id + 1, out);
             }
         }
