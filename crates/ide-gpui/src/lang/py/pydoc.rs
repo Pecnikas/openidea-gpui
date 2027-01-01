@@ -1,7 +1,7 @@
 //! PyCharm's External Documentation (Shift+F1) of a Python name, and the statement that imports it, which Quick
 //! Documentation shows. The analysis is `ide_language`'s.
 
-use crate::backend::{Backend, read_text};
+use crate::backend::Backend;
 use crate::edit::editor::DocView;
 use crate::ui::prompt::Level;
 use gpui_kit::*;
@@ -20,7 +20,7 @@ pub struct Asked {
 
 /// The web page that documents the name.
 pub fn page(host: &Host, window: &str, asked: &Asked) -> Option<String> {
-    let mappings = host.project(window).ok()?.settings.effective().languages.python.external_docs;
+    let mappings = crate::backend::effective_settings(host, window).languages.python.external_docs;
     host.syntax().python_doc_url_at(&asked.text.to_string(), asked.caret, &mappings)
 }
 
@@ -42,11 +42,7 @@ pub async fn import_statement(host: &Host, window: &str, asked: &Asked) -> IdeRe
     let Some(place) = found.into_iter().next() else { return Ok(None) };
     let path = place.path.to_path_buf();
     // As the server sees it: with the unsaved changes of an open file.
-    let documents = &host.project(window)?.documents;
-    let declared = match documents.by_path(&path) {
-        Some(doc) => documents.snapshot(doc)?.text.to_string(),
-        None => read_text(host, &path)?,
-    };
+    let declared = ide_host::ops::fs::fs_read_text(host, window, path.clone()).await?;
     let rope = gpui_kit::component::input::Rope::from(declared.as_str());
     let start = crate::code::lsp::offset_of(&rope, place.range.start);
     let line = place.range.start.line as usize;

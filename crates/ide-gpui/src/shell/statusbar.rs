@@ -859,11 +859,8 @@ impl StatusBar {
 
     /// The project settings file, where the interpreter is stored, until the Settings window has its page.
     pub(crate) fn interpreter_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = self.backend.host.clone();
-        let file = host
-            .project(&self.backend.window)
-            .ok()
-            .and_then(|p| p.settings.file(ide_workspace::SettingsScope::Project).map(|f| f.to_path_buf()));
+        let root = self.backend.host.project_root(&self.backend.window).ok();
+        let file = root.map(|root| ide_core::project_dir::path(&root, "settings.toml"));
         match file.filter(|f| self.backend.is_file(f)) {
             Some(file) => {
                 // The menu action and the tool windows call this from inside an update of the workspace.

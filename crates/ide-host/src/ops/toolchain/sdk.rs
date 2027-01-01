@@ -691,6 +691,13 @@ pub async fn python_packages_changed(project: &crate::Project) {
     }
 }
 
+/// [`python_packages_changed`] after the window installed packages with a command of its own.
+#[command(trust = trusted)]
+pub async fn sdk_python_packages_changed(host: &Host, window: &str) -> IdeResult<()> {
+    python_packages_changed(&*host.project(window)?).await;
+    Ok(())
+}
+
 /// Installs (`uninstall = false`, in editable mode with `editable`) or removes a package; output
 /// streams through `on_output`.
 #[allow(clippy::too_many_arguments)]
@@ -1413,6 +1420,7 @@ ide_command::domain!(
     sdk_python_interpreter,
     sdk_python_packages,
     sdk_python_package_index,
+    sdk_python_packages_changed,
     sdk_python_pip,
     sdk_python_add_package,
     sdk_python_project_interpreters,

@@ -72,7 +72,7 @@ pub fn choose(provider: Rc<Provider>, slot: Slot, len: usize, command: Command, 
     let ask = provider.ask(&slot, len, cx, move |host, w, request, doc| async move {
         use ide_host::ops;
         let from = ops::doc::doc_snapshot(&host, &w, doc).await?.path.0;
-        let root = host.project(&w)?.root.clone();
+        let root = host.project_root(&w)?;
         // No suggestions is still a choice: the project's files remain.
         let suggested: Vec<PathBuf> = ops::lsp::lsp_move_to_file_targets(&host, &w, request, doc, asked)
             .await

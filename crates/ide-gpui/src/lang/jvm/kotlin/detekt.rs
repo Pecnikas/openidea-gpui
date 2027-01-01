@@ -779,7 +779,7 @@ fn start(
     now: Now,
     cx: &mut App,
 ) -> Task<Result<Option<Summary>, String>> {
-    let project = match backend.host.project(&backend.window) {
+    let project = match crate::backend::project_here(&backend.host, &backend.window) {
         Ok(project) => project,
         Err(e) => return Task::ready(Err(e.message)),
     };
@@ -934,7 +934,10 @@ impl Workspace {
         };
         let (Some(rule), range) = (found.code, found.range) else { return };
         let backend = self.backend().clone();
-        let Ok(project) = backend.host.project(&backend.window) else { return };
+        let project = match crate::backend::project_here(&backend.host, &backend.window) {
+            Ok(project) => project,
+            Err(e) => return self.notify(Level::Info, e.message, cx),
+        };
         let settings = project.settings.read_effective(|s| s.languages.detekt.clone());
         let root = project.root.clone();
         let open = open_hashes(self.editors(), cx).get(&path).copied();

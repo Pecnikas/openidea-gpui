@@ -114,7 +114,7 @@ impl Tree {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let build = ops::build::build_model(&host, &w).await?;
             let modules = build.gradle.iter().flat_map(|g| &g.projects).map(|p| root.join(&p.dir)).collect();
-            Ok(host.project(&w)?.lsp.imported_java_libraries(modules, &token).await)
+            Ok(crate::backend::project_here(&host, &w)?.lsp.imported_java_libraries(modules, &token).await)
         });
         cx.spawn(async move |this, cx| {
             let Ok(classpaths) = task.await else { return };

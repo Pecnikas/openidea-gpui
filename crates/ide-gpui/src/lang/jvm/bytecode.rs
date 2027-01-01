@@ -42,7 +42,7 @@ fn find(root: &Path, source: &Path, text: &str) -> IdeResult<Vec<PathBuf>> {
 }
 
 async fn listing(host: &ide_host::Host, w: &str, source: PathBuf, text: String) -> IdeResult<Listing> {
-    let project = host.project(w)?;
+    let project = crate::backend::project_here(host, w)?;
     let root = project.root.clone();
     let settings = project.settings.effective();
     host.blocking(move || {

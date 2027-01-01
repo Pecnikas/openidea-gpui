@@ -1164,7 +1164,7 @@ pub async fn fixture_completions(
     pos: ide_core::Pos,
     pydantic: bool,
 ) -> Vec<(String, String)> {
-    let root = host.project(window).ok().map(|p| p.root.clone());
+    let root = host.project_root(window).ok();
     if !pydantic {
         let at = ops::nav::nav_pytest_fixtures(host, window, doc, pos).await.unwrap_or_default();
         let items = at.completions.unwrap_or_default().into_iter();
