@@ -140,11 +140,13 @@ struct CachedLayers {
     checked: Instant,
     /// Parsed modules by path, never holding an open document's buffer.
     modules: HashMap<PathBuf, Arc<PytestModule>>,
+    /// What the installed plugins import their fixtures from, by plugin module.
+    imported: HashMap<PathBuf, Vec<Layer>>,
 }
 
 impl CachedLayers {
     fn new(tail: &Arc<Vec<PathBuf>>, now: Instant) -> Self {
-        Self { tail: tail.clone(), checked: now, modules: HashMap::new() }
+        Self { tail: tail.clone(), checked: now, modules: HashMap::new(), imported: HashMap::new() }
     }
 
     /// Whether these modules still answer for the tail within the TTL.
@@ -176,6 +178,7 @@ struct LayerModules<'a> {
     syntax: &'a Syntax,
     open: &'a HashSet<PathBuf>,
     modules: &'a mut HashMap<PathBuf, Arc<PytestModule>>,
+    imported: &'a mut HashMap<PathBuf, Vec<Layer>>,
 }
 
 impl LayerModules<'_> {
@@ -244,7 +247,8 @@ impl Scope {
         if open.contains(path) {
             entry.modules.remove(path);
         }
-        let mut modules = LayerModules { project, syntax, open: &open, modules: &mut entry.modules };
+        let CachedLayers { modules, imported, .. } = entry;
+        let mut modules = LayerModules { project, syntax, open: &open, modules, imported };
         self.layers_with(&mut modules, path, own)
     }
 
@@ -270,11 +274,21 @@ impl Scope {
                 out.push((file, m));
             }
         }
-        // A fixture imported into a project module is that module's own, right after it.
+        // A fixture imported into a module is that module's own, right after it: plugins such as pytest-mock and
+        // pytest-django import theirs. pytest's own modules import none.
         let mut layers = Vec::with_capacity(out.len());
         for (file, m) in out {
-            let imported =
-                if is_project_file(modules.project, &file) { self.imported(modules, &file, &m) } else { Vec::new() };
+            let imported = if is_project_file(modules.project, &file) {
+                self.imported(modules, &file, &m)
+            } else if file.components().any(|c| c.as_os_str() == "_pytest") {
+                Vec::new()
+            } else if let Some(known) = modules.imported.get(&file) {
+                known.clone()
+            } else {
+                let found = self.imported(modules, &file, &m);
+                modules.imported.insert(file.clone(), found.clone());
+                found
+            };
             layers.push((file, m));
             layers.extend(imported);
         }
@@ -643,12 +657,12 @@ fn is_test_module(name: &str, patterns: &[String]) -> bool {
     patterns.iter().any(|p| glob_match(p, name))
 }
 
-/// `python_files` from the project's pytest configuration (the first of `pytest.toml`,
+/// The option `key` of the project's pytest configuration, one line per value (the first of `pytest.toml`,
 /// `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg` that
-/// pytest takes), else pytest's default.
-fn test_file_patterns(root: &Path) -> Vec<String> {
+/// pytest takes).
+fn pytest_option(root: &Path, key: &str) -> Option<String> {
     let read = |name: &str| std::fs::read_to_string(root.join(name)).ok();
-    // `Some(value)` when the file is the configuration; `value` is None without `python_files`.
+    // `Some(value)` when the file is the configuration; `value` is None without the option.
     let from_ini = |text: String, section: &str, always: bool| -> Option<Option<String>> {
         let mut found: Option<Option<String>> = always.then_some(None);
         let (mut inside, mut continued) = (false, false);
@@ -658,7 +672,7 @@ fn test_file_patterns(root: &Path) -> Vec<String> {
                 if !line.starts_with(['#', ';'])
                     && let Some(Some(value)) = &mut found
                 {
-                    value.push(' ');
+                    value.push('\n');
                     value.push_str(line);
                 }
                 continue;
@@ -670,8 +684,8 @@ fn test_file_patterns(root: &Path) -> Vec<String> {
                     found = Some(None);
                 }
             } else if inside
-                && let Some((key, value)) = line.split_once('=')
-                && key.trim() == "python_files"
+                && let Some((name, value)) = line.split_once('=')
+                && name.trim() == key
             {
                 found = Some(Some(value.trim().to_owned()));
                 continued = true;
@@ -689,16 +703,16 @@ fn test_file_patterns(root: &Path) -> Vec<String> {
             Some(at)
         });
         let Some(options) = options else { return always.then_some(None) };
-        Some(match options.get("python_files") {
+        Some(match options.get(key) {
             Some(toml::Value::String(s)) => Some(s.clone()),
-            Some(toml::Value::Array(a)) => Some(a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join(" ")),
+            Some(toml::Value::Array(a)) => Some(a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join("\n")),
             _ => None,
         })
     };
     // The first file pytest takes, in its order; a pytest.toml or pytest.ini counts even when empty.
     let pytest_toml = |t: String| from_toml(t, &[&["pytest"]], true);
     let pytest_ini = |t: String| from_ini(t, "pytest", true);
-    let configured = read("pytest.toml")
+    read("pytest.toml")
         .and_then(pytest_toml)
         .or_else(|| read(".pytest.toml").and_then(pytest_toml))
         .or_else(|| read("pytest.ini").and_then(pytest_ini))
@@ -709,11 +723,49 @@ fn test_file_patterns(root: &Path) -> Vec<String> {
         })
         .or_else(|| read("tox.ini").and_then(|t| from_ini(t, "pytest", false)))
         .or_else(|| read("setup.cfg").and_then(|t| from_ini(t, "tool:pytest", false)))
-        .flatten();
-    match configured {
+        .flatten()
+}
+
+/// `python_files` of the project's pytest configuration, else pytest's default.
+fn test_file_patterns(root: &Path) -> Vec<String> {
+    match pytest_option(root, "python_files") {
         Some(value) if !value.trim().is_empty() => value.split_whitespace().map(str::to_owned).collect(),
         _ => vec!["test_*.py".to_owned(), "*_test.py".to_owned()],
     }
+}
+
+/// A marker the project registers (`slow: needs a minute`), for completion after `pytest.mark.`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PytestMarker {
+    pub name: String,
+    /// What it is for, as registered; empty when it says nothing.
+    pub description: String,
+}
+
+/// The markers of the pytest configuration, and those a `conftest.py` at the root or in `tests` adds in code.
+pub(crate) fn markers(root: &Path) -> Vec<PytestMarker> {
+    static ADDED: LazyLock<regex_lite::Regex> = LazyLock::new(|| {
+        regex_lite::Regex::new(r#"addinivalue_line\(\s*["']markers["']\s*,\s*(?:"([^"\n]+)"|'([^'\n]+)')"#)
+            .expect("valid regex")
+    });
+    let mut lines: Vec<String> =
+        pytest_option(root, "markers").map(|m| m.lines().map(str::to_owned).collect()).unwrap_or_default();
+    for conftest in ["conftest.py", "tests/conftest.py", "test/conftest.py"] {
+        let text = std::fs::read_to_string(root.join(conftest)).unwrap_or_default();
+        let added = ADDED.captures_iter(&text).filter_map(|c| c.get(1).or(c.get(2)).map(|m| m.as_str().to_owned()));
+        lines.extend(added);
+    }
+    let mut out: Vec<PytestMarker> = Vec::new();
+    for line in &lines {
+        let (marker, description) = line.split_once(':').unwrap_or((line, ""));
+        // `db(name)`: with its arguments.
+        let name = marker.split('(').next().unwrap_or_default().trim();
+        if !name.is_empty() && out.iter().all(|m| m.name != name) {
+            out.push(PytestMarker { name: name.to_owned(), description: description.trim().to_owned() });
+        }
+    }
+    out
 }
 
 /// `fnmatch` with `*`, `?` and `[…]` / `[!…]` (ranges too), as pytest matches `python_files`
@@ -1060,6 +1112,28 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_markers_a_project_registers() {
+        let dir = tempfile::tempdir().unwrap();
+        let named = || {
+            let shown = |m: PytestMarker| format!("{}|{}", m.name, m.description);
+            markers(dir.path()).into_iter().map(shown).collect::<Vec<_>>()
+        };
+        assert!(named().is_empty());
+        let write = |name: &str, text: &str| write_file(&dir.path().join(name), text);
+        write(
+            "pyproject.toml",
+            "[tool.pytest]\nmarkers = [\"slow: медленный: да\", \"db(name): needs a database\", \"smoke\"]\n",
+        );
+        assert_eq!(named(), ["slow|медленный: да", "db|needs a database", "smoke|"]);
+        write("pytest.ini", "[pytest]\nmarkers =\n    slow: takes a minute\n    # none\n    e2e\n");
+        write(
+            "tests/conftest.py",
+            "def pytest_configure(config):\n    config.addinivalue_line(\n        \"markers\", \"gpu: needs a GPU\"\n    )\n    config.addinivalue_line('markers', 'slow: again')\n",
+        );
+        assert_eq!(named(), ["slow|takes a minute", "e2e|", "gpu|needs a GPU"]);
+    }
+
+    #[test]
     fn a_fixture_is_searched_where_pytest_lets_tests_see_it() {
         let root = Path::new("/p");
         let default = vec!["test_*.py".to_owned(), "*_test.py".to_owned()];
@@ -1388,6 +1462,30 @@ mod tests {
         assert!(!Arc::ptr_eq(&first[2].1, &refreshed[2].1));
         assert_eq!(fixture_names(&refreshed[1].1), ["db2"]);
         assert_eq!(fixture_names(&refreshed[2].1), ["installed2"]);
+        crate::ops::project::close_project(&host, "main");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_fixtures_a_plugin_imports_are_its_own() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(temp.path()).unwrap();
+        let (host, project) = test_host(&base);
+        let syntax = host.syntax();
+        let site = base.join("venv/lib/site-packages");
+        // As pytest-mock has them: a call makes the fixture, and the entry point's package imports it.
+        let (plugin, made) = (site.join("pytest_mock/__init__.py"), site.join("pytest_mock/plugin.py"));
+        write_file(&plugin, "from pytest_mock.plugin import mocker\nfrom pytest_mock.plugin import MockType\n");
+        write_file(&made, "class MockType: ...\nmocker = pytest.fixture()(_mocker)\nhidden = pytest.fixture()(_h)\n");
+        let path = project.root.join("test_mod.py");
+        let own = Arc::new(syntax.pytest_module(&python(), "def test_it(mocker):\n    pass\n"));
+        let scope = Scope { search: vec![project.root.clone(), site.clone()], tail: Arc::new(vec![plugin]) };
+        let now = Instant::now();
+        for _ in 0..2 {
+            let layers = scope.layers_at(&project, &syntax, &path, own.clone(), now);
+            let found = definition_of(&layers, &own.uses[0]).expect("the fixture");
+            assert_eq!((found.path, found.selection.start.line), (made.clone(), 1));
+            assert!(layers.iter().all(|(_, m)| !fixture_names(m).contains(&"hidden")));
+        }
         crate::ops::project::close_project(&host, "main");
     }
 

@@ -210,15 +210,18 @@ fn js_name_pattern(target: &Target) -> String {
 // ---------------------------------------------------------------- Python
 
 re!(PY_COMMENT, r"^\s*#");
-re!(PY_CLASS, r"^\s*class\s+(\w+)");
-re!(PY_TEST_DEF, r"^\s*(?:async\s+)?def\s+(test\w*)\s*\(");
+// `\w` is ASCII here, Python names are not.
+re!(PY_CLASS, r"^\s*class\s+([^\s(:\[]+)\s*(?:\[[^\]]*\]\s*)?(?:\(([^)]*))?");
+re!(PY_TEST_DEF, r"^\s*(?:async\s+)?def\s+(test[^\s(:\[]*)\s*[\[(]");
+re!(PY_TEST_CASE, r"TestCase\b");
 re!(PY_MAIN, r#"^if\s+__name__\s*==\s*['"]__main__['"]\s*:"#);
 
 fn python_targets(lines: &[&str]) -> Vec<Target> {
     let mut out = Vec::new();
     let mut classes: Vec<(usize, String, bool)> = Vec::new();
+    let in_string = ide_run::python_string_lines(lines.iter().copied());
     for (i, line) in lines.iter().enumerate() {
-        if line.trim().is_empty() || PY_COMMENT.is_match(line) {
+        if in_string[i] || line.trim().is_empty() || PY_COMMENT.is_match(line) {
             continue;
         }
         let indent = indent_of(line);
@@ -226,7 +229,8 @@ fn python_targets(lines: &[&str]) -> Vec<Target> {
             classes.pop();
         }
         if let Some(c) = PY_CLASS.captures(line) {
-            let test = c[1].starts_with("Test") && classes.iter().all(|c| c.2);
+            let collected = c[1].starts_with("Test") || c.get(2).is_some_and(|b| PY_TEST_CASE.is_match(b.as_str()));
+            let test = collected && classes.iter().all(|c| c.2);
             classes.push((indent, c[1].to_owned(), test));
             if test {
                 let path: Vec<String> = classes.iter().map(|c| c.1.clone()).collect();
@@ -733,8 +737,13 @@ fn block_end(lines: &[&str], target: &Target, rel: &str) -> usize {
     let start = target.line;
     if rel.ends_with(".py") {
         let indent = indent_of(lines[start]);
+        let in_string = ide_run::python_string_lines(lines.iter().copied());
         let mut end = start;
         for (i, line) in lines.iter().enumerate().skip(start + 1) {
+            if in_string[i] {
+                end = i;
+                continue;
+            }
             if line.trim().is_empty() || PY_COMMENT.is_match(line) {
                 continue;
             }
@@ -872,33 +881,62 @@ fn test_kinds(rel: &str) -> &'static [&'static str] {
     }
 }
 
-/// The project's Python interpreter as `(command, leading args)`, from detected configs.
-fn project_python(configs: &[RunConfig]) -> Option<(String, Vec<String>)> {
-    if let Some(py) = configs.iter().find(|c| c.kind == "python" || c.kind == "django") {
-        let prefix = if let Some(m) = py.args.iter().position(|a| a == "-m") {
-            py.args[..m].to_vec()
-        } else if let Some(script) = py.args.iter().position(|a| a.ends_with(".py")) {
-            py.args[..script].to_vec()
-        } else {
-            py.args.clone()
-        };
-        return Some((py.command.clone(), prefix));
+/// The interpreter of a Python configuration as `(command, leading args)`, without what the configuration runs on it:
+/// `uv run python -m app` is `uv run python`, `.venv/bin/python -c "…"` is `.venv/bin/python`.
+fn interpreter_of(command: &str, args: &[String]) -> Option<(String, Vec<String>)> {
+    re!(PYTHON, r"(?i)(?:^|[/\\])(?:python|pypy)[0-9.]*(?:\.exe)?$");
+    re!(PYTEST, r"(?i)^(.*[/\\](?:bin|Scripts)[/\\])pytest(\.exe)?$");
+    if PYTHON.is_match(command) {
+        return Some((command.to_owned(), Vec::new()));
     }
-    let pytest = configs.iter().find(|c| c.kind == "pytest")?;
-    static VENV: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(.*[/\\](?:bin|Scripts)[/\\])pytest(\.exe)?$").expect("valid regex"));
-    if let Some(m) = VENV.captures(&pytest.command) {
+    if let Some(m) = PYTEST.captures(command) {
         return Some((format!("{}python{}", &m[1], m.get(2).map_or("", |g| g.as_str())), Vec::new()));
     }
-    if let Some(m) = pytest.args.iter().position(|a| a == "-m")
-        && pytest.args.get(m + 1).is_some_and(|a| a == "pytest")
-    {
-        return Some((pytest.command.clone(), pytest.args[..m].to_vec()));
+    // A launcher (`uv run`, `poetry run`): up to its `python`, or the one it runs next to `pytest`.
+    let at = args.iter().position(|a| PYTHON.is_match(a) || a == "pytest" || a.starts_with('-'))?;
+    let python = if args[at] == "pytest" { "python".to_owned() } else { args[at].clone() };
+    (args[0] == "run" && !python.starts_with('-'))
+        .then(|| (command.to_owned(), [args[..at].to_vec(), vec![python]].concat()))
+}
+
+/// The Python interpreter for the file `rel` as `(command, leading args)`, from the configurations closest to it,
+/// detected ones first: a saved one may name an interpreter of its own. A path is relative to the project.
+fn project_python(root: &Path, rel: &str, configs: &[RunConfig]) -> Option<(String, Vec<String>)> {
+    let found = |detected: bool| {
+        let python = configs.iter().filter(|c| {
+            (c.detected && !c.id.starts_with("context:")) == detected
+                && ide_run::is_python_kind(&c.kind)
+                && interpreter_of(&c.command, &c.args).is_some()
+        });
+        let python: Vec<&RunConfig> = python.collect();
+        let c = closest(root, &python, rel)?;
+        let (command, args) = interpreter_of(&c.command, &c.args)?;
+        let cwd = cwd_of(root, c);
+        let relative = command.contains(['/', '\\']) && !ide_core::host_path::is_absolute_anywhere(Path::new(&command));
+        let command = if relative && !cwd.is_empty() { in_folder(&cwd, &command) } else { command };
+        Some((command, args))
+    };
+    found(true).or_else(|| found(false))
+}
+
+/// `path`, written relative to the folder `dir`, relative to the folder of `dir`: `../.venv/x` in `api` is `.venv/x`.
+fn in_folder(dir: &str, path: &str) -> String {
+    let mut parts: Vec<&str> = dir.split('/').collect();
+    for part in path.split(['/', '\\']) {
+        match part {
+            ".." if parts.last().is_some_and(|p| *p != "..") => {
+                parts.pop();
+            }
+            "." => {}
+            part => parts.push(part),
+        }
     }
-    if pytest.args.first().is_some_and(|a| a == "run") && pytest.args.get(1).is_some_and(|a| a == "pytest") {
-        return Some((pytest.command.clone(), vec!["run".into(), "python".into()]));
-    }
-    None
+    parts.join("/")
+}
+
+/// What the host replaces with the project interpreter at launch, and the system's when there is none.
+fn plain_python() -> (String, Vec<String>) {
+    (if cfg!(windows) { "python" } else { "python3" }.to_owned(), Vec::new())
 }
 
 fn blank(id: String, name: &str, kind: &str, command: String, args: Vec<String>) -> RunConfig {
@@ -919,11 +957,11 @@ fn blank(id: String, name: &str, kind: &str, command: String, args: Vec<String>)
 }
 
 /// PyCharm runs pytest for a test file even when the project declares no test setup.
-fn implicit_pytest(rel: &str, configs: &[RunConfig]) -> Option<RunConfig> {
+fn implicit_pytest(root: &Path, rel: &str, configs: &[RunConfig]) -> Option<RunConfig> {
     if !rel.ends_with(".py") {
         return None;
     }
-    let (command, mut args) = project_python(configs).unwrap_or_else(|| ("python3".into(), Vec::new()));
+    let (command, mut args) = project_python(root, rel, configs).unwrap_or_else(plain_python);
     args.extend(["-m".to_owned(), "pytest".to_owned()]);
     let mut c = blank("pytest:implicit".into(), "pytest", "pytest", command, args);
     c.is_test = true;
@@ -938,7 +976,10 @@ fn test_base_for(root: &Path, rel: &str, configs: &[RunConfig]) -> Option<RunCon
         .iter()
         .filter(|c| c.is_test && kinds.contains(&c.kind.as_str()) && !c.id.starts_with("context:"))
         .collect();
-    closest(root, &candidates, rel).or(candidates.first().copied()).cloned().or_else(|| implicit_pytest(rel, configs))
+    closest(root, &candidates, rel)
+        .or(candidates.first().copied())
+        .cloned()
+        .or_else(|| implicit_pytest(root, rel, configs))
 }
 
 /// The flag `arg` as `go test` documents it: Go takes one dash or two, and `-test.` before the test binary's own.
@@ -1096,13 +1137,13 @@ fn main_config_for(root: &Path, rel: &str, configs: &[RunConfig]) -> Option<RunC
     None
 }
 
-fn script_config_for(rel: &str, configs: &[RunConfig]) -> Option<RunConfig> {
+fn script_config_for(root: &Path, rel: &str, configs: &[RunConfig]) -> Option<RunConfig> {
     let id = format!("context:file:{rel}");
     let name = file_name(rel);
     let script = |command: &str, args: Vec<String>| blank(id.clone(), name, "shell", command.to_owned(), args);
     if rel.ends_with(".py") {
         // Reuse the project's interpreter (venv / uv / poetry) when detected.
-        let (mut command, mut args) = project_python(configs).unwrap_or_else(|| ("python3".into(), Vec::new()));
+        let (mut command, mut args) = project_python(root, rel, configs).unwrap_or_else(plain_python);
         args.push(name.to_owned());
         // The script runs in its own folder; a venv's interpreter is relative to the project.
         let dir = dir_of(rel);
@@ -1145,10 +1186,10 @@ pub fn context_config(root: &Path, rel: &str, configs: &[RunConfig], content: &s
         return test_config_for(root, rel, configs);
     }
     if RUST_MAIN_ROLE.is_match(rel) || (rel.ends_with(".go") && GO_PACKAGE_MAIN_MULTILINE.is_match(content)) {
-        return main_config_for(root, rel, configs).or_else(|| script_config_for(rel, configs));
+        return main_config_for(root, rel, configs).or_else(|| script_config_for(root, rel, configs));
     }
     if SCRIPT_FILE.is_match(name) {
-        return script_config_for(rel, configs);
+        return script_config_for(root, rel, configs);
     }
     None
 }
@@ -1256,7 +1297,7 @@ mod tests {
             blank("app".into(), "app", "python", command.into(), args.iter().map(|a| (*a).to_owned()).collect())
         };
         let run = |rel: &str, base: RunConfig| {
-            let c = script_config_for(rel, &[base]).unwrap();
+            let c = script_config_for(Path::new("/p"), rel, &[base]).unwrap();
             (c.command, c.args, c.cwd.map(|d| d.to_string_lossy().into_owned()))
         };
         let owned = |args: &[&str]| args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
@@ -1273,17 +1314,54 @@ mod tests {
     }
 
     #[test]
+    fn a_script_takes_only_the_interpreter_of_another_configuration() {
+        let root = Path::new("/p");
+        let config = |kind: &str, cwd: &str, command: &str, args: &[&str]| {
+            let args = args.iter().map(|a| (*a).to_owned()).collect();
+            let mut c = blank(format!("{kind}:x"), "x", kind, command.into(), args);
+            c.cwd = (!cwd.is_empty()).then(|| cwd.into());
+            c
+        };
+        let run = |rel: &str, configs: &[RunConfig]| {
+            let c = context_config(root, rel, configs, "print(1)\n").unwrap();
+            (c.command, c.args)
+        };
+        let owned = |args: &[&str]| args.iter().map(|a| (*a).to_owned()).collect::<Vec<_>>();
+        let code = "import sys; from tasks.cli import main; sys.exit(main())";
+        // The entry point of `[project.scripts]` must not run instead of the file (#702).
+        let script = config("python", "", ".venv/bin/python", &["-c", code]);
+        assert_eq!(run("loop.py", &[script]), (".venv/bin/python".into(), owned(&["loop.py"])));
+        let script = config("python", "", "uv", &["run", "python", "-c", code]);
+        assert_eq!(run("loop.py", &[script]), ("uv".into(), owned(&["run", "python", "loop.py"])));
+        // Nor do the options and arguments of a saved configuration.
+        let other = config("python", "", "python3", &["-X", "dev", "other.py", "--port", "1"]);
+        assert_eq!(run("loop.py", &[other]), ("python3".into(), owned(&["loop.py"])));
+        // A web application's interpreter is the project's too.
+        let app = config("fastapi", "", ".venv/bin/python", &["-m", "uvicorn", "main:app", "--reload"]);
+        assert_eq!(run("loop.py", &[app]), (".venv/bin/python".into(), owned(&["loop.py"])));
+        // The nearest project's interpreter, whose path is relative to that project.
+        let near = config("pytest", "services/api", ".venv/bin/pytest", &[]);
+        let far = config("python", "", "venv/bin/python", &["-m", "app"]);
+        assert_eq!(
+            run("services/api/jobs/loop.py", &[far.clone(), near.clone()]),
+            ("../../../services/api/.venv/bin/python".into(), owned(&["loop.py"]))
+        );
+        assert_eq!(run("loop.py", &[near, far]), ("venv/bin/python".into(), owned(&["loop.py"])));
+        assert_eq!(run("loop.py", &[]).0, if cfg!(windows) { "python" } else { "python3" });
+    }
+
+    #[test]
     fn a_django_server_gives_the_python_prefix() {
         let django = |command: &str, args: &[&str]| {
             let args = args.iter().map(|a| (*a).to_owned()).collect();
             blank("django:runserver".into(), "manage.py runserver", "django", command.into(), args)
         };
         assert_eq!(
-            project_python(&[django(".venv/bin/python", &["manage.py", "runserver"])]),
+            project_python(Path::new("/p"), "a.py", &[django(".venv/bin/python", &["manage.py", "runserver"])]),
             Some((".venv/bin/python".into(), Vec::new()))
         );
         assert_eq!(
-            project_python(&[django("uv", &["run", "python", "manage.py", "runserver"])]),
+            project_python(Path::new("/p"), "a.py", &[django("uv", &["run", "python", "manage.py", "runserver"])]),
             Some(("uv".into(), vec!["run".into(), "python".into()]))
         );
     }
@@ -1534,6 +1612,20 @@ mod tests {
                 (8, Kind::Main, String::new()),
             ]
         );
+        // A name may be in any script, a `TestCase` class may be called anything, and a string's text is no code.
+        let src = "class CalcTests(TestCase):\n    def test_сумма(self):\n        q = \"\"\"\nSELECT 1\ndef test_no():\n\"\"\"\n    def test_b(self):\n        pass\nclass TestИмя:\n    class TestInner:\n        async def test_c(self): ...\n";
+        assert_eq!(
+            pick(&detect(src, "test_calc.py")),
+            [
+                (0, Kind::Suite, "CalcTests".into()),
+                (1, Kind::Test, "CalcTests/test_сумма".into()),
+                (6, Kind::Test, "CalcTests/test_b".into()),
+                (8, Kind::Suite, "TestИмя".into()),
+                (9, Kind::Suite, "TestИмя/TestInner".into()),
+                (10, Kind::Test, "TestИмя/TestInner/test_c".into()),
+            ]
+        );
+        assert_eq!(enclosing(src, "test_calc.py", 5)[0].path, ["CalcTests", "test_сумма"]);
         let go = "package calc\n\nfunc TestAdd(t *testing.T) {\n\tt.Run(\"zero case\", func(t *testing.T) {})\n}\n";
         assert_eq!(
             pick(&detect(go, "calc_test.go")),

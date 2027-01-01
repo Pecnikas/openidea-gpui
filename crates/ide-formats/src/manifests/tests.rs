@@ -1,0 +1,517 @@
+use super::npm::{Call, Calls, scripts};
+use super::*;
+use crate::{Context, File, Format, check, complete, definition, hover, names};
+
+/// The painted parts of `text` but for plain ones, as `Role text`.
+fn parts(manifest: Manifest, text: &str) -> Vec<String> {
+    let paints = manifest.paints(text);
+    assert!(paints.windows(2).all(|w| w[0].0.end <= w[1].0.start), "{paints:?}");
+    let named = paints.into_iter().filter(|(_, role)| *role != Role::Text);
+    named.map(|(span, role)| format!("{role:?} {}", &text[span])).collect()
+}
+
+/// The parts of a file that may be cut anywhere, each with Windows line ends too.
+fn survives(manifest: Manifest, text: &str) {
+    let windows = text.replace('\n', "\r\n");
+    for text in [text, &windows] {
+        for (end, _) in text.char_indices() {
+            manifest.paints(&text[..end]);
+            manifest.paints(&text[end..]);
+        }
+    }
+    let unix = parts(manifest, text);
+    assert_eq!(parts(manifest, &windows), unix, "the same with CRLF");
+}
+
+const PACKAGE: &str = r#"{
+  "name": "shop", "version": "1.2.3",
+  "packageManager": "pnpm@9.1.0+sha512.abc",
+  "scripts": {
+    "prebuild": "rimraf dist",
+    "build": "NODE_ENV=production vite build --mode=prod && npm run check -- --fast | tee \"лог файл.txt\"",
+    "check": "tsc -p $npm_package_config_dir"
+  },
+  "engines": { "node": ">=20 <23" },
+  "dependencies": {
+    "react": "^18.2.0", "core": "workspace:*", "ui": "npm:@acme/ui@~2.0",
+    "fork": "git+https://example.com/a/b.git#main", "near": "file:../near", "gh": "acme/tool", "tag": "latest"
+  },
+  "workspaces": ["packages/*"]
+}
+"#;
+
+#[test]
+fn a_package_json_tells_names_ranges_and_sources() {
+    let found = parts(Manifest::PackageJson, PACKAGE);
+    let expected = [
+        "Version 1.2.3",
+        "Package pnpm",
+        "Separator @",
+        "Version 9.1.0",
+        "Muted +sha512.abc",
+        "Program rimraf",
+        "Variable NODE_ENV",
+        "Separator =",
+        "Program vite",
+        "Flag --mode",
+        "Separator =",
+        "Separator &&",
+        "Program npm",
+        "Package check",
+        "Flag --",
+        "Flag --fast",
+        "Separator |",
+        "Program tee",
+        "Program tsc",
+        "Flag -p",
+        "Variable $npm_package_config_dir",
+        "Range >=",
+        "Version 20",
+        "Range <",
+        "Version 23",
+        "Range ^",
+        "Version 18.2.0",
+        "Keyword workspace:",
+        "Version *",
+        "Keyword npm:",
+        "Package @acme/ui",
+        "Separator @",
+        "Range ~",
+        "Version 2.0",
+        "Source git+https://example.com/a/b.git#main",
+        "Keyword file:",
+        "Source ../near",
+        "Source acme/tool",
+        "Version latest",
+        "Source packages/*",
+    ];
+    assert_eq!(found, expected);
+    survives(Manifest::PackageJson, PACKAGE);
+}
+
+fn calls(command: &str) -> Vec<(String, Calls)> {
+    let text = serde_json::json!({ "scripts": { "x": command } }).to_string();
+    let calls = scripts(&text).remove(0).calls;
+    for Call { name, span, .. } in &calls {
+        assert_eq!(&text[span.clone()], name, "{command}");
+    }
+    calls.into_iter().map(|call| (call.name, call.calls)).collect()
+}
+
+#[test]
+fn commands_tell_which_scripts_they_run() {
+    use Calls::{Maybe, Script, ScriptOrProgram};
+    let cases: &[(&str, &[(&str, Calls)])] = &[
+        ("npm run build", &[("build", Script)]),
+        ("npm --silent run build && npm test", &[("build", Script), ("test", Script)]),
+        ("npm run build --if-present", &[("build", Maybe)]),
+        ("npm run -w app build; npm --prefix web run build", &[]),
+        ("npm run lint -- --filter x", &[("lint", Script)]),
+        ("npm start", &[("start", Maybe)]),
+        ("npm install && npm ci", &[]),
+        ("pnpm lint && pnpm install && pnpm run test:unit", &[("lint", ScriptOrProgram), ("test:unit", Script)]),
+        ("pnpm -r build; pnpm --filter=web build", &[]),
+        ("yarn lint && yarn && yarn workspace a build", &[("lint", ScriptOrProgram)]),
+        ("yarn run lint", &[("lint", ScriptOrProgram)]),
+        ("bun run dev & bun test & bun ./a.ts", &[("dev", ScriptOrProgram)]),
+        ("run-s clean \"build:* -- --watch\" --max-parallel 2", &[("clean", Script), ("build:*", Script)]),
+        ("concurrently -n a,b \"npm:dev:*\" \"npm run api\"", &[("dev:*", Script), ("api", Script)]),
+        ("concurrently \"vite\" 'pnpm run api -- --port 1'", &[("api", Script)]),
+        ("node --run build && node --watch index.js", &[("build", Script)]),
+        ("cross-env CI=1 npm run build", &[("build", Script)]),
+        ("sh -c \"npm run a && npm run b\"", &[("a", Script), ("b", Script)]),
+        ("npm run $TARGET; npm run {1}; npm run", &[]),
+        ("echo npm run build", &[]),
+    ];
+    for (command, expected) in cases {
+        let expected: Vec<(String, Calls)> = expected.iter().map(|(n, c)| ((*n).to_owned(), *c)).collect();
+        assert_eq!(calls(command), expected, "{command}");
+    }
+}
+
+#[test]
+fn a_command_that_is_being_written_is_read_to_its_end() {
+    for command in ["npm run \"", "a &&", "a >", "$", "${", "%", "'", "\\", "FOO=", "--", "a 2>&1", "%PATH%;$X", "é\\é"]
+    {
+        let text = serde_json::json!({ "scripts": { "x": command } }).to_string();
+        parts(Manifest::PackageJson, &text);
+    }
+    let text = r#"{"scripts": {"a": "echo \u0416 \"x\" 'y' && vite"#;
+    assert_eq!(parts(Manifest::PackageJson, text), ["Program echo", "Separator &&", "Program vite"]);
+}
+
+fn package<'a>(text: &'a str) -> File<'a> {
+    File { format: Format::Json, path: Path::new("/p/package.json"), text }
+}
+
+#[test]
+fn a_misspelled_script_has_a_fix() {
+    let text = r#"{"scripts": {"build": "a", "ci": "npm run biuld && npm run other"}}"#;
+    let found = crate::fixes(package(text), &Context::NONE);
+    assert_eq!(found.len(), 1);
+    assert_eq!(
+        (found[0].title.as_str(), &text[found[0].span.clone()], found[0].text.as_str()),
+        ("Change to build", "biuld", "build")
+    );
+}
+
+fn problems(text: &str, programs: &[&str]) -> Vec<String> {
+    let list = |folder: &Path| {
+        let known = folder == Path::new("/p/node_modules/.bin");
+        if known { programs.iter().map(|p| (*p).to_owned()).collect() } else { Vec::new() }
+    };
+    let found = check(package(text), &Context { list: &list, ..Context::NONE });
+    found.into_iter().map(|p| format!("{}: {}", &text[p.span], p.message)).collect()
+}
+
+#[test]
+fn scripts_that_do_not_exist_are_reported() {
+    let text = r#"{"scripts": {"build:web": "vite", "test": "npm run biuld:web && run-p lint:* build:*", "all": "pnpm tsc; yarn tets"}}"#;
+    let sure =
+        ["biuld:web: There is no script biuld:web. Did you mean build:web?", "lint:*: No script matches lint:*."];
+    assert_eq!(problems(text, &[]), sure, "programs are not known before they are installed");
+    let all = problems(text, &["tsc"]);
+    assert_eq!(all[2..], ["tets: There is no script tets. Did you mean test?"]);
+    assert!(
+        problems(r#"{"scripts": {"a": "npm run b","#, &[]).iter().all(|p| !p.contains("script b")),
+        "being written"
+    );
+    assert!(problems(r#"{"config": {"scripts": {"a": "npm run b"}}}"#, &[]).is_empty());
+}
+
+#[test]
+fn a_script_leads_to_its_calls_and_to_what_it_runs_around() {
+    let text = r#"{"scripts": {"prebuild": "a", "build": "b", "ci": "npm run build && run-s build:*", "build:js": "c", "build:css": "d", "preview": "e"}}"#;
+    let all = names(package(text));
+    let build = all.iter().find(|n| n.name == "build").unwrap();
+    let used: Vec<usize> = build.used.iter().map(|s| s.start).collect();
+    assert_eq!(used, [text.find("run build").unwrap() + 4, text.find("prebuild").unwrap() + 3]);
+    let at = |offset| crate::names::at(names(package(text)), offset).unwrap().0.name;
+    assert_eq!(at(text.find("prebuild").unwrap() + 5), "build");
+    assert_eq!(at(text.find("prebuild").unwrap() + 1), "prebuild");
+    assert_eq!(at(text.find("preview").unwrap() + 5), "preview");
+    let pattern = definition(package(text), text.find("build:*").unwrap(), &Context::NONE);
+    let found: Vec<&str> = pattern.iter().map(|t| &text[t.span.clone()]).collect();
+    assert_eq!(found, ["build:js", "build:css"]);
+
+    let about = |offset| hover(package(text), offset, &Context::NONE).unwrap().1;
+    let shown = about(text.find("run build").unwrap() + 5);
+    assert!(shown.contains("```sh\nb\n```") && shown.contains("Before it: `prebuild`"), "{shown}");
+    assert!(about(text.find("prebuild").unwrap()).contains("Runs before `build`"));
+}
+
+#[test]
+fn script_names_complete_after_run() {
+    let offered = |marked: &str| {
+        let offset = marked.find('|').unwrap();
+        let text = marked.replacen('|', "", 1);
+        let items = complete(package(&text), offset, &Context::NONE);
+        items.into_iter().map(|i| (i.label, text[i.replace].to_owned())).collect::<Vec<_>>()
+    };
+    let of =
+        |command: &str| offered(&format!(r#"{{"scripts": {{"build": "b", "test:unit": "t", "ci": "{command}"}}}}"#));
+    let names = |replaced: &str| ["build", "test:unit"].map(|n| (n.to_owned(), replaced.to_owned()));
+    assert_eq!(of("a && npm run |"), names(""));
+    assert_eq!(of("npm run b|uild && a"), names("build"));
+    assert!(of("npm ru|").is_empty() && of("echo |").is_empty() && of("|").is_empty());
+}
+
+#[test]
+fn cargo_dependencies_and_features() {
+    let text = "[package]\nname = \"a\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[features]\ndefault = [\"std\", \"dep:serde\", \"tokio?/rt\"]\n\n[dependencies]\n# й\nserde = { version = \"1.0\", features = [\"derive\"] }\nanyhow = \"=1.0.5\"\ncore = { path = \"../core\", package = \"my-core\" }\nlog.workspace = true\n\n[dependencies.tokio]\nversion = \">=1, <2\"\ngit = \"https://a.b/c\"\n\n[target.'cfg(unix)'.dev-dependencies]\nnix = \"0.27\"\n\n[workspace.dependencies]\nrand = '0.8'\n\n[workspace]\nmembers = [\"crates/*\"]\n";
+    let expected = [
+        "Version 0.1.0",
+        "Keyword dep:",
+        "Package serde",
+        "Package tokio",
+        "Separator ?/",
+        "Package serde",
+        "Version 1.0",
+        "Package anyhow",
+        "Range =",
+        "Version 1.0.5",
+        "Package core",
+        "Source ../core",
+        "Package my-core",
+        "Package log",
+        "Package tokio",
+        "Range >=",
+        "Version 1",
+        "Separator ,",
+        "Range <",
+        "Version 2",
+        "Source https://a.b/c",
+        "Package nix",
+        "Version 0.27",
+        "Package rand",
+        "Version 0.8",
+        "Source crates/*",
+    ];
+    assert_eq!(parts(Manifest::Cargo, text), expected);
+    survives(Manifest::Cargo, text);
+}
+
+#[test]
+fn a_string_or_list_that_is_not_closed_ends_where_the_next_thing_starts() {
+    let text =
+        "[dependencies]\na = \"1.0\nb = \"2.0\"\n[workspace]\nmembers = [\n  \"x\",\n[package]\nversion = \"3.0\"\n";
+    assert_eq!(
+        parts(Manifest::Cargo, text),
+        ["Package a", "Version 1.0", "Package b", "Version 2.0", "Source x", "Version 3.0"]
+    );
+    let list = "[project]\ndependencies = [\n  \"a>1\",\nversion = \"2\"\n";
+    assert_eq!(parts(Manifest::Pyproject, list), ["Package a", "Range >", "Version 1", "Version 2"]);
+}
+
+#[test]
+fn python_requirements_inside_toml() {
+    let line = "uvicorn[standard, x]>=0.30,!=0.31; python_version < '3.12' and extra == 'тест'";
+    let same = [
+        "Package uvicorn",
+        "Separator [",
+        "Extra standard",
+        "Separator ,",
+        "Extra x",
+        "Separator ]",
+        "Range >=",
+        "Version 0.30",
+        "Separator ,",
+        "Range !=",
+        "Version 0.31",
+        "Separator ;",
+        "Marker python_version",
+        "Range <",
+        "Keyword and",
+        "Marker extra",
+        "Range ==",
+    ];
+    for table in ["[project]\ndependencies", "[dependency-groups]\ndev", "[project.optional-dependencies]\ndev"] {
+        let text = format!("{table} = [\n  # c\n  \"{line}\",\n]\n");
+        assert_eq!(parts(Manifest::Pyproject, &text), same);
+        survives(Manifest::Pyproject, &text);
+    }
+}
+
+#[test]
+fn pyproject_entry_points_and_tools() {
+    let text = "[project]\nrequires-python = \">=3.11\"\n[project.scripts]\nshop = \"shop.cli:main\"\n[tool.poetry.dependencies]\npython = \"^3.11\"\nweb = { version = \"~1\", extras = [\"a\"] }\nlib = { path = \"../lib\" }\n[tool.uv.sources]\nlib = { git = \"https://a.b/c\", tag = \"v1\" }\n[tool.ruff]\nline-length = 100\n";
+    let expected = [
+        "Range >=",
+        "Version 3.11",
+        "Separator :",
+        "Program main",
+        "Package python",
+        "Range ^",
+        "Version 3.11",
+        "Package web",
+        "Range ~",
+        "Version 1",
+        "Package lib",
+        "Source ../lib",
+        "Source https://a.b/c",
+    ];
+    assert_eq!(parts(Manifest::Pyproject, text), expected);
+    survives(Manifest::Pyproject, text);
+}
+
+#[test]
+fn a_catalog_splits_its_coordinates() {
+    let text = "[versions]\nkotlin = \"2.1.0\"\nguava = { strictly = \"[1, 2)\" }\n[libraries]\na = \"com.x:core:1.0\"\nb = { module = \"com.x:b\", version.ref = \"kotlin\" }\nc = { group = \"com.x\", name = \"c\", version = \"3\" }\n[bundles]\nall = [\"a\", \"b\"]\n[plugins]\njvm = { id = \"org.jvm\", version.ref = \"kotlin\" }\nk = \"org.k:1.1\"\n";
+    let expected = [
+        "Version 2.1.0",
+        "Separator [",
+        "Version 1",
+        "Separator ,",
+        "Version 2",
+        "Separator )",
+        "Separator :",
+        "Package core",
+        "Separator :",
+        "Version 1.0",
+        "Separator :",
+        "Package b",
+        "Package c",
+        "Version 3",
+        "Package org.jvm",
+        "Package org.k",
+        "Separator :",
+        "Version 1.1",
+    ];
+    assert_eq!(parts(Manifest::Catalog, text), expected);
+    survives(Manifest::Catalog, text);
+}
+
+#[test]
+fn gradle_kotlin_dependencies_and_plugins() {
+    let text = "plugins {\n    kotlin(\"jvm\") version \"2.1.0\"\n    id(\"org.x\") version \"1.2\" apply false\n    alias(libs.plugins.y)\n}\n\nversion = \"0.1\"\n\nrepositories { maven(\"https://a.b/c\") }\n\n// implementation(\"no:no:1\")\ndependencies {\n    implementation(\"com.x:core:1.0\")\n    api(project(\":lib\"))\n    testImplementation(platform(\"org.junit:bom:$junit\"))\n    implementation(libs.ktor)\n    debugRuntimeOnly(\"a.b:c\") { because(\"a:b:c\") }\n}\n\nval url = \"a:b:c\"\n";
+    let expected = [
+        "Package jvm",
+        "Version 2.1.0",
+        "Package org.x",
+        "Version 1.2",
+        "Version 0.1",
+        "Source https://a.b/c",
+        "Scope implementation",
+        "Separator :",
+        "Package core",
+        "Separator :",
+        "Version 1.0",
+        "ScopeApi api",
+        "Source :lib",
+        "ScopeTest testImplementation",
+        "Separator :",
+        "Package bom",
+        "Separator :",
+        "Scope implementation",
+        "Scope debugRuntimeOnly",
+        "Separator :",
+        "Package c",
+    ];
+    assert_eq!(parts(Manifest::GradleKotlin, text), expected);
+    survives(Manifest::GradleKotlin, text);
+}
+
+#[test]
+fn a_groovy_script_is_coloured_whole() {
+    let text = "plugins {\n    id 'java'\n    id \"org.x\" version '1.2'\n}\n/* й */\ndef v = '3'\next.y = 5\ndependencies {\n    implementation \"com.x:core:${v}\"\n    testImplementation group: 'org.j', name: 'junit', version: '4.13'\n    api project(':lib')\n}\ntasks.register('hi') { doLast { println 'a:b:c' } }\n";
+    let expected = [
+        "Scope plugins",
+        "Scope id",
+        "Package java",
+        "Scope id",
+        "Package org.x",
+        "Version 1.2",
+        "Comment /* й */",
+        "Keyword def",
+        "Version 5",
+        "Scope dependencies",
+        "Scope implementation",
+        "Separator :",
+        "Package core",
+        "Separator :",
+        "Variable ${v}",
+        "ScopeTest testImplementation",
+        "Package junit",
+        "Version 4.13",
+        "ScopeApi api",
+        "Scope project",
+        "Source :lib",
+        "Scope register",
+        "Scope doLast",
+        "Scope println",
+    ];
+    assert_eq!(parts(Manifest::GradleGroovy, text), expected);
+    survives(Manifest::GradleGroovy, text);
+}
+
+#[test]
+fn go_mod_directives_paths_and_versions() {
+    let text = "module example.com/shop\n\ngo 1.27.0\ntoolchain go1.27.1\n\nrequire (\n\tgo.uber.org/zap v1.27.0 // indirect\n\tgolang.org/x/y v0.0.0-20230817173708-d852ddb80c63\n\ta.b/c v4.4.0+incompatible\n)\nreplace a.b/c => ../c\nexclude a.b/d v1.0.0\nretract [v1.0.0, v1.9.9] // плохо\n";
+    let expected = [
+        "Keyword module",
+        "Package example.com/shop",
+        "Keyword go",
+        "Version 1.27.0",
+        "Keyword toolchain",
+        "Version go1.27.1",
+        "Keyword require",
+        "Separator (",
+        "Package go.uber.org/zap",
+        "Version v1.27.0",
+        "Comment // indirect",
+        "Package golang.org/x/y",
+        "Version v0.0.0",
+        "Muted -20230817173708-d852ddb80c63",
+        "Package a.b/c",
+        "Version v4.4.0",
+        "Muted +incompatible",
+        "Separator )",
+        "Keyword replace",
+        "Package a.b/c",
+        "Range =>",
+        "Source ../c",
+        "Keyword exclude",
+        "Package a.b/d",
+        "Version v1.0.0",
+        "Keyword retract",
+        "Separator [",
+        "Version v1.0.0",
+        "Separator ,",
+        "Version v1.9.9",
+        "Separator ]",
+        "Comment // плохо",
+    ];
+    assert_eq!(parts(Manifest::GoMod, text), expected);
+    survives(Manifest::GoMod, text);
+    let go = |text: &str| parts(Manifest::GoMod, text);
+    for version in ["1.26rc1", "1.9beta2", "1.21.0rc3", "v0.9.0-rc.1"] {
+        assert_eq!(go(&format!("go {version}"))[1], format!("Version {version}"));
+    }
+    for path in ["1.26rc1.example.com/x", "1.26rc", "3rdparty"] {
+        assert_eq!(go(&format!("tool {path}"))[1], format!("Package {path}"));
+    }
+    assert_eq!(go("use (\n\t./a\n\tb\n)")[2..4], ["Source ./a", "Source b"]);
+}
+
+#[test]
+fn go_sum_names_a_module_once() {
+    let text = "a.b/c v1.0.0 h1:x=\na.b/c v1.0.0/go.mod h1:y=\na.b/d v0.1.0/go.mod h1:z=\n";
+    let expected = [
+        "Package a.b/c",
+        "Version v1.0.0",
+        "Muted h1:x=",
+        "Muted a.b/c",
+        "Version v1.0.0",
+        "Muted /go.mod",
+        "Muted h1:y=",
+        "Package a.b/d",
+        "Version v0.1.0",
+        "Muted /go.mod",
+        "Muted h1:z=",
+    ];
+    assert_eq!(parts(Manifest::GoSum, text), expected);
+    survives(Manifest::GoSum, text);
+}
+
+#[test]
+fn files_are_known_by_their_names() {
+    let of = |path: &str| Manifest::of(Path::new(path));
+    assert_eq!(of("a/build.gradle.kts"), Some(Manifest::GradleKotlin));
+    assert_eq!(of("settings.gradle"), Some(Manifest::GradleGroovy));
+    assert_eq!(of("gradle/libs.versions.toml"), Some(Manifest::Catalog));
+    for other in ["main.kts", "a.toml", "package-lock.json", "requirements.txt", "Cargo.lock", "tsconfig.json"] {
+        assert_eq!(of(other), None, "{other}");
+    }
+}
+
+/// The longest files that come up are read on a keystroke. The limit is far from what it takes, for slow machines.
+#[test]
+fn thousands_of_lines_are_read_at_once() {
+    let sums: String =
+        (0..20_000).map(|n| format!("example.com/m{} v1.{n}.0/go.mod h1:{}=\n", n / 2, "a".repeat(43))).collect();
+    let packages: String = (0..8_000).map(|n| format!("    \"package-{n}\": \"^{n}.0.0\",\n")).collect();
+    let package = format!("{{\n  \"dependencies\": {{\n{packages}  }}\n}}\n");
+    let cargo = (0..8_000).map(|n| format!("crate-{n} = {{ version = \"{n}.0\" }}\n")).collect::<String>();
+    for (manifest, text, least) in [
+        (Manifest::GoSum, sums, 60_000),
+        (Manifest::PackageJson, package, 16_000),
+        (Manifest::Cargo, format!("[dependencies]\n{cargo}"), 8_000),
+    ] {
+        let start = std::time::Instant::now();
+        assert!(manifest.paints(&text).len() >= least, "{manifest:?}");
+        let took = start.elapsed();
+        println!("{manifest:?}: {} KB in {took:?}", text.len() / 1024);
+        assert!(took.as_secs() < 2, "{manifest:?}: {took:?}");
+    }
+    // Nothing that is never closed makes the reading quadratic.
+    for (manifest, text) in [
+        (Manifest::Cargo, "a = [\n".repeat(50_000)),
+        (Manifest::PackageJson, "{\"a\": [".repeat(50_000)),
+        (Manifest::GradleKotlin, "a(\"${".repeat(50_000)),
+        (Manifest::GradleGroovy, "'".repeat(100_000)),
+    ] {
+        let start = std::time::Instant::now();
+        manifest.paints(&text);
+        assert!(start.elapsed().as_secs() < 2, "{manifest:?}: {:?}", start.elapsed());
+    }
+}

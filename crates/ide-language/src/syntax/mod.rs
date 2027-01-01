@@ -85,6 +85,7 @@ mod ruby_conditions;
 #[cfg(test)]
 mod ruby_conditions_tests;
 mod ruby_interpolation;
+mod rust_allow;
 mod rust_generate;
 mod script_tests;
 mod selection;
@@ -143,7 +144,7 @@ pub use kotlin_ts::{
     kotlin_ts_client, plan_insertion,
 };
 pub use langcomment::{INJECTED_LANGUAGES, comment_injections, takes_language_comments};
-pub use langcomment::{has_string_tokens, sql_tokens, string_tokens};
+pub use langcomment::{has_string_tokens, rust_doc_code, sql_tokens, string_tokens};
 pub use lines::{shift_pos, shift_range};
 pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};
 pub use outline::{merge_impl_traits, merge_kinds, merge_visibility};
@@ -165,6 +166,7 @@ pub use python_models::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,
 };
 pub use python_property::PythonMethod;
+pub use rust_allow::AllowSite;
 pub use rust_generate::{RustField, RustStruct};
 pub use script_tests::{ScriptTest, merge_script_tests};
 pub use sqlx_rows::{SqlxQuery, SqlxStruct};
