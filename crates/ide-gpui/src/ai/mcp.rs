@@ -150,8 +150,7 @@ pub fn unload_background(backend: &Backend, root: ide_core::IpcPath, cx: &App) -
 /// UTF-16 units.
 pub fn focused_editor(path: &std::path::Path, text: &str, sel: std::ops::Range<usize>) -> ide_host::mcp::FocusedEditor {
     let at = |offset: usize| {
-        let offset = offset.min(text.len());
-        let before = &text[..offset];
+        let before = &text[..text.floor_char_boundary(offset)];
         let line = before.matches('\n').count() as u32;
         let start = before.rfind('\n').map_or(0, |i| i + 1);
         ide_core::Pos { line, col: before[start..].encode_utf16().count() as u32 }
