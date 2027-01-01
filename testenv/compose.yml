@@ -14,7 +14,8 @@ x-health: &health
 services:
   postgres:
     <<: *disposable
-    image: postgres:17.12-alpine
+    # The major version of the client tools in the image: pg_dump refuses a newer server.
+    image: postgres:16.16-alpine
     container_name: testenv-postgres
     environment: { POSTGRES_HOST_AUTH_METHOD: trust }
     # Nothing here has to survive a crash.
@@ -25,6 +26,45 @@ services:
       # Over TCP: the server that initialises the folder listens on its socket only.
       <<: *health
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+
+  # One server connection per client is not kept: transaction pooling.
+  pgbouncer:
+    <<: *disposable
+    image: testenv:services
+    pull_policy: never
+    container_name: testenv-pgbouncer
+    depends_on: { postgres: { condition: service_healthy } }
+    user: tester
+    configs: [{ source: pgbouncer, target: /etc/pgbouncer/testenv.ini }]
+    ports: ["127.0.0.1:16432:6432"]
+    command: ["pgbouncer", "/etc/pgbouncer/testenv.ini"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "psql", "-h", "127.0.0.1", "-p", "6432", "-U", "postgres", "-Xqc", "SELECT 1", "postgres"]
+
+  mysql:
+    <<: *disposable
+    image: mysql:8.4.13
+    container_name: testenv-mysql
+    environment: { MYSQL_ROOT_PASSWORD: testenv, MYSQL_ROOT_HOST: "%" }
+    command: ["--skip-log-bin", "--innodb-flush-log-at-trx-commit=0", "--innodb-doublewrite=OFF"]
+    tmpfs: ["/var/lib/mysql:size=1g"]
+    ports: ["127.0.0.1:13306:3306"]
+    healthcheck:
+      # Over TCP: the server that initialises the folder listens on its socket only.
+      <<: *health
+      test: ["CMD", "mysql", "-h127.0.0.1", "-uroot", "-ptestenv", "-e", "SELECT 1"]
+
+  # The Developer edition, free for tests; ACCEPT_EULA accepts its licence.
+  sqlserver:
+    <<: *disposable
+    image: mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04
+    container_name: testenv-sqlserver
+    environment: { ACCEPT_EULA: "Y", MSSQL_PID: Developer, MSSQL_SA_PASSWORD: Testenv-1, MSSQL_MEMORY_LIMIT_MB: "2048" }
+    ports: ["127.0.0.1:11433:1433"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S", "127.0.0.1", "-U", "sa", "-P", "Testenv-1", "-b", "-Q", "SELECT 1"]
 
   clickhouse:
     <<: *disposable
@@ -120,6 +160,16 @@ volumes:
   certs:
 
 configs:
+  pgbouncer:
+    content: |
+      [databases]
+      * = host=postgres port=5432
+      [pgbouncer]
+      listen_addr = *
+      listen_port = 6432
+      auth_type = any
+      pool_mode = transaction
+      default_pool_size = 8
   clickhouse-server:
     content: |
       <clickhouse>

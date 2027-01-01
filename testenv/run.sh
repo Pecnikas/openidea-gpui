@@ -1,7 +1,7 @@
 #!/bin/bash
 # Usage: testenv/run.sh <suite> [cargo nextest run arguments]
-# Runs the ignored tests of a suite (testenv/suites/<suite>.tests) in one container that has the tools they need.
-# The test binaries are built on this machine first: testenv/build-tests.sh.
+# Runs the tests of a suite (testenv/suites/<suite>.tests) in one container that has the tools they need.
+# The test binaries are built on this machine first: testenv/build-tests.sh. -E narrows the list.
 #
 # TESTENV_REPO         the checkout whose binaries run (default: this one)
 # TESTENV_BASE         base image (default ubuntu:24.04)
@@ -29,6 +29,8 @@ docker rm -f "$name" > /dev/null 2>&1 || true
 args=(-d --name "$name" --init --network host --shm-size 1g --cap-add SYS_PTRACE --security-opt seccomp=unconfined
   --env-file "$here/suites/$suite.env" -v "$repo:$repo" -v "$here:/opt/testenv-suite:ro"
   -v "$(command -v cargo-nextest):/usr/local/bin/cargo-nextest:ro" -w "$repo")
+grep -q '^OPENIDEA_SERVER_BINARY=' "$here/suites/$suite.env" ||
+  args+=(-e OPENIDEA_SERVER_BINARY="$repo/target/debug/openidea-server")
 if [ "$suite" = services ]; then
   mkdir -p /tmp/testenv
   args+=(-v /var/run/docker.sock:/var/run/docker.sock -v /tmp/testenv:/tmp/testenv -v testenv_certs:/certs:ro)
@@ -48,14 +50,25 @@ rm -rf "$out" && mkdir -p "$out" "$repo/target/tmp"
 chmod 1777 "$repo/target/tmp"
 
 # A line of the list: <crate> <target> <test> [NAME=value ...] [no-groups]. Tests with the same settings after the
-# name share one call of nextest; no-groups takes the user's other groups away, the one of the Docker socket too.
+# name share one call of nextest; the test * stands for all tests of the target; no-groups takes the user's other
+# groups away, the one of the Docker socket too.
 list() { awk '!/^#/ && NF' "$here/suites/$suite.tests"; }
 settings() { awk '{$1 = $2 = $3 = ""; sub(/^ +/, ""); print}'; }
 filter() {
   awk '{
     bin = $2 == "lib" ? "kind(lib)" : "binary(=" $2 ")"
-    printf "%s(package(=%s) & %s & test(/(^|::)%s$/))", (n++ ? " | " : ""), $1, bin, $3 }'
+    test = $3 == "*" ? "all()" : "test(/(^|::)" $3 "$/)"
+    printf "%s(package(=%s) & %s & %s)", (n++ ? " | " : ""), $1, bin, test }'
 }
+# nextest runs what any of several -E select: the caller's becomes a part of the list's.
+only="all()" rest=()
+while [ $# -gt 0 ]; do
+  case $1 in
+    -E) only=$2; shift ;;
+    *) rest+=("$1") ;;
+  esac
+  shift
+done
 failed=0 n=0
 while IFS= read -r set; do
   user=tester env=()
@@ -63,10 +76,11 @@ while IFS= read -r set; do
     if [ "$word" = no-groups ]; then user=tester:tester; else env+=(-e "$word"); fi
   done
   expr=$(list | while IFS= read -r line; do [ "$(settings <<< "$line")" != "$set" ] || printf '%s\n' "$line"; done | filter)
-  docker exec -u "$user" -e OPENIDEA_SERVER_BINARY="$repo/target/debug/openidea-server" "${env[@]}" -e NEXTEST_HIDE_PROGRESS_BAR=1 "$name" xvfb-run --auto-servernum \
+  docker exec "$name" rm -f "$meta/store/testenv/junit.xml"
+  docker exec -u "$user" "${env[@]}" -e NEXTEST_HIDE_PROGRESS_BAR=1 "$name" xvfb-run --auto-servernum \
     cargo-nextest nextest run --binaries-metadata "$meta/binaries.json" --cargo-metadata "$meta/cargo.json" \
-    --config-file "$meta/nextest.toml" --profile testenv --run-ignored only \
-    --test-threads "$threads" --no-fail-fast -E "$expr" "$@" || failed=$?
+    --config-file "$meta/nextest.toml" --profile testenv --run-ignored all \
+    --test-threads "$threads" --no-fail-fast --no-tests pass -E "($expr) & ($only)" "${rest[@]}" || failed=$?
   n=$((n + 1))
   docker exec "$name" sh -c "cp '$meta/store/testenv/junit.xml' '$out/$n.xml' && chmod a+r '$out/$n.xml'" || true
 done < <(list | settings | sort -u)
