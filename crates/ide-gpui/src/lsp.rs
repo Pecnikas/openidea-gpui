@@ -2393,14 +2393,18 @@ impl Provider {
         self.link_to(dir, text, offset)
     }
 
-    /// Cmd+click on a path in a Vite configuration: its file or folder.
-    fn vite_path(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
+    /// Cmd+click on a path in a Vite configuration or on a project of a Gradle build: its file or folder.
+    fn build_path(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
         let path = self.view.upgrade()?.read(cx).path.clone();
         let name = path.file_name()?.to_str()?;
-        if !name.starts_with("vite") {
+        let found = if name.starts_with("vite") {
+            crate::buildtargets::vite_path(&path, &text.to_string(), offset)?
+        } else if crate::catalog::is_script(&path) {
+            crate::buildtargets::gradle_project(&path, &text.to_string(), offset)?
+        } else {
             return None;
-        }
-        self.link_to(crate::buildtargets::vite_path(&path, &text.to_string(), offset)?, text, offset)
+        };
+        self.link_to(found, text, offset)
     }
 
     /// The link from the word at `offset` to the start of a file, or to a folder.
@@ -2552,7 +2556,7 @@ impl Provider {
         let (text, pos) = (text.clone(), pos_at(text, offset));
         let python = self.python;
         let pydantic = python && crate::python::maybe_pydantic_slot(&text_before(&text, offset));
-        if let Some(link) = self.go_mod_folder(&text, offset, cx).or_else(|| self.vite_path(&text, offset, cx)) {
+        if let Some(link) = self.go_mod_folder(&text, offset, cx).or_else(|| self.build_path(&text, offset, cx)) {
             return Task::ready(Ok(vec![link]));
         }
         let path = self.view.upgrade().map(|v| v.read(cx).path.clone()).unwrap_or_default();
