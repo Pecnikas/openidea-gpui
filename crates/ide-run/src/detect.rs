@@ -1541,6 +1541,39 @@ fn is_factory_body(lines: &[(usize, String)], base: usize, class: &str) -> bool 
     returns > 0 && !other_return
 }
 
+/// For each of a Python file's `lines`, whether it starts inside a triple-quoted string: its indentation and words are
+/// text there, not code.
+pub fn python_string_lines<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<bool> {
+    let mut open: Option<u8> = None;
+    let mut out = Vec::new();
+    for line in lines {
+        out.push(open.is_some());
+        let b = line.as_bytes();
+        let mut quote: Option<u8> = None;
+        let mut i = 0;
+        while i < b.len() {
+            let c = b[i];
+            let triple = b[i..].starts_with(&[c; 3]);
+            i += 1;
+            match (open, quote) {
+                _ if c == b'\\' => i += 1,
+                (Some(q), _) if c == q && triple => (open, i) = (None, i + 2),
+                (None, Some(q)) if c == q => quote = None,
+                (None, None) if c == b'#' => break,
+                (None, None) if matches!(c, b'"' | b'\'') => {
+                    if triple {
+                        (open, i) = (Some(c), i + 2);
+                    } else {
+                        quote = Some(c);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    out
+}
+
 /// Lines of Python code with comments removed and string literals blanked, paired with their
 /// leading whitespace width. This keeps calls in comments and docstrings out of the scan.
 fn python_code_lines(text: &str) -> Vec<(usize, String)> {
