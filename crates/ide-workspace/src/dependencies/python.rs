@@ -128,7 +128,8 @@ pub fn pinned(path: &Path, root: Option<&Path>, text: &str) -> Vec<ManifestDepen
             // Poetry's tables keep the name and the version apart.
             let written = String::from_utf16(units.get(d.from as usize..d.to as usize)?).ok()?;
             let clauses = written.split(';').next()?;
-            if clauses.contains([',', '@', '"', '\'', '\\']) {
+            // A comma between extras joins no versions.
+            if clauses[clauses.find(']').unwrap_or(0)..].contains([',', '@', '"', '\'', '\\']) {
                 return None;
             }
             let at = ["==", "~="].iter().find_map(|op| clauses.find(op))? + 2;
@@ -466,7 +467,7 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let text = "# список 😀\r\nflask==3.0.0\r\nuvicorn[standard] ~= 0.32  # c\r\ntomli==2.0 ; python_version < '3.11'\r\na>=1\r\nb==1.*\r\nc==1,<2\r\nd\r\n";
+        let text = "# список 😀\r\nflask==3.0.0\r\nuvicorn[standard,x] ~= 0.32  # c\r\ntomli==2.0 ; python_version < '3.11'\r\na>=1\r\nb==1.*\r\nc==1,<2\r\nd\r\n";
         assert_eq!(versions("requirements.txt", text), ["flask ==3.0.0", "uvicorn ~=0.32", "tomli ==2.0"]);
         assert!(versions("requirements.txt", "--extra-index-url https://a.b/simple\nflask==3.0\n").is_empty());
         assert_eq!(versions("requirements.txt", "-i https://pypi.org/simple\nflask==3.0\n").len(), 1);

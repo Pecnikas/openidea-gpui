@@ -19,7 +19,7 @@ serde = { version = "^1.0.200", default-features = false }
 serde_json = { version = "1", optional = true }
 tracing = { version = ">=0.1.40, <0.2", optional = true }
 fixture-money = { path = "money" }
-fast-float = { git = "https://github.com/example/fast-float", branch = "main" }
+fast-float = { git = "https://example.com/fast-float", branch = "main" }
 
 [dependencies.tokio]
 version = "1.40"

@@ -23,7 +23,7 @@ requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
 [tool.uv.sources]
-pricing = { git = "https://github.com/example/pricing", tag = "v1.0" }
+pricing = { git = "https://example.com/pricing", tag = "v1.0" }
 
 [tool.ruff]
 line-length = 100
