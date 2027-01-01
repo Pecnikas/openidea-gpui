@@ -1234,7 +1234,8 @@ fn lsp_item(
 }
 
 /// rust-analyzer's note of the import an item brings: ` (use std::time::Duration)`.
-static RUST_IMPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\(use ([^\s,()]+)[^()]*\)").unwrap());
+static RUST_IMPORT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s*\(use ([^\s,()]+)[^()]*\)").expect("a valid pattern"));
 
 /// What stands beside the label and in the type column. An item that brings an import names its module there: types of
 /// the same name are told apart by it.
@@ -2626,7 +2627,7 @@ impl Provider {
             .map(|v| v.read(cx).path.clone())
             .filter(|p| crate::lang::jvm::java::javanav::applies(p));
         let jvm = jvm.map(|path| (path, text.to_string()));
-        let libraries = self.backend.library_roots.lock().unwrap().clone();
+        let libraries = self.backend.library_roots.lock().clone();
         let makefile = self.view.upgrade().filter(|v| v.read(cx).language == "makefile");
         let makefile = makefile.map(|v| (v.read(cx).path.clone(), text.to_string()));
         let strings = self

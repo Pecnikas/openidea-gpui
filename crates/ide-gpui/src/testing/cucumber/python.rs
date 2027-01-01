@@ -19,7 +19,7 @@ enum Matcher {
 }
 
 fn re(source: &str) -> regex::Regex {
-    regex::Regex::new(source).unwrap()
+    regex::Regex::new(source).expect("a valid pattern")
 }
 
 /// pytest-bdd when the file imports it, behave otherwise.
@@ -40,7 +40,7 @@ pub fn definitions(text: &str) -> Vec<Definition> {
     // behave's matcher in effect from each `use_step_matcher(…)` call on.
     let switches: Vec<(usize, Matcher)> = SWITCH
         .captures_iter(text)
-        .map(|c| (c.get(0).unwrap().start(), if &c[1] == "re" { Matcher::Re } else { Matcher::Parse }))
+        .map(|c| (c.get_match().start(), if &c[1] == "re" { Matcher::Re } else { Matcher::Parse }))
         .collect();
     let mut out = Vec::new();
     for m in DECORATOR.find_iter(text) {

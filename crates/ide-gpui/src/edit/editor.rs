@@ -367,8 +367,8 @@ pub struct DocView {
     /// Method bodies fold once too, when the outline is there as well.
     fold_bodies: bool,
     pub decor: Decor,
-    pub(crate) plugin_marks: crate::plugins::decorations::Marks,
-    pub(crate) tab_title: crate::plugins::tabtitles::TabTitle,
+    pub(crate) plugin_marks: crate::plugins::editor::decorations::Marks,
+    pub(crate) tab_title: crate::plugins::editor::tabtitles::TabTitle,
     /// What the plugin's gutter icon under the pointer means: where the pointer came over it, its row and slot.
     pub(crate) marker_tip: Option<(Point<Pixels>, usize, usize, String)>,
     pub lens: Lens,
@@ -841,7 +841,7 @@ impl DocView {
         Self::fold_chip(&state, &decor.fold_tints, cx);
         decor.look = crate::edit::paint::rainbow::Look::of(&settings);
         let agent_button = settings.editor.appearance.agent_selection_button;
-        let plugin_marks = state.update(cx, crate::plugins::decorations::Marks::new);
+        let plugin_marks = state.update(cx, crate::plugins::editor::decorations::Marks::new);
         let lens = Lens::default();
         let review = crate::ai::agent::changes::review::Review::default();
         state.update(cx, |state, cx| lens.install(state, review.shown.clone(), cx));
@@ -927,8 +927,8 @@ impl DocView {
                 this.show_plugin_messages(cx);
                 crate::ai::agent::changes::review::hunks::recolour(this, cx);
             }),
-            crate::plugins::decorations::observe(cx, |this, cx| this.load_plugin_marks(cx)),
-            crate::plugins::decorations::observe_notices(cx),
+            crate::plugins::editor::decorations::observe(cx, |this, cx| this.load_plugin_marks(cx)),
+            crate::plugins::editor::decorations::observe_notices(cx),
         ];
         let load_changes = crate::lang::jvm::build::loadchanges::applies(&info.path).then_some(load_changes);
         if let Some(l) = &load_changes {
@@ -1295,7 +1295,7 @@ impl DocView {
     }
 
     /// The labels plugins put over the text, as they were painted last.
-    pub fn drawn_plugin_labels(&self) -> Vec<crate::plugins::decorations::DrawnLabel> {
+    pub fn drawn_plugin_labels(&self) -> Vec<crate::plugins::editor::decorations::DrawnLabel> {
         self.plugin_marks.drawn_labels()
     }
 
@@ -4005,12 +4005,13 @@ impl DocView {
         }
         let state = self.state.read(cx);
         let caret = state.selected_range();
-        if !caret.is_empty() || self.provider.is_none() || crate::edit::actions::selections(state).len() > 1 {
+        let on_line = caret.is_empty() && crate::edit::actions::selections(state).len() <= 1;
+        let Some(provider) = self.provider.clone().filter(|_| on_line) else {
             return self.surround_show(templates_only, None, cx);
-        }
+        };
         let text = state.text().clone();
         let line = lsp::pos_at(&text, text.line_start_offset(text.offset_to_point(caret.start).row));
-        let (provider, rev) = (self.provider.clone().unwrap(), self.decor.rev);
+        let rev = self.decor.rev;
         let task = provider.ask(&provider.action, text.len(), cx, move |host, w, id, doc| async move {
             ide_host::ops::syntax::syntax_structural_ranges(&host, &w, doc, line, Some(id)).await
         });
@@ -5359,7 +5360,7 @@ impl Render for DocView {
         crate::code::refactor::rename::tick(self, window, cx);
         decor::tick(self, cx);
         crate::edit::paint::rainbow::tick(self, cx);
-        crate::plugins::decorations::tick(self, cx);
+        crate::plugins::editor::decorations::tick(self, cx);
         crate::edit::vim::tick(self, window, cx);
         lens::tick(self, cx);
         crate::ai::agent::changes::review::hunks::tick(self, window, cx);
@@ -5735,7 +5736,7 @@ impl Render for DocView {
                     .filter(|_| !preview)
                     .and_then(|c| crate::lang::jvm::build::loadchanges::banner(&c, &self.path, cx)),
             )
-            .children(crate::plugins::decorations::notices(&self.path.clone(), cx))
+            .children(crate::plugins::editor::decorations::notices(&self.path.clone(), cx))
             .children(gone)
             .children(self.bundle.clone().filter(|_| !preview).and_then(|b| crate::lang::ruby::bundler::banner(&b, cx)))
             .children(crate::vcs::blame::banner(&self.blame.clone(), cx))
@@ -5788,9 +5789,9 @@ impl Render for DocView {
                                     }
                                 }))
                                 .id("doc-text")
-                                .on_mouse_move(
-                                    cx.listener(|this, event, _, cx| crate::plugins::markers::hovered(this, event, cx)),
-                                )
+                                .on_mouse_move(cx.listener(|this, event, _, cx| {
+                                    crate::plugins::editor::markers::hovered(this, event, cx)
+                                }))
                                 .on_hover(cx.listener(|this, over: &bool, _, cx| {
                                     if !over && this.marker_tip.take().is_some() {
                                         cx.notify();
@@ -5816,7 +5817,7 @@ impl Render for DocView {
                                 .children(macro_popup)
                                 .children(token_panel)
                                 .children(deco_ui::overlays(self, cx))
-                                .children(crate::plugins::markers::tip(self, cx))
+                                .children(crate::plugins::editor::markers::tip(self, cx))
                                 .children(self.plugin_marks.more_menu(cx))
                                 .children(crate::shell::ctxmenu::menu_view(self, window, cx))
                                 .children(
@@ -8497,11 +8498,10 @@ impl EditorArea {
         before: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(view) = self.at(from).and_then(|i| self.groups[i].tabs.get(index).cloned()) else { return };
+        let Some(tabs) = self.at(from).map(|i| &self.groups[i].tabs) else { return };
+        let (Some(view), alone) = (tabs.get(index).cloned(), tabs.len() < 2) else { return };
         let id = self.next_group;
-        if (from == anchor && self.groups[self.at(from).unwrap()].tabs.len() < 2)
-            || !self.layout.split_side(anchor, dir, id, before)
-        {
+        if (from == anchor && alone) || !self.layout.split_side(anchor, dir, id, before) {
             return;
         }
         self.next_group += 1;
@@ -9513,7 +9513,7 @@ impl EditorArea {
             self.groups[gi].extra_front.and_then(|i| self.groups[gi].extras.get(i)).map(|e| e.view.clone());
         let body = match views.get(self.groups[gi].active) {
             _ if extra_body.is_some() => div().size_full().children(extra_body).into_any_element(),
-            _ if diff_body.is_some() => div().size_full().child(diff_body.unwrap()).into_any_element(),
+            _ if diff_body.is_some() => div().size_full().children(diff_body).into_any_element(),
             Some(view) if live => {
                 let shown = self.mirrors.get(&(id, view.entity_id())).unwrap_or(view).clone();
                 div().size_full().child(shown).into_any_element()

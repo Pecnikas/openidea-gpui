@@ -13,7 +13,7 @@ use tree_sitter::Node;
 
 macro_rules! re {
     ($pattern:expr) => {{
-        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).unwrap());
+        static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).expect("a valid pattern"));
         &*RE
     }};
 }

@@ -12,10 +12,10 @@ pub fn applies(language: &str) -> bool {
 
 /// Before a string: where TypeScript takes only a string literal, though the syntax tree shows a call.
 static MODULE_NAME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:\btypeof\s+import|\bimport\s+(?:type\s+)?[\w$]+\s*=\s*require)\s*\(\s*$").unwrap()
+    Regex::new(r"(?:\btypeof\s+import|\bimport\s+(?:type\s+)?[\w$]+\s*=\s*require)\s*\(\s*$").expect("a valid pattern")
 });
 /// Markup without a closing tag yet parses as plain code: `name="…"` is an attribute there.
-static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w$:-]=$").unwrap());
+static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w$:-]=$").expect("a valid pattern"));
 
 /// Whether the string is a value rather than a module name, a type, a directive or the name of a member.
 fn is_value(text: &str, node: Node<'_>, jsx: bool) -> bool {

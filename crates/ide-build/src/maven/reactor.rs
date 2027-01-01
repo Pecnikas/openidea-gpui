@@ -155,8 +155,6 @@ pub(crate) fn module_selector(root: &Path, top: &MavenProject, module: &MavenPro
     }
 }
 
-// ---------------------------------------------------------------- loading
-
 pub(super) const MAX_PROJECTS: usize = 1000;
 
 /// The POMs that are not modules of another one: the root `pom.xml`, else the

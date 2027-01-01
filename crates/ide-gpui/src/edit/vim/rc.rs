@@ -147,7 +147,7 @@ impl Reader {
     }
 
     fn with_leaders(&self, keys: &str) -> String {
-        static LEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i)<(local)?leader>").unwrap());
+        static LEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?i)<(local)?leader>").expect("a valid pattern"));
         let leader =
             |c: &regex::Captures<'_>| if c.get(1).is_some() { &self.local_leader } else { &self.leader }.clone();
         LEADER.replace_all(keys, leader).into_owned()

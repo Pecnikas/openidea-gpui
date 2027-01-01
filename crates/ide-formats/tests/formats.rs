@@ -245,6 +245,14 @@ fn an_rpc_is_checked_while_it_is_written() {
 }
 
 #[test]
+fn only_the_blanks_of_java_end_a_properties_key() {
+    for blank in ['\u{85}', '\u{a0}', '\u{3000}'] {
+        assert_eq!(messages(Format::Properties, &format!("a{blank}b=1\na{blank}c=2\n")), Vec::<String>::new());
+    }
+    assert_eq!(problems(Format::Properties, "a 1\na\t2\n").len(), 1);
+}
+
+#[test]
 fn toml_reports_every_mistake() {
     let text = "[a]\nx = 1\nx = 2\ny = \n[a]\nz = tru\n";
     let found = problems(Format::Toml, text);

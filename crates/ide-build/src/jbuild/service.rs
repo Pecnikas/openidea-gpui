@@ -14,9 +14,10 @@ use crate::jbuild::outputs::{remove_classes, remove_foreign_classes};
 use crate::jbuild::sources::content_stamps;
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult, Severity};
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// A source set that takes longer is logged with what it spent the time on.
@@ -34,7 +35,7 @@ impl JavaBuildService {
     }
 
     pub(crate) fn lock(&self, dir: &Path) -> Arc<Mutex<()>> {
-        self.locks.lock().unwrap().entry(dir.to_path_buf()).or_default().clone()
+        self.locks.lock().entry(dir.to_path_buf()).or_default().clone()
     }
 
     /// Compiles what changed in one source set (see [`incremental`]).

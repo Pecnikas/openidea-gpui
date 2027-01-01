@@ -9,8 +9,6 @@ use ide_core::Severity;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-// ---------------------------------------------------------------- reading the output
-
 /// What earlier lines of the output say about the next ones.
 #[derive(Default)]
 pub(in crate::compile) struct Output {
@@ -262,8 +260,6 @@ pub(in crate::compile) fn compiler_line(line: &str) -> Option<RawMessage> {
 pub(in crate::compile) fn is_noise(m: &RawMessage) -> bool {
     m.text.is_empty() || m.text == "Validation failed, exiting"
 }
-
-// ---------------------------------------------------------------- finding the source
 
 #[derive(Clone, Debug, PartialEq)]
 struct Module {
@@ -618,8 +614,6 @@ impl AndroidSources {
         }
     }
 }
-
-// ---------------------------------------------------------------- KAPT stubs
 
 /// Where the declaration at line `line` (1-based) of a KAPT stub is in Kotlin: the file and the
 /// 1-based line and UTF-16 column. KAPT writes the positions next to the stub, in
