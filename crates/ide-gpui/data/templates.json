@@ -135,7 +135,13 @@
   {
    "abbrev": "match",
    "description": "match expression",
-   "body": "match $EXPR$ {\n\t$PAT$ => $END$,\n}",
+   "body": "match $EXPR$ {\n\t$PAT$ => {$END$},\n}",
+   "variables": [
+    {
+     "name": "PAT",
+     "defaultValue": "\"_\""
+    }
+   ],
    "id": "rust.match",
    "group": "Rust",
    "contexts": [
@@ -4440,7 +4446,13 @@
   {
    "key": "match",
    "description": "match expr",
-   "body": "match $EXPR$ {\n\t$PAT$ => $END$,\n}",
+   "body": "match $EXPR$ {\n\t$PAT$ => {$END$},\n}",
+   "variables": [
+    {
+     "name": "PAT",
+     "defaultValue": "\"_\""
+    }
+   ],
    "statement": true,
    "id": "rust.match",
    "langs": [
