@@ -20,7 +20,7 @@ const SLOW: Duration = Duration::from_secs(900);
 fn has_xcode() -> bool {
     let found = std::process::Command::new("xcodebuild").arg("-version").output().is_ok_and(|o| o.status.success());
     if !found {
-        common::skipped("Xcode is not installed on this machine");
+        common::skipped("xcode", "Xcode is not installed on this machine");
     }
     found
 }
@@ -30,7 +30,7 @@ fn has_iphone_simulator() -> bool {
     let list = out.ok().and_then(|o| ide_run::simulator::parse_list(&String::from_utf8_lossy(&o.stdout)).ok());
     let found = list.is_some_and(|l| l.iter().any(|d| !d.physical && d.name.starts_with("iPhone")));
     if !found {
-        common::skipped("no iPhone simulator is available on this machine");
+        common::skipped("iphone-simulator", "no iPhone simulator is available on this machine");
     }
     found
 }

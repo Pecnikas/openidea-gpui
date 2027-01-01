@@ -45,10 +45,10 @@ ide-lsp real_servers java_analyzer_resolves_project_structure_libraries # the im
 # Not tried in an image yet
 ide-db jdbc duck_lake_creates_only_explicitly_and_reopens_read_only # downloads the DuckLake extension
 ide-host outer_ignore_random every_way_to_find_a_file_agrees_with_git_in_many_projects # several minutes of random projects
-ide-host yaml_e2e openapi_schema_by_content # downloads from schemastore.org and spec.openapis.org
-ide-scaffold scaffold_smoke astro # not tried: the image web has Node
-ide-scaffold scaffold_smoke gleam # not tried: the images misc and web have Gleam
-ide-scaffold scaffold_smoke gleam_javascript # not tried: the image web has Gleam and Node
+ide-host yaml_e2e openapi_schema_by_content # downloads from spec.openapis.org, closed where it was tried; the image web has the rest
+ide-scaffold scaffold_smoke astro # downloads its template from GitHub, closed where it was tried; the image web has the rest
+ide-scaffold scaffold_smoke gleam # downloads from repo.hex.pm, closed where it was tried; the image web has the rest
+ide-scaffold scaffold_smoke gleam_javascript # downloads from repo.hex.pm, closed where it was tried; the image web has the rest
 ide-scaffold scaffold_smoke micronaut # downloads from launch.micronaut.io
 ide-scaffold scaffold_smoke phoenix # not tried: the image misc has Elixir
 ide-scaffold scaffold_smoke quarkus # downloads from code.quarkus.io

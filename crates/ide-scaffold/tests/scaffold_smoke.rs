@@ -124,6 +124,24 @@ smoke! {
     openidea_plugin_language: "openidea-plugin", [("template", "language"), ("id", "acme.smoke")], ["openidea-plugin", "check", "."];
 }
 
+/// `bundle gem` takes the author from Git's settings, and writes placeholders without them.
+#[test]
+#[ignore = "creates a real project and builds it with its toolchain"]
+fn ruby_gems_without_a_git_user() {
+    let config = tempfile::NamedTempFile::new().unwrap();
+    for gem in ["ruby_gem_rspec", "ruby_gem_minitest"] {
+        // The environment of the generator's commands is this process's.
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args([gem, "--exact", "--ignored"]).env("GIT_CONFIG_GLOBAL", config.path());
+        for name in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"] {
+            command.env_remove(name);
+        }
+        let out = command.env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{gem}: {said}");
+    }
+}
+
 /// What `argv` prints in `dir`; panics when it fails.
 fn output(dir: &Path, argv: &[&str]) -> String {
     let out = Command::new(argv[0]).args(&argv[1..]).current_dir(dir).output().unwrap();
