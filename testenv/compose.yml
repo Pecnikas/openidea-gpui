@@ -66,6 +66,19 @@ services:
       <<: *health
       test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S", "127.0.0.1", "-U", "sa", "-P", "Testenv-1", "-b", "-Q", "SELECT 1"]
 
+  # 21c is the last release that knows the 10G password verifier of testenv10g.
+  oracle:
+    <<: *disposable
+    image: gvenzl/oracle-xe:21.3.0-slim
+    container_name: testenv-oracle
+    environment: { ORACLE_PASSWORD: testenv, APP_USER: testenv, APP_USER_PASSWORD: testenv }
+    configs: [{ source: oracle-users, target: /container-entrypoint-initdb.d/users.sql }]
+    ports: ["127.0.0.1:11521:1521"]
+    healthcheck:
+      <<: *health
+      start_period: 180s
+      test: ["CMD-SHELL", "echo exit | sqlplus -L -s testenv/testenv@127.0.0.1/XEPDB1 && test -e /tmp/users-created"]
+
   clickhouse:
     <<: *disposable
     # An LTS release. In 25.8 SHOW CREATE TABLE does not find the temporary table of
@@ -160,6 +173,12 @@ volumes:
   certs:
 
 configs:
+  oracle-users:
+    content: |
+      alter session set container = XEPDB1;
+      create user testenv10g identified by values '0123456789ABCDEF';
+      grant create session to testenv10g;
+      host touch /tmp/users-created
   pgbouncer:
     content: |
       [databases]
