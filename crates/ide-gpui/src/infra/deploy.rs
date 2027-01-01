@@ -15,7 +15,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_core::error::ErrorKind;
+use ide_core::error::{ErrorData, ErrorKind};
 use ide_core::event::DeploymentConflict;
 use ide_core::remote_settings::{
     DeploymentGroup, DeploymentMapping, DeploymentServer, DeploymentSettings, DeploymentType, SshAuth, SshConfiguration,
@@ -111,25 +111,13 @@ pub enum Remedy {
 }
 
 /// What the user can do about a failed connection (`model.ts` `sshRemedy`).
-pub fn remedy(kind: ErrorKind, message: &str, auth: SshAuth) -> Option<Remedy> {
-    if message.starts_with("Unknown SSH host key") {
-        return Some(Remedy::TrustHostKey);
+pub fn remedy(error: &IdeError, auth: SshAuth) -> Option<Remedy> {
+    match error.data {
+        Some(ErrorData::UnknownSshHostKey) => Some(Remedy::TrustHostKey),
+        // What the agent and the identity files of OpenSSH offer is not a password to type again.
+        Some(ErrorData::Credential { rejected }) if !rejected || auth != SshAuth::OpenSsh => Some(Remedy::Secret),
+        _ => None,
     }
-    if kind != ErrorKind::PermissionDenied || (message.starts_with("SSH host key ") && message.contains("has changed"))
-    {
-        return None;
-    }
-    let asks = ["SSH password required", "SSH key passphrase required", "cannot decrypt SSH key"];
-    if asks.iter().any(|p| message.starts_with(p))
-        || message.starts_with("FTP password required")
-        || message.starts_with("FTP authentication failed")
-    {
-        return Some(Remedy::Secret);
-    }
-    if message.starts_with("SSH authentication failed") && auth != SshAuth::OpenSsh {
-        return Some(Remedy::Secret);
-    }
-    None
 }
 
 /// The default choice of Sync with Deployed for a file (`model.ts` `defaultSyncAction`).
@@ -1869,17 +1857,17 @@ mod tests {
     use core::prelude::v1::test;
 
     #[test]
-    fn remedies_follow_the_error_text() {
-        let denied = ErrorKind::PermissionDenied;
-        assert_eq!(
-            remedy(ErrorKind::Internal, "Unknown SSH host key for x", SshAuth::Password),
-            Some(Remedy::TrustHostKey)
-        );
-        assert_eq!(remedy(denied, "SSH password required for deploy@h", SshAuth::Password), Some(Remedy::Secret));
-        assert_eq!(remedy(denied, "SSH authentication failed for deploy@h", SshAuth::Password), Some(Remedy::Secret));
-        assert_eq!(remedy(denied, "SSH authentication failed for deploy@h", SshAuth::OpenSsh), None);
-        assert_eq!(remedy(denied, "SSH host key for h has changed", SshAuth::Password), None);
-        assert_eq!(remedy(ErrorKind::Internal, "SSH authentication failed", SshAuth::Password), None);
+    fn remedies_follow_what_the_error_is_about() {
+        // The text says nothing here: it may be translated, and a server's own words may be in it.
+        let error = |data| IdeError::new(ErrorKind::PermissionDenied, "Unknown SSH host key").with_data(data);
+        let credential = |rejected| error(ErrorData::Credential { rejected });
+        assert_eq!(remedy(&error(ErrorData::UnknownSshHostKey), SshAuth::OpenSsh), Some(Remedy::TrustHostKey));
+        for auth in [SshAuth::Password, SshAuth::KeyPair, SshAuth::OpenSsh] {
+            assert_eq!(remedy(&credential(false), auth), Some(Remedy::Secret));
+            assert_eq!(remedy(&credential(true), auth), (auth != SshAuth::OpenSsh).then_some(Remedy::Secret));
+            // A changed host key, a folder the user may not write.
+            assert_eq!(remedy(&IdeError::new(ErrorKind::PermissionDenied, "Unknown SSH host key"), auth), None);
+        }
     }
 
     #[test]

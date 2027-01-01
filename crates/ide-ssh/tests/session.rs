@@ -2,7 +2,7 @@
 //! reply) and forwards `direct-tcpip` channels to a local echo server.
 
 use ide_core::IdeError;
-use ide_core::error::ErrorKind;
+use ide_core::error::{ErrorData, ErrorKind};
 use ide_core::proxy_settings::ProxyKind;
 use ide_core::remote_settings::{SshAuth, SshConfiguration, SshProxy, SshProxyKind};
 use ide_ssh::session::{KeyPassphrases, PromptAnswer};
@@ -259,14 +259,16 @@ async fn unknown_host_key_must_be_trusted_and_changed_key_is_refused() {
     };
     assert!(k.fingerprint().starts_with("ssh-ed25519 SHA256:"), "{}", k.fingerprint());
     assert!(k.error().message.starts_with("Unknown SSH host key for 127.0.0.1:"));
+    assert_eq!(k.error().data, Some(ErrorData::UnknownSshHostKey));
     k.trust(&env.files.known_hosts).unwrap();
     assert!(env.connect(&target, Some("secret")).await.is_ok());
 
     // Another key recorded for the same host: refused, never offered for trust.
     let other = key("client", None).public_key().to_openssh().unwrap();
     std::fs::write(&env.files.known_hosts, format!("[127.0.0.1]:{} {other}\n", env.ssh_port)).unwrap();
-    let msg = denied(env.connect(&target, Some("secret")).await);
-    assert!(msg.contains("has changed"), "{msg}");
+    let Err(ConnectError::Other(changed)) = env.connect(&target, Some("secret")).await else { panic!("refused") };
+    assert!(changed.message.contains("has changed"), "{}", changed.message);
+    assert_eq!((changed.kind, changed.data), (ErrorKind::PermissionDenied, None), "no password helps");
 }
 
 #[tokio::test]
@@ -281,6 +283,10 @@ async fn password_authentication_and_forwarding() {
 
     assert!(denied(env.connect(&target, None).await).starts_with("SSH password required"));
     assert!(denied(env.connect(&target, Some("wrong")).await).starts_with("SSH authentication failed"));
+    for (secret, rejected) in [(None, false), (Some("wrong"), true)] {
+        let Err(ConnectError::Other(e)) = env.connect(&target, secret).await else { panic!("expected an error") };
+        assert_eq!(e.data, Some(ErrorData::Credential { rejected }));
+    }
 
     let closed = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
     let Err(e) = Tunnel::open(session, "127.0.0.1", closed).await else { panic!("expected an error") };
