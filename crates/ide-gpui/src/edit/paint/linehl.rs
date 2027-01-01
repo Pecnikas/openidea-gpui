@@ -132,11 +132,13 @@ fn run(rest: &str, is: impl Fn(char) -> bool) -> usize {
 /// `[extension]` and `[type.googleapis.com/Any]` names, and identifier values (enums, `true`).
 pub(crate) fn textproto(text: &str) -> Parts {
     static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^-?(?:0[xX][0-9a-fA-F]+|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fF]?)").unwrap()
+        Regex::new(r"^-?(?:0[xX][0-9a-fA-F]+|(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?[fF]?)")
+            .expect("a valid pattern")
     });
     static ATOM: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)^(?:-?(?:inf|infinity|nan)|true|false|t|f)$").unwrap());
-    static NEGATIVE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i-u)^-\s*(?:inf|infinity|nan)\b").unwrap());
+        LazyLock::new(|| Regex::new(r"(?i)^(?:-?(?:inf|infinity|nan)|true|false|t|f)$").expect("a valid pattern"));
+    static NEGATIVE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i-u)^-\s*(?:inf|infinity|nan)\b").expect("a valid pattern"));
     let word = |rest: &str| match rest.starts_with(|c: char| c.is_ascii_digit()) {
         true => 0,
         false => run(rest, |c| c.is_ascii_alphanumeric() || c == '_'),
@@ -294,17 +296,19 @@ impl AsciiDoc {
     fn whole_line(&mut self, line: &str) -> Option<&'static str> {
         /// Block attributes (`[source,java]`) or an anchor (`[[id]]`): they end a paragraph.
         static ATTRIBUTES: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r#"^\[(?:[\p{L}\p{N}_.#%{,"'].*|\[.*\])?\]$"#).unwrap());
+            LazyLock::new(|| Regex::new(r#"^\[(?:[\p{L}\p{N}_.#%{,"'].*|\[.*\])?\]$"#).expect("a valid pattern"));
         /// A block title (`.Title`) or a block macro.
-        static ONE_LINE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^(?:\.\.?[^\s.].*|(?:image|video|audio|toc)::.*\])$").unwrap());
+        static ONE_LINE: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(r"^(?:\.\.?[^\s.].*|(?:image|video|audio|toc)::.*\])$").expect("a valid pattern")
+        });
         /// Lines the preprocessor takes out before blocks are read.
         static DIRECTIVE: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^(?:ifn?def|ifeval|endif|include)::").unwrap());
-        static ENTRY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^:!?[A-Za-z0-9_-]+!?:").unwrap());
+            LazyLock::new(|| Regex::new(r"^(?:ifn?def|ifeval|endif|include)::").expect("a valid pattern"));
+        static ENTRY: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"^:!?[A-Za-z0-9_-]+!?:").expect("a valid pattern"));
         /// An item of any list, also `term::` and `<1>`.
         static ITEM: LazyLock<Regex> = LazyLock::new(|| {
-            Regex::new(r"^(?:\s*(?:\*+|-|•|\.+|[0-9]+\.|[A-Za-z]\.|[ivxIVX]+\))\s+\S|<(?:[0-9]+|\.)>\s+\S|\s*[^\s/].*?(?::{2,4}|;;)(?:\s|$))").unwrap()
+            Regex::new(r"^(?:\s*(?:\*+|-|•|\.+|[0-9]+\.|[A-Za-z]\.|[ivxIVX]+\))\s+\S|<(?:[0-9]+|\.)>\s+\S|\s*[^\s/].*?(?::{2,4}|;;)(?:\s|$))").expect("a valid pattern")
         });
         let line = line.trim_end();
         if let Some(open) = &self.verbatim {
@@ -419,8 +423,9 @@ fn asciidoc_inline(line: &str, start: usize, out: &mut Out) {
             Inline {
                 mark,
                 name,
-                double: Fancy::new(&format!("^{m}{m}.+?{m}{m}")).unwrap(),
-                single: Fancy::new(&format!(r"^{m}(?:\S|\S.*?\S){m}(?![\p{{L}}\p{{N}}_{not_before}])")).unwrap(),
+                double: Fancy::new(&format!("^{m}{m}.+?{m}{m}")).expect("a valid pattern"),
+                single: Fancy::new(&format!(r"^{m}(?:\S|\S.*?\S){m}(?![\p{{L}}\p{{N}}_{not_before}])"))
+                    .expect("a valid pattern"),
                 not_after,
             }
         };
@@ -432,11 +437,11 @@ fn asciidoc_inline(line: &str, start: usize, out: &mut Out) {
     });
     /// The start of an item whose marker could be read as formatting, with the box of a checklist item (`* [*] done`).
     static MARKER: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\s*(?:\*+|-|\.+|[0-9]+\.)\s+(?:\[[ x*]\]\s+)?").unwrap());
-    static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^https?://[^\s\[\]<>]+").unwrap());
+        LazyLock::new(|| Regex::new(r"^\s*(?:\*+|-|\.+|[0-9]+\.)\s+(?:\[[ x*]\]\s+)?").expect("a valid pattern"));
+    static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^https?://[^\s\[\]<>]+").expect("a valid pattern"));
     /// A curved quote: `"\`text\`"` or `'\`text\`'`.
     static CURVED: LazyLock<Fancy> =
-        LazyLock::new(|| Fancy::new(r#"^(["'])`(?:\S|\S.*?\S)`\1(?![\p{L}\p{N}_])"#).unwrap());
+        LazyLock::new(|| Fancy::new(r#"^(["'])`(?:\S|\S.*?\S)`\1(?![\p{L}\p{N}_])"#).expect("a valid pattern"));
     let length = |regex: &Fancy, rest: &str| regex.find(rest).ok().flatten().map(|m| m.end());
 
     let mut at = MARKER.find(line).filter(|m| m.end() < line.len()).map_or(0, |m| m.end());
@@ -507,8 +512,8 @@ fn table_row(row: &str, start: usize, name: &'static str, out: &mut Out) {
 
 /// The strings and `<placeholders>` of a step or an outline's title, from `start`.
 fn step_text(text: &str, start: usize, out: &mut Out) {
-    static PARTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<[^<>]+>|"[^"]*"?"#).unwrap());
-    static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new("<[^<>]+>").unwrap());
+    static PARTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"<[^<>]+>|"[^"]*"?"#).expect("a valid pattern"));
+    static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new("<[^<>]+>").expect("a valid pattern"));
     let mut at = 0;
     for part in PARTS.find_iter(text) {
         out.put(start + at..start + part.start(), "");

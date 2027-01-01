@@ -2,7 +2,10 @@
 //! (your version, the editable result, their version) as `MergeEditor.tsx`. Applying writes the result and
 //! marks the file resolved.
 
-use super::mergesync::Scrolls;
+pub(super) mod imports;
+pub(super) mod scroll;
+pub(super) mod words;
+
 use super::{Git, RepoState};
 use crate::edit::actions::{Out, Sel};
 use crate::edit::indent::Indent;
@@ -24,6 +27,7 @@ use ide_host::ops::doc;
 use ide_host::ops::lsp::lsp_format_text;
 use ide_host::ops::vcs::commands as vcs;
 use ide_vcs::{ChangeKind, ConflictSide, MergeVersions};
+use scroll::Scrolls;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -487,7 +491,7 @@ impl ConflictsDialog {
                             }
                         };
                         let start = match java && this.resolve_imports {
-                            true => super::javaimports::resolve(&start).unwrap_or(start),
+                            true => imports::resolve(&start).unwrap_or(start),
                             false => start,
                         };
                         let lang = language_of(&path);
@@ -619,7 +623,7 @@ impl ConflictsDialog {
     pub fn resolve_simple(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.notice = None;
         let text = self.text(cx);
-        if let Some(next) = super::mergewords::resolve(&text, &self.blocks(&text)) {
+        if let Some(next) = words::resolve(&text, &self.blocks(&text)) {
             self.replace(&next, window, cx);
         }
     }
@@ -729,7 +733,7 @@ impl ConflictsDialog {
             return cx.notify();
         }
         let text = self.text(cx);
-        if let Some(next) = super::javaimports::organize(&text, &self.blocks(&text)) {
+        if let Some(next) = imports::organize(&text, &self.blocks(&text)) {
             self.replace(&next, window, cx);
         }
         let notice = "Unused imports can be removed only after the result is applied.";
@@ -745,7 +749,7 @@ impl ConflictsDialog {
     pub fn set_resolve_imports(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.resolve_imports = on;
         crate::app::session::ui_store(&self.git.read(cx).backend().dirs.data, RESOLVE_IMPORTS, &on);
-        let next = on.then(|| super::javaimports::resolve(&self.text(cx))).flatten();
+        let next = on.then(|| imports::resolve(&self.text(cx))).flatten();
         if let (Some(next), true) = (next, self.loaded.as_ref().is_some_and(|l| l.java)) {
             self.replace(&next, window, cx);
         }
@@ -1106,7 +1110,7 @@ impl Render for ConflictsDialog {
         let simple = self
             .loaded
             .as_mut()
-            .is_some_and(|l| *l.simple.get_or_insert_with(|| super::mergewords::resolve(&text, &blocks).is_some()));
+            .is_some_and(|l| *l.simple.get_or_insert_with(|| words::resolve(&text, &blocks).is_some()));
         let ranges: Vec<_> = blocks.iter().map(|b| b.from..b.to).collect();
         if let Some(l) = self.loaded.as_mut().filter(|l| l.tinted != ranges) {
             let color = p.vcs_conflict.opacity(0.2);

@@ -569,9 +569,10 @@ fn scan_artifacts_any_group(repo: &Path, typed: &str, budget: &mut u32) -> Vec<P
                 // Budget ran out mid-artifact: discard partial version scan so we never backfill a stale version.
                 break;
             }
-            if !versions.is_empty() {
-                let artifact = parts.last().unwrap().clone();
-                let group = parts[..parts.len() - 1].join(".");
+            if !versions.is_empty()
+                && let Some((artifact, group)) = parts.split_last()
+            {
+                let (artifact, group) = (artifact.clone(), group.join("."));
                 let version = versions.into_iter().max_by(|a, b| compare_versions(a, b));
                 out.push(PomCompletionOption {
                     label: artifact,

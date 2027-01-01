@@ -315,7 +315,7 @@ impl DbManager {
         }
         let rows = match pool {
             Pool::Jdbc(p) => p.metadata(&["schemas"]).await?,
-            _ => pool.rows(sql::schemas(pool.driver(), system), MAX_META_ROWS).await?,
+            _ => pool.rows(sql::schemas(pool.driver(), system)?, MAX_META_ROWS).await?,
         };
         Ok(rows.into_iter().filter_map(|r| r.into_iter().next().flatten()).collect())
     }
@@ -353,7 +353,7 @@ impl DbManager {
         }
         let rows = match pool {
             Pool::Jdbc(p) => p.metadata(&["tables", schema]).await?,
-            _ => pool.rows(&sql::tables(pool.driver(), schema), MAX_META_ROWS).await?,
+            _ => pool.rows(&sql::tables(pool.driver(), schema)?, MAX_META_ROWS).await?,
         };
         Ok(rows
             .into_iter()
@@ -450,7 +450,7 @@ impl DbManager {
                 Some(catalog) => p.metadata(&["columns", schema, table, catalog]).await?,
                 None => p.metadata(&["columns", schema, table]).await?,
             },
-            _ => pool.rows(&sql::columns(driver, schema, table), MAX_META_ROWS).await?,
+            _ => pool.rows(&sql::columns(driver, schema, table)?, MAX_META_ROWS).await?,
         };
         let columns = rows
             .into_iter()
@@ -477,9 +477,9 @@ impl DbManager {
         type Rows = Vec<Vec<Option<String>>>;
         let keys = !matches!(driver, DbDriver::Clickhouse | DbDriver::Snowflake);
         let (index_q, fk_q, trigger_q) = (
-            sql::indexes(driver, schema, table),
-            sql::table_foreign_keys(driver, schema, table),
-            sql::triggers(driver, schema, table),
+            sql::indexes(driver, schema, table)?,
+            sql::table_foreign_keys(driver, schema, table)?,
+            sql::triggers(driver, schema, table)?,
         );
         let (index_rows, fk_rows, trigger_rows, comment_rows, property_rows) = futures::join!(
             pool.rows(&index_q, MAX_META_ROWS),
@@ -544,7 +544,7 @@ impl DbManager {
         // SQLite keys that reference the primary key implicitly: look it up.
         for k in foreign_keys.iter_mut().filter(|k| k.ref_columns.is_empty()) {
             k.ref_columns = pool
-                .rows(&sql::columns(driver, &k.ref_schema, &k.ref_table), MAX_META_ROWS)
+                .rows(&sql::columns(driver, &k.ref_schema, &k.ref_table)?, MAX_META_ROWS)
                 .await?
                 .into_iter()
                 .filter(|r| flag(&r.get(4).cloned().flatten()))

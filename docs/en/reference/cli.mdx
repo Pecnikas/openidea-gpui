@@ -16,6 +16,7 @@ description: "Open projects and files, compare files and print the version with 
 ```sh
 openidea-gpui .                            # open the current folder as a project
 openidea-gpui ~/shop src/main.rs           # a project and a file
+openidea-gpui src/main.rs:12:5             # a file at line 12, column 5
 openidea-gpui --new-window notes.md        # the file in a window of its own
 openidea-gpui                              # start the app
 ```
@@ -24,7 +25,7 @@ openidea-gpui                              # start the app
 - A file opens as a tab in the window of a folder given before it that contains it. Otherwise it opens with the Git repository around it, or with its folder.
 - `--new-window` opens the files in windows of their own. Folders open as usual.
 - Relative paths resolve against the current directory.
-- There is no way to give a line or column.
+- `<path>:<line>` and `<path>:<line>:<column>`, as compilers print them, put the caret there, unless a file has that whole name.
 
 On macOS and Linux, a second start hands its arguments to the running app and returns. A folder that is open already comes to the front, and a file goes to the window that contains it. Without arguments the app comes to the front. Set `OPENIDEA_GPUI_NEW_INSTANCE=1` to start a separate process. On Windows every start is a process of its own.
 
@@ -39,11 +40,25 @@ openidea-gpui diff left.txt original.txt right.txt   # the original in the middl
 
 ## Options
 
+<ParamField path="--file <path>">
+  A file to open. A relative path is taken from the first folder given with it, else from the current directory. The file must exist.
+</ParamField>
+
+<ParamField path="--line <n>, --column <n>">
+  Where to put the caret in the file of `--file`, counted from 1. Zero and below mean "unknown": the file opens without a position. Unity and Godot call the app this way; see [Unity](/en/languages/unity).
+</ParamField>
+
+<ParamField path="--new-window">Open the files in windows of their own.</ParamField>
+
+<ParamField path="-h, --help">Print the usage. It must be the only argument.</ParamField>
+
 <ParamField path="-V, --version">Print the version and the build. It must be the only argument.</ParamField>
 
 <ParamField path="--mcp-stdio [--project <path>]">
   Connect an agent to the running app over standard input and output. See [MCP](/en/guide/mcp).
 </ParamField>
+
+`--name=value` works too. An unknown option, a missing value or a missing file of `--file` prints an error with the usage and exits with `2`.
 
 ## Environment
 

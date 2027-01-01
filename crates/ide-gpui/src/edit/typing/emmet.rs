@@ -131,7 +131,7 @@ fn stylesheet(language: &str) -> Option<&'static str> {
 }
 
 pub fn applies(language: &str) -> bool {
-    is_markup(language) || crate::lang::web::jsxtags::is_jsx(language) || stylesheet(language).is_some()
+    is_markup(language) || ide_edit::jsxtags::is_jsx(language) || stylesheet(language).is_some()
 }
 
 /// The text before the caret that is scanned.
@@ -143,7 +143,8 @@ fn last(text: &str, re: &Regex) -> Option<usize> {
 
 /// The attributes and the text after an unclosed `<tag …>` in `before`, for `opening` and `closing` of that tag.
 fn open_region<'t>(before: &'t str, opening: &Regex, closing: &Regex) -> Option<(&'t str, &'t str)> {
-    static HEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^<\w+\b((?:[^>"']|"[^"]*"|'[^']*')*)>"#).unwrap());
+    static HEAD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"^<\w+\b((?:[^>"']|"[^"]*"|'[^']*')*)>"#).expect("a valid pattern"));
     let open = last(before, opening)?;
     if last(before, closing).is_some_and(|close| close > open) {
         return None;
@@ -154,7 +155,7 @@ fn open_region<'t>(before: &'t str, opening: &Regex, closing: &Regex) -> Option<
 
 /// Inside a rule, not in a comment.
 fn in_rule(before: &str) -> bool {
-    static STRING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"\n]*"|'[^'\n]*'"#).unwrap());
+    static STRING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""[^"\n]*"|'[^'\n]*'"#).expect("a valid pattern"));
     if before.rfind("/*") > before.rfind("*/") {
         return false;
     }
@@ -169,9 +170,11 @@ fn in_rule(before: &str) -> bool {
 /// The syntax at the end of `before`, the text up to the caret; not for JSX, whose code decides it.
 pub fn syntax_at(language: &str, before: &str) -> Option<Syntax> {
     static TAGS: LazyLock<[Regex; 4]> = LazyLock::new(|| {
-        [r"(?i)<script\b", r"(?i)</script\b", r"(?i)<style\b", r"(?i)</style\b"].map(|r| Regex::new(r).unwrap())
+        [r"(?i)<script\b", r"(?i)</script\b", r"(?i)<style\b", r"(?i)</style\b"]
+            .map(|r| Regex::new(r).expect("a valid pattern"))
     });
-    static LANG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\blang\s*=\s*["']?(\w+)"#).unwrap());
+    static LANG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)\blang\s*=\s*["']?(\w+)"#).expect("a valid pattern"));
     let from = (before.len().saturating_sub(CONTEXT)..).find(|i| before.is_char_boundary(*i)).unwrap_or(0);
     let text = &before[from..];
     if language == "sass" {
@@ -212,7 +215,8 @@ const HTML_TAGS: &str = " a article aside b blockquote br button canvas code dd 
 /// Whether the abbreviation at `at` is among the children of a JSX element, or the value of a `return` or an arrow
 /// function when it reads as markup.
 fn is_jsx_place(language: &str, text: &str, at: Range<usize>) -> bool {
-    static VALUE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\breturn|=>)\s*\(?\s*$").unwrap());
+    static VALUE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?:\breturn|=>)\s*\(?\s*$").expect("a valid pattern"));
     let abbr = &text[at.clone()];
     // The operators of the abbreviation are no JSX: the code is read with a word in its place.
     let code = format!("{}{}{}", &text[..at.start], "x".repeat(abbr.len()), &text[at.end..]);
@@ -253,7 +257,7 @@ pub fn expand(language: &str, text: &str, at: usize, options: &Options) -> Optio
     if text[start..at].trim().is_empty() {
         return None;
     }
-    let jsx = crate::lang::web::jsxtags::is_jsx(language);
+    let jsx = ide_edit::jsxtags::is_jsx(language);
     let syntax = if jsx { Syntax::Markup("jsx") } else { syntax_at(language, &text[..at])? };
     let (kind, name) = match syntax {
         Syntax::Markup(name) => ("markup", name),

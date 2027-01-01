@@ -1,4 +1,5 @@
 mod catalog;
+mod permissions;
 mod session;
 mod task_complete;
 mod title;

@@ -14,10 +14,11 @@ use gpui_kit::component::input::{CodeActionProvider, EditorState, Rope};
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, IdeResult, Location, Severity};
 use ide_host::{Host, ops};
+use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use steps::{Definition, Step};
 pub(crate) use steps::{Section, words_of};
@@ -54,7 +55,7 @@ pub struct Index(Arc<Mutex<Held>>);
 impl Index {
     async fn sources(&self, host: &Arc<Host>, window: &Arc<str>) -> IdeResult<Arc<Sources>> {
         let changes = {
-            let held = self.0.lock().unwrap();
+            let held = self.0.lock();
             if let Some(sources) = &held.sources {
                 return Ok(sources.clone());
             }
@@ -77,7 +78,7 @@ impl Index {
             Ok::<_, ide_core::IdeError>(Arc::new(out))
         });
         let found = scan.await.map_err(|e| ide_core::IdeError::internal(e.to_string()))??;
-        let mut held = self.0.lock().unwrap();
+        let mut held = self.0.lock();
         if held.changes == changes {
             held.sources = Some(found.clone());
         }
@@ -85,13 +86,13 @@ impl Index {
     }
 
     fn forget(&self) {
-        let mut held = self.0.lock().unwrap();
+        let mut held = self.0.lock();
         held.changes += 1;
         held.sources = None;
     }
 
     fn knows(&self, paths: &[PathBuf]) -> bool {
-        let held = self.0.lock().unwrap();
+        let held = self.0.lock();
         held.sources.as_ref().is_some_and(|s| {
             let known: HashSet<&Path> = s.definitions.iter().map(|d| d.path.as_path()).collect();
             paths.iter().any(|p| known.contains(p.as_path()))
@@ -99,7 +100,7 @@ impl Index {
     }
 
     fn is_empty(&self) -> bool {
-        self.0.lock().unwrap().sources.is_none()
+        self.0.lock().sources.is_none()
     }
 }
 

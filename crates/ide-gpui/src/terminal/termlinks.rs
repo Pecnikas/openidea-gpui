@@ -12,7 +12,7 @@ const MAX_MESSAGE_LINES: usize = 60;
 
 macro_rules! regex {
     ($name:ident, $re:expr) => {
-        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).unwrap());
+        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).expect("a valid pattern"));
     };
 }
 
@@ -189,7 +189,7 @@ pub fn located(text: &str, links: &[Link]) -> Vec<Link> {
         }
     };
     for m in QUOTED.captures_iter(text) {
-        let inner = m.get(1).or(m.get(2)).or(m.get(3)).unwrap();
+        let Some(inner) = m.get(1).or(m.get(2)).or(m.get(3)) else { continue };
         let trimmed = inner.as_str().trim();
         let start = inner.start() + (inner.len() - inner.as_str().trim_start().len());
         located_in(start, start + trimmed.len(), true);
