@@ -1133,6 +1133,29 @@ async fn gdb_attach_keeps_the_normal_configuration_order() {
     h.manager.stop(id).await.unwrap();
 }
 
+/// What lldb-dap of Swift 6.4 gives at a stop on `#expect`: the frame has the disassembly for its source, and the
+/// line is one of that text. The file of the breakpoint that was hit must not get it.
+#[tokio::test]
+async fn a_line_of_lldb_s_disassembly_is_not_put_in_the_source_file() {
+    let frame = json!({
+        "id": 10, "name": "TallySuite.singlePrice()", "line": 8, "column": 1, "presentationHint": "normal",
+        "instructionPointerReference": "0x1000",
+        "source": {
+            "name": "TallyTests`TallyTests.TallySuite.singlePrice() -> ()",
+            "path": "/p/.build/out/Products/Debug/TallyTests.xctest/Contents/MacOS/TallyTests`TallyTests.TallySuite.singlePrice() -> ()",
+            "presentationHint": "deemphasize", "sourceReference": 1,
+        },
+    });
+    let h = harness(Script { library_frame: Some(frame), ..Script::default() });
+    let file = PathBuf::from("/p/Tests/TallyTests/TallySwiftTests.swift");
+    h.manager.set_breakpoints(&h.owner.key, file, vec![bp(11)]).await.unwrap();
+    let id = h.start(LaunchConfig { adapter: "codelldb".into(), ..config() }).await.unwrap();
+    h.wait_event(|e| matches!(e, DebugEvent::Stopped { .. })).await;
+    let frames = h.manager.stack_trace(id, 1).await.unwrap();
+    assert_eq!(frames[0].path, None);
+    assert_eq!(frames[0].presentation_hint.as_deref(), Some("normal"));
+}
+
 /// A new launch waits for the program of an ended session, but never for one the user started.
 #[tokio::test]
 async fn only_a_launched_program_counts_as_ending_after_its_session() {

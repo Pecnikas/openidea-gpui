@@ -1,0 +1,3 @@
+# css in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+stylelint-app/src/app.css	  color: #ffffff;	#ffffff	CSS.COLOR	#56a8f5	?	

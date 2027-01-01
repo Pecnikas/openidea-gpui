@@ -82,6 +82,24 @@ pub(super) fn on_r_exit(dir: PathBuf, prefix: String, plots: SharedSink, run: Sh
     })
 }
 
+/// The same for a Python run started at `since` (nanoseconds since 1970): the names of its figures
+/// begin with the time they were saved.
+pub(super) fn on_python_exit(dir: PathBuf, since: u128, plots: SharedSink, run: SharedSink) -> SharedSink {
+    Arc::new(move |event| {
+        if matches!(event, IdeEvent::RunExited { .. }) {
+            for path in completed_pages(&dir, "").into_iter().filter(|path| saved_since(path, since)) {
+                plots.emit(IdeEvent::PlotAdded { path: path.to_string_lossy().into_owned() });
+            }
+        }
+        run.emit(event);
+    })
+}
+
+fn saved_since(path: &Path, since: u128) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    name.split('-').next().and_then(|time| time.parse().ok()).is_some_and(|time: u128| time >= since)
+}
+
 fn completed_pages(dir: &Path, prefix: &str) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut pages: Vec<_> = entries
@@ -161,6 +179,29 @@ mod tests {
         std::fs::write(&next, &png).unwrap();
         std::fs::write(&path, png).unwrap();
         assert_eq!(completed_pages(tmp.path(), "r-test-"), [path, next]);
+    }
+
+    #[test]
+    fn figures_the_watcher_missed_are_added_when_a_python_run_ends() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["100-7-0.png", "300-7-1.png", "200-7-0.png", ".400-7-2.png", "r-abc-001.png"] {
+            std::fs::write(tmp.path().join(name), b"png").unwrap();
+        }
+        let events = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let sink = |name: &'static str| -> SharedSink {
+            let events = events.clone();
+            Arc::new(move |event: IdeEvent| {
+                events.lock().push(match event {
+                    IdeEvent::PlotAdded { path } => {
+                        Path::new(&path).file_name().unwrap().to_string_lossy().into_owned()
+                    }
+                    _ => name.to_string(),
+                })
+            })
+        };
+        let run = on_python_exit(tmp.path().into(), 200, sink("other"), sink("exit"));
+        run.emit(IdeEvent::RunExited { run: ide_core::RunId(1), code: Some(0) });
+        assert_eq!(*events.lock(), ["200-7-0.png", "300-7-1.png", "exit"]);
     }
 
     #[cfg(unix)]

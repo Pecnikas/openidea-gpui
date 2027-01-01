@@ -867,6 +867,10 @@ async fn start_inner(
         config.env.insert("OPENIDEA_R_PLOT_PREFIX".into(), prefix.clone());
         sink = super::plots::on_r_exit(plots.dir.clone(), prefix, project.sink.clone(), sink);
     }
+    if is_python && let Some(plots) = &options.plots {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+        sink = super::plots::on_python_exit(plots.dir.clone(), now.as_nanos(), project.sink.clone(), sink);
+    }
     if config.kind == "go" && matches!(config.args.first().map(String::as_str), Some("mod" | "work" | "get")) {
         let previous = sink;
         let root = project.root.clone();

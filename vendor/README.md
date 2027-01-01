@@ -11,13 +11,14 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 
 | `src/input/popovers/completion_menu.rs` | row height from `CompletionMenuOptions::row_height`, 11 rows visible; the selected row is reported to the editor and resolved through `CompletionProvider::resolve_item` | completion popup: web row height, 11 rows, resolve of the selected item (B28) |
 | `src/native_menu/{mod,macos}.rs` | an item shows the key bound to its action (key equivalent and modifiers of the first binding in the focus path; single character keys) | editor context menu shows shortcuts (B39) |
-| `src/highlighter/registry.rs`, `languages/rust/highlights.scm` | highlight names `constant.builtin` (number colour), `function.call`, `function.macro`, `function.method` (default colour); Rust calls are captured as `function.call` | literals and calls coloured as the web (A2, B26) |
+| `src/highlighter/registry.rs`, `languages/rust/highlights.scm` | highlight names `constant.builtin` (colour of `boolean`), `function.call`, `function.macro`, `function.method` (default colour); Rust calls are captured as `function.call` | literals and calls coloured as the web (A2, B26) |
 | `src/highlighter/languages/rust/highlights.scm` | traits, enums and their variants, type parameters, modules, statics, `Self`, `?`, labels, macros named by a path and escape sequences have names of their own | the colours before rust-analyzer answers are those it gives; `escape` was no name of a theme |
 | `Cargo.toml`, `src/highlighter/languages.rs`, `languages/kotlin/highlights.scm` | Kotlin uses tree-sitter-kotlin-ng and a query written for it | both Kotlin crates export `tree_sitter_kotlin`; the linker picked ng, so the sg query did not compile and Kotlin had no colours |
 | `src/highlighter/highlighter.rs` | `SyntaxHighlighter::try_new` | a test sees a query that does not compile (it fell back to plain text silently) |
 | `src/highlighter/highlighter.rs` | `set_injection_finder`, `InjectionFinder`: the application names parts of a text in other languages, also for grammars without an injections query | the string after a `language=` comment is coloured as that language |
 | `src/highlighter/highlighter.rs` | `InjectionFinder::spans`: parts the application colours itself, moved along with edits | pieces of SQL joined with `+` in Go have no keywords in the SQL grammar |
 | `src/highlighter/highlighter.rs` | an injected language that is not found under its name is looked for in lower case | the text of `<<SQL` in Perl, and a Markdown fence with "SQL" |
+| `src/highlighter/languages.rs` (`declarations_and_calls`), `languages/{javascript,typescript}/highlights.scm` | `this`, `super`, primitive types and word operators are keywords, a decorator and the `@` of an annotation are attributes, docstrings and braces of f-strings have their names, values without quotes in YAML are plain, regular expressions are `string.regex` | the colours of IDEA before a server answers (`ide-gpui/tests/idea_colours`) |
 | `src/highlighter/languages.rs`, `languages/java/injections.scm` | Java has an injections query | SQL in MyBatis, Spring Data and JPA query annotations is highlighted |
 | `src/highlighter/{mod,input_adapter}.rs` | `input_highlighter_factory` is public, and `SyntaxNode` (`src/input/mod.rs`) | dependency files lay their own colours over the grammar's and keep its folding and syntax tree |
 | `src/highlighter/registry.rs` | `ThemeStyle.background` | the markup of documentation comments has a background in Islands Light |
@@ -110,3 +111,9 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/highlighter/input_adapter.rs` | `next_branch_row`: a Svelte block folds up to its next `{:else}`, `{:then}` or `{:catch}` | each branch folds on its own |
 | `src/setting/{group,item}.rs` | the part of an option's title that matches the search is highlighted | the search of Settings shows why an option is listed |
 | `src/menu/popup_menu.rs` | the menu height limit reads `viewport_size` (zoomed) instead of `window_bounds` (OS points) | menu height under IDE zoom |
+
+## tree-sitter-kotlin-ng 1.2.0
+
+| file | what | why |
+|---|---|---|
+| `grammar.js`, `src/scanner.c` (and the generated `src/parser.c`, `src/node-types.json`) | newer syntax, soft keywords as names, and where a line ends; listed in its `OPENIDEA.md` | one construct the grammar did not know left the rest of a file without colours and structure |

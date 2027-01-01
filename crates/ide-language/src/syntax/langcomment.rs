@@ -423,7 +423,7 @@ fn is_tagged(node: Node) -> bool {
 
 /// The length of the opening quotes, with their prefix, and the closing ones.
 fn delimiters(source: &str) -> Option<(usize, String)> {
-    let prefix = source.bytes().take_while(u8::is_ascii_alphanumeric).count();
+    let prefix = source.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'$').count();
     let raw = source[..prefix].ends_with(['r', 'R']);
     let rest = &source[prefix..];
     let hashes = rest.bytes().take_while(|b| *b == b'#').count();
@@ -458,10 +458,9 @@ fn holes(node: Node) -> Vec<Range<usize>> {
     found
 }
 
-/// As [`holes`]: a substitution begins with as many `$` as stand before the string, one without any.
+/// As [`holes`]: a substitution begins with as many `$` as the string itself, one without any.
 fn kotlin_holes(literal: Node, text: &str, body: Range<usize>) -> Vec<Range<usize>> {
-    let start = literal.start_byte();
-    let dollars = text[..start].bytes().rev().take_while(|b| *b == b'$').count().max(1);
+    let dollars = text[literal.byte_range()].bytes().take_while(|b| *b == b'$').count().max(1);
     let raw = literal.kind() == "multiline_string_literal";
     let bytes = &text.as_bytes()[..body.end];
     let ident = |c: char| c.is_alphanumeric() || c == '_';
