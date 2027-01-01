@@ -79,6 +79,13 @@ async fn has_schema(this: &WeakEntity<DocView>, cx: &mut AsyncApp) -> Option<boo
     }
 }
 
+/// Whether the Rust file at `rel` belongs to a target that serves nobody: integration tests, examples, benchmarks and
+/// build scripts may block the threads of their runtime.
+fn may_block(rel: &str) -> bool {
+    let folder = |name: &str| rel.starts_with(&format!("{name}/")) || rel.contains(&format!("/{name}/"));
+    rel.ends_with("build.rs") || rel.ends_with("tests.rs") || ["tests", "examples", "benches"].into_iter().any(folder)
+}
+
 /// Checks the file again once its text has rested (`now`: at once).
 pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     if view.read_only || view.provider().is_none() || !applies(&view.backend, &view.language) {
@@ -92,10 +99,14 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
             let text = v.text(cx);
             let of = stamp(&text);
             let (language, unit) = (LanguageId::new(&v.language), v.indent.unit());
+            let may_block =
+                v.language == "rust" && may_block(&crate::targets::slashes(&v.rel_path().to_string_lossy()));
             let task = v.backend.call(cx, move |host, w| async move {
                 let settings = host.project(&w)?.settings.effective();
                 let (profile, style) = (profile_of(&settings), style_of(unit, &settings));
-                Ok(host.syntax().inspections(&language, &text, &style, |r| is_on(&profile, r.producer)))
+                let wanted = |producer: &str| !(may_block && producer.starts_with("rust-blocking"));
+                let syntax = host.syntax();
+                Ok(syntax.inspections(&language, &text, &style, |r| wanted(r.producer) && is_on(&profile, r.producer)))
             });
             (of, task)
         });
@@ -244,5 +255,23 @@ impl CodeActionProvider for Fixes {
     ) -> Task<Result<()>> {
         crate::pyintent::perform(state, action, window, cx);
         Task::ready(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn rust_tests_and_examples_may_block() {
+        for rel in
+            ["tests/api.rs", "crates/a/tests/it/main.rs", "examples/a.rs", "src/ops/tests.rs", "src/p2p_tests.rs"]
+        {
+            assert!(may_block(rel), "{rel}");
+        }
+        for rel in ["src/main.rs", "src/latest.rs", "crates/attests/src/lib.rs"] {
+            assert!(!may_block(rel), "{rel}");
+        }
     }
 }

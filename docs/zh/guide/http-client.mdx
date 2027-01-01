@@ -292,16 +292,19 @@ Kotlin 中的 Ktor 路由也会建立索引，来源是项目里的 `routing { �
 - 在键上使用 **查找用法** 会列出读取它的 Kotlin 代码。运行时拼出的键找不到。
 - 在 `ktor.application.modules` 的元素上使用 **转到声明** 会打开对应的函数，除非有两个同名函数。
 
-### Flask 和 FastAPI
+### Flask、FastAPI 和 Starlette
 
-Flask 和 FastAPI 的路由也会建立索引，来源是导入了这两个框架之一的 Python 文件（跳过虚拟环境和排除的文件夹）：
+Flask、FastAPI 和 Starlette 的路由也会建立索引，来源是导入了这些框架之一的 Python 文件（跳过虚拟环境和排除的文件夹）：
 
 - Flask：`@app.route(path, methods=[...])`、`@app.get` / `post` / `put` / `patch` / `delete` 以及 `app.add_url_rule(...)`，应用和蓝图上的都算，带上蓝图的 `url_prefix`，或 `register_blueprint(...)` 指定的前缀。
-- FastAPI：`@app.get` / `post` / `put` / `patch` / `delete` / `head` / `options` 和 `@app.api_route(path, methods=[...])`，应用和 `APIRouter` 上的都算，路由器的 `prefix` 加上 `include_router(...)` 给的前缀，支持嵌套路由器和子应用（`app.mount(...)`）。
-- 在其他模块注册的蓝图和路由器会顺着导入找到，经由包的 `__init__.py` 转手导入的也一样。路径、前缀或方法列表可以是模块常量或配置属性（`settings = Settings()` 时的 `settings.API_V1_STR`）；只有运行时才能确定路径或前缀的路由（f-string、计算出的值）不会列出，以免显示错误的 URL。
+- FastAPI：`@app.get` / `post` / `put` / `patch` / `delete` / `head` / `options`、`@app.api_route(path, methods=[...])`、`@app.websocket(path)` 和 `add_api_route(...)`，应用和 `APIRouter` 上的都算，路由器的 `prefix` 加上 `include_router(...)` 给的前缀，支持嵌套路由器和子应用（`app.mount(...)`）。
+- Starlette：传给 `Starlette(routes=...)` 的列表中的 `Route(...)` 和 `WebSocketRoute(...)`，带上外层 `Mount(...)` 的前缀，以及 `app.add_route(...)`。端点是类时方法显示为 `ANY`。
+- 在其他模块注册的蓝图和路由器会顺着导入找到，经由包的 `__init__.py` 转手导入的也一样。路径、前缀或方法列表可以是模块常量或配置属性（`settings = Settings()` 时的 `settings.API_V1_STR`），用 `+` 拼接或写在 f-string 里（`f"{settings.API_V1_STR}/users"`）也可以；只有运行时才能确定路径或前缀的路由（计算出的值）不会列出，以免显示错误的 URL。
 - 只有已知应用、蓝图或路由器上的装饰器才算路由，测试里的 `@mock.patch(...)` 不算。
 - 路径参数写成 `{name}`（Flask 的 `<int:id>` 变成 `{id}`）。这些路由会出现在随处搜索的 **端点** 标签页中，在 `.http` 文件里参与补全，请求 URL 也能跳转到对应的视图函数。
-- 每个路由旁有 **在 HTTP 客户端中打开** 边栏图标，会随输入实时更新，请求发往 `http://127.0.0.1:5000`（Flask）或 `http://127.0.0.1:8000`（FastAPI）。
+- 每个路由旁有生成请求的边栏图标，保存文件时更新，请求发往 `http://127.0.0.1:5000`（Flask）或 `http://127.0.0.1:8000`（FastAPI、Starlette、Django）。FastAPI 的请求带有函数的查询参数及其默认值，函数接收模型时还带有 JSON 请求体。可在 **设置 › 编辑器 › 常规 › 边栏图标** 中用 **Python web routes** 关闭。
+- WebSocket 路由的方法显示为 `WS`，生成的请求是握手请求。
+- 在 Python 客户端调用的路径上（`client.get("/items/1")`、`await ac.post(f"/items/{id}")`、`client.websocket_connect("/ws")`）使用 **转到声明**，会打开响应它的路由。完整 URL 支持 `localhost`、`127.0.0.1`、`testserver` 和 `test`。
 
 ### Django
 

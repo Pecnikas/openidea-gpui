@@ -93,7 +93,7 @@ fn dedupe_by_real_path(paths: Vec<(PathBuf, &'static str)>) -> Vec<(PathBuf, &'s
 pub(crate) const PROJECT_VENVS: [&str; 4] = [".venv", "venv", "env", ".env"];
 
 /// `<root>/<venv>/bin/python` of the first project virtualenv or pixi environment, else the
-/// interpreter of the project's Pipenv environment or its `default` Hatch environment, in that order.
+/// interpreter of the project's Pipenv or Poetry environment or its `default` Hatch environment, in that order.
 pub(crate) fn project_venv_python(root: &Path) -> Option<PathBuf> {
     PROJECT_VENVS
         .iter()
@@ -107,6 +107,7 @@ pub(crate) fn project_venv_python(root: &Path) -> Option<PathBuf> {
             })
         })
         .or_else(|| pipenv_env_python(root))
+        .or_else(|| poetry_env_python(root))
         .or_else(|| hatch_default_python(root))
 }
 
@@ -381,6 +382,42 @@ fn poetry_venv_dirs(host: Host, home: &Path, env: impl Fn(&str) -> Option<OsStri
         Host::Unix => var("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache")).join("pypoetry"),
     });
     var("POETRY_VIRTUALENVS_PATH").into_iter().chain([cache.join("virtualenvs")]).collect()
+}
+
+/// The interpreter of the environment `poetry run` uses for the project at `root`, found without starting Poetry.
+fn poetry_env_python(root: &Path) -> Option<PathBuf> {
+    let uses_poetry = root.join("poetry.lock").is_file() || {
+        let text = std::fs::read_to_string(root.join("pyproject.toml")).unwrap_or_default();
+        text.parse::<toml::Table>().is_ok_and(|t| t.get("tool").is_some_and(|tool| tool.get("poetry").is_some()))
+    };
+    let home = home_dir().filter(|_| uses_poetry)?;
+    poetry_env_in(root, &poetry_venv_dirs(Host::current(), &home, |key| host_var_os_in(root, key)))
+}
+
+/// Poetry names an environment `<project>-<hash>-py<version>`, the hash being of the project's folder
+/// (`EnvManager.generate_env_name`). `poetry env use` notes the version in `envs.toml`; the newest one goes without.
+fn poetry_env_in(root: &Path, homes: &[PathBuf]) -> Option<PathBuf> {
+    use base64::Engine;
+    use sha2::Digest;
+    let folder = dunce::canonicalize(root).ok()?.to_string_lossy().into_owned();
+    // `os.path.normcase`.
+    let folder = if cfg!(windows) { folder.replace('/', "\\").to_lowercase() } else { folder };
+    let hash = base64::engine::general_purpose::URL_SAFE.encode(sha2::Sha256::digest(folder.as_bytes()));
+    let mark = format!("-{}-py", &hash[..8]);
+    homes.iter().find_map(|home| {
+        let chosen = std::fs::read_to_string(home.join("envs.toml")).unwrap_or_default();
+        let chosen = chosen.parse::<toml::Table>().unwrap_or_default();
+        let named = subdirs(home).into_iter().filter_map(|env| {
+            let name = env.file_name()?.to_string_lossy().into_owned();
+            let (project, version) = name.split_at(name.find(&mark)?);
+            let version = version[mark.len()..].to_owned();
+            let used = chosen.get(&format!("{project}{}", &mark[..9])).and_then(|e| e.get("minor")?.as_str());
+            let python = env.join(bin_dir()).join(exe("python"));
+            let order: Vec<u32> = version.split('.').filter_map(|n| n.parse().ok()).collect();
+            python.is_file().then(|| ((used == Some(version.as_str()), order), python))
+        });
+        named.max_by(|a, b| a.0.cmp(&b.0)).map(|(_, python)| python)
+    })
 }
 
 /// Hatch's name for the environment every project has.
@@ -2148,6 +2185,34 @@ mod env_manager_dir_tests {
     fn env(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
         let vars: HashMap<String, OsString> = vars.iter().map(|(k, v)| ((*k).to_owned(), (*v).into())).collect();
         move |key| vars.get(key).cloned()
+    }
+
+    #[test]
+    fn a_poetry_environment_is_found_by_the_hash_of_its_project() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, home) = (tmp.path().join("мой проект"), tmp.path().join("virtualenvs"));
+        std::fs::create_dir_all(&root).unwrap();
+        let folder = dunce::canonicalize(&root).unwrap().to_string_lossy().into_owned();
+        let folder = if cfg!(windows) { folder.to_lowercase() } else { folder };
+        let hash = {
+            use base64::Engine;
+            use sha2::Digest;
+            base64::engine::general_purpose::URL_SAFE.encode(sha2::Sha256::digest(folder.as_bytes()))[..8].to_owned()
+        };
+        let python = |name: &str| home.join(name).join(bin_dir()).join(exe("python"));
+        let make = |name: &str| {
+            std::fs::create_dir_all(python(name).parent().unwrap()).unwrap();
+            std::fs::write(python(name), "").unwrap();
+        };
+        let found = || poetry_env_in(&root, std::slice::from_ref(&home));
+        make("shop-AAAAAAAA-py3.14");
+        assert_eq!(found(), None);
+        let (old, new) = (format!("shop-{hash}-py3.9"), format!("shop-{hash}-py3.13"));
+        make(&old);
+        make(&new);
+        assert_eq!(found(), Some(python(&new)));
+        std::fs::write(home.join("envs.toml"), format!("[shop-{hash}]\nminor = \"3.9\"\npatch = \"3.9.1\"\n")).unwrap();
+        assert_eq!(found(), Some(python(&old)));
     }
 
     #[test]

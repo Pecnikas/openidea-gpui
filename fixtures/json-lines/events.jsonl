@@ -1,0 +1,4 @@
+{"ts": "2026-12-31T23:59:58Z", "level": "info", "msg": "Order accepted", "user": {"id": 7, "tags": ["new"]}}
+{"ts": "2026-12-31T23:59:59Z", "level": "warn", "msg": "Заказ без адреса", "user": {"id": 8, "tags": []}}
+
+{"ts": "2027-01-01T00:00:00Z", "level": "info", "msg": "Order paid", "ms": 12.5}

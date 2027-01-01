@@ -135,6 +135,100 @@ fn directives_are_checked_against_their_context() {
     );
 }
 
+/// Docker projects keep what goes to `/etc/nginx/conf.d` in a file of any name, `nginx.conf` too.
+#[test]
+fn a_part_of_a_configuration_is_known_by_its_content() {
+    for (kind, text) in [
+        ("server", "server {\n  listen 8080;\n  root /usr/share/nginx/html;\n}\n"),
+        ("upstream", "upstream app { server app:3000; keepalive 16; }\n"),
+        ("upstream and server", "upstream app { server app:1; }\nserver { location / { proxy_pass http://app; } }"),
+        ("map", "map $http_upgrade $connection_upgrade { default upgrade; '' close; }\n"),
+        ("http settings", "proxy_cache_path /tmp/c keys_zone=c:10m;\nlog_format a '$uri';\nserver { listen 80; }\n"),
+        ("locations", "location / { try_files $uri /index.html; }\nlocation /api { proxy_pass http://api; }\n"),
+        ("server settings", "listen 80;\nserver_name a.example;\nlocation / { root /x; }\n"),
+        ("location settings", "proxy_pass http://api;\nproxy_set_header Host $host;\n"),
+        ("inside an upstream", "server a:80 weight=5;\nserver b:80 backup;\nleast_conn;\n"),
+        ("stream", "upstream db { server db:5432; }\nserver { listen 5432; proxy_pass db; }\n"),
+        ("mail", "mail { server { listen 143; protocol imap; proxy on; } }\n"),
+        ("whole stream", "stream { server { listen 53 udp; proxy_pass dns; } }\n"),
+        ("modules", "worker_processes auto;\nworker_rlimit_nofile 8192;\n"),
+        ("events", "worker_connections 1024;\nmulti_accept on;\n"),
+        ("headers", "add_header X-Frame-Options DENY always;\nssl_protocols TLSv1.3;\n"),
+        ("cyrillic", "# сервер\r\nserver {\r\n  server_name пример.рф;\r\n  root /данные;\r\n}\r\n"),
+        ("bom", "\u{feff}server { listen 80; }\n"),
+    ] {
+        for name in ["nginx.conf", "docker/site.conf", "conf.d/default.conf"] {
+            assert_eq!(problems(&Memory::new(&[(name, text)]), name), [""; 0], "{kind} in {name}");
+        }
+    }
+}
+
+#[test]
+fn mistakes_in_a_part_are_found() {
+    for (text, expected) in [
+        ("server {\n  lisen 80;\n}\n", "lisen: Unknown directive `lisen`; did you mean `listen`?"),
+        ("sever {\n  listen 80;\n  root /x;\n}\n", "sever: Unknown directive `sever`; did you mean `server`?"),
+        ("server { listen 80; }\nlisten 81;\n", "listen: `listen` is not allowed in `http`, only in `server`"),
+        (
+            "server { listen 80; }\nworker_processes 1;\n",
+            "worker_processes: `worker_processes` is not allowed in `http`, only in `main`",
+        ),
+        ("location / { root /x; listen 80; }\n", "listen: `listen` is not allowed in `location`, only in `server`"),
+        (
+            "server { listen 80; upstream a { server b:1; } }\n",
+            "upstream: `upstream` is not allowed in `server`, only in `http`",
+        ),
+        (
+            "server { listen 5432; proxy_pass db; proxy_timeot 1s; }\n",
+            "proxy_timeot: Unknown directive `proxy_timeot`; did you mean `proxy_timeout`?",
+        ),
+        ("upstream a { sever b:1; }\n", "sever: Unknown directive `sever`; did you mean `server`?"),
+        (
+            "worker_processes 1;\nhtpp { server { listen 80; } }\n",
+            "htpp: Unknown directive `htpp`; did you mean `http`?",
+        ),
+    ] {
+        assert_eq!(problems(&Memory::new(&[("nginx.conf", text)]), "nginx.conf"), [expected], "{text}");
+    }
+    // With `events` it is the whole file, where a server has no place.
+    let whole = "events { }\nserver { listen 80; }\n";
+    let found = problems(&Memory::new(&[("nginx.conf", whole)]), "nginx.conf");
+    assert!(found.len() == 1 && found[0].contains("is not allowed in `main`"), "{found:?}");
+}
+
+#[test]
+fn a_dockerfile_or_compose_file_tells_where_a_file_goes() {
+    let server = "server { listen 80; }\n";
+    let main = ["server: `server` is not allowed in `main`, only in `upstream`, `http`, `mail` and `stream`"];
+    for (name, about, whole) in [
+        ("Dockerfile", "FROM nginx\nCOPY web/nginx.conf /etc/nginx/conf.d/default.conf\n", false),
+        ("Dockerfile", "FROM nginx\r\nCOPY --chown=1:1 web/nginx.conf /etc/nginx/nginx.conf\r\n", true),
+        ("web/Dockerfile", "FROM nginx\nADD [\"./nginx.conf\", \"/etc/nginx/\"]\n", true),
+        ("web/Dockerfile", "FROM nginx\nCOPY *.conf /etc/nginx/conf.d\n", false),
+        ("Dockerfile", "FROM nginx\nCOPY web /etc/nginx\n", true),
+        ("Dockerfile", "FROM nginx\nCOPY --from=build web/nginx.conf /etc/nginx/nginx.conf\n", false),
+        ("compose.yaml", "services:\n  a:\n    volumes:\n      - ./web/nginx.conf:/etc/nginx/nginx.conf:ro\n", true),
+        ("compose.yaml", "services:\n  a:\n    volumes:\n      - \"./web:/etc/nginx/conf.d\"\n", false),
+        ("Dockerfile", "FROM nginx\nCOPY other/nginx.conf /etc/nginx/nginx.conf\n", false),
+        // Two places: nothing is known.
+        (
+            "Dockerfile",
+            "COPY web/nginx.conf /etc/nginx/nginx.conf\nCOPY web/nginx.conf /etc/nginx/conf.d/a.conf\n",
+            false,
+        ),
+    ] {
+        let found = problems(&Memory::new(&[("web/nginx.conf", server), (name, about)]), "web/nginx.conf");
+        assert_eq!(found, if whole { &main[..] } else { &[] }, "{name}: {about}");
+    }
+    // What goes to `conf.d` is no list of locations, as nginx would say as well.
+    let files = [
+        ("nginx.conf", "location / { root /x; }\n"),
+        ("Dockerfile", "COPY nginx.conf /etc/nginx/conf.d/default.conf\n"),
+    ];
+    let found = problems(&Memory::new(&files), "nginx.conf");
+    assert!(found.len() == 1 && found[0].contains("`location` is not allowed in `http`"), "{found:?}");
+}
+
 #[test]
 fn typos_have_a_suggestion_and_foreign_modules_do_not() {
     let text = "server {\n  lisen 80;\n  more_set_headers 'A: b';\n  content_by_lua_block { if x then ngx.say(\"}\") end -- }\n }\n  proxy_set_header Host $hosst;\n  geoip2 /x.mmdb { $geoip2_city city names en; }\n  add_header X $geoip2_city;\n}\nupstream backend { server a:1; }\n";

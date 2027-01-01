@@ -1843,6 +1843,52 @@ fn build_module_dirs(root: &Path) -> Vec<PathBuf> {
     dirs
 }
 
+/// rust-analyzer's `inlayHints` for the hints that are not at their default.
+fn rust_inlay_hints(hints: &ide_core::settings::RustInlayHints) -> serde_json::Map<String, Value> {
+    let default = ide_core::settings::RustInlayHints::default();
+    let mut out = serde_json::Map::new();
+    for (now, before, key, value) in [
+        (hints.chaining, default.chaining, "chainingHints", json!({ "enable": hints.chaining })),
+        (hints.closing_braces, default.closing_braces, "closingBraceHints", json!({ "enable": hints.closing_braces })),
+        (
+            hints.closure_return_types,
+            default.closure_return_types,
+            "closureReturnTypeHints",
+            json!({ "enable": if hints.closure_return_types { "always" } else { "with_block" } }),
+        ),
+        (
+            hints.closure_captures,
+            default.closure_captures,
+            "closureCaptureHints",
+            json!({ "enable": hints.closure_captures }),
+        ),
+        (
+            hints.lifetimes,
+            default.lifetimes,
+            "lifetimeElisionHints",
+            json!({ "enable": if hints.lifetimes { "skip_trivial" } else { "never" }, "useParameterNames": true }),
+        ),
+        (
+            hints.adjustments,
+            default.adjustments,
+            "expressionAdjustmentHints",
+            json!({ "enable": if hints.adjustments { "always" } else { "never" }, "hideOutsideUnsafe": false }),
+        ),
+        (hints.binding_modes, default.binding_modes, "bindingModeHints", json!({ "enable": hints.binding_modes })),
+        (
+            hints.discriminants,
+            default.discriminants,
+            "discriminantHints",
+            json!({ "enable": if hints.discriminants { "fieldless" } else { "never" } }),
+        ),
+    ] {
+        if now != before {
+            out.insert(key.to_owned(), value);
+        }
+    }
+    out
+}
+
 pub fn configure_server(cfg: &mut LanguageServerConfig, root: &Path, server_root: &Path, s: &Settings) {
     configure_server_with_trust(cfg, root, server_root, s, WorkspaceTrust::Trusted);
 }
@@ -1990,6 +2036,10 @@ pub fn configure_server_with_trust(
         }
         if !extra_args.is_empty() {
             layer.insert("rustfmt".into(), json!({ "extraArgs": extra_args }));
+        }
+        let hints = rust_inlay_hints(&r.inlay_hints);
+        if !hints.is_empty() {
+            layer.insert("inlayHints".into(), Value::Object(hints));
         }
         let mut cargo = serde_json::Map::new();
         if !r.features.is_empty() {
