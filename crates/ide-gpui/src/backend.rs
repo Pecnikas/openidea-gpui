@@ -768,6 +768,40 @@ pub fn is_gradle(root: &Path) -> bool {
         .any(|f| root.join(f).is_file())
 }
 
+/// The project a window had when something was asked, to tell whether the answer is still for it: a folder that was
+/// closed and opened again counts as another one.
+#[derive(Clone, Debug)]
+pub enum OpenProject {
+    Here(std::sync::Weak<ide_host::Project>),
+    /// On another machine: its window keeps the project until it closes.
+    There(PathBuf),
+}
+
+impl OpenProject {
+    pub fn of(host: &Host, window: &str) -> IdeResult<Self> {
+        match host.remote_link() {
+            Some(_) => host.project_root(window).map(Self::There),
+            None => host.project(window).map(|p| Self::Here(Arc::downgrade(&p))),
+        }
+    }
+
+    pub fn is_open(&self, host: &Host, window: &str) -> bool {
+        match (self, Self::of(host, window)) {
+            (Self::Here(asked), Ok(Self::Here(open))) => asked.ptr_eq(&open),
+            (Self::There(asked), Ok(Self::There(open))) => *asked == open,
+            _ => false,
+        }
+    }
+
+    /// Its folder; `None` once it is closed.
+    pub fn root(&self) -> Option<PathBuf> {
+        match self {
+            Self::Here(project) => project.upgrade().map(|p| p.root.clone()),
+            Self::There(root) => Some(root.clone()),
+        }
+    }
+}
+
 /// The text of the file `path` on the project's machine. Blocks: for a background thread.
 pub fn read_text(host: &Host, path: &Path) -> IdeResult<String> {
     let Some(link) = host.remote_link() else { return Ok(std::fs::read_to_string(path)?) };

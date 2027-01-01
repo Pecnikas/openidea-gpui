@@ -10,7 +10,7 @@ use ide_host::Host;
 use ide_http::parse::HttpRequestBlock;
 use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 fn regex(pattern: &str) -> Regex {
@@ -489,12 +489,8 @@ fn slashed(path: &Path) -> String {
 
 /// The requests of the document; an error when it does not parse.
 pub(crate) async fn list(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec<Block>> {
-    let project = host.project(window)?;
-    ide_host::ops::blocking(move || {
-        let text = project.documents.text_snapshot(doc)?.text;
-        Ok(blocks(&text, &ide_http::parse::requests(&text)?))
-    })
-    .await
+    let text = ide_host::ops::doc::doc_snapshot(host, window, doc).await?.text;
+    ide_host::ops::blocking(move || Ok(blocks(&text, &ide_http::parse::requests(&text)?))).await
 }
 
 /// Moves the requests `chosen` by their place in the list. `confirmed` are the problems already shown.
@@ -507,18 +503,16 @@ pub(crate) async fn submit(
     typed: String,
     confirmed: Option<String>,
 ) -> IdeResult<Next> {
-    let project = host.project(window)?;
-    ide_host::ops::blocking(move || {
-        let documents = &project.documents;
-        let root = slashed(&project.root);
-        let (path, target) = (destination(&root, &source), destination(&root, &typed));
-        let text = documents.text_snapshot(doc)?.text;
+    let root = slashed(&host.project_root(window)?);
+    let (path, target) = (destination(&root, &source), destination(&root, &typed));
+    let text = ide_host::ops::doc::doc_snapshot(host, window, doc).await?.text;
+    let found = match ide_host::ops::fs::fs_read_text(host, window, PathBuf::from(&target)).await {
+        Ok(text) => Some(text),
+        Err(e) if e.kind == ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let next = ide_host::ops::blocking(move || {
         let parsed = ide_http::parse::requests(&text)?;
-        let found = match ide_workspace::file_moves::read_text(documents, Path::new(&target)) {
-            Ok(text) => Some(text),
-            Err(e) if e.kind == ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-        };
         let there = found.as_deref().unwrap_or_default();
         let (target_parsed, unreadable) = match ide_http::parse::requests(there) {
             Ok(parsed) => (parsed, None),
@@ -545,11 +539,13 @@ pub(crate) async fn submit(
         for (path, edits) in [(&target, plan.target), (&path, plan.source)] {
             files.push(FileEdit::Edit { path: Path::new(path).into(), edits, version: None });
         }
-        let mut edit = WorkspaceEdit { files, preconditions: Vec::new() };
-        documents.prepare_workspace_edit(&mut edit)?;
-        Ok(Next::Apply(edit))
+        Ok(Next::Apply(WorkspaceEdit { files, preconditions: Vec::new() }))
     })
-    .await
+    .await?;
+    Ok(match next {
+        Next::Apply(edit) => Next::Apply(ide_host::ops::lsp::prepare_workspace_edit(host, window, edit).await?),
+        confirm => confirm,
+    })
 }
 
 #[cfg(test)]

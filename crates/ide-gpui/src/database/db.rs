@@ -698,7 +698,8 @@ impl TableView {
         .detach();
         cx.observe(&grid, |_, _, cx| cx.notify()).detach();
         cx.on_release(|this, cx| this.abandon(cx)).detach();
-        let root = backend.host.project(&backend.window).map(|p| p.root.display().to_string()).unwrap_or_default();
+        let root =
+            backend.host.project_root(&backend.window).map(|root| root.display().to_string()).unwrap_or_default();
         let name = format!("{root} {}", table_key(&source.id, &schema, &table));
         let filter = filter::Filter::new(&backend, name, window, cx);
         let mut this = Self {

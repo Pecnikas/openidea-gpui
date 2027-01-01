@@ -923,10 +923,7 @@ impl Workspace {
             cx.subscribe(&view, |this, view, event: &ResponseEvent, cx| match event {
                 ResponseEvent::ClearGlobals => {
                     this.backend()
-                        .call_trusted(cx, |host, w| async move {
-                            host.project(&w)?.http_globals.lock().clear();
-                            Ok(())
-                        })
+                        .call_trusted(cx, |host, w| async move { ops::http::http_globals_clear(&host, &w).await })
                         .detach();
                 }
                 ResponseEvent::Rerun => {
