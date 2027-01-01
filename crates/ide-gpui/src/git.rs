@@ -577,6 +577,16 @@ impl Git {
         .detach();
     }
 
+    /// Whether another operation runs, so that what the user asked for cannot start; says so.
+    fn occupied(&self, cx: &mut Context<Self>) -> bool {
+        let Some(busy) = &self.busy else { return false };
+        let text = crate::locale::message("{busy} Try again when it finishes.", "busy", &crate::locale::text(busy));
+        if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
+            overlay.update(cx, |o, cx| o.notify(Level::Warning, text, cx));
+        }
+        true
+    }
+
     /// Keeps what a failed or blocked operation said in full and raises its first line as a notice.
     fn fail(&mut self, text: String, cx: &mut Context<Self>) {
         let line = text.lines().find(|l| !l.trim().is_empty()).map(|l| l.trim().to_owned());
@@ -1253,14 +1263,14 @@ impl Git {
     }
 
     pub fn checkout(&mut self, branch: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         self.before_checkout(move |this, cx| this.do_checkout(branch, cx), cx);
     }
 
     fn do_checkout(&mut self, branch: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let task = self.backend.call_trusted(cx, move |host, w| async move {
@@ -1278,14 +1288,14 @@ impl Git {
 
     pub fn create_branch(&mut self, name: String, cx: &mut Context<Self>) {
         let name = name.trim().to_owned();
-        if self.busy.is_some() || name.is_empty() {
+        if name.is_empty() || self.occupied(cx) {
             return;
         }
         self.before_checkout(move |this, cx| this.do_create_branch(name, cx), cx);
     }
 
     fn do_create_branch(&mut self, name: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let task = self.backend.call_trusted(cx, move |host, w| async move {

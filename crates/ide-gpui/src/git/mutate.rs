@@ -165,7 +165,7 @@ impl Git {
         list: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let list = list.filter(|_| self.backend.effective().vcs.create_changelists_automatically);
@@ -311,7 +311,7 @@ impl Git {
     }
 
     fn run_rebase_onto(&mut self, onto: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let task = self
@@ -370,7 +370,7 @@ impl Git {
 
     pub fn checkout_revision(&mut self, revision: String, cx: &mut Context<Self>) {
         let revision = revision.trim().to_owned();
-        if self.busy.is_some() || revision.is_empty() {
+        if revision.is_empty() || self.occupied(cx) {
             return;
         }
         self.after_saving(move |this, cx| this.run_checkout_revision(revision, cx), cx);
@@ -397,7 +397,7 @@ impl Git {
 
     fn run_create_branch_from(&mut self, name: String, start: Option<String>, cx: &mut Context<Self>) {
         let name = name.trim().to_owned();
-        if self.busy.is_some() || name.is_empty() {
+        if name.is_empty() || self.occupied(cx) {
             return;
         }
         let task = self.backend.call_trusted(cx, move |host, w| async move {
@@ -416,7 +416,7 @@ impl Git {
     }
 
     fn run_merge_branch(&mut self, branch: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let name = branch.clone();
@@ -467,7 +467,7 @@ impl Git {
     }
 
     fn rename_branch(&mut self, from: String, to: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() || to.is_empty() || to == from {
+        if to.is_empty() || to == from || self.occupied(cx) {
             return;
         }
         let task = self.backend.call_trusted(cx, move |host, w| async move {
@@ -511,7 +511,7 @@ impl Git {
     }
 
     fn delete_branches(&mut self, branches: Vec<String>, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let task = self.backend.call_trusted(cx, move |host, w| async move {
@@ -535,7 +535,7 @@ impl Git {
     }
 
     fn delete_branch(&mut self, branch: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let task = self
@@ -549,7 +549,7 @@ impl Git {
     }
 
     fn run_accept_side(&mut self, paths: Vec<PathBuf>, side: ConflictSide, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let resolved = paths.clone();
@@ -574,7 +574,7 @@ impl Git {
     /// Writes the merged text of `path` through the host's document, so its encoding, BOM and line endings stay and
     /// an open tab shows the result; then marks the file resolved.
     pub fn apply_merge(&mut self, path: PathBuf, text: String, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let (events, resolved) = (self.backend.clone(), path.clone());
