@@ -17,7 +17,6 @@ mod window;
 
 use crate::backend::{Backend, BackendEvent, EVERY_WINDOW, Tagged};
 use crate::shell::workspace::Workspace;
-use crate::ui::prompt::Level;
 use crate::ui::theme::{self, metrics};
 use editor::decorations;
 use futures::channel::mpsc::UnboundedSender;
@@ -1222,14 +1221,6 @@ impl PluginsPage {
     }
 }
 
-/// Shows `error` in the workspace window `window` (the backend's window id).
-fn notify_window(window: &str, error: String, cx: &mut App) {
-    let mut open = Workspace::open_windows(cx).into_iter().filter_map(|w| w.upgrade());
-    if let Some(workspace) = open.find(|w| &*w.read(cx).backend().window == window) {
-        workspace.update(cx, |w, cx| w.notify(Level::Error, error, cx));
-    }
-}
-
 /// Selects theme `theme` of `plugin` and names it in the appearance setting, so the IDE takes its colours.
 pub fn use_theme(backend: &Backend, plugin: &str, theme: &str, cx: &mut App) {
     let Some(plugins) = backend.plugins() else { return };
@@ -1250,7 +1241,10 @@ pub fn use_theme(backend: &Backend, plugin: &str, theme: &str, cx: &mut App) {
         cx.update(|cx| {
             let active = match chosen {
                 Ok(active) => active,
-                Err(e) => return notify_window(&shown_in, format!("Could not use the theme: {}", e.message), cx),
+                Err(e) => {
+                    let text = crate::app::locale::message("Could not use the theme: {error}", "error", &e.message);
+                    return Workspace::notify_window(&shown_in, text, cx);
+                }
             };
             apply_theme(active.as_ref(), cx);
             // With the editor's font and colour scheme, which are not part of the appearance settings.

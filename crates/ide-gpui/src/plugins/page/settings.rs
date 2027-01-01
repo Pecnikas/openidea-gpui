@@ -5,7 +5,8 @@
 use crate::app::locale::{message, messages, text as tr};
 use crate::backend::Backend;
 use crate::config::settings::{Draft, Opt, PageScope, PageSpec, Section, groups};
-use crate::plugins::{notify_window, ui};
+use crate::plugins::ui;
+use crate::shell::workspace::Workspace;
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -1605,7 +1606,7 @@ pub fn apply(draft: &Entity<Draft>, close: bool, window: &mut Window, cx: &mut A
                         }
                     });
                     if let Err(e) = done.await {
-                        cx.update(|_, cx| notify_window(&backend.window, e.message, cx)).ok();
+                        cx.update(|_, cx| Workspace::notify_window(&backend.window, e.message, cx)).ok();
                     }
                 }
             }
@@ -1637,7 +1638,7 @@ pub fn apply(draft: &Entity<Draft>, close: bool, window: &mut Window, cx: &mut A
                     })
                     .await;
                 if let Err(e) = result {
-                    cx.update(|_, cx| notify_window(&backend.window, e.message, cx)).ok();
+                    cx.update(|_, cx| Workspace::notify_window(&backend.window, e.message, cx)).ok();
                 }
             }
         }
