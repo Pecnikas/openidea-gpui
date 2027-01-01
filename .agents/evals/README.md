@@ -1,0 +1,43 @@
+# Does the harness help?
+
+`run.py` gives Claude Code or Codex the same tasks with different instructions and compares what comes out. The tasks in
+`tasks.toml` are changes this repository has already made: the agent gets the problem on the commit before the fix, in a
+folder without history, and the tests that came with the fix decide whether it is solved.
+
+| Arm | What the agent finds in the repository |
+| --- | --- |
+| `bare` | no instructions, hooks or servers |
+| `before` | the old `AGENTS.md` of commit f340054d |
+| `harness` | the files of `HEAD` (`--harness <commit>` for others) |
+| `superpowers`, `ponytail` | `harness` and that plugin |
+
+## Run it
+
+Needs Python 3.11, Rust, about 30 GB of disk and a login of the agent. From the root of the repository:
+
+```sh
+python3 .agents/evals/run.py verify                 # once: fetches, builds, checks the tasks themselves
+python3 .agents/evals/run.py run --agent claude --tasks vfs-rename --runs 1     # a try
+python3 .agents/evals/run.py run --agent claude
+python3 .agents/evals/run.py run --agent codex
+python3 .agents/evals/run.py run --agent claude --arms superpowers,ponytail
+python3 .agents/evals/run.py report
+```
+
+- A run that is done is not repeated, so an interrupted eval goes on where it was. Logs, results and builds are in
+  `../openidea-evals` (`--work`). Delete the folder to start again.
+- Use the same `--model` for all arms. One task has up to three builds in a row: leave the machine alone meanwhile.
+- The agent works unattended. Claude Code runs in `auto` permission mode and without your own settings, Codex in its
+  `workspace-write` sandbox with the hooks of this repository trusted.
+- Codex reads your `~/.codex`: take personal instructions out, or set `CODEX_HOME` to a folder with only a login. For its
+  plugin arms, install the plugins there first (`codex plugin marketplace add .`, `codex plugin add superpowers@openidea`).
+- The old commits take SQLx from the address in their own `Cargo.lock`; `verify` needs the network for that.
+
+## Read it
+
+`solved` comes first. `message`, `format` and `own test` say whether the agent kept the rules, `unwraps` counts new ones
+outside tests, `workspace runs` the builds of everything, which the rules forbid on a machine with little memory. Then the price: `lines` of the change,
+`turns`, tokens, dollars (Claude Code only) and minutes, as medians.
+
+With three runs of four tasks an arm has 12 results. That shows a big difference and not a small one: 10 of 12 against 8 of
+12 is chance. Keep a part of the harness when it solves more, or solves as much while breaking fewer rules or costing less.
