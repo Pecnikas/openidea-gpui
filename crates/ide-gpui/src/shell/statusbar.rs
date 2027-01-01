@@ -938,7 +938,7 @@ impl StatusBar {
             Item::Branch => {
                 (self.branch.read(cx).git().read(cx).repo == crate::vcs::git::RepoState::Repo).then(String::new)
             }
-            Item::SourceSet => v.and_then(|v| crate::lang::jvm::kotlin::kmp::source_set(&v.path)).map(|(_, set)| set),
+            Item::SourceSet => v.and_then(|v| ide_buildfiles::kmp::source_set(&v.path)).map(|(_, set)| set),
             Item::Interpreter => {
                 let python = self.python.read(cx);
                 python.status().map(|s| s.label(&python.hidden()))
