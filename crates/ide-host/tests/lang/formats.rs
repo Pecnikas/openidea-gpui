@@ -382,7 +382,7 @@ fn resident_kb() -> u64 {
     line.split_whitespace().nth(1).unwrap().parse().unwrap()
 }
 
-/// `cargo test -p ide-host --test lang formats:: -- --ignored --nocapture memory`
+/// `cargo test -p ide-host --test lang memory -- --ignored --nocapture`
 #[cfg(target_os = "linux")]
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "measurement: needs the network for SchemaStore"]
