@@ -208,6 +208,11 @@ impl Call {
     }
 }
 
+/// A command's result as the JSON of its reply.
+pub(crate) fn reply<T: Serialize>(value: T) -> IdeResult<Value> {
+    serde_json::to_value(value).map_err(|e| IdeError::internal(e.to_string()))
+}
+
 fn peer_channel_sink(peer: Arc<dyn PeerHandle>) -> ChannelSink {
     Arc::new(move |signal: ChannelSignal| {
         let Some(peer) = peer.current() else { return };
@@ -220,6 +225,8 @@ fn peer_channel_sink(peer: Arc<dyn PeerHandle>) -> ChannelSink {
 }
 
 type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+/// What the handler of a `#[command]` returns.
+pub(crate) type CommandFuture = BoxFuture<IdeResult<Value>>;
 type HandlerFn = Arc<dyn Fn(Call) -> BoxFuture<IdeResult<Value>> + Send + Sync>;
 
 /// Commands the server answers, by name, each with the trust class it declares.
@@ -239,10 +246,20 @@ impl Dispatcher {
         Arc::new(move |call| {
             let fut = f(call);
             Box::pin(async move {
-                let value = fut.await?;
-                serde_json::to_value(value).map_err(|e| IdeError::internal(e.to_string()))
+                reply(fut.await?)
             })
         })
+    }
+
+    /// Registers a `#[command]` by the handler its macro wrote.
+    pub(crate) fn add_command(
+        &mut self,
+        name: &'static str,
+        trust: TrustClass,
+        rpc: fn(Call) -> CommandFuture,
+    ) -> &mut Self {
+        assert!(self.handlers.insert(name, (trust, Arc::new(rpc))).is_none(), "command {name} is registered twice");
+        self
     }
 
     pub fn add<F, Fut, T>(&mut self, name: &'static str, trust: TrustClass, f: F) -> &mut Self
