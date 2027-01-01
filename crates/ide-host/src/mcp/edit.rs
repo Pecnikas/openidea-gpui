@@ -438,7 +438,7 @@ Focus stays in the agent panel by default, otherwise it moves to the editor. Pas
 When preview tabs are enabled, pass preview=true to open the file in a preview tab that the next preview replaces, so files you show do not pile up.
 Without endLine, endColumn, focus and preview the answer is [success]; with any of them it is JSON with the opened file, the selection, whether the file was already open and whether its tab is a preview.",
         |call| async move {
-            call.needs_window()?;
+            call.needs_window().await?;
             let raw = call.str("filePath")?;
             // Opening shows the file to the user, so it must lie within the project or its libraries.
             let path = call.resolve_readable(&raw).await?;

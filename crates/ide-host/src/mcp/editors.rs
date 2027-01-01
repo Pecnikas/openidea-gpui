@@ -1,8 +1,9 @@
 use super::page::{OFFSET, Page};
+use super::reports::Reports;
 use super::search::{PathScope, paths_param};
 use super::tool::{Call, Output, Param, ParamType, Tool};
 use crate::formats::Check;
-use ide_core::{Diagnostic, IdeResult, Severity};
+use ide_core::{Diagnostic, IdeError, IdeResult, Severity};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
 
@@ -10,6 +11,8 @@ use std::time::Duration;
 const PROBLEMS_LIMIT: usize = 100;
 /// How long `get_file_problems` waits for the IDE's own check, which may load a schema.
 const OWN_CHECK_LIMIT: Duration = Duration::from_secs(20);
+/// How long a tool waits for the first report of a window that just opened.
+const FIRST_REPORT_LIMIT: Duration = Duration::from_secs(5);
 
 pub fn tools() -> Vec<Tool> {
     vec![
@@ -61,15 +64,40 @@ Lines and UTF-16 columns are 1-based.",
 }
 
 /// [`Call::needs_window`] for the Problems view, which `check_files` stands in for.
-fn problems_reported_by_a_window(call: &Call) -> IdeResult<()> {
-    call.needs_window().map_err(|mut error| {
+async fn problems_reported_by_a_window(call: &Call) -> IdeResult<()> {
+    let reported = match call.needs_window().await {
+        Ok(()) => first_report(call, "problems", Reports::problems_reported).await,
+        refused => refused,
+    };
+    reported.map_err(|mut error| {
         error.message.push_str(" Or use check_files for diagnostics.");
         error
     })
 }
 
+/// Waits for what a window that just opened tells soon after: until then an empty snapshot means
+/// "not known", not "none".
+async fn first_report(call: &Call, what: &str, reported: fn(&Reports, &str) -> bool) -> IdeResult<()> {
+    let deadline = tokio::time::Instant::now() + FIRST_REPORT_LIMIT;
+    // A window that stopped answering (its remote client left) tells nothing more.
+    while call.has_window() && !reported(&call.host.mcp_reports, call.window()) {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(IdeError::unavailable(format!(
+                "the window of {} has not reported its {what} yet; retry in a few seconds.",
+                call.root().display()
+            )));
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(25)) => {}
+            _ = call.cancel.cancelled() => return Err(IdeError::cancelled()),
+        }
+    }
+    Ok(())
+}
+
 async fn open_editors(call: Call) -> IdeResult<Output> {
-    call.needs_window()?;
+    call.needs_window().await?;
+    first_report(&call, "open editors", Reports::editors_reported).await?;
     let paths = PathScope::of(&call)?;
     let windows = call.host.mcp_windows(call.window_root());
     let open = call.host.mcp_reports.editors(&windows);
@@ -81,7 +109,8 @@ async fn open_editors(call: Call) -> IdeResult<Output> {
 }
 
 async fn current_file(call: Call) -> IdeResult<Output> {
-    call.needs_window()?;
+    call.needs_window().await?;
+    first_report(&call, "open editors", Reports::editors_reported).await?;
     let editor = call.host.mcp_reports.current(call.window());
     Output::json(match editor {
         None => json!({}),
@@ -113,7 +142,7 @@ fn problem(d: Diagnostic, line: &str) -> Value {
 }
 
 async fn file_problems(call: Call) -> IdeResult<Output> {
-    problems_reported_by_a_window(&call)?;
+    problems_reported_by_a_window(&call).await?;
     let path = call.resolve_readable(&call.str("filePath")?).await?;
     let errors_only = call.flag("errorsOnly", true)?;
     let files = call.host.mcp_reports.problems(&call.host.mcp_windows(call.window_root()));
@@ -168,7 +197,7 @@ fn with_fresh(mut items: Vec<Diagnostic>, own: &Check) -> Vec<Diagnostic> {
 }
 
 async fn project_problems(call: Call) -> IdeResult<Output> {
-    problems_reported_by_a_window(&call)?;
+    problems_reported_by_a_window(&call).await?;
     let page = Page::of(&call, PROBLEMS_LIMIT)?;
     let errors_only = call.flag("errorsOnly", true)?;
     let paths = PathScope::of(&call)?;

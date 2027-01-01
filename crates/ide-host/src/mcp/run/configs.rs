@@ -138,7 +138,8 @@ main methods, or other executable entry points where the IDE shows a Run gutter 
 In OpenIDEA the configurations are the saved ones and those detected from the build files (package.json scripts, \
 Cargo targets, Gradle/Maven tasks, Go, Python, Makefile…); `description` is the configuration type and `commandLine` \
 the whole command. Run points are found in Rust, JavaScript/TypeScript, Python, Go and PHP (PHPUnit and Pest) files, \
-and, with the project open in a window, in Java, Kotlin, Scala and Groovy files.",
+and, with the project open in a window, in Java, Kotlin, Scala and Groovy files: without one, those fail instead of \
+returning an empty list.",
         |call| async move {
             let configs = own_configs(&call, &load_configs(&call).await?);
             if let Some(file) = call.opt_str("filePath")? {
@@ -248,15 +249,24 @@ struct WindowRunPoint {
 }
 
 /// The run points of a JVM file, which only the editor's parser finds: all of them, or the one
-/// at `line` (1-based). `None` for another language or without a window.
+/// at `line` (1-based). `None` for another language; an error without a window to ask, which must
+/// not read as a file with nothing to run.
 async fn window_run_points(call: &Call, file: &str, line: Option<u32>) -> IdeResult<Option<Vec<WindowRunPoint>>> {
     let path = call.resolve_inside(file)?;
     let jvm = path
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| matches!(e, "java" | "kt" | "kts" | "scala" | "groovy"));
-    if !jvm || !call.has_window() {
+    if !jvm {
         return Ok(None);
+    }
+    call.window_opened().await?;
+    if !call.has_window() {
+        return Err(IdeError::unavailable(format!(
+            "the run points of {file} are unknown: Java, Kotlin, Scala and Groovy files need the project open in a \
+window, and {} has none. Ask the user to open it in OpenIDEA.",
+            call.root().display()
+        )));
     }
     let text = scan_file(call, file, |_, _, text| Ok(text.to_owned())).await?;
     if text.len() > targets::MAX_SCAN {
@@ -996,6 +1006,7 @@ one by one",
             };
             let collector = Arc::new(Mutex::new(OutputCollector::create(&config.name)?));
             let output_path = collector.lock().path.clone();
+            call.window_opened().await?;
             let started = if call.has_window() {
                 // The window prepares a JVM launch itself, as for the user's Run, and again when its tab reruns:
                 // `resolved` only told the caller what stops it.

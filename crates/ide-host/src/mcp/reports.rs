@@ -41,14 +41,26 @@ struct Window {
     editors: Vec<PathBuf>,
     current: Option<FocusedEditor>,
     problems: BTreeMap<PathBuf, Vec<Diagnostic>>,
+    editors_reported: bool,
+    problems_reported: bool,
 }
 impl Reports {
+    /// Whether `window` has told its open editors and the focused one since its project opened.
+    pub(super) fn editors_reported(&self, window: &str) -> bool {
+        self.0.read().windows.get(window).is_some_and(|w| w.editors_reported)
+    }
+    /// Whether `window` has told its problems since its project opened.
+    pub(super) fn problems_reported(&self, window: &str) -> bool {
+        self.0.read().windows.get(window).is_some_and(|w| w.problems_reported)
+    }
     pub fn set_open_editors(&self, window: &str, paths: Vec<PathBuf>) {
         self.0.write().windows.entry(window.into()).or_default().editors = paths;
     }
     pub fn set_focused_editor(&self, window: &str, editor: Option<FocusedEditor>, focused: bool) {
         let mut state = self.0.write();
-        state.windows.entry(window.into()).or_default().current = editor;
+        let reports = state.windows.entry(window.into()).or_default();
+        // The window tells the focused editor last, after the open ones.
+        (reports.current, reports.editors_reported) = (editor, true);
         if focused {
             state.focus_order.retain(|w| w != window);
             state.focus_order.push(window.into());
@@ -62,7 +74,9 @@ impl Reports {
     }
     pub fn report_problems(&self, window: &str, reset: bool, files: Vec<FileProblems>) {
         let mut state = self.0.write();
-        let problems = &mut state.windows.entry(window.into()).or_default().problems;
+        let reports = state.windows.entry(window.into()).or_default();
+        reports.problems_reported = true;
+        let problems = &mut reports.problems;
         if reset {
             problems.clear();
         }

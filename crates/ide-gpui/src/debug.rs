@@ -85,6 +85,10 @@ async fn stop_and_wait(host: &ide_host::Host, window: &str, ids: &[DebugSessionI
 
 const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// How long the program of an ended session may take to exit before a new session of it kills it, as long as after a
+/// Stop.
+const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
+
 actions!(
     debug,
     [
@@ -850,6 +854,11 @@ impl Debugger {
 
     pub fn is_live(&self) -> bool {
         !self.sessions.is_empty()
+    }
+
+    /// A session was asked for and is not there yet.
+    pub fn is_starting(&self) -> bool {
+        self.starting
     }
 
     pub fn exception_choices(&self) -> &BTreeMap<String, bool> {
@@ -2978,18 +2987,30 @@ impl Debugger {
         };
         // Starting until the look ends: Debug pressed again meanwhile asks nothing twice.
         self.starting = true;
+        cx.notify();
         // A program one of the IDE's own sessions debugs is not asked about: a session of the same configuration is
-        // replaced (and stopped) anyway, and one of another configuration keeps running.
+        // replaced (and stopped) anyway, and one of another configuration keeps running. The program of a session
+        // that is over may take a moment to exit: that is waited for.
         let found = self.backend.call(cx, move |host, _| async move {
-            let ours = host.debugger.debuggee_pids();
             let found = ide_dap::rebuild::running_debuggees(&launch).await?;
-            Ok(found.into_iter().filter(|d| !ours.contains(&d.pid)).collect::<Vec<_>>())
+            if found.is_empty() {
+                return Ok(found);
+            }
+            let (ours, ending) = (host.debugger.debuggee_pids(), host.debugger.ending_debuggees());
+            let (ended, mut found): (Vec<_>, Vec<_>) = found.into_iter().partition(|d| ending.contains(&d.pid));
+            found.retain(|d| !ours.contains(&d.pid));
+            if let Err(e) = ide_dap::rebuild::settle(ended.clone(), EXIT_GRACE).await {
+                tracing::debug!("a program of an ended session still runs: {}", e.message);
+                found.extend(ended);
+            }
+            Ok(found)
         });
         cx.spawn(async move |this, cx| {
             let found = found.await;
             this.update(cx, |this, cx| match found {
                 Ok(list) if !list.is_empty() => {
                     this.starting = false;
+                    cx.notify();
                     this.ask_stop_running(config, list, cx)
                 }
                 Ok(_) => {
@@ -4403,6 +4424,7 @@ impl Render for DebugPanel {
             self.console_scroll.scroll_to_bottom();
         }
         let status = match (live, stopped) {
+            (false, _) if self.debugger.read(cx).is_starting() => crate::locale::text("Starting\u{2026}").to_string(),
             (false, _) if stopping => crate::locale::text("Stopping\u{2026}").to_string(),
             (false, _) => {
                 finished_name.unwrap_or_else(|| "No debug session. Press Debug in the title bar (shift-F9).".into())

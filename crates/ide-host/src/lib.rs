@@ -518,7 +518,7 @@ impl Host {
     /// background handle that stops its workers, agents, terminals and processes.
     fn begin_close(&self, window: &str, agent_reason: ide_agent::AgentShutdownReason) -> Option<DetachedClose> {
         self.mcp_reports.forget_window(window);
-        self.mcp_requests.forget_window(window);
+        self.mcp_requests.project_closed(window);
         self.mcp_agent_runs.forget_window(window);
         self.debugger.forget_breakpoints(self.owner_window(window));
         self.external_logs.write().remove(self.owner_window(window));

@@ -461,6 +461,15 @@ impl TestAppContext {
         self.test_platform.opened_path.borrow().clone()
     }
 
+    /// OpenIDEA: closes `window`, whose platform then asks for one more frame, as AppKit does while the app quits.
+    pub fn close_then_request_frame(&mut self, window: AnyWindowHandle) {
+        let platform_window = self.test_window(window);
+        crate::PlatformWindow::schedule_frame(&platform_window);
+        self.update_window(window, |_, window, _| window.remove_window())
+            .expect("the window is open");
+        platform_window.simulate_scheduled_frame();
+    }
+
     /// Returns the application identity configured during this test.
     pub fn app_identity(&self) -> Option<(SharedString, SharedString)> {
         self.test_platform.app_identity()
