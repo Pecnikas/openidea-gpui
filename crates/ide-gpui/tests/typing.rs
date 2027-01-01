@@ -12,7 +12,7 @@ fn a_key_in_a_50000_line_file_costs_what_the_kit_costs(cx: &mut gpui_kit::TestAp
         src.push_str(&format!("fn f{i}(a: i32) -> i32 {{ a + {i} }}\n"));
     }
     let mut rig = rig_with(cx, &[("big.rs", src.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("big.rs");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -44,10 +44,10 @@ fn a_key_in_a_50000_line_file_costs_what_the_kit_costs(cx: &mut gpui_kit::TestAp
     };
     round(&mut rig, "plain", true);
     round(&mut rig, "plain, no forced refresh", false);
-    rig.cx.update(|window, cx| view.update(cx, |v, cx| ide_gpui::find::open(v, false, window, cx)));
+    rig.cx.update(|window, cx| view.update(cx, |v, cx| ide_gpui::edit::find::open(v, false, window, cx)));
     rig.cx.update(|window, cx| {
         view.update(cx, |v, cx| {
-            ide_gpui::find::set_search(v, "fn".into(), cx);
+            ide_gpui::edit::find::set_search(v, "fn".into(), cx);
             v.state.update(cx, |s, cx| s.set_selected_range(mid..mid, cx));
             v.request_focus(cx);
             window.refresh();
@@ -55,16 +55,16 @@ fn a_key_in_a_50000_line_file_costs_what_the_kit_costs(cx: &mut gpui_kit::TestAp
     });
     rig.cx.run_until_parked();
     round(&mut rig, "find bar open, 9999+ matches", true);
-    rig.cx.update(|window, cx| view.update(cx, |v, cx| ide_gpui::find::close(v, window, cx)));
+    rig.cx.update(|window, cx| view.update(cx, |v, cx| ide_gpui::edit::find::close(v, window, cx)));
     rig.cx.update(|_, cx| {
         rig.ws.update(cx, |w, cx| {
-            w.toggle_tool(ide_gpui::workspace::ToolId::Structure, cx);
-            w.toggle_tool(ide_gpui::workspace::ToolId::Git, cx);
+            w.toggle_tool(ide_gpui::shell::workspace::ToolId::Structure, cx);
+            w.toggle_tool(ide_gpui::shell::workspace::ToolId::Git, cx);
         })
     });
     rig.cx.run_until_parked();
     round(&mut rig, "Structure and Git windows open, no forced refresh", false);
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_tool(ide_gpui::shell::workspace::ToolId::Commit, cx)));
     rig.cx.run_until_parked();
     round(&mut rig, "Commit and Git windows open, no forced refresh", false);
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx).len()), src.len() + typed, "the keys reached the text");

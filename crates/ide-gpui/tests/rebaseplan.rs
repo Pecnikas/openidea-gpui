@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::git::{Git, RebasePlanDialog, RepoState, action_name};
+use ide_gpui::vcs::git::{Git, RebasePlanDialog, RepoState, action_name};
 use ide_host::ops::vcs::commands::GitOperation;
 use ide_vcs::{ChangeKind, RebaseAction};
 use std::path::{Path, PathBuf};
@@ -44,7 +44,7 @@ fn repo(rig: &mut Rig, commits: &[(&str, &str, &str)]) -> (Entity<Git>, PathBuf)
         probe.read_with(cx, |g, _| g.repo == RepoState::Repo)
     });
     rig.cx.update(|_, cx| {
-        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Git, cx));
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Git, cx));
         git.update(cx, |g, cx| g.load_log(true, cx));
     });
     let count = commits.len() + 1;

@@ -5,7 +5,7 @@ mod common;
 use common::{Rig, rig_fake, rig_with};
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, Modifiers, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 const RUST: &str = "struct Shop;\n\nimpl Shop {\n    fn open(&self) {\n        let a = 1;\n    }\n}\n\nfn main() {}\n";
 
@@ -97,7 +97,7 @@ fn the_filter_narrows_the_rows_and_keeps_ancestors(cx: &mut TestAppContext) {
 fn the_problems_button_carries_the_error_count(cx: &mut TestAppContext) {
     use ide_core::{Diagnostic, IdeEvent, Pos, Range, Severity};
     use ide_gpui::backend::BackendEvent;
-    use ide_gpui::workspace::ToolId;
+    use ide_gpui::shell::workspace::ToolId;
     let (mut rig, _) = setup(cx);
     let badge = |rig: &Rig| rig.ws.read_with(&rig.cx, |w, cx| w.badge(ToolId::Problems, cx));
     assert_eq!(badge(&rig), None);
@@ -240,7 +240,9 @@ fn a_long_signature_does_not_squeeze_the_name_out_of_the_row(cx: &mut TestAppCon
         self_type: None,
     };
     let long = "fn(a: very_long_type_name, b: another_long_type_name, c: yet_another_long_type_name) -> Result<Vec<String>, Error>";
-    view.update(&mut rig.cx, |v, _| v.decor.outline = ide_gpui::outline::Outline::new(&[item("score", long)]));
+    view.update(&mut rig.cx, |v, _| {
+        v.decor.outline = ide_gpui::edit::paint::outline::Outline::new(&[item("score", long)])
+    });
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
     let name = rig.cx.debug_bounds("structure-name-score").expect("the name of the row");

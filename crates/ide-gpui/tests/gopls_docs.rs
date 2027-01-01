@@ -7,8 +7,8 @@ mod common;
 use common::rig_prepared;
 use gpui_kit::component::input::Position;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
-use ide_gpui::editor::DocView;
-use ide_gpui::settings::{Draft, PageScope};
+use ide_gpui::config::settings::{Draft, PageScope};
+use ide_gpui::edit::editor::DocView;
 use std::time::{Duration, Instant};
 
 fn docs_after_down(cx: &mut TestAppContext, setting: bool) -> Option<Vec<Option<String>>> {
