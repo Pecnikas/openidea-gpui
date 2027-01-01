@@ -180,15 +180,13 @@ struct Stream {
     cancel: CancellationToken,
     /// Hangs up when the stream's thread is done, its process killed.
     done: std::sync::mpsc::Receiver<()>,
-    /// Its entry in [`live_streams`].
-    id: u64,
     _task: Task<()>,
 }
 
 impl Drop for Stream {
     fn drop(&mut self) {
+        // Its thread takes it off the live ones once `adb` is gone: an exit right after still waits for that.
         self.cancel.cancel();
-        live_streams::remove(self.id);
     }
 }
 
@@ -910,25 +908,26 @@ impl LogcatPanel {
         let id = live_streams::add(cancel.clone(), ended.clone());
         let queue = inbox.clone();
         // `adb logcat` runs until cancelled: a thread of its own, not one of the shared background workers.
-        std::thread::Builder::new()
-            .name("logcat".into())
-            .spawn(move || {
-                let mut signal = wake.clone();
-                let mut send = |batch| {
-                    queue.lock().unwrap_or_else(|e| e.into_inner()).push(batch, MAX_LINES);
-                    let _ = signal.try_send(());
-                };
-                let result = match simulator_udid(&who) {
-                    Some(udid) => ide_android::simulator_log(udid, &stop, &mut send),
-                    None => ide_android::logcat(&who, false, resume, &stop, &mut send),
-                };
-                queue.lock().unwrap_or_else(|e| e.into_inner()).end = Some(result.map_err(|e| e.message));
-                let mut wake = wake;
-                let _ = wake.try_send(());
-                ended.store(true, Ordering::Release);
-                drop(finished);
-            })
-            .ok();
+        let spawned = std::thread::Builder::new().name("logcat".into()).spawn(move || {
+            let mut signal = wake.clone();
+            let mut send = |batch| {
+                queue.lock().unwrap_or_else(|e| e.into_inner()).push(batch, MAX_LINES);
+                let _ = signal.try_send(());
+            };
+            let result = match simulator_udid(&who) {
+                Some(udid) => ide_android::simulator_log(udid, &stop, &mut send),
+                None => ide_android::logcat(&who, false, resume, &stop, &mut send),
+            };
+            queue.lock().unwrap_or_else(|e| e.into_inner()).end = Some(result.map_err(|e| e.message));
+            let mut wake = wake;
+            let _ = wake.try_send(());
+            ended.store(true, Ordering::Release);
+            live_streams::remove(id);
+            drop(finished);
+        });
+        if spawned.is_err() {
+            live_streams::remove(id);
+        }
         self.status = Status::Running;
         let task = cx.spawn(async move |this, cx| {
             while woken.next().await.is_some() {
@@ -965,7 +964,7 @@ impl LogcatPanel {
                 }
             }
         });
-        self.stream = Some(Stream { cancel, done, id, _task: task });
+        self.stream = Some(Stream { cancel, done, _task: task });
     }
 
     /// Lines the stream read faster than the panel took them, and dropped (the oldest first).

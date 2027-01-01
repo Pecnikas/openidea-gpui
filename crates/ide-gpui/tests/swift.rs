@@ -143,8 +143,26 @@ fn has_lldb_dap() -> bool {
     found
 }
 
+/// How far a launch got: whether a session began, what it printed, and the Run tabs (the build steps) with their output.
+fn debug_state(rig: &Rig, began: bool) -> String {
+    let console = debugger(rig).read_with(&rig.cx, |d, _| d.console_text());
+    let tabs = run(rig).read_with(&rig.cx, |r, cx| {
+        let tab = |i| {
+            let output = r.view(i).map(|v| v.read(cx).text()).unwrap_or_default();
+            format!("Run tab {i}, exit {:?}:\n{output}", r.exit_code(i))
+        };
+        (0..r.tab_count()).map(tab).collect::<Vec<_>>().join("\n")
+    });
+    let said = rig
+        .ws
+        .read_with(&rig.cx, |w, cx| w.overlay().read(cx).log().iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+    let session = if began { "a session began" } else { "no session began (still at the build or the launch)" };
+    format!("{session}; the IDE said {said:?}\nDebug console:\n{console}\n{tabs}")
+}
+
 /// Debugs `config` with a breakpoint on the 0-based `line` of `file` and waits for the stop there.
 fn debug_to(rig: &mut Rig, config: ide_run::RunConfig, file: &Path, line: u32) {
+    let what = format!("{} (`{} {}`)", config.name, config.command, config.args.join(" "));
     let bps = rig.ws.read_with(&rig.cx, |w, _| w.breakpoints().clone());
     let at = file.to_path_buf();
     rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&at, line, cx)));
@@ -153,13 +171,25 @@ fn debug_to(rig: &mut Rig, config: ide_run::RunConfig, file: &Path, line: u32) {
     let d = dbg.clone();
     // The first debug builds the package (and its tests) before lldb-dap starts.
     let end = std::time::Instant::now() + std::time::Duration::from_secs(600);
+    let mut began = false;
     while !d.read_with(&rig.cx, |d, _| d.is_stopped() || d.message().is_some()) {
-        assert!(std::time::Instant::now() < end, "timed out waiting for the stop");
+        let live = d.read_with(&rig.cx, |d, _| d.is_live());
+        began |= live;
+        // A session that came and went will not stop any more.
+        let over = began && !live;
+        assert!(
+            !over && std::time::Instant::now() < end,
+            "{} the stop of {what} at {}:{}; {}",
+            if over { "the session ended before" } else { "timed out waiting for" },
+            file.display(),
+            line + 1,
+            debug_state(rig, began)
+        );
         rig.cx.run_until_parked();
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let message = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
-    assert_eq!(message, None);
+    assert_eq!(message, None, "{what}");
     // The stop's stack trace is requested once the stop arrives and comes back later.
     let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
     while d.read_with(&rig.cx, |d, _| d.location().is_none()) && std::time::Instant::now() < end {
