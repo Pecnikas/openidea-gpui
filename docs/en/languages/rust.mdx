@@ -33,9 +33,20 @@ If rust-analyzer is missing, OpenIDEA shows a **rust-analyzer is not installed**
 | **External tool** (External Linters) | **Cargo Check** or **Clippy**.                                                                                                                                                                                                                                               |
 | **Run external linter on save**      | rust-analyzer runs the external tool after each save and reports its diagnostics. On by default.                                                                                                                                                                             |
 | **Run external linter on the fly**   | Saves the edited Rust file a second after you stop typing, so the external tool checks the code as you edit it. This save skips formatting and the other actions on save; they run with your next explicit save. Needs **Run external linter on save**. Off by default.                                               |
+| **Additional arguments** (External Linters) | Passed to the external tool, for example `--all-targets -- -W clippy::pedantic`.                                                                                                                                                                                             |
+| **Test runner**                      | **cargo test** or **cargo nextest run** for the tests of the gutter and **Rerun Failed Tests**. Doctests always run with cargo test.                                                                                                                                         |
 | **Additional arguments** (Rustfmt)   | Passed to rustfmt when reformatting, for example `--edition 2024`.                                                                                                                                                                                                           |
+| **Inlay Hints**                      | Types in method chains, names after closing braces, return types and captures of closures, elided lifetimes, implicit borrows and dereferences, binding modes, values of enum variants. Types and parameter names are in **Settings › Editor › Inlay Hints**.                |
 
 **Reformat Code** (`⌘⌥L` / `Ctrl+Alt+L`) formats with rustfmt through rust-analyzer.
+
+### Warnings of the compiler and Clippy
+
+`Alt+Enter` on a warning offers the fixes rust-analyzer knows, then **Suppress 'clippy::…'** for the statement, the function or another item around it, or the whole file, which adds an `#[allow(…)]`. **Open documentation of '…'** opens the page of the Clippy lint or the compiler error.
+
+### Macros
+
+**Expand Macro Recursively** in the editor's context menu shows what the macro call or derive at the caret expands to, with **Copy** and **Open in Scratch File**.
 
 Crates and the Rust standard library appear under **External Libraries** in the Project view.
 
@@ -61,10 +72,10 @@ OpenIDEA reads `Cargo.toml` (and the members of a `[workspace]`) and detects:
 In the editor, gutter icons run or debug:
 
 - `fn main` in `src/main.rs`, `src/bin/*.rs` and `examples/*.rs`,
-- functions marked `#[test]`, `#[tokio::test]`, `#[async_std::test]`, `#[actix_rt::test]`, `#[rstest]` or `#[test_case]`,
+- functions marked `#[test]`, `#[rstest]`, `#[test_case]`, `#[quickcheck]` or `#[proptest]`, and the `test` attribute of any crate (`#[tokio::test]`, `#[gpui::test]`),
 - `mod tests` and modules marked `#[cfg(test)]`, which run every test inside.
 
-A single test runs as `cargo test -- <path> --exact`. Results appear in the test tree; **Rerun Failed Tests** runs only the failures. See [Run configurations](/en/guide/run) and [Testing](/en/guide/testing).
+A single test runs as `cargo test -- <path> --exact`, a test with several cases (`#[case]`, `#[values]`, `#[test_case]`) with all of them. Only the target of the file is built: `--lib`, `--bin`, `--test` or `--example` with its name. Results appear in the test tree; **Rerun Failed Tests** runs only the failures. See [Run configurations](/en/guide/run) and [Testing](/en/guide/testing).
 
 | Action                      | macOS | Windows / Linux  |
 | --------------------------- | ----- | ---------------- |
@@ -86,7 +97,7 @@ The routes of [Axum](/en/guide/http-client#axum) applications are listed in the 
 
 ## Blocking calls in async code
 
-In files that use Tokio, calls that block a thread of the runtime are marked inside `async fn` and `tokio::spawn(async { … })`: `std::thread::sleep`, `futures::executor::block_on`, `reqwest::blocking::get` and `std::net::TcpStream::connect` as warnings, functions of `std::fs` as weak warnings. `Alt+Enter` replaces those that `tokio::time` or `tokio::fs` has, with `.await`. Tests, closures (as given to `spawn_blocking`) and file access in `main` are left alone. A lock held across `.await` is reported by Clippy, which you can choose as the external linter.
+In files that use Tokio, calls that block a thread of the runtime are marked inside `async fn` and `tokio::spawn(async { … })`: `std::thread::sleep`, `futures::executor::block_on`, `reqwest::blocking::get` and `std::net::TcpStream::connect` as warnings, functions of `std::fs` as weak warnings. `Alt+Enter` replaces those that `tokio::time` or `tokio::fs` has, with `.await`. Tests, examples, benchmarks, closures (as given to `spawn_blocking`) and file access in `main` are left alone. A lock held across `.await` is reported by Clippy, which you can choose as the external linter.
 
 Both inspections are under **Rust** in **Settings › Editor › Inspections**.
 
@@ -158,5 +169,5 @@ Rust debugging uses CodeLLDB. If it is missing when you start a debug session, O
 ## Limitations
 
 - CodeLLDB publishes no Windows ARM64 build, so the IDE cannot install it there.
-- rust-analyzer's own extension commands, such as Expand Macro or View Syntax Tree, are not available as IDE actions.
+- rust-analyzer's other extension commands, such as View Syntax Tree, are not available as IDE actions.
 - The profiler supports `cargo run` only on Linux (with `perf`). See [Profiler](/en/guide/profiler).

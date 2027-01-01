@@ -369,9 +369,7 @@ fn a_stage_that_is_not_listed_is_reported_and_fixed(cx: &mut TestAppContext) {
     open.rig.cx.simulate_keystrokes("alt-enter");
     let t = titles.clone();
     open.rig.until_clocked("the list", move |cx| !t(cx).is_empty());
-    let all = titles(&mut open.rig.cx);
-    let at = all.iter().position(|t| t == "Change to \"st1\"").unwrap_or_else(|| panic!("{all:?}"));
-    (0..at).for_each(|_| open.rig.cx.simulate_keystrokes("down"));
+    assert_eq!(titles(&mut open.rig.cx)[0], "Change to \"st1\"", "the fix is ahead of the intentions");
     open.rig.cx.simulate_keystrokes("enter");
     open.rig.until("the fix", move |cx| state.read_with(cx, |s, _| s.text().to_string().contains("stage: st1\n")));
     open.rig.until_clocked("no problems", move |cx| reported(cx).is_empty());

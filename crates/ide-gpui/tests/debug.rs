@@ -2504,7 +2504,8 @@ fn debug_pressed_again_while_its_steps_run_does_not_run_them_twice(cx: &mut Test
         kind: "command".into(),
         // A shell line, cmd's on Windows: it counts, waits a second and fails.
         target: if cfg!(windows) {
-            "echo x>>steps.count& ping -n 2 127.0.0.1 >nul& exit 1"
+            // By its path: `cargo test` adds a folder per native library to PATH, and cmd reads none longer than 8191.
+            r"echo x>>steps.count& %SystemRoot%\System32\ping.exe -n 2 127.0.0.1 >nul& exit 1"
         } else {
             "echo x >> steps.count; sleep 1; exit 1"
         }

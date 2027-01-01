@@ -484,9 +484,10 @@ pub fn targets(text: &str) -> Vec<Target> {
     let mut out = Vec::new();
     let mut classes: Vec<Class> = Vec::new();
     let mut unittest_classes = HashSet::new();
+    let in_string = ide_run::python_string_lines(text.lines());
     for (row, line) in text.lines().enumerate() {
         let t = line.trim_start();
-        if t.is_empty() || t.starts_with('#') {
+        if in_string[row] || t.is_empty() || t.starts_with('#') {
             continue;
         }
         let row = row as u32;
@@ -527,6 +528,19 @@ pub fn targets(text: &str) -> Vec<Target> {
     out
 }
 
+/// A Python file as a whole, for one without a `__main__` block or a test class to run: pytest runs the tests of a test
+/// module (`test_*.py`, `*_test.py`), the interpreter runs any other file but a `conftest.py`, which pytest loads.
+pub fn whole_file(rel: &str, text: &str) -> Option<Target> {
+    let name = Path::new(rel).file_name()?.to_str()?;
+    let stem = name.strip_suffix(".py")?;
+    let kind = if stem.starts_with("test_") || stem.ends_with("_test") {
+        targets(text).iter().any(|t| t.kind == Kind::Test).then_some(Kind::Suite)?
+    } else {
+        (stem != "conftest").then_some(Kind::Main)?
+    };
+    Some(Target { row: 0, kind, name: name.to_owned(), path: Vec::new() })
+}
+
 /// Whether the target's innermost class is a `TestCase` subclass in `text`.
 fn in_unittest_class(text: &str, target: &Target) -> bool {
     let classes =
@@ -534,9 +548,10 @@ fn in_unittest_class(text: &str, target: &Target) -> bool {
     let Some(last) = classes.last() else { return false };
     let mut stack: Vec<Class> = Vec::new();
     let mut unittest_classes = HashSet::new();
-    for line in text.lines() {
+    let in_string = ide_run::python_string_lines(text.lines());
+    for (line, in_string) in text.lines().zip(in_string) {
         let t = line.trim_start();
-        if t.is_empty() || t.starts_with('#') {
+        if in_string || t.is_empty() || t.starts_with('#') {
             continue;
         }
         let indent = indent_of(line);
@@ -1131,7 +1146,7 @@ pub fn maybe_pydantic_slot(before: &str) -> bool {
 
 /// A fixture's file as completion shows it: below `site-packages/` for installed ones, else project-relative.
 pub fn fixture_where(path: &Path, root: Option<&Path>) -> String {
-    let shown = path.to_string_lossy();
+    let shown = path.to_string_lossy().replace('\\', "/");
     if let Some(at) = shown.rfind("/site-packages/") {
         return shown[at + "/site-packages/".len()..].to_owned();
     }
@@ -1427,6 +1442,32 @@ mod tests {
         );
         let c = target_config(&found[2], Path::new("/p/test_orders.py"), "test_orders.py", text).unwrap();
         assert_eq!(c.args, ["-m", "unittest", "test_orders.Orders.test_total"]);
+    }
+
+    #[test]
+    fn the_text_of_a_string_ends_no_test_class() {
+        let text = "class TestSql:\n    def test_a(self):\n        q = \"\"\"\nSELECT 1\ndef test_no(): ...\n\"\"\"\n    def test_b(self):\n        pass\n";
+        let found = targets(text);
+        let paths: Vec<String> = found.iter().map(|t| t.path.join("::")).collect();
+        assert_eq!(paths, ["TestSql", "TestSql::test_a", "TestSql::test_b"]);
+    }
+
+    #[test]
+    fn a_file_without_a_main_block_runs_as_a_whole() {
+        let run = |rel: &str, text: &str| {
+            let target = whole_file(rel, text)?;
+            let c = target_config(&target, &Path::new("/p").join(rel), rel, text)?;
+            Some((c.kind, c.args.last().cloned().unwrap_or_default(), c.name))
+        };
+        let said = |kind: &str, arg: PathBuf, name: &str| {
+            Some((kind.to_owned(), arg.to_string_lossy().into_owned(), name.to_owned()))
+        };
+        assert_eq!(run("jobs/loop.py", "print(1)\n"), said("python", Path::new("/p").join("jobs/loop.py"), "loop.py"));
+        let test = "def test_a():\n    pass\n";
+        assert_eq!(run("tests/test_a.py", test), said("pytest", "tests/test_a.py".into(), "test_a.py"));
+        assert_eq!(run("tests/test_a.py", "import os\n"), None);
+        assert_eq!(run("tests/conftest.py", ""), None);
+        assert_eq!(run("notes.txt", "print(1)\n"), None);
     }
 
     #[test]

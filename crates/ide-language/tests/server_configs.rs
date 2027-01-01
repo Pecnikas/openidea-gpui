@@ -91,3 +91,10 @@ fn problems_are_where_they_are_marked() {
     let prod = fixture("hocon/src/main/resources/application.prod.conf");
     assert!(of_hocon(&prod).iter().all(|p| p.severity == Severity::Hint));
 }
+
+#[test]
+fn the_configuration_of_a_docker_project_is_a_part() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/docker-app/nginx.conf");
+    let path = dunce::canonicalize(root).unwrap();
+    assert_eq!(nginx::Site::load(&path, &Disk, &|| false).problems(&path), []);
+}

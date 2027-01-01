@@ -437,6 +437,16 @@ pub struct DocView {
     _subscriptions: Vec<Subscription>,
 }
 
+/// The note above a big JSON Lines file, whose lines are checked at any size.
+fn json_lines_note(too_large: bool) -> &'static str {
+    const { assert!(ide_formats::jsonl::MAX_CHECKED == 100 << 20, "the note names the limit") };
+    if too_large {
+        "The file is too large: editing is disabled. Its records are checked up to 100 MB, other code insight is disabled."
+    } else {
+        "The file is large: its records are checked, other code insight is disabled."
+    }
+}
+
 /// Sets the squiggles of `state` to `diags` (typos aside), ranges in its current text.
 pub(crate) fn show_diags(state: &Entity<EditorState>, diags: Vec<lsp::Diag>, cx: &mut App) {
     state.update(cx, |state, cx| {
@@ -737,7 +747,8 @@ impl DocView {
             }
             if provider.is_some() && !info.read_only {
                 let fixes = crate::cinames::Fixes { backend: backend.clone(), path: info.path.to_path_buf() };
-                state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+                // Ahead of the intentions of YAML: what is wrong is fixed first.
+                state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(fixes)));
             }
         }
         if crate::pomdup::is_xml(&info.path) {
@@ -943,7 +954,9 @@ impl DocView {
             iface: None,
             moving: None,
             chooser: None,
-            note: if info.too_large {
+            note: if info.language.as_str() == "jsonl" && (info.too_large || info.large) {
+                Some(json_lines_note(info.too_large))
+            } else if info.too_large {
                 Some("The file is too large: editing and code insight are disabled.")
             } else if info.read_only {
                 Some(if info.text.is_empty() {
@@ -1293,6 +1306,11 @@ impl DocView {
             })
             .collect();
         self.hints.set_values(hints, &state, cx);
+    }
+
+    /// What is reported for the file, as the host sent it.
+    pub(crate) fn problems(&self, cx: &App) -> Vec<ide_core::Diagnostic> {
+        self.intel.read(cx).diagnostics_for(&self.path)
     }
 
     /// The messages of the diagnostics that cover `offset`, for the hover popup.
@@ -5133,7 +5151,7 @@ impl Render for DocView {
         if let Some(provider) = self.provider.clone() {
             let state = self.state.clone();
             self.hints.tick(&provider, &state, cx);
-            self.hints.scrolled(&state, window, cx);
+            self.hints.scrolled(&provider, &state, window, cx);
             if let Some(check) = self.manifest.as_mut() {
                 check.tick(&self.path, &provider, &state, cx);
             }

@@ -1877,6 +1877,40 @@ async fn a_project_without_a_window_runs_a_configuration_on_its_own() {
     assert!(!h.events.lock().unwrap().iter().any(|(_, e)| matches!(e, IdeEvent::McpRequest { .. })), "nothing asked");
 }
 
+/// The project of `fixtures/python-app`: its entry point is the only Python configuration, and the file has no
+/// `__main__` block.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_python_file_runs_itself_and_not_the_entry_point_of_the_project() {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    if !std::process::Command::new(python).arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("{python} is not installed; skipping");
+        return;
+    }
+    let h = Harness::new();
+    let write = |name: &str, text: &str| {
+        let path = h.root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "pyproject.toml",
+        "[project]\nname = \"tasks\"\nversion = \"0\"\n[project.scripts]\ntasks = \"tasks.cli:main\"\n",
+    );
+    write("src/tasks/__init__.py", "");
+    write("src/tasks/cli.py", "def main():\n    print(\"entry point\")\n    return 4\n");
+    write("zzloop.py", "import sys\nprint(\"loop\", __name__, len(sys.argv))\n");
+    h.trust().await;
+    h.host
+        .global_settings
+        .set(ide_workspace::SettingsScope::Global, "mcpServer.runWithoutConfirmation", json!(true))
+        .unwrap();
+    let run = json!({"filePath": "zzloop.py", "line": 1, "timeout": 20000});
+    let result = h.json("execute_run_configuration", run).await;
+    assert_eq!(result["exitCode"], 0, "{result}");
+    let output = result["output"].as_str().unwrap();
+    assert!(output.contains("loop __main__ 1") && !output.contains("entry point"), "{result}");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_configuration_left_running_is_stopped_by_its_run_id() {
     let h = Harness::new();
@@ -1885,7 +1919,8 @@ async fn a_configuration_left_running_is_stopped_by_its_run_id() {
         id: "server".into(),
         name: "Server".into(),
         kind: "shell".into(),
-        command: if cfg!(windows) { "ping -n 60 127.0.0.1" } else { "sleep 60" }.into(),
+        // By its path: `cargo test` adds a folder per native library to PATH, and cmd reads none longer than 8191.
+        command: if cfg!(windows) { r"%SystemRoot%\System32\ping.exe -n 60 127.0.0.1" } else { "sleep 60" }.into(),
         args: vec![],
         cwd: None,
         env: Default::default(),

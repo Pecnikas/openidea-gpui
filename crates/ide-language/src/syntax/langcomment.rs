@@ -13,6 +13,7 @@ use tree_sitter::Node;
 mod gosql;
 mod gostrings;
 mod rustsql;
+mod ruststrings;
 
 /// A grammar, and the text in it.
 type Named = (Cow<'static, str>, Vec<Range<usize>>);
@@ -642,13 +643,15 @@ pub fn sql_tokens(language: &str, root: Node, text: &str) -> Vec<(Range<usize>, 
     found
 }
 
+pub use ruststrings::rust_doc_code;
+
 /// Whether [`string_tokens`] finds anything in the language or grammar `language`.
 pub fn has_string_tokens(language: &str) -> bool {
     takes_language_comments(language) || language == "sql"
 }
 
 /// Everything the editor colours by itself in strings and comments, in order: [`sql_tokens`], and in Go formats, JSON,
-/// regular expressions, tags and routes; in SQL the commands of a migration.
+/// regular expressions, tags and routes; in Rust the placeholders of formats; in SQL the commands of a migration.
 pub fn string_tokens(language: &str, root: Node, text: &str) -> Vec<(Range<usize>, SyntaxHighlightKind)> {
     if text.len() > MAX_TEXT {
         return Vec::new();
@@ -661,6 +664,18 @@ pub fn string_tokens(language: &str, root: Node, text: &str) -> Vec<(Range<usize
         let taken: Vec<_> =
             string_injections(language, root, text).into_iter().flat_map(|(_, ranges)| ranges).collect();
         found.extend(gostrings::find(root, text, &taken));
+        found.sort_by_key(|(range, _)| range.start);
+    }
+    if language == "rust" {
+        let sql = found.len();
+        found.extend(ruststrings::find(root, text));
+        let (sql, own) = found.split_at(sql);
+        let free = |r: &Range<usize>| {
+            let next = sql.partition_point(|(s, _)| s.end <= r.start);
+            sql.get(next).is_none_or(|(s, _)| s.start >= r.end)
+        };
+        let own: Vec<_> = own.iter().filter(|(r, _)| free(r)).cloned().collect();
+        found = [sql, &own].concat();
         found.sort_by_key(|(range, _)| range.start);
     }
     found
@@ -884,3 +899,7 @@ mod gosql_tests;
 #[cfg(test)]
 #[path = "rustsql_tests.rs"]
 mod rustsql_tests;
+
+#[cfg(test)]
+#[path = "ruststrings_tests.rs"]
+mod ruststrings_tests;

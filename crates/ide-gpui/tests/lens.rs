@@ -367,7 +367,7 @@ fn a_svelte_component_lists_its_usages_from_the_lens_above_it(cx: &mut TestAppCo
     rig.cx.executor().advance_clock(Duration::from_secs(1));
 }
 
-const SHAPES: &str = "trait Shape {\n    fn area(&self) -> f64;\n}\n\nstruct Square(f64);\n\nimpl Shape for Square {\n    fn area(&self) -> f64 {\n        self.0 * self.0\n    }\n}\n\nstruct Circle(f64);\n\nimpl Shape for Circle {\n    fn area(&self) -> f64 {\n        3.0 * self.0 * self.0\n    }\n}\n\nfn main() {\n    println!(\"{}\", Square(2.0).area() + Circle(1.0).area());\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {\n        assert_eq!(1 + 1, 2);\n    }\n}\n";
+const SHAPES: &str = "trait Shape {\n    fn area(&self) -> f64;\n}\n\nstruct Square(f64);\n\nimpl Shape for Square {\n    fn area(&self) -> f64 {\n        self.0 * self.0\n    }\n}\n\nstruct Circle(f64);\n\nimpl Shape for Circle {\n    fn area(&self) -> f64 {\n        3.0 * self.0 * self.0\n    }\n}\n\nfn main() {\n    println!(\"{}\", Square(2.0).area() + Circle(1.0).area());\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn adds() {\n        assert_eq!(1 + 1, 2);\n    }\n}\n\n/// ```\n/// assert!(true);\n/// ```\nfn noted() {}\n";
 
 fn server_lenses<C: gpui_kit::AppContext>(cx: &C, view: &Entity<DocView>) -> Vec<(u32, String)> {
     view.read_with(cx, |v, _| {
@@ -461,7 +461,7 @@ fn rust_analyzer_lenses_show_run_debug_and_implementations_and_code_vision_turns
         })
         .detach()
     });
-    let test = ["test", "-p", "shapes", "--", "tests::adds", "--exact"].map(String::from).to_vec();
+    let test = ["test", "-p", "shapes", "--bin", "shapes", "--", "tests::adds", "--exact"].map(String::from).to_vec();
     rig.cx.simulate_keystrokes("escape");
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| {
@@ -477,6 +477,25 @@ fn rust_analyzer_lenses_show_run_debug_and_implementations_and_code_vision_turns
     }
     let started = started.borrow().clone();
     assert_eq!(started, [("run", test.clone()), ("debug", test)]);
+
+    // The lenses of a function and of the example in its documentation stand side by side above both.
+    let v = view.clone();
+    let noted = |cx: &gpui_kit::VisualTestContext| {
+        v.read_with(cx, |v, _| {
+            let rows = v.lens.rows.borrow();
+            let of = |h: &&ide_gpui::lens::Hit| rows.get(h.row).is_some_and(|r| r.anchor == 32);
+            v.lens.hits.borrow().iter().filter(of).map(|h| (h.row, h.bounds)).collect::<Vec<_>>()
+        })
+    };
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_cursor_position(gpui_kit::component::input::Position::new(35, 0), window, cx);
+    });
+    wait(&mut rig, "both lenses", |cx| {
+        let found = noted(cx);
+        found.iter().any(|(row, _)| *row != found[0].0)
+    });
+    let found = noted(&rig.cx);
+    assert!(found.windows(2).all(|w| w[0].1.right() <= w[1].1.left()), "{found:?}");
 
     // View › Code Vision off: the rows go at once, and come back when it is on again.
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_code_vision(cx)));

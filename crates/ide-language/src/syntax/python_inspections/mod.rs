@@ -13,6 +13,7 @@ mod literals;
 mod names;
 mod parentheses;
 mod properties;
+mod routes;
 
 #[cfg(test)]
 mod tests;
@@ -88,6 +89,7 @@ pub const PYTHON_INSPECTIONS: &[PythonInspection] = &[
     inspection("python-broad-exception", "PyBroadException", exceptions::broad),
     inspection("python-property-definition", "PyPropertyDefinition", properties::definitions),
     inspection("python-duplicate-dict-keys", "PyDictDuplicateKeys", keys::duplicates),
+    inspection("python-fastapi-path-parameter", "PyFastApiPathParameter", routes::path_parameters),
 ];
 
 /// The text a check reads.
@@ -125,6 +127,16 @@ impl<'a> Source<'a> {
     /// Every node of the file, parents first.
     fn each(&self, f: impl FnMut(Node<'a>)) {
         self.read.nodes.get_or_init(|| nodes(self.tree)).iter().copied().for_each(f);
+    }
+
+    /// Whether the file has a class of that name.
+    fn defines_class(&self, name: &str) -> bool {
+        let mut found = false;
+        self.each(|n| {
+            found |=
+                n.kind() == "class_definition" && n.child_by_field_name("name").is_some_and(|c| self.of(c) == name);
+        });
+        found
     }
 
     /// Every name the file binds, imports included: a call of one of them is not a built-in.
