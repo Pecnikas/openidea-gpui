@@ -2303,8 +2303,9 @@ fn a_gleam_projects_main_and_tests_run_from_the_gutter(cx: &mut TestAppContext) 
 }
 
 /// The Run Targets page of the Settings window.
-fn targets_page(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::config::settings::pages::run_targets::TargetsView> {
-    use ide_gpui::config::settings::pages::{cmake::current, run_targets::TargetsView};
+fn targets_page(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::config::settings::pages::build::run_targets::TargetsView> {
+    use ide_gpui::config::settings::pages::build::cmake::current;
+    use ide_gpui::config::settings::pages::build::run_targets::TargetsView;
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     rig.cx.update(|window, cx| ide_gpui::config::settings::open(backend, Some("build.runTargets"), window, cx));
     rig.until("the settings page", |cx| {
@@ -2318,7 +2319,7 @@ fn targets_page(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::config::settings::p
 
 #[gpui_kit::test]
 fn a_compose_target_is_added_in_settings_with_a_service_of_its_files(cx: &mut TestAppContext) {
-    use ide_gpui::config::settings::pages::cmake::Edit;
+    use ide_gpui::config::settings::pages::build::cmake::Edit;
     let mut rig = common::rig_with(
         cx,
         &[(

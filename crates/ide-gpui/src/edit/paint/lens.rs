@@ -104,7 +104,7 @@ pub struct Lens {
 }
 
 /// The rows kept free between the lines: the lenses', and above them the ones of an agent's edits under review.
-struct Spacers(Rc<RefCell<Vec<Row>>>, Rc<RefCell<crate::ai::agent::review::hunks::Shown>>);
+struct Spacers(Rc<RefCell<Vec<Row>>>, Rc<RefCell<crate::ai::agent::changes::review::hunks::Shown>>);
 
 impl SpacerProvider for Spacers {
     fn spacers(&self, lines: Range<usize>, cx: &App) -> Vec<Spacer> {
@@ -121,7 +121,7 @@ impl Lens {
     pub fn install(
         &self,
         state: &mut EditorState,
-        review: Rc<RefCell<crate::ai::agent::review::hunks::Shown>>,
+        review: Rc<RefCell<crate::ai::agent::changes::review::hunks::Shown>>,
         cx: &mut Context<EditorState>,
     ) {
         state.set_spacer_provider(Some(Rc::new(Spacers(self.rows.clone(), review))), cx);
