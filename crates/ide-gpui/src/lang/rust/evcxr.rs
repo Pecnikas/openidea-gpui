@@ -81,7 +81,7 @@ pub fn bracketed(code: &str) -> String {
 /// `config` with the project's Rust toolchain first on its `PATH`. evcxr asks `rustup which rustc` before `PATH`, so a
 /// toolchain that rustup does not manage is named by its folder in `RUSTUP_TOOLCHAIN`.
 pub fn with_toolchain(mut config: RunConfig, host: &ide_host::Host, window: &str) -> RunConfig {
-    let Ok(project) = host.project(window) else { return config };
+    let Some(project) = crate::backend::local_project(host, window) else { return config };
     let settings = crate::backend::effective_settings(host, window);
     config.env.clear();
     ide_sdk::apply::apply_to_run_configs(std::slice::from_mut(&mut config), &project.root, &settings);

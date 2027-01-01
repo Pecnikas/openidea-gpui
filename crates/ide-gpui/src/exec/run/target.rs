@@ -36,7 +36,7 @@ impl RunOn {
             .iter()
             .map(|t| (t.id.clone(), if t.name.trim().is_empty() { t.id.clone() } else { t.name.trim().to_owned() }))
             .collect();
-        if let (Ok(project), Some(host)) = (backend.host.project(&backend.window), backend.plugins()) {
+        if let (Some(project), Some(host)) = (backend.local_project(), backend.plugins()) {
             let plugins = host.run_targets(&project.root);
             targets.extend(plugins.into_iter().map(|t| (t.id, format!("{} ({})", t.target.name, t.plugin_name))));
         }

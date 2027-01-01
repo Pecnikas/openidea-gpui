@@ -127,7 +127,7 @@ impl PageView for TargetsView {
             })
             .collect();
         let backend = draft.read(cx).backend().clone();
-        let root = backend.host.project(&backend.window).ok().map(|p| p.root.clone());
+        let root = backend.local_project().map(|p| p.root.clone());
         let task = backend.call(cx, |host, _| async move { ide_host::ops::docker::docker_settings(&host).await });
         cx.spawn(async move |this, cx| {
             let Ok(found) = task.await else { return };
