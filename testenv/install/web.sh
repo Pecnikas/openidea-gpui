@@ -22,10 +22,9 @@ VUE=${VUE:-3.5.48}
 SVELTE_LANGUAGE_SERVER=${SVELTE_LANGUAGE_SERVER:-0.19.3}
 SVELTE_PLUGIN=${SVELTE_PLUGIN:-0.3.56}
 SVELTE=${SVELTE:-5.64.0}
-# The next two: the versions ide-tools installs.
+# The next three: the versions ide-tools installs.
 CSS_MODULES_KIT=${CSS_MODULES_KIT:-1.4.2}
 STYLED_PLUGIN=${STYLED_PLUGIN:-1.1.1}
-# The last one with TypeScript in MDX: 0.7 is a rewrite without it.
 MDX_LANGUAGE_SERVER=${MDX_LANGUAGE_SERVER:-0.6.4}
 TYPES_REACT=${TYPES_REACT:-19.3.4}
 ANGULAR=${ANGULAR:-22.3.4}

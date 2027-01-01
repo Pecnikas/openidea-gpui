@@ -2,3 +2,4 @@
 
 pub(crate) mod closing_labels;
 pub(crate) mod flutter_outline;
+pub(crate) mod notifications;

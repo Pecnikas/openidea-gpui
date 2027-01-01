@@ -238,8 +238,7 @@ impl StructureService {
             return Ok(locals);
         }
         if self.web_container(snap.language) {
-            // Template markup: no TypeScript identifier here; the frontend
-            // treats `noIdentifier` as "nothing at this position".
+            // Template markup: no TypeScript identifier here.
             return Ok(Locals::NoIdentifier);
         }
         self.run(snap, cancel, |cx| locals::locals(cx, pos))
