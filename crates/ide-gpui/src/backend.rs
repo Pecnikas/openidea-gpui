@@ -816,18 +816,14 @@ mod adopt_old_dir_tests {
         assert!(new.exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn keeps_old_when_the_rename_fails() {
-        use std::os::unix::fs::PermissionsExt;
         let t = tempfile::tempdir().unwrap();
-        let base = t.path().join("base");
-        let (old, new) = (base.join("old"), base.join("new"));
+        // Nothing can be renamed into a folder that is missing, whoever runs the test.
+        let (old, new) = (t.path().join("old"), t.path().join("missing/new"));
         std::fs::create_dir_all(&old).unwrap();
         std::fs::write(old.join("a"), "x").unwrap();
-        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o555)).unwrap();
         let got = adopt_old_dir(&old, new.clone());
-        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(got, old);
         assert_eq!(std::fs::read_to_string(old.join("a")).unwrap(), "x");
         assert!(!new.exists());

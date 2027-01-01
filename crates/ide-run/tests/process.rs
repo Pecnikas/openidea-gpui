@@ -718,7 +718,9 @@ fn build_tools_get_the_console_encoding_for_every_jvm() {
     let chunks: Chunks = Arc::default();
     let sink = chunks.clone();
     let options = StartOptions { encoding: Some("GBK".into()), ..Default::default() };
-    let config = cfg("t:mvn", mvn.to_str().unwrap(), &["spring-boot:run"]);
+    let mut config = cfg("t:mvn", mvn.to_str().unwrap(), &["spring-boot:run"]);
+    // Whatever the machine sets for its own JVMs.
+    config.env.insert("JAVA_TOOL_OPTIONS".into(), String::new());
     let info =
         h.pm.start(h.root.path(), &config, &options, h.sink.clone(), Box::new(move |c| sink.lock().push(c))).unwrap();
     wait_exit(&h, info.id, Duration::from_secs(10));

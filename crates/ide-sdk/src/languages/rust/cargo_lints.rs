@@ -242,13 +242,14 @@ mod tests {
 
     #[test]
     fn the_levels_are_the_packages_own_or_the_workspaces() {
-        let files: BTreeMap<&str, &str> = [
+        let files: BTreeMap<&Path, &str> = [
             ("/w/Cargo.toml", "[workspace]\nmembers = [\"*\"]\n"),
             ("/w/a/Cargo.toml", "[package]\nname = \"a\"\n[lints]\nworkspace = true\n"),
             ("/w/b/Cargo.toml", "[package]\nname = \"b\"\n"),
         ]
+        .map(|(path, text)| (Path::new(path), text))
         .into();
-        let read = |path: &Path| files.get(path.to_str()?).map(|t| (*t).to_owned());
+        let read = |path: &Path| files.get(path).map(|t| (*t).to_owned());
         let of = |file: &str| lint_manifest(Path::new(file), &read);
         let shared = LintManifest { path: "/w/Cargo.toml".into(), workspace: true, package: None };
         assert_eq!(of("/w/a/src/lib.rs"), Some(shared));
