@@ -195,7 +195,7 @@ fn project_properties_as_arguments(
         kept.retain(|name, value| match name.strip_prefix("ORG_GRADLE_PROJECT_").filter(|p| p.contains('.')) {
             Some(property) => {
                 // An argument goes before the files: the JDKs they name would be lost.
-                let own = (property == JDKS_FROM_ENV).then(|| own_jdk_variables(cwd, env)).unwrap_or_default();
+                let own = if property == JDKS_FROM_ENV { own_jdk_variables(cwd, env) } else { Vec::new() };
                 let names = std::iter::once(value.clone()).chain(own).collect::<Vec<_>>().join(",");
                 args.insert(0, format!("-P{property}={names}"));
                 false
