@@ -1,12 +1,17 @@
 # <crate> <target> <test> [NAME=value ...] [no-groups]
 ide-build lib compile::tests::dotnet_format_reports_and_rewrites_with_the_real_sdk
 ide-build lib compile::tests::dotnet_publish_publishes_fails_and_cancels_with_the_real_sdk
+ide-build lib compile::tests::t4_renders_and_reports_errors_with_the_real_tool
 ide-dap godot breakpoints_stepping_and_variables_in_a_real_godot
 ide-dap php_debug listens_for_xdebug_until_stopped_with_path_mappings
+ide-gpui dotnet a_breakpoint_stops_a_detected_project
 ide-gpui dotnet a_breakpoint_stops_a_test_and_its_result_is_shown
+ide-gpui dotnet a_detected_project_is_built_then_runs_with_its_launch_profile
 ide-gpui dotnet a_migration_is_added_through_the_startup_project
 ide-gpui dotnet a_project_is_built_and_profiled
 ide-gpui dotnet a_running_program_shows_its_counters_and_heap
+ide-gpui dotnet dotnet_format_verifies_then_rewrites_the_project
+ide-gpui dotnet the_unit_tests_window_lists_and_runs_tests
 ide-gpui dotnet three_slashes_insert_the_documentation_stub PATH=/opt/roslyn:/opt/dotnet-tools:/opt/dart/bin:/opt/elixir/bin:/opt/odin:/opt/zig:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ide-gpui ruby a_gemfile_outside_the_project_is_not_run
 ide-gpui ruby a_gemfile_with_missing_gems_offers_install_and_shows_the_locked_versions
@@ -40,6 +45,7 @@ ide-lsp real_servers phoxite_serves_the_twig_templates_of_the_project_it_serves_
 ide-run dotnet_cli fsharp_and_vb_configurations_build_run_and_resolve_their_assembly
 ide-run dotnet_tests_cli lists_each_test_project_of_a_solution_without_running_it
 ide-run lib plots::tests::r_saves_base_and_ggplot_pages_on_page_change_and_exit
+ide-run lib plots::tests::r_sources_the_project_or_home_profile_and_respects_explicit_devices
 ide-scaffold scaffold_smoke cakephp
 ide-scaffold scaffold_smoke codeigniter
 ide-scaffold scaffold_smoke dart
