@@ -181,7 +181,7 @@ pub fn view(view: &mut DocView, cx: &mut Context<DocView>) -> Option<AnyElement>
         .border_color(p.border_popup)
         .bg(p.popup)
         .text_color(p.fg)
-        .text_size(px(13.))
+        .text_size(theme::metrics::fs_ui())
         .occlude()
         .child(header)
         .child(
@@ -191,7 +191,7 @@ pub fn view(view: &mut DocView, cx: &mut Context<DocView>) -> Option<AnyElement>
                 .min_h_0()
                 .overflow_scroll()
                 .font_family(theme::code_family())
-                .text_size(px(12.))
+                .text_size(theme::metrics::fs_small())
                 .whitespace_nowrap()
                 .children(lines),
         );

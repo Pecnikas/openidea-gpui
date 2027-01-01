@@ -199,6 +199,14 @@ pub mod metrics {
     pub fn fs_tiny() -> Pixels {
         px(super::ui_font().1 - 2.)
     }
+    /// A title inside a page, two points over [`fs_ui`].
+    pub fn fs_title() -> Pixels {
+        px(super::ui_font().1 + 2.)
+    }
+    /// The headline of a page, nine points over [`fs_ui`].
+    pub fn fs_headline() -> Pixels {
+        px(super::ui_font().1 + 9.)
+    }
     /// Editor text size (`editor.fontSize`), before the editor zoom.
     pub fn fs_code() -> Pixels {
         px(super::code_font().1)

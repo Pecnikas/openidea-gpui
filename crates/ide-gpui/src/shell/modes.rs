@@ -185,7 +185,7 @@ impl Workspace {
                         .border_color(p.border_popup)
                         .bg(p.popup)
                         .shadow(theme::popup_shadow(theme::is_dark(cx)))
-                        .text_size(px(20.))
+                        .text_size(metrics::fs_ui() + px(7.))
                         .text_color(p.fg_strong)
                         .child(shown.title.clone())
                         .children(

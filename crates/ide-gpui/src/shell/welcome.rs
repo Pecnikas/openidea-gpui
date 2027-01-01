@@ -81,7 +81,7 @@ impl Render for Welcome {
                     .gap(px(8.))
                     .child(
                         div()
-                            .text_size(px(15.))
+                            .text_size(metrics::fs_title())
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(p.fg_strong)
                             .child("OpenIDEA GPUI"),

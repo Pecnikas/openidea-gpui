@@ -360,7 +360,7 @@ impl QuickDoc {
             .border_color(p.border_popup)
             .bg(p.popup)
             .text_color(p.fg)
-            .text_size(px(13.))
+            .text_size(theme::metrics::fs_ui())
             .occlude()
             .child(
                 div()
@@ -402,7 +402,7 @@ impl QuickDoc {
                         .pr_12()
                         .pb_1()
                         .font_family(theme::code_family())
-                        .text_size(px(12.))
+                        .text_size(theme::metrics::fs_small())
                         .whitespace_nowrap()
                         .children(
                             t.lines()
@@ -455,7 +455,7 @@ impl QuickDoc {
                                 .min_w_0()
                                 .truncate()
                                 .font_family(theme::code_family())
-                                .text_size(px(12.))
+                                .text_size(theme::metrics::fs_small())
                                 .child(statement),
                         )
                         .child(

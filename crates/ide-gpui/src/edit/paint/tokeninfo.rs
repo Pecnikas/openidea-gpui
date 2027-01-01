@@ -397,7 +397,7 @@ pub fn view(v: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         .border_color(p.border_popup)
         .bg(p.popup)
         .text_color(fg)
-        .text_size(px(13.))
+        .text_size(theme::metrics::fs_ui())
         .occlude()
         .child(
             div()
