@@ -10,3 +10,8 @@ maven-central.storage-download.googleapis.com
 plugins.gradle.org
 plugins-artifacts.gradle.org
 services.gradle.org
+
+# Packages that tests install into projects and environments of their own
+api.nuget.org
+pypi.org
+files.pythonhosted.org

@@ -26,7 +26,7 @@ real=$!
 for _ in {1..100}; do [ ! -e "$work/port" ] || break; sleep 0.1; done
 LIMITED_NETWORK_UPSTREAM=127.0.0.1#$(cat "$work/port")
 export LIMITED_NETWORK_UPSTREAM
-printf 'good.example # why\n*.below.example\n' > "$work/hosts"
+printf 'good.net # why\n*.below.net\n' > "$work/hosts"
 
 failed=0
 expect() { # <what is checked> <expected> <got>
@@ -35,16 +35,17 @@ expect() { # <what is checked> <expected> <got>
 limited() { ./limited-network.sh "$@" 2>&1; }
 # shellcheck disable=SC2016
 ask='for host; do getent ahostsv4 "$host" > /dev/null && echo "$host yes" || echo "$host no"; done'
-out=$(GITHUB_STEP_SUMMARY=$work/summary limited "$work/hosts" bash -c "$ask" _ good.example a.b.below.example below.example bad.example localhost)
-expect "the answers" "good.example yes a.b.below.example yes below.example no bad.example no localhost yes" \
+out=$(GITHUB_STEP_SUMMARY=$work/summary limited "$work/hosts" bash -c "$ask" _ good.net a.b.below.net below.net bad.net localhost none.invalid "$(hostname)")
+expect "the answers" "good.net yes a.b.below.net yes below.net no bad.net no localhost yes none.invalid no $(hostname) yes" \
   "$(grep -E ' (yes|no)$' <<< "$out" | paste -sd' ')"
-expect "what was refused" "bad.example below.example" "$(grep -xE '[a-z.]+' <<< "$out" | paste -sd' ')"
+expect "what was refused" "bad.net below.net" "$(grep -xE '[a-z.]+' <<< "$out" | paste -sd' ')"
 expect "the summary" 2 "$(grep -c '^- `' "$work/summary")"
-out=$(GITHUB_STEP_SUMMARY='' limited --observe "$work/hosts" bash -c "$ask" _ bad.example)
-expect "observing" "bad.example yes bad.example" "$(grep -E '^bad' <<< "$out" | paste -sd' ')"
+out=$(GITHUB_STEP_SUMMARY='' limited --observe "$work/hosts" bash -c "$ask" _ bad.net)
+expect "observing" "bad.net yes bad.net" "$(grep -E '^bad' <<< "$out" | paste -sd' ')"
 expect "the user" "$(id)" "$(limited "$work/hosts" id)"
 expect "the folder and the environment" "$PWD|a  b|$PATH" \
   "$(VAR='a  b' limited "$work/hosts" bash -c 'echo "$PWD|$VAR|$PATH"')"
+expect "the limits" "$(ulimit -n 777; ulimit -a)" "$(ulimit -n 777; limited "$work/hosts" bash -c 'ulimit -a')"
 status=0
 limited "$work/hosts" bash -c 'exit 7' > /dev/null || status=$?
 expect "the exit code" 7 "$status"

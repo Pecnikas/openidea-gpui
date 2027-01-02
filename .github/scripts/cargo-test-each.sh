@@ -14,9 +14,9 @@
 # variables and what a process has one of, so such a package runs under nextest, which starts a process for each.
 # Every package is built beside ide-features, so that all have the same dependencies (crates/ide-features/Cargo.toml).
 # --shard k/n runs every n-th test target, starting with the k-th, so n jobs share the targets.
-# --alone <package>:<target> names a target too long to share a shard: `--shard k/n` leaves it out and
-# `--shard alone` runs only it. Give every job the same --alone, so that the target is in exactly one of them.
-# --shard alone:k/n runs every n-th test of that target, starting with the k-th, so n jobs share its tests.
+# --alone "<package>:<target> ..." names targets too long to share a shard: `--shard k/n` leaves them out and
+# `--shard alone` runs only them. Give every job the same --alone, so that each target is in exactly one of them.
+# --shard alone:k/n runs every n-th test of each of them, starting with the k-th, so n jobs share its tests.
 set -uo pipefail
 
 # jq.exe on Windows ends its lines with CRLF.
@@ -43,7 +43,7 @@ if [ "${1:-}" = --shard ]; then
   fi
   shift 2
 fi
-alone= alone_found=false
+alone= alone_found=
 if [ "${1:-}" = --alone ]; then
   alone=${2:?missing target}
   shift 2
@@ -52,8 +52,8 @@ target_index=0
 # in_shard <package>:<target>: whether the next test target belongs to this shard.
 in_shard() {
   [ -z "$targets" ] || [[ " $targets " == *" $1 "* || " $targets " == *" $1:"* ]] || return 1
-  if [ "$1" = "$alone" ]; then
-    alone_found=true
+  if [[ " $alone " == *" $1 "* ]]; then
+    alone_found+=" $1"
     [ "$shard" = alone ]
     return
   fi
@@ -347,9 +347,9 @@ done
 
 "$(dirname "$0")/../../scripts/skip-report.sh" "$OPENIDEA_SKIP_LOG" || failed+=("the report of skipped tests")
 
-if [ -n "$alone" ] && ! $alone_found; then
-  failed+=("--alone $alone: no such target")
-fi
+for target in $alone; do
+  [[ "$alone_found " == *" $target "* ]] || failed+=("--alone $target: no such target")
+done
 if [ ${#failed[@]} -gt 0 ]; then
   printf '::error::failed: %s\n' "${failed[@]}"
   exit 1

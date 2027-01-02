@@ -45,7 +45,10 @@ env:
   CARGO_PROFILE_DEV_STRIP: debuginfo
   RUST_BACKTRACE: 1
   # In front of what runs tests: they reach only the hosts of this list.
-  LIMITED_NETWORK: .github/scripts/limited-network.sh --observe .github/test-tools/hosts.txt
+  LIMITED_NETWORK: .github/scripts/limited-network.sh .github/test-tools/hosts.txt
+  # What .NET would ask other hosts for: whether a certificate was revoked, and to take its statistics.
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  NUGET_CERT_REVOCATION_MODE: offline
 
 jobs:
   where:
@@ -271,11 +274,15 @@ jobs:
       matrix:
         # The tests of ide-build run Maven and Gradle and take as long as those of the 48 other crates together.
         include:
+          # In one process, where they share what they prepare: with nextest they took 13 minutes and not 10.
           - part: ide-build
+            test: test --no-fail-fast --lib --bins --tests
             packages: -p ide-build -p ide-features
           - part: the rest of the workspace
+            test: nextest run --profile ci
             packages: --workspace --exclude ide-build --exclude ide-gpui --exclude ide-host --exclude ide-lsp
     env:
+      TEST: ${{ matrix.test }}
       PACKAGES: ${{ matrix.packages }}
     needs: [where, changes]
     if: needs.changes.outputs.run == 'all' && contains(fromJSON(needs.changes.outputs.jobs), 'linux-rest')
@@ -302,12 +309,12 @@ jobs:
       - uses: ./.github/actions/dotnet-tools
       - name: Tools of the tests
         run: .github/scripts/install-test-tools.sh llvm-cov npm-programs perf python zsh
-      # $PACKAGES: as several words.
+      # $TEST and $PACKAGES: as several words.
       - name: Test
         run: |
           export OPENIDEA_SKIP_LOG="$PWD/target/test-skips/rest.jsonl"
           status=0
-          $LIMITED_NETWORK cargo nextest run --locked --profile ci $PACKAGES || status=$?
+          $LIMITED_NETWORK cargo $TEST --locked $PACKAGES || status=$?
           scripts/skip-report.sh "$OPENIDEA_SKIP_LOG"
           exit "$status"
       # nextest does not run them.
@@ -351,9 +358,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The unit tests take long to compile and the others long to run.
+        # The unit tests take long to compile, those of `window` minutes to click on everything there is.
         include:
-          - { part: unit tests, shard: alone }
+          - { part: unit tests and window, shard: alone }
           - { part: 1/2, shard: 1/2 }
           - { part: 2/2, shard: 2/2 }
     needs: [where, changes]
@@ -383,7 +390,8 @@ jobs:
       # GPUI tests need an X server. The macOS job covers the remaining Linux exclusions.
       - name: Test ide-gpui
         run: |
-          xvfb-run --auto-servernum $LIMITED_NETWORK .github/scripts/cargo-test-each.sh --shard "$SHARD" --alone ide-gpui:lib \
+          xvfb-run --auto-servernum $LIMITED_NETWORK .github/scripts/cargo-test-each.sh --shard "$SHARD" \
+            --alone "ide-gpui:lib ide-gpui:window" \
             --skips .github/linux-test-skips.txt ide-gpui
         env:
           SHARD: ${{ matrix.shard }}

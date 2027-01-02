@@ -41,12 +41,16 @@ for _ in {1..100}; do [ ! -s "$work/pid" ] || break; sleep 0.1; done
 server=$(cat "$work/pid") || { echo "::error::the name server did not start: $(cat "$work/errors")"; exit 1; }
 
 env -0 > "$work/env"
+for limit in c l n s u; do
+  # In a container root may not raise every one.
+  echo "ulimit -H$limit $(ulimit -H$limit) 2> /dev/null || true; ulimit -S$limit $(ulimit -S$limit) 2> /dev/null || true"
+done > "$work/limits"
 echo "nameserver $address" > "$work/resolv.conf"
 # Not by way of systemd, which does not read resolv.conf.
 sed 's/^hosts:.*/hosts: files dns/' /etc/nsswitch.conf > "$work/nsswitch.conf"
 chmod 755 "$work"
 status=0
-# sudo changes the environment, so the command gets it from a file.
+# sudo changes the environment and the limits, so the command gets them from files.
 # shellcheck disable=SC2016
 as_root unshare --mount --propagation private bash -c '
   set -euo pipefail
@@ -54,6 +58,7 @@ as_root unshare --mount --propagation private bash -c '
   shift 4
   mount --bind "$work/resolv.conf" /etc/resolv.conf
   mount --bind "$work/nsswitch.conf" /etc/nsswitch.conf
+  . "$work/limits"
   mapfile -d "" -t vars < "$work/env"
   cd "$dir"
   exec setpriv --reuid "$uid" --regid "$gid" --init-groups env -i "${vars[@]}" "$@"

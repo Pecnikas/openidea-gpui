@@ -10,12 +10,16 @@ import sys
 import threading
 
 PORT = 53
+# Names that nobody can have (RFC 2606): tests take them for a host that is not there.
+RESERVED = (".invalid", ".example", ".test")
 TIMEOUT = 10
 
 
 def read_list(path):
     with open(path, encoding="utf-8") as lines:
-        return {line.split("#")[0].strip().lower() for line in lines} - {""}
+        hosts = {line.split("#")[0].strip().lower() for line in lines} - {""}
+    # Programs look up the machine they run on.
+    return hosts | {socket.gethostname().lower()}
 
 
 def allowed(name, hosts):
@@ -46,7 +50,7 @@ class Names:
         name, end = question(packet)
         if not allowed(name, self.hosts):
             with self.lock:
-                if name not in self.seen:
+                if name not in self.seen and not name.endswith(RESERVED):
                     self.seen.add(name)
                     with open(self.log, "a", encoding="utf-8") as log:
                         log.write(name + "\n")
