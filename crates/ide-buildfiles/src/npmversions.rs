@@ -3,7 +3,7 @@
 //! `npm ci` fixes an outdated install; a manifest the lock file does not satisfy needs `npm install`, which `npm ci`
 //! refuses.
 
-use crate::lang::web::npm::npminstall::{install_config, read_json};
+use crate::npminstall::{install_config, read_json};
 use ide_run::RunConfig;
 use semver::{Version, VersionReq};
 use serde_json::{Map, Value};

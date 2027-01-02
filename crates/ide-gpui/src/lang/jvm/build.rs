@@ -7,7 +7,6 @@ pub mod depanalyzer;
 pub mod gradle;
 pub mod loadchanges;
 pub mod maven;
-pub mod pomcomplete;
 pub mod pomdup;
 pub mod pommodel;
 pub mod sbt;

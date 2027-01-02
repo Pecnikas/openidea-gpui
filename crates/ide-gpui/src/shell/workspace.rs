@@ -884,7 +884,7 @@ impl Workspace {
                         .map(|view| view.path.clone())
                         .collect();
                     let manifests: Vec<PathBuf> =
-                        back.iter().filter(|p| crate::lang::web::npm::npminstall::watched(p)).cloned().collect();
+                        back.iter().filter(|p| ide_buildfiles::npminstall::watched(p)).cloned().collect();
                     if !manifests.is_empty() {
                         this.check_npm_install(Some(manifests), cx);
                     }
