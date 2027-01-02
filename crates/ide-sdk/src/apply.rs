@@ -16,9 +16,10 @@ pub use gradle::{
 #[cfg(test)]
 pub(crate) use gradle::{gradle_distribution_version, gradle_import_env, jdtls_gradle_command, kotlin_gradle_jvm};
 pub use java::{
-    SERIAL_VERSION_INSPECTION, configure_java_analyzer_exclusions, configure_java_analyzer_hard_wrap,
-    configure_java_analyzer_libraries, configure_java_compiler, configure_java_compiler_with_level,
-    effective_java_language_level, jdbc_jdks, jdtls_jdk, maven_build_env, maven_jdk, module_jdk, project_jdk,
+    SERIAL_VERSION_INSPECTION, chose_java_analyzer, configure_java_analyzer_exclusions,
+    configure_java_analyzer_hard_wrap, configure_java_analyzer_libraries, configure_java_compiler,
+    configure_java_compiler_with_level, effective_java_language_level, jdbc_jdks, jdtls_jdk, maven_build_env,
+    maven_jdk, module_jdk, project_jdk,
 };
 #[cfg(test)]
 pub(crate) use maven::{MVN, maven_user_settings_for_m2e_in, settings_repository, with_local_repository};
