@@ -869,9 +869,10 @@ impl Missing {
                 "tool",
                 &info.display_name,
             ),
-            note: "lldb-dap evaluates breakpoint conditions and watches as C, so Rust expressions such as \
-                   `v.len()` are refused. Install it to use Rust expressions from the next session."
-                .into(),
+            note:
+                "lldb-dap evaluates breakpoint conditions and watches as C. Install it to index collections, compare \
+                   strings (`name == \"a\"`) and ask for a length (`/py len($v) > 2`) from the next session."
+                    .into(),
             ..Self::of(info)
         }
     }

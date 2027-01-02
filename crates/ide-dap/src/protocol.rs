@@ -216,14 +216,11 @@ pub(crate) fn can_set_next_statement(session: &Session) -> bool {
     !session.core_dump && session.supports("supportsGotoTargetsRequest") && session.adapter != "codelldb"
 }
 
-/// A failed evaluation of Rust syntax under lldb-dap, which parsed it as C, explained.
+/// A failed evaluation of Rust syntax, which no LLDB adapter evaluates, explained.
 pub(crate) fn rust_evaluate_error(session: &Session, expression: &str, error: IdeError) -> IdeError {
-    if session.adapter != rust_syntax::LLDB_DAP || !rust_syntax::in_cargo_project(&session.spec.cwd) {
-        return error;
-    }
-    match rust_syntax::rust_only(expression) {
-        Some(fragment) => IdeError::invalid(rust_syntax::lldb_dap_message(expression.trim(), &fragment)),
-        None => error,
+    match rust_syntax::refusal(&session.adapter, expression) {
+        Some(message) if rust_syntax::in_cargo_project(&session.spec.cwd) => IdeError::invalid(message),
+        _ => error,
     }
 }
 

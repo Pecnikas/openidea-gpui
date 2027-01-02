@@ -3,6 +3,7 @@ ide-coverage rust_llvm_cov a_toolchain_without_llvm_tools_asks_for_the_component
 ide-dap real_adapters attach_to_processes
 ide-dap real_adapters real_adapters
 ide-dap rust_lldb_dap a_function_breakpoint_on_main_and_a_field_watchpoint_stop_where_they_should
+ide-dap rust_lldb_dap one_test_is_debugged_with_codelldb PATH=/opt/dap-tools/codelldb/bin:/opt/cargo/bin:/usr/local/bin:/usr/bin:/bin
 ide-dap rust_lldb_dap a_nextest_filterset_selects_the_tests_that_are_debugged
 ide-dap rust_lldb_dap a_running_program_is_found_and_stopped_before_its_debug_build
 ide-dap rust_lldb_dap memory_of_a_slice_and_a_pointer_and_the_disassembly_follows_an_instruction_step

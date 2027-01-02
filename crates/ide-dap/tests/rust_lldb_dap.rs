@@ -537,3 +537,54 @@ async fn a_nextest_filterset_selects_the_tests_that_are_debugged() {
     assert!(error.message.contains("expected close parenthesis"), "{}", error.message);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// The configuration of a test's icon under CodeLLDB: that test alone runs, its collections show their items, and
+/// what CodeLLDB cannot evaluate is said.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs cargo and codelldb"]
+async fn one_test_is_debugged_with_codelldb() {
+    let _serial = SERIAL.lock().await;
+    let dir = project("codelldb");
+    let tests = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn other() {\n        println!(\"other ran\");\n    }\n\n    #[test]\n    fn sums() {\n        let mut all: Vec<String> = Vec::new();\n        for n in 0..4 {\n            let next = n + 1;\n            all.push(format!(\"item {}\", next - 1));\n        }\n        assert_eq!(all.len(), 4);\n    }\n}\n";
+    std::fs::write(dir.join("src/lib.rs"), tests).unwrap();
+    let source = dir.join("src/lib.rs");
+    let (manager, owner, events) = manager();
+    let at = |line, condition: Option<&str>| Breakpoint { line, condition: condition.map(str::to_owned), ..bp("") };
+    let breakpoints = vec![at(4, None), at(11, Some("/py len($all) == 2")), at(14, None)];
+    manager.set_breakpoints("test", source.clone(), breakpoints).await.unwrap();
+    let extra = serde_json::json!({ "cargo": { "args": ["test", "--no-run", "--lib"] } });
+    let config = LaunchConfig {
+        adapter: "codelldb".into(),
+        args: ["tests::sums", "--exact"].map(str::to_owned).to_vec(),
+        extra_json: Some(extra.to_string()),
+        ..launch(&dir)
+    };
+    let id = manager.start(config, owner).await.expect("the codelldb session starts");
+    let (s, thread) = events.stopped_after(0).await.expect("stops where the condition holds");
+    assert_eq!(s, id);
+    let frames = manager.stack_trace(s, thread).await.unwrap();
+    assert_eq!(frames[0].line, 11, "{frames:?}");
+    let vars = locals(&manager, s, thread).await;
+    let all = vars.iter().find(|v| v.name == "all").unwrap_or_else(|| panic!("{vars:?}"));
+    let items = manager.variables(s, all.variables_reference).await.unwrap();
+    let items: Vec<_> = items.iter().take(2).map(|i| i.value.as_str()).collect();
+    assert_eq!(items, ["\"item 0\"", "\"item 1\""], "{}", all.value);
+    for (expression, value) in [("n", "2"), ("/py len($all)", "2"), ("all[1]", "\"item 1\"")] {
+        let found = manager.evaluate(s, Some(frames[0].id), expression.into()).await.unwrap();
+        assert_eq!(found.value, value, "{expression}");
+    }
+    let error = manager.evaluate(s, Some(frames[0].id), "all.len()".into()).await.unwrap_err();
+    assert!(error.message.contains("/py len($v)"), "{}", error.message);
+    // LLDB stops at a line once for each place in the code it has. None of them is in the other test.
+    let (mut at, mut lines) = (Some((s, thread)), Vec::new());
+    while let Some((s, thread)) = at {
+        let seen = events.0.lock().len();
+        manager.resume(s, thread).await.unwrap();
+        at = events.stopped_after(seen).await;
+        if let Some((s, thread)) = at {
+            lines.push(manager.stack_trace(s, thread).await.unwrap()[0].line);
+        }
+    }
+    assert!(!lines.is_empty() && lines.iter().all(|line| *line == 14), "{lines:?}");
+    std::fs::remove_dir_all(&dir).ok();
+}

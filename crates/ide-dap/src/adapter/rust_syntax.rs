@@ -1,13 +1,25 @@
-//! lldb-dap has no Rust expression evaluator: it parses conditions and watches as C/C++, so a Rust
-//! method call or `Some(..)` fails with a C parse error. CodeLLDB evaluates Rust. Under lldb-dap
-//! such expressions are refused with a message that says why, instead of the parser's.
+//! No LLDB adapter evaluates Rust. lldb-dap parses conditions and watches as C/C++, so a Rust method
+//! call or `Some(..)` fails with a C parse error. CodeLLDB has expressions of its own: variables, fields,
+//! indexes and operators, and strings compare, but nothing is called; a condition it cannot parse holds
+//! every time. Such expressions are refused with a message that says why, instead of the parser's.
 
 use std::path::Path;
 
 pub const LLDB_DAP: &str = "lldb-dap";
+const CODELLDB: &str = "codelldb";
 
 /// The first piece of `expr` that only Rust understands, outside string and character literals.
 pub fn rust_only(expr: &str) -> Option<String> {
+    unknown(expr, false)
+}
+
+/// The first piece of `expr` that CodeLLDB cannot parse. `/py …`, `/nat …` and `/se …` choose another language.
+fn codelldb_refuses(expr: &str) -> Option<String> {
+    if expr.trim_start().starts_with('/') { None } else { unknown(expr, true) }
+}
+
+/// `codelldb`: strings compare, and no function is called either.
+fn unknown(expr: &str, codelldb: bool) -> Option<String> {
     let code = blank_literals(expr);
     let b = code.as_bytes();
     let word_at = |start: usize| -> &str {
@@ -35,6 +47,9 @@ pub fn rust_only(expr: &str) -> Option<String> {
             if matches!(word, "as" | "if" | "let" | "match" | "impl" | "dyn" | "move") && i > 0 {
                 return Some(word.to_owned());
             }
+            if codelldb && after.starts_with('(') {
+                return Some(format!("{word}()"));
+            }
             i = end;
             continue;
         }
@@ -52,7 +67,7 @@ pub fn rust_only(expr: &str) -> Option<String> {
         if c == b'?' && !code[i..].contains(':') {
             return Some("?".into());
         }
-        if code[i..].starts_with("== \"") || code[i..].starts_with("==\"") {
+        if !codelldb && (code[i..].starts_with("== \"") || code[i..].starts_with("==\"")) {
             return Some("== \"…\"".into());
         }
         i += 1;
@@ -116,12 +131,22 @@ fn char_literal(rest: &str) -> Option<usize> {
     rest.chars().nth(len).filter(|c| *c == '\'').map(|_| len)
 }
 
-/// The message for a Rust expression `expr` that lldb-dap would parse as C.
-pub fn lldb_dap_message(expr: &str, fragment: &str) -> String {
-    format!(
-        "`{expr}` uses Rust syntax ({fragment}), but lldb-dap evaluates expressions as C. Install CodeLLDB to \
-         use Rust expressions, or compare a number or bool variable with C operators (`i > 2`)."
-    )
+/// Why `adapter` cannot evaluate the Rust expression `expr`; `None` when it can, or knows better itself.
+pub fn refusal(adapter: &str, expr: &str) -> Option<String> {
+    let own = expr.trim();
+    Some(match adapter {
+        LLDB_DAP => format!(
+            "`{own}` uses Rust syntax ({}), but lldb-dap evaluates expressions as C. Compare a number or bool \
+             variable with C operators (`i > 2`). CodeLLDB also compares strings and knows the length of a collection.",
+            rust_only(expr)?
+        ),
+        CODELLDB => format!(
+            "CodeLLDB cannot evaluate {} in `{own}`. It knows variables, fields, indexes and operators \
+             (`v[0] == \"a\" && i > 2`), and a length as `/py len($v) > 2`.",
+            codelldb_refuses(expr)?
+        ),
+        _ => return None,
+    })
 }
 
 /// Whether `path` is a Rust source file.
@@ -136,11 +161,8 @@ pub fn in_cargo_project(dir: &Path) -> bool {
 
 /// The condition to send for a breakpoint in `path`, or the message that refuses it.
 pub fn check_condition(adapter: &str, path: &Path, condition: &str) -> Result<(), String> {
-    if adapter != LLDB_DAP || !is_rust_source(path) {
-        return Ok(());
-    }
-    match rust_only(condition) {
-        Some(fragment) => Err(lldb_dap_message(condition.trim(), &fragment)),
+    match refusal(adapter, condition).filter(|_| is_rust_source(path)) {
+        Some(message) => Err(message),
         None => Ok(()),
     }
 }
@@ -201,13 +223,28 @@ mod tests {
         assert_eq!(rust_only("c == '?' || x.len() > 0").as_deref(), Some(".len()"));
     }
 
+    /// Tried with CodeLLDB 1.12.3.
     #[test]
-    fn only_lldb_dap_on_rust_files_refuses() {
+    fn what_codelldb_evaluates() {
+        for (expr, fragment) in
+            [("all.len() == 2", ".len()"), ("o == Some(3)", "Some"), ("n as i64 > 1", "as"), ("len(all) == 2", "len()")]
+        {
+            assert_eq!(codelldb_refuses(expr).as_deref(), Some(fragment), "{expr}");
+        }
+        for expr in ["all[0] == \"item 0\"", "n == 0 || !(r.start > 1)", "/py len($all) == 2", "/nat f(1)", "&n"] {
+            assert_eq!(codelldb_refuses(expr), None, "{expr}");
+        }
+    }
+
+    #[test]
+    fn conditions_of_rust_files_are_refused_with_the_reason() {
         let rs = Path::new("/p/src/main.rs");
-        let message = check_condition(LLDB_DAP, rs, "v.len() > 2").unwrap_err();
-        assert!(message.contains("CodeLLDB") && message.contains("v.len() > 2"), "{message}");
-        assert!(check_condition("codelldb", rs, "v.len() > 2").is_ok());
-        assert!(check_condition(LLDB_DAP, Path::new("/p/main.cpp"), "v.size() > 2").is_ok());
-        assert!(check_condition(LLDB_DAP, rs, "i > 2 && done").is_ok());
+        for adapter in [LLDB_DAP, CODELLDB] {
+            let message = check_condition(adapter, rs, "v.len() > 2").unwrap_err();
+            assert!(message.contains("v.len() > 2"), "{message}");
+            assert!(check_condition(adapter, Path::new("/p/main.cpp"), "v.size() > 2").is_ok());
+            assert!(check_condition(adapter, rs, "i > 2 && done").is_ok());
+        }
+        assert!(check_condition("gdb", rs, "v.len() > 2").is_ok());
     }
 }

@@ -408,7 +408,7 @@ impl Session {
         breakpoints: &[Breakpoint],
         temp_line: Option<u32>,
     ) -> Result<Vec<BreakpointState>, DapError> {
-        // A Rust condition lldb-dap would parse as C is not sent: the breakpoint says why instead.
+        // A Rust condition that the adapter cannot parse is not sent: the breakpoint says why instead.
         let refused: Vec<(usize, String)> = (0..breakpoints.len())
             .filter(|&i| breakpoints[i].enabled)
             .filter_map(|i| {
