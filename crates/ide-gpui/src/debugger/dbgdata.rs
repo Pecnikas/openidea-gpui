@@ -272,7 +272,7 @@ pub fn dollar_names(path: &Path) -> bool {
     matches!(ext, "kt" | "kts" | "dart" | "php" | "groovy" | "gradle" | "sh" | "bash" | "zsh")
 }
 
-/// The text after the end of a line of code: `name: value` of up to four known locals (`inlineValuesFor`).
+/// The text after the end of a line of code: `name: value` of up to four known locals.
 pub fn inline_values(line: &str, dollar: bool, locals: &[(String, String)]) -> Option<String> {
     values_of(&identifiers(line, dollar), locals)
 }
