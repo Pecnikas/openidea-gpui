@@ -4,7 +4,7 @@
 use crate::backend::{Backend, BackendEvent};
 use crate::code::analysis::CHECK_DELAY;
 use crate::code::analysis::inspections::{is_on, is_shown, producer_name, profile_of};
-use crate::code::edits::{Carried, EditActions, Edits, stamp};
+use crate::code::edits::{Carried, CarriedEdits, EditActions, stamp};
 use crate::code::lsp::{Intel, pos_at};
 use crate::edit::editor::DocView;
 use gpui_kit::component::input::EditorState;
@@ -47,7 +47,7 @@ pub fn install(
         crate::lang::py::pydantic::track(path.to_path_buf(), rule.producer, intel.clone(), cx);
     }
     let fixes = Fixes { view: cx.weak_entity() };
-    state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(std::rc::Rc::new(Edits(fixes))));
+    state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(std::rc::Rc::new(CarriedEdits(fixes))));
 }
 
 fn style_of(unit: String, settings: &ide_core::settings::Settings) -> IntentionStyle {

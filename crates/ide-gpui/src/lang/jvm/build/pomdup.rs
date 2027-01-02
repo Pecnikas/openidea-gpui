@@ -3,7 +3,7 @@
 
 use crate::backend::BackendEvent;
 use crate::code::analysis::CHECK_DELAY;
-use crate::code::edits::{Carried, EditActions, Edits, stamp};
+use crate::code::edits::{Carried, CarriedEdits, EditActions, stamp};
 use crate::code::lsp::Slot;
 use crate::edit::editor::DocView;
 use gpui_kit::component::input::EditorState;
@@ -160,8 +160,9 @@ impl Fix {
     pub fn install(view: WeakEntity<DocView>, path: &Path, state: &mut EditorState) {
         if is_xml(path) {
             let providers = &mut state.lsp_mut().code_action_providers;
-            providers.push(std::rc::Rc::new(Edits(crate::lang::jvm::build::pommodel::Fix { view: view.clone() })));
-            providers.push(std::rc::Rc::new(Edits(Fix { view })));
+            providers
+                .push(std::rc::Rc::new(CarriedEdits(crate::lang::jvm::build::pommodel::Fix { view: view.clone() })));
+            providers.push(std::rc::Rc::new(CarriedEdits(Fix { view })));
         }
     }
 }
