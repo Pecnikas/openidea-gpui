@@ -31,7 +31,7 @@ pub(crate) const SETTING_NOT_SAVED: &str = "Cannot save the setting: {error}";
 pub const IDENTITY: &str = ide_host::data_dirs::APP_ID;
 const IDENTITY_0_1_0: &str = "ai.l0ng.openidea.gpui";
 
-/// Never the directories of the desktop app (`ai.l0ng.openidea`).
+/// Never the directories of the app this one was forked from.
 #[derive(Clone, Debug)]
 pub struct Dirs {
     pub config: PathBuf,
