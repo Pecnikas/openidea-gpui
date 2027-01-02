@@ -52,26 +52,25 @@ struct Machine {
     /// The next connection finds a server started afresh.
     restart: Arc<AtomicBool>,
     down: Arc<AtomicBool>,
-    before_move: BeforeMove,
+    before: Before,
     /// The server's own host.
     host: Arc<Mutex<Option<Arc<Host>>>>,
 }
 
-/// Runs once, when the request to move files reaches the server.
-type BeforeMove = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+/// Runs once, when the command of this name reaches the server.
+type Before = Arc<Mutex<Option<(&'static str, Box<dyn FnOnce() + Send>)>>>;
 
-/// Passes what the window sends on to the server, and calls `before` ahead of a move of files.
-async fn pass_on(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin, before: BeforeMove) {
-    const MOVE: &[u8] = b"refactor_move_files";
+/// Passes what the window sends on to the server, and calls `before` ahead of its command.
+async fn pass_on(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin, before: Before) {
+    /// Longer than any command's name, which may come in two parts.
+    const KEPT: usize = 64;
     let (mut buffer, mut seen) = (vec![0; 65536], Vec::new());
     while let Ok(n @ 1..) = from.read(&mut buffer).await {
-        // A name may come in two parts.
-        seen.drain(..seen.len().saturating_sub(MOVE.len()));
+        seen.drain(..seen.len().saturating_sub(KEPT));
         seen.extend_from_slice(&buffer[..n]);
-        if seen.windows(MOVE.len()).any(|w| w == MOVE)
-            && let Some(before) = before.lock().unwrap().take()
-        {
-            before();
+        let due = before.lock().unwrap().take_if(|(name, _)| seen.windows(name.len()).any(|w| w == name.as_bytes()));
+        if let Some((_, run)) = due {
+            run();
         }
         if to.write_all(&buffer[..n]).await.is_err() {
             return;
@@ -113,8 +112,8 @@ impl Machine {
     fn start(base: &Path) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().unwrap();
         let (connections, restart) = (Arc::<Mutex<Vec<_>>>::default(), Arc::new(AtomicBool::new(false)));
-        let (down, before_move) = (Arc::new(AtomicBool::new(false)), BeforeMove::default());
-        let (moving, current) = (before_move.clone(), Arc::<Mutex<Option<Arc<Host>>>>::default());
+        let (down, before) = (Arc::new(AtomicBool::new(false)), Before::default());
+        let (waiting, current) = (before.clone(), Arc::<Mutex<Option<Arc<Host>>>>::default());
         let serves = current.clone();
         let socket = base.join("server.sock");
         let port = runtime.block_on(async {
@@ -137,7 +136,7 @@ impl Machine {
                     let (r, w) = stream.into_split();
                     let (passed, r_host) = tokio::io::duplex(65536);
                     let serve = rpc::serve(host.clone(), rpc::Dispatcher::standard(), slot, r_host, w);
-                    let pass = pass_on(r, passed, moving.clone());
+                    let pass = pass_on(r, passed, waiting.clone());
                     let serving = tokio::spawn(async move { tokio::join!(serve, pass) });
                     held.lock().unwrap().push(serving.abort_handle());
                 }
@@ -161,7 +160,7 @@ impl Machine {
             })
             .await
         });
-        Self { runtime, port, connections, restart, down, before_move, host: current }
+        Self { runtime, port, connections, restart, down, before, host: current }
     }
 
     fn drop_connections(&self) {
@@ -541,6 +540,37 @@ fn save_as_writes_the_text_on_the_other_machine(cx: &mut TestAppContext) {
     machine.runtime.shutdown_background();
 }
 
+/// The prompt found the path free, and another program made the file before Save was clicked.
+#[gpui_kit::test]
+fn save_as_leaves_a_file_alone_that_was_made_after_the_path_was_checked(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let view = open(&mut rig, &folder.join("note.txt"));
+    type_at_start(&mut rig, &view, "one ");
+    let target = folder.join("copy.txt");
+    let (ws, overlay) = rig.ws.read_with(&rig.cx, |w, _| (rig.ws.clone(), w.overlay().clone()));
+    rig.cx.update(|window, cx| view.update(cx, |v, cx| v.save_as(window, cx)));
+    let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).expect("the path");
+    let typed = target.to_string_lossy().into_owned();
+    rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value(typed, window, cx)));
+    rig.until_clocked("the path to be free", |cx| {
+        overlay.read_with(cx, |o, cx| o.verdict(cx)).is_some_and(|(_, allowed)| allowed)
+    });
+    std::fs::write(&target, "another writer's\n").unwrap();
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Save", window, cx)));
+    let said = |cx: &VisualTestContext| -> Vec<String> {
+        overlay.read_with(cx, |o, _| o.log().iter().map(|e| e.text.clone()).collect())
+    };
+    rig.until("an answer", |cx| {
+        let moved = ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == target));
+        moved || said(cx).iter().any(|t| t.starts_with("Not saved"))
+    });
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "another writer's\n");
+    assert!(said(&rig.cx).iter().any(|t| t.contains("already exists")), "{:?}", said(&rig.cx));
+    view.read_with(&rig.cx, |v, cx| assert!(v.is_dirty() && v.text(cx) == "one text\n", "the tab keeps its text"));
+    machine.runtime.shutdown_background();
+}
+
 /// The connection is lost after the open file changed and before the server could say that the refactoring is done.
 #[gpui_kit::test]
 fn undo_works_after_the_connection_was_lost_during_a_refactoring(cx: &mut TestAppContext) {
@@ -644,7 +674,8 @@ fn a_file_of_the_other_machine_is_renamed_and_moved_in_the_tree(cx: &mut TestApp
         rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value(answer.to_owned(), window, cx)));
         std::fs::rename(&from, &away).unwrap();
         let (hidden, back) = (away.clone(), from.clone());
-        *machine.before_move.lock().unwrap() = Some(Box::new(move || std::fs::rename(hidden, back).unwrap()));
+        let put_back = Box::new(move || std::fs::rename(hidden, back).unwrap());
+        *machine.before.lock().unwrap() = Some(("refactor_move_files", put_back));
         let button = if rename { "Rename" } else { "Refactor" };
         rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose(button, window, cx)));
         rig.until("the file in its new place", |_| to.is_file() && !from.exists());
@@ -740,6 +771,81 @@ fn the_open_file_of_the_other_machine_goes_along_with_a_message(cx: &mut TestApp
     machine.runtime.shutdown_background();
 }
 
+/// The same folder on two machines: what an agent may do on one says nothing about the other.
+#[gpui_kit::test]
+fn the_settings_of_new_tasks_stay_with_the_machine_of_the_project(cx: &mut TestAppContext) {
+    use ide_agent::Isolation;
+    use ide_gpui::ai::agent::AgentPanel;
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let (first, overlay) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.overlay().clone()));
+    let known = rig.ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    let mut agent = None;
+    rig.until("the agents", |cx| {
+        agent = known.read_with(cx, |p, _| p.providers.iter().find(|a| a.id == "codex").cloned());
+        agent.is_some()
+    });
+    let agent = ide_agent::AgentProvider { installed: true, ..agent.unwrap() };
+    // The panel of a window on the folder of `backend`'s machine, which offers one agent.
+    let panel = |rig: &mut Rig, backend: Backend| {
+        let (overlay, agent) = (overlay.clone(), agent.clone());
+        rig.cx.update(|window, cx| {
+            let panel = gpui_kit::AppContext::new(cx, |cx| AgentPanel::new(backend, overlay, window, cx));
+            panel.update(cx, |p, cx| p.providers_answered(p.providers_asked, vec![agent], cx));
+            panel
+        })
+    };
+    let settings = |rig: &Rig, panel: &Entity<AgentPanel>| {
+        panel.read_with(&rig.cx, |p, _| (p.provider.clone(), p.new_config.get("mode").cloned(), p.isolation))
+    };
+    let location = "ssh://dev@other.test/project";
+    let other = rig.cx.update(|_, cx| Backend::for_remote_window(location, cx)).unwrap().0;
+    other.host.remote_link().unwrap().set_root(folder.clone());
+
+    let allowed = panel(&mut rig, first.clone());
+    allowed.update(&mut rig.cx, |p, cx| {
+        p.provider = Some("codex".into());
+        p.new_config.insert("mode".into(), "bypassPermissions".into());
+        p.set_isolation(Isolation::Worktree, cx);
+    });
+    let next = panel(&mut rig, other.clone());
+    assert_eq!(settings(&rig, &next), (Some("codex".into()), None, Isolation::Local), "only the agent goes along");
+
+    next.update(&mut rig.cx, |p, cx| {
+        p.new_config.insert("mode".into(), "plan".into());
+        p.set_isolation(Isolation::Local, cx);
+    });
+    let again = panel(&mut rig, first);
+    let chosen = (Some("codex".into()), Some("bypassPermissions".into()), Isolation::Worktree);
+    assert_eq!(settings(&rig, &again), chosen, "each machine keeps its own");
+    let again = panel(&mut rig, other);
+    assert_eq!(settings(&rig, &again), (Some("codex".into()), Some("plan".into()), Isolation::Local));
+    machine.runtime.shutdown_background();
+}
+
+/// The two machines of these tests share a disk, so the picture becomes the other machine's only when the server is
+/// asked for it.
+#[gpui_kit::test]
+fn a_picture_of_the_project_is_attached_as_the_other_machine_has_it(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("logo.png", "here")]);
+    let picture = folder.join("logo.png");
+    let there = picture.clone();
+    let put = Box::new(move || std::fs::write(there, "there").unwrap());
+    *machine.before.lock().unwrap() = Some(("fs_read_image", put));
+    let agent = rig.ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    agent.update(&mut rig.cx, |a, cx| a.attach_paths(vec![picture], cx));
+    let panel = agent.clone();
+    rig.until("the picture", |cx| panel.read_with(cx, |a, _| !a.images.is_empty() || a.error.is_some()));
+    agent.read_with(&rig.cx, |a, _| {
+        assert_eq!(a.error, None);
+        assert_eq!(a.images[0].name.as_deref(), Some("logo.png"));
+        assert_eq!(a.images[0].data, base64::engine::general_purpose::STANDARD.encode("there"));
+    });
+    machine.runtime.shutdown_background();
+}
+
 #[gpui_kit::test]
 fn data_sources_of_the_other_machine_are_offered(cx: &mut TestAppContext) {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -828,6 +934,92 @@ fn a_switch_of_the_project_is_shown_as_the_other_machine_has_it(cx: &mut TestApp
     rig.until("the switch to go off", |cx| problems.read_with(cx, |p, _| !p.tsc_watch()));
     let text = std::fs::read_to_string(folder.join(".openidea/settings.toml")).unwrap();
     assert!(!text.contains("watchProblems = true"), "{text}");
+    machine.runtime.shutdown_background();
+}
+
+/// The settings of a project with the deployment servers `one` and `two`, which are folders beside it.
+fn two_servers(default: &str) -> String {
+    let server = |id: &str| {
+        format!(
+            "[[deployment.servers]]\nid = \"{id}\"\nname = \"{id}\"\nkind = \"local\"\nrootPath = \"{{base}}/{id}\"\n\
+             mappings = [{{ local = \"\", deployment = \"/\", web = \"\" }}]\n"
+        )
+    };
+    format!("[deployment]\ndefaultServer = \"{default}\"\n{}{}", server("one"), server("two"))
+}
+
+/// The default server was changed on the other machine, which told this window nothing about it.
+#[gpui_kit::test]
+fn an_upload_goes_to_the_default_server_the_other_machine_has_now(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let base = folder.parent().unwrap().to_owned();
+    for server in ["one", "two"] {
+        std::fs::create_dir(base.join(server)).unwrap();
+    }
+    let settings = folder.join(".openidea/settings.toml");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let choose = |default: &str| {
+        std::fs::write(&settings, two_servers(default).replace("{base}", base.to_str().unwrap())).unwrap();
+    };
+    let reload = || {
+        let host = machine.host.lock().unwrap().clone().unwrap();
+        host.project("main").unwrap().settings.reload();
+    };
+    let ws = rig.ws.clone();
+    let shown = |cx: &VisualTestContext| ws.read_with(cx, |w, _| w.deployment_settings().default_server);
+    choose("one");
+    reload();
+    rig.ws.read_with(&rig.cx, |w, _| w.backend().refresh_project_values("deployment"));
+    rig.until("the first default", |cx| shown(cx) == "one");
+
+    // The server was started again and read the changed file.
+    choose("two");
+    machine.restart.store(true, Ordering::SeqCst);
+    machine.drop_connections();
+    rig.until("the notice", |cx| {
+        ws.read_with(cx, |w, cx| matches!(w.remote().unwrap().read(cx).state(), State::Waiting(_)))
+    });
+    click(&mut rig.cx, "remote-reconnect");
+    rig.until("the reconnect", |cx| ws.read_with(cx, |w, cx| w.remote().unwrap().read(cx).is_connected()));
+    rig.settle(Duration::from_millis(500));
+    let after_reconnect = shown(&rig.cx);
+
+    // And once more without a word, while the window is connected.
+    choose("one");
+    reload();
+    open(&mut rig, &folder.join("note.txt"));
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.upload_to_default_server(window, cx)));
+    let uploaded = |server: &str| base.join(server).join("note.txt").is_file();
+    rig.until("the upload", |_| uploaded("one") || uploaded("two"));
+    assert_eq!((after_reconnect.as_str(), uploaded("one"), uploaded("two")), ("two", true, false));
+    machine.runtime.shutdown_background();
+}
+
+/// The two machines of these tests share a disk: what the file is changed to after it was opened stands for the one
+/// this machine has at the same path.
+#[gpui_kit::test]
+fn recovered_text_keeps_the_permissions_the_file_has_on_the_other_machine(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("run.sh", "echo\n")]);
+    let script = folder.join("run.sh");
+    let chmod = |mode| std::fs::set_permissions(&script, std::fs::Permissions::from_mode(mode)).unwrap();
+    chmod(0o755);
+    let view = open(&mut rig, &script);
+    chmod(0o640);
+    type_at_start(&mut rig, &view, "one ");
+    let recovery = rig.dir.path().join("local/data/recovery");
+    let mut kept = None;
+    rig.until_clocked("the recovery file", |_| {
+        let files = std::fs::read_dir(&recovery).into_iter().flatten().flatten().map(|f| f.path());
+        kept = files.filter(|f| f.extension().is_some_and(|e| e == "json")).find_map(|f| {
+            serde_json::from_slice::<ide_gpui::app::recovery::Entry>(&std::fs::read(f).ok()?).ok()
+        });
+        kept.is_some()
+    });
+    let kept = kept.unwrap();
+    assert_eq!((kept.path, kept.mode), (script, Some(0o755)));
     machine.runtime.shutdown_background();
 }
 
