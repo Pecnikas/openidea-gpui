@@ -7,6 +7,7 @@
 #   plugins/build.sh official/csv-editor  # one plugin (a path under plugins/, or any path)
 #   plugins/build.sh --check [...]   # change nothing tracked; fail if a checked-in
 #                                    # component is stale or a plugin doesn't build
+#   plugins/build.sh --web [...]     # the web pages alone
 #   plugins/build.sh --stale [...]   # the other half of --check, half a minute: build nothing,
 #                                    # fail if a checked-in component is stale (CI)
 #
@@ -24,12 +25,13 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
 
-check=0 stale=0
+check=0 stale=0 web=0
 case "${1:-}" in
+  --web) web=1; shift ;;
   --check) check=1; shift ;;
   --stale) check=1 stale=1; shift ;;
 esac
-[ "$stale" = 1 ] || rustup target list --installed | grep -qx wasm32-wasip2 || rustup target add wasm32-wasip2
+[ "$stale$web" != 00 ] || rustup target list --installed | grep -qx wasm32-wasip2 || rustup target add wasm32-wasip2
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 
@@ -92,7 +94,7 @@ failed=0
 build() {
   local dir="$1"
   if [ "$stale" = 0 ] && [ -f "$dir/web-src/package.json" ]; then build_web "$dir"; fi
-  [ -f "$dir/Cargo.toml" ] || return 0
+  [ "$web" = 0 ] && [ -f "$dir/Cargo.toml" ] || return 0
   local name target out
   name="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$dir/Cargo.toml" | head -1)"
   target="${CARGO_TARGET_DIR:-$dir/target}"
