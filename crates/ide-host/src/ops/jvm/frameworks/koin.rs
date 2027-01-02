@@ -9,7 +9,6 @@ use ide_language::{
     kotlin_top_level,
 };
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -24,7 +23,7 @@ const BUILT_IN: &[&str] = &["Boolean", "Int", "Long", "Double", "Float", "String
 const NOT_BOUND: &[&str] = &["Any", "KoinComponent", "KoinScopeComponent", "ViewModel", "AndroidViewModel"];
 
 /// A definition or a place that asks for one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KoinPlace {
     pub path: IpcPath,
@@ -34,7 +33,7 @@ pub struct KoinPlace {
 }
 
 /// A line with definitions or requests and what they lead to.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KoinLink {
     pub line: u32,

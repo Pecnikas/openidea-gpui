@@ -911,7 +911,7 @@ pub(crate) fn sync_restored<'a>(root: &Path, files: impl IntoIterator<Item = &'a
     Ok(())
 }
 
-#[derive(Serialize, Deserialize, specta::Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShelfDiffFile {
     pub path: String,

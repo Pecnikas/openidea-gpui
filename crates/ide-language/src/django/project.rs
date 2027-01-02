@@ -5,13 +5,12 @@ use super::template::{Element, Kind, Word, elements, is_closed};
 use super::variables::{FORLOOP, Scopes, site};
 use super::{TemplateProblem, arguments, tags};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 /// A place in a file: 0-based line, UTF-16 column.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Place {
     pub path: ide_core::IpcPath,
@@ -19,7 +18,7 @@ pub struct Place {
     pub col: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Named {
     pub name: String,
@@ -28,7 +27,7 @@ pub struct Named {
 
 /// A URL name with its namespaces, `shop:item`.
 /// An argument a URL takes.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UrlArgument {
     /// `None` when it is given by its place only.
@@ -38,7 +37,7 @@ pub struct UrlArgument {
     pub optional: bool,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UrlArguments {
     pub taken: Vec<UrlArgument>,
@@ -46,7 +45,7 @@ pub struct UrlArguments {
     pub defaults: BTreeSet<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Url {
     pub name: String,
@@ -58,7 +57,7 @@ pub struct Url {
 }
 
 /// What a scan of a Django (or Jinja) project found.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DjangoProject {
     pub root: ide_core::IpcPath,
@@ -82,7 +81,7 @@ pub struct DjangoProject {
     pub endpoints: Vec<Named>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OptionKind {
     File,
@@ -95,7 +94,7 @@ pub enum OptionKind {
     Block,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Completion {
     pub label: String,

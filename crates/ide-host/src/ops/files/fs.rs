@@ -573,7 +573,7 @@ pub async fn fs_copy(host: &Host, window: &str, from: PathBuf, to: PathBuf) -> I
 }
 
 /// How far a copy is: `path` is the item being copied, below the folder it is copied from.
-#[derive(Clone, Debug, serde::Serialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct CopyProgress {
     pub done: u32,
     pub total: u32,

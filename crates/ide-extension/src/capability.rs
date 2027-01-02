@@ -6,7 +6,6 @@
 //! equivalents.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use specta::Type;
 use std::fmt;
 use std::str::FromStr;
 
@@ -98,7 +97,7 @@ pub enum Capability {
 }
 
 /// How a grant is presented (plan 4.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Risk {
     /// Listed on the install page, one confirmation.
@@ -594,7 +593,7 @@ impl<'de> Deserialize<'de> for Capability {
 }
 
 /// A capability as the UI shows it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapabilityInfo {
     /// `project.read`, `net:crates.io`, …
@@ -617,7 +616,7 @@ pub struct CapabilityInfo {
 }
 
 /// An API another plugin exposes, as shown to the user who grants it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapabilityApi {
     /// The name of the plugin exposing it.

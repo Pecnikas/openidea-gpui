@@ -3,7 +3,6 @@
 
 use ide_core::{DocId, LanguageId, OutlineItem, Range, SymbolKind};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
@@ -11,7 +10,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::SystemTime;
 
 /// A declaration of the document and its counterpart in the other file.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StubLink {
     /// Qualified name, `Class.method`.
@@ -24,7 +23,7 @@ pub struct StubLink {
     pub target: Range,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PythonStubLinks {
     /// The stub of a `.py` document, the implementation of a `.pyi` one.

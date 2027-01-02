@@ -5,7 +5,6 @@
 use ide_core::{IdeError, IdeResult, user_file};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -13,7 +12,7 @@ use std::sync::{Arc, mpsc};
 /// Statements kept per data source.
 pub const MAX_ENTRIES: usize = 500;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbHistoryEntry")]
 pub struct HistoryEntry {

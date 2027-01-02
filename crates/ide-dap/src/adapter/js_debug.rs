@@ -10,7 +10,6 @@ use ide_core::event::{JsInitiator, JsNetworkEvent, JsNetworkKind};
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -115,7 +114,7 @@ pub(crate) const NETWORK_EVENTS: [&str; 4] =
 pub const RESPONSE_BODY_LIMIT: usize = 1_048_576;
 
 /// The body of a response, as text or as the browser's base64 for binary content.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JsResponseBody {
     pub body: String,
