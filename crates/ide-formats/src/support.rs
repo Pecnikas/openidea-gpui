@@ -3,6 +3,7 @@
 use crate::names::Names;
 use crate::{Context, File, Fix, Item, Problem, Span};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// The language id of a file and what serves it. The first one whose [`Support::applies`] agrees wins, before the
 /// formats built into [`crate::Format`]: `ini` can be served by nginx for some paths and as INI for the others.
@@ -115,10 +116,11 @@ pub trait Support: Sync {
 }
 
 /// A place in a file. `file`: its path and text, `None` for the file asked about. The text is the one that
-/// [`Context::read`] or [`crate::Files::read`] gave, with `\n` line ends like the text of an editor.
+/// [`Context::read`] or [`crate::Files::read`] gave, with `\n` line ends like the text of an editor. The targets in one
+/// file share it: there can be thousands.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
-    pub file: Option<(PathBuf, String)>,
+    pub file: Option<(PathBuf, Arc<str>)>,
     pub span: Span,
 }
 
