@@ -35,7 +35,8 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{
     CodeActionItem, Editor, EditorState, GoToDefinition, GutterColumn, IndentInline, InlayHint, InputEditsEvent,
-    InputEvent, InputHitArea, OutdentInline, Position, RopeExt as _, TabSize, ToggleCodeActions, order_code_actions,
+    InputEvent, InputHitArea, OutdentInline, Position, RopeExt as _, TabSize, ToggleCodeActions, is_quick_fix,
+    order_code_actions,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
