@@ -15,8 +15,7 @@ use crate::edit::actions::*;
 use crate::edit::fileusages::FindUsagesInFile;
 use crate::edit::find::{FindInFile, ReplaceInFile};
 use crate::navigate::quick::{
-    GoToLine, NavigationBar, OpenClass, OpenFile, OpenSymbol, QuickClose, QuickDown, QuickLeft, QuickRight, QuickUp,
-    RecentFiles,
+    GoToLine, NavigationBar, OpenClass, OpenFile, OpenSymbol, QuickLeft, QuickRight, RecentFiles,
 };
 use crate::navigate::search::{FindInFiles, ResultDown, ResultOpen, ResultUp};
 use crate::project::tree;
@@ -25,6 +24,7 @@ use crate::shell::workspace::{
     CloseNotifications, CloseTab, NextSplitter, NextTab, OpenFolder, PrevSplitter, PrevTab, Quit, ReopenClosedTab,
     SaveAll, SplitRight,
 };
+use crate::ui::chooser::{QuickClose, QuickDown, QuickUp};
 use gpui_kit::component::input::{
     self, GoToDefinition, MoveToEnd, MoveToStart, SelectToEnd, SelectToStart, ShowCompletions, ToggleCodeActions,
 };

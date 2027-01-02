@@ -887,7 +887,7 @@ fn spelled(text: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
+    #[core::prelude::v1::test]
     fn key_symbols_are_spelled_out() {
         assert_eq!(super::spelled("\u{21e7}F6"), "Shift+F6");
         assert_eq!(super::spelled("Reformat (\u{21e7}\u{2318}L)"), "Reformat (Ctrl+Shift+L)");
