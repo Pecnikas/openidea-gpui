@@ -443,6 +443,22 @@ mod tests {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs cargo, cargo-nextest and lldb-dap"]
 async fn a_nextest_filterset_selects_the_tests_that_are_debugged() {
+    // nextest sets `NEXTEST_PROFILE` for the tests it runs, and the nextest started here would look for that profile in
+    // the sample: the test runs again in a process without it.
+    const PROFILE: &str = "NEXTEST_PROFILE";
+    if std::env::var_os(PROFILE).is_some() {
+        let name = "a_nextest_filterset_selects_the_tests_that_are_debugged";
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--ignored", "--nocapture"])
+            .env_remove(PROFILE)
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        // A name that matches no test also exits with 0.
+        assert!(out.status.success() && said.contains("1 passed"), "{}\n{said}", out.status);
+        return;
+    }
     let _serial = SERIAL.lock().await;
     let dir = project("nextest");
     std::fs::write(dir.join("src/lib.rs"), TESTS).unwrap();
