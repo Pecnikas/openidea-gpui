@@ -149,6 +149,7 @@ impl DocView {
                     self.host_undo = None;
                     self.state.update(cx, |s, _| s.set_history_paused(false));
                 }
+                self.earlier_moves.retain(|r| !*file_move || r.id != *id);
                 if !self.refactor.is_some_and(|r| r.id == *id && r.file_move == *file_move) {
                     // Another refactoring changed the text meanwhile. Nothing of that was recorded, so the steps before
                     // it do not fit the text any more.
@@ -160,6 +161,7 @@ impl DocView {
                     }
                     return;
                 }
+                let earlier = std::mem::take(&mut self.earlier_moves);
                 match result {
                     Ok(_) => {
                         if self.refactor.is_some_and(|r| r.touched) {
@@ -170,6 +172,11 @@ impl DocView {
                             undone: !*redo,
                             ..r
                         });
+                        if *file_move {
+                            self.earlier_moves = earlier;
+                            let hash = recovery::hash(&self.text(cx));
+                            self.refactor = self.earlier_moves.pop_if(|r| r.hash == hash);
+                        }
                     }
                     Err(e) => {
                         self.refactor = None;
@@ -206,6 +213,7 @@ impl DocView {
             self.file_move = Some(Stage::Typed);
         }
         self.refactor = self.refactor.filter(|r| r.stage != Stage::Done).map(|r| Refactor { stage: Stage::Typed, ..r });
+        self.earlier_moves.clear();
     }
 
     /// cmd-Z and cmd-shift-Z right after a refactoring go to the host, which reverts or reapplies every file at once.
@@ -244,9 +252,14 @@ impl DocView {
         self.file_move == Some(Stage::UndoAsked)
     }
 
-    /// The connection was lost: a report that was due may never come, so undo does not wait for it.
-    pub(super) fn forget_running_refactoring(&mut self) {
-        self.refactor = self.refactor.filter(|r| matches!(r.stage, Stage::Done | Stage::Typed));
+    /// The connection was lost: a report that was due may never come, so undo does not wait for it. A server that was
+    /// started again (`restarted`) knows none of the refactorings, and gives their ids to others.
+    pub(super) fn forget_refactorings(&mut self, restarted: bool) {
+        self.refactor = self.refactor.filter(|r| !restarted && matches!(r.stage, Stage::Done | Stage::Typed));
+        if restarted {
+            self.file_move = None;
+            self.earlier_moves.clear();
+        }
     }
 
     /// The Project tree moved this file, or updated its references, as file move `id`: undo goes to the host while the
@@ -257,6 +270,7 @@ impl DocView {
             self.refactor = None;
             return;
         }
+        self.earlier_moves.extend(self.refactor.filter(|r| r.file_move && r.stage == Stage::Done));
         self.refactor = Some(Refactor {
             id,
             hash: recovery::hash(&self.text(cx)),

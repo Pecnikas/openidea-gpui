@@ -312,7 +312,7 @@ impl Render for Tree {
             .on_action(cx.listener(|this, _: &crate::edit::actions::ShowContextMenu, _, cx| this.menu_at_selection(cx)))
             .on_action(cx.listener(|this, _: &Rename, window, cx| this.rename_selected(window, cx)))
             .on_action(cx.listener(|this, _: &gpui_kit::base::input::Undo, window, cx| {
-                if !this.renamed.is_empty() {
+                if this.moving.is_some() || !this.renamed.is_empty() {
                     this.undo_rename(None, window, cx);
                 } else {
                     cx.propagate();
