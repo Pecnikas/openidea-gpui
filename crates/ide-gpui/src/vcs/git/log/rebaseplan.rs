@@ -220,7 +220,7 @@ impl Git {
         };
         let saves = matches!(op, GitOperation::Continue);
         let run = move |this: &mut Self, cx: &mut Context<Self>| {
-            if this.busy.is_some() {
+            if this.occupied(cx) {
                 return;
             }
             let task = this.backend.call_trusted(cx, move |host, w| async move {

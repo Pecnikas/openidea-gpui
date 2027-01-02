@@ -10,11 +10,11 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 mod client;
-pub(crate) mod config;
+pub mod config;
 mod source;
 
 pub(super) use client::{asked, asked_at, callers};
-pub(crate) use source::module_of;
+pub use source::module_of;
 pub(super) use source::{resource_set, source_set};
 
 /// The packages of the routing DSL, those of Ktor 1 last.
