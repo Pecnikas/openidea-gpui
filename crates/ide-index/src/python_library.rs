@@ -15,7 +15,6 @@ use ide_language::{ClassBases, Syntax};
 use parking_lot::{Condvar, Mutex};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -33,7 +32,7 @@ const MAX_CLASS_QUERIES: usize = 64;
 const MAX_CACHED_NAME_LOOKUPS: usize = 64;
 
 /// An import that binds a name: `from module import name`, or `import module` without `name`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PythonImportCandidate {
     pub module: String,

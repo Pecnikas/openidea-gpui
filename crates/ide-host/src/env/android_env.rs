@@ -208,7 +208,7 @@ pub async fn apply_and_restart(project: &Project) {
 }
 
 /// Settings › Languages & Frameworks › Android: the SDK the project resolves to and what it lacks.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AndroidSdkStatus {
     /// The SDK folder, `None` when none was found.

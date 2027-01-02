@@ -58,9 +58,6 @@ struct LayeredHighlighter {
     tokens: Vec<Token>,
 }
 
-/// Whether the YAML tree of `old` can take `edit` to reach `new`: blanking out the actions
-/// keeps every byte where it is, so this holds unless the edit opened or closed an action and
-/// so changed what is blanked outside it.
 /// The editor's edit as the YAML parser takes it.
 fn tree_sitter_edit(edit: InputEdit) -> tree_sitter::InputEdit {
     let point = |p: gpui_kit::component::input::Point| tree_sitter::Point::new(p.row, p.column);
@@ -74,6 +71,9 @@ fn tree_sitter_edit(edit: InputEdit) -> tree_sitter::InputEdit {
     }
 }
 
+/// Whether the YAML tree of `old` can take `edit` to reach `new`: blanking out the actions
+/// keeps every byte where it is, so this holds unless the edit opened or closed an action and
+/// so changed what is blanked outside it.
 fn masked_by_edit(old: &str, new: &str, edit: &InputEdit) -> bool {
     let (start, old_end, new_end) = (edit.start_byte, edit.old_end_byte, edit.new_end_byte);
     old_end <= old.len()

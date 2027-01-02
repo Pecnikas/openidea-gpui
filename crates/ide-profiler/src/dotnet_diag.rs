@@ -3,7 +3,6 @@
 
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -11,7 +10,7 @@ use std::time::Duration;
 
 /// The process the Counters tab or a heap snapshot is about: a Run session's (the .NET program
 /// in its process tree) or the program a debug session debugs.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum DotnetTarget {
     Run { run: ide_core::RunId },
@@ -20,7 +19,7 @@ pub enum DotnetTarget {
 
 /// The latest value of each System.Runtime counter the Counters tab shows; `None` until the
 /// runtime reported it. Rates are per second.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DotnetCounters {
     pub pid: u32,
@@ -37,7 +36,7 @@ pub struct DotnetCounters {
 }
 
 /// `dotnet-gcdump report` of a captured heap: live objects by type, largest first.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GcHeap {
     pub pid: u32,
@@ -48,7 +47,7 @@ pub struct GcHeap {
     pub types: Vec<GcHeapType>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GcHeapType {
     pub name: String,

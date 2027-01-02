@@ -54,7 +54,7 @@ fn recording_file(command_line: &str) -> Option<PathBuf> {
     Some(PathBuf::from(&options[at..end]))
 }
 
-/// The spec's path comes back from the frontend as `C:/a/b`; the command line has `C:\a\b`,
+/// The spec's path comes back from the window as `C:/a/b`; the command line has `C:\a\b`,
 /// and Windows paths ignore case.
 fn comparable(text: &str) -> String {
     text.trim_start_matches(r"\\?\").replace('\\', "/").to_lowercase()
@@ -216,7 +216,7 @@ mod tests {
         let found =
             |dir: &Path| recording_jvms(&processes, dir).into_iter().map(|(p, f)| (p.pid, f)).collect::<Vec<_>>();
         assert_eq!(found(&out), [(12, app.clone()), (13, client.clone())]);
-        // The path the frontend sends back has forward slashes.
+        // The path the window sends back has forward slashes.
         assert_eq!(found(&PathBuf::from(out.to_string_lossy().replace('\\', "/"))).len(), 2);
         assert!(found(&dir.path().join("profiles")).is_empty());
     }

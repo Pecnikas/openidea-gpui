@@ -8,14 +8,13 @@ pub use jobs::*;
 use crate::source::{DataSource, DbDriver, DbSslMode};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbTool {
     PgDump,
@@ -69,7 +68,7 @@ fn is_mariadb(executable: &Path) -> bool {
 }
 
 /// An installed copy of a tool.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename = "DbToolInstall")]
 pub struct ToolInstall {
     pub path: String,
@@ -78,7 +77,7 @@ pub struct ToolInstall {
 }
 
 /// A line the tool wrote.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename = "DbToolLine")]
 pub struct ToolLine {
     pub stderr: bool,
@@ -228,7 +227,7 @@ fn capture(path: &Path, arg: &str) -> IdeResult<(bool, String)> {
 }
 
 /// What made a dump, read from its first bytes (a directory: its `toc.dat`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbDumpKind {
     /// `pg_dump` custom or tar archive, or a directory archive: `pg_restore`.
@@ -241,7 +240,7 @@ pub enum DbDumpKind {
 }
 
 /// What a restore needs to know about a dump before it runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", rename = "DbDumpInfo")]
 pub struct DumpInfo {
     pub kind: DbDumpKind,
@@ -570,7 +569,6 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[cfg(unix)]
     #[test]
     fn the_version_of_a_tool_is_read_without_waiting_for_what_it_leaves_running() {
         let dir = tempfile::tempdir().unwrap();
@@ -581,6 +579,7 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(10), "waited {:?}", start.elapsed());
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_mysql_name_linked_to_mariadb_takes_its_options() {
         let dir = tempfile::tempdir().unwrap();

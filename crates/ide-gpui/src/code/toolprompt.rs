@@ -1,4 +1,4 @@
-//! Offers what a language server is missing, as the web version does (`features/tools/missing.ts`, `jdk.ts`):
+//! Offers what a language server is missing:
 //! an install balloon for a server the host reports `missing`, a JDK download for one that "needs JDK N or newer".
 //! The host restarts the servers itself once the tool or JDK is there.
 
@@ -20,7 +20,7 @@ const VENDOR: &str = "temurin";
 /// The host's message when a `.swiftlint.yml` asks for SwiftLint and it is not installed.
 const SWIFTLINT_MISSING: &str = "swiftlint was not found";
 
-/// The tool the balloon for the missing server `name` offers, or `None` when the web version stays quiet.
+/// The tool the balloon for the missing server `name` offers, or `None` when nothing is offered.
 pub fn installable<'a>(
     tools: &'a [ToolInfo],
     name: &str,

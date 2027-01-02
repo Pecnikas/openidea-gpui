@@ -15,7 +15,7 @@ use gpui_kit::*;
 use ide_core::{Pos, Severity, SymbolKind};
 use std::path::Path;
 
-/// Where the right margin is drawn, in columns (the web default `hardWrapAt`).
+/// Where the right margin is drawn, in columns (the default of `hardWrapAt`).
 pub const MARGIN_COLUMN: f32 = 120.;
 /// Room kept free on the right for the scrollbar and its marks.
 const RAIL: Pixels = crate::edit::paint::lane::WIDTH;
@@ -76,7 +76,7 @@ fn margin(view: &DocView, cx: &App) -> impl IntoElement {
     .size_full()
 }
 
-/// The 6 px triangle at the line edge where lines were deleted (the web's `cm-openidea-laneDeleted`).
+/// The 6 px triangle at the line edge where lines were deleted.
 fn deleted_marks(view: &DocView, cx: &App) -> impl IntoElement {
     let state = view.state.clone();
     let rows = view.decor.deleted_rows(state.read(cx).text(), cx);
@@ -254,8 +254,7 @@ pub fn over_sticky(view: &DocView, position: Point<Pixels>, cx: &App) -> bool {
         && position.y < ib.top() + crate::shell::viewopts::code_line_height() * n as f32
 }
 
-/// Errors, warnings, weak warnings and typos of the widget. A greyed-out unused symbol and hints never count, as in
-/// the web (`inspectionWidget.ts`).
+/// Errors, warnings, weak warnings and typos of the widget. A greyed-out unused symbol and hints never count.
 pub fn inspection_counts(diags: &[crate::code::lsp::Diag]) -> [usize; 4] {
     let count = |f: fn(&crate::code::lsp::Diag) -> bool| diags.iter().filter(|d| !d.unnecessary && f(d)).count();
     [

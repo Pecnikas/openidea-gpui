@@ -52,7 +52,6 @@ pub(crate) use rust::rust_groups;
 #[cfg(test)]
 pub(crate) use rust::{cargo_lock_roots, parse_cargo_metadata};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -60,7 +59,7 @@ use std::time::{Duration, SystemTime};
 pub(crate) use zig::zig_groups;
 
 /// One SDK or library with its source folders (`< Python 3.12 (.venv) >`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryGroup {
     /// Display name, e.g. `Python 3.12 (.venv)`.
@@ -69,14 +68,12 @@ pub struct LibraryGroup {
     pub kind: String,
     pub roots: Vec<LibraryRoot>,
     /// Grey text after the name (a JDK's full version, `17.0.9+9`).
-    #[specta(optional)]
     pub detail: Option<String>,
     /// Untranslated grey text after `detail` (a JDK's home).
-    #[specta(optional)]
     pub note: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryRoot {
     /// Folder name, e.g. `python3.12` or `site-packages`, the package (`serde 1.0.200`)

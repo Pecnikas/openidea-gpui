@@ -14,7 +14,6 @@ use ide_core::{CancellationToken, IdeError, IdeResult, LanguageId, Location, Pos
 use lsp_types as lsp;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -304,7 +303,7 @@ fn cache_owned_maven_settings(root: &Path) -> bool {
 }
 
 /// Result of `java/buildWorkspace` (jdtls `BuildWorkspaceStatus`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum JavaBuildStatus {
     Failed,
@@ -327,7 +326,7 @@ impl JavaBuildStatus {
 
 /// What it takes to start a JVM for a module: classpath entries in order and
 /// the JDK jdtls compiles the project against.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JavaClasspath {
     pub project_root: Option<ide_core::IpcPath>,
@@ -336,7 +335,7 @@ pub struct JavaClasspath {
 }
 
 /// Everything needed to launch a class of a module: build outcome, classpath and JDK.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JavaLaunchInfo {
     /// `None` when no build was requested.
@@ -369,7 +368,7 @@ pub struct JavaLaunchInfo {
 }
 
 /// One error diagnostic; `line` / `column` are 1-based for display.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JavaCompileError {
     pub path: ide_core::IpcPath,

@@ -343,7 +343,7 @@ impl DocView {
         self.state.update(cx, |s, cx| s.edit_atomic(&[(range, String::new())], &[(at..at, false)], window, cx));
     }
 
-    /// The usages of the symbol at the caret in a chooser that opens the one picked (the web's usages popup).
+    /// The usages of the symbol at the caret in a chooser that opens the one picked.
     pub(super) fn show_usages_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let intel = self.intel.clone();
         let word = self.word(cx);

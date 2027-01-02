@@ -70,7 +70,7 @@ pub struct Target {
 /// Files above this size are not scanned (generated or minified).
 pub const MAX_SCAN: usize = 400_000;
 
-fn ident(rest: &str) -> Option<&str> {
+pub(crate) fn ident(rest: &str) -> Option<&str> {
     let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
     (end > 0).then(|| &rest[..end])
 }

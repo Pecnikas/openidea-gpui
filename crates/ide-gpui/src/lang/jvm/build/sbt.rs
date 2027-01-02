@@ -2,6 +2,7 @@
 //! other projects. A task runs in the Run window; Reload asks sbt for the projects, their folders and their libraries;
 //! builds in other folders can be linked and unlinked.
 
+use super::sync::Sync;
 use crate::backend::{Backend, BackendEvent};
 use crate::lang::jvm::build::loadchanges::{LoadChanges, LoadTool};
 use crate::shell::workspace::{ToolId, Workspace};
@@ -173,11 +174,6 @@ fn is_build_file(path: &Path) -> bool {
             && path.extension().is_some_and(|e| e == "scala" || e == "properties")
 }
 
-enum Sync {
-    Idle,
-    Running { request: RequestId, message: String },
-}
-
 pub struct SbtPanel {
     workspace: WeakEntity<Workspace>,
     backend: Backend,
@@ -263,7 +259,7 @@ impl SbtPanel {
     }
 
     pub fn is_syncing(&self) -> bool {
-        matches!(self.sync, Sync::Running { .. })
+        self.sync.is_running()
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -482,9 +478,7 @@ impl SbtPanel {
     }
 
     pub fn cancel_reload(&mut self, cx: &mut Context<Self>) {
-        if let Sync::Running { request, .. } = self.sync {
-            ops::project::cancel_request(&self.backend.host, request);
-        }
+        self.sync.cancel(&self.backend.host);
         cx.notify();
     }
 

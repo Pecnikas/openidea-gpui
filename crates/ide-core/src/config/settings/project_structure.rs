@@ -3,7 +3,7 @@
 use super::*;
 
 /// Dependency scope for a module dependency or project library (IDEA's Modules › Dependencies).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DependencyScope {
     #[default]
@@ -14,7 +14,7 @@ pub enum DependencyScope {
 }
 
 /// A project-level library (Project Structure › Libraries).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProjectLibrary {
     pub name: String,
@@ -59,7 +59,7 @@ pub fn jar_files(dir: &std::path::Path, recursive: bool) -> Vec<std::path::PathB
 }
 
 /// Dependency entry of a module (Project Structure › Modules › Dependencies).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ModuleDependency {
     /// `"library"` (references a `ProjectLibrary` by name or path) or `"module"` (references another module).
@@ -70,7 +70,7 @@ pub struct ModuleDependency {
 }
 
 /// Per-module Project Structure overrides (SDK, language level, output paths, dependencies).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ModuleStructureSettings {
     /// Module SDK home override; empty = inherit Project SDK.
@@ -86,7 +86,7 @@ pub struct ModuleStructureSettings {
 }
 
 /// Framework facet attached to a module (Project Structure › Facets).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FacetConfig {
     /// `"web"` | `"spring"` | `"jpa"`.
@@ -112,7 +112,7 @@ impl FacetConfig {
 }
 
 /// Packaging type of a Project Structure artifact.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ArtifactKind {
     #[default]
@@ -122,7 +122,7 @@ pub enum ArtifactKind {
 }
 
 /// Packaging artifact definition (Project Structure › Artifacts).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ArtifactConfig {
     pub name: String,
@@ -140,7 +140,7 @@ pub struct ArtifactConfig {
     pub extract_libraries: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProjectStructureSettings {
     /// Project-relative folders, `/`-separated.
