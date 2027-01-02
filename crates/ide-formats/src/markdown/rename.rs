@@ -15,6 +15,7 @@ fn subject(around: &mut Around<'_>, offset: usize) -> Option<(String, Arc<Page>,
     }
     if let (Some(link), _) = link_or_label(&own, offset) {
         let Reached::Page(path) = around.reach(link) else { return None };
+        around.bring_up_to_date(&path);
         let page = around.page(&path)?;
         let heading = match fragment(link) {
             None => None,
@@ -101,9 +102,7 @@ pub fn renamed(around: &mut Around<'_>, offset: usize, name: &str) -> Option<Vec
             if new.anchor == old.anchor {
                 continue;
             }
-            let Some(target) = target(around, &from, place.clone()) else { continue };
-            let source = target.file.as_ref().map_or(around.file.text, |(_, t)| t);
-            // A file that was changed since is not guessed at.
+            let Some(source) = around.snapshot(&from) else { continue };
             let Some(before) = source.get(place.clone()) else { continue };
             if before.contains('%') { percent(&new.anchor) } else { encoded(&new.anchor, false) }
         };

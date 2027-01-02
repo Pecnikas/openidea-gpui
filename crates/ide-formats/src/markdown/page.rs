@@ -95,6 +95,16 @@ pub struct Page {
     pub unknown: Vec<LabelUse>,
     /// Where Markdown means nothing.
     pub code: Vec<Span>,
+    /// Of the text it was read from, where that was a file: see [`digest`].
+    pub digest: u64,
+}
+
+/// Tells whether a text is still the one a page was read from.
+pub fn digest(text: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
 }
 
 /// What the parser takes labels to be the same by.

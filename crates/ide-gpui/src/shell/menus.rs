@@ -1454,13 +1454,18 @@ pub fn menus() -> Vec<Menu> {
             name: "Unity".into(),
             items: {
                 use crate::lang::dotnet::unity::{
-                    AddUnityPackage, PauseInUnity, PlayInUnity, RefreshUnityAssets, StepInUnity,
+                    AddUnityPackage, PACKAGE_CONTROLS, PauseInUnity, PlayInUnity, RefreshUnityAssets, StepInUnity,
                 };
-                vec![
+                let controls = [
                     MenuItem::action("Play or Stop in Unity", PlayInUnity),
                     MenuItem::action("Pause or Resume in Unity", PauseInUnity),
                     MenuItem::action("Step One Frame in Unity", StepInUnity),
                     MenuItem::action("Refresh Unity Assets", RefreshUnityAssets),
+                    MenuItem::action("Add or Update OpenIDEA Package", AddUnityPackage),
+                    MenuItem::separator(),
+                ];
+                let mut items: Vec<_> = controls.into_iter().filter(|_| PACKAGE_CONTROLS).collect();
+                items.extend([
                     MenuItem::action("Recompile Scripts", crate::lang::dotnet::unity::RecompileUnityScripts),
                     MenuItem::separator(),
                     MenuItem::action("Run Unity EditMode Tests", crate::lang::dotnet::unity::RunUnityEditModeTests),
@@ -1473,8 +1478,8 @@ pub fn menus() -> Vec<Menu> {
                         "Show Unity Project Model",
                         crate::lang::dotnet::unitymodel::ShowUnityProjectModel,
                     ),
-                    MenuItem::action("Add or Update OpenIDEA Package", AddUnityPackage),
-                ]
+                ]);
+                items
             },
             disabled: false,
         }),

@@ -4954,6 +4954,7 @@
   "The file is in no Cargo package": "Файл не входит ни в один пакет Cargo",
   "The file is in no target of its Cargo package": "Файл не входит ни в одну цель своего пакета Cargo",
   "The agent runs on the project's machine and cannot read files of this computer.": "Агент работает на компьютере проекта и не может читать файлы этого компьютера.",
+  "This window shows a project on another machine and cannot take files of this computer.": "В этом окне открыт проект на другом компьютере: файлы этого компьютера сюда перенести нельзя.",
   "Enter the full path of the file.": "Укажите полный путь к файлу.",
   "The file is written on the project's machine.": "Файл сохраняется на компьютере проекта.",
   "Not available for a project on another machine.": "Недоступно для проекта на другом компьютере.",
