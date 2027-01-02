@@ -1,0 +1,8 @@
+source 'https://example.com/specs.git'
+platform :ios, '15.0'
+install! 'cocoapods', integrate_targets: false
+target 'Demo' do
+  pod 'Net', '~> 5.8.0'
+  pod 'Kit/UI'
+  pod 'Local', :path => '../podsrc/Local'
+end

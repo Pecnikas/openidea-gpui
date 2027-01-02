@@ -89,6 +89,7 @@ const BUILTIN: &[(&str, &str)] = &[
     ("ocaml", include_str!("../../../languages/ocaml.toml")),
     ("ocaml-interface", include_str!("../../../languages/ocaml-interface.toml")),
     ("odin", include_str!("../../../languages/odin.toml")),
+    ("pbxproj", include_str!("../../../languages/pbxproj.toml")),
     ("perl", include_str!("../../../languages/perl.toml")),
     ("php", include_str!("../../../languages/php.toml")),
     ("plaintext", include_str!("../../../languages/plaintext.toml")),
