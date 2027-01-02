@@ -25,6 +25,7 @@ mod import_run;
 mod pac;
 #[cfg(target_os = "macos")]
 pub use pac::system_route;
+pub mod oauth;
 pub mod parse;
 mod script;
 pub mod tunnel;
