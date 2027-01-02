@@ -100,7 +100,7 @@ fn routes<'e>(asked: &Asked, all: &'e [Endpoint]) -> Vec<&'e Endpoint> {
 
 /// Where the URL at `offset` of the file `path` leads: from a request to its routes and stubs, from a stub to the
 /// requests it answers.
-pub(crate) fn targets(
+pub fn targets(
     kotlin: &[RouteSource],
     java: &[RouteSource],
     all: &[Endpoint],

@@ -33,9 +33,7 @@ impl Env {
     #[cfg(unix)]
     fn script(&self, dir: &Path, name: &str, body: &str) {
         fs::create_dir_all(dir).unwrap();
-        let p = dir.join(name);
-        fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        archive::make_executable(&p).unwrap();
+        ide_core::script::write_executable_script(&dir.join(name), format!("#!/bin/sh\n{body}\n"));
     }
 
     #[cfg(windows)]
@@ -43,6 +41,16 @@ impl Env {
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join(format!("{name}.cmd")), format!("@echo off\r\n{body}\r\n")).unwrap();
     }
+}
+
+/// Runs a launcher that an installation wrote in this process. A program that a test beside this one starts may still
+/// hold it open, hence the copy (see [`ide_core::script::make_executable`]).
+#[cfg(unix)]
+fn written_here(launcher: &Path) -> Command {
+    use std::os::unix::fs::PermissionsExt;
+    assert_ne!(fs::metadata(launcher).unwrap().permissions().mode() & 0o111, 0, "the installation makes it executable");
+    ide_core::script::make_executable(launcher);
+    Command::new(launcher)
 }
 
 fn find<'a>(list: &'a [ToolInfo], name: &str) -> &'a ToolInfo {
@@ -682,7 +690,7 @@ esac"#,
     assert_eq!(info.path.as_deref(), Some(launcher.as_path()));
     let archive = env.root.join("phpactor/bin/phpactor.phar");
     assert_eq!(fs::read(&archive).unwrap(), b"<?php __HALT_COMPILER();");
-    let out = Command::new(&launcher).arg("language-server").env("PATH", &env.sys).output().unwrap();
+    let out = written_here(&launcher).arg("language-server").env("PATH", &env.sys).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), format!("php {} language-server", archive.display()));
 }
 
@@ -1199,7 +1207,7 @@ printf '#!/bin/sh\necho "$GEM_HOME"\n' > "$bin/solargraph"; /bin/chmod +x "$bin/
     assert_eq!(info.version.as_deref(), Some("0.50.0"));
     let wrapper = env.root.join("solargraph/bin/solargraph");
     assert_eq!(info.path.as_deref(), Some(wrapper.as_path()));
-    let out = std::process::Command::new(&wrapper).output().unwrap();
+    let out = written_here(&wrapper).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), env.root.join("solargraph/gems").to_string_lossy());
 }
 
@@ -1278,7 +1286,7 @@ exit 0"#,
     assert_eq!(info.version.as_deref(), Some("0.15.0"));
     let wrapper = env.root.join("csharp-ls/bin/csharp-ls");
     assert_eq!(info.path.as_deref(), Some(wrapper.as_path()));
-    let out = std::process::Command::new(&wrapper).output().unwrap();
+    let out = written_here(&wrapper).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "/opt/dotnet");
 }
 
