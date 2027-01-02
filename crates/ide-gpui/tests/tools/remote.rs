@@ -1134,7 +1134,44 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
         let view = ws.read_with(cx, |w, cx| w.active_editor(cx));
         view.is_some_and(|v| v.read_with(cx, |v, cx| v.path.starts_with(home) && v.text(cx).contains("host.test/a")))
     });
-    assert!(!home.exists(), "nothing was written here");
+
+    // Rename and Move in the Project tree, and Undo of the move.
+    let (tree, overlay) = ws.read_with(&rig.cx, |w, _| (w.tree().clone(), w.overlay().clone()));
+    let choose = |rig: &mut Rig, file: &str| {
+        rig.cx.update(|_, cx| tree.update(cx, |t, cx| t.select(folder.join(file), cx)));
+    };
+    // Cut and Paste of the tree's menu, by their numbers.
+    const CUT: usize = 2;
+    const PASTE: usize = 4;
+    let run = |rig: &mut Rig, command: usize| {
+        rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.run_command(command, window, cx)));
+        rig.cx.run_until_parked();
+    };
+    choose(&mut rig, "note.txt");
+    rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.rename_selected(window, cx)));
+    let name = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).expect("the new name");
+    rig.cx.update(|window, cx| {
+        name.update(cx, |name, cx| name.set_value("renamed.txt", window, cx));
+        overlay.update(cx, |o, cx| o.choose("Rename", window, cx));
+    });
+    rig.until("the rename", |_| here.join("renamed.txt").is_file() && !here.join("note.txt").exists());
+    choose(&mut rig, "renamed.txt");
+    run(&mut rig, CUT);
+    choose(&mut rig, "acme");
+    run(&mut rig, PASTE);
+    rig.until("the move", |_| here.join("acme/renamed.txt").is_file() && !here.join("renamed.txt").exists());
+    // Undo is armed once the tree has the host's answer.
+    rig.settle(Duration::from_millis(500));
+    rig.cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.show_tool(ToolId::Project, cx));
+        let focus = gpui_kit::Focusable::focus_handle(tree.read(cx), cx);
+        window.focus(&focus, cx);
+        window.refresh();
+    });
+    rig.cx.run_until_parked();
+    rig.cx.dispatch_action(gpui_kit::base::input::Undo);
+    rig.until("the undo", |_| here.join("renamed.txt").is_file() && !here.join("acme/renamed.txt").exists());
+    assert!(!folder.exists() && !home.exists(), "nothing was written here");
 }
 
 /// The same against the system's sshd and a built `openidea-server`, which it installs on the host.

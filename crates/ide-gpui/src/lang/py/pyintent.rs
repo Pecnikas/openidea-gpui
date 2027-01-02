@@ -79,12 +79,12 @@ pub(crate) async fn file(host: &ide_host::Host, window: &str, path: &Path, text:
         true => ide_host::ops::nav::nav_python_module(host, window, path.into()).await.ok().flatten(),
         false => None,
     };
-    let minor = match host.project(window) {
-        Ok(project) => {
+    let minor = match crate::backend::local_project(host, window) {
+        Some(project) => {
             let (root, path) = (project.root.clone(), path.to_path_buf());
             tokio::task::spawn_blocking(move || project_minor(&root, &path)).await.unwrap_or(0)
         }
-        Err(_) => 0,
+        None => 0,
     };
     PythonFile {
         module,

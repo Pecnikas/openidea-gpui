@@ -181,7 +181,7 @@ fn servers(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App) ->
 
 fn rubocop(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App) -> AnyElement {
     let backend = draft.read(cx).backend().clone();
-    let root = backend.host.project(&backend.window).ok().map(|p| p.root.clone());
+    let root = backend.local_project().map(|p| p.root.clone());
     div()
         .text_color(cx.theme().muted_foreground)
         .child(crate::app::locale::text(rubocop_source(root.as_deref())))

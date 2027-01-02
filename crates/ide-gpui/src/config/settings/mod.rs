@@ -133,7 +133,7 @@ impl Draft {
     pub fn reload(&mut self) {
         let host = &self.backend.host;
         let global = host.global_settings.layer(SettingsScope::Global);
-        let project = host.project(&self.backend.window).ok();
+        let project = crate::backend::local_project(host, &self.backend.window);
         self.has_project = project.as_ref().is_some_and(|p| p.settings.file(SettingsScope::Project).is_some());
         self.project_layer = project
             .as_ref()
@@ -150,8 +150,8 @@ impl Draft {
 
     /// Whether the project's own file has a background image, also one equal to the user's.
     fn background_saved(&self) -> bool {
-        let project = self.backend.host.project(&self.backend.window);
-        project.is_ok_and(|p| p.settings.project_has(BACKGROUND).unwrap_or(false))
+        let project = self.backend.local_project();
+        project.is_some_and(|p| p.settings.project_has(BACKGROUND).unwrap_or(false))
     }
 
     /// The unapplied answer to This project only.
