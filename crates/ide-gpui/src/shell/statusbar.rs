@@ -648,7 +648,7 @@ impl StatusBar {
                 }
             }
             None => {
-                ide_host::ops::project::cancel_task(id);
+                ide_host::ops::project::cancel_task(&self.backend.host, id);
             }
         }
     }
