@@ -237,7 +237,13 @@ impl DefinitionProvider for Provider {
             && let inherited = self.inherit_doc(text, offset, cx)
             && let feature = (crate::lang::rust::packages::manifest::is_manifest(&path)
                 && crate::lang::rust::packages::manifest::in_word_string(&text.to_string(), offset))
-            && (feature || cucumber || django || inherited.is_some() || path.extension().is_some_and(|e| e == "rb"))
+            && let identifier = crate::lang::native::identifiers::at(&path, text, offset)
+            && (feature
+                || cucumber
+                || django
+                || inherited.is_some()
+                || identifier.is_some()
+                || path.extension().is_some_and(|e| e == "rb"))
         {
             let guard = self.definition.begin(&self.backend.host);
             // Not the version at the host: that one moves when the last typed text arrives there.
@@ -256,6 +262,9 @@ impl DefinitionProvider for Provider {
                         None => Vec::new(),
                     };
                     Some((found, tag))
+                } else if let Some(here) = identifier {
+                    let found = crate::lang::native::identifiers::definition(&host, &w, &here).await;
+                    (!found.is_empty()).then_some((found, here.span))
                 } else if feature {
                     let source = source.to_string();
                     let at = crate::lang::rust::packages::manifest::units(&source, offset);

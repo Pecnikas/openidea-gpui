@@ -409,12 +409,9 @@ fn generate(dir: &Path) -> Option<RunConfig> {
 }
 
 fn pods(dir: &Path, update: bool) -> RunConfig {
-    let verb = if update { "update" } else { "install" };
-    if dir.join("Gemfile").is_file() {
-        command(dir, "bundle", &["exec", "pod", verb])
-    } else {
-        command(dir, "pod", &[verb])
-    }
+    use ide_run::ios::{PodCommand, bundled, pod_config};
+    let wanted = if update { PodCommand::Update } else { PodCommand::Install };
+    pod_config(dir, bundled(dir, dir, "cocoapods"), &wanted)
 }
 
 fn pods_outdated(root: &Path) -> bool {
@@ -869,6 +866,8 @@ mod tests {
         assert_eq!(cli(generate(root).unwrap()), "xcodegen generate");
         assert_eq!(cli(pods(root, false)), "pod install");
         write("Gemfile");
+        assert_eq!(cli(pods(root, true)), "pod update", "the Gemfile is for other tools");
+        std::fs::write(root.join("Gemfile"), "gem 'cocoapods'\n").unwrap();
         assert_eq!(cli(pods(root, true)), "bundle exec pod update");
         assert!(!pods_outdated(root));
         write("Podfile");

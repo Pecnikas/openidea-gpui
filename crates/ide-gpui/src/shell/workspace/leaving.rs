@@ -56,6 +56,9 @@ impl Workspace {
         if self.backend.is_file(&root.join("Cargo.toml")) {
             self.pinned.insert(ToolId::Cargo);
         }
+        if crate::lang::native::iostools::is_ios_project(root, |file| self.backend.is_file(file)) {
+            self.pinned.insert(ToolId::IosTools);
+        }
         let Some(session) = crate::app::session::load(&self.backend.dirs.data, root) else { return };
         if let Some(tools) = &session.tools {
             let all = self.tools();

@@ -23,6 +23,7 @@ pub mod unity;
 pub(crate) mod xcode;
 mod xcode_debug;
 pub(crate) mod xcresult;
+mod xcuitest;
 
 use bar::reports_label;
 pub use bar::{Menu, RunBar, config_icon};
@@ -835,7 +836,7 @@ impl Run {
         cx: &App,
     ) -> Option<testtree::Status> {
         self.result_state(cx, |config, panel| {
-            if !crate::lang::native::swifttest::is_test_run(config) {
+            if !crate::lang::native::swifttest::is_test_run(config) && config.kind != "xcode-test" {
                 return None;
             }
             panel.state_where(|p| crate::lang::native::swift::result_of_target(p, module, target))

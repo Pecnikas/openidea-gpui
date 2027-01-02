@@ -398,6 +398,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project.is_some(), crate::lang::web::npm::npmscripts::ShowNpmScripts, |this, window, cx| {
         this.open_tool(ToolId::NpmScripts, window, cx)
     });
+    on!(project.is_some(), crate::lang::native::iostools::ShowIosTools, |this, window, cx| {
+        this.open_tool(ToolId::IosTools, window, cx)
+    });
     on!(project == Some(true), crate::project::installdeps::InstallDependencies, |this, _, cx| {
         crate::project::installdeps::start(this, None, cx)
     });
@@ -1187,6 +1190,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Jupyter Variables", crate::lang::py::notebook::ShowJupyterVariables),
         MenuItem::action("Agent", crate::ai::agent::ShowAgent),
         MenuItem::action("npm Scripts", crate::lang::web::npm::npmscripts::ShowNpmScripts),
+        MenuItem::action("iOS Tools", crate::lang::native::iostools::ShowIosTools),
         MenuItem::action("Endpoints", crate::http::endpoints::ViewEndpoints),
         MenuItem::action("Unit Tests", crate::lang::dotnet::unittests::ShowUnitTests),
         MenuItem::action("Python Packages", crate::lang::py::packages::pypackages::ShowPythonPackages),

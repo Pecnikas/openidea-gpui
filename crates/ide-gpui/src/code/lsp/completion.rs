@@ -693,9 +693,16 @@ impl CompletionProvider for Provider {
             .upgrade()
             .filter(|_| !only_templates)
             .map(|v| v.read(cx).path.clone())
-            .filter(|p| ide_buildfiles::compose::is_yaml(p) || crate::lang::config::editorconfig::applies(p))
+            .filter(|p| {
+                ide_buildfiles::compose::is_yaml(p)
+                    || crate::lang::config::editorconfig::applies(p)
+                    || crate::lang::native::fastlane::is_fastfile(&p.to_string_lossy())
+            })
             .and_then(|p| {
                 let whole = text.to_string();
+                if crate::lang::native::fastlane::is_fastfile(&p.to_string_lossy()) {
+                    return crate::lang::native::fastlane::complete(&whole, offset);
+                }
                 if crate::lang::config::editorconfig::applies(&p) {
                     return crate::lang::config::editorconfig::complete(&whole, offset);
                 }
@@ -737,6 +744,10 @@ impl CompletionProvider for Provider {
             .filter(|_| !only_templates)
             .filter(|v| v.read(cx).language == "makefile")
             .map(|v| (v.read(cx).path.clone(), text.clone()));
+        let identifier = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
+            let typed = crate::lang::native::identifiers::typed(&v.read(cx).path, &line_before(&text, offset))?;
+            Some((offset - typed, text.clone()))
+        });
         let django = self
             .view
             .upgrade()
@@ -833,6 +844,16 @@ impl CompletionProvider for Provider {
                         names.into_iter().map(|n| compose_item(&item(n), &rope, range.clone())).collect()
                     });
                     let items = items.unwrap_or_default();
+                    return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                }
+                if let Some((from, rope)) = identifier {
+                    let item = |label: String| {
+                        let detail = "accessibility identifier";
+                        let item = ide_buildfiles::compose::Item { insert: label.clone(), label, detail };
+                        compose_item(&item, &rope, from..offset)
+                    };
+                    let items =
+                        crate::lang::native::identifiers::names(&host, &w).await.into_iter().map(item).collect();
                     return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
                 }
                 if let Some((path, rope, language)) = django
