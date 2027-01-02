@@ -380,6 +380,7 @@ fn swift_method_breakpoints_toggle_at_the_caret(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn new_swift_package_opens_with_its_run_configuration_selected(cx: &mut TestAppContext) {
     let mut rig = common::rig_with(cx, &[]);
+    rig.trust();
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.new_project(window, cx)));
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().cloned()).unwrap();
     let location = rig.dir.path().join("made");
