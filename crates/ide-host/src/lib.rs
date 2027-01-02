@@ -6,7 +6,6 @@
 pub mod agent_secrets;
 pub mod automations;
 mod back_ref;
-mod sealed;
 pub mod catalogue;
 pub mod data_dirs;
 mod diagnostics;
@@ -14,6 +13,7 @@ mod env;
 pub mod formats;
 mod language;
 mod remote;
+mod sealed;
 mod vcs;
 pub use formatter::sql_style;
 pub mod mcp;
