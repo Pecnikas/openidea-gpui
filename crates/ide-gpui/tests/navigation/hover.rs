@@ -1,4 +1,4 @@
-//! The hover waits 500 ms as web does.
+//! The hover waits 500 ms, and closes when the caret, the tab or a menu takes over.
 
 use crate::common;
 

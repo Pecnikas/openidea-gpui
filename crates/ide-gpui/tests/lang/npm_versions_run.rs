@@ -8,7 +8,7 @@ use crate::common;
 
 use common::rig_prepared;
 use gpui_kit::{Action as _, Modifiers, TestAppContext};
-use ide_gpui::lang::web::npm::npmversions::State;
+use ide_buildfiles::npmversions::State;
 use ide_gpui::lang::web::npm::npmversionsview::{ExplainNpmVersions, KEY, NpmVersions};
 use std::path::PathBuf;
 
