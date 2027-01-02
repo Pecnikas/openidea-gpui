@@ -402,7 +402,7 @@ mod tests {
                     ("Observable", "attribute"),
                     ("final", "keyword"),
                     ("State", "attribute"),
-                    ("escaping", "attribute"),
+                    ("@escaping", "attribute"),
                     ("init", "keyword"),
                     ("self", "keyword"),
                 ],

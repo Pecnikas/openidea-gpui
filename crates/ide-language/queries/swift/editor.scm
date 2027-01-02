@@ -3,6 +3,8 @@
 ; Attributes anywhere: property wrappers (`@State`), macros (`@Observable`, `@Test`), `@escaping`, `@available`.
 (attribute "@" @attribute)
 (attribute (user_type (type_identifier) @attribute))
+; `@escaping` and `@autoclosure` are one token to the grammar, as `inout` is.
+((parameter_modifier) @attribute (#match? @attribute "^@"))
 
 ; `#expect(…)`, `#Preview { … }`, `#Predicate<T> { … }`: macros, as the attributes above are
 (macro_invocation "#" @attribute (simple_identifier) @attribute)

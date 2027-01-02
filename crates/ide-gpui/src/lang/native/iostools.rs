@@ -41,7 +41,7 @@ enum Command {
     Run,
     RunWithOptions,
     EditConfiguration,
-    CopyCommand,
+    CopyLine,
     Source,
     Install,
     Update,
@@ -59,7 +59,7 @@ impl Command {
         Command::Run,
         Command::RunWithOptions,
         Command::EditConfiguration,
-        Command::CopyCommand,
+        Command::CopyLine,
         Command::Source,
         Command::Install,
         Command::Update,
@@ -457,7 +457,7 @@ impl IosToolsPanel {
                 let bar = ws.read(cx).run_bar().clone();
                 bar.update(cx, |b, cx| b.edit_with(config, window, cx));
             }
-            (Command::CopyCommand, Some(node)) => {
+            (Command::CopyLine, Some(node)) => {
                 if let Some(config) = self.config_of(node, &[]) {
                     let line = std::iter::once(&config.command).chain(&config.args).cloned().collect::<Vec<_>>();
                     cx.write_to_clipboard(ClipboardItem::new_string(line.join(" ")));
@@ -585,7 +585,7 @@ impl IosToolsPanel {
                 item(Command::EditConfiguration, "Edit Run Configuration\u{2026}"),
                 R::Sep,
                 source(),
-                item(Command::CopyCommand, "Copy Command"),
+                item(Command::CopyLine, "Copy Command"),
             ],
             Node::Lane(..) | Node::Fastlane(_) => vec![source()],
             Node::Pods(i) => vec![
