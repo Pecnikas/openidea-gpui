@@ -614,6 +614,14 @@ fn counts_that_are_too_high_do_not_reach_into_the_next_file() {
         ("a/y", "b/y", change),
         ("y", "y", change),
         ("a/y.orig", "b/y", change),
+        ("y.orig", "y", change),
+        ("y", "y.new", change),
+        ("y~", "y", change),
+        ("old/src/y", "new/src/y", change),
+        ("y.orig\t2026-12-30 10:00:00.0 +0000", "y\t2026-12-31 10:00:00.0 +0000", change),
+        ("one.txt\t2026-12-30 10:00:00.0 +0000", "two.txt\t2026-12-31 10:00:00.0 +0000", change),
+        // Nothing in the names, but the next hunk is above this one.
+        ("one.txt", "two.txt", change),
         ("/dev/null", "b/y", "@@ -0,0 +1 @@\n+f\n"),
         ("a/y", "/dev/null", "@@ -1 +0,0 @@\n-e\n"),
     ] {
@@ -625,6 +633,27 @@ fn counts_that_are_too_high_do_not_reach_into_the_next_file() {
             assert_eq!(apply("a\nb\nd\n", update(&ops)).unwrap().text, "a\nc\nd\n", "{patch}");
         }
     }
+}
+
+#[test]
+fn a_deleted_file_does_not_take_the_next_one_with_it() {
+    let dead = |counts: &str, old: &str, new: &str, at: u32| {
+        parse(&format!(
+            "--- a/dead\n+++ /dev/null\n@@ {counts} @@\n-old\n--- {old}\n+++ {new}\n@@ -{at} +{at} @@\n-a\n+b\n"
+        ))
+    };
+    for counts in ["-1 +0,0", "-1,2 +0,1", "-1,3 +0,2", "-1,9 +0,9"] {
+        for (old, new) in [("x.orig", "x"), ("old/x", "new/x"), ("a/x", "b/x")] {
+            for at in [1, 40] {
+                let ops = dead(counts, old, new, at).unwrap();
+                assert_eq!(ops[0], FileOp::Delete { path: "dead".into() }, "{counts} {old}");
+                assert!(matches!(&ops[1..], [FileOp::Update { .. }]), "{counts} {old}: {ops:?}");
+            }
+        }
+    }
+    // Two lines of the hunk or the next file: nobody can tell, so nothing is done.
+    let e = dead("-1,2 +0,1", "one.txt", "two.txt", 40).unwrap_err();
+    assert!(e.contains("`dead` is deleted, but its hunk has added lines"), "{e}");
 }
 
 #[test]
