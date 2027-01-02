@@ -92,10 +92,14 @@ A test that is too slow or needs too much for a normal run is `#[ignore = "reaso
 A pull request that changes only documentation runs none of the tests. One that changes only integration test files (`crates/<crate>/tests/<name>.rs`, or `tests/<folder>/<name>.rs` in `ide-host` and `ide-gpui`) runs just those, in the job **Linux (the changed tests)**. Anything else runs everything (`.github/scripts/what-to-test.sh`). **CI passed** sums up the run. Which tests a change can reach is worked out and recorded, but leaves nothing out yet: see [Test selection](/en/contribute/testing/selection).
 
 - **Linux (ide-host and ide-lsp tests)**
-- **Linux (rest of the workspace)**: the tests of all the other crates except `ide-gpui`, and those of the plugin SDK and the official plugins (`.github/scripts/plugin-tests.sh`).
-- **Linux (ide-gpui tests)**: the `ide-gpui` tests under `xvfb-run`; the ones that fail on Linux are listed in `.github/linux-test-skips.txt`.
+- **Linux (tests of ide-build)** and **Linux (tests of the rest of the workspace)**: the tests of all the other crates except `ide-gpui`; the second also runs those of the plugin SDK and the official plugins (`.github/scripts/plugin-tests.sh`).
+- **Linux (ide-gpui tests, …)**: the `ide-gpui` tests under `xvfb-run`, in three parts; the ones that fail on Linux are listed in `.github/linux-test-skips.txt`.
 - **Linux (the app without test features)**: `cargo check`, because the tests turn on features the app does not have.
 - **macOS arm64**: the `ide-gpui` tests listed in `.github/linux-test-skips.txt`.
+
+The Linux jobs start from one cache of compiled dependencies, which `main` writes. GitHub keeps 10 GB for the repository and deletes what was used longest ago, so a workflow with a cache of its own takes the time it saves from every pull request. The jobs can share one because each builds its crates beside `ide-features`, which asks for the features of the whole workspace.
+
+The tests of these jobs reach only the hosts in `.github/test-tools/hosts.txt` by name (`.github/scripts/limited-network.sh`); the summary of a job names the others that were asked for. Give a new test a server of its own or a file in `fixtures/` before you add a host.
 
 The first Linux job can run on the project's own runner; pull requests from forks always run on GitHub's. See [`scripts/selfhost-runner/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/scripts/selfhost-runner/README.md).
 

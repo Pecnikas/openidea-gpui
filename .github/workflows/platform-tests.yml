@@ -144,9 +144,9 @@ jobs:
               for ((i = 1; i <= REPEAT; i++)); do
                 echo "::group::${target%%:*} $name, run $i"
                 if [ -f "crates/${target%%:*}/tests/${target#*:}/main.rs" ]; then
-                  cargo nextest run --locked --profile ci -p "${target%%:*}" "$name" || failed=1
+                  cargo nextest run --locked --profile ci -p "${target%%:*}" -p ide-features "$name" || failed=1
                 else
-                  cargo test --locked -p "${target%%:*}" "$name" || failed=1
+                  cargo test --locked -p "${target%%:*}" -p ide-features "$name" || failed=1
                 fi
                 echo "::endgroup::"
               done

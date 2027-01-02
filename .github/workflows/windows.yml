@@ -18,7 +18,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: windows-x86_64
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          save-cache: "false"
       - name: Build
         run: cargo build --release --locked -p ide-gpui
       - name: Package

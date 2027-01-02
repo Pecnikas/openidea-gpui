@@ -1,0 +1,16 @@
+name: Free disk space
+description: >
+  Deletes what no test uses from the disk of GitHub's Linux runner. In the background: it takes one to two and a half
+  minutes, and a build needs the space only at its end.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        # Aside first: a later step installs .NET into the same folder.
+        sudo mkdir /to-delete
+        for dir in /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL; do
+          [ ! -e "$dir" ] || sudo mv "$dir" "/to-delete/${dir//\//_}"
+        done
+        sudo nohup rm -rf /to-delete > /dev/null 2>&1 &
+        df -h /

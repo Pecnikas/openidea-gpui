@@ -35,11 +35,10 @@ jobs:
       suites: ${{ steps.suites.outputs.json }}
     env:
       CARGO_INCREMENTAL: 0
-      # The binaries are uploaded, and debug info is most of their size.
+      # The binaries are uploaded, and debug info is most of their size. As in ci.yml, whose cache this job reads and does
+      # not write: a cache of its own pushed that one out.
       CARGO_PROFILE_DEV_DEBUG: 0
-      CARGO_PROFILE_DEV_STRIP: symbols
-      # The compiler takes up to 7 GB for ide-gpui alone.
-      CARGO_BUILD_JOBS: 3
+      CARGO_PROFILE_DEV_STRIP: debuginfo
       NEXTEST_VERSION: 0.9.155
       NEXTEST_SHA256: 57a03a92e0777006803c182d1008645f63970ee1a6ccba205f06ae9971d3ded3
     steps:
@@ -57,14 +56,11 @@ jobs:
           done
           echo "SUITES=${names[*]}" >> "$GITHUB_ENV"
           jq -cn '"json=\($ARGS.positional)"' -r --args "${names[@]}" | tee -a "$GITHUB_OUTPUT"
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+      - uses: ./.github/actions/free-disk-space
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: nightly-suites
-          save-cache: ${{ github.event_name == 'schedule' }}
+          cache-key: ci-linux
+          save-cache: "false"
           compiler-cache: "true"
       - name: cargo-nextest
         run: |
@@ -74,6 +70,9 @@ jobs:
           echo "$NEXTEST_SHA256  $file" | sha256sum -c
           tar -xzf "$file" -C "$HOME/.cargo/bin"
       - name: Test binaries
+        env:
+          # The compiler takes up to 7 GB for ide-gpui alone. Here, because the key of the cache has all such variables.
+          CARGO_BUILD_JOBS: 3
         run: |
           read -ra names <<< "$SUITES"
           testenv/build-tests.sh "${names[@]}"
@@ -107,10 +106,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
+      - uses: ./.github/actions/free-disk-space
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with: { name: suites, path: suites }
       - name: Unpack

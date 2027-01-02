@@ -76,7 +76,8 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: release-macos
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          # Of no use a week later, when GitHub has deleted it, and too large for the 10 GB that ci.yml's caches share.
+          save-cache: "false"
       - name: Build
         run: cargo build --release --locked -p ide-gpui -p ide-host --bin openidea-gpui --bin openidea-server
       - name: App bundle and DMG (ad hoc)
@@ -121,7 +122,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: release-linux
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          save-cache: "false"
       - name: Build
         run: cargo build --release --locked -p ide-gpui -p ide-host --bin openidea-gpui --bin openidea-server
       - name: Tarball
@@ -159,7 +160,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: release-windows
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          save-cache: "false"
       - name: Build
         run: cargo build --release --locked -p ide-gpui
       - name: Package
@@ -204,7 +205,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: release-server-linux-arm64
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          save-cache: "false"
       - name: Build
         run: cargo build --release --locked -p ide-host --bin openidea-server
       - name: Remote server
@@ -233,7 +234,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: release-server-windows
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          save-cache: "false"
       - name: Build
         run: cargo build --release --locked -p ide-host --bin openidea-server
       - name: Remote server

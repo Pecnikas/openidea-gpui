@@ -21,7 +21,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  # As in ci.yml, whose cache this workflow reads and does not write: a cache of its own pushed that one out.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_DEV_STRIP: debuginfo
   RUST_BACKTRACE: 1
 
 jobs:
@@ -33,10 +35,9 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - uses: ./.github/actions/free-disk-space
       - uses: ./.github/actions/setup-rust
-        with: { cache-key: e2e }
+        with: { cache-key: ci-linux, save-cache: "false", compiler-cache: "true" }
       - name: Test binaries
         run: |
           set -euo pipefail
@@ -44,7 +45,7 @@ jobs:
           cargo test --locked --no-run --message-format=json \
               -p ide-host --test language_smoke --test project_smoke --test lang \
               -p ide-lsp --test real_servers \
-              -p ide-gpui \
+              -p ide-gpui -p ide-features \
             | jq -r 'select(.reason == "compiler-artifact" and .executable != null and .target.kind == ["test"])
                 | "\(.target.src_path | capture("/crates/(?<crate>[^/]+)/").crate)-\(.target.name) \(.executable)"' \
             | while read -r name exe; do cp "$exe" "e2e-bin/$name"; done
