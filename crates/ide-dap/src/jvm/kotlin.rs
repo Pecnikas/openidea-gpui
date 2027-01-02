@@ -267,7 +267,7 @@ mod tests {
         // The build model names a generated source root.
         let generated = project.path().join("build/generated");
         file("build/generated/com/acme/out/A.kt", "com.acme.out");
-        let mirror = SourceMirror::for_source_roots(project.path(), &[generated.clone()]).unwrap();
+        let mirror = SourceMirror::for_source_roots(project.path(), std::slice::from_ref(&generated)).unwrap();
         assert!(mirror.adapter_path(&generated.join("com/acme/out/A.kt")).is_some());
     }
     #[test]
