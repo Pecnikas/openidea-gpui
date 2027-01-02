@@ -567,7 +567,7 @@ impl Backend {
     pub fn entry_kind(&self, path: &Path) -> Option<ide_vfs::EntryKind> {
         if let Some(link) = self.host.remote_link() {
             let mut call = link.call("fs_entry_kind");
-            call.arg("path", path);
+            call.path("path", path);
             return call.wait().ok();
         }
         let meta = std::fs::metadata(path).ok()?;
@@ -977,7 +977,7 @@ pub fn read_text(host: &Host, path: &Path) -> IdeResult<String> {
     let Some(link) = host.remote_link() else { return Ok(std::fs::read_to_string(path)?) };
     let mut call = link.call("fs_read_text");
     call.arg("window", ide_host::remote_link::SERVER_WINDOW);
-    call.arg("path", path);
+    call.path("path", path);
     call.wait()
 }
 

@@ -17,6 +17,7 @@ mod window;
 
 use crate::backend::{Backend, BackendEvent, EVERY_WINDOW, Tagged};
 use crate::shell::workspace::Workspace;
+use crate::ui::theme::imported::{self, plugin_theme, theme_ref};
 use crate::ui::theme::{self, metrics};
 use editor::decorations;
 use futures::channel::mpsc::UnboundedSender;
@@ -194,24 +195,6 @@ fn themes_of(snapshot: &PluginsSnapshot) -> Vec<theme::PluginTheme> {
     themes.filter_map(|c| Some(plugin_theme(&c.plugin_id, serde_json::from_value(c.decl.clone()).ok()?))).collect()
 }
 
-pub(crate) fn plugin_theme(plugin: &str, def: ThemeDef) -> theme::PluginTheme {
-    theme::PluginTheme {
-        reference: theme_ref(plugin, &def.id),
-        name: def.name,
-        dark: def.kind != ThemeKind::Light,
-        tokens: def.tokens,
-        background: def.background_image.map(|i| {
-            let own = ide_core::settings::BackgroundImageSettings::default();
-            ide_core::settings::BackgroundImageSettings {
-                path: i.path,
-                opacity: i.opacity.unwrap_or(own.opacity),
-                fill: i.fill.unwrap_or(own.fill),
-                anchor: i.anchor.unwrap_or(own.anchor),
-            }
-        }),
-    }
-}
-
 /// The commands of `snapshot`'s live plugins, in plugin order.
 pub fn commands_of(snapshot: &PluginsSnapshot) -> Vec<PluginCommand> {
     let names: BTreeMap<&str, &str> = snapshot.plugins.iter().map(|p| (p.id.as_str(), p.name.as_str())).collect();
@@ -248,11 +231,6 @@ pub fn report_ui(backend: &Backend, cx: &App) {
     let Some(plugins) = backend.plugins() else { return };
     plugins.set_ui_locale(crate::app::locale::tag());
     plugins.set_ui_appearance(if theme::is_dark(cx) { Appearance::Dark } else { Appearance::Light });
-}
-
-/// How the appearance setting names a plugin theme.
-pub fn theme_ref(plugin: &str, theme: &str) -> String {
-    format!("plugin:{plugin}/{theme}")
 }
 
 /// The consent an install gives: what it asks for, and of the optional capabilities those already granted or of low risk.
@@ -566,6 +544,31 @@ pub fn import_intellij_theme(plugins: &PluginHost, path: &Path) -> IdeResult<Imp
     let dir = plugins.stage_package(&id, &files)?;
     let info = plugins.install_from_dir(&dir, &Consent::default())?;
     Ok(Imported { plugin: info.id, theme, name: info.name })
+}
+
+/// Converts the IntelliJ theme plugin or `.theme.json` at `path` and keeps its themes below `data`, in place of those of
+/// an earlier import of the same one.
+pub fn keep_intellij_theme(data: &Path, path: &Path) -> IdeResult<Imported> {
+    let source = ide_host::plugins::intellij::read_source(path)?;
+    let (package, files) = intellij_theme_package(&source)?;
+    let root = data.join(imported::DIR);
+    std::fs::create_dir_all(&root)?;
+    let staged = tempfile::Builder::new().prefix(".import-").tempdir_in(&root)?;
+    let mut first = None;
+    for file in &files {
+        let Some(name) = Path::new(&file.path).file_name().and_then(|n| n.to_str()) else { continue };
+        let Some(theme) = name.strip_suffix(imported::EXTENSION) else { continue };
+        std::fs::write(staged.path().join(name), &file.text)?;
+        first.get_or_insert_with(|| theme.to_owned());
+    }
+    let theme = first.ok_or_else(|| IdeError::invalid("the plugin has no themes"))?;
+    let target = root.join(&package);
+    match std::fs::remove_dir_all(&target) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
+    std::fs::rename(staged.keep(), &target)?;
+    Ok(Imported { plugin: package, theme, name: source.name })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -412,7 +412,7 @@ impl Workspace {
         let task = cx.background_spawn(async move {
             match plugins {
                 Some(plugins) => crate::plugins::import_intellij_theme(&plugins, &path),
-                None => theme::imported::import(&data, &path),
+                None => crate::plugins::keep_intellij_theme(&data, &path),
             }
         });
         cx.spawn(async move |this, cx| {
