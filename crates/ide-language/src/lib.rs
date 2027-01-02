@@ -17,6 +17,8 @@ pub const COMPOSE_SCHEMA_URL: &str =
 
 pub mod conf;
 pub mod django;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod jinja;
 mod kotlin_dsl;
 mod markers;
