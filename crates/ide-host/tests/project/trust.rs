@@ -228,6 +228,36 @@ async fn malicious_project_stays_editable_then_starts_in_place_after_trust() {
 
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn listing_an_agents_commands_starts_it_only_in_a_trusted_project() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = dunce::canonicalize(tmp.path()).unwrap();
+    let root = base.join("project");
+    std::fs::create_dir(&root).unwrap();
+    let host = host(&base.join("app"), false);
+    let started = base.join("started");
+    let program = base.join("agent");
+    ide_core::script::write_executable_script(&program, format!("#!/bin/sh\npwd >> '{}'\n", started.display()));
+    let agents = host.config_dir.join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    // `claude` has commands the IDE knows without asking.
+    for (id, base) in [("custom", ""), ("own-claude", "base = \"claude\"\n")] {
+        let agent = format!("name = {id:?}\n{base}command = {:?}\n", program.to_str().unwrap());
+        std::fs::write(agents.join(format!("{id}.toml")), agent).unwrap();
+    }
+    assert!(!host.open_project("main", &root).unwrap().is_trusted());
+    let commands = async |provider: &str| ops::agent::agent_commands(&host, "main", provider.into(), None).await;
+    commands("custom").await.unwrap();
+    assert!(!commands("own-claude").await.unwrap().is_empty());
+    assert!(!started.exists(), "ran in {:?}", std::fs::read_to_string(&started));
+
+    host.set_project_trust(&root, true, false).await.unwrap();
+    commands("custom").await.unwrap();
+    assert_eq!(std::fs::read_to_string(&started).unwrap().lines().next(), root.to_str());
+    host.shutdown().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restricted_terminal_keeps_user_input_but_ignores_project_startup_commands() {
     let tmp = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(tmp.path()).unwrap().join("project");

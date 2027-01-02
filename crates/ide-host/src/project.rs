@@ -184,7 +184,7 @@ pub struct ProjectFields {
     /// Git metadata of repositories whose git directory lies outside the project folder.
     pub(crate) git_metadata: Option<Arc<ide_vcs::MetadataWatch>>,
     /// The Plots tool window's folder watch, started by the first Python run ([`crate::ops::plots`]).
-    pub(crate) plots_watch: Mutex<Option<notify::RecommendedWatcher>>,
+    pub(crate) plots_watch: Mutex<Option<crate::ops::plots::DirWatch>>,
     /// Coalesces overlapping `run_configs` detections for this project.
     pub(crate) run_configs_flight: Arc<RunConfigsFlight>,
     /// Coalesces overlapping full `vcs_status` walks for this project.
@@ -423,7 +423,7 @@ impl Host {
             let trusted = trusted.clone();
             let trust_store = self.trust.clone();
             let detected_roots = detected_roots.clone();
-            let formatter_problem = std::sync::Mutex::new(None);
+            let formatter_problem = Mutex::new(None);
             lsp.set_config_hook(Box::new(move |cfg, server_root| {
                 let member = ide_workspace::workspace::Workspace::load(&root).ok().flatten().and_then(|w| {
                     w.projects.into_iter().filter(|p| server_root.starts_with(p)).max_by_key(|p| p.components().count())
@@ -516,7 +516,7 @@ impl Host {
                     )
                     .err()
                     .map(|e| e.to_string());
-                    let mut previous = formatter_problem.lock().unwrap();
+                    let mut previous = formatter_problem.lock();
                     if problem != *previous {
                         if let Some(body) = &problem {
                             sink.emit(IdeEvent::Notify {
