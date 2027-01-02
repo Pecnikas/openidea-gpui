@@ -6383,9 +6383,13 @@ dependencies = [
  "ide-language",
  "ide-run",
  "ide-ssh",
+ "ide-text",
  "ide-vfs",
  "ide-workspace",
+ "parking_lot 0.12.5",
  "regex",
+ "semver",
+ "serde_json",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
 ]
