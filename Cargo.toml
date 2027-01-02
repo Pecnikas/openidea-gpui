@@ -2,20 +2,22 @@
 resolver = "3"
 members = ["crates/*"]
 # Plugins and the guest SDK build for wasm32-wasip2 in their own workspaces.
-exclude = ["sdk", "plugins", "vendor"]
+exclude = ["fuzz", "sdk", "plugins", "vendor"]
 
 [workspace.package]
-version = "0.1.56"
+# The version of the app and of everything it ships. Releases take it from here (release.yml, packaging/).
+version = "0.5.0"
 edition = "2024"
-rust-version = "1.96"
 license = "Apache-2.0"
-authors = ["OpenIDEA contributors"]
 
 [workspace.dependencies]
 # internal
 ide-core = { path = "crates/ide-core" }
 ide-vfs = { path = "crates/ide-vfs" }
 ide-text = { path = "crates/ide-text" }
+ide-codegen = { path = "crates/ide-codegen" }
+ide-buildfiles = { path = "crates/ide-buildfiles" }
+ide-edit = { path = "crates/ide-edit" }
 ide-language = { path = "crates/ide-language" }
 ide-index = { path = "crates/ide-index" }
 ide-syntax = { path = "crates/ide-syntax" }
@@ -57,14 +59,15 @@ ide-jvm-inspect = { path = "crates/ide-jvm-inspect" }
 ide-jdwp = { path = "crates/ide-jdwp" }
 ide-heap = { path = "crates/ide-heap" }
 ide-streams = { path = "crates/ide-streams" }
+ide-formats = { path = "crates/ide-formats" }
 
 # serialization & IPC typing
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# GPUI turns these on for everything the app is built with. Named here, so that the tests of a crate and a server
+# built by itself keep the order of keys too.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 toml = "0.9"
 toml_edit = "0.25"
-specta = { version = "=2.0.0-rc.25", features = ["derive"] }
-specta-typescript = "0.0.12"
 
 # async & concurrency
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "fs"] }
@@ -80,7 +83,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 
 # text & fs
-ropey = "1.6"
 encoding_rs = "0.8"
 chardetng = "0.1"
 ignore = "0.4"
@@ -119,8 +121,8 @@ portable-pty = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "http2", "charset", "socks", "gzip", "deflate", "brotli"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 rustls-platform-verifier = "0.7"
-# Until SQLx releases its libsqlite3-sys 0.39 update (RUSTSEC-2026-0459).
-sqlx = { version = "0.9", git = "https://github.com/l0ng-ai/sqlx", rev = "9894985a1babc7e6bc0437da4fd43e3143184073", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "sqlite", "postgres", "mysql"] }
+# MySQL comes from vendor/sqlx-mysql; see [patch.crates-io].
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "sqlite", "postgres", "mysql"] }
 tiberius = { version = "0.13", default-features = false, features = ["tds73", "rustls", "sql-browser-tokio"] }
 # Pure-Rust thin Oracle driver; pinned to the beta until it stabilizes.
 oracledb = "=26.0.0-beta.5"
@@ -168,6 +170,10 @@ strip = "debuginfo"
 
 # gpui-base / gpui-component 0.12.0 (native front end) are vendored so the editor can be patched; see vendor/README.md.
 [patch.crates-io]
+# `deprecate_eof` for servers and proxies that advertise it and send the old packets; see its OPENIDEA.md.
+sqlx-mysql = { path = "vendor/sqlx-mysql" }
 gpui-base = { path = "vendor/gpui-base" }
 gpui-component = { path = "vendor/gpui-component" }
 gpui-pre = { path = "vendor/gpui-pre" }
+# The published grammar gives up on many files; see its OPENIDEA.md.
+tree-sitter-kotlin-ng = { path = "vendor/tree-sitter-kotlin-ng" }

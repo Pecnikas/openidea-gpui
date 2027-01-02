@@ -1,0 +1,810 @@
+//! IDE-side, IPC-stable equivalents of the LSP types we surface.
+
+use ide_core::event::ServerStatus;
+use ide_core::settings::ExternalFormatter;
+use ide_core::{Diagnostic, Location, Range, ServerId, SymbolKind, TextEdit, WorkspaceEdit};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionList {
+    pub is_incomplete: bool,
+    pub items: Vec<CompletionItem>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CompletionKind {
+    Text,
+    Method,
+    Function,
+    Constructor,
+    Field,
+    Variable,
+    Class,
+    Interface,
+    Module,
+    Property,
+    Unit,
+    Value,
+    Enum,
+    Keyword,
+    Snippet,
+    Color,
+    File,
+    Reference,
+    Folder,
+    EnumMember,
+    Constant,
+    Struct,
+    Event,
+    Operator,
+    TypeParameter,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CompletionItem {
+    pub label: String,
+    /// e.g. `(req: CreateOrderRequest)` shown right after the label.
+    pub label_detail: Option<String>,
+    /// `labelDetails.description`: a return type or module path, shown right-aligned. Servers
+    /// such as JDT.LS also send the whole signature as `detail`, which would repeat the label.
+    pub label_description: Option<String>,
+    /// The signature or type when the server sent no `label_description`; the documentation panel
+    /// shows it either way.
+    pub detail: Option<String>,
+    pub kind: Option<CompletionKind>,
+    pub documentation: Option<Markup>,
+    pub sort_text: Option<String>,
+    pub filter_text: Option<String>,
+    pub preselect: bool,
+    pub deprecated: bool,
+    /// Text to insert; snippet syntax when `is_snippet`.
+    pub insert_text: String,
+    pub is_snippet: bool,
+    /// Range replaced on accept; `None` = word at cursor.
+    pub replace_range: Option<Range>,
+    /// IDEA "Replace" (⇥) range when it differs from insert range.
+    pub replace_range_tab: Option<Range>,
+    pub additional_edits: Vec<TextEdit>,
+    pub commit_characters: Vec<String>,
+    pub command: Option<Command>,
+    /// Opaque server data for `completionItem/resolve`.
+    pub data: Option<serde_json::Value>,
+    pub server: ServerId,
+    /// How far the candidate's declaration is from the document being edited, when the index
+    /// knows it. The relevance order ranks by this; `None` (a server candidate the index has no
+    /// declaration for) ranks after every known one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance: Option<u32>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Markup {
+    /// `markdown` or `plaintext`.
+    pub kind: String,
+    pub value: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hover {
+    pub contents: Markup,
+    pub range: Option<Range>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureHelp {
+    pub signatures: Vec<Signature>,
+    pub active_signature: u32,
+    pub active_parameter: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Signature {
+    pub label: String,
+    pub documentation: Option<Markup>,
+    /// UTF-16 ranges of each parameter within `label`.
+    pub parameters: Vec<(u32, u32)>,
+}
+
+/// A file vtsls opens for a document: its project's configuration or the TS Server log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TypeScriptFile {
+    ProjectConfig,
+    ServerLog,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum GotoKind {
+    Definition,
+    Declaration,
+    TypeDefinition,
+    Implementation,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HighlightKind {
+    Text,
+    Read,
+    Write,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Highlight {
+    pub range: Range,
+    pub kind: HighlightKind,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceSymbol {
+    pub name: String,
+    pub kind: SymbolKind,
+    pub container: Option<String>,
+    pub location: Location,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Command {
+    pub title: String,
+    pub command: String,
+    pub arguments: Vec<serde_json::Value>,
+}
+
+/// An answer of gopls's experimental interactive command protocol. Every input type the
+/// client supports (string, enum, lazyEnum, file) answers with a string: text as typed,
+/// an entry's `value` or a document URI.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormAnswer {
+    pub id: String,
+    pub value: String,
+}
+
+/// One option of an `enum` form field, or of a `lazyEnum`'s `interactive/listEnum` response.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormEnumEntry {
+    pub value: String,
+    pub description: String,
+}
+
+/// The input kind of an interactive form field (gopls's experimental protocol). Only the
+/// kinds the client renders are parsed; anything else stays unsupported.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum FormFieldType {
+    String,
+    Enum {
+        entries: Vec<FormEnumEntry>,
+    },
+    #[serde(rename_all = "camelCase")]
+    LazyEnum {
+        source: String,
+        #[serde(default)]
+        config: Option<serde_json::Value>,
+    },
+    #[serde(rename_all = "camelCase")]
+    File {
+        existence: u32,
+        #[serde(rename = "type")]
+        file_type: u32,
+        #[serde(default)]
+        filters: Vec<String>,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormField {
+    pub id: String,
+    pub description: String,
+    #[serde(rename = "type")]
+    pub field_type: FormFieldType,
+    pub required: bool,
+    #[serde(default)]
+    pub default: Option<String>,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+/// The entries a `lazyEnum` form field offers for `query` (`interactive/listEnum`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EnumQuery {
+    pub source: String,
+    #[serde(default)]
+    pub config: Option<serde_json::Value>,
+    pub query: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandForm {
+    pub command: Command,
+    pub form_fields: Vec<FormField>,
+    pub form_answers: Vec<FormAnswer>,
+}
+
+/// One `textDocument/inlineCompletion` suggestion (ghost text at the caret).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InlineCompletionItem {
+    /// Text that replaces `range`; snippets arrive as their plain text.
+    pub insert_text: String,
+    /// Replaced range; `None` inserts at the caret.
+    pub range: Option<Range>,
+    /// What the typed text is matched against while the suggestion stays shown (default: `insert_text`).
+    pub filter_text: Option<String>,
+    /// Run after the suggestion is accepted.
+    pub command: Option<Command>,
+    pub server: ServerId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeAction {
+    pub title: String,
+    /// Diagnostics this action fixes, in IDE coordinates.
+    #[serde(default)]
+    pub diagnostics: Vec<Diagnostic>,
+    /// Original server diagnostics, including encoding and data, for codeAction/resolve.
+    #[serde(default)]
+    pub original_diagnostics: Option<String>,
+    /// LSP kind, e.g. `quickfix`, `refactor.extract`, `source.organizeImports`.
+    pub kind: Option<String>,
+    pub is_preferred: bool,
+    pub disabled_reason: Option<String>,
+    pub edit: Option<WorkspaceEdit>,
+    pub command: Option<Command>,
+    pub data: Option<serde_json::Value>,
+    pub server: ServerId,
+}
+
+/// Code actions at a range plus the kinds the servers advertise
+/// (`codeActionProvider.codeActionKinds`), so the UI can tell "not available
+/// here" from "not supported by the server".
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeActionQuery {
+    pub actions: Vec<CodeAction>,
+    /// Union of the advertised kinds; `None` when a server does not list them.
+    pub advertised_kinds: Option<Vec<String>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FormatOptions {
+    pub tab_size: u32,
+    pub insert_spaces: bool,
+    #[serde(default)]
+    pub on_save: bool,
+    /// External formatter to run whatever the settings select.
+    #[serde(default)]
+    pub tool: Option<ExternalFormatter>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InlayKind {
+    Type,
+    Parameter,
+    Other,
+    /// What a closing bracket ends, at the end of its line (the Dart server's closing labels).
+    ClosingLabel,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InlayHint {
+    pub position: ide_core::Pos,
+    pub label: String,
+    pub kind: InlayKind,
+    pub padding_left: bool,
+    pub padding_right: bool,
+    pub tooltip: Option<String>,
+    /// The label's parts when the server split it (empty for a plain label);
+    /// their values concatenate to `label`.
+    pub parts: Vec<InlayLabelPart>,
+    /// The edits that turn the hint into code (an annotation and any import it needs).
+    pub text_edits: Vec<TextEdit>,
+}
+
+/// One part of an inlay hint label, e.g. a type name that navigates to its declaration.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InlayLabelPart {
+    pub value: String,
+    pub tooltip: Option<String>,
+    /// Declaration the part stands for (⌘-click navigates there).
+    pub location: Option<Location>,
+}
+
+/// Decoded semantic tokens (absolute positions) with the server legend applied.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SemanticTokens {
+    /// Flattened `[line, col, len, typeIdx, modifierBits]` quintuples (absolute).
+    pub data: Vec<u32>,
+    pub token_types: Vec<String>,
+    pub token_modifiers: Vec<String>,
+    /// The server that answered: its label, or its name.
+    #[serde(default)]
+    pub server: Option<String>,
+    /// Indices (in `data`, counted in tokens) of the tokens a plugin added; they do not come from `server`.
+    #[serde(default)]
+    pub plugin_tokens: Vec<u32>,
+    /// The server can't send the whole file's tokens (gopls refuses files over 100 KB): `data`
+    /// is empty, and the editor asks `lsp_semantic_tokens_range` for the lines it shows.
+    #[serde(default)]
+    pub by_range: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodeLens {
+    pub range: Range,
+    pub command: Option<Command>,
+}
+
+/// A link in a document (`textDocument/documentLink`): an HTML `href`, a
+/// Markdown link, an `#include`, a JSON `$schema`…
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentLink {
+    pub range: Range,
+    /// A `file:` target.
+    pub path: Option<ide_core::IpcPath>,
+    /// The `#fragment` of a `file:` target (`L12`, `L12,5`, a heading or element id).
+    pub fragment: Option<String>,
+    /// Any other target (`https:`, …).
+    pub url: Option<String>,
+    pub tooltip: Option<String>,
+}
+
+/// A color a server found in a document (`textDocument/documentColor`); components are 0–1.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentColor {
+    pub range: Range,
+    pub red: f32,
+    pub green: f32,
+    pub blue: f32,
+    pub alpha: f32,
+    pub server: ServerId,
+}
+
+/// One way to write a picked color (`textDocument/colorPresentation`): `edits` replace the
+/// color's range (with `label` unless the server gave its own edit), then any extra edits.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ColorPresentation {
+    pub label: String,
+    pub edits: Vec<TextEdit>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HierarchyDirection {
+    /// Callers / supertypes.
+    Incoming,
+    /// Callees / subtypes.
+    Outgoing,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HierarchyItem {
+    pub name: String,
+    pub kind: SymbolKind,
+    pub detail: Option<String>,
+    /// File path, or the URI of a virtual document (see `uri`).
+    pub path: ide_core::IpcPath,
+    /// Set for non-`file:` items (library classes).
+    pub uri: Option<String>,
+    pub range: Range,
+    pub selection_range: Range,
+    /// Call sites, for call hierarchy.
+    pub from_ranges: Vec<Range>,
+    /// The file of `from_ranges` when it is not the item's own: for an outgoing call, the
+    /// file of the prepared item that makes it (a path, or the URI of a virtual document).
+    #[serde(default)]
+    pub from_path: Option<ide_core::IpcPath>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerInfo {
+    pub id: ServerId,
+    pub name: String,
+    pub root: ide_core::IpcPath,
+    pub languages: Vec<ide_core::LanguageId>,
+    pub status: ServerStatus,
+    /// OS process of the running instance (for memory attribution).
+    pub pid: Option<u32>,
+    /// What the user sees as the server when another program serves in its place.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// Read-only contents a language server provides for a non-`file:` URI
+/// (library class source or decompiled code from `jdt://`, …).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VirtualDocument {
+    pub uri: String,
+    pub text: String,
+    pub language_id: ide_core::LanguageId,
+    /// Tab title, e.g. `SpringApplication.class` (decompiled) or `SpringApplication.java`.
+    pub title: String,
+    /// Origin shown in the tooltip / banner, e.g. the jar path.
+    pub description: Option<String>,
+    /// Generated Java from a decompiler, rather than real source or a disassembler stub.
+    pub decompiled: bool,
+    /// Charset the content was decoded with (a WHATWG label, e.g. `gbk`);
+    /// `utf-8` for text the server decoded itself.
+    pub encoding: String,
+    pub has_bom: bool,
+    /// "Reload with Encoding" can re-decode the origin's bytes (archive
+    /// entries, JDT sources with an editable attachment encoding); false for
+    /// server-generated content such as decompiled code.
+    pub can_reload_encoding: bool,
+}
+
+/// Reference updates for a file / folder move (`workspace/willRenameFiles`).
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileRenameEdits {
+    /// Edits of every server that took part, in terms of the paths before the move.
+    pub edit: WorkspaceEdit,
+    /// Servers asked (their filters matched one of the moved paths).
+    pub servers: Vec<String>,
+    /// Servers that failed; their references are not updated.
+    pub errors: Vec<String>,
+}
+
+/// Why a references search may have missed usages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReferencesIncomplete {
+    /// A language server was still indexing.
+    Indexing,
+    /// More project files mention the name than were checked.
+    TooManyFiles,
+    /// Files that mention the name were too large or unreadable to check.
+    FilesSkipped,
+    /// A server's search failed or ran out of time; the usages found until then are still listed.
+    ServerFailed,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct References {
+    /// Semantic classifications supplied by a language extension. Missing entries are unknown.
+    #[serde(default)]
+    pub classified: Vec<ClassifiedReference>,
+    pub locations: Vec<Location>,
+    pub incomplete: Option<ReferencesIncomplete>,
+    /// The dependencies and the JDK were not searched (asked for without `libraries`).
+    #[serde(default)]
+    pub libraries_skipped: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Renamed {
+    /// Indexed names always require preview, including a single-file rename.
+    #[serde(default)]
+    pub preview: bool,
+    pub edit: WorkspaceEdit,
+    pub incomplete: Option<ReferencesIncomplete>,
+}
+
+/// IDEA's class-hierarchy refactorings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HierarchyRefactoring {
+    PullUp,
+    PushDown,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HierarchyClass {
+    /// Server-owned identity, passed back as the pull-up destination.
+    pub id: String,
+    pub name: String,
+    pub qualified_name: String,
+    pub interface: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HierarchyMemberKind {
+    Field,
+    Method,
+    Type,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HierarchyMember {
+    pub id: String,
+    /// `name(Params) : Type`, as the server renders it.
+    pub label: String,
+    pub kind: HierarchyMemberKind,
+    /// The member at the caret.
+    pub selected: bool,
+    /// Can be declared abstract in the destination (pull up) or kept abstract (push down).
+    pub abstractable: bool,
+}
+
+/// The exception class a caret names: a reference to it, its declaration, or a throw of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExceptionClassRef {
+    /// The binary name (`app.Outer$Failure`), as exception breakpoints take it.
+    pub qualified_name: String,
+    /// The simple name (`Failure`).
+    pub display_name: String,
+}
+
+/// The class at a position and what can move: pull-up destinations, or the subclasses
+/// members are pushed into.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HierarchyMembers {
+    pub class_name: String,
+    pub targets: Vec<HierarchyClass>,
+    pub members: Vec<HierarchyMember>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HierarchyChoice {
+    pub id: String,
+    pub make_abstract: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProblemSeverity {
+    Info,
+    Warning,
+    Error,
+    /// The refactoring can't run at all; there is no edit.
+    Fatal,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RefactoringProblem {
+    pub severity: ProblemSeverity,
+    pub message: String,
+}
+
+/// A checked refactoring: what the server found, and the edit unless a problem is fatal.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HierarchyRefactored {
+    pub problems: Vec<RefactoringProblem>,
+    pub edit: Option<WorkspaceEdit>,
+}
+
+/// A parameter in Change Signature: its type, name, the value passed at existing calls when it is
+/// added, and its index in the current signature (-1 for an added one).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureParameter {
+    #[serde(rename = "type")]
+    pub type_name: String,
+    pub name: String,
+    pub default_value: String,
+    pub original_index: i32,
+}
+
+/// A declared exception (`throws`), with the server's handle of its type.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SignatureException {
+    #[serde(rename = "type")]
+    pub type_name: String,
+    pub type_handle_identifier: String,
+}
+
+/// The signature of the method at a position, as Change Signature edits it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MethodSignature {
+    /// The server's handle of the method, passed back unchanged.
+    pub method_identifier: String,
+    /// `public`, `protected`, `private`, or empty for package-private.
+    pub modifier: String,
+    pub return_type: String,
+    pub method_name: String,
+    pub parameters: Vec<SignatureParameter>,
+    pub exceptions: Vec<SignatureException>,
+}
+
+/// A member Extract Interface can declare in the new interface.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InterfaceMember {
+    pub name: String,
+    /// The method's return type or the field's type.
+    pub type_name: String,
+    /// The method's parameter types; `None` for a field.
+    pub parameters: Option<Vec<String>>,
+    /// The server's handle of the member, passed back unchanged.
+    pub handle_identifier: String,
+}
+
+/// What Extract Interface starts from: the file's class, the members the interface can declare and
+/// the packages it can go to (as JSON, passed back unchanged).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExtractInterfaceInfo {
+    pub class_name: String,
+    pub members: Vec<InterfaceMember>,
+    pub packages: Vec<String>,
+}
+
+/// An expression Introduce Parameter or Introduce Property starts from (Kotlin), and why either
+/// can't take it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KotlinIntroduceInfo {
+    pub expression: String,
+    /// Its type when the code tells it (a literal, a constructor call).
+    pub type_name: Option<String>,
+    pub function_name: String,
+    /// A name the new parameter or property could take.
+    pub suggested_name: String,
+    pub parameter_error: Option<String>,
+    pub property_error: Option<String>,
+}
+
+/// One way to fill the missing arguments of a Kotlin call: the signature it fills for, the range of the call's text to
+/// replace (UTF-16) and the snippet to put there.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KotlinFill {
+    pub label: String,
+    pub range: Range,
+    pub snippet: String,
+}
+
+/// The archive entry a library file in java-analyzer's cache was extracted or generated from.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibrarySourceOrigin {
+    /// The sources jar or `src.zip` of extracted sources; the class jar or directory of a generated stub.
+    pub archive: String,
+    /// The path inside `archive`, with the module directory in a JDK 9+ `src.zip`.
+    pub entry: String,
+    /// The class jar when `archive` is a sources jar.
+    pub binary_archive: Option<String>,
+}
+
+/// A refactoring checked by the server (Change Signature, Move, Extract Interface): problems to show, the edit when
+/// none is fatal, and the token that confirms going on despite warnings.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerRefactored {
+    pub problems: Vec<RefactoringProblem>,
+    pub edit: Option<WorkspaceEdit>,
+    pub confirmation: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CallHierarchy {
+    /// The symbol the hierarchy is for: the first item the server prepared at the position.
+    #[serde(default)]
+    pub root: Option<HierarchyItem>,
+    pub items: Vec<HierarchyItem>,
+    pub incomplete: Option<ReferencesIncomplete>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReferenceKind {
+    Getter,
+    Setter,
+    Field,
+    Unknown,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ReferenceAccess {
+    Read,
+    Write,
+    ReadWrite,
+    Unknown,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ClassifiedReference {
+    /// Optional for older Java extensions; missing means unclassified.
+    #[serde(default)]
+    pub access: Option<ReferenceAccess>,
+    pub location: Location,
+    pub kind: ReferenceKind,
+    /// The usage's line, when the server has it at hand (a library class's).
+    #[serde(default)]
+    pub text: Option<String>,
+}
+
+/// The arguments the Flutter Property Editor edits: those of the widget (or other) call at a
+/// position, as the Dart server's `dart/textDocument/editableArguments` reports them.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditableArguments {
+    /// The widget's (or callee's) name.
+    pub name: Option<String>,
+    pub documentation: Option<String>,
+    pub arguments: Vec<EditableArgument>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditableArgument {
+    pub name: String,
+    pub documentation: Option<String>,
+    /// How to edit it: `string`, `int`, `double`, `bool` or `enum`.
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// The literal value in the code (only while `has_argument`); an expression has `display_value`.
+    pub value: Option<ArgumentValue>,
+    #[serde(default)]
+    pub has_argument: bool,
+    pub default_value: Option<ArgumentValue>,
+    pub display_value: Option<String>,
+    // Absent from older Dart SDKs (`isDeprecated` came later): read as false rather than
+    // failing the whole list.
+    #[serde(default)]
+    pub is_required: bool,
+    #[serde(default)]
+    pub is_nullable: bool,
+    #[serde(default)]
+    pub is_deprecated: bool,
+    #[serde(default = "editable_by_default")]
+    pub is_editable: bool,
+    pub not_editable_reason: Option<String>,
+    /// An enum's values, as `EnumName.value`.
+    pub options: Option<Vec<String>>,
+}
+
+fn editable_by_default() -> bool {
+    true
+}
+
+/// A literal argument value. Ints stay ints: the server rejects `1.0` for an `int` parameter.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ArgumentValue {
+    Bool(bool),
+    Int(i64),
+    Double(f64),
+    Text(String),
+}
+
+/// rust-analyzer's recursive expansion of the macro call or derive at a position (`rust-analyzer/expandMacro`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpandedMacro {
+    /// The macro's name: `vec`, `Debug`.
+    pub name: String,
+    /// The code it expands to, formatted.
+    pub expansion: String,
+}

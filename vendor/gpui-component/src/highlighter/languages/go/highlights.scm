@@ -27,6 +27,9 @@
   (literal_element
     (identifier) @variable.member))
 
+; OpenIDEA: as the server tells them apart.
+((type_identifier) @type.builtin
+  (#match? @type.builtin "^(any|bool|byte|comparable|complex64|complex128|error|float32|float64|int|int8|int16|int32|int64|rune|string|uint|uint8|uint16|uint32|uint64|uintptr)$"))
 (type_identifier) @type
 (field_identifier) @variable.member
 (identifier) @variable

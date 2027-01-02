@@ -1,0 +1,62 @@
+# gradle in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+dependency-files/gradle/build.gradle.kts	plugins {	plugins	CUSTOM_KEYWORD4_ATTRIBUTES	#b3ae60	#800000	PluginDependenciesSpecScope is @GradleDsl
+dependency-files/gradle/build.gradle.kts	kotlin("jvm") version "2.1.0"	kotlin	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	kotlin("jvm") version "2.1.0"	version	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	an infix extension
+dependency-files/gradle/build.gradle.kts	id("com.gradleup.shadow") version "8.3.5" apply false	id	CUSTOM_KEYWORD4_ATTRIBUTES	#b3ae60	#800000	
+dependency-files/gradle/build.gradle.kts	id("com.gradleup.shadow") version "8.3.5" apply false	apply	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	id("com.gradleup.shadow") version "8.3.5" apply false	false	KOTLIN_KEYWORD	#cf8e6d	#0033b3	
+dependency-files/gradle/build.gradle.kts	alias(libs.plugins.ktlint)	alias	CUSTOM_KEYWORD4_ATTRIBUTES	#b3ae60	#800000	
+dependency-files/gradle/build.gradle.kts	alias(libs.plugins.ktlint)	libs	KOTLIN_EXTENSION_PROPERTY	#c77dbb italic	#871094 italic	
+dependency-files/gradle/build.gradle.kts	alias(libs.plugins.ktlint)	ktlint	KOTLIN_SYNTHETIC_EXTENSION_PROPERTY	#c77dbb italic	#871094 italic	
+dependency-files/gradle/build.gradle.kts	    application	application	KOTLIN_EXTENSION_PROPERTY	#c77dbb italic	#871094 italic	the plugin
+dependency-files/gradle/build.gradle.kts	    `maven-publish`	`maven-publish`	KOTLIN_EXTENSION_PROPERTY	#c77dbb italic	#871094 italic	the plugin
+dependency-files/gradle/build.gradle.kts	group = "org.example.library"	group	KOTLIN_SYNTHETIC_EXTENSION_PROPERTY+KOTLIN_MUTABLE_VARIABLE	#c77dbb italic underline #84868c	#871094 italic underline #000000	
+dependency-files/gradle/build.gradle.kts	version = "1.2.0"	version	KOTLIN_SYNTHETIC_EXTENSION_PROPERTY+KOTLIN_MUTABLE_VARIABLE	#c77dbb italic underline #84868c	#871094 italic underline #000000	
+dependency-files/gradle/build.gradle.kts	val junitVersion = "5.11.3"	junitVersion	KOTLIN_LOCAL_VARIABLE	#bcbec4	#080808	may be a package property: how K2 places the top level of a script was not run
+dependency-files/gradle/build.gradle.kts	repositories {	repositories	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	the method of Project takes a Closure only
+dependency-files/gradle/build.gradle.kts	mavenCentral()	mavenCentral	KOTLIN_FUNCTION_CALL	#bcbec4	text	
+dependency-files/gradle/build.gradle.kts	maven("https://repo.example.com/releases")	maven	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	dependencies {	dependencies	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	api(project(":core"))	api	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	api(project(":core"))	project	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	implementation(libs.ktor.client)	implementation	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	implementation(libs.ktor.client)	client	KOTLIN_SYNTHETIC_EXTENSION_PROPERTY	#c77dbb italic	#871094 italic	
+dependency-files/gradle/build.gradle.kts	implementation("com.squareup.okhttp3:okhttp:4.12.0")	"com.squareup.okhttp3:okhttp:4.12.0"	KOTLIN_STRING	#6aab73	#067d17	OpenIDEA colours the parts on purpose
+dependency-files/gradle/build.gradle.kts	testImplementation(platform("org.junit:junit-bom:$junitVersion"))	platform	KOTLIN_FUNCTION_CALL	#bcbec4	text	
+dependency-files/gradle/build.gradle.kts	kotlin {	kotlin	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	jvmToolchain(21)	jvmToolchain	CUSTOM_KEYWORD4_ATTRIBUTES	#b3ae60	#800000	KotlinGradlePluginDsl; from the name of the marker, its place on the class was not run
+dependency-files/gradle/build.gradle.kts	application {	application	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	the extension
+dependency-files/gradle/build.gradle.kts	mainClass = "org.example.library.AppKt"	mainClass	KOTLIN_SYNTHETIC_EXTENSION_PROPERTY	#c77dbb italic	#871094 italic	no setter: no underline
+ktor-app/build.gradle.kts	mainClass.set("io.ktor.server.netty.EngineMain")	mainClass	KOTLIN_SYNTHETIC_EXTENSION_PROPERTY	#c77dbb italic	#871094 italic	
+ktor-app/build.gradle.kts	mainClass.set("io.ktor.server.netty.EngineMain")	set	KOTLIN_FUNCTION_CALL	#bcbec4	text	
+ktor-app/build.gradle.kts	tasks.test {	tasks	KOTLIN_SYNTHETIC_EXTENSION_PROPERTY	#c77dbb italic	#871094 italic	
+ktor-app/build.gradle.kts	tasks.test {	test	KOTLIN_EXTENSION_PROPERTY	#c77dbb italic	#871094 italic	
+ktor-app/build.gradle.kts	useJUnitPlatform()	useJUnitPlatform	KOTLIN_FUNCTION_CALL	#bcbec4	text	
+dependency-files/gradle/build.gradle.kts	sourceSets {	sourceSets	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	named("main") { resources.srcDir("assets") }	named	KOTLIN_FUNCTION_CALL	#bcbec4	text	
+dependency-files/gradle/build.gradle.kts	named("main") { resources.srcDir("assets") }	resources	KOTLIN_SYNTHETIC_EXTENSION_PROPERTY	#c77dbb italic	#871094 italic	
+dependency-files/gradle/build.gradle.kts	tasks.register<DefaultTask>("report") {	register	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	tasks.register<DefaultTask>("report") {	DefaultTask	KOTLIN_CLASS	#bcbec4	#080808	
+dependency-files/gradle/build.gradle.kts	dependsOn("classes")	dependsOn	KOTLIN_FUNCTION_CALL	#bcbec4	text	
+dependency-files/gradle/build.gradle.kts	doLast { println(	doLast	KOTLIN_FUNCTION_CALL	#bcbec4	text	
+dependency-files/gradle/build.gradle.kts	doLast { println(	println	KOTLIN_PACKAGE_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	tasks.withType<Test> {	withType	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	publishing {	publishing	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	publications {	publications	KOTLIN_FUNCTION_CALL	#bcbec4	text	
+dependency-files/gradle/build.gradle.kts	create<MavenPublication>("library") { artifactId = "library" }	create	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
+dependency-files/gradle/build.gradle.kts	create<MavenPublication>("library") { artifactId = "library" }	artifactId	KOTLIN_SYNTHETIC_EXTENSION_PROPERTY+KOTLIN_MUTABLE_VARIABLE	#c77dbb italic underline #84868c	#871094 italic underline #000000	
+dependency-files/gradle-groovy/build.gradle	plugins {	plugins	Method call	#bcbec4	text	
+dependency-files/gradle-groovy/build.gradle	id 'java-library'	id	Method call	#bcbec4	text	
+dependency-files/gradle-groovy/build.gradle	id 'java-library'	'java-library'	String	#6aab73	#067d17	
+dependency-files/gradle-groovy/build.gradle	version '8.3.5'	version	Method call	#bcbec4	text	
+dependency-files/gradle-groovy/build.gradle	group = 'org.example.library'	group	Instance property reference ID	#c77dbb	#871094	
+dependency-files/gradle-groovy/build.gradle	dependencies {	dependencies	Method call	#bcbec4	text	
+dependency-files/gradle-groovy/build.gradle	api 'com.google.guava:guava:33.3.1-jre'	api	Method call	#bcbec4	text	
+dependency-files/gradle-groovy/build.gradle	runtimeOnly group: 'ch.qos.logback'	group	Map key	#6aab73	#067d17	
+dependency-files/gradle-groovy/build.gradle	"org.junit:junit-bom:${junitVersion}"	junitVersion	Instance property reference ID	#c77dbb	#871094	
+dependency-files/gradle-groovy/build.gradle	JavaLanguageVersion.of(21)	of	Static method access	#c77dba italic	text italic	
+dependency-files/gradle-groovy/build.gradle	JavaLanguageVersion.of(21)	21	Number	#2aacb8	#1750eb	
+dependency-files/gradle-groovy/build.gradle	tasks.register('report') {	tasks	Instance property reference ID	#c77dbb	#871094	
+dependency-files/gradle-groovy/build.gradle	tasks.register('report') {	register	Method call	#bcbec4	text	
+dependency-files/gradle-groovy/build.gradle	// Prints a line.	// Prints a line.	Line comment	#7a7e85	#8c8c8c italic	

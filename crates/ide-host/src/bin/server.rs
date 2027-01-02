@@ -49,6 +49,9 @@ web mode options:
     );
 }
 
+/// Gives a debug build plugins while `PLUGINS_ENABLED` is off.
+const WITH_PLUGINS: &str = "--test-with-plugins";
+
 struct ParsedWebArgs {
     config: WebServerConfig,
     home_override: Option<PathBuf>,
@@ -172,7 +175,12 @@ fn main() {
         let base = server_home();
         std::process::exit(ide_mcp::stdio::run(&ide_mcp::discovery_path(&base.join("data")), project));
     }
-    let args: Vec<String> = raw_args.into_iter().skip(1).collect();
+    let mut args: Vec<String> = raw_args.into_iter().skip(1).collect();
+    // Only in the builds the tests run: `tests/remote/remote_plugins.rs` starts this program with plugins.
+    if cfg!(debug_assertions) && args.last().is_some_and(|a| a == WITH_PLUGINS) {
+        args.pop();
+        ide_host::plugins::enable_for_tests();
+    }
     if args.iter().any(|a| a == "--version") {
         // Clients read the protocol at the end of the line, so nothing goes after it.
         let build = option_env!("OPENIDEA_BUILD").unwrap_or("dev");
@@ -279,6 +287,7 @@ fn init_process_env(base: &std::path::Path) {
     // An SSH exec channel or container entrypoint gets a minimal environment: inherit login shell
     // env plus IDE-managed tools before any other thread starts.
     ide_host::shell_env::inherit_login_shell_env("openidea-server");
+    ide_core::locale::repair_process_env();
     let data_dir = base.join("data");
     ide_tools::extend_process_path(&data_dir);
     ide_dap::adapter::set_tools_root(ide_tools::tools_dir(&data_dir));
@@ -307,7 +316,9 @@ async fn run(base: PathBuf, mode: Mode) -> i32 {
     };
     // The desktop's plugin languages (`plugin_sync_languages`); programs pinned on this machine.
     let plugin_languages = RemotePluginLanguages::new(Some(&data_dir));
-    languages.attach_plugins(plugin_languages.store().clone());
+    if ide_host::plugins::enabled_at_start() {
+        languages.attach_plugins(plugin_languages.store().clone());
+    }
     match mode {
         Mode::Stdio => {
             let peer = Arc::new(OnceLock::new());
@@ -450,6 +461,9 @@ fn start_plugins<P: rpc::PeerHandle>(
     host: &Arc<Host>,
     peer: Arc<P>,
 ) -> Option<Arc<RemotePlugins>> {
+    if !ide_host::plugins::enabled() {
+        return None;
+    }
     match RemotePlugins::start(plugins_data, host, peer) {
         Ok(p) => Some(p),
         Err(e) => {
@@ -469,6 +483,9 @@ fn inherit_trust(host: &Host) {
 
 fn build_dispatcher(plugins: &Option<Arc<RemotePlugins>>, plugin_languages: Arc<RemotePluginLanguages>) -> Dispatcher {
     let mut dispatcher = Dispatcher::standard();
+    if !ide_host::plugins::enabled() {
+        return dispatcher;
+    }
     if let Some(plugins) = plugins {
         plugins.register(&mut dispatcher);
     }

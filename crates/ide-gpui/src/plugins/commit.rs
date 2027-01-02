@@ -3,8 +3,9 @@
 
 use super::ui;
 use crate::backend::Backend;
-use crate::git::CommitPanel;
-use crate::workspace::Workspace;
+use crate::backend::SETTING_NOT_SAVED;
+use crate::shell::workspace::Workspace;
+use crate::vcs::git::CommitPanel;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::*;
 use ide_core::{IdeResult, Pos, RequestId};
@@ -179,9 +180,12 @@ pub(crate) fn check_boxes(backend: &Backend, cx: &App) -> Vec<AnyElement> {
                         )
                         .map(drop)
                     });
-                    let window = window.window_handle();
+                    let (window, workspace) = (window.window_handle(), backend.window.clone());
                     cx.spawn(async move |cx| {
-                        saved.await.ok();
+                        if let Err(e) = saved.await {
+                            let text = crate::app::locale::message(SETTING_NOT_SAVED, "error", &e.message);
+                            cx.update(|cx| Workspace::notify_window(&workspace, text, cx));
+                        }
                         window.update(cx, |_, window, _| window.refresh()).ok();
                     })
                     .detach();

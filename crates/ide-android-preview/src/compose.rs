@@ -7,7 +7,6 @@
 //! from compiled `.class` bytecode by `PreviewClassScanner.java`.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -23,7 +22,7 @@ fn default_font_scale() -> f32 {
 }
 
 /// One `@Preview` entry (or Multipreview expansion item) discovered by ASM bytecode scanning.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposePreviewItem {
     /// Stable deterministic identifier (`<fqcn>#<method>#<index>`).
@@ -77,7 +76,7 @@ pub struct ComposePreviewItem {
 }
 
 /// Render parameters forwarded to `Main.java`'s `render_compose` NDJSON request.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposeRenderConfig {
     /// `None` renders with `wrap_content` + `RenderingMode.SHRINK`.
@@ -255,7 +254,7 @@ fn strip_kotlin_comments(source: &str) -> String {
             continue;
         }
 
-        let ch = source[i..].chars().next().unwrap();
+        let Some(ch) = source[i..].chars().next() else { break };
         out.push(ch);
         i += ch.len_utf8();
     }

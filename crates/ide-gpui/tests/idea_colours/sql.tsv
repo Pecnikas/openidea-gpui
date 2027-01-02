@@ -1,0 +1,9 @@
+# sql in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+polyglot/db/schema.sql	email      TEXT NOT NULL UNIQUE	UNIQUE	DEFAULT_KEYWORD	#cf8e6d	#0033b3	
+polyglot/db/schema.sql	email      TEXT NOT NULL UNIQUE	TEXT	DEFAULT_KEYWORD	#cf8e6d	#0033b3	
+polyglot/db/schema.sql	ON DELETE CASCADE	CASCADE	DEFAULT_KEYWORD	#cf8e6d	#0033b3	
+polyglot/db/schema.sql	DEFAULT ''	DEFAULT	DEFAULT_KEYWORD	#cf8e6d	#0033b3	
+polyglot/db/schema.sql	DEFAULT ''	''	DEFAULT_STRING	#6aab73	#067d17	
+kotlin-jooq/src/main/resources/db/migration/V1__create_orders.sql	numeric(10, 2)	10	DEFAULT_NUMBER	#2aacb8	#1750eb	
+polyglot/db/schema.sql	-- TODO: full-text	-- 	DEFAULT_LINE_COMMENT	#7a7e85	#8c8c8c italic	

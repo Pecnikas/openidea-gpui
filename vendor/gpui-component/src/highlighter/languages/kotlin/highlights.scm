@@ -15,6 +15,8 @@
 (string_literal) @string
 (multiline_string_literal) @string
 (escape_sequence) @string.escape
+; The code in `${…}` is no text.
+(interpolation) @embedded
 
 [
 	(class_modifier)
@@ -61,6 +63,10 @@
 	"as"
 ] @keyword
 
+(type_modifiers "suspend" @keyword)
+(context_parameters "context" @keyword)
+(backing_field "field" @keyword)
+
 (class_declaration name: (identifier) @type)
 (object_declaration name: (identifier) @type)
 (companion_object name: (identifier) @type)
@@ -86,6 +92,6 @@
 [
 	(this_expression)
 	(super_expression)
-] @variable.special
+] @keyword
 
 (identifier) @variable

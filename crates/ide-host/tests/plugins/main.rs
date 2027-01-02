@@ -1,0 +1,47 @@
+#[path = "../common/mod.rs"]
+mod common;
+
+mod plugin_agent_limits;
+mod plugin_apis;
+#[cfg(target_os = "linux")]
+mod plugin_cli;
+mod plugin_clipboard;
+mod plugin_code_semantics;
+mod plugin_commit;
+mod plugin_completion_list;
+mod plugin_completion_resolve;
+mod plugin_data_tools;
+mod plugin_database_open;
+mod plugin_dependencies;
+mod plugin_diagnostics;
+mod plugin_hover;
+mod plugin_indexing;
+mod plugin_inlay_hints;
+mod plugin_inline_completion;
+mod plugin_install_set;
+mod plugin_language_features;
+mod plugin_merge_editor;
+mod plugin_net_start;
+mod plugin_problems_changed;
+mod plugin_project_structure;
+mod plugin_project_view;
+mod plugin_refactoring;
+mod plugin_remote_events;
+mod plugin_remote_fonts;
+mod plugin_rename;
+mod plugin_rename_policy;
+mod plugin_revision_comparison;
+mod plugin_run_anything;
+mod plugin_run_output;
+mod plugin_run_refresh;
+mod plugin_script_libraries;
+mod plugin_semantic_tokens;
+mod plugin_server_commands;
+mod plugin_symbols;
+mod plugin_syntax_decorations;
+mod plugin_timers;
+mod plugin_view_badge;
+mod plugin_watch_paths;
+mod plugin_window_focus;
+mod plugin_workbench;
+mod plugins;

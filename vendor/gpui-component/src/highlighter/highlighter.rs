@@ -68,6 +68,8 @@ pub struct SyntaxHighlighter {
     /// These are built once in update() and queried multiple times in match_styles().
     /// `styles` adds deferred layers here once it parses them.
     injection_layers: Mutex<Vec<InjectionLayer>>,
+    /// OpenIDEA: what [`InjectionFinder::spans`] found.
+    injection_spans: Vec<(Range<usize>, SharedString)>,
     /// Injection matches past the parse budget, sorted by start byte, parsed
     /// on demand by `styles`.
     deferred_injections: Mutex<Vec<DeferredInjection>>,
@@ -87,6 +89,18 @@ pub struct InjectionFinder {
     pub applies: fn(&str) -> bool,
     /// The languages and byte ranges of those parts in a tree of the language. They win over the query's.
     pub find: fn(&str, tree_sitter::Node, &str) -> Vec<(SharedString, Vec<Range<usize>>)>,
+    /// OpenIDEA: parts coloured as they are, by highlight name, in order and apart from each other: pieces of a language
+    /// that its grammar cannot read on their own. They win over the layers.
+    pub spans: fn(&str, tree_sitter::Node, &str) -> Vec<(Range<usize>, SharedString)>,
+}
+
+/// `range` after `edit`.
+fn edited(range: &Range<usize>, edit: &InputEdit) -> Range<usize> {
+    let moved = |at: usize| {
+        if at <= edit.start_byte { at } else { at.max(edit.old_end_byte) - edit.old_end_byte + edit.new_end_byte }
+    };
+    let start = moved(range.start);
+    start..moved(range.end).max(start)
 }
 
 static INJECTION_FINDER: std::sync::OnceLock<InjectionFinder> = std::sync::OnceLock::new();
@@ -114,6 +128,7 @@ pub(crate) struct DeferredInjection {
 #[derive(Default)]
 pub(crate) struct ComputedInjections {
     pub(crate) layers: Vec<InjectionLayer>,
+    pub(crate) spans: Vec<(Range<usize>, SharedString)>,
     pub(crate) deferred: Vec<DeferredInjection>,
     /// Budget of one deferred layer.
     pub(crate) timeout: Option<Duration>,
@@ -359,11 +374,17 @@ struct HighlightItem {
     range: Range<usize>,
     /// The highlight name, like `function`, `string`, `comment`, etc.
     name: SharedString,
+    /// OpenIDEA: the language of an injected part: a theme may colour it in its own way.
+    language: Option<SharedString>,
 }
 
 impl HighlightItem {
     pub fn new(range: Range<usize>, name: impl Into<SharedString>) -> Self {
-        Self { range, name: name.into() }
+        Self { range, name: name.into(), language: None }
+    }
+
+    fn of_language(self, language: &SharedString) -> Self {
+        Self { language: Some(language.clone()), ..self }
     }
 }
 
@@ -451,6 +472,7 @@ impl SyntaxHighlighter {
             parser: Parser::new(),
             tree: None,
             injection_layers: Mutex::default(),
+            injection_spans: Vec::new(),
             deferred_injections: Mutex::default(),
             deferred_injection_timeout: None,
         }
@@ -562,6 +584,7 @@ impl SyntaxHighlighter {
             parser,
             tree: None,
             injection_layers: Mutex::default(),
+            injection_spans: Vec::new(),
             deferred_injections: Mutex::default(),
             deferred_injection_timeout: None,
         })
@@ -592,11 +615,15 @@ impl SyntaxHighlighter {
     /// layers no longer describe the text and are dropped.
     fn edit_injection_layers(&mut self, edit: Option<&InputEdit>) {
         let Some(edit) = edit else {
+            self.injection_spans.clear();
             self.injection_layers.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
             self.deferred_injections.get_mut().unwrap_or_else(|e| e.into_inner()).clear();
             return;
         };
 
+        for (range, _) in &mut self.injection_spans {
+            *range = edited(range, edit);
+        }
         let layers = self.injection_layers.get_mut().unwrap_or_else(|e| e.into_inner());
         for layer in layers.iter_mut() {
             layer.tree.edit(edit);
@@ -887,8 +914,11 @@ impl SyntaxHighlighter {
         let mut deferred = Vec::new();
         let mut non_combined_parses = 0usize;
         let mut found_ranges: Vec<Range<usize>> = Vec::new();
+        let mut spans = Vec::new();
         if let Some(finder) = injection_finder(&data.language) {
-            for (name, ranges) in (finder.find)(&data.language, root_node, &text.to_string()) {
+            let whole = text.to_string();
+            spans = (finder.spans)(&data.language, root_node, &whole);
+            for (name, ranges) in (finder.find)(&data.language, root_node, &whole) {
                 let Some((language_name, highlight_query)) = resolve_language(&name, &mut highlight_queries) else {
                     continue;
                 };
@@ -1058,7 +1088,7 @@ impl SyntaxHighlighter {
         }
         new_layers.sort_by_key(|layer| layer.byte_range.start);
         deferred.sort_by_key(|entry| entry.byte_range.start);
-        Some(ComputedInjections { layers: new_layers, deferred, timeout })
+        Some(ComputedInjections { layers: new_layers, spans, deferred, timeout })
     }
 
     /// Parse one injection layer over the given included ranges.
@@ -1125,6 +1155,7 @@ impl SyntaxHighlighter {
 
     fn set_injections(&mut self, injections: ComputedInjections) {
         *self.injection_layers.get_mut().unwrap_or_else(|e| e.into_inner()) = injections.layers;
+        self.injection_spans = injections.spans;
         *self.deferred_injections.get_mut().unwrap_or_else(|e| e.into_inner()) = injections.deferred;
         self.deferred_injection_timeout = injections.timeout;
     }
@@ -1263,11 +1294,20 @@ impl SyntaxHighlighter {
                             last_end = node_range.end;
                         }
                         injection_highlights
-                            .push(HighlightItem::new(node_range, SharedString::from(highlight_name.to_string())));
+                            .push(
+                                HighlightItem::new(node_range, SharedString::from(highlight_name.to_string()))
+                                    .of_language(&layer.language_name),
+                            );
                     }
                 }
             }
         }
+
+        let first = self.injection_spans.partition_point(|(r, _)| r.end <= range.start);
+        let spans = self.injection_spans[first..].iter().take_while(|(r, _)| r.start < range.end);
+        // Text typed over the end of the document's old spans may have left some empty.
+        injection_highlights
+            .extend(spans.filter(|(r, _)| !r.is_empty()).map(|(r, name)| HighlightItem::new(r.clone(), name.clone())));
 
         let mut query_cursor = QueryCursor::new();
         query_cursor.set_byte_range(range);
@@ -1386,7 +1426,8 @@ impl SyntaxHighlighter {
                 continue;
             }
 
-            styles.push((node_range, theme.style_in(&self.language, name.as_ref()).unwrap_or_default()));
+            let language = item.language.as_ref().unwrap_or(&self.language);
+            styles.push((node_range, theme.style_in(language, name.as_ref()).unwrap_or_default()));
         }
 
         // If the matched styles is empty, return a default range.
@@ -1578,6 +1619,23 @@ mod tests {
         assert_eq!(parse_input_bytes(&rope, start + 1), &"你好\";".as_bytes()[1..]);
         assert_eq!(parse_input_bytes(&rope, rope.len()), b"");
         assert_eq!(parse_input_bytes(&rope, rope.len() + 4), b"");
+    }
+
+    #[test]
+    fn test_spans_move_with_an_edit() {
+        let point = Point::new(0, 0);
+        let edit = |start_byte, old_end_byte, new_end_byte| InputEdit {
+            start_byte,
+            old_end_byte,
+            new_end_byte,
+            start_position: point,
+            old_end_position: point,
+            new_end_position: point,
+        };
+        assert_eq!(edited(&(2..5), &edit(6, 6, 9)), 2..5);
+        assert_eq!(edited(&(2..5), &edit(0, 0, 3)), 5..8);
+        assert_eq!(edited(&(2..5), &edit(3, 4, 6)), 2..7);
+        assert_eq!(edited(&(2..5), &edit(0, 9, 1)), 1..1);
     }
 
     #[test]

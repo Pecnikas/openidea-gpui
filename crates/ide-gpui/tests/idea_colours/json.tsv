@@ -1,0 +1,7 @@
+# json in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+polyglot/config/data.json	"id": 1, "name": "Alice"	"id"	JSON.PROPERTY_KEY	#c77dbb	#871094	
+polyglot/config/data.json	"id": 1, "name": "Alice"	1	JSON.NUMBER	#2aacb8	#1750eb	
+polyglot/config/data.json	"id": 1, "name": "Alice"	"Alice"	JSON.STRING	#6aab73	#067d17	
+polyglot/config/data.json	"roles": [] }	}	JSON.BRACES	#bcbec4	text	
+ts-app/tsconfig.json	"strict": true	true	JSON.KEYWORD	#cf8e6d	#0033b3	

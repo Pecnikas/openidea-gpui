@@ -6,7 +6,7 @@
 
 web
 
-The IDE is a native desktop app (Rust, drawn with GPUI; macOS and Linux builds today) with its own design language rather than each operating system's native one. Scope: this record covers the IDE application only. The openidea.sh docs site and home page (`docs/`) are out of scope.
+The IDE is a native desktop app (Rust, drawn with GPUI; macOS and Linux builds today) with its own design language rather than each operating system's native one. Scope: this record covers the IDE application only. The documentation site and home page (`docs/`) are out of scope.
 
 ## Users
 
@@ -27,7 +27,7 @@ OpenIDEA brings the IntelliJ IDEA way of working to a native app with a Rust cor
 - Long sessions in one desktop window: the editor in the middle, tool windows docked around it, and keyboard-first navigation (Search Everywhere, Find Action, Go to Class/File/Symbol).
 - Local projects, and remote development over SSH or in dev containers through the `openidea-server` backend.
 - Agent tasks running alongside the developer's own work, with diff review and permission prompts.
-- Built-in themes: Islands Light (the default), Islands Dark, High Contrast, Solarized Light and Solarized Dark, with an option to follow the OS's light or dark mode. Users can import IntelliJ themes and `.icls` colour schemes, and plugins add more themes.
+- Built-in themes: Islands Light (the default), Islands Dark, High Contrast, Solarized Light and Solarized Dark, with an option to follow the OS's light or dark mode. Users can import IntelliJ themes and `.icls` colour schemes.
 
 ## Capabilities and Constraints
 
@@ -35,14 +35,14 @@ Hard constraints future work must preserve:
 
 1. The default keymap and interaction habits stay the same as IDEA's.
 2. All user-visible text is written in English.
-3. Colours and metrics come from `crates/ide-gpui/src/theme.rs`, never colour literals in views. A new colour needs a value for every theme variant.
+3. Colours and metrics come from `crates/ide-gpui/src/ui/theme.rs`, never colour literals in views. A new colour needs a value for every theme variant.
 4. Every user operation is an action with a stable id, reachable from the keyboard and Find Action, not only by mouse.
-5. No emoji as icons or decoration, in the UI or in user-visible text. Icons come from `crates/ide-gpui/src/icons`.
+5. No emoji as icons or decoration, in the UI or in user-visible text. Icons come from `crates/ide-gpui/src/ui/icons`.
 6. Performance (startup, memory, idle CPU) is the core selling point. UI work must not slow it down.
 
 Other facts:
 
-- Plugins are sandboxed WebAssembly components that add actions, completion, quick fixes, tool windows, custom editors, themes, file icons and languages. The plugin API is still a preview.
+- There are no plugins in 0.5.0. The code of a WebAssembly plugin host is in the repository, switched off.
 - UI is built from the `gpui-kit` widgets and the existing views in `crates/ide-gpui/src`, not custom layout.
 
 ## Brand Commitments
@@ -63,7 +63,7 @@ Other facts:
 2. **Speed is a feature.** Every surface is judged by how much it costs in startup time, memory and responsiveness.
 3. **Keyboard reachable.** If something can be done, it is an action that can be found and bound.
 4. **Agents work inside the IDE.** Agent work is reviewed and controlled with the IDE's own tools: diffs, worktrees and permissions.
-5. **Themeable by contract.** Visual decisions go through tokens that themes and plugins can rely on.
+5. **Themeable by contract.** Visual decisions go through tokens that themes can rely on.
 
 ## Accessibility & Inclusion
 

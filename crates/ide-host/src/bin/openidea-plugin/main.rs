@@ -247,7 +247,7 @@ fn sdk_dependency(explicit: Option<&str>, plugin_dir: &Path) -> Result<String, S
         Some(p) => PathBuf::from(p),
         None => match dunce::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")) {
             Ok(tree) if plugin_dir.starts_with(&tree) => tree.join("sdk/rust/openidea-plugin"),
-            _ => return Ok(format!("{{ git = \"{REPOSITORY}\", tag = \"v{}\" }}", env!("CARGO_PKG_VERSION"))),
+            _ => return Ok(format!("{{ git = \"{REPOSITORY}\", tag = \"v{RELEASE}\" }}")),
         },
     };
     let sdk = dunce::canonicalize(&sdk).map_err(|_| {
@@ -260,7 +260,10 @@ fn sdk_dependency(explicit: Option<&str>, plugin_dir: &Path) -> Result<String, S
     Ok(format!("{{ path = \"{}\" }}", path.to_string_lossy().replace('\\', "/")))
 }
 
-const REPOSITORY: &str = "https://github.com/l0ng-ai/openidea";
+const REPOSITORY: &str = ide_core::addresses::REPOSITORY;
+
+/// The version the repository's release tags name.
+const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 /// `to` relative to `from` when they share a root (keeps packages in a repo movable).
 fn relative(from: &Path, to: &Path) -> Option<PathBuf> {
@@ -447,13 +450,9 @@ fn human_size(bytes: u64) -> String {
 
 // ---------------------------------------------------------------- link
 
-fn plugins_dir() -> Result<PathBuf, String> {
-    if let Some(dir) = std::env::var_os("OPENIDEA_PLUGINS_DIR") {
-        return Ok(PathBuf::from(dir));
-    }
-    ide_host::data_dirs::data_dir("ai.l0ng.openidea")
-        .map(|d| d.join("plugins"))
-        .map_err(|error| format!("{error}; set OPENIDEA_PLUGINS_DIR"))
+fn plugins_dir() -> PathBuf {
+    std::env::var_os("OPENIDEA_PLUGINS_DIR")
+        .map_or_else(|| ide_host::data_dirs::data_dir().join("plugins"), PathBuf::from)
 }
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
@@ -471,7 +470,7 @@ fn read_links(file: &Path) -> Result<Links, String> {
 }
 
 fn link(dir: &Path, add: bool) -> Result<(), String> {
-    let plugins = plugins_dir()?;
+    let plugins = plugins_dir();
     let file = plugins.join("links.json");
     let mut links = read_links(&file)?;
     let dir = if add {
@@ -511,7 +510,7 @@ fn link(dir: &Path, add: bool) -> Result<(), String> {
 }
 
 fn list_links() -> Result<(), String> {
-    let links = read_links(&plugins_dir()?.join("links.json"))?;
+    let links = read_links(&plugins_dir().join("links.json"))?;
     if links.paths.is_empty() {
         println!("no linked plugins");
     }
@@ -898,8 +897,9 @@ mod tests {
         let outside = dunce::canonicalize(std::env::temp_dir()).unwrap().join("my-plugin");
         assert_eq!(
             sdk_dependency(None, &outside).unwrap(),
-            format!("{{ git = \"https://github.com/l0ng-ai/openidea\", tag = \"v{}\" }}", env!("CARGO_PKG_VERSION"))
+            format!("{{ git = \"https://github.com/Pecnikas/openidea-gpui\", tag = \"v{RELEASE}\" }}")
         );
+        assert!(semver::Version::parse(RELEASE).is_ok(), "{RELEASE}");
         let sdk = tree.join("sdk/rust/openidea-plugin");
         assert!(sdk_dependency(Some(sdk.to_str().unwrap()), &outside).unwrap().starts_with("{ path = "));
         assert!(

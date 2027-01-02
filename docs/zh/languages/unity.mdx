@@ -39,13 +39,12 @@ description: "把 OpenIDEA 设为 Unity 的外部脚本编辑器，浏览 Unity 
 | `--line <n>`                   | 行号，从 1 开始。`0` 和 `-1`（Unity 在没有位置信息时传的值）表示未知位置，文件打开时不定位光标。 |
 | `--column <n>`                 | 列号，从 1 开始。省略或未知时光标放在行首。                                                      |
 
-也可以写成 `--file=...`、`--line=...`、`--column=...`。参数无效或文件不存在时会报错。如果不传项目文件夹，`--file` 会在已经包含该文件的项目窗口中打开，否则用轻量编辑打开。
+也可以写成 `--file=...`、`--line=...`、`--column=...`。参数无效或文件不存在时会报错。如果不传项目文件夹，`--file` 会在已经包含该文件的项目窗口中打开，否则连同它所在的 Git 仓库或文件夹一起打开。参见[命令行](/zh/reference/cli)。
 
-自己在命令行调用可执行文件时，按所用 shell 的规则给路径加引号。另行安装的 `openidea` 命令语法不同（`--line`、`--column` 写在文件前面，没有 `--file`），见[命令行](/zh/reference/cli)。
+自己在命令行调用可执行文件时，按所用 shell 的规则给路径加引号。
 
 <Note>
-  在 Windows 上，请让 Unity 和 OpenIDEA 以相同的权限运行（都以管理员身份，或都不是）。如果正在运行的 OpenIDEA
-  对双击没有反应，用一致的权限重启两者后再试。
+  在 Windows 上，OpenIDEA 每次启动都是单独的进程：每次双击都会打开新的窗口，而不是切换到已打开该项目的窗口。
 </Note>
 
 ## Unity 项目文件夹
@@ -96,13 +95,7 @@ Unity 写出这些文件后，IDE 会自动感知并加载，无需重新打开�
 
    需要 1.1.0 或更高版本；1.0.0 不支持控制。如果项目通过 git URL 使用了较旧的版本，同一操作会更新它。放在项目 `Packages` 文件夹里的包，以及来自 `file:` 路径、复刻仓库或未打标签版本的包，IDE 不会改动。在受限模式下，该操作不可用。
 
-   也可以在 Unity 中添加：打开 **Window › Package Manager**，点击 **+**，选择 **Install package from git URL…**，输入：
-
-   ```text
-   https://github.com/l0ng-ai/openidea-unity.git#stable
-   ```
-
-   `stable` 指向最新的发布版本。Unity 会把安装时的提交记在 `Packages/packages-lock.json` 里：要换成更新的版本，请用同一个地址重新安装一次。
+   这一行跟随该包最新的发布版本。Unity 会把安装时的提交记在 `Packages/packages-lock.json` 里。
 
 2. 在 Unity 的 **External Tools** 偏好设置中，把 **External Script Editor** 选为 OpenIDEA。只有选中 OpenIDEA 时，这个包才接受命令。
 

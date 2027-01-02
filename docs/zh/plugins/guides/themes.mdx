@@ -18,7 +18,7 @@ my-theme/
 ```
 
 最快的起步方式是 `openidea-plugin new my-theme --template theme`，它会复制
-[Harbor Night](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/harbor-night)：
+[Harbor Night](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/harbor-night)：
 一个设置了全部可设置 token 的完整深色主题。
 
 ## 清单
@@ -54,8 +54,7 @@ editor-scheme = "themes/harbor-night.scheme.json"   # 可选
 }
 ```
 
-- **`tokens`** 是 [`src/styles/tokens.css`](https://github.com/l0ng-ai/openidea/blob/main/src/styles/tokens.css)
-  中的 CSS 变量，也是 IDE 唯一的颜色来源。组件从不直接写颜色值，所以每个表面、边框、文字颜色、语法颜色和状态颜色都可以通过 token 设置。
+- **`tokens`** 是 IDE 的 CSS 变量，也是它唯一的颜色来源。组件从不直接写颜色值，所以每个表面、边框、文字颜色、语法颜色和状态颜色都可以通过 token 设置。
   下文的“Token 参考”列出了全部 token。
 - **`kind`** 选择内置的基础主题。主题生效时，IDE 实际运行在 Islands 深色或 Islands 浅色上，主题没有设置的 token
   都保留基础主题的值。图标也会使用与 kind 对应的浅色或深色版本。只设置部分 token 的主题依然协调，但把所有 token 都列出来，
@@ -202,7 +201,7 @@ editor-scheme = "themes/harbor-night.scheme.json"   # 可选
 | `--bg-toggle-*`                                    | `ToggleButton.onBackground`, `.offBackground`, `.buttonColor`              |
 | `--bg-feedback-*`, `--border-feedback-*`           | `Banner.infoBackground`, `Banner.errorBorderColor`, …                      |
 
-完整的表是 [`src/features/plugins/intellijTheme.ts`](https://github.com/l0ng-ai/openidea/blob/main/src/features/plugins/intellijTheme.ts)
+完整的表是 [`crates/ide-gpui/src/plugins.rs`](https://github.com/Pecnikas/openidea-gpui/blob/main/crates/ide-gpui/src/plugins.rs)
 中的 `UI_KEYS`。
 
 #### `.icls` 到编辑器配色方案
@@ -232,6 +231,8 @@ editor-scheme = "themes/harbor-night.scheme.json"   # 可选
 | `--bg-text-search-result`, `--bg-search-result`                                       | `TEXT_SEARCH_RESULT_ATTRIBUTES`, `SEARCH_RESULT_ATTRIBUTES`                                          |
 | `--syn-self`, `--syn-keyword-arg`, `--syn-docstring`, `--syn-predefined`              | `PY.SELF_PARAMETER`, `PY.KEYWORD_ARGUMENT`, `PY.DOC_COMMENT`, `PY.BUILTIN_NAME`                      |
 | `--ansi-*`                                                                            | `CONSOLE_*_OUTPUT`（`CONSOLE_DARKGRAY_OUTPUT` 为亮黑，`CONSOLE_GRAY_OUTPUT` 为白色）                 |
+
+`--syn-dsl-style1` … `--syn-dsl-style4` 对应 `KOTLIN_DSL_STYLE1` … `KOTLIN_DSL_STYLE4`，`--syn-dsl-parameter` 为路由路径中 `{id}` 的颜色。未设置它们的主题会对这些词使用其关键字、属性、数字、注解和转义颜色。
 
 完整的表是同一文件中的 `ICLS_COLORS` 和 `ICLS_ATTRIBUTES`。写成 `<value />` 的属性没有自己的颜色，与 IntelliJ 一样按普通文本
 （`TEXT` 的前景色）显示，而不是使用父配色方案的颜色。

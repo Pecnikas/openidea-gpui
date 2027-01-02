@@ -33,7 +33,7 @@ mod tests {
 - records what the plugin did: `notifications()`, `status_items()`, `storage()`, `subscriptions()`, `tasks()`, `fetches()`, `logs()`, `diagnostics()`, opened locations, terminals, run targets;
 - lets you script answers: `answer_next_prompt` for pickers and input boxes, `on_fetch` for HTTP responses, `on_process` for program output.
 
-The full list is in `cargo doc` for the SDK ([`src/mock.rs`](https://github.com/l0ng-ai/openidea/blob/main/sdk/rust/openidea-plugin/src/mock.rs)). The [official plugins](/en/plugins/examples) all have native tests to copy from.
+The full list is in `cargo doc` for the SDK ([`src/mock.rs`](https://github.com/Pecnikas/openidea-gpui/blob/main/sdk/rust/openidea-plugin/src/mock.rs)). The [official plugins](/en/plugins/examples) all have native tests to copy from.
 
 ## Validate the package
 
@@ -56,9 +56,8 @@ Link the folder with `openidea-plugin link`, then after each `openidea-plugin bu
 ## Logging
 
 - `host::log(level, message)` writes to the IDE log, tagged with the plugin id.
-- `eprintln!` output is logged too, and a panic's message is shown with the crash.
-- Debug and trace lines are written only when the IDE is started with `RUST_LOG=info,ide_plugin=trace`.
-- Open the log folder with **Help › Show Log in Finder** (macOS), **Show Log in Explorer** (Windows) or **Show Log in Files** (Linux).
+- `eprintln!` output is logged when `RUST_LOG` is set, and a panic's message is shown with the crash.
+- The log is `openidea.log`, which **Show Log** in Find Action selects. It has the lines of a plugin from level info. Start the IDE from a terminal with `RUST_LOG=info,ide_plugin=trace` to get every line, on standard output too.
 
 For output the user should see, use an Output channel (`host::output_append`, API 1.4) or a notification instead.
 
@@ -85,8 +84,8 @@ When you change the SDK, the WIT files or a plugin inside this repository, rebui
 ```sh
 plugins/build.sh                         # every plugin and test fixture
 plugins/build.sh official/solidity       # one
-plugins/build.sh --check                 # what CI runs: nothing stale, everything builds
-cargo test -p ide-host --test plugins
+plugins/build.sh --check                 # nothing stale, everything builds; CI runs --stale, which builds nothing
+cargo nextest run -p ide-host --test plugins
 ```
 
-`crates/ide-host/tests/plugins.rs` loads the checked-in components of the official plugins and of the fixtures in `crates/ide-plugin/tests/fixtures/`. See [Plugin host](/en/contribute/architecture/plugin-host) for more.
+`crates/ide-host/tests/plugins/plugins.rs` loads the checked-in components of the official plugins and of the fixtures in `crates/ide-plugin/tests/fixtures/`. See [Plugin host](/en/contribute/architecture/plugin-host) for more.

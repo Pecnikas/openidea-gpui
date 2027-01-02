@@ -135,7 +135,16 @@
   {
    "abbrev": "match",
    "description": "match expression",
-   "body": "match $EXPR$ {\n\t$PAT$ => $END$,\n}",
+   "body": "match $EXPR$ {\n\t$PAT$ => {$END$},\n}",
+   "variables": [
+    {
+     "name": "EXPR"
+    },
+    {
+     "name": "PAT",
+     "defaultValue": "\"_\""
+    }
+   ],
    "id": "rust.match",
    "group": "Rust",
    "contexts": [
@@ -2758,6 +2767,136 @@
    ]
   },
   {
+   "abbrev": "runt",
+   "description": "Coroutine test",
+   "body": "@Test\nfun $NAME$() = runTest {\n\t$END$\n}",
+   "id": "kt.runt",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "coev",
+   "description": "MockK: coEvery",
+   "body": "coEvery { $CALL$ } returns $RESULT$$END$",
+   "id": "kt.coev",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "cover",
+   "description": "MockK: coVerify",
+   "body": "coVerify { $CALL$ }$END$",
+   "id": "kt.cover",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "scls",
+   "description": "Serializable data class",
+   "body": "@Serializable\ndata class $NAME$($PARAMS$)$END$",
+   "id": "kt.scls",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "kser",
+   "description": "KSerializer that writes a string",
+   "body": "object $NAME$Serializer : KSerializer<$NAME$> {\n\toverride val descriptor: SerialDescriptor = PrimitiveSerialDescriptor(\"$NAME$\", PrimitiveKind.STRING)\n\n\toverride fun serialize(encoder: Encoder, value: $NAME$) = encoder.encodeString($STRING$)\n\n\toverride fun deserialize(decoder: Decoder): $NAME$ = $NAME$(decoder.decodeString())$END$\n}",
+   "variables": [
+    {
+     "name": "NAME",
+     "defaultValue": "\"Value\""
+    },
+    {
+     "name": "STRING",
+     "defaultValue": "\"value.toString()\""
+    }
+   ],
+   "id": "kt.kser",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "ktroute",
+   "description": "Ktor: routes under a path",
+   "body": "route(\"/$PATH$\") {\n\t$END$\n}",
+   "id": "kt.ktroute",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "ktget",
+   "description": "Ktor: GET route",
+   "body": "get(\"/$PATH$\") {\n\tcall.respond($END$)\n}",
+   "id": "kt.ktget",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "ktpost",
+   "description": "Ktor: POST route that reads its body",
+   "body": "post(\"/$PATH$\") {\n\tval $NAME$ = call.receive<$TYPE$>()\n\tcall.respond(HttpStatusCode.Created$END$)\n}",
+   "id": "kt.ktpost",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "ktplugin",
+   "description": "Ktor: application plugin",
+   "body": "val $NAME$ = createApplicationPlugin(\"$NAME$\") {\n\tonCall { call ->\n\t\t$END$\n\t}\n}",
+   "id": "kt.ktplugin",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "ktclient",
+   "description": "Ktor: HTTP client",
+   "body": "val client = HttpClient($ENGINE$) {\n\tinstall(ContentNegotiation) {\n\t\tjson()\n\t}$END$\n}",
+   "id": "kt.ktclient",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "kmodule",
+   "description": "Koin: module",
+   "body": "val $NAME$Module = module {\n\t$END$\n}",
+   "id": "kt.kmodule",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "ksingle",
+   "description": "Koin: single bound to an interface",
+   "body": "single<$TYPE$> { $IMPL$(get()$END$) }",
+   "id": "kt.ksingle",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
    "abbrev": "fore",
    "description": "foreach (iterable as value)",
    "body": "foreach ($ITERABLE$ as $$$VALUE$) {\n\t$END$\n}",
@@ -4310,7 +4449,13 @@
   {
    "key": "match",
    "description": "match expr",
-   "body": "match $EXPR$ {\n\t$PAT$ => $END$,\n}",
+   "body": "match $EXPR$ {\n\t$PAT$ => {$END$},\n}",
+   "variables": [
+    {
+     "name": "PAT",
+     "defaultValue": "\"_\""
+    }
+   ],
    "statement": true,
    "id": "rust.match",
    "langs": [

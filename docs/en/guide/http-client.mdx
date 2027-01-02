@@ -278,16 +278,40 @@ Micronaut controllers in Java and Kotlin are indexed next to Spring:
 
 The `HEAD` route Micronaut adds for each `@Get`, management endpoints (`@Endpoint`), routes built in code and Groovy controllers aren't listed. An inherited method is missed when a class between it and the controller doesn't import `io.micronaut.http.annotation`.
 
-### Flask and FastAPI
+### Ktor
 
-Flask and FastAPI routes are indexed too, from the Python files that import either framework (virtualenvs and excluded folders are skipped):
+Ktor routes in Kotlin are indexed too, from the `routing { … }` blocks of the project (test source sets and excluded folders are skipped):
+
+- `get` / `post` / `put` / `patch` / `delete` / `head` / `options` / `query`, `method` and `handle`, under the paths of the `route`s around them, plus `sse`, `webSocket`, `staticResources`, `staticFiles`, `swaggerUI` and `openAPI`. `authenticate` and other blocks around routes don't change their path.
+- Functions such as `fun Route.orders()` are followed into other files with the prefix they are called under, and so are your own wrappers (`fun Route.admin(build: Route.() -> Unit)`). A function mounted twice is listed twice; one that nothing mounts isn't listed.
+- A path may be a string literal, a `const val` or `val` of a file, object or companion object, a function parameter that callers give one of these, or a `+` or template of them. A route whose path, method or prefix is only known at runtime, or whose name could mean several declarations, is left out rather than shown under a wrong URL.
+- Paths are written the way Ktor writes them: `{id?}`, `{path...}`, `*` and `Regex(…)`. In a generated request they become variables. Requests go to `ktor.deployment.port` and `ktor.deployment.rootPath` of the module's `application.conf`, with the value written before `${?PORT}` and without the environments' files, else to `http://localhost:8080`. `application.yaml`, a port given to `embeddedServer` and type-safe `@Resource` routes aren't read.
+- Each route gets a gutter icon with **Generate Request in HTTP Client**, **Find Clients** and **Copy Full URL**. Turn the icons off in **Settings › Editor**, under **Gutter Icons**.
+- A route whose line does not have its whole path shows it in grey behind the line: `get("/{id}") {` inside `route("/orders")` shows `/orders/{id}`. A function mounted more than once shows two of its paths and the number of the others. The paths are those of the saved files. **Other hints** in **Settings › Editor › Inlay Hints** turns them off, and so does turning off the icons of the routes.
+- The **Structure** tool window and the breadcrumbs list the routes of a file by method and path, under the `route` they stand in.
+- `call.parameters["skuu"]` in the handler of `/{sku}` is marked, and `Alt+Enter` writes the name of the path. A name that may be a query parameter isn't marked. A name in `call.pathParameters` is marked when the whole path is written in the file and doesn't have it. The inspection is **Ktor path parameter that the route does not have**, under **Kotlin**.
+- **Find Clients** in the context menu of the **Endpoints** tool window lists the calls of Ktor's HTTP client next to Feign, `RestTemplate`, `WebClient` and `RestClient` ones, with the base URL of the client's `defaultRequest`. A call is certain only in a `testApplication` test of the same module, when its method and path are written out and one route takes them; any other is a **Possible match**.
+- **Go to Declaration** on the URL of a client call opens the route it reaches, also in `testApplication` tests, and the [WireMock](https://wiremock.org) stubs that answer it: `urlEqualTo`, `urlPathEqualTo`, `urlPathMatching` and `urlPathTemplate` in Java and Kotlin. On the URL of a stub it opens the calls of Ktor's client, Feign, `RestTemplate`, `WebClient` and `RestClient` that it answers. Several places open a list. A URL of a public host has no routes here.
+
+`application.conf` and Kotlin code lead to each other:
+
+- **Go to Declaration** on a key in `environment.config.property("a.b")`, `propertyOrNull`, `config("a")` and `configList`, or in `ConfigFactory.load().getString("a.b")` and the other getters of Typesafe Config, opens the key. When `application.conf` and the file of an environment both set it, a list opens. The configuration is the one of the code's own Gradle module; a library's code uses that of the application when there is only one.
+- **Find Usages** on a key lists the Kotlin code that reads it. A key put together at runtime isn't found.
+- **Go to Declaration** on an element of `ktor.application.modules` opens the function, unless two functions have the name.
+
+### Flask, FastAPI and Starlette
+
+Flask, FastAPI and Starlette routes are indexed too, from the Python files that import one of these frameworks (virtualenvs and excluded folders are skipped):
 
 - Flask: `@app.route(path, methods=[...])`, `@app.get` / `post` / `put` / `patch` / `delete` and `app.add_url_rule(...)`, on the app and on blueprints, with the blueprint's `url_prefix` or the one `register_blueprint(...)` gives it.
-- FastAPI: `@app.get` / `post` / `put` / `patch` / `delete` / `head` / `options` and `@app.api_route(path, methods=[...])`, on the app and on `APIRouter`s, with the router's `prefix` plus the one `include_router(...)` adds, through nested routers and sub-applications (`app.mount(...)`).
-- Blueprints and routers registered from another module are followed through its imports, also when a package's `__init__.py` passes them on. A path, prefix or method list may be a module constant or a settings attribute (`settings.API_V1_STR` with `settings = Settings()`); a route whose path or prefix is only known at runtime (an f-string, a computed value) is left out rather than shown under a wrong URL.
+- FastAPI: `@app.get` / `post` / `put` / `patch` / `delete` / `head` / `options` `@app.api_route(path, methods=[...])`, `@app.websocket(path)` and `add_api_route(...)`, on the app and on `APIRouter`s, with the router's `prefix` plus the one `include_router(...)` adds, through nested routers and sub-applications (`app.mount(...)`).
+- Starlette: `Route(...)` and `WebSocketRoute(...)` in the lists given to `Starlette(routes=...)`, under the `Mount(...)`s around them, and `app.add_route(...)`. An endpoint that is a class is listed as `ANY`.
+- Blueprints and routers registered from another module are followed through its imports, also when a package's `__init__.py` passes them on. A path, prefix or method list may be a module constant or a settings attribute (`settings.API_V1_STR` with `settings = Settings()`), also joined with `+` or in an f-string (`f"{settings.API_V1_STR}/users"`); a route whose path or prefix is only known at runtime (a computed value) is left out rather than shown under a wrong URL.
 - Only decorators on a known app, blueprint or router count, so `@mock.patch(...)` in a test is not a route.
 - Path parameters are written `{name}` (Flask's `<int:id>` becomes `{id}`). The routes show in the **Endpoints** tab of Search Everywhere, complete in `.http` files, and a request URL navigates to its view function.
-- Each route gets an **Open in HTTP Client** gutter icon, which follows the file as you type; the request goes to `http://127.0.0.1:5000` (Flask) or `http://127.0.0.1:8000` (FastAPI).
+- Each route gets a gutter icon that makes a request, updated when the file is saved; the request goes to `http://127.0.0.1:5000` (Flask) or `http://127.0.0.1:8000` (FastAPI, Starlette, Django). For FastAPI it has the query parameters of the function with their defaults, and, when the function takes Pydantic models, a JSON body with their fields: defaults where there are any, else a value of the type. Inherited fields, aliases, enumerations and models inside models are followed through the project's imports. Turn the icons off with **Python web routes** in **Settings › Editor**, under **Gutter Icons**.
+- A WebSocket route is listed with the method `WS`; its request is the opening handshake.
+- **Go to Declaration** on the path of a client's call in Python (`client.get("/items/1")`, `await ac.post(f"/items/{id}")`, `client.websocket_connect("/ws")`) opens the route that answers it. Full URLs work for `localhost`, `127.0.0.1`, `testserver` and `test`. The other way, **Find Clients** on a route of any of these frameworks lists the calls that it answers, with the tests they are in.
 
 ### Django
 
@@ -313,7 +337,29 @@ Go routes are indexed too, from the `.go` files that import a router of `net/htt
 - A path may be a string literal, a constant, a function parameter that callers give one of these, an item of a string list written out in the code (`for _, path := range paths`, `paths ...string`), or a `+` of them. Routes registered through functions of your own (`a.Get("/users", h)`) are listed where the path is passed in. A route whose path, method or prefix is only known at runtime (a configuration value, a loop over a list of structs) is left out rather than shown under a wrong URL. So is a route on a Gin group that nothing in the project passes in.
 - Path parameters are written `{name}` (`:id`, `*path`, `{id:[0-9]+}` and `{path...}` become `{id}` and `{path}`). The routes show in the **Endpoints** tool window and Search Everywhere's **Endpoints** tab; requests go to `http://localhost:8080`.
 
-Plugins can contribute endpoints of other frameworks; they get an **Open in HTTP Client** gutter icon.
+### Axum
+
+Axum routes are indexed too, from the project's Rust files (`tests`, `benches`, `target`, `#[cfg(test)]` code and excluded folders are skipped):
+
+- `route`, `route_service`, `nest`, `nest_service` and `merge`, with `get(…).post(…)`, `any` and `on(MethodFilter::…)`. A handler may be a function or a closure written in place.
+- A router is followed through variables, function parameters and results, methods, modules and the other crates of the workspace, so a route shows its whole path wherever it is registered.
+- utoipa's `routes!(…)` takes the method and path from `#[utoipa::path(…)]`, and aide's `api_route` is read like `route`.
+- A path may be a string literal, a constant, a parameter that callers give one of these, `format!` or `concat!`. A route whose path or prefix is only known at runtime is left out rather than shown under a wrong URL.
+- Path parameters are written `{name}` (`:id`, `*rest` and `{*rest}` become `{id}` and `{rest}`). The fields of the struct in `Query<…>` become query parameters.
+- Each registration gets a gutter icon with **Generate Request in HTTP Client** and **Copy Full URL**; requests go to `http://localhost:3000`. Turn the icons off in **Settings › Editor**, under **Gutter Icons**.
+
+Some mistakes compile and make Axum panic when the program starts. They are marked as errors while you type:
+
+- a path that doesn't start with `/`; `Alt+Enter` adds it,
+- `/:id` and `/*rest` with Axum 0.8 or later, which writes them `/{id}` and `/{*rest}`; `Alt+Enter` rewrites the path,
+- `nest` at `/` with Axum 0.8 or later, which wants `merge`,
+- two routes of one router with the same method and path, or with the same path but other parameter names. The message says where the first one is, also in another file or crate. Routes added under a condition are not compared.
+
+A path with more parameters than the handler's `Path<…>` takes (`/{org}/{id}` and `Path<Uuid>`) is marked too: Axum answers every such request with an error. Only tuples and single values are compared; structs, maps and types of your own are left alone.
+
+Turn the check off in **Settings › Editor › Inspections**: **Axum route that panics at startup**, under **Rust**.
+
+**Navigate › Related Symbol** on the path of a route opens the function that answers it, and on a handler's signature the routes it answers.
 
 ### Feign navigation
 

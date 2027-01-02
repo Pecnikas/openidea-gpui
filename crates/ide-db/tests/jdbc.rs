@@ -681,7 +681,7 @@ async fn clickhouse_vendor_driver_reads_catalog_and_results() -> IdeResult<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires JDBC_FIXTURE_JAR (java/jdbc-bridge/build.py --test --out fixture.jar) and Java 17+"]
+#[ignore = "requires JDBC_FIXTURE_JAR (toolkits/java/jdbc-bridge/build.py --test --out fixture.jar) and Java 17+"]
 async fn unresponsive_driver_closes_before_reconnect() -> IdeResult<()> {
     use std::time::Duration;
     let tmp = tempfile::tempdir()?;
@@ -732,7 +732,7 @@ async fn unresponsive_driver_closes_before_reconnect() -> IdeResult<()> {
 }
 
 #[tokio::test]
-#[ignore = "requires JDBC_FIXTURE_JAR (java/jdbc-bridge/build.py --test --out fixture.jar) and Java 17+"]
+#[ignore = "requires JDBC_FIXTURE_JAR (toolkits/java/jdbc-bridge/build.py --test --out fixture.jar) and Java 17+"]
 async fn unresponsive_console_cancellation_keeps_other_jdbc_connections() -> IdeResult<()> {
     use std::time::Duration;
     let tmp = tempfile::tempdir()?;
@@ -798,7 +798,7 @@ async fn unresponsive_console_cancellation_keeps_other_jdbc_connections() -> Ide
 }
 
 #[tokio::test]
-#[ignore = "requires JDBC_FIXTURE_JAR (java/jdbc-bridge/build.py --test --out fixture.jar) and Java 17+"]
+#[ignore = "requires JDBC_FIXTURE_JAR (toolkits/java/jdbc-bridge/build.py --test --out fixture.jar) and Java 17+"]
 async fn a_lost_session_reconnects_on_the_next_statement() -> IdeResult<()> {
     let tmp = tempfile::tempdir()?;
     let db = manager(tmp.path());

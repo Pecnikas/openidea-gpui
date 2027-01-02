@@ -26,14 +26,27 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-/// The test binary SwiftPM builds for the fixture.
+/// `llvm-cov`, which Xcode keeps off `PATH`.
+fn find_llvm_cov() -> Option<PathBuf> {
+    find("llvm-cov").or_else(|| {
+        let out = Command::new("xcrun").args(["-f", "llvm-cov"]).output().ok().filter(|o| o.status.success())?;
+        Some(PathBuf::from(String::from_utf8(out.stdout).ok()?.trim()))
+    })
+}
+
+/// The test binary SwiftPM builds for the fixture: one per package, or one per test target since Swift 6.4.
 fn test_binary(root: &Path) -> PathBuf {
-    let binary = root.join(".build/debug/TallyPackageTests.xctest");
-    if binary.is_dir() { binary.join("Contents/MacOS/TallyPackageTests") } else { binary }
+    let out = Command::new("swift").args(["build", "--show-bin-path"]).current_dir(root).output().unwrap();
+    let text = String::from_utf8_lossy(&out.stdout).into_owned();
+    let dir = root.join(text.lines().last().expect("a bin path").trim());
+    let names = ["TallyTests", "TallyPackageTests"];
+    let built = names.iter().map(|n| (n, dir.join(format!("{n}.xctest")))).find(|(_, bundle)| bundle.exists());
+    let (name, bundle) = built.unwrap_or_else(|| panic!("no test bundle in {}", dir.display()));
+    if bundle.is_dir() { bundle.join("Contents/MacOS").join(name) } else { bundle }
 }
 
 fn llvm_cov(root: &Path, args: &[&str], profdata: &Path) -> String {
-    let out = Command::new(find("llvm-cov").expect("llvm-cov next to swift"))
+    let out = Command::new(find_llvm_cov().expect("llvm-cov next to swift"))
         .args(args)
         .arg("-instr-profile")
         .arg(profdata)
@@ -73,9 +86,8 @@ fn lcov_lines(root: &Path, profdata: &Path, file: &Path) -> Vec<(u32, u32)> {
 
 #[test]
 fn swift_test_coverage_matches_llvm_cov_report() {
-    if find("swift").is_none() || find("llvm-cov").is_none() {
-        eprintln!("skipped: needs swift and llvm-cov");
-        return;
+    if find("swift").is_none() || find_llvm_cov().is_none() {
+        return ide_core::needs::skipped("swift", "needs swift and llvm-cov");
     }
     let temp = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(temp.path()).unwrap().join("tally");

@@ -21,7 +21,7 @@ When a project opens, OpenIDEA scans its build files (also in nested projects of
 | `deno.json` / `deno.jsonc`                                                                        | Deno tasks                                                                                                                                                          |
 | `playwright.config.*`                                                                             | Scripts that run `playwright test` are tests; without one, `npx playwright test`                                                                                    |
 | `cypress.config.*` / `cypress` dependency                                                         | Scripts that run `cypress run` are tests; without one, `npx cypress run` (a Cypress configuration)                                                                  |
-| `Cargo.toml`                                                                                      | `cargo run` for each binary, `cargo test`, `cargo build`; workspace members are included                                                                            |
+| `Cargo.toml`                                                                                      | `cargo run` for each binary and example, `cargo bench` for each benchmark, `cargo test`, `cargo build`; workspace members are included                                                                            |
 | `build.gradle(.kts)` / `pom.xml`                                                                  | Gradle and Maven run configurations                                                                                                                                 |
 | `go.mod` / `go.work`                                                                              | Go programs and tests                                                                                                                                               |
 | `pyproject.toml`, `setup.py`, `requirements.txt`, `pytest.ini`, `tox.ini`, `manage.py`, a `.venv` | Python programs, pytest, Django, Flask and FastAPI apps                                                                                                             |
@@ -32,7 +32,7 @@ When a project opens, OpenIDEA scans its build files (also in nested projects of
 | `Makefile`, `justfile`                                                                            | Make and just targets                                                                                                                                               |
 | `project.godot`                                                                                   | Godot                                                                                                                                                               |
 
-Plugins can contribute more detectors. Detected configurations reload when a build file changes; run **Reload Run Configurations** from Find Action to force it.
+Detected configurations reload when a build file changes; run **Reload Run Configurations** from Find Action to force it.
 
 If you edit a detected configuration, the change is saved as a user configuration that overrides it. Removing a detected configuration hides it for this workspace.
 
@@ -123,7 +123,7 @@ Open **Run › Edit Configurations…** (also in the run widget menu). The **Run
 | **Dockerfile** / **Docker Image** / **Docker Compose**  | A container built from a Dockerfile or started from an image, Compose services |
 | **Compound**                                            | Several configurations together                                                |
 
-The debugger adds attach-only types such as **Remote JVM Debug**, **Go Remote**, **Python Remote Debug (debugpy)**, **Attach to Node.js** and **PHP Remote Debug (Xdebug)**; see [Debugging](/en/guide/debugging). Plugins can add their own types.
+The debugger adds attach-only types such as **Remote JVM Debug**, **Go Remote**, **Python Remote Debug (debugpy)**, **Attach to Node.js** and **PHP Remote Debug (Xdebug)**; see [Debugging](/en/guide/debugging).
 
 ### Common fields
 

@@ -14,7 +14,7 @@ use commands::WebShellState;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use futures::{SinkExt, StreamExt};
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderValue};
 use hyper::server::conn::http1;
@@ -44,6 +44,8 @@ use tokio_tungstenite::tungstenite::protocol::Role;
 const WS_PING_INTERVAL: Duration = Duration::from_secs(25);
 /// Minimum uncompressed asset size (bytes) before applying gzip compression.
 const GZIP_MIN_BYTES: usize = 1024;
+/// Largest sign-in request body. It is read before the token is checked, so anyone who reaches the port can send one.
+const MAX_AUTH_BODY_BYTES: usize = 16 * 1024;
 const AUTH_COOKIE_NAME: &str = "openidea_token";
 const WEB_META_TAG: &str = r#"<meta name="openidea-web" content="1">"#;
 
@@ -232,13 +234,13 @@ pub async fn start(config: WebServerConfig, base: PathBuf) -> IdeResult<RunningW
     }
     let web_dir = dunce::canonicalize(&config.web_dir).map_err(|e| {
         IdeError::invalid(format!(
-            "web assets directory {} is not readable: {e} (build the frontend with `pnpm build` or pass --web-dir)",
+            "web assets directory {} is not readable: {e} (pass the built frontend with --web-dir)",
             config.web_dir.display()
         ))
     })?;
     if !web_dir.join("index.html").is_file() {
         return Err(IdeError::invalid(format!(
-            "web assets directory {} does not contain index.html (build the frontend with `pnpm build`)",
+            "web assets directory {} does not contain index.html (pass the built frontend with --web-dir)",
             web_dir.display()
         )));
     }
@@ -246,7 +248,9 @@ pub async fn start(config: WebServerConfig, base: PathBuf) -> IdeResult<RunningW
         .map(Arc::new)
         .map_err(|e| IdeError::internal(format!("language definitions: {e}")))?;
     let plugin_languages = RemotePluginLanguages::new(Some(&data_dir));
-    languages.attach_plugins(plugin_languages.store().clone());
+    if crate::plugins::enabled_at_start() {
+        languages.attach_plugins(plugin_languages.store().clone());
+    }
 
     let hub = Arc::new(WebEventHub::default());
     let sink_hub = hub.clone();
@@ -281,14 +285,16 @@ pub async fn start(config: WebServerConfig, base: PathBuf) -> IdeResult<RunningW
 
     let shell = Arc::new(WebShellState::new(&config_dir, default_project, config.trust_project));
     let mut dispatcher = Dispatcher::standard();
-    dispatcher.add(SYNC_COMMAND, crate::catalogue::TrustClass::Trusted, move |c| {
-        let remote = plugin_languages.clone();
-        async move {
-            let report = remote.sync(c.arg("languages")?, c.arg::<Option<_>>("servers")?.unwrap_or_default());
-            c.host.plugin_languages_changed();
-            Ok(report)
-        }
-    });
+    if crate::plugins::enabled() {
+        dispatcher.add(SYNC_COMMAND, crate::catalogue::TrustClass::Trusted, move |c| {
+            let remote = plugin_languages.clone();
+            async move {
+                let report = remote.sync(c.arg("languages")?, c.arg::<Option<_>>("servers")?.unwrap_or_default());
+                c.host.plugin_languages_changed();
+                Ok(report)
+            }
+        });
+    }
     commands::register(&mut dispatcher, shell.clone());
 
     let bind_addr = format!("{}:{}", config.host, config.port);
@@ -677,7 +683,7 @@ fn text_response(status: StatusCode, content_type: &'static str, body: impl Into
         .header(header::CONTENT_TYPE, content_type)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .body(Full::new(body.into()))
-        .unwrap()
+        .expect("the headers are constants")
 }
 
 fn is_websocket_upgrade(req: &Request<Incoming>) -> bool {
@@ -769,7 +775,9 @@ async fn handle_http(req: Request<Incoming>, state: Arc<ServerState>) -> Respons
                     .header(header::SET_COOKIE, auth_cookie_header(&req, &safe_path, token))
                     .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
                     .body(Full::new(Bytes::new()))
-                    .unwrap();
+                    .unwrap_or_else(|_| {
+                        text_response(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", "Bad Request")
+                    });
             }
         }
         AuthStatus::Authorized => {}
@@ -785,7 +793,9 @@ async fn handle_http(req: Request<Incoming>, state: Arc<ServerState>) -> Respons
                 .status(StatusCode::TEMPORARY_REDIRECT)
                 .header(header::LOCATION, format!("{last_segment}/{query}"))
                 .body(Full::new(Bytes::new()))
-                .unwrap();
+                .unwrap_or_else(|_| {
+                    text_response(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", "Bad Request")
+                });
         }
     }
 
@@ -797,8 +807,11 @@ async fn handle_auth_post(req: Request<Incoming>, raw_path: &str, state: &Server
         return text_response(StatusCode::OK, "application/json", r#"{"ok":true}"#);
     };
     let cookie_hdr = auth_cookie_header(&req, raw_path, expected);
-    let body = match req.into_body().collect().await {
+    let body = match Limited::new(req.into_body(), MAX_AUTH_BODY_BYTES).collect().await {
         Ok(b) => b.to_bytes(),
+        Err(e) if e.is::<LengthLimitError>() => {
+            return text_response(StatusCode::PAYLOAD_TOO_LARGE, "text/plain; charset=utf-8", "Payload Too Large");
+        }
         Err(_) => return text_response(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", "Bad Request"),
     };
     let supplied = serde_json::from_slice::<Value>(&body)
@@ -817,7 +830,7 @@ async fn handle_auth_post(req: Request<Incoming>, raw_path: &str, state: &Server
             .header(header::SET_COOKIE, cookie_hdr)
             .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
             .body(Full::new(Bytes::from_static(br#"{"ok":true}"#)))
-            .unwrap();
+            .expect("the headers are valid");
     }
     text_response(StatusCode::UNAUTHORIZED, "application/json", r#"{"error":"invalid token"}"#)
 }
@@ -867,7 +880,7 @@ document.getElementById("f").addEventListener("submit", async (e) => {
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-store")
         .body(Full::new(Bytes::from_static(HTML.as_bytes())))
-        .unwrap()
+        .expect("the headers are constants")
 }
 
 /// Headers of the pages the browser shows (the workbench and the sign-in page): no other site
@@ -902,7 +915,7 @@ fn handle_ws_upgrade(req: Request<Incoming>, state: Arc<ServerState>) -> Respons
         .header(header::CONNECTION, "Upgrade")
         .header(header::SEC_WEBSOCKET_ACCEPT, accept)
         .body(Full::new(Bytes::new()))
-        .unwrap()
+        .expect("the accept key is base64")
 }
 
 fn collect_arg_channels(val: &Value, out: &mut Vec<u64>) {
@@ -1260,7 +1273,7 @@ async fn serve_static_file(path: &Path, rel: &str, head_only: bool, gzip: bool) 
         if compressible {
             builder = builder.header(header::VARY, "Accept-Encoding");
         }
-        return builder.body(Full::new(Bytes::new())).unwrap();
+        return builder.body(Full::new(Bytes::new())).expect("the headers are constants and numbers");
     }
     let bytes = match tokio::fs::read(path).await {
         Ok(b) => b,
@@ -1286,7 +1299,7 @@ async fn serve_static_file(path: &Path, rel: &str, head_only: bool, gzip: bool) 
     if encoded_gzip {
         builder = builder.header(header::CONTENT_ENCODING, "gzip");
     }
-    builder.body(Full::new(Bytes::from(payload))).unwrap()
+    builder.body(Full::new(Bytes::from(payload))).expect("the headers are constants and numbers")
 }
 
 fn inject_web_meta(html: &str) -> String {
@@ -1331,7 +1344,7 @@ async fn serve_index_html(web_dir: &Path, head_only: bool, gzip: bool) -> Respon
     if encoded_gzip {
         builder = builder.header(header::CONTENT_ENCODING, "gzip");
     }
-    builder.body(Full::new(body)).unwrap()
+    builder.body(Full::new(body)).expect("the headers are constants and numbers")
 }
 
 #[cfg(test)]
@@ -1588,6 +1601,70 @@ mod tests {
         assert_eq!(status, 200);
         assert!(html.contains(WEB_META_TAG));
 
+        server.shutdown().await;
+    }
+
+    /// The form of the sign-in page.
+    #[tokio::test]
+    async fn signing_in_gives_the_cookie_for_the_right_token_only() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let web_dir = tmp.path().join("dist");
+        std::fs::create_dir_all(&web_dir).unwrap();
+        std::fs::write(web_dir.join("index.html"), "<!doctype html><html><head></head><body>ok</body></html>").unwrap();
+        let config = WebServerConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            base_path: None,
+            web_dir,
+            project: None,
+            trust_project: true,
+            auth_token: Some("secret-token-123".into()),
+            allowed_hosts: Vec::new(),
+        };
+        let server = start(config, tmp.path().join("home")).await.unwrap();
+        let addr = server.addr;
+        let sign_in = async |body: &str| {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let request = format!(
+                "POST /api/auth HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).await.unwrap();
+            answer
+        };
+        for wrong in ["", "{}", r#"{"token":""}"#, r#"{"token":"secret-token-12"}"#, r#"{"token":1}"#, "token=other"] {
+            let answer = sign_in(wrong).await;
+            assert!(answer.starts_with("HTTP/1.1 401"), "{wrong}: {answer}");
+            assert!(!answer.to_ascii_lowercase().contains("set-cookie"), "{wrong}: {answer}");
+            assert!(!answer.contains("secret-token-123"), "{wrong}: {answer}");
+        }
+        for right in [r#"{"token":"secret-token-123"}"#, "token=secret-token-123"] {
+            let answer = sign_in(right).await;
+            assert!(answer.starts_with("HTTP/1.1 200"), "{right}: {answer}");
+            assert!(answer.contains("openidea_token=secret-token-123"), "{right}: {answer}");
+        }
+        let fields = "token=secret-token-123&pad=";
+        let largest = format!("{fields}{}", "x".repeat(MAX_AUTH_BODY_BYTES - fields.len()));
+        let answer = sign_in(&largest).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+
+        // One byte more is refused without waiting for the rest of what was announced.
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "POST /api/auth HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{largest}x",
+            1 << 30
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        tokio::time::timeout(Duration::from_secs(10), stream.read_to_string(&mut answer))
+            .await
+            .expect("the server answers before the whole body is there")
+            .unwrap();
+        assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+        assert!(!answer.to_ascii_lowercase().contains("set-cookie"), "{answer}");
         server.shutdown().await;
     }
 

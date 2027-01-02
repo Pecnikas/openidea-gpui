@@ -3,7 +3,11 @@ title: "Plugin host"
 description: "Internals of the plugin system: the extension kernel, the wasmtime component runtime with one actor per plugin, the sandbox and limits, and how plugin contributions reach the UI."
 ---
 
-This page is about the host side, for contributors changing it. Plugin authors should start with the [plugin docs](/en/plugins/index); the authoritative reference for the API is [`plugins/README.md`](https://github.com/l0ng-ai/openidea/blob/main/plugins/README.md).
+<Note>
+  Plugins are not part of OpenIDEA 0.5.0. The code is in the repository, switched off by `PLUGINS_ENABLED` in `ide-host`.
+</Note>
+
+This page is about the host side, for contributors changing it. Plugin authors should start with the [plugin docs](/en/plugins/index); the authoritative reference for the API is [`plugins/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/plugins/README.md).
 
 ## Three crates
 
@@ -103,8 +107,8 @@ When a window opens a remote project, the desktop sends its enabled code plugins
 
 ```sh
 plugins/build.sh                         # rebuild the checked-in components
-plugins/build.sh --check                 # what CI runs: nothing stale, everything builds
-cargo test -p ide-host --test plugins
+plugins/build.sh --check                 # nothing stale, everything builds; CI runs --stale, which builds nothing
+cargo nextest run -p ide-host --test plugins
 ```
 
-The host's integration tests (`crates/ide-host/tests/plugins.rs` and the other `plugin_*.rs` files) load the checked-in components of the official plugins and the fixtures in `crates/ide-plugin/tests/fixtures/`. Rebuild them after changing a plugin, the SDK or `wit/`.
+The host's integration tests (`crates/ide-host/tests/plugins/plugins.rs` and the other `plugin_*.rs` files) load the checked-in components of the official plugins and the fixtures in `crates/ide-plugin/tests/fixtures/`. Rebuild them after changing a plugin, the SDK or `wit/`.

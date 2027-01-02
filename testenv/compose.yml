@@ -1,0 +1,239 @@
+# The databases and the SSH host of the services suite, on the loopback interface of the Docker host.
+# testenv/run.sh starts them, suites/services.setup.sh fills them, and suites/services.env names them for the tests.
+# They keep nothing. To stop them: docker compose -f testenv/compose.yml down
+name: testenv
+
+x-disposable: &disposable
+  init: true
+
+x-health: &health
+  start_period: 60s
+  start_interval: 1s
+  interval: 5m
+
+services:
+  postgres:
+    <<: *disposable
+    # The major version of the client tools in the image: pg_dump refuses a newer server.
+    image: postgres:16.16-alpine
+    container_name: testenv-postgres
+    environment: { POSTGRES_HOST_AUTH_METHOD: trust }
+    # Nothing here has to survive a crash.
+    command: ["postgres", "-c", "fsync=off", "-c", "full_page_writes=off", "-c", "synchronous_commit=off"]
+    tmpfs: ["/var/lib/postgresql/data:size=512m"]
+    ports: ["127.0.0.1:15432:5432"]
+    healthcheck:
+      # Over TCP: the server that initialises the folder listens on its socket only.
+      <<: *health
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+
+  # Transaction pooling: a client gets any server connection for each transaction.
+  pgbouncer:
+    <<: *disposable
+    image: testenv:services
+    pull_policy: never
+    container_name: testenv-pgbouncer
+    depends_on: { postgres: { condition: service_healthy } }
+    user: tester
+    configs: [{ source: pgbouncer, target: /etc/pgbouncer/testenv.ini }]
+    ports: ["127.0.0.1:16432:6432"]
+    command: ["pgbouncer", "/etc/pgbouncer/testenv.ini"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "psql", "-h", "127.0.0.1", "-p", "6432", "-U", "postgres", "-Xqc", "SELECT 1", "postgres"]
+
+  mysql:
+    <<: *disposable
+    image: mysql:8.4.13
+    container_name: testenv-mysql
+    environment: { MYSQL_ROOT_PASSWORD: testenv, MYSQL_ROOT_HOST: "%" }
+    command: ["--skip-log-bin", "--innodb-flush-log-at-trx-commit=0", "--innodb-doublewrite=OFF"]
+    tmpfs: ["/var/lib/mysql:size=1g"]
+    ports: ["127.0.0.1:13306:3306"]
+    healthcheck:
+      # Over TCP: the server that initialises the folder listens on its socket only.
+      <<: *health
+      test: ["CMD", "mysql", "-h127.0.0.1", "-uroot", "-ptestenv", "-e", "SELECT 1"]
+
+  # The Developer edition, free for tests; ACCEPT_EULA accepts its licence.
+  sqlserver:
+    <<: *disposable
+    image: mcr.microsoft.com/mssql/server:2022-CU27-ubuntu-22.04
+    container_name: testenv-sqlserver
+    environment: { ACCEPT_EULA: "Y", MSSQL_PID: Developer, MSSQL_SA_PASSWORD: Testenv-1, MSSQL_MEMORY_LIMIT_MB: "2048" }
+    ports: ["127.0.0.1:11433:1433"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-C", "-S", "127.0.0.1", "-U", "sa", "-P", "Testenv-1", "-b", "-Q", "SELECT 1"]
+
+  # 21c is the last release that knows the 10G password verifier of testenv10g.
+  oracle:
+    <<: *disposable
+    image: gvenzl/oracle-xe:21.3.0-slim
+    container_name: testenv-oracle
+    environment: { ORACLE_PASSWORD: testenv, APP_USER: testenv, APP_USER_PASSWORD: testenv }
+    configs: [{ source: oracle-users, target: /container-entrypoint-initdb.d/users.sql }]
+    ports: ["127.0.0.1:11521:1521"]
+    healthcheck:
+      <<: *health
+      start_period: 180s
+      test: ["CMD-SHELL", "echo exit | sqlplus -L -s testenv/testenv@127.0.0.1/XEPDB1 && test -e /tmp/users-created"]
+
+  clickhouse:
+    <<: *disposable
+    # An LTS release. In 25.8 SHOW CREATE TABLE does not find the temporary table of
+    # clickhouse_cloud_manager_catalogs_and_session_table.
+    image: clickhouse/clickhouse-server:26.8.83.3
+    container_name: testenv-clickhouse
+    depends_on: { certs: { condition: service_completed_successfully } }
+    # The users are those of the file below.
+    environment: { CLICKHOUSE_SKIP_USER_SETUP: "1" }
+    configs:
+      - { source: clickhouse-server, target: /etc/clickhouse-server/config.d/testenv.xml }
+      - { source: clickhouse-users, target: /etc/clickhouse-server/users.d/testenv.xml }
+    volumes: ["certs:/certs:ro"]
+    tmpfs: [/var/lib/clickhouse, /var/log/clickhouse-server]
+    ports: ["127.0.0.1:18123:8123", "127.0.0.1:18443:8443"]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8123/ping"]
+
+  mongo:
+    <<: *disposable
+    image: &mongo mongo:8.0.40
+    container_name: testenv-mongo
+    environment: { MONGO_INITDB_ROOT_USERNAME: root, MONGO_INITDB_ROOT_PASSWORD: p@ss/1 }
+    command: ["--wiredTigerCacheSizeGB", "0.25"]
+    tmpfs: [/data/db, /data/configdb]
+    ports: ["127.0.0.1:17017:27017"]
+    healthcheck: &mongo-health
+      # The server that creates the user does not listen on the container's address.
+      <<: *health
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/$$(hostname -i)/27017"]
+
+  mongo-tls:
+    <<: *disposable
+    image: *mongo
+    container_name: testenv-mongo-tls
+    depends_on: { certs: { condition: service_completed_successfully } }
+    command: ["--wiredTigerCacheSizeGB", "0.25", "--tlsMode", "requireTLS", "--tlsCertificateKeyFile",
+      "/certs/mongo/server.pem", "--tlsAllowConnectionsWithoutCertificates", "--tlsCAFile", "/certs/mongo/ca.crt"]
+    volumes: ["certs:/certs:ro"]
+    tmpfs: [/data/db, /data/configdb]
+    ports: ["127.0.0.1:17018:27017"]
+    healthcheck: *mongo-health
+
+  # The SSH host of debugs_go_over_ssh, with a network of its own: Delve listens there on the port that the IDE
+  # listens on here.
+  go-ssh:
+    <<: *disposable
+    image: testenv:services
+    pull_policy: never
+    container_name: testenv-go-ssh
+    volumes: ["certs:/certs"]
+    ports: ["127.0.0.1:12222:22"]
+    command:
+      - bash
+      - -euc
+      - |
+        umask 022
+        mkdir -p /certs/ssh
+        [ -e /certs/ssh/key ] || ssh-keygen -q -t ed25519 -N '' -f /certs/ssh/key
+        ssh-keygen -A
+        install -d -o tester -g tester '/home/tester/go project'
+        exec /usr/sbin/sshd -D -e -o AuthorizedKeysFile=/certs/ssh/key.pub
+    healthcheck:
+      <<: *health
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/22"]
+
+  # Two authorities: the tests' container trusts ClickHouse's (the source has no CA file), and not MongoDB's.
+  certs:
+    image: *mongo
+    container_name: testenv-certs
+    network_mode: none
+    volumes: ["certs:/certs"]
+    entrypoint: ["bash", "-euc"]
+    command:
+      - |
+        for name in clickhouse mongo; do
+          [ -e /certs/$$name/ca.crt ] && continue
+          mkdir -p /certs/$$name && cd /certs/$$name
+          openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=OpenIDEA testenv $$name CA" \
+            -addext keyUsage=critical,keyCertSign,cRLSign -keyout ca.key -out ca.pem
+          openssl req -newkey rsa:2048 -nodes -subj /CN=localhost -keyout server.key -out server.csr
+          printf '%s\n' subjectAltName=DNS:localhost extendedKeyUsage=serverAuth basicConstraints=CA:FALSE > ext
+          openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 3650 -extfile ext -out server.crt
+          cat server.crt server.key > server.pem
+          chmod 644 server.key server.pem
+          rm ca.key server.csr ext
+          mv ca.pem ca.crt
+        done
+
+volumes:
+  certs:
+
+configs:
+  oracle-users:
+    content: |
+      alter session set container = XEPDB1;
+      create user testenv10g identified by values '0123456789ABCDEF';
+      grant create session to testenv10g;
+      host touch /tmp/users-created
+  pgbouncer:
+    content: |
+      [databases]
+      * = host=postgres port=5432 user=postgres
+      [pgbouncer]
+      listen_addr = *
+      listen_port = 6432
+      auth_type = any
+      ; Every driver sends it; PgBouncer refuses what it does not know.
+      ignore_startup_parameters = extra_float_digits
+      pool_mode = transaction
+      default_pool_size = 8
+  clickhouse-server:
+    content: |
+      <clickhouse>
+        <listen_host>0.0.0.0</listen_host>
+        <https_port>8443</https_port>
+        <openSSL>
+          <server>
+            <certificateFile>/certs/clickhouse/server.crt</certificateFile>
+            <privateKeyFile>/certs/clickhouse/server.key</privateKeyFile>
+            <verificationMode>none</verificationMode>
+          </server>
+        </openSSL>
+        <max_server_memory_usage>1500000000</max_server_memory_usage>
+      </clickhouse>
+  # fixture_* as in crates/ide-db/tests/fixtures/workspace.sh.
+  clickhouse-users:
+    content: |
+      <clickhouse>
+        <profiles>
+          <workspace_strict>
+            <readonly>1</readonly>
+            <max_threads>1</max_threads>
+            <max_memory_usage>134217728</max_memory_usage>
+            <max_rows_to_read>100000</max_rows_to_read>
+            <max_execution_time>20</max_execution_time>
+          </workspace_strict>
+          <workspace_break>
+            <readonly>1</readonly>
+            <result_overflow_mode>break</result_overflow_mode>
+          </workspace_break>
+          <workspace_cap>
+            <readonly>1</readonly>
+            <max_result_rows>2</max_result_rows>
+          </workspace_cap>
+        </profiles>
+        <users>
+          <fixture_writer><no_password/><networks><ip>::/0</ip></networks><profile>default</profile><quota>default</quota></fixture_writer>
+          <fixture_strict><no_password/><networks><ip>::/0</ip></networks><profile>workspace_strict</profile><quota>default</quota></fixture_strict>
+          <fixture_break><no_password/><networks><ip>::/0</ip></networks><profile>workspace_break</profile><quota>default</quota></fixture_break>
+          <fixture_cap><no_password/><networks><ip>::/0</ip></networks><profile>workspace_cap</profile><quota>default</quota></fixture_cap>
+          <set_fixture><no_password/><networks><ip>::/0</ip></networks><profile>default</profile><quota>default</quota></set_fixture>
+          <console_fixture><password>console-password</password><networks><ip>::/0</ip></networks><profile>default</profile><quota>default</quota></console_fixture>
+          <fixture><password>local-fixture</password><networks><ip>::/0</ip></networks><profile>default</profile><quota>default</quota></fixture>
+          <cloud><password>cloud-password</password><networks><ip>::/0</ip></networks><profile>default</profile><quota>default</quota></cloud>
+        </users>
+      </clickhouse>

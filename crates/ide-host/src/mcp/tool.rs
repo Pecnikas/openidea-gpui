@@ -109,6 +109,10 @@ impl Call {
     pub async fn ask_value(&self, request: ide_core::event::McpUiRequest) -> IdeResult<Option<String>> {
         self.host.mcp_requests.ask_value(self, request).await
     }
+    /// Waits for a window that is still opening the project, before [`Self::has_window`].
+    pub async fn window_opened(&self) -> IdeResult<()> {
+        self.host.mcp_requests.window_opened(self).await
+    }
     /// Whether the project has a window to show what the tool starts (not one loaded for MCP alone).
     pub fn has_window(&self) -> bool {
         self.host.mcp_requests.window_ready(&self.window)
@@ -138,10 +142,11 @@ impl Call {
         self.require_trust()
     }
     /// Refuses a tool that works through the project's window (its editors, Problems view, Run
-    /// tool window or breakpoints) when the project is served in the background without one.
-    pub fn needs_window(&self) -> IdeResult<()> {
+    /// tool window or breakpoints) when the project is served in the background without one, and
+    /// waits for a window that is still opening the project.
+    pub async fn needs_window(&self) -> IdeResult<()> {
         if !super::BackgroundProjects::is_key(&self.window) {
-            return Ok(());
+            return self.window_opened().await;
         }
         let (tool, root) = (&self.tool, self.root().display());
         Err(IdeError::unavailable(format!(
@@ -327,14 +332,14 @@ impl Tool {
         schema["description"] = param.description.into();
         self.metadata.input_schema["properties"][param.name] = schema;
         if param.required {
-            self.metadata.input_schema["required"].as_array_mut().unwrap().push(param.name.into());
+            self.metadata.input_schema["required"].as_array_mut().expect("made as an array").push(param.name.into());
         }
         self
     }
     pub fn schema_param(mut self, name: &'static str, required: bool, schema: Value) -> Self {
         self.metadata.input_schema["properties"][name] = schema;
         if required {
-            self.metadata.input_schema["required"].as_array_mut().unwrap().push(name.into());
+            self.metadata.input_schema["required"].as_array_mut().expect("made as an array").push(name.into());
         }
         self
     }

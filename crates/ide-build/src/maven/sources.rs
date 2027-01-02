@@ -188,14 +188,17 @@ fn resolve_attachment(
     // The newest `maven-dependency-plugin` the project's Maven can load (#8114).
     let plugin = format!(
         "org.apache.maven.plugins:maven-dependency-plugin:{}",
-        super::pinned_plugin("maven-dependency-plugin", super::maven_version(&project.command))
+        crate::maven::goals::pinned_plugin(
+            "maven-dependency-plugin",
+            crate::maven::version::maven_version(&project.command)
+        )
     );
     let stage = if let Some(binary) = stale {
         // Keep the existing attachment readable while Maven resolves the timestamped snapshot.
         // Disable Resolver's in-place copy to the base -SNAPSHOT filename.
         let stage = tempfile::Builder::new()
             .prefix(&format!(".openidea-{classifier}-"))
-            .tempdir_in(attachment.parent().unwrap())?;
+            .tempdir_in(attachment.parent().unwrap_or(root))?;
         args.extend([
             "-U".into(),
             "-Daether.artifactResolver.snapshotNormalization=false".into(),
@@ -214,7 +217,7 @@ fn resolve_attachment(
         return Err(IdeError::cancelled());
     }
     if let Some((stage, binary)) = stage {
-        let resolved = stage.path().join(attachment.file_name().unwrap());
+        let resolved = stage.path().join(attachment.file_name().unwrap_or_default());
         if output.success && resolved.is_file() {
             let current = binary_of_attachment(attachment, classifier).and_then(|p| stale_binary(&p, attachment));
             return replace_stale_attachment(attachment, &resolved, binary, current, cancel);
@@ -394,7 +397,7 @@ mod tests {
 
     #[test]
     fn selects_existing_snapshot_attachments_from_the_resolved_tree() {
-        use crate::maven::{MavenDependency, Omission};
+        use crate::maven::model::{MavenDependency, Omission};
 
         let repo = tempfile::tempdir().unwrap();
         let dependency = |name: &str, version: &str, cached: bool| {

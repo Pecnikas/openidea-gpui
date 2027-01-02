@@ -1,8 +1,161 @@
 # Changelog
 
-Each release's section here becomes its notes on the GitHub Releases page (`.github/workflows/release.yml` takes the section whose heading names the tag's version). Versions are those of `crates/ide-gpui/Cargo.toml`.
+Each release's section here becomes its notes on the GitHub Releases page (`.github/workflows/release.yml` takes the section whose heading names the tag's version). Versions are those of the workspace in `Cargo.toml`.
 
 ## [Unreleased]
+
+## [0.5.0] - 2027-01-02
+
+Configuration files without language servers, and toolkits for the libraries Kotlin, Go and Rust projects are built on.
+
+This version has no plugins: installed ones are not loaded, and the Plugins page and the marketplace are gone for now. Their files stay on disk. Import IntelliJ Theme still works, also for themes you imported before.
+
+### Configuration files
+
+- JSON, YAML, TOML, XML, Protocol Buffers, Dockerfiles, Makefiles, `.env`, INI and `.properties` files no longer need a language server. The IDE reports their errors, completes keys and values from JSON Schemas, DTDs, XSDs and imports, and formats JSON, TOML and XML. Nothing of this is loaded before the first such file is opened.
+- Dockerfiles: errors by BuildKit's rules, completion of instructions, flags, stages, variables and paths, rename and quick fixes. `COPY` and `ADD` warn about a file that is missing or left out by `.dockerignore`, with a jump to the rule. Advice is an inspection of its own and follows `# check=skip=`.
+- Docker Compose: unknown services, networks and volumes, cycles, taken ports and missing files, links to the stages and arguments of the Dockerfile, variables from `.env`.
+- Renaming a stage of a Dockerfile also changes `target` in the Compose files that build it, and the other way round.
+- `.gitignore`, `.dockerignore` and CODEOWNERS: rules that have no effect, completion of paths, and the files a rule matches.
+- CODEOWNERS: GitLab's `!` exclusions, sections and roles are understood, and owners who are never asked because of them are marked.
+- GitLab CI: stages, jobs, templates and `!reference`s that the pipeline does not have are marked, as are `needs` and `extends` that go in circles. Names that an include from elsewhere can bring are left alone.
+- GitHub Actions: a local action or reusable workflow that is not in the repository and unknown properties of contexts (`github.repositry`, `needs.build.outputs.x`) are marked. Alt+Enter offers the closest name.
+- `.env`, CODEOWNERS, ignore files and `requirements.txt` are highlighted.
+- JSON Lines (`.jsonl`, `.ndjson`): every line is checked as a document of its own, also in files too large to edit, up to the first 100 MB (20 MB with a schema). Keys complete from other records, and hovering over a brace lays the record out.
+- HOCON: `application.conf`, its variants for environments, `reference.conf` and includes are read as one configuration. `${path}` leads to the key in every layer, unknown substitutions are marked, and the hover shows the value of each layer with passwords and tokens hidden.
+- nginx and systemd: misplaced and misspelled directives and keys, descriptions, and links from `proxy_pass` to its `upstream`, through includes and between units.
+- justfiles: highlighting, Structure, errors, completion and navigation with `import` and `mod`. A recipe runs from its icon in the editor.
+- GraphQL: the schema is built from all files of the project, and operations are checked against it. GraphQL Config files are read.
+- Markdown: links to files, folders, pictures, headings and labels are checked and completed, a link shows what it leads to, and renaming a heading changes the links to it across the project. `[[…]]` work in folders with an Obsidian, marksman or markdown-oxide configuration.
+- `requirements.txt`: errors in package lines, repeated packages, and versions that conflict with the files of `-r` and `-c`.
+
+### Kotlin
+
+- Ktor: routes in Endpoints and Search Everywhere, also those declared in `Route` extension functions, in wrappers of your own and with constants. Icons beside them make a request, find clients and copy the URL. Find Clients lists the calls of Ktor's HTTP client.
+- Ktor: Go to Declaration opens the `application.conf` key that Kotlin code reads and the functions listed in `ktor.application.modules`, and Find Usages on a key lists the code that reads it. A client's URL leads to its route and WireMock stubs, and a stub's URL to the calls it answers, for Feign, `RestTemplate`, `WebClient` and `RestClient` too.
+- jOOQ: SQL in jOOQ and JDBC calls is highlighted, completed and checked against the database schema. Regenerate jOOQ Sources runs the Gradle task. Related Symbol on a table or column opens the Flyway migrations that made or changed it, and shows it in the Database tool window when a connected data source has it.
+- jOOQ: a banner tells when the generated classes are behind the Flyway migrations, names the tables and columns that differ and offers to regenerate them.
+- Koin: Related Symbol goes from a request (`by inject()`, `get()`, `koinViewModel()`) to its definitions, and from a definition to the places that ask for it.
+- Koin and gRPC: icons lead from a definition to the places that ask for it and back, and from an `rpc` in a `.proto` file to the Kotlin method that serves it and back.
+- Ktor: the whole path of a route stands beside its line and in Structure. A parameter that the path does not have is marked, and Alt+Enter mends it.
+- Kotlin has the colours of IntelliJ IDEA at once, without a language server: the calls of the DSLs of Ktor, Koin and Gradle, extensions, properties, named arguments, type parameters, labels and annotations. The parameters in a route's path stand out, and calls of `suspend` functions have a colour of their own.
+- Coroutines: lines that call `suspend` functions have an icon. Exceptions thrown inside an Arrow `either` or `Raise` scope are marked.
+- New inspections: blocking calls in coroutines, with a fix that turns `Thread.sleep` into `delay`; `Either` results dropped in an Arrow Raise scope, with a fix that adds `.bind()`; secrets in string literals, off by default.
+- Gradle version catalogs: `libs.…` completes in build scripts, and newer versions of the plugins are offered. They are looked up in the repositories of `pluginManagement`, else on the Gradle Plugin Portal, in trusted projects only.
+- detekt 2 runs the rules that need types once the project's classpath is known, and loads rule jars of your own.
+- Tests named in backticks and tests in nested classes, Java's `@Nested` too, run from the editor, and Rerun Failed Tests runs them one by one.
+- JSON to Kotlin Data Class… makes `@Serializable` classes from a sample. New live templates: `runt`, `coev`, `cover`, `scls`, `kser`, and for Ktor and Koin `ktroute`, `ktget`, `ktpost`, `ktplugin`, `ktclient`, `kmodule`, `ksingle`.
+
+### Go
+
+- SQL in strings is highlighted without a `language=` comment, also when it is joined from constants, for `database/sql`, pgx, sqlx, go-jet and squirrel. Tables, columns and aliases complete from the connected data source; an unresolved one is a warning.
+- go-jet: Regenerate go-jet Code… runs the module's generator on a PostgreSQL data source, and the password stays out of the command. Generated code that no longer fits the connected database is a warning. Show Table in Database opens the table or column of `table.Book.Title`.
+- go-jet: a column name in `.AS("…")` that no `db` tag of the result struct has is a warning.
+- Related Symbol goes from an `rpc` in a `.proto` file to the Go method that serves it, and from an interface to its gomock or mockery mock, and back.
+- templ: `.templ` files have highlighting, Structure and the templ language server.
+- Formats, JSON, regular expressions, struct tags and routes are highlighted in Go strings, and the commands of goose and dbmate in SQL migrations.
+
+### Rust
+
+- Axum: routes in Endpoints and Search Everywhere with their whole paths, across modules and crates, and an icon that makes a request. Routes that would stop the program at its start are errors while you type.
+- Axum: Related Symbol goes from a route to its handler and back. A path with more parameters than the handler's `Path<…>` takes is marked.
+- Tokio: calls that block a thread of the runtime are marked in async code, with quick fixes.
+- Diesel: `table!` macros are compared with the connected database and struct fields with the macro. Run configurations for the CLI, New Diesel Migration.
+- GPUI: a run configuration with hot reload.
+- SQL in strings of sqlx, Diesel's `sql_query` and the query calls of database clients is highlighted without a comment. With a connected database, tables and columns complete and unknown ones are marked.
+- sqlx: a struct with `FromRow` is marked when the query does not return a column it needs. No database is needed for this.
+- Packages with `console-subscriber` have run configurations for tokio-console.
+- Tools › Check Cargo Dependencies runs those of cargo-audit, cargo-deny and cargo-machete that are installed.
+- Keywords, attributes, lifetimes, macros, format strings and documentation comments have their colours before rust-analyzer answers.
+- Alt+Enter on a lint of clippy or rustc suppresses it or opens its documentation. Inlay hints, the linter's arguments and the test runner have settings.
+- Alt+Enter on a lint also sets its level in `Cargo.toml` for the package or the workspace, or the limit it checks in `clippy.toml`.
+- Run configurations for examples and benchmarks. Those of cargo-nextest have its profile, retries and filter.
+- Expand Macros in File and Expand Macros in Module show the code that `cargo expand` makes, in a tab of its own.
+- A test builds and debugs only the target of its file.
+
+### Python
+
+- Debugger: NumPy arrays, PyTorch tensors, pandas and polars tables show their shape, type and device beside the value. View as Table opens them in a tab with slices and pages, which follows the program as it runs.
+- FastAPI, Flask, Starlette and Django routes have an icon that makes a request and finds the calls that reach the route, tests included. A request for FastAPI has the fields of the Pydantic model. WebSocket routes, `add_api_route`, `Route` and `Mount` are listed.
+- Go to Declaration on the path in `client.get("/items/1")` opens the route that answers it. A path parameter that a FastAPI function does not take is a warning with a fix.
+- pytest: registered markers complete, and Add fixture types writes the types of fixtures into a test's parameters with the imports they need.
+- Apps are also found in `api.py`, `app/app.py`, `app/api.py` and the `entrypoint` of `[tool.fastapi]`.
+
+### Build files and dependencies
+
+- Gradle scripts, TOML and `requirements.txt` have the colours of IntelliJ IDEA without a language server. The group, name and version of a dependency are told apart inside one string, as are the scope of an npm package and the owner of a Go module.
+- `package.json`, `requirements.txt`, `pyproject.toml` and `go.mod`: newer versions and the descriptions of packages.
+- Icons run the targets of `Cargo.toml` and the scripts of `pyproject.toml`, `package.json`, Gradle and Vite.
+- Go to Declaration on `project(":core")` opens the module's build script, and on an alias of a version catalog shows where it is used.
+
+### Agents
+
+- `get_file_problems` and `check_files` also report what the IDE finds without a language server, undefined names in GitLab CI and GitHub Actions among them, and check JSON Lines of any size. `check_files` says `tooLarge` for other files that are too long to be checked.
+
+### Editor
+
+- Java, Python, JavaScript, TypeScript, HTML, XML, CSS, YAML, TOML, Markdown, SQL and shell scripts have the colours of IntelliJ IDEA's Islands themes, with brighter values in YAML and TOML, commands and variables in shell scripts and fields in Python. Go has them in Islands Light.
+- `.properties` files are highlighted. Keywords of Islands Dark for red-green vision are lighter and easier to read.
+
+### Changed
+
+- java-analyzer is no longer offered as a second Java server. Eclipse JDT LS serves Java, also where the settings had turned it off in favour of java-analyzer; a notification says so. Completion, hover and warnings for Spring Boot keys in `application*.yml` and `bootstrap*.yml` came from java-analyzer and are gone. Go to Definition and Find Usages on these keys stay.
+- These language servers are off by default, as the IDE does their work: vscode-json-language-server, yaml-language-server, taplo, lemminx, buf, dockerfile-language-server, graphql-lsp, marksman and markdown-oxide. Turn them back on in Settings › Languages & Frameworks › Language Servers. One that your settings already name stays on.
+- Validation against a whole XSD, buf's style rules and warnings about unknown YAML tags need those servers. GraphQL inside TypeScript and other languages needs graphql-lsp.
+- `application.conf`, `reference.conf`, nginx's files and systemd units are no longer INI. Other `.conf` files are told apart by their content; File Types in the settings wins.
+- A full check with detekt 2 takes about twice as long and may find what an older baseline lacks. `@TestInstance` alone no longer makes a class a test.
+- Requests generated from Ktor routes use the port and root path of `application.conf`, not always port 8080. A string in Kotlin or Java that leads somewhere is a link as a whole, not one word of it.
+- Go to Implementation(s) in a `.proto` file leads to the Go method.
+- gopls no longer colours strings in Go. `// language=text` keeps a string plain.
+- Unity: Play, Pause, Step, Refresh Unity Assets and the action that adds the OpenIDEA package are gone for now. That package does not accept this app as Unity's script editor, so they could not connect. Tests, the Console, Recompile Scripts and debugging do not need it.
+
+### Security
+
+- In Restricted Mode a project can no longer start an agent when its commands are listed or an imported conversation is opened, have a program run for a new project, or use spelling dictionaries and CMake presets from outside its folder.
+- A saved FTP password goes only to the host, port and user it was entered for. After the update it is asked for once more.
+- The sign-in request to the web server has a size limit, and the links in an unpacked zip are checked together.
+- The log hides passwords and tokens in the forms they usually have, also in the output of other programs. Look through it before you share it: a value on a line of its own is not recognised.
+
+### Fixed
+
+- Settings, bookmarks, change lists and recent projects: a file that is damaged or was written by a newer version is kept as a copy, and the IDE says so. It was overwritten in silence.
+- Stop ends only what the IDE started. In a container it could end another program of this computer, and for Android the build of another window.
+- Undo right after a rename or refactoring brings back every file. Undo in the Project tree takes back a whole move.
+- Actions that failed in silence say why, and a repository that Git could not read no longer looks like one without changes.
+- Code in packages named `build`, `out`, `target`, `dist` or `bin` is seen by search, rename and the debugger.
+- Remote development: Find Usages, inspections, agents, databases, HTTP requests, Save As, Diesel migrations and pictures attached to a message use the files of the project's machine. Save As leaves a file alone that somebody made meanwhile. What an agent may do in new tasks is remembered for each machine.
+- Agents: correct patches were refused or went into the wrong file, and settings that Copilot refuses are reported.
+- Java: no full rebuild without need, and Gradle finds the JDKs that Debian and Ubuntu install.
+- The code font of the settings is used in every view.
+- No more crashes at an unclosed cron expression, wide characters in routes and damaged files.
+- The Python profiler no longer swaps the numbers of calls with new versions of yappi.
+- Remote development: a file with unsaved text can be saved after the connection was lost and restored.
+- Extract Method in Java renames the new method, not the type of a parameter.
+- Go to File closes Search Everywhere, and the other way round.
+- `go run`, `go generate` and `go mod` no longer open an empty test tree.
+- Single-line imports stay folded when the file is parsed again.
+- Icons in the gutter also appear in files that were open before the project was trusted.
+- Errors of `make -j` with clang no longer open the file of the same name in another folder when the output of several folders is mixed.
+- Windows: the app has its own icon in Explorer, the taskbar, Alt+Tab and Task Manager, its file properties show the version, and its windows share one taskbar button.
+- Running a Python file through MCP no longer starts the project's entry point instead. Run Context Configuration works in scripts without a `__main__` block, and a script no longer opens an empty test tree.
+- pytest: fixtures of plugins and of nested classes complete and lead to their definition. Rerun Failed Tests no longer runs a whole folder again.
+- The environment Poetry keeps in its cache is used without choosing it by hand.
+- Kotlin: a construct the highlighter does not know, such as `[]` as a default value, no longer leaves the rest of the file without colours and Structure.
+- Figures of matplotlib that the IDE missed while a program ran are in Plots when it ends.
+- Rust: a derive or an attribute macro taken from the completion list comes without `()`.
+- Rust: Inline on a function adds the brackets that keep the value the same. Blocking calls are no longer marked in tests, examples and builders.
+- Rerunning a debug session no longer asks whether to stop the program that is just ending.
+- MCP tools wait for a window that is still opening its project, instead of finding nothing in it.
+- Java annotations and Python decorators keep their colour once the language server answers.
+
+### Known issues
+
+- Windows and macOS were tried mostly by automatic tests. Please report what you find.
+- Windows: opening the app a second time starts a second process.
+- The builds are not signed by Apple or Microsoft, so both systems warn at the first start. The notes under Install say what to do.
+- Spell checking has settings but does not run yet.
+- Remote development: a run configuration for Cargo takes its features and profile from this computer, and Check Cargo Dependencies, the Rust Console and New Rust Module look for the project here.
+- In 0.4.0 and older the plugin marketplace is empty once this version is the latest. Plugins that are installed there keep working.
 
 ## [0.4.0] - 2026-12-31
 
@@ -472,7 +625,8 @@ Tracked in a matrix of 171 rows, each one a visible element or behaviour of the 
 
 Based on OpenIDEA by l0ng-ai (Apache-2.0), built on GPUI from Zed and gpui-component by Longbridge (both Apache-2.0). Not affiliated with or endorsed by the OpenIDEA authors. See NOTICE and THIRD_PARTY_LICENSES.md.
 
-[Unreleased]: https://github.com/Pecnikas/openidea-gpui/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Pecnikas/openidea-gpui/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.2.0

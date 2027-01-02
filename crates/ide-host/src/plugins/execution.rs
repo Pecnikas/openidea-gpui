@@ -31,6 +31,9 @@ pub(super) enum OperationKind {
     Terminal { key: String, command: ide_plugin::ProcessCommand },
 }
 
+/// How long a plugin may take to answer a button of its content tab; the action is forgotten after that.
+pub const CONTENT_ANSWER_LIMIT: Duration = Duration::from_secs(15);
+
 const MAX_RUN_OUTPUT_CHUNK_BYTES: usize = 16 * 1024;
 const MAX_PENDING_RUN_OUTPUT_CHUNKS: usize = 64;
 
@@ -255,7 +258,7 @@ impl PluginHost {
             if !operations.get(id).is_some_and(|op| op.client == client) {
                 return false;
             }
-            operations.remove(id).unwrap()
+            operations.remove(id).expect("found above under this lock")
         };
         let event = match operation.kind {
             OperationKind::Run { config, .. } => {
@@ -289,7 +292,7 @@ impl PluginHost {
         validate_label(&action.request_id, 128).map_err(|e| IdeError::invalid(e.to_string()))?;
         drop(tabs);
         let mut pending = self.shared.content_requests.lock();
-        pending.retain(|_, (_, created)| created.elapsed() < Duration::from_secs(15));
+        pending.retain(|_, (_, created)| created.elapsed() < CONTENT_ANSWER_LIMIT);
         if pending.keys().filter(|(p, w, _)| p == plugin && w == client).count() >= 32 {
             return Err(IdeError::invalid("too many pending content actions"));
         }
@@ -334,9 +337,9 @@ pub(super) fn configurations_declaration(
         ide_extension::check_relative(std::path::Path::new(file), "files")?;
     }
     Ok(ide_extension::UiDecl::new(
-        serde_json::to_string(&decl.files).unwrap(),
+        serde_json::to_string(&decl.files).map_err(|e| e.to_string())?,
         "Run configurations",
-        serde_json::to_value(decl).unwrap(),
+        serde_json::to_value(decl).map_err(|e| e.to_string())?,
     ))
 }
 
@@ -402,7 +405,7 @@ impl PluginHost {
 
     /// Populates `plugin`'s dynamic run configurations for `root` once if the cache is empty,
     /// so `run.start` / `run.start-with-options` inside a subsequent plugin call resolves them
-    /// without needing a prior frontend listing or re-entering the plugin's actor thread.
+    /// without needing a prior listing by the window or re-entering the plugin's actor thread.
     pub(crate) fn ensure_run_configurations_cached(&self, plugin: &str, root: &std::path::Path) {
         if self.ui.items("runConfigurations", Some(plugin)).is_empty() {
             return;
@@ -417,7 +420,10 @@ impl PluginHost {
         let project = root.to_path_buf();
         let invocation = ide_plugin::Invocation { workspace_root: Some(project.clone()), ..Default::default() };
         let result = self.code_call(plugin, invocation, "run-configurations", |rt, ctx| {
-            rt.run_configurations(ctx.workspace_root.unwrap().to_string_lossy().into_owned(), Duration::from_secs(2))
+            rt.run_configurations(
+                ctx.workspace_root.expect("set above").to_string_lossy().into_owned(),
+                Duration::from_secs(2),
+            )
         });
         let Ok(items) = result else { return };
         if let Err(error) = validate_configurations(root, &items) {
@@ -870,7 +876,7 @@ fn parse_plugin_stop_command(line: &str) -> IdeResult<(String, Vec<String>)> {
                     if let Some(&next) = chars.peek()
                         && matches!(next, '"' | '\\')
                     {
-                        current.push(chars.next().unwrap());
+                        current.push(chars.next().expect("peeked"));
                     } else {
                         current.push('\\');
                     }

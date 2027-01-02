@@ -5,13 +5,14 @@
 //! Regular agent nouns of known words (`checkpointer`) pass everywhere; in
 //! identifiers so do closed compounds of known words (`codebase`).
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod generated;
 mod words;
 
 use ide_core::{Pos, Range};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -44,7 +45,7 @@ pub struct Region {
 
 /// What a typo is part of: correcting one in `Code` (a declared name) must
 /// rename the symbol; the others may replace the word in place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TypoContext {
     Code,
@@ -65,7 +66,7 @@ impl From<RegionKind> for TypoContext {
 }
 
 /// A misspelt word.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Typo {
     /// UTF-16 range of the word.
     pub range: Range,
@@ -75,7 +76,7 @@ pub struct Typo {
 
 /// The Typo inspection's options (IDEA's "Process code / literals / comments");
 /// plain text and Markdown are always checked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SpellScope {
     pub code: bool,
@@ -220,6 +221,9 @@ impl CustomDictionary {
     }
 }
 
+/// Largest dictionary file that is read.
+pub const MAX_DICTIONARY_BYTES: u64 = 64 << 20;
+
 /// The `.aff` next to a Hunspell `.dic` (`de_DE.dic` → `de_DE.aff`), if there is one.
 pub fn affix_file(path: &Path) -> Option<PathBuf> {
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dic")) {
@@ -244,7 +248,9 @@ fn dictionary_file(path: &Path) -> Arc<CustomDictionary> {
         return dict.clone();
     }
     let read = |p: &Path| {
-        std::fs::read_to_string(p).map_err(|e| tracing::debug!("custom dictionary {}: {e}", p.display())).ok()
+        ide_core::bounded::read_regular(p, MAX_DICTIONARY_BYTES)
+            .map_err(|e| tracing::debug!("custom dictionary {}: {e}", p.display()))
+            .ok()
     };
     let text = read(path).unwrap_or_default();
     let hunspell = aff.as_deref().and_then(read).and_then(|aff| {

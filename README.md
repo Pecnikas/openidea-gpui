@@ -35,7 +35,7 @@
 - **Git**: commit by hunk, log, branches, interactive rebase, three-way merge, shelf, blame, GitHub and GitLab reviews
 - **Built-in tools**: terminal, database client, HTTP client, Docker, notebooks, SSH deployment
 - **AI agents**: coding agents with approvals and reviewable diffs, plus an MCP server that lets them use the IDE
-- **Yours to shape**: light and dark themes, a configurable keymap, WebAssembly plugins
+- **Yours to shape**: light and dark themes and a configurable keymap
 
 **Languages with run, test and debug support:** Rust, Go, Java, Kotlin, Python, TypeScript, JavaScript, C, C++, Swift and Ruby.
 
@@ -67,10 +67,9 @@ cargo run --release -p ide-gpui
 ## Documentation
 
 - [App reference](crates/ide-gpui/README.md): data folders, environment variables, command line
-- [Plugins](plugins/README.md) and [themes](plugins/themes.md)
 - [Packages and releases](packaging/README.md)
 - [Contributing](CONTRIBUTING.md)
 
 ## License
 
-[Apache 2.0](LICENSE). A fork of [OpenIDEA](https://github.com/l0ng-ai/openidea), built with [GPUI](https://www.gpui.rs) and [gpui-component](https://github.com/longbridge/gpui-component). Independent of the OpenIDEA project and of JetBrains; see [NOTICE](NOTICE) and [third-party licenses](THIRD_PARTY_LICENSES.md).
+[Apache 2.0](LICENSE). Began as a fork of [OpenIDEA](https://github.com/l0ng-ai/openidea) in December 2026 and is developed independently since; built with [GPUI](https://www.gpui.rs) and [gpui-component](https://github.com/longbridge/gpui-component). Not affiliated with the OpenIDEA project or with JetBrains; see [NOTICE](NOTICE) and [third-party licenses](THIRD_PARTY_LICENSES.md).

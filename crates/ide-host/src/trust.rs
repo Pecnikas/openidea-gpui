@@ -3,10 +3,9 @@ use crate::catalogue::TrustClass;
 use ide_core::{IdeError, IdeResult};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrustDecisions {
     pub projects: Vec<PathBuf>,
@@ -247,13 +246,24 @@ fn project_folder(path: &Path) -> IdeResult<PathBuf> {
     })
 }
 
-fn persist<T: Serialize>(file: &Path, state: &T) -> IdeResult<()> {
+fn persist<T: Serialize + serde::de::DeserializeOwned>(file: &Path, state: &T) -> IdeResult<()> {
     if let Some(parent) = file.parent() {
         std::fs::create_dir_all(parent)?;
     }
     let bytes = serde_json::to_vec_pretty(state).map_err(|e| IdeError::internal(e.to_string()))?;
+    ide_core::user_file::keep_damaged::<T>(file)?;
     ide_vfs::write_atomic(file, &bytes)?;
     Ok(())
+}
+
+/// What the user approved on this machine; nothing when the file cannot be read, so it is asked again.
+fn load_approvals(file: &Path) -> std::collections::BTreeSet<String> {
+    ide_core::user_file::read_json(file)
+        .unwrap_or_else(|e| {
+            tracing::warn!("approvals: {}", e.message);
+            None
+        })
+        .unwrap_or_default()
 }
 
 type McpServers = std::collections::BTreeMap<String, ide_core::settings::AgentMcpServer>;
@@ -270,7 +280,7 @@ pub struct McpServerApprovals {
 impl McpServerApprovals {
     pub fn load(data: &Path) -> Self {
         let file = data.join("mcp-server-approvals.json");
-        let approved = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let approved = load_approvals(&file);
         Self { file, approved: Mutex::new(approved) }
     }
 
@@ -293,11 +303,7 @@ impl McpServerApprovals {
         }
         let mut next = approved.clone();
         next.insert(fingerprint);
-        if let Some(parent) = self.file.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        let bytes = serde_json::to_vec_pretty(&next).map_err(|e| IdeError::internal(e.to_string()))?;
-        ide_vfs::write_atomic(&self.file, &bytes)?;
+        persist(&self.file, &next)?;
         *approved = next;
         Ok(())
     }
@@ -322,7 +328,7 @@ pub struct PluginCapabilityApprovals {
 impl PluginCapabilityApprovals {
     pub fn load(data: &Path) -> Self {
         let file = data.join("agent-plugin-approvals.json");
-        let approved = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let approved = load_approvals(&file);
         Self { file, approved: Mutex::new(approved) }
     }
 
@@ -380,6 +386,7 @@ impl crate::Host {
                 // Reconfigure running LSP servers when an attached member or external content
                 // root's trust may have flipped so servers switch between project and bundled SDKs.
                 if member_trust_changed || roots.iter().any(|r| r != &project.root) {
+                    project.formats.reconfigure();
                     project.lsp.reconfigure().await;
                 }
                 continue;
@@ -465,6 +472,7 @@ impl crate::Host {
                     self.debugger.stop_key(&window).await;
                 }
             }
+            project.formats.reconfigure();
             project.lsp.reconfigure().await;
             crate::ops::sdk::container_python::ensure(self, &project);
             project.sink.emit(ide_core::IdeEvent::ProjectTrustChanged { root: project.root.clone().into(), trusted });
@@ -490,7 +498,7 @@ impl crate::Host {
     }
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrustStatus {
     pub root: ide_core::IpcPath,
@@ -509,6 +517,21 @@ impl TrustStore {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn damaged_approvals_approve_nothing_and_are_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("agent-plugin-approvals.json");
+        std::fs::write(&file, "[\"a\", ").unwrap();
+        let approvals = super::PluginCapabilityApprovals::load(tmp.path());
+        assert!(approvals.snapshot().is_empty());
+        approvals.approve("b".into()).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("agent-plugin-approvals.json.damaged")).unwrap(),
+            "[\"a\", "
+        );
+        assert_eq!(super::PluginCapabilityApprovals::load(tmp.path()).snapshot().len(), 1);
+    }
 
     #[test]
     fn a_project_stays_decided_while_its_decision_changes() {

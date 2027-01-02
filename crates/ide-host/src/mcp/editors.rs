@@ -1,11 +1,18 @@
 use super::page::{OFFSET, Page};
+use super::reports::Reports;
 use super::search::{PathScope, paths_param};
 use super::tool::{Call, Output, Param, ParamType, Tool};
-use ide_core::{Diagnostic, IdeResult, Severity};
+use crate::formats::{Check, CheckedText};
+use ide_core::{Diagnostic, IdeError, IdeResult, Severity};
 use serde_json::{Map, Value, json};
+use std::time::Duration;
 
 /// Problems `get_project_problems` lists by default.
 const PROBLEMS_LIMIT: usize = 100;
+/// How long `get_file_problems` waits for the IDE's own check, which may load a schema.
+const OWN_CHECK_LIMIT: Duration = Duration::from_secs(20);
+/// How long a tool waits for the first report of a window that just opened.
+const FIRST_REPORT_LIMIT: Duration = Duration::from_secs(5);
 
 pub fn tools() -> Vec<Tool> {
     vec![
@@ -29,6 +36,9 @@ Selected text is limited to 65536 UTF-16 units.",
             "get_file_problems",
             "Returns the problems for a file as reported by the IDE's Problems view, including language servers
 and inspections after profile filtering. This reflects what the Problems view shows, rather than a fresh analysis.
+Configuration files and Markdown, which the IDE checks without a language server, are checked now, also when they are
+not open; `incomplete` is true when that check did not finish in time, `tooLarge` when the file is too long for it,
+and `checkedLines` tells how many lines of a JSON Lines file were checked when it was not all of them.
 Lines and UTF-16 columns are 1-based.",
             file_problems,
         )
@@ -41,7 +51,8 @@ Lines and UTF-16 columns are 1-based.",
         Tool::new(
             "get_project_problems",
             "Returns the project's problems as reported by the IDE's Problems view, including language servers
-and inspections after profile filtering. This reflects what the Problems view shows, rather than a fresh analysis.
+and inspections after profile filtering. This reflects what the Problems view shows, rather than a fresh analysis:
+many checks only cover files open in the editor, so use check_files for the files you changed.
 Lines and UTF-16 columns are 1-based.",
             project_problems,
         )
@@ -53,15 +64,40 @@ Lines and UTF-16 columns are 1-based.",
 }
 
 /// [`Call::needs_window`] for the Problems view, which `check_files` stands in for.
-fn problems_reported_by_a_window(call: &Call) -> IdeResult<()> {
-    call.needs_window().map_err(|mut error| {
+async fn problems_reported_by_a_window(call: &Call) -> IdeResult<()> {
+    let reported = match call.needs_window().await {
+        Ok(()) => first_report(call, "problems", Reports::problems_reported).await,
+        refused => refused,
+    };
+    reported.map_err(|mut error| {
         error.message.push_str(" Or use check_files for diagnostics.");
         error
     })
 }
 
+/// Waits for what a window that just opened tells soon after: until then an empty snapshot means
+/// "not known", not "none".
+async fn first_report(call: &Call, what: &str, reported: fn(&Reports, &str) -> bool) -> IdeResult<()> {
+    let deadline = tokio::time::Instant::now() + FIRST_REPORT_LIMIT;
+    // A window that stopped answering (its remote client left) tells nothing more.
+    while call.has_window() && !reported(&call.host.mcp_reports, call.window()) {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(IdeError::unavailable(format!(
+                "the window of {} has not reported its {what} yet; retry in a few seconds.",
+                call.root().display()
+            )));
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_millis(25)) => {}
+            _ = call.cancel.cancelled() => return Err(IdeError::cancelled()),
+        }
+    }
+    Ok(())
+}
+
 async fn open_editors(call: Call) -> IdeResult<Output> {
-    call.needs_window()?;
+    call.needs_window().await?;
+    first_report(&call, "open editors", Reports::editors_reported).await?;
     let paths = PathScope::of(&call)?;
     let windows = call.host.mcp_windows(call.window_root());
     let open = call.host.mcp_reports.editors(&windows);
@@ -73,7 +109,8 @@ async fn open_editors(call: Call) -> IdeResult<Output> {
 }
 
 async fn current_file(call: Call) -> IdeResult<Output> {
-    call.needs_window()?;
+    call.needs_window().await?;
+    first_report(&call, "open editors", Reports::editors_reported).await?;
     let editor = call.host.mcp_reports.current(call.window());
     Output::json(match editor {
         None => json!({}),
@@ -87,33 +124,99 @@ async fn current_file(call: Call) -> IdeResult<Output> {
     })
 }
 
-pub(super) fn problem(d: Diagnostic, text: &str) -> Value {
+/// The problems in `text` as the tools list them.
+pub(super) fn problems(items: impl IntoIterator<Item = Diagnostic>, text: &CheckedText) -> Vec<Value> {
+    let whole: Vec<&str> = match text {
+        CheckedText::Whole(text) => text.lines().collect(),
+        CheckedText::Lines(_) => Vec::new(),
+    };
+    let line = |d: &Diagnostic| match text {
+        CheckedText::Whole(_) => whole.get(d.range.start.line as usize).copied(),
+        CheckedText::Lines(lines) => lines.get(&d.range.start.line).map(String::as_str),
+    };
+    items.into_iter().map(|d| (line(&d).unwrap_or_default(), d)).map(|(line, d)| problem(d, line)).collect()
+}
+
+fn problem(d: Diagnostic, line: &str) -> Value {
+    let col = d.range.start.col as usize;
+    let line = super::search::snippet(line, col, col);
     json!({
         "severity": d.severity, "description": d.message,
-        "lineContent": text.lines().nth(d.range.start.line as usize).unwrap_or_default(),
+        "lineContent": line,
         "line": d.range.start.line + 1, "column": d.range.start.col + 1, "source": d.source, "code": d.code,
     })
 }
 
 async fn file_problems(call: Call) -> IdeResult<Output> {
-    problems_reported_by_a_window(&call)?;
+    problems_reported_by_a_window(&call).await?;
     let path = call.resolve_readable(&call.str("filePath")?).await?;
     let errors_only = call.flag("errorsOnly", true)?;
     let files = call.host.mcp_reports.problems(&call.host.mcp_windows(call.window_root()));
+    let mut items: Vec<Diagnostic> = files.into_iter().filter(|f| f.path.0 == path).flat_map(|f| f.items).collect();
+    // The file watcher's reload of a change made outside the IDE may not have run.
     let (project, file) = (call.project.clone(), path.clone());
-    let text = call.host.blocking(move || project.text_of(&file)).await.unwrap_or_default();
-    let errors: Vec<_> = files
-        .into_iter()
-        .filter(|f| f.path.0 == path)
-        .flat_map(|f| f.items)
-        .filter(|d| !errors_only || d.severity == Severity::Error)
-        .map(|d| problem(d, &text))
-        .collect();
-    Output::json(json!({"filePath": call.display(&path), "errors": errors}))
+    let sync = move || {
+        if project.documents.by_path(&file).is_some() {
+            project.documents.on_disk_changed(&[file]);
+        }
+        Ok(())
+    };
+    call.host.blocking(sync).await?;
+    let own = call.project.formats.check_file(&path, call.host.syntax(), OWN_CHECK_LIMIT, &call.cancel).await;
+    let too_large = own.as_ref().is_some_and(|own| own.too_large);
+    let checked_lines = own.as_ref().and_then(|own| own.checked_lines);
+    let incomplete = own.as_ref().is_some_and(|own| !own.finished && !own.too_large);
+    let text = match own {
+        Some(own) => {
+            if own.finished {
+                items = with_fresh(items, &own);
+            }
+            with_lines_of(&call, &path, own.text, &items)
+        }
+        None => {
+            let (project, file) = (call.project.clone(), path.clone());
+            CheckedText::Whole(call.host.blocking(move || project.text_of(&file)).await.unwrap_or_default())
+        }
+    };
+    let wanted = items.into_iter().filter(|d| !errors_only || d.severity == Severity::Error);
+    let errors = problems(wanted, &text);
+    let mut out = json!({"filePath": call.display(&path), "errors": errors});
+    if incomplete {
+        out["incomplete"] = true.into();
+    }
+    if let Some(lines) = checked_lines {
+        out["checkedLines"] = lines.into();
+    }
+    if too_large {
+        out["tooLarge"] = true.into();
+    }
+    Output::json(out)
+}
+
+/// `text` with the lines that only problems of others are in, a server's for one.
+fn with_lines_of(call: &Call, path: &std::path::Path, mut text: CheckedText, items: &[Diagnostic]) -> CheckedText {
+    let documents = &call.project.documents;
+    if let CheckedText::Lines(lines) = &mut text
+        && let Some(doc) = documents.by_path(path)
+    {
+        for line in items.iter().map(|d| d.range.start.line) {
+            lines.entry(line).or_insert_with(|| documents.line(doc, line).ok().flatten().unwrap_or_default());
+        }
+    }
+    text
+}
+
+/// What the window `reported`, with the problems of the IDE's own check as they are now: the window hears of them a
+/// little later, and only of files it shows.
+fn with_fresh(mut items: Vec<Diagnostic>, own: &Check) -> Vec<Diagnostic> {
+    items.retain(|d| !own.replaces(d));
+    items.extend(own.problems.iter().cloned());
+    items.sort_by_key(|d| (d.range.start, d.range.end));
+    items
 }
 
 async fn project_problems(call: Call) -> IdeResult<Output> {
-    problems_reported_by_a_window(&call)?;
+    problems_reported_by_a_window(&call).await?;
     let page = Page::of(&call, PROBLEMS_LIMIT)?;
     let errors_only = call.flag("errorsOnly", true)?;
     let paths = PathScope::of(&call)?;
@@ -131,7 +234,9 @@ async fn project_problems(call: Call) -> IdeResult<Output> {
     let mut files: Vec<Value> = Vec::new();
     for (path, problem) in page.take(problems, &mut out) {
         match files.last_mut() {
-            Some(file) if file["filePath"] == path.as_str() => file["problems"].as_array_mut().unwrap().push(problem),
+            Some(file) if file["filePath"] == path.as_str() => {
+                file["problems"].as_array_mut().expect("built as an array").push(problem)
+            }
             _ => files.push(json!({ "filePath": path, "problems": [problem] })),
         }
     }

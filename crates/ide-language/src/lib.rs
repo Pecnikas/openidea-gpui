@@ -4,9 +4,10 @@
 //! (embedded at build time). Tree-sitter gives zero-config outline, folding
 //! and symbol tags; LSP/DAP configs are consumed by `ide-lsp` / `ide-dap`.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 use ide_core::{LanguageId, Range, SymbolKind};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -14,18 +15,27 @@ use std::path::{Path, PathBuf};
 pub const COMPOSE_SCHEMA_URL: &str =
     "https://raw.githubusercontent.com/compose-spec/compose-go/v2.16.2/schema/compose-spec.json";
 
+pub mod conf;
 pub mod django;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod jinja;
+mod kotlin_dsl;
 mod markers;
 pub mod plugin_point;
 mod registry;
 pub mod shader_languages;
+pub mod sqlddl;
 mod syntax;
 pub mod ui_toolkit;
+pub use kotlin_dsl::{
+    GrpcService, KotlinLexeme, KotlinRole, KtorVersion, grpc_services, kotlin_lexemes, kotlin_paints, ktor_outline,
+};
 pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, project_spelling};
 pub use plugin_point::{PluginLanguages, ServerDecl, parse_server_declaration};
 pub use registry::{FileTypes, LanguageRegistry, NameClassifier, wildcard_match};
 pub use syntax::CsharpType;
+pub use syntax::insert_by_range;
 pub use syntax::moved;
 pub use syntax::{
     ActualStub, DeclShape, JavaCheck, JavaCheckOptions, JavaFinding, JavaFix, JavaRecursion, JavaString,
@@ -33,6 +43,10 @@ pub use syntax::{
     KotlinIntroduce, KotlinMember, KotlinParam, KotlinTypes, KotlinVariable, NewParam, kotlin_call_edits,
     kotlin_extract_interface, kotlin_extract_superclass, kotlin_fill_arguments, kotlin_introduce_parameter,
     kotlin_introduce_property, kotlin_literal_type,
+};
+pub use syntax::{
+    AllowSite, Declared, EmbeddedSql, Generic, JetResult, Quote, SQL_VALUE, declared_names, has_string_tokens,
+    rust_doc_code, rust_generics, sql_tokens, string_tokens,
 };
 pub use syntax::{
     CSS_CLASS, CSS_ID, CSS_VARIABLE, ClassBases, ConfigurationKey, ExternalFold, ExternalSymbol, ExternalSyntax,
@@ -43,9 +57,10 @@ pub use syntax::{
 };
 pub use syntax::{Change, Intention, IntentionStyle, markdown_table, markup};
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};
+pub use syntax::{DieselColumn, DieselModel, DieselTable};
 pub use syntax::{
     DocstringStyle, PYTHON_INSPECTIONS, PythonFile, PythonFix, PythonImport, PythonInspection, PythonMethod,
-    PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
+    PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of, python_imports,
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
 pub use syntax::{
@@ -53,7 +68,14 @@ pub use syntax::{
     RustInlined, RustStruct, StructLayout,
 };
 pub use syntax::{Finding, InspectionRule, findings_at};
-pub use syntax::{INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor, takes_language_comments};
+pub use syntax::{
+    INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor, mdx_without_jsx, takes_language_comments,
+};
+pub use syntax::{JooqName, JooqReference, JooqTable, is_jooq_table_class, jooq_table};
+pub use syntax::{
+    KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinParameter, KoinQualifier, KoinRequest, KoinType,
+    KoinUnit, KoinWanted, is_test_source, kotlin_top_level,
+};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
@@ -66,6 +88,7 @@ pub use syntax::{
 pub use syntax::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,
 };
+pub use syntax::{SqlxQuery, SqlxStruct};
 pub use syntax::{
     YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames, decode_uri_component, shape_yaml_outline,
 };
@@ -90,7 +113,7 @@ pub struct LanguageConfig {
     pub block_comment: Option<(String, String)>,
     #[serde(default)]
     pub indent: Option<IndentConfig>,
-    /// Name of the CodeMirror/Lezer language the UI should load for instant highlighting.
+    /// Name of the highlighter the UI falls back to for a language without a grammar.
     #[serde(default)]
     pub ui_mode: Option<String>,
     /// Modes replacing `ui_mode` in a framework's projects (Angular templates);
@@ -123,7 +146,7 @@ pub struct LanguageConfig {
 
 /// `[editing]` of a language definition: plain data for the editor's typing rules. It replaces the rules the editor
 /// has built in for the language.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EditingRules {
     /// A line whose code ends with one of these indents the next line (`{ ( [` always do).
@@ -180,7 +203,7 @@ impl EditingRules {
 /// `[rainbow-brackets]` of a language definition: node names of its editor (Lezer)
 /// grammar, so angle brackets are coloured only where the syntax tree says they
 /// delimit something, never in comparisons or shifts.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RainbowBracketNodes {
     /// Nodes spanning `<` … `>` whose delimiters pair up: type argument and parameter lists.
@@ -199,7 +222,7 @@ pub struct FormatterConfig {
     pub range: bool,
 }
 
-/// A CodeMirror mode for the files of a framework's projects.
+/// A `ui-mode` for the files of a framework's projects.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct FrameworkUiMode {
@@ -233,7 +256,7 @@ pub struct FrameworkFiles {
     pub stop_markers: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all(serialize = "camelCase", deserialize = "kebab-case"))]
 pub struct IndentConfig {
     // Plugin languages also round-trip through the desktop's JSON representation.
@@ -322,7 +345,7 @@ pub struct LanguageServerConfig {
     #[serde(default)]
     pub files: Vec<String>,
     /// What the server is used for (`completion`, `code-action`, `diagnostics`,
-    /// … `FEATURES` in `ide-lsp/src/caps.rs`); empty means everything. The other
+    /// … `FEATURES` in `ide-lsp/src/protocol/caps.rs`); empty means everything. The other
     /// capabilities it announces are ignored, so a refactoring-only server next
     /// to the language's own one adds no completion, hover or formatting.
     #[serde(default)]
@@ -350,6 +373,10 @@ pub struct LanguageServerConfig {
     /// it parses a document.
     #[serde(default)]
     pub resync_on_configuration: bool,
+    /// The IDE itself does what this server does for the language (`ide-formats`): the server stays off until
+    /// Settings › Language Servers turns it on, and then takes the IDE's place.
+    #[serde(default)]
+    pub native: bool,
     /// Server-created work-done tokens to ignore, including slash-delimited suffixes.
     /// Client-created request tokens are handled independently.
     #[serde(default)]
@@ -434,7 +461,7 @@ fn default_transport() -> String {
 }
 
 /// The UI-facing view of a language.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanguageInfo {
     pub id: LanguageId,
@@ -446,31 +473,24 @@ pub struct LanguageInfo {
     pub indent: Option<IndentConfig>,
     /// A debug adapter is configured (breakpoints make sense in these files).
     #[serde(default)]
-    #[specta(optional)]
     pub debuggable: bool,
     /// Names of the configured language servers (Settings › Inspections).
     #[serde(default)]
-    #[specta(optional)]
     pub language_servers: Vec<String>,
     /// Exact file names and file-name patterns of the definition (Settings › File Types).
     #[serde(default)]
-    #[specta(optional)]
     pub filenames: Vec<String>,
     /// First-line regex of the definition (shebangs, `<?php`).
     #[serde(default)]
-    #[specta(optional)]
     pub first_line: Option<String>,
     /// Content of a new scratch file; `$END$` marks where the caret goes.
     #[serde(default)]
-    #[specta(optional)]
     pub scratch_template: Option<String>,
     /// Syntax nodes whose `<` `>` rainbow brackets colour (Color Scheme › Rainbow brackets).
     #[serde(default)]
-    #[specta(optional)]
     pub rainbow_brackets: RainbowBracketNodes,
     /// Typing rules (`[editing]`): indentation where the language has no editor mode, pairing.
     #[serde(default)]
-    #[specta(optional)]
     pub editing: EditingRules,
 }
 
@@ -495,7 +515,7 @@ impl From<&LanguageConfig> for LanguageInfo {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FoldKind {
     Region,
@@ -504,7 +524,7 @@ pub enum FoldKind {
     Compact,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FoldRange {
     pub start_line: u32,
     pub end_line: u32,
@@ -512,7 +532,7 @@ pub struct FoldRange {
 }
 
 /// A symbol definition extracted for the project index.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SymbolTag {
     pub name: String,

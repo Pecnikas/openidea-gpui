@@ -6,12 +6,15 @@
 #   plugins/build.sh                 # every plugin with code or a web page
 #   plugins/build.sh official/csv-editor  # one plugin (a path under plugins/, or any path)
 #   plugins/build.sh --check [...]   # change nothing tracked; fail if a checked-in
-#                                    # component is stale or a plugin doesn't build (CI)
+#                                    # component is stale or a plugin doesn't build
+#   plugins/build.sh --web [...]     # the web pages alone
+#   plugins/build.sh --stale [...]   # the other half of --check, half a minute: build nothing,
+#                                    # fail if a checked-in component is stale (CI)
 #
 # Output: <plugin>/dist/plugin.wasm (referenced by `wasm = ...` in plugin.toml)
 # and <plugin>/dist/plugin.wasm.sources, a fingerprint of the sources it was
-# built from: the plugin (minus target/, dist/, web/ and web-src/), the SDK
-# and wit/. Components are small and checked in; builds are not
+# built from: the plugin (minus target/, dist/, web/, web-src/ and README.md),
+# the SDK and wit/. Components are small and checked in; builds are not
 # byte-reproducible across machines, so --check compares fingerprints, not
 # bytes. A web page (web-src/, a pnpm project) is built into <plugin>/web/,
 # which is not checked in (it can be tens of MB): build it before installing
@@ -21,25 +24,26 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
-rustup target list --installed | grep -qx wasm32-wasip2 || rustup target add wasm32-wasip2
 
-check=0
-if [ "${1:-}" = "--check" ]; then
-  check=1
-  shift
-fi
+check=0 stale=0 web=0
+case "${1:-}" in
+  --web) web=1; shift ;;
+  --check) check=1; shift ;;
+  --stale) check=1 stale=1; shift ;;
+esac
+[ "$stale$web" != 00 ] || rustup target list --installed | grep -qx wasm32-wasip2 || rustup target add wasm32-wasip2
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
 
 # Lists "<path> <sha256>" for the files git sees (tracked, or new and not
-# ignored) under the given paths of directory $1, minus build output and Finder
-# metadata; so a
-# checkout fingerprints the same as the working tree that committed it.
+# ignored) under the given paths of directory $1, minus build output, its README
+# and Finder metadata; so a checkout fingerprints the same as the working tree
+# that committed it.
 list() {
   local dir="$1"
   shift
   (cd "$dir" && git ls-files --cached --others --exclude-standard -- "$@") |
-    { grep -Ev '(^|/)(dist|target|node_modules)/|(^|/)\.DS_Store$|^web(-src)?/|^web\.sources$' || true; } | LC_ALL=C sort -u | while read -r f; do
+    { grep -Ev '(^|/)(dist|target|node_modules)/|(^|/)\.DS_Store$|^web(-src)?/|^web\.sources$|^README\.md$' || true; } | LC_ALL=C sort -u | while read -r f; do
       if [ -f "$dir/$f" ]; then printf '%s %s\n' "$f" "$(sha256 <"$dir/$f" | cut -d' ' -f1)"; fi
     done
 }
@@ -89,15 +93,15 @@ build_web() {
 failed=0
 build() {
   local dir="$1"
-  if [ -f "$dir/web-src/package.json" ]; then build_web "$dir"; fi
-  [ -f "$dir/Cargo.toml" ] || return 0
+  if [ "$stale" = 0 ] && [ -f "$dir/web-src/package.json" ]; then build_web "$dir"; fi
+  [ "$web" = 0 ] && [ -f "$dir/Cargo.toml" ] || return 0
   local name target out
   name="$(sed -n 's/^name *= *"\(.*\)"/\1/p' "$dir/Cargo.toml" | head -1)"
   target="${CARGO_TARGET_DIR:-$dir/target}"
   out="$target/wasm32-wasip2/release/${name//-/_}.wasm"
   local rel="${dir#"$repo"/}"
   if [ "$check" = 1 ]; then
-    if ! CARGO_TARGET_DIR="$target" cargo build -q --locked --manifest-path "$dir/Cargo.toml" --release --target wasm32-wasip2; then
+    if [ "$stale" = 0 ] && ! CARGO_TARGET_DIR="$target" cargo build -q --locked --manifest-path "$dir/Cargo.toml" --release --target wasm32-wasip2; then
       echo "FAIL $rel: does not build"
       failed=1
       return

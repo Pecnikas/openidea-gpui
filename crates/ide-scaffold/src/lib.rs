@@ -3,6 +3,8 @@
 //! downloads the project a generation service (Spring Initializr, Quarkus, Micronaut)
 //! builds, in any combination. See `engine` for how a project is created.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod catalog;
 mod dotnet_new;
 mod engine;
@@ -16,8 +18,8 @@ pub use catalog::{
     unregister_plugin_generator,
 };
 pub use engine::{
-    Emit, create, free_name, name_error, needs_program, options, requirements, requirements_in, target_taken,
-    version_at_least,
+    Emit, create, free_name, name_error, needs_program, options, requirements, requirements_in, runs_programs,
+    target_taken, version_at_least,
 };
 pub use model::{
     ChoiceOption, CreateRequest, Dependency, DependencyGroup, Field, FieldKind, GeneratorInfo, Requirement,

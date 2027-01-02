@@ -47,6 +47,7 @@ ide-terminal.workspace = true
 ide-run.workspace = true
 ide-sdk.workspace = true
 ide-http.workspace = true
+ide-routes = { path = "../ide-routes" }
 reqwest.workspace = true
 ignore.workspace = true
 base64.workspace = true
@@ -68,11 +69,11 @@ ide-docker = { path = "../ide-docker" }
 ide-flutter = { path = "../ide-flutter" }
 semver = "1"
 serde.workspace = true
-jsonschema = { version = "0.33", default-features = false }
+jsonschema = { version = "0.68", default-features = false }
+ide-formats.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
+jiff.workspace = true
 toml.workspace = true
-specta.workspace = true
-specta-typescript.workspace = true
 bytes = "1"
 flate2.workspace = true
 http-body-util = "0.1"
@@ -83,7 +84,6 @@ hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 tokio = { workspace = true, features = ["io-std", "net", "signal"] }
 tracing.workspace = true
 tree-sitter.workspace = true
-tree-sitter-go = "0.25.0"
 url = "2"
 tracing-subscriber.workspace = true
 parking_lot.workspace = true

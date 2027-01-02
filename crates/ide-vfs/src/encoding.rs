@@ -1,12 +1,12 @@
-//! Text decoding / encoding with BOM and charset detection, and atomic writes.
+//! Text decoding / encoding with BOM and charset detection, and saving.
 
 use crate::{LoadedText, mtime_ms};
 use encoding_rs::{Encoding, UTF_8, UTF_16BE, UTF_16LE};
+use ide_core::atomic_file::{sync, temp_path_for, write_atomic_locked};
 use ide_core::{IdeError, IdeResult, replace::lock_target};
 use std::fs;
 use std::io::{Seek, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU32, Ordering};
 
 /// Default size limit for callers loading text without project editor settings.
 pub const LARGE_FILE_THRESHOLD: u64 = 5 * 1024 * 1024;
@@ -384,156 +384,6 @@ pub fn encode(text: &str, encoding: &str, has_bom: bool) -> IdeResult<Vec<u8>> {
     Ok(bytes.into_owned())
 }
 
-static TMP_COUNTER: AtomicU32 = AtomicU32::new(0);
-const TMP_MARKER: &str = ".openidea-tmp-";
-
-pub(crate) fn temp_path_for(target: &Path) -> PathBuf {
-    let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    target.with_file_name(format!(".{name}{TMP_MARKER}{}-{n}", std::process::id()))
-}
-
-/// Whether `path` is one of `write_atomic`'s short-lived temp files.
-pub(crate) fn is_atomic_temp(path: &Path) -> bool {
-    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with('.') && n.contains(TMP_MARKER))
-}
-
-/// `sync_all` failures that mean "this filesystem cannot fsync at all", not that
-/// the data was lost: ENOTTY (`os error 25`, virtio-fs on macOS VMs answering
-/// F_FULLFSYNC/fsync with "Inappropriate ioctl for device") and EINVAL (some
-/// network filesystems). Other errors keep failing the write.
-fn sync_error_is_tolerable(e: &std::io::Error) -> bool {
-    if e.kind() == std::io::ErrorKind::InvalidInput {
-        return true;
-    }
-    // EINVAL is already covered by InvalidInput; ENOTTY has no ErrorKind of its own.
-    #[cfg(unix)]
-    return e.raw_os_error() == Some(25);
-    #[cfg(not(unix))]
-    false
-}
-
-/// Writes `bytes` to `path` atomically: temp file in the same directory, fsync,
-/// rename over the target. Preserves the permissions of an existing file and
-/// writes through symlinks. Falls back to an in-place write when the directory
-/// does not allow creating files. Returns the new mtime in ms.
-pub fn write_atomic(path: &Path, bytes: &[u8]) -> IdeResult<f64> {
-    let _guard = lock_target(path);
-    write_atomic_locked(path, bytes, true, false, true)
-}
-
-/// [`write_atomic`] without the fsync: the rename still makes the write atomic, but a
-/// crash can lose the new content or leave it short. For writes the caller remembers as
-/// unsynced and flushes before they become the only copy of something.
-pub fn write_atomic_unsynced(path: &Path, bytes: &[u8]) -> IdeResult<f64> {
-    let _guard = lock_target(path);
-    write_atomic_locked(path, bytes, true, false, false)
-}
-
-/// `sync_all` on an existing file, with the tolerable-filesystem handling of [`write_atomic`].
-pub fn sync_file(path: &Path) -> IdeResult<()> {
-    // Windows flushes a file (`FlushFileBuffers`) only through a handle with write access.
-    let file = fs::OpenOptions::new().read(true).write(cfg!(windows)).open(path)?;
-    sync(&file, path)?;
-    Ok(())
-}
-
-/// Replaces a file atomically without falling back to truncating it in place.
-/// Preserves existing permissions and writes through symlinks; if a sibling
-/// temporary file cannot be created, leaves the existing file untouched.
-pub fn write_atomic_strict(path: &Path, bytes: &[u8]) -> IdeResult<f64> {
-    let _guard = lock_target(path);
-    write_atomic_locked(path, bytes, false, false, true)
-}
-
-/// Atomically creates/replaces a private file, owner-only from creation.
-/// The parent must be a private directory (including an inheritable owner ACL
-/// on Windows). Existing Unix permissions are restricted to the owner.
-pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> IdeResult<f64> {
-    let _guard = lock_target(path);
-    write_atomic_locked(path, bytes, false, true, true)
-}
-
-fn write_atomic_locked(
-    path: &Path,
-    bytes: &[u8],
-    allow_in_place: bool,
-    private: bool,
-    sync_data: bool,
-) -> IdeResult<f64> {
-    #[cfg(not(unix))]
-    let _ = private;
-    let target = match fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_symlink() => fs::canonicalize(path)?,
-        _ => path.to_path_buf(),
-    };
-    let existing = fs::metadata(&target).ok();
-    if existing.as_ref().is_some_and(|m| m.is_dir()) {
-        return Err(IdeError::invalid(format!("{} is a directory", target.display())));
-    }
-    let tmp = temp_path_for(&target);
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    if existing.is_some() || !allow_in_place {
-        use std::os::unix::fs::OpenOptionsExt;
-        // Replacement bytes must not become readable before the final
-        // permissions are restored, even when the directory has a loose umask.
-        options.mode(0o600);
-    }
-    let file = options.open(&tmp);
-    let mut file = match file {
-        Ok(f) => f,
-        Err(e) if allow_in_place && e.kind() == std::io::ErrorKind::PermissionDenied && existing.is_some() => {
-            tracing::debug!("cannot create temp file next to {}: {e}; writing in place", target.display());
-            fs::write(&target, bytes)?;
-            return Ok(mtime_ms(&fs::metadata(&target)?));
-        }
-        Err(e) => return Err(e.into()),
-    };
-    let result = (|| -> std::io::Result<()> {
-        #[cfg(unix)]
-        if private {
-            use std::os::unix::fs::PermissionsExt;
-            file.set_permissions(fs::Permissions::from_mode(0o600))?;
-        }
-        file.write_all(bytes)?;
-        if sync_data {
-            sync(&file, &target)?;
-        }
-        if let Some(meta) = &existing {
-            #[allow(unused_mut)]
-            let mut permissions = meta.permissions();
-            #[cfg(unix)]
-            if private {
-                use std::os::unix::fs::PermissionsExt;
-                permissions.set_mode(0o600);
-            }
-            fs::set_permissions(&tmp, permissions)?;
-        }
-        drop(file);
-        ide_core::replace::rename_over(&tmp, &target)
-    })();
-    if let Err(e) = result {
-        let _ = fs::remove_file(&tmp);
-        return Err(e.into());
-    }
-    Ok(mtime_ms(&fs::metadata(&target)?))
-}
-
-/// `file.sync_all()`, except that virtio-fs (macOS VMs) and similar filesystems have no
-/// fsync/F_FULLFSYNC (ENOTTY, EINVAL): the write itself already went through, so it is the best
-/// durability the filesystem offers. Degrade like SQLite instead of failing the write.
-pub fn sync(file: &fs::File, path: &Path) -> std::io::Result<()> {
-    match file.sync_all() {
-        Err(e) if sync_error_is_tolerable(&e) => {
-            tracing::debug!("fsync unsupported for {}: {e}; continuing", path.display());
-            Ok(())
-        }
-        result => result,
-    }
-}
-
 /// Saves a user's file. An existing one is written in place, as IDEA's `SafeFileOutputStream`
 /// does, so it keeps what belongs to the file rather than to its contents: other hard links,
 /// extended attributes, ACLs, owner, group and creation date; a read-only one is refused. A copy
@@ -716,42 +566,13 @@ mod tests {
         assert_eq!(decode_properties_escapes(&run), run);
     }
 
-    #[test]
-    fn strict_write_replaces_complete_contents() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notebook.ipynb");
-        fs::write(&path, b"original, longer contents").unwrap();
-
-        write_atomic_strict(&path, b"{\"cells\":[]}").unwrap();
-
-        assert_eq!(fs::read(&path).unwrap(), b"{\"cells\":[]}");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn strict_write_preserves_symlink_and_target_permissions() {
-        use std::os::unix::fs::{PermissionsExt, symlink};
-
-        let dir = tempfile::tempdir().unwrap();
-        let target = dir.path().join("target.ipynb");
-        let link = dir.path().join("link.ipynb");
-        fs::write(&target, b"old").unwrap();
-        fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).unwrap();
-        symlink(&target, &link).unwrap();
-
-        write_atomic_strict(&link, b"new notebook").unwrap();
-
-        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
-        assert_eq!(fs::read(&target).unwrap(), b"new notebook");
-        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o640);
-    }
-
     #[cfg(windows)]
     #[test]
     fn saving_waits_for_a_windows_file_lock_to_be_released() {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
         // No sharing at all (os error 32), and readers that don't allow deletion (os error 5).
+        use ide_core::atomic_file::write_atomic;
         type Write = fn(&Path, &[u8]) -> IdeResult<f64>;
         let writers: [Write; 2] = [write_atomic, save_file];
         for write in writers {
@@ -773,31 +594,6 @@ mod tests {
         }
     }
 
-    #[cfg(unix)]
-    #[test]
-    fn strict_write_does_not_truncate_when_sibling_creation_is_denied() {
-        use std::os::unix::fs::PermissionsExt;
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("notebook.ipynb");
-        fs::write(&path, b"original notebook").unwrap();
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o666)).unwrap();
-        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o555)).unwrap();
-        // Privileged test runners can bypass directory permissions.
-        let probe = dir.path().join("probe");
-        if fs::File::create(&probe).is_ok() {
-            fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
-            fs::remove_file(probe).unwrap();
-            return;
-        }
-
-        let result = write_atomic_strict(&path, b"replacement");
-        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
-
-        assert_eq!(result.unwrap_err().kind, ide_core::error::ErrorKind::PermissionDenied);
-        assert_eq!(fs::read(&path).unwrap(), b"original notebook");
-    }
-
     /// In a folder that allows no new file there is no room for the copy: only the strict save
     /// refuses to write without it.
     #[cfg(unix)]
@@ -812,6 +608,7 @@ mod tests {
         // Privileged test runners can bypass directory permissions.
         if fs::File::create(dir.path().join("probe")).is_ok() {
             fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::needs::skipped("not-root", "root ignores file permissions");
             return;
         }
         let strict = save_file_strict(&path, b"strict");
@@ -929,20 +726,5 @@ mod tests {
         assert_eq!(encode("中", "gbk", true).unwrap(), [0xD6, 0xD0]);
         assert_eq!(encode("x", "nope", false).unwrap_err().kind, ide_core::error::ErrorKind::InvalidInput);
         assert_eq!(encode("中", "windows-1252", false).unwrap_err().kind, ide_core::error::ErrorKind::InvalidInput);
-    }
-
-    #[test]
-    fn sync_errors_without_fsync_support_are_tolerable() {
-        // Some network filesystems report EINVAL for fsync.
-        assert!(sync_error_is_tolerable(&std::io::Error::new(std::io::ErrorKind::InvalidInput, "EINVAL")));
-        #[cfg(unix)]
-        {
-            // virtio-fs on macOS VMs answers fsync with "Inappropriate ioctl for device".
-            assert!(sync_error_is_tolerable(&std::io::Error::from_raw_os_error(25)));
-            assert!(sync_error_is_tolerable(&std::io::Error::from_raw_os_error(22)));
-        }
-        // Real write failures still fail the atomic write.
-        assert!(!sync_error_is_tolerable(&std::io::Error::from_raw_os_error(28)));
-        assert!(!sync_error_is_tolerable(&std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied")));
     }
 }

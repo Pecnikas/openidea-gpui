@@ -1,6 +1,10 @@
 ; Variables
 ;----------
 
+; OpenIDEA: before the pattern of any identifier, which would win.
+((identifier) @variable.builtin
+ (#match? @variable.builtin "^(module|console|window|document)$"))
+
 (identifier) @variable
 
 ; Properties
@@ -72,8 +76,8 @@
 ; Literals
 ;---------
 
-(this) @variable.builtin
-(super) @variable.builtin
+(this) @keyword
+(super) @keyword
 
 [
   (true)
@@ -89,7 +93,7 @@
   (template_string)
 ] @string
 
-(regex) @string.special
+(regex) @string.regex
 (number) @number
 
 ; Tokens

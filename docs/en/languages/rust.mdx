@@ -33,9 +33,26 @@ If rust-analyzer is missing, OpenIDEA shows a **rust-analyzer is not installed**
 | **External tool** (External Linters) | **Cargo Check** or **Clippy**.                                                                                                                                                                                                                                               |
 | **Run external linter on save**      | rust-analyzer runs the external tool after each save and reports its diagnostics. On by default.                                                                                                                                                                             |
 | **Run external linter on the fly**   | Saves the edited Rust file a second after you stop typing, so the external tool checks the code as you edit it. This save skips formatting and the other actions on save; they run with your next explicit save. Needs **Run external linter on save**. Off by default.                                               |
+| **Additional arguments** (External Linters) | Passed to the external tool, for example `--all-targets -- -W clippy::pedantic`.                                                                                                                                                                                             |
+| **Test runner**                      | **cargo test** or **cargo nextest run** for the tests of the gutter and **Rerun Failed Tests**. Doctests always run with cargo test.                                                                                                                                         |
 | **Additional arguments** (Rustfmt)   | Passed to rustfmt when reformatting, for example `--edition 2024`.                                                                                                                                                                                                           |
+| **Inlay Hints**                      | Types in method chains, names after closing braces, return types and captures of closures, elided lifetimes, implicit borrows and dereferences, binding modes, values of enum variants. Types and parameter names are in **Settings › Editor › Inlay Hints**.                |
 
 **Reformat Code** (`⌘⌥L` / `Ctrl+Alt+L`) formats with rustfmt through rust-analyzer.
+
+### Warnings of the compiler and Clippy
+
+`Alt+Enter` on a warning offers the fixes rust-analyzer knows, then **Suppress 'clippy::…'** for the statement, the function or another item around it, or the whole file, which adds an `#[allow(…)]`. **Open documentation of '…'** opens the page of the Clippy lint or the compiler error.
+
+**Set 'clippy::…' to 'allow'**, **'warn'** or **'deny'** writes the level to `[lints.clippy]` of the package's `Cargo.toml`, or to `[workspace.lints.clippy]` when the package has `lints.workspace = true`; the lints of rustc go to `[lints.rust]`. Comments and formatting of the file stay. When the manifest sets a level for a whole group, the lint gets a higher priority so that it wins.
+
+For a limit that the code exceeds (`too_many_arguments`, `too_many_lines`, `cognitive_complexity`) there is also **Set '…-threshold' to … in clippy.toml**, and for `unwrap_used`, `expect_used`, `panic`, `dbg_macro`, `print_stdout` and `indexing_slicing` in a test **Set 'allow-…-in-tests' to true in clippy.toml**. The nearest `clippy.toml` or `.clippy.toml` is changed; without one, it is made beside the workspace's `Cargo.toml`.
+
+### Macros
+
+**Expand Macro Recursively** in the editor's context menu shows what the macro call or derive at the caret expands to, with **Copy** and **Open in Scratch File**.
+
+**Expand Macros in File** (also in the context menu) and **Expand Macros in Module**, for the innermost `mod … { }` at the caret, show the whole file with its macros and derives expanded in a read-only tab; they are in **Navigate** and Find Action (`rust.expandFile`, `rust.expandModule`, no default shortcuts). They run `cargo expand` for the target of the file, with the features chosen in the Cargo tool window, and compile the package. Files with unsaved changes are saved first. If cargo-expand is missing, the message has the command that installs it; the IDE installs nothing.
 
 Crates and the Rust standard library appear under **External Libraries** in the Project view.
 
@@ -54,17 +71,23 @@ OpenIDEA reads `Cargo.toml` (and the members of a `[workspace]`) and detects:
 | Configuration          | When                                                                                                  |
 | ---------------------- | ----------------------------------------------------------------------------------------------------- |
 | `cargo run <bin>`      | One per binary: `src/main.rs`, `src/bin/*` and `[[bin]]` targets (with `-p <package>` in a workspace) |
+| `cargo run --example <name>` | One per program in `examples/` or `[[example]]`, when there are at most ten of them                |
+| `cargo bench <name>`   | One per benchmark in `benches/` or `[[bench]]`, when there are at most ten of them                    |
 | `cargo test <package>` | One per workspace member                                                                              |
 | `cargo test`           | Always (`--workspace` in a workspace)                                                                 |
 | `cargo build`          | Always                                                                                                |
 
+Targets with `required-features` run with `--features`. A project with more than ten examples lists only those of its root package, and none when that has more than ten too: run the others from the icon at their `fn main`. Benchmarks follow the same rule, with one **cargo bench** for all of them.
+
 In the editor, gutter icons run or debug:
 
 - `fn main` in `src/main.rs`, `src/bin/*.rs` and `examples/*.rs`,
-- functions marked `#[test]`, `#[tokio::test]`, `#[async_std::test]`, `#[actix_rt::test]`, `#[rstest]` or `#[test_case]`,
+- functions marked `#[test]`, `#[rstest]`, `#[test_case]`, `#[quickcheck]` or `#[proptest]`, and the `test` attribute of any crate (`#[tokio::test]`, `#[gpui::test]`),
 - `mod tests` and modules marked `#[cfg(test)]`, which run every test inside.
 
-A single test runs as `cargo test -- <path> --exact`. Results appear in the test tree; **Rerun Failed Tests** runs only the failures. See [Run configurations](/en/guide/run) and [Testing](/en/guide/testing).
+A single test runs as `cargo test -- <path> --exact`, a test with several cases (`#[case]`, `#[values]`, `#[test_case]`) with all of them. Only the target of the file is built: `--lib`, `--bin`, `--test` or `--example` with its name. Results appear in the test tree; **Rerun Failed Tests** runs only the failures. See [Run configurations](/en/guide/run) and [Testing](/en/guide/testing).
+
+A Cargo configuration with the command **nextest run** has fields of its own: **Nextest profile** with the profiles of `.config/nextest.toml`, **Retries** and **Test filter (-E)** with an expression such as `test(parse) & !package(slow)`. The profile of nextest (`--profile`) is not the one of cargo: **Profile** chooses between dev and release.
 
 | Action                      | macOS | Windows / Linux  |
 | --------------------------- | ----- | ---------------- |
@@ -79,6 +102,53 @@ A single test runs as `cargo test -- <path> --exact`. Results appear in the test
 ### Files outside Cargo
 
 A `.rs` file with no `Cargo.toml` that has a `[package]` in any folder above it runs on its own, with no Cargo project and nothing written beside it. Its `fn main` gets a gutter icon, and so does the file's context menu in the project tree; a file with only tests runs as a whole with `rustc --test`, and its single tests and `mod tests` run by name. The configuration is **Rust Single File**: source file, compiler, compiler flags (`--edition 2024` by default), program arguments and whether to build the tests. The compiler is the `rustc` of the toolchain chosen in **Settings › Languages › Rust**, else the one on `PATH`; with none, nothing starts and nothing is downloaded. The binary is built with debug information into a folder of its own in the run cache, which is deleted when the run or the debug session ends. Compiler messages link to the file and line. Files of a Cargo package, its examples, integration tests, benchmarks and doctests keep running with Cargo.
+
+## Axum routes
+
+The routes of [Axum](/en/guide/http-client#axum) applications are listed in the **Endpoints** tool window and Search Everywhere with their whole paths, and routes that would make the program panic at startup are marked while you type.
+
+## Blocking calls in async code
+
+In files that use Tokio, calls that block a thread of the runtime are marked inside `async fn` and `tokio::spawn(async { … })`: `std::thread::sleep`, `futures::executor::block_on`, `reqwest::blocking::get` and `std::net::TcpStream::connect` as warnings, functions of `std::fs` as weak warnings. `Alt+Enter` replaces those that `tokio::time` or `tokio::fs` has, with `.await`. Tests, examples, benchmarks, closures (as given to `spawn_blocking`) and file access in `main` are left alone. A lock held across `.await` is reported by Clippy, which you can choose as the external linter.
+
+Both inspections are under **Rust** in **Settings › Editor › Inspections**.
+
+## GPUI hot reload
+
+For a package that depends on `gpui` 0.3 or later (or `gpui-pre`), the run configurations have a **hot reload** entry per binary, of the type **GPUI Hot Reload**. It starts the application with `dx serve --hot-patch`: an edit of a `render` function shows in the running window about when the crate has been compiled, and the window keeps its state. Save the file to apply it.
+
+- It needs the Dioxus CLI in the version your GPUI expects. When `dx` is missing, the message has the `cargo install` command for it; the IDE installs nothing by itself.
+- GPUI's `hot-reload` feature is switched on for the run only; `Cargo.toml` stays as it is. The build goes to a folder of its own, so the first one takes as long as a clean build.
+- `dx` patches the binary and the other crates of the workspace, but not a `src/lib.rs` beside `src/main.rs` in the same package. The IDE says so when such a package is started; put the views or the binary in a package of their own.
+- A change of a struct's fields needs a restart.
+- The telemetry of `dx` is off (`DX_TELEMETRY_ENABLED=false` in the configuration's environment).
+
+GPUI's inspector shows where an element was created as `path:line:column`. Paste it into **Go to File** (`⌘⇧O` / `Ctrl+Shift+N`) to open it.
+
+A package that depends on `console-subscriber` has two more run configurations: **cargo run … for tokio-console**, which builds with `--cfg tokio_unstable`, and **tokio-console**, which shows the tasks of the running program in a console. The second needs `cargo install tokio-console`.
+
+## SQL and sqlx
+
+- SQL is highlighted in strings without a comment: a statement (`SELECT … FROM`), or what the `query…` functions and macros of sqlx, `diesel::sql_query`, `QueryBuilder` and the `query…` and `execute` methods of a connection take. The values of `format!` stay outside it.
+- With a data source connected in the **Database** tool window, tables and columns complete in these strings, and those the database doesn't have are marked; a column in a `SELECT` when it is written with its table (`a.owner`). See [the editor guide](/en/guide/editor).
+- A struct given to `query_as` is marked when the query returns no column for one of its fields, without a database. `rename`, `rename_all`, `default`, `skip` and `flatten` are followed; a query with `*` or an expression without a name is left alone.
+
+## Diesel
+
+- `diesel::table!` macros are compared with the connected database: tables and columns it doesn't have are marked, and so is a table whose macro leaves out columns. Run **diesel migration run** or `diesel print-schema` to bring them together.
+- The fields of a struct with `#[diesel(table_name = …)]` that derives `Selectable`, `Insertable`, `AsChangeset` or `Identifiable` are checked against the columns of its `table!` macro, also in another file, without a database.
+- A package with a `diesel.toml` has the run configurations **diesel migration run**, **redo**, **revert** and **list**. They need the Diesel CLI, which takes `DATABASE_URL` from the environment or `.env`.
+- **Tools › New Diesel Migration…** makes a migration folder with an empty `up.sql` and `down.sql` where `diesel.toml` says, without the CLI.
+
+## Checking dependencies
+
+**Tools › Check Cargo Dependencies** runs those of these tools that are installed on the workspace and lists what they find in **Problems**:
+
+- `cargo-audit`: crates with a security advisory, unmaintained and yanked ones,
+- `cargo-deny`, when the project folder has a `deny.toml`: its errors and warnings,
+- `cargo-machete`: dependencies that a package doesn't use.
+
+A problem is shown at the entry of the `Cargo.toml` that has the crate; for one that another crate brings in, at the entry that leads to it. Nothing is installed or changed; cargo-audit and cargo-deny download the RustSec advisory database.
 
 ## Publish order
 
@@ -109,5 +179,5 @@ Rust debugging uses CodeLLDB. If it is missing when you start a debug session, O
 ## Limitations
 
 - CodeLLDB publishes no Windows ARM64 build, so the IDE cannot install it there.
-- rust-analyzer's own extension commands, such as Expand Macro or View Syntax Tree, are not available as IDE actions.
+- rust-analyzer's other extension commands, such as View Syntax Tree, are not available as IDE actions.
 - The profiler supports `cargo run` only on Linux (with `perf`). See [Profiler](/en/guide/profiler).

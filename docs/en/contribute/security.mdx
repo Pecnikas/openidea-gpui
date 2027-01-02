@@ -7,15 +7,14 @@ description: "How to report a vulnerability, and the security model contributors
 
 Report vulnerabilities privately through GitHub's private vulnerability reporting, which is enabled for the repository:
 
-<Card title="Report a vulnerability" icon="shield" href="https://github.com/l0ng-ai/openidea/security/advisories/new">
+<Card title="Report a vulnerability" icon="shield" href="https://github.com/Pecnikas/openidea-gpui/security/advisories/new">
   Opens a private security advisory draft visible only to you and the maintainers.
 </Card>
 
 Please don't open a public issue, discussion or PR for a vulnerability before it is fixed. Include the version (or commit), the platform, steps to reproduce and what an attacker gains.
 
 <Note>
-  The repository has no `SECURITY.md` and no stated response times or supported-version policy. Fixes ship in regular
-  releases.
+  [`SECURITY.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/SECURITY.md) has the full policy. Security fixes go into the latest release.
 </Note>
 
 For a malicious plugin listed in the marketplace, use the same private channel.
@@ -35,7 +34,7 @@ Opening a project folder can run code that the project controls: language server
 - Below the command layer, language servers don't start (`LspManager` execution switch), and git runs with execution disabled and without the project's `git` executable setting until the project is trusted. Project plugins (`.openidea/plugins/`) load only for trusted projects.
 - In a remote window the desktop checks the remote project's trust before forwarding a command, and `openidea-server` authorizes every `invoke` again.
 
-Tests: `crates/ide-host/tests/trust.rs`, `trust_git_binary.rs`.
+Tests: `trust.rs` in `crates/ide-host/tests/project/` and `trust_git_binary.rs` in `crates/ide-host/tests/vcs/`.
 
 ### Plugin sandbox
 

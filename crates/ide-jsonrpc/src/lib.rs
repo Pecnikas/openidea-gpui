@@ -6,10 +6,15 @@
 //! * [`Peer`]: a JSON-RPC 2.0 endpoint with request/response correlation,
 //!   cancellation (`$/cancelRequest`) and handlers for server→client traffic.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod output;
 
 pub mod framing {
     use crate::output::trim_line_end as trim_line;
+    use ide_core::redact::PROGRAM_OUTPUT;
     use std::io::{Error, ErrorKind};
     use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite};
 
@@ -25,7 +30,7 @@ pub mod framing {
     /// ignored, and both `\r\n` and bare `\n` line endings are accepted.
     pub async fn read_message<R: AsyncBufRead + Unpin>(reader: &mut R) -> std::io::Result<Option<Vec<u8>>> {
         read_message_or_noise(reader, &mut |line| {
-            tracing::warn!("jsonrpc: ignoring output outside the protocol: {}", crate::output::decode(line));
+            tracing::warn!(target: PROGRAM_OUTPUT, "jsonrpc: ignoring output outside the protocol: {}", crate::output::decode(line));
         })
         .await
     }
@@ -171,6 +176,7 @@ pub mod framing {
     }
 }
 
+use ide_core::redact::PROGRAM_OUTPUT;
 use parking_lot::Mutex;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -401,6 +407,17 @@ impl Inner {
         }
     }
 
+    /// The process closed its input or output: it gets a moment to exit on its own.
+    fn kill_unless_it_exits(&self) {
+        let kill = self.kill.clone();
+        let mut closed = self.closed.subscribe();
+        tokio::spawn(async move {
+            if tokio::time::timeout(EXIT_GRACE, closed.wait_for(|s| s.is_some())).await.is_err() {
+                kill.cancel();
+            }
+        });
+    }
+
     fn mark_closed(&self, code: Option<i32>) {
         self.close_transport();
         self.closed.send_if_modified(|state| {
@@ -486,6 +503,8 @@ impl Framing {
     }
 }
 
+/// How long a process that closed its input or output is given to exit.
+const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(5);
 /// How long a process that exited is given for its last output to be read.
 const OUTPUT_DRAIN: std::time::Duration = std::time::Duration::from_secs(1);
 
@@ -818,7 +837,8 @@ impl Peer {
                         write.await
                     };
                     if let Err(e) = result {
-                        if e.kind() == std::io::ErrorKind::TimedOut {
+                        let stuck = e.kind() == std::io::ErrorKind::TimedOut;
+                        if stuck {
                             tracing::warn!("jsonrpc: the peer stopped reading its input");
                             if let Some(inner) = weak.upgrade() {
                                 inner.write_timed_out.store(true, Ordering::Release);
@@ -830,9 +850,15 @@ impl Peer {
                                 inner.close_transport();
                             }
                         }
-                        if write_timeout.is_some() {
+                        if write_timeout.is_some() && (stuck || pid.is_none()) {
                             kill.cancel();
                             return;
+                        }
+                        // A process that closed its input is about to exit: its exit code and last output count.
+                        if write_timeout.is_some()
+                            && let Some(inner) = weak.upgrade()
+                        {
+                            inner.kill_unless_it_exits();
                         }
                         break;
                     }
@@ -889,7 +915,7 @@ impl Peer {
                     if seen_message.load(Ordering::Relaxed) {
                         tracing::debug!("jsonrpc: output outside the protocol: {text}");
                     } else {
-                        tracing::warn!("jsonrpc: output before the first message: {text}");
+                        tracing::warn!(target: PROGRAM_OUTPUT, "jsonrpc: output before the first message: {text}");
                     }
                     if let Some(f) = &on_noise {
                         f(text);
@@ -921,16 +947,7 @@ impl Peer {
                     inner.mark_closed(None);
                     inner.kill.cancel();
                 } else {
-                    // The process closed stdout; give it a moment to exit on its own.
-                    let kill = inner.kill.clone();
-                    let mut rx = inner.closed.subscribe();
-                    tokio::spawn(async move {
-                        let exited =
-                            tokio::time::timeout(std::time::Duration::from_secs(5), rx.wait_for(|s| s.is_some()));
-                        if exited.await.is_err() {
-                            kill.cancel();
-                        }
-                    });
+                    inner.kill_unless_it_exits();
                 }
             });
         }
@@ -1192,7 +1209,7 @@ fn dispatch(inner: &Arc<Inner>, handler: &dyn Handler, notif_tx: &std::sync::mps
             let Some(id) = id.as_ref().and_then(parse_id) else {
                 if let Some(err) = obj.get("error") {
                     if inner.trace_payloads {
-                        tracing::warn!("jsonrpc: error response without id: {err}");
+                        tracing::warn!(target: PROGRAM_OUTPUT, "jsonrpc: error response without id: {err}");
                     } else {
                         tracing::warn!("jsonrpc: error response without id");
                     }

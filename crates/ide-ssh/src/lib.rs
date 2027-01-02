@@ -2,10 +2,14 @@
 //! host-key trust, authentication (password, key, agent), remote commands and
 //! processes, SFTP (and FTP for deployment), local port forwarding, and askpass for `ssh` / `git`.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod algorithms;
 pub mod askpass;
 pub mod filesystem;
 pub mod ftp;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod git_creds;
 pub mod manager;
 pub mod proxy;

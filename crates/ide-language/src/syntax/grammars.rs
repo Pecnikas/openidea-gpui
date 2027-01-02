@@ -18,7 +18,7 @@ pub(crate) struct Spec {
     pub language: LanguageFn,
     /// `queries/<name>/outline.scm`; see `queries/README.md` for the capture vocabulary.
     pub outline: &'static str,
-    /// The grammar's `highlights.scm`, for languages without a CodeMirror mode.
+    /// The grammar's `highlights.scm`, for languages highlighted from the syntax tree.
     pub highlights: Option<Highlights>,
     /// Node kinds folded when they span several lines (in addition to every
     /// bracket-delimited node, which is folded generically).
@@ -551,6 +551,16 @@ pub(crate) static SPECS: &[Spec] = &[
         constructors: NONE,
     },
     Spec {
+        name: "templ",
+        language: tree_sitter_templ::LANGUAGE,
+        outline: outline!("templ"),
+        highlights: Some(Highlights { query: highlights!("templ"), first_wins: false }),
+        fold_nodes: &["raw_string_literal"],
+        fold_bodies: NONE,
+        imports: &["import_declaration"],
+        constructors: NONE,
+    },
+    Spec {
         name: "make",
         language: tree_sitter_make::LANGUAGE,
         outline: outline!("make"),
@@ -558,6 +568,16 @@ pub(crate) static SPECS: &[Spec] = &[
         fold_nodes: &["rule", "conditional", "define_directive"],
         fold_bodies: NONE,
         imports: &["include_directive"],
+        constructors: NONE,
+    },
+    Spec {
+        name: "just",
+        language: codebook_tree_sitter_just::LANGUAGE,
+        outline: outline!("just"),
+        highlights: Some(Highlights { query: highlights!("just"), first_wins: false }),
+        fold_nodes: &["recipe", "string", "format_string"],
+        fold_bodies: NONE,
+        imports: &["import", "module"],
         constructors: NONE,
     },
     Spec {

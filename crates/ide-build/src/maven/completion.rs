@@ -5,16 +5,19 @@
 //! fetches those (cached) and merges them behind the local ones, so this side
 //! stays pure text and directory logic and tests build their own repositories.
 
-use super::xml::{self, Element};
-use super::{ManagedCompletionDep, element_path, interpolate, read_properties};
+use super::interpolate;
+use crate::maven::model::raw::read_properties;
+use crate::maven::pom::completion_context::ManagedCompletionDep;
+use crate::maven::pom::element_path;
+use crate::xml;
+use crate::xml::Element;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
 /// The coordinate element a POM completion fills.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PomCompletionKind {
     /// The dependency's `<groupId>`.
@@ -27,7 +30,7 @@ pub enum PomCompletionKind {
 
 /// One suggestion: the coordinate as inserted, and an optional note shown in
 /// the lookup (the owning group of an artifactId, its newest installed version).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PomCompletionOption {
     /// The text the completion inserts (`org.example.lib`, `example-lib`, `1.2.0`).
@@ -35,15 +38,12 @@ pub struct PomCompletionOption {
     pub detail: Option<String>,
     /// Owning `<groupId>` when completing `<artifactId>`, for backfilling a missing or empty sibling.
     #[serde(default)]
-    #[specta(optional)]
     pub group_id: Option<String>,
     /// Suggested `<version>` when completing `<artifactId>`, for backfilling a missing or empty sibling.
     #[serde(default)]
-    #[specta(optional)]
     pub version: Option<String>,
     /// Whether `<dependencyManagement>` already manages this coordinate's version.
     #[serde(default)]
-    #[specta(optional)]
     pub managed: bool,
 }
 
@@ -55,7 +55,7 @@ impl PomCompletionOption {
 
 /// The completion offered at a caret of a POM: the replaced value span (UTF-16
 /// offsets) and the suggestions, local ones first.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PomCompletion {
     /// UTF-16 offset where the completed text starts: the value's first character.
@@ -565,9 +565,10 @@ fn scan_artifacts_any_group(repo: &Path, typed: &str, budget: &mut u32) -> Vec<P
                 // Budget ran out mid-artifact: discard partial version scan so we never backfill a stale version.
                 break;
             }
-            if !versions.is_empty() {
-                let artifact = parts.last().unwrap().clone();
-                let group = parts[..parts.len() - 1].join(".");
+            if !versions.is_empty()
+                && let Some((artifact, group)) = parts.split_last()
+            {
+                let (artifact, group) = (artifact.clone(), group.join("."));
                 let version = versions.into_iter().max_by(|a, b| compare_versions(a, b));
                 out.push(PomCompletionOption {
                     label: artifact,

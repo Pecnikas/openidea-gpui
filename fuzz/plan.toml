@@ -1,0 +1,47 @@
+# How much `mise run fuzz` does. Work is counted in inputs, never in time, so that every machine does the same.
+seed = 1
+
+[default]
+runs = 1_000_000
+# Bytes of the longest input.
+max_len = 8192
+# Seconds one input may take, and memory the process may use.
+timeout = 10
+memory_mb = 2048
+
+# The targets below ask many questions about each input, or write files: slower, so they get fewer.
+[target.assigned]
+runs = 200_000
+
+[target.config]
+runs = 50_000
+
+[target.dockerfile]
+runs = 200_000
+
+[target.json]
+runs = 200_000
+
+[target.package]
+runs = 200_000
+
+[target.plain_config]
+runs = 200_000
+
+[target.proto]
+runs = 200_000
+
+[target.text_edits]
+runs = 200_000
+
+[target.text_positions]
+runs = 200_000
+
+[target.toml]
+runs = 200_000
+
+[target.xml]
+runs = 200_000
+
+[target.yaml]
+runs = 200_000

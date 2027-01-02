@@ -55,7 +55,7 @@ manifest fields are described in [`plugins/README.md`](README.md).
 }
 ```
 
-- **`tokens`** are the CSS variables of [`src/styles/tokens.css`](../src/styles/tokens.css),
+- **`tokens`** are named like CSS variables and are
   the IDE's single source of colours. Components never use colour literals, so
   every surface, border, text colour, syntax colour and status colour can be
   themed through them. The [reference](#token-reference) lists them all.
@@ -69,7 +69,7 @@ manifest fields are described in [`plugins/README.md`](README.md).
   tokens a keyword (`italic`, `normal`, `none`) or shadow list. `url()`,
   `image()`, `;`, braces, `<`, `>` and `\` are rejected.
 - `//` and `/* */` comments are allowed, as in VS Code theme files.
-- Tokens that tokens.css derives from others (for example `--bg-editor` is
+- Tokens that the IDE derives from others (for example `--bg-editor` is
   `var(--bg-island)`, and the coverage and flame graph colours are mixed from
   the status colours) follow automatically. You may still set them.
 - Metrics (`--fs-*`, `--h-*`, `--radius-*`) and fonts (`--font-ui`,
@@ -230,7 +230,7 @@ ship no `.icls` at all keep the built-in syntax colours.
 | `--bg-toggle-*` | `ToggleButton.onBackground`, `.offBackground`, `.buttonColor` |
 | `--bg-feedback-*`, `--border-feedback-*` | `Banner.infoBackground`, `Banner.errorBorderColor`, … |
 
-The full table is `UI_KEYS` in [`src/features/plugins/intellijTheme.ts`](../src/features/plugins/intellijTheme.ts).
+The full table is `UI_KEYS` in [`crates/ide-gpui/src/plugins.rs`](../crates/ide-gpui/src/plugins.rs).
 
 #### `.icls` → editor scheme
 
@@ -243,7 +243,7 @@ The full table is `UI_KEYS` in [`src/features/plugins/intellijTheme.ts`](../src/
 | `--bg-editor-gutter` | colour `EDITOR_GUTTER_BACKGROUND`, else the editor background (as the new UI paints it; `GUTTER_BACKGROUND` is the classic UI's) |
 | `--border-indent-guide`, `--border-right-margin`, `--fg-whitespace` | colour `INDENT_GUIDE`, `RIGHT_MARGIN_COLOR`, `WHITESPACES` |
 | `--vcs-*`, `--gutter-*` | colour `FILESTATUS_*`, `MODIFIED_LINES_COLOR`, `ADDED_LINES_COLOR`, `DELETED_LINES_COLOR` |
-| `--syn-keyword`, `--syn-string`, `--syn-number` | `DEFAULT_KEYWORD`, `DEFAULT_STRING`, `DEFAULT_NUMBER` |
+| `--syn-keyword`, `--syn-string`, `--syn-number` | `DEFAULT_KEYWORD`, `DEFAULT_STRING`, `DEFAULT_NUMBER` (`true`, `null` and primitive types have the keyword's colour, as in IntelliJ) |
 | `--syn-comment` (+ `--syn-comment-style`), `--syn-doc-comment` | `DEFAULT_LINE_COMMENT` (+ `FONT_TYPE`), `DEFAULT_DOC_COMMENT` |
 | `--syn-doc-comment-tag`, `--syn-doc-comment-tag-value`, `--syn-doc-markup` (+ `-bg`) | `DEFAULT_DOC_COMMENT_TAG`, `DEFAULT_DOC_COMMENT_TAG_VALUE`, `DEFAULT_DOC_MARKUP` |
 | `--syn-function`, `--syn-function-call` | `DEFAULT_FUNCTION_DECLARATION`, `DEFAULT_FUNCTION_CALL` |
@@ -259,6 +259,8 @@ The full table is `UI_KEYS` in [`src/features/plugins/intellijTheme.ts`](../src/
 | `--bg-text-search-result`, `--bg-search-result` | `TEXT_SEARCH_RESULT_ATTRIBUTES`, `SEARCH_RESULT_ATTRIBUTES` |
 | `--syn-self`, `--syn-keyword-arg`, `--syn-docstring`, `--syn-predefined` | `PY.SELF_PARAMETER`, `PY.KEYWORD_ARGUMENT`, `PY.DOC_COMMENT`, `PY.BUILTIN_NAME` |
 | `--ansi-*` | `CONSOLE_*_OUTPUT` (`CONSOLE_DARKGRAY_OUTPUT` is bright black, `CONSOLE_GRAY_OUTPUT` white) |
+
+`--syn-dsl-style1` … `--syn-dsl-style4` are `KOTLIN_DSL_STYLE1` … `KOTLIN_DSL_STYLE4`, and `--syn-dsl-parameter` is the colour of `{id}` in the path of a route. A theme without them gives these words its keyword, property, number, annotation and escape colours.
 
 The full tables are `ICLS_COLORS` and `ICLS_ATTRIBUTES` in the same file. An
 attribute written as `<value />` has no colours of its own and shows as plain
@@ -340,8 +342,7 @@ A `fontStyle: "italic"` on comments maps to `"--syn-comment-style": "italic"`.
   a diff, and the VCS colours in the Commit tool window.
 - *Settings › Plugins* shows a load error (with the file and line) if the JSON
   or a value is invalid. *Reload* re-reads a dev plugin.
-- Text should keep at least WCAG AA contrast (4.5:1) on its surfaces. The
-  built-in themes are checked by `src/features/settings/__tests__/contrast.test.ts`.
+- Text should keep at least WCAG AA contrast (4.5:1) on its surfaces.
 - Repository checks (for changes to this repo): `cargo test -p ide-plugin` loads the template
   through the plugin host.
 
@@ -451,7 +452,7 @@ when a token is added or renamed.
 |---|---|---|
 | `--syn-keyword` | `#cf8e6d` | `#0033b3` |
 | `--syn-string` | `#6aab73` | `#067d17` |
-| `--syn-type` | `#bcbec4` | `#000000` |
+| `--syn-type` | `#bcbec4` | `#080808` |
 | `--syn-function` | `#56a8f5` | `#00627a` |
 | `--syn-function-call` | `#bcbec4` | `#080808` |
 | `--syn-shell-command` | `#c57633` | `#0073bf` |
@@ -512,7 +513,7 @@ when a token is added or renamed.
 | `--syn-attribute` | `#bcbec4` | `#174ad4` |
 | `--syn-todo` | `#8bb33d` | `#008dde` |
 | `--syn-link` | `#548af7` | `#006dcc` |
-| `--syn-markup-heading` | `#cf8e6d` | `#871094` |
+| `--syn-markup-heading` | `#c77dbb` | `#871094` |
 | `--syn-markup-code` | `#6aab73` | `#067d17` |
 | `--syn-invalid` | `#f75464` | `#f50000` |
 | `--syn-inline-value` | `#868a91` | `#8c8c8c` |

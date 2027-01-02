@@ -44,7 +44,7 @@ The plugin API is defined in [`wit/`](../wit/) (`openidea:plugin@1.28.0`, world
 The `openidea-plugin` tool scaffolds, builds, checks and links plugins:
 
 ```sh
-cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin openidea-plugin
+cargo install --locked --git https://github.com/Pecnikas/openidea-gpui ide-host --bin openidea-plugin
 # in a checkout of this repository: cargo install --path crates/ide-host --bin openidea-plugin
 
 openidea-plugin new my-plugin                          # Rust command plugin (SDK)
@@ -75,7 +75,7 @@ plugin API and WASI and links against the IDE's: every function it imports
 exists with the same signature, and it exports the plugin world. It prints what the user will be asked to grant.
 
 `link` adds the folder to `links.json` in the IDE's plugins directory
-(`$OPENIDEA_PLUGINS_DIR`, default `<app-data>/ai.l0ng.openidea/plugins`). Linked
+(`$OPENIDEA_PLUGINS_DIR`, default `<app-data>/io.github.pecnikas.openidea-gpui/plugins`). Linked
 plugins are read from the folder itself, so the edit loop is `build` then
 Settings › Plugins › _Reload_. `unlink` and `links` undo and list.
 
@@ -1014,7 +1014,7 @@ settled}` with 0-based UTF-16 positions when the caret moves in the focused
   sessions while the plugin is enabled; workspace and user skills take
   precedence on a name clash, and invalid entries report a plugin load warning
   rather than failing the plugin.
-- [Forking agent sessions](#forking-agent-sessions-api-115):
+- [Forking agent sessions](#forking-agent-sessions-api-118):
   `host::fork_agent_session` (`agents.fork-session`) continues a recorded native
   agent session (`claude`, `codex`, or `copilot`) as a new task in the invoking window's
   project, returning the task id. Requires the `agents` capability; the host
@@ -1288,7 +1288,7 @@ edition = "2024"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "vX.Y.Z" }   # or { path = "…/sdk/rust/openidea-plugin" }
+openidea-plugin = { git = "https://github.com/Pecnikas/openidea-gpui", tag = "vX.Y.Z" }   # or { path = "…/sdk/rust/openidea-plugin" }
 
 [profile.release]
 opt-level = "s"
@@ -4301,7 +4301,7 @@ and reclaims. The IDE itself is never affected.
 }
 ```
 
-Tokens are the CSS variables of `src/styles/tokens.css` (`--bg-*`, `--fg-*`,
+Tokens are named like CSS variables (`--bg-*`, `--fg-*`,
 `--border*`, `--accent`, `--syn-*`, `--vcs-*`, `--gutter-*`, …). Unlisted tokens
 keep the values of the built-in base named by `kind`. Values must be plain CSS
 values (no `url()`, `;`, braces); `//` and `/* */` comments are allowed. A
@@ -4568,10 +4568,10 @@ once.
 - **Troubleshooting:** `openidea-plugin check` says why a package would be
   refused. Settings › Plugins shows each plugin's state, why it failed if it
   did, and its call stats (§3, _Sandbox and limits_). `host::log` lines go to
-  the IDE log (Help › _Show Log in Finder_ / _Explorer_ / _Files_) tagged with
+  the IDE log (_Show Log_ in Find Action) tagged with
   the plugin id; debug and trace lines are written when the IDE is started
-  with `RUST_LOG=info,ide_plugin=trace`. `eprintln!` output is logged as
-  well, and a panic's message is shown with the crash.
+  with `RUST_LOG=info,ide_plugin=trace`. `eprintln!` output is logged
+  then as well, and a panic's message is shown with the crash.
 
 ## 8. Distribution
 
@@ -4646,20 +4646,16 @@ in place of every publisher but `--keep`; `check` also takes a `.oiplugin`.
 ### 8.1 Official and community plugins
 
 The IDE's default marketplace is `plugins-index.json` of the latest release.
-It lists two kinds of plugins:
+There are two kinds of plugins:
 
 - **Official** (`plugins/official/`, ids `openidea.*`): maintained in this
   repository, built and signed by its release workflow, and kept working as
   the API changes. New official plugins are proposed in an issue first; they
   cover general needs or show how to use part of the API.
 - **Community** (their authors' ids and keys): developed in their authors'
-  repositories and listed through the registry,
-  [l0ng-ai/openidea-plugins](https://github.com/l0ng-ai/openidea-plugins).
-  An author registers a publisher (an id prefix, its public key and the GitHub
-  accounts that may change it) and adds each plugin version by pull request;
-  the registry checks the package (digest, signature, `openidea-plugin check`)
-  and publishes its index, which `plugins-index.yml` merges into the release's
-  within the hour. Its README has the rules.
+  repositories. This project has no registry for them yet, so the default
+  marketplace lists none: an author publishes the package, which installs from
+  disk, or a marketplace of their own.
 
 The four `blame-annotations`, `container-runner`, `test-runner` and `todo-finder`
 packages are small API 1.4 examples, with native tests and checked-in components,
@@ -4669,14 +4665,14 @@ the examples to a real tool.
 Pull requests that add a plugin to this repository are for official plugins.
 A plugin that needs a new extension point of the IDE itself (a new
 `contributes.<point>` kind) brings the extension point here, as its own pull
-request, and the plugin to the registry. An extension point between plugins
+request, and the plugin stays with its author. An extension point between plugins
 needs none of that: the plugin declares it in `[[extension-points]]` and the
 plugins that extend it depend on it
 ([Depending on other plugins](#depending-on-other-plugins-and-extension-points-api-15)).
 
 ## 9. Testing the host
 
-The host's integration tests (`crates/ide-host/tests/plugins.rs`) load the
+The host's integration tests (`crates/ide-host/tests/plugins/plugins.rs`) load the
 checked-in components of the official plugins and of the test fixtures
 (`crates/ide-plugin/tests/fixtures/`).
 Rebuild them after changing a plugin, the SDK or the WIT files:
@@ -4684,8 +4680,8 @@ Rebuild them after changing a plugin, the SDK or the WIT files:
 ```sh
 plugins/build.sh                         # all of them
 plugins/build.sh official/solidity       # one
-plugins/build.sh --check                 # what CI runs: nothing stale, everything builds
-cargo test -p ide-host --test plugins
+plugins/build.sh --check                 # nothing stale, everything builds; CI runs --stale, which builds nothing
+cargo nextest run -p ide-host --test plugins
 ```
 
 Next to each `dist/plugin.wasm`, `dist/plugin.wasm.sources` fingerprints the
@@ -4759,15 +4755,16 @@ A new host function touches:
 | `wit/*.wit`, copied to `sdk/rust/openidea-plugin/wit`     | `api_compat.rs::the_sdk_carries_the_hosts_wit` |
 | `crates/ide-plugin/src/wit_host.rs`: binding, capability  | the compiler (bindgen's traits)                |
 | `crates/ide-plugin/src/runtime.rs`: `HostApi` method      | the compiler                                   |
-| `crates/ide-host/src/plugins/api.rs`: implementation      | the compiler (desktop and `openidea-server`)   |
+| `crates/ide-host/src/plugins/api/`: implementation        | the compiler (desktop and `openidea-server`)   |
 | SDK `src/host.rs`: the wasm and the mock `imp`            | the compiler (CI builds both targets)          |
 | SDK public wrapper                                        | SDK `tests/wit_coverage.rs`                    |
 | Capability: `ide-extension/src/capability.rs`, consent UI | review; a test that a missing grant is denied  |
 | The API table above                                       | review                                         |
 
-Then run `plugins/build.sh`; CI's `plugins` job runs `plugins/build.sh --check`
-plus fmt, clippy (host and wasm) and the tests of the SDK, the official
-plugins and the fixtures.
+Then run `plugins/build.sh`; CI runs the tests of the SDK and the plugins
+(`.github/scripts/plugin-tests.sh`) and looks for stale components
+(`plugins/build.sh --stale`), but does not build them, nor run fmt or clippy:
+run `plugins/build.sh --check` and those yourself.
 
 ### File selection (API 1.16)
 

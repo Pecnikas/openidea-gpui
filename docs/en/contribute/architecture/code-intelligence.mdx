@@ -50,7 +50,7 @@ A language can list several `[[language-servers]]` (for example `vtsls` and `esl
 - **Capabilities.** A request a server doesn't support returns `unavailable` with a message such as "jdtls doesn't support inline completion". The editor backs off per document and per feature, so a server lacking one capability doesn't switch off the others.
 - **Trust.** Servers start only in trusted projects: they execute project build scripts.
 
-Where plain LSP isn't enough, the IDE extends the server it ships. For Java, JDT LS gets app-owned extension bundles from `java/`: `java-usages` (semantic usages with read/write access, configuration navigation), `kotlin-bridge` (Kotlin libraries on the Java classpath), and a patched Lombok agent. They are embedded by `ide-sdk` / `ide-tools`. When the `java-usages` command is missing or fails, find usages falls back to standard LSP references.
+Where plain LSP isn't enough, the IDE extends the server it ships. For Java, JDT LS gets app-owned extension bundles from `toolkits/`: `java-usages` (semantic usages with read/write access, configuration navigation), `kotlin-bridge` (Kotlin libraries on the Java classpath), and a patched Lombok agent. They are embedded by `ide-sdk` / `ide-tools`. When the `java-usages` command is missing or fails, find usages falls back to standard LSP references.
 
 ## The IDE's own index
 
@@ -75,7 +75,7 @@ The structure service is a **fallback**: features use it only when the language 
 | ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ide-lsp`                                               | Results of all servers serving a language. Locations are de-duplicated by file and start; rename edits are merged into one workspace edit.                                                                                                                        |
 | `ide-host::ops::lsp`                                    | Plugin providers' results are added to the servers': plugin completion items are appended to the server's list, plugin locations and highlights are added if not already present. Plugins are called only when their declaration matches the document's language. |
-| Search Everywhere (`crates/ide-gpui/src/everywhere.rs`) | Symbols from the IDE's index and the language servers' workspace symbols, merged and ranked in the app. The index answers immediately; server results join when they arrive.                                                                                       |
+| Search Everywhere (`crates/ide-gpui/src/navigate/everywhere.rs`) | Symbols from the IDE's index and the language servers' workspace symbols, merged and ranked in the app. The index answers immediately; server results join when they arrive.                                                                                       |
 
 ## LSP instead of a PSI-like model
 

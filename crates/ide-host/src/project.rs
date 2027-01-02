@@ -2,6 +2,7 @@
 //! watchers and the per-project services, opened by [`crate::Host::open_project`].
 
 use crate::Host;
+use crate::language::retired_java_server::RetiredJavaServer;
 use ide_core::workflow_settings::VcsMappings;
 use ide_core::{CancellationToken, IdeError, IdeEvent, IdeResult, LanguageId, SharedSink};
 use ide_index::ProjectIndex;
@@ -46,7 +47,19 @@ struct ExcludedDirs {
 }
 
 /// Everything bound to one open project folder.
-pub struct Project {
+pub struct Project(crate::sealed::Sealed<ProjectFields>);
+
+impl std::ops::Deref for Project {
+    type Target = ProjectFields;
+
+    fn deref(&self) -> &ProjectFields {
+        &self.0
+    }
+}
+
+/// The fields of [`Project`], reached through it (see `sealed::Sealed` for why they are apart).
+#[doc(hidden)]
+pub struct ProjectFields {
     pub(crate) trusted: Arc<AtomicBool>,
     pub(crate) files_events_active: Arc<AtomicBool>,
     /// Cancelled synchronously when this project incarnation begins closing.
@@ -63,6 +76,8 @@ pub struct Project {
     pub settings: Arc<SettingsStore>,
     pub documents: Arc<Documents>,
     pub(crate) plugin_diagnostics: Arc<crate::plugins::diagnostics::Diagnostics>,
+    /// Problems, completion and hover of configuration files; idle until one is shown.
+    pub formats: Arc<crate::formats::Formats>,
     pub history: Arc<LocalHistory>,
     pub(crate) library_classes: crate::ops::library_classes::Cache,
     /// Undo stack of file move / rename refactorings.
@@ -170,7 +185,7 @@ pub struct Project {
     /// Git metadata of repositories whose git directory lies outside the project folder.
     pub(crate) git_metadata: Option<Arc<ide_vcs::MetadataWatch>>,
     /// The Plots tool window's folder watch, started by the first Python run ([`crate::ops::plots`]).
-    pub(crate) plots_watch: Mutex<Option<notify::RecommendedWatcher>>,
+    pub(crate) plots_watch: Mutex<Option<crate::ops::plots::DirWatch>>,
     /// Coalesces overlapping `run_configs` detections for this project.
     pub(crate) run_configs_flight: Arc<RunConfigsFlight>,
     /// Coalesces overlapping full `vcs_status` walks for this project.
@@ -409,7 +424,7 @@ impl Host {
             let trusted = trusted.clone();
             let trust_store = self.trust.clone();
             let detected_roots = detected_roots.clone();
-            let formatter_problem = std::sync::Mutex::new(None);
+            let formatter_problem = Mutex::new(None);
             lsp.set_config_hook(Box::new(move |cfg, server_root| {
                 let member = ide_workspace::workspace::Workspace::load(&root).ok().flatten().and_then(|w| {
                     w.projects.into_iter().filter(|p| server_root.starts_with(p)).max_by_key(|p| p.components().count())
@@ -435,7 +450,10 @@ impl Host {
                 }
                 ide_sdk::apply::server_launch_overrides(cfg, &effective);
                 ide_sdk::apply::configure_server_with_trust(cfg, root, server_root, &effective, workspace_trust);
-                configure_clangd_database(cfg, root, &effective);
+                // It reads the project's CMake presets and what they include.
+                if is_trusted {
+                    configure_clangd_database(cfg, root, &effective);
+                }
                 if cfg.name == ide_sdk::json_schemas::YAML_SERVER {
                     crate::ops::yaml::apply_overrides(&mut effective);
                 }
@@ -502,7 +520,7 @@ impl Host {
                     )
                     .err()
                     .map(|e| e.to_string());
-                    let mut previous = formatter_problem.lock().unwrap();
+                    let mut previous = formatter_problem.lock();
                     if problem != *previous {
                         if let Some(body) = &problem {
                             sink.emit(IdeEvent::Notify {
@@ -678,8 +696,13 @@ impl Host {
         {
             let settings = settings.clone();
             let data_dir = self.local_data_dir.clone();
+            let retired = RetiredJavaServer::new(data_dir.clone(), sink.clone());
             lsp.set_servers_hook(Box::new(move |language, defined| {
-                let mut servers = ide_sdk::apply::language_servers(language.as_str(), defined, &settings.effective());
+                let mut effective = settings.effective();
+                if language.as_str() == "java" {
+                    retired.replace(&mut effective);
+                }
+                let mut servers = ide_sdk::apply::language_servers(language.as_str(), defined, &effective);
                 if language.as_str() == "css" && ide_tools::managed_npm_plugin(&data_dir, "css-modules-kit").is_none() {
                     ide_sdk::apply::drop_css_modules_route(&mut servers);
                 }
@@ -770,7 +793,9 @@ impl Host {
         let exclusions_epoch: Arc<std::sync::atomic::AtomicU64> = Arc::default();
         let groovy_exclusions = Arc::new(Mutex::new(groovy_exclusions_key(&excludes, &member_excludes.read())));
         let library_watch: Arc<Mutex<Option<ide_sdk::libraries::WatchedLibraryRoot>>> = Arc::default();
+        let formats_slot: Arc<std::sync::OnceLock<std::sync::Weak<crate::formats::Formats>>> = Arc::default();
         let watcher = {
+            let formats_slot = formats_slot.clone();
             let agents_weak = agents_weak.clone();
             let files_events_active = files_events_active.clone();
             let run_configs_flight = run_configs_flight.clone();
@@ -808,6 +833,8 @@ impl Host {
             let repos_retried = repos_retried.clone();
             let local_run_configs = ide_run::local_configs_path(&root);
             let markers: Vec<String> = vcs_providers.iter().filter_map(|p| p.marker().map(str::to_owned)).collect();
+            // Nobody watched the files since the project was last open.
+            crate::ops::diesel::files_changed(&root, [], true);
             Watcher::start(
                 &root.clone(),
                 excludes.clone(),
@@ -841,7 +868,15 @@ impl Host {
                     index.update(&reported(batch, &changed, &ignored), &reported(batch, &batch.removed, &ignored_gone));
                     kotlin_bridge.files_changed(changed.iter().chain(&batch.removed));
                     crate::ops::routes::sources_changed(&root, changed.iter().chain(&batch.removed));
+                    let others = batch.rescan.is_some() || !batch.ignore_rules.is_empty();
+                    crate::ops::diesel::files_changed(&root, changed.iter().chain(&batch.removed), others);
                     crate::ops::django::files_changed(&root, &changed, &batch.removed);
+                    crate::ops::jooq::files_changed(&root, changed.iter().chain(&batch.removed));
+                    crate::ops::koin::files_changed(&root, changed.iter().chain(&batch.removed));
+                    if let Some(formats) = formats_slot.get().and_then(std::sync::Weak::upgrade) {
+                        changed.iter().chain(&batch.removed).for_each(|path| formats.file_changed(path));
+                        formats.files_changed(!batch.created.is_empty() || !batch.removed.is_empty(), &changed);
+                    }
                     phpstan.files_removed(batch.removed.iter());
                     swiftlint.files_removed(batch.removed.iter());
                     lsp.project_files_changed(batch.created.iter().chain(&batch.removed));
@@ -1259,9 +1294,23 @@ impl Host {
         let plugin_diagnostics =
             crate::plugins::diagnostics::Diagnostics::new(sink.clone(), self.runtime.clone(), &documents, &root);
         documents.add_observer(plugin_diagnostics.clone());
+        let formats = crate::formats::Formats::new(
+            &documents,
+            index.clone(),
+            languages.clone(),
+            settings.clone(),
+            root.clone(),
+            trusted.clone(),
+            self.local_data_dir.join("cache").join("json-schemas"),
+            sink.clone(),
+            self.runtime.clone(),
+        );
+        formats_slot.set(Arc::downgrade(&formats)).ok();
+        documents.add_observer(Arc::new(crate::formats::FormatsObserver(Arc::downgrade(&formats))));
         let closed = CancellationToken::new();
-        let project = Arc::new(Project {
+        let project = Arc::new(Project(crate::sealed::Sealed::new(ProjectFields {
             plugin_diagnostics,
+            formats,
             trusted,
             unwatched_sync: closed.child_token(),
             closed,
@@ -1340,7 +1389,7 @@ impl Host {
             _library_watch: library_watch,
             files_events_active,
             light: false,
-        });
+        })));
         {
             let weak = Arc::downgrade(&project);
             project.lsp.set_candidates_hook(Box::new(move |q, cancel| {
@@ -1746,8 +1795,21 @@ impl Host {
             crate::plugins::diagnostics::Diagnostics::new(sink.clone(), self.runtime.clone(), &documents, &dir);
         documents.add_observer(plugin_diagnostics.clone());
         let (trusted, closed) = (Arc::new(AtomicBool::new(false)), CancellationToken::new());
-        let project = Arc::new(Project {
+        let formats = crate::formats::Formats::new(
+            &documents,
+            index.clone(),
+            languages.clone(),
+            settings.clone(),
+            dir.clone(),
+            trusted.clone(),
+            self.local_data_dir.join("cache").join("json-schemas"),
+            sink.clone(),
+            self.runtime.clone(),
+        );
+        documents.add_observer(Arc::new(crate::formats::FormatsObserver(Arc::downgrade(&formats))));
+        let project = Arc::new(Project(crate::sealed::Sealed::new(ProjectFields {
             plugin_diagnostics,
+            formats,
             unity_editor: UnityEditor::new(dir.clone(), sink.clone(), trusted.clone(), closed.clone()),
             unity_pipeline: UnityPipeline::new(dir.clone(), sink.clone(), trusted.clone(), closed.clone()),
             trusted,
@@ -1826,7 +1888,7 @@ impl Host {
             files_events_active: Arc::new(AtomicBool::new(false)),
             light: true,
             root: dir,
-        });
+        })));
         tracing::info!("window {window} edits {} without a project", project.root.display());
         self.insert_project(window, project.clone());
         for (key, text, dirty) in &carried {

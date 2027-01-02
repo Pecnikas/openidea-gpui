@@ -3,12 +3,12 @@ title: "贡献流程"
 description: "issue 如何分流、PR 需要包含什么、验证说明如何检查，以及改动如何合并。"
 ---
 
-以下规则来自 [`CONTRIBUTING.md`](https://github.com/l0ng-ai/openidea/blob/main/CONTRIBUTING.md)，对所有人都适用，包括代表某人工作的编码 agent。编码规则、命令、检查项以及各类改动需要的验收证据见 [`AGENTS.md`](https://github.com/l0ng-ai/openidea/blob/main/AGENTS.md)。
+以下规则来自 [`CONTRIBUTING.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/CONTRIBUTING.md)，对所有人都适用，包括代表某人工作的编码 agent。编码规则、命令、检查项以及各类改动需要的验收证据见 [`AGENTS.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/AGENTS.md)。
 
 ## Issue
 
-- 一个 issue 只说一个问题或需求。请使用 issue 表单（[Bug report](https://github.com/l0ng-ai/openidea/issues/new?template=bug_report.yml) 或 [Feature request](https://github.com/l0ng-ai/openidea/issues/new?template=feature_request.yml)），空白 issue 已关闭。
-- **Bug**：给出从全新状态开始的复现步骤，并在[最新版本](https://github.com/l0ng-ai/openidea/releases/latest)上确认。附一个最小示例项目最快能修好。
+- 一个 issue 只说一个问题或需求。请使用 issue 表单（[Bug report](https://github.com/Pecnikas/openidea-gpui/issues/new?template=bug_report.yml) 或 [Feature request](https://github.com/Pecnikas/openidea-gpui/issues/new?template=feature_request.yml)），空白 issue 已关闭。
+- **Bug**：给出从全新状态开始的复现步骤，并在[最新版本](https://github.com/Pecnikas/openidea-gpui/releases/latest)上确认。附一个最小示例项目最快能修好。
 - **功能**：说明要解决的问题和验收标准。维护者打上 `planned` 标签后才算可以开工。
 
 标签表示状态：
@@ -39,7 +39,7 @@ description: "issue 如何分流、PR 需要包含什么、验证说明如何检
 
 ### 模板
 
-[`.github/pull_request_template.md`](https://github.com/l0ng-ai/openidea/blob/main/.github/pull_request_template.md) 有三节：
+[`.github/pull_request_template.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/.github/pull_request_template.md) 有三节：
 
 | 小节                    | 内容                                                                             |
 | ----------------------- | -------------------------------------------------------------------------------- |
@@ -56,7 +56,7 @@ description: "issue 如何分流、PR 需要包含什么、验证说明如何检
 - **可见的 UI 改动**：前后对比截图；**多步交互**：录屏；
 - **后端改动**：日志或命令输出。
 
-随功能一起删除的 UI、只改文案或不涉及界面的改动不需要截图，写上 "No visible change" 并说明你检查了什么即可。各类改动需要的证据（先失败后通过的测试、冒烟输出、性能前后数据、只涉及某个平台时的实机日志等）见 [`AGENTS.md`](https://github.com/l0ng-ai/openidea/blob/main/AGENTS.md#issues--prs)。
+随功能一起删除的 UI、只改文案或不涉及界面的改动不需要截图，写上 "No visible change" 并说明你检查了什么即可。各类改动需要的证据（先失败后通过的测试、冒烟输出、性能前后数据、只涉及某个平台时的实机日志等）见 [the `pr` skill](https://github.com/Pecnikas/openidea-gpui/blob/main/.agents/skills/pr/SKILL.md)。
 
 工作流 `.github/workflows/pr-check.yml` 会在 PR 创建或编辑时读取描述。如果 **How it was verified** 缺失或为空，或者 PR 改了 UI 文件而这一节既没有截图或录屏、也没写 "No visible change"，它会留言并打上 `needs-info`；补全后会删掉自己的留言并移除标签。它只读标题、描述和改动的文件名，不会检出或运行你的代码。
 
@@ -64,17 +64,20 @@ description: "issue 如何分流、PR 需要包含什么、验证说明如何检
 
 | 改动范围            | 运行                                                                                                                |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Rust                | `cargo fmt --all --check`、`cargo clippy --workspace --all-targets -- -D warnings`、`cargo nextest run --workspace` |
+| Rust                | `cargo fmt --all --check`；对每个改动的 crate 运行 `cargo clippy -p <crate> --all-targets -- -D warnings` 和它的测试。改了 `pub` 项时，还要测试使用它的 crate。整个 workspace 的测试需要 32 GB 内存，交给 CI。 |
 | 插件、SDK 或 `wit/` | `plugins/build.sh`、`cargo test -p ide-host --test plugins`                                                         |
 | UI 或运行时行为     | 在运行中的应用里验证（`cargo run -p ide-gpui`）                                                                     |
 
 ### CI 跑什么
 
-`.github/workflows/ci.yml` 在每次推送和面向 `main` 的 PR 上运行：
+`.github/workflows/ci.yml` 在每次推送和面向 `main` 的 PR 上运行。`release/*` 分支的 PR 处于草稿状态时，推送不会触发任何任务：请在该分支上手动运行 **CI**，或将 PR 标记为 ready for review。
 
-- **Linux**：`cargo build -p ide-gpui`，测试 workspace 的其余部分，再逐个测试二进制地运行 `ide-host` 和 `ide-lsp` 的测试。
-- **Linux（ide-gpui 测试）**：在 `xvfb-run` 下运行 `ide-gpui` 的测试；在 Linux 上失败的测试列在 `.github/linux-test-skips.txt`。这些测试由两个任务分担，耗时最长的 `everything.rs` 单独占用第三个任务。
+- **Linux**：`cargo build -p ide-gpui`，再逐个测试二进制地运行 `ide-host` 和 `ide-lsp` 的测试。
+- **Linux（workspace 的其余部分）**：除 `ide-gpui` 外所有其他 crate 的测试。
+- **Linux（ide-gpui 测试）**：在 `xvfb-run` 下运行 `ide-gpui` 的测试；在 Linux 上失败的测试列在 `.github/linux-test-skips.txt`。这些测试由两个任务分担，耗时最长的 `everything.rs` 中的测试由另外两个任务分担。
 - **macOS arm64**：`cargo build -p ide-gpui`。
+
+第一个 Linux 任务可以在项目自己的 runner 上运行；来自 fork 的 PR 始终在 GitHub 的 runner 上运行。见 [`scripts/selfhost-runner/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/scripts/selfhost-runner/README.md)。
 
 `.github/workflows/platform-tests.yml`（Windows and macOS tests）每晚以及手动在 Windows 和 macOS 上运行完整的测试集。
 
@@ -86,7 +89,7 @@ description: "issue 如何分流、PR 需要包含什么、验证说明如何检
 
 ## 插件
 
-向本仓库提的插件 PR 只限于新增或修改官方插件（`plugins/official/`）和插件 API。社区插件放在作者自己的仓库，通过 [l0ng-ai/openidea-plugins](https://github.com/l0ng-ai/openidea-plugins) 收录。见[发布插件](/zh/plugins/publishing/marketplace)。
+向本仓库提的插件 PR 只限于新增或修改官方插件（`plugins/official/`）和插件 API。社区插件放在作者自己的仓库。见[发布插件](/zh/plugins/publishing/marketplace)。
 
 ## 评审与合并
 

@@ -1,25 +1,28 @@
 //! Rope-backed text documents.
 //!
 //! The backend keeps the authoritative copy of every open document. The UI
-//! sends CodeMirror change sets tagged with the version they were made
+//! sends change sets tagged with the version they were made
 //! against; [`Document::apply`] rejects stale ones with `ErrorKind::OutOfSync`
 //! so the UI can resync. All public coordinates are UTF-16 (see `ide-core::text`).
 //!
 //! Internally text is always `\n`-normalized, so `\n` is the only line break the
-//! rope knows about; this matches CodeMirror (which splits on `\r\n`, `\r`, `\n`
-//! and stores lines without separators) and LSP.
+//! rope knows about; this matches LSP.
+
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 
 use ide_core::error::ErrorKind;
 use ide_core::{ChangeSet, IdeError, IdeResult, Pos, Range, TextChange, TextEdit};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use ropey;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LineEnding {
     #[default]
@@ -37,7 +40,7 @@ impl LineEnding {
         }
     }
 
-    /// The serialized form (`serde(rename_all = "camelCase")`) the frontend's `LineEnding` uses.
+    /// The serialized form (`serde(rename_all = "camelCase")`) the UI uses.
     pub fn name(self) -> &'static str {
         match self {
             Self::Lf => "lf",
@@ -302,6 +305,10 @@ impl KeptBreaks {
         let base = &self.base;
         let new = now.to_string();
         let (prefix, suffix) = rope_common_ends(base, &new);
+        // Only whole lines: the common end may start with the break of the line before, the common start may end
+        // inside a line that is unchanged, and either would pair a line's break with its new neighbour's.
+        let prefix = base.line_to_byte(base.byte_to_line(prefix));
+        let suffix = new[new.len() - suffix..].find('\n').map_or(0, |at| suffix - at - 1);
         let old_rest = String::from(base.byte_slice(prefix..base.len_bytes() - suffix));
         let new_rest = &new[prefix..new.len() - suffix];
         let (old_breaks, new_breaks) = (base.len_lines() - 1, now.len_lines() - 1);
@@ -313,7 +320,7 @@ impl KeptBreaks {
         let old_lines: Vec<&str> = old_rest.split_inclusive('\n').collect();
         let new_lines: Vec<&str> = new_rest.split_inclusive('\n').collect();
         let (old_starts, new_starts) = (line_starts(&old_lines), line_starts(&new_lines));
-        // A changed part ends inside the line its suffix finishes: that last line has no break of its own.
+        // The last line of the text may have no break.
         let breaks = |lines: &[&str]| lines.iter().filter(|l| l.ends_with('\n')).count();
         let flush = |runs: &mut Vec<(LineRange, isize)>, old: LineRange, new: LineRange| {
             let (o, n) = (first + old.start, first + new.start);
@@ -746,7 +753,6 @@ impl Document {
         ChangeSet { changes }
     }
 
-    // ---- coordinate conversion (UTF-16 offset ⇄ Pos ⇄ byte offset) ----
     //
     // All conversions clamp out-of-range input to the document and round
     // positions inside a surrogate pair / multi-byte char down to its start.
@@ -813,9 +819,35 @@ impl Document {
     }
 }
 
+/// The start of the line byte `at` of `text` is in.
+pub fn line_start(text: &str, at: usize) -> usize {
+    text[..at].rfind('\n').map_or(0, |i| i + 1)
+}
+
+/// The end of the line byte `at` of `text` is in, without its break.
+pub fn line_end(text: &str, at: usize) -> usize {
+    text[at..].find('\n').map_or(text.len(), |i| at + i)
+}
+
+/// The position of byte `at` of `text`. It reads the text up to there: a [`Document`] is quicker for many positions.
+pub fn pos_of(text: &str, at: usize) -> Pos {
+    let start = line_start(text, at);
+    Pos::new(text[..start].matches('\n').count() as u32, text[start..at].encode_utf16().count() as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_byte_has_a_line_and_a_utf16_column() {
+        let text = "ab\né😀x\n";
+        let at = text.find('x').unwrap();
+        assert_eq!((line_start(text, at), line_end(text, at)), (3, text.len() - 1));
+        assert_eq!(pos_of(text, at), Pos::new(1, 3));
+        assert_eq!(pos_of(text, text.len()), Pos::new(2, 0));
+        assert_eq!(line_end("ab", 1), 2);
+    }
 
     fn tc(from: u32, to: u32, insert: &str) -> TextChange {
         TextChange { from, to, insert: insert.into() }
@@ -861,11 +893,15 @@ mod tests {
     fn saved_after(text: &str, edits: &[(&str, &str)]) -> String {
         let mut doc = Document::new(text);
         for (find, replace) in edits {
-            let now = doc.text();
-            let at = now.find(find).unwrap_or_else(|| panic!("{find:?} in {now:?}")) as u32;
-            doc.apply(doc.version(), &cs(vec![tc(at, at + find.len() as u32, replace)])).unwrap();
+            edit(&mut doc, find, replace);
         }
         doc.text_for_save()
+    }
+
+    fn edit(doc: &mut Document, find: &str, replace: &str) {
+        let now = doc.text();
+        let at = now.find(find).unwrap_or_else(|| panic!("{find:?} in {now:?}")) as u32;
+        doc.apply(doc.version(), &cs(vec![tc(at, at + find.len() as u32, replace)])).unwrap();
     }
 
     #[test]
@@ -915,6 +951,89 @@ mod tests {
         assert_eq!(saved_after("a\rb\rc\nd\r", &[("c", "")]), "a\rb\r\rd\r");
     }
 
+    /// 20 CRLF lines, of which those in `lf` end with LF.
+    fn mostly_crlf(lf: &[usize]) -> Vec<(String, &'static str)> {
+        (0..20).map(|i| (format!("line {i}"), if lf.contains(&i) { "\n" } else { "\r\n" })).collect()
+    }
+
+    fn file_of(lines: &[(String, &str)]) -> String {
+        lines.iter().map(|(text, ending)| format!("{text}{ending}")).collect()
+    }
+
+    #[test]
+    fn several_edits_far_apart_keep_the_line_breaks_between_them() {
+        let mut lines = mostly_crlf(&[3, 8, 10, 12, 16, 18]);
+        let mut edits = vec![("line 5", "five\nand a half"), ("line 10", "ten"), ("line 14\n", "")];
+        assert_eq!(saved_after(&file_of(&lines), &[]), file_of(&lines));
+        let text = file_of(&lines);
+
+        lines[10].0 = "ten".into();
+        lines.remove(14);
+        lines.splice(5..6, [("five".into(), "\r\n"), ("and a half".into(), "\r\n")]);
+        assert_eq!(saved_after(&text, &edits), file_of(&lines));
+        // The order of the edits does not matter.
+        edits.reverse();
+        assert_eq!(saved_after(&text, &edits), file_of(&lines));
+    }
+
+    #[test]
+    fn a_line_between_new_ones_keeps_its_line_break() {
+        let mut lines = mostly_crlf(&[12]);
+        let text = file_of(&lines);
+        // Right after the line, and right before it with the same start.
+        for at in [13, 12] {
+            lines.insert(at, ("line 1x".into(), "\r\n"));
+        }
+        lines.insert(2, ("top".into(), "\r\n"));
+        let edits = [("line 1\n", "line 1\ntop\n"), ("line 12\n", "line 1x\nline 12\nline 1x\n")];
+        assert_eq!(saved_after(&text, &edits), file_of(&lines));
+    }
+
+    #[test]
+    fn a_line_changed_and_moved_down_by_a_new_one_keeps_its_line_break() {
+        let mut lines = mostly_crlf(&[3, 10, 16]);
+        let text = file_of(&lines);
+        lines[10].0 = "my line 10".into();
+        lines.insert(10, ("added".into(), "\r\n"));
+        lines.splice(4..5, [("new".into(), "\r\n"), ("newer".into(), "\r\n"), ("line 4".into(), "\r\n")]);
+        lines[18].0 = "changed".into();
+        let edits = [("line 4", "new\nnewer\nline 4"), ("line 10", "added\nmy line 10"), ("line 15", "changed")];
+        assert_eq!(saved_after(&text, &edits), file_of(&lines));
+    }
+
+    #[test]
+    fn a_line_edited_away_and_typed_back_after_a_save_gets_its_line_break_back() {
+        let lines = mostly_crlf(&[3, 8, 12, 17]);
+        let (text, mut without) = (file_of(&lines), lines.clone());
+        without.remove(12);
+        let mut doc = Document::new(&text);
+        edit(&mut doc, "line 12\n", "");
+        let written = doc.text_for_save();
+        assert_eq!(written, file_of(&without));
+        doc.saved(&written);
+
+        let mut typed = without.clone();
+        edit(&mut doc, "line 15", "changed");
+        typed[14].0 = "changed".into();
+        edit(&mut doc, "line 13\n", "line 12\nline 13\n");
+        typed.insert(12, lines[12].clone());
+        assert_eq!(doc.text_for_save(), file_of(&typed));
+        edit(&mut doc, "changed", "line 15");
+        assert_eq!(doc.text_for_save(), text);
+    }
+
+    #[test]
+    fn a_new_line_keeps_the_line_break_it_was_saved_with() {
+        let mut doc = Document::new("a\r\nb\nc\r\n");
+        edit(&mut doc, "b", "b\nnew");
+        let written = doc.text_for_save();
+        assert_eq!(written, "a\r\nb\nnew\r\nc\r\n");
+        doc.saved(&written);
+        edit(&mut doc, "b\n", "");
+        edit(&mut doc, "c", "C");
+        assert_eq!(doc.text_for_save(), "a\r\nnew\r\nC\r\n");
+    }
+
     #[test]
     fn a_line_the_last_write_covers_keeps_its_ending_over_the_files_origin() {
         let mut doc = Document::new("a\r\nb\nc\r\nd\r\n");
@@ -943,6 +1062,8 @@ mod tests {
         assert!(!doc.has_mixed_line_endings());
 
         let before = Document::new("x\ny\r\n");
+        assert!(before.same_text(&Document::new("x\r\ny\r\n")));
+        assert!(!before.same_text(&doc));
         doc.take_line_breaks(&before);
         assert_eq!((doc.line_ending(), doc.has_mixed_line_endings()), (LineEnding::Lf, true));
         doc.set_line_ending(LineEnding::CrLf);

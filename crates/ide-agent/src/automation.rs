@@ -7,11 +7,10 @@ use ide_core::{IdeError, IdeResult, IpcPath};
 use jiff::civil;
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Metadata linking an [`crate::AgentTask`] to the scheduled or manual automation run that started it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTaskAutomation {
     pub automation_id: String,
@@ -20,17 +19,15 @@ pub struct AgentTaskAutomation {
     pub run_number: u32,
     pub trigger_summary: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub permissions: Option<AutomationPermissionMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub scheduled_for_ms: Option<f64>,
     #[serde(default)]
     pub catch_up: bool,
 }
 
 /// Where an automation runs: in a project folder (checkout or fresh worktree) or as a standalone chat.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AutomationWorkspace {
     Project {
@@ -38,7 +35,6 @@ pub enum AutomationWorkspace {
         #[serde(default)]
         isolation: Isolation,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[specta(optional)]
         base: Option<String>,
         #[serde(default = "default_true")]
         auto_clean_worktree: bool,
@@ -55,7 +51,7 @@ fn is_false(b: &bool) -> bool {
 }
 
 /// Whether each scheduled firing starts a fresh task or continues the previous task's conversation.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutomationContinuity {
     #[default]
@@ -64,7 +60,7 @@ pub enum AutomationContinuity {
 }
 
 /// Unattended approval level applied to sessions started by an automation.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutomationPermissionMode {
     /// Ask before file edits and commands (pauses the task in `NeedsInput` and notifies the user).
@@ -79,7 +75,7 @@ pub enum AutomationPermissionMode {
 }
 
 /// Schedule or manual trigger of an [`AgentAutomation`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AutomationTrigger {
     Manual,
@@ -221,7 +217,7 @@ fn short_tz(tz: &str) -> &str {
 }
 
 /// Persistent automation definition owned by `ide-host`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentAutomation {
     pub id: String,
@@ -231,7 +227,6 @@ pub struct AgentAutomation {
     pub workspace: AutomationWorkspace,
     pub continuity: AutomationContinuity,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub last_task_id: Option<String>,
     pub provider: String,
     #[serde(default)]
@@ -243,7 +238,6 @@ pub struct AgentAutomation {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub skill_overrides: BTreeMap<String, AgentSkillMode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub memory_overrides: Option<AgentMemoryOverrides>,
     pub trigger: AutomationTrigger,
     /// When `true`, runs of this automation may call the `schedule_next_run` MCP tool to set
@@ -251,29 +245,22 @@ pub struct AgentAutomation {
     #[serde(default, skip_serializing_if = "is_false")]
     pub allow_agent_schedule: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub misfire_policy: Option<AutomationMisfirePolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub disable_after_ms: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub max_runs: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub next_run_ms: Option<f64>,
     /// Pending one-time firing timestamp scheduled by the agent via `schedule_next_run`.
     /// Consumed on the next firing without altering [`Self::trigger`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub next_run_override_ms: Option<f64>,
     /// Pending one-time prompt instructions scheduled by the agent via `schedule_next_run`.
     /// Consumed on the next firing without altering [`Self::prompt`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub next_prompt_override: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub paused_reason: Option<String>,
     #[serde(default)]
     pub run_count: u32,
@@ -284,11 +271,10 @@ pub struct AgentAutomation {
 }
 
 /// Input payload for creating or updating an [`AgentAutomation`].
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SaveAutomationInput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub id: Option<String>,
     pub name: String,
     pub enabled: bool,
@@ -306,7 +292,6 @@ pub struct SaveAutomationInput {
     #[serde(default)]
     pub skill_overrides: BTreeMap<String, AgentSkillMode>,
     #[serde(default)]
-    #[specta(optional)]
     pub memory_overrides: Option<AgentMemoryOverrides>,
     pub trigger: AutomationTrigger,
     #[serde(default)]
@@ -314,21 +299,17 @@ pub struct SaveAutomationInput {
     /// When `true` on an update, explicitly discards any pending agent-scheduled
     /// `next_run_override_ms` / `next_prompt_override` and reverts to the regular `trigger`.
     #[serde(default)]
-    #[specta(optional)]
     pub clear_override: bool,
     #[serde(default)]
-    #[specta(optional)]
     pub misfire_policy: Option<AutomationMisfirePolicy>,
     #[serde(default)]
-    #[specta(optional)]
     pub disable_after_ms: Option<f64>,
     #[serde(default)]
-    #[specta(optional)]
     pub max_runs: Option<u32>,
 }
 
 /// How an [`AutomationRun`] was initiated.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AutomationRunOrigin {
     Manual,
@@ -340,7 +321,7 @@ pub enum AutomationRunOrigin {
 }
 
 /// Lifecycle state of an [`AutomationRun`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutomationRunStatus {
     Running,
@@ -351,7 +332,7 @@ pub enum AutomationRunStatus {
 }
 
 /// Historical record of a single automation firing.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationRun {
     pub id: String,
@@ -359,29 +340,22 @@ pub struct AutomationRun {
     pub automation_name: String,
     pub run_number: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub task_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub project_root: Option<IpcPath>,
     pub provider: String,
     pub origin: AutomationRunOrigin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub occurrence_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(skip)]
     pub owner_instance_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(skip)]
     pub owner_pid: Option<u32>,
     pub status: AutomationRunStatus,
     pub started_ms: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub finished_ms: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub error: Option<String>,
     #[serde(default)]
     pub unread: bool,
@@ -390,24 +364,22 @@ pub struct AutomationRun {
     #[serde(default)]
     pub removed: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub branch: Option<String>,
     #[serde(default)]
     pub worktree_cleaned: bool,
 }
 
 /// Paginated run history result.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationRunsPage {
     pub runs: Vec<AutomationRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub next_cursor: Option<u32>,
 }
 
 /// In-session lightweight schedule (`Send Later` one-shot or `/loop` recurring prompt).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum SessionScheduleKind {
     SendLater { run_at_ms: f64 },
@@ -415,7 +387,7 @@ pub enum SessionScheduleKind {
 }
 
 /// Active schedule attached to a specific [`crate::AgentTask`] session.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionSchedule {
     pub id: String,
@@ -426,16 +398,12 @@ pub struct SessionSchedule {
     #[serde(default)]
     pub paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub paused_reason: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(skip)]
     pub claimed_occurrence_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(skip)]
     pub claimed_by_instance: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(skip)]
     pub claimed_by_pid: Option<u32>,
     pub next_run_ms: f64,
     #[serde(default)]
@@ -444,7 +412,7 @@ pub struct SessionSchedule {
 }
 
 /// Request to attach a `Send Later` or `/loop` schedule to an existing session.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateSessionScheduleInput {
     pub task_id: String,
@@ -453,7 +421,7 @@ pub struct CreateSessionScheduleInput {
 }
 
 /// Live status of the host's automation scheduler and OS boot/login service.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SchedulerHostStatus {
     pub remote: bool,
@@ -463,37 +431,28 @@ pub struct SchedulerHostStatus {
     pub needs_input_runs: u32,
     pub unread_runs: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub next_run_ms: Option<f64>,
     pub boot_service_kind: String,
     pub boot_service_registered: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub boot_service_path: Option<IpcPath>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub boot_service_error: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub linux_linger_enabled: Option<bool>,
 }
 
 /// Full automation state snapshot returned to the UI.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationSnapshot {
     pub automations: Vec<AgentAutomation>,
     pub runs: Vec<AutomationRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub runs_next_cursor: Option<u32>,
     pub session_schedules: Vec<SessionSchedule>,
     pub host: SchedulerHostStatus,
 }
-
-// ---------------------------------------------------------------------------
-// 5-Field Cron + IANA Timezone Parser & Evaluator
-// ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
 pub struct CronSchedule {
@@ -825,27 +784,20 @@ pub fn parse_interval_secs(raw: &str, min_secs: u64, max_secs: u64) -> IdeResult
     Ok(secs.max(min_secs))
 }
 
-// ---------------------------------------------------------------------------
-// Portable `.automation.md` Import & Export
-// ---------------------------------------------------------------------------
-
 /// Portable fields parsed from or serialized to a `.automation.md` file.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PortableAutomation {
     pub id: String,
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub description: Option<String>,
     pub trigger: AutomationTrigger,
     #[serde(default, skip_serializing_if = "is_false")]
     pub allow_agent_schedule: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub disable_after_ms: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub max_runs: Option<u32>,
     pub prompt: String,
 }

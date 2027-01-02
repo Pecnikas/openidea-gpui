@@ -200,6 +200,37 @@ fn cargo_single_package() {
 }
 
 #[test]
+fn a_program_with_console_subscriber_runs_for_tokio_console() {
+    let manifest = "[package]\nname = \"app\"\n[dependencies]\nconsole-subscriber = \"0.5\"\n";
+    let dir = project(&[("Cargo.toml", manifest), ("src/main.rs", "")]);
+    let c = detect(dir.path());
+    let run = find(&c, "tokio-console:app:app");
+    assert_eq!(cmdline(run), "cargo run -p app --bin app");
+    assert_eq!(run.env.get("RUSTFLAGS").map(String::as_str), Some("--cfg tokio_unstable"));
+    assert_eq!(cmdline(find(&c, "tokio-console")), "tokio-console");
+}
+
+#[test]
+fn diesel_migrations_run_where_their_configuration_is() {
+    let one = project(&[("Cargo.toml", "[package]\nname = \"app\"\n"), ("src/main.rs", ""), ("diesel.toml", "")]);
+    let c = detect(one.path());
+    let run = find(&c, "diesel:app:run");
+    assert_eq!((run.name.as_str(), cmdline(run).as_str()), ("diesel migration run", "diesel migration run"));
+    assert_eq!(run.cwd, None);
+    let two = project(&[
+        ("Cargo.toml", "[workspace]\nmembers = [\"db\"]\n"),
+        ("diesel.toml", ""),
+        ("db/Cargo.toml", "[package]\nname = \"db\"\n"),
+        ("db/diesel.toml", ""),
+    ]);
+    let c = detect(two.path());
+    let redo = find(&c, "diesel:db:redo");
+    assert_eq!(redo.name, "diesel migration redo (db)");
+    assert!(redo.cwd.as_deref().is_some_and(|d| d.ends_with("db")));
+    assert_eq!(find(&c, "diesel:workspace:revert").cwd, None);
+}
+
+#[test]
 fn cargo_multiple_bins() {
     let dir = project(&[
         (
@@ -215,6 +246,82 @@ fn cargo_multiple_bins() {
     assert_eq!(cmdline(find(&c, "cargo:run:special")), "cargo run --bin special");
     assert_eq!(cmdline(find(&c, "cargo:run:extra")), "cargo run --bin extra");
     assert_eq!(cmdline(find(&c, "cargo:run:multi")), "cargo run --bin multi");
+}
+
+#[test]
+fn cargo_examples_and_benchmarks_run_with_their_features() {
+    let manifest = "[package]\nname = \"app\"\n[[bin]]\nname = \"admin\"\npath = \"src/admin.rs\"\n\
+                    required-features = [\"cli\"]\n[[example]]\nname = \"show\"\npath = \"examples/demo.rs\"\n\
+                    required-features = [\"ui\", \"net\"]\n[[example]]\nname = \"plugin\"\ncrate-type = [\"cdylib\"]\n\
+                    [[bench]]\nname = \"speed\"\nharness = false\n";
+    let dir = project(&[
+        ("Cargo.toml", manifest),
+        ("src/lib.rs", ""),
+        ("src/admin.rs", ""),
+        ("examples/demo.rs", ""),
+        ("examples/plugin.rs", ""),
+        ("examples/plain.rs", ""),
+        ("examples/big/main.rs", ""),
+        ("examples/shared/mod.rs", ""),
+        ("examples/notes.md", ""),
+        ("benches/speed.rs", ""),
+    ]);
+    let c = detect(dir.path());
+    let listed: Vec<_> = c.iter().map(|c| (c.name.as_str(), cmdline(c))).collect();
+    assert_eq!(
+        listed.iter().map(|(name, line)| (*name, line.as_str())).collect::<Vec<_>>(),
+        [
+            ("cargo run admin", "cargo run --features cli"),
+            ("cargo test", "cargo test"),
+            ("cargo build", "cargo build"),
+            ("cargo run --example show", "cargo run --example show --features ui,net"),
+            ("cargo run --example big", "cargo run --example big"),
+            ("cargo run --example plain", "cargo run --example plain"),
+            ("cargo bench speed", "cargo bench --bench speed"),
+        ]
+    );
+    assert!(find(&c, "cargo:bench:app:speed").is_test);
+    assert_eq!(find(&c, "cargo:example:app:show").debug_adapter.as_deref(), Some("codelldb"));
+    let off = project(&[
+        ("Cargo.toml", "[package]\nname = \"app\"\nautoexamples = false\nautobenches = false\n"),
+        ("examples/demo.rs", ""),
+        ("benches/speed.rs", ""),
+    ]);
+    assert_eq!(ids(&detect(off.path())), ["cargo:test", "cargo:build"]);
+}
+
+#[test]
+fn many_examples_do_not_fill_the_list_of_a_cargo_workspace() {
+    let mut files = vec![
+        ("Cargo.toml".to_owned(), "[package]\nname = \"top\"\n[workspace]\nmembers = [\"crates/*\"]\n".to_owned()),
+        ("examples/tour.rs".to_owned(), String::new()),
+    ];
+    let add = |files: &mut Vec<(String, String)>, n: usize| {
+        files.push((format!("crates/p{n}/Cargo.toml"), format!("[package]\nname = \"p{n}\"\n")));
+        files.push((format!("crates/p{n}/examples/basic.rs"), String::new()));
+        files.push((format!("crates/p{n}/benches/speed.rs"), String::new()));
+    };
+    let listed = |files: &[(String, String)]| {
+        let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+        let c = detect(project(&files).path());
+        let of = |kind: &str| c.iter().filter(|c| c.id.starts_with(kind)).map(cmdline).collect::<Vec<_>>();
+        let names = c.iter().filter(|c| c.id.starts_with("cargo:example")).map(|c| c.name.clone()).collect::<Vec<_>>();
+        (of("cargo:example"), of("cargo:bench"), names)
+    };
+    add(&mut files, 0);
+    add(&mut files, 1);
+    let (examples, benches, names) = listed(&files);
+    assert_eq!(
+        examples,
+        ["cargo run -p top --example tour", "cargo run -p p0 --example basic", "cargo run -p p1 --example basic"]
+    );
+    assert_eq!(names[1..], ["cargo run --example basic (p0)", "cargo run --example basic (p1)"]);
+    assert_eq!(benches, ["cargo bench -p p0 --bench speed", "cargo bench -p p1 --bench speed"]);
+
+    (2..30).for_each(|n| add(&mut files, n));
+    let (examples, benches, _) = listed(&files);
+    assert_eq!(examples, ["cargo run -p top --example tour"], "the root package's own");
+    assert_eq!(benches, ["cargo bench --workspace"], "all of them at once");
 }
 
 #[test]
@@ -851,6 +958,26 @@ fn flask_and_fastapi_apps() {
     assert_eq!(flask.env.get("FLASK_DEBUG").map(String::as_str), Some("1"));
     assert_eq!(flask.kind, "flask");
     assert_eq!(flask.debug_adapter.as_deref(), Some("debugpy"));
+}
+
+#[test]
+fn apps_where_fastapi_dev_looks_for_them() {
+    let python = if cfg!(windows) { "python" } else { "python3" };
+    let app = "from fastapi import FastAPI\napp = FastAPI()\n";
+    let dir = project(&[
+        ("pyproject.toml", "[project]\nname = 'x'\n[tool.fastapi]\nentrypoint = 'shop.web:api'\n"),
+        ("api.py", app),
+        ("app/api.py", "from starlette.applications import Starlette\napp = Starlette(routes=[])\n"),
+        ("src/shop/web.py", "api = make()\n"),
+    ]);
+    let c = detect(dir.path());
+    assert_eq!(ids(&c), ["fastapi:api:app", "fastapi:app.api:app", "fastapi:src/shop.web:api"]);
+    let web = find(&c, "fastapi:src/shop.web:api");
+    assert_eq!(cmdline(web), format!("{python} -m uvicorn shop.web:api --reload --app-dir src"));
+    // The entry point that is found anyway is listed once.
+    let pyproject = "[project]\nname = 'x'\n[tool.fastapi]\nentrypoint = 'api:app'\n";
+    let dir = project(&[("pyproject.toml", pyproject), ("api.py", app)]);
+    assert_eq!(ids(&detect(dir.path())), ["fastapi:api:app"]);
 }
 
 #[test]

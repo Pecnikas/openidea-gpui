@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in OpenIDEA doesn't work as expected
+description: Something in OpenIDEA GPUI doesn't work as expected
 labels: [bug]
 body:
   - type: markdown
@@ -13,22 +13,19 @@ body:
     attributes:
       label: Before you start
       options:
-        - label: I searched [existing issues](https://github.com/l0ng-ai/openidea/issues?q=is%3Aissue) and this hasn't been reported yet.
+        - label: I searched [existing issues](https://github.com/Pecnikas/openidea-gpui/issues?q=is%3Aissue) and this hasn't been reported yet.
           required: true
-        - label: I'm on the [latest release](https://github.com/l0ng-ai/openidea/releases/latest), or I noted below that I can't update.
+        - label: I'm on the [latest release](https://github.com/Pecnikas/openidea-gpui/releases/latest), or I noted below that I can't update.
           required: true
   - type: textarea
     id: environment
     attributes:
       label: Environment
       description: |
-        Open **About OpenIDEA** (macOS: OpenIDEA menu; Windows/Linux: Help menu), click **Copy Info**, and paste it here. Also mention the project type if it matters (e.g. Gradle multi-module, Spring Boot, Go workspace) and whether you use remote development.
+        Paste the line of `openidea.log` that says `OpenIDEA <version> (build …) on <system>` (see **Logs** below), or what `openidea-gpui --version` prints and your system. Also mention the project type if it matters (e.g. Gradle multi-module, Spring Boot, Go workspace) and whether you use remote development.
       render: text
       placeholder: |
-        About OpenIDEA
-        Version: 0.1.33
-        Build: ...
-        Platform: macOS aarch64
+        OpenIDEA 0.5.0 (build ...) on macos aarch64
     validations:
       required: true
   - type: textarea
@@ -66,7 +63,7 @@ body:
     attributes:
       label: Logs
       description: |
-        Use **Help → Show Log in Finder / Explorer / Files** to find `openidea.log` and paste the lines around the problem, or attach the file. Include console output or error messages too. Check for tokens or passwords before posting.
+        Use **Help → Show Log in Finder** (macOS) or **Show Log in Explorer / Files** in Find Action, `Ctrl+Shift+A` (Windows, Linux), to find `openidea.log` and paste the lines around the problem, or attach the file. After a crash, paste the lines from `ERROR panic` on, with the backtrace. Include console output or error messages too. Check for tokens or passwords before posting.
       render: text
   - type: textarea
     id: extra

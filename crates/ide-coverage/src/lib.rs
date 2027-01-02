@@ -23,10 +23,14 @@
 //!
 //! Lines in the model are 0-based, like every IPC coordinate.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod cobertura;
 mod coveragepy;
 mod deno;
 mod dotnet;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod goprofile;
 mod import;
 mod jacoco;
@@ -51,13 +55,12 @@ pub use report::write_report;
 use ide_core::{IdeError, IdeResult, IpcPath};
 use ide_run::RunConfig;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Coverage of one source line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LineCoverage {
     /// 0-based.
@@ -75,7 +78,7 @@ impl LineCoverage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileCoverage {
     pub path: IpcPath,
@@ -88,7 +91,7 @@ pub struct FileCoverage {
 }
 
 /// One coverage run's report.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoverageSuite {
     /// Tool that produced it, e.g. `cargo-llvm-cov`, `JaCoCo`.
@@ -103,7 +106,7 @@ pub struct CoverageSuite {
 }
 
 /// Where the report of a prepared run will be, and how to read it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum CoverageReportSpec {
     /// An lcov tracefile; relative `SF:` paths resolve against `base`.
@@ -149,7 +152,7 @@ pub enum CoverageReportSpec {
 }
 
 /// A command line that installs a missing tool (run in the Run tool window).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallCommand {
     pub command: String,
@@ -157,7 +160,7 @@ pub struct InstallCommand {
     pub cwd: Option<IpcPath>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum CoveragePrepared {
     Ready {

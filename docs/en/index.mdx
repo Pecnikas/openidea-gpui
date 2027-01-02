@@ -5,8 +5,6 @@ description: "The IDE you know, rebuilt in Rust. Open source, native, and fast o
 mode: "custom"
 ---
 
-import { pluginCatalog } from "/snippets/plugin-catalog.jsx";
-import { FeaturedPlugins } from "/snippets/marketplace.jsx";
 
 export const Kbd = ({ children }) => <span className="oi-kbd">{children}</span>;
 
@@ -16,7 +14,7 @@ export const Kbd = ({ children }) => <span className="oi-kbd">{children}</span>;
   <div className="oi-hero-glow" aria-hidden="true" />
   <div className="oi-grid-bg" aria-hidden="true" />
   <div className="oi-wrap oi-hero-inner">
-    <a className="oi-pill" href="https://github.com/l0ng-ai/openidea">
+    <a className="oi-pill" href="https://github.com/Pecnikas/openidea-gpui">
       <span className="oi-pill-dot" />
       Open source · Apache 2.0
       <span className="oi-pill-arrow">→</span>
@@ -31,7 +29,7 @@ export const Kbd = ({ children }) => <span className="oi-kbd">{children}</span>;
       under a second and idles at a fraction of the memory.
     </p>
     <div className="oi-actions">
-      <a className="oi-btn oi-btn-primary" href="https://github.com/l0ng-ai/openidea/releases/latest">
+      <a className="oi-btn oi-btn-primary" href="https://github.com/Pecnikas/openidea-gpui/releases/latest">
         Download
       </a>
       <a className="oi-btn oi-btn-ghost" href="/en/introduction">
@@ -105,7 +103,7 @@ export const Kbd = ({ children }) => <span className="oi-kbd">{children}</span>;
     </div>
     <p className="oi-footnote">
       Windows 11, 32-core AMD, 62 GB RAM. IDEA analyses Python more deeply, so "ready" isn't the same work on both
-      sides. Reproduce it with <a href="https://github.com/l0ng-ai/openidea/blob/main/perf/compare">perf/compare</a>.
+      sides.
     </p>
   </div>
 </section>
@@ -154,31 +152,7 @@ export const Kbd = ({ children }) => <span className="oi-kbd">{children}</span>;
         <h3>AI agents</h3>
         <p>Run coding agents in a tool window and give them the IDE's own tools through the built-in MCP server.</p>
       </a>
-      <a className="oi-feature" href="/en/plugins/index">
-        <Icon icon="puzzle-piece" size={18} />
-        <h3>WebAssembly plugins</h3>
-        <p>Sandboxed plugins add actions, completion, tool windows and editors. Themes and languages need no code.</p>
-      </a>
     </div>
-  </div>
-</section>
-
-<section className="oi-section">
-  <div className="oi-wrap">
-    <div className="oi-plug-head">
-      <div>
-        <div className="oi-eyebrow">Plugin Marketplace</div>
-        <h2 className="oi-h2">{pluginCatalog.plugins.length} plugins and counting.</h2>
-        <p className="oi-sub">
-          Spring, Laravel, Symfony, Kubernetes, AI commit messages, themes and more, from {pluginCatalog.publishers}{" "}
-          publishers. Every package is signed and runs in a WebAssembly sandbox.
-        </p>
-      </div>
-      <a className="oi-btn oi-btn-ghost" href="/plugins">
-        Browse the marketplace →
-      </a>
-    </div>
-    <FeaturedPlugins catalog={pluginCatalog} href="/plugins" />
   </div>
 </section>
 
@@ -243,7 +217,7 @@ export const Kbd = ({ children }) => <span className="oi-kbd">{children}</span>;
     <h2 className="oi-h2">Open a project in under a second.</h2>
     <p className="oi-sub">Free and open source, for macOS, Windows and Linux.</p>
     <div className="oi-actions">
-      <a className="oi-btn oi-btn-primary" href="https://github.com/l0ng-ai/openidea/releases/latest">
+      <a className="oi-btn oi-btn-primary" href="https://github.com/Pecnikas/openidea-gpui/releases/latest">
         Download
       </a>
       <a className="oi-btn oi-btn-ghost" href="/en/guide/quickstart">

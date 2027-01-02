@@ -4,7 +4,7 @@
 //! them (document edits) travel through one channel to a single foreground task, which emits them
 //! from [`Events`]; the UI thread never waits for the host.
 
-use crate::recovery::Store;
+use crate::app::recovery::Store;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui_kit::{App, AppContext as _, Entity, EventEmitter, Global, Task, WeakEntity};
@@ -25,13 +25,13 @@ use std::time::Duration;
 /// How long a quit or a termination signal waits for the host to stop its children.
 pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(10);
 
-pub const IDENTITY: &str = "io.github.pecnikas.openidea-gpui";
+pub const IDENTITY: &str = ide_host::data_dirs::APP_ID;
 const IDENTITY_0_1_0: &str = "ai.l0ng.openidea.gpui";
 
-pub const ENV_CONFIG_DIR: &str = "OPENIDEA_GPUI_CONFIG_DIR";
-pub const ENV_DATA_DIR: &str = "OPENIDEA_GPUI_DATA_DIR";
+/// The notice when a setting could not be written; `{error}` is the host's message.
+pub(crate) const SETTING_NOT_SAVED: &str = "Cannot save the setting: {error}";
 
-/// Never the directories of the desktop app (`ai.l0ng.openidea`).
+/// Never the directories of the app this one was forked from.
 #[derive(Clone, Debug)]
 pub struct Dirs {
     pub config: PathBuf,
@@ -42,14 +42,14 @@ pub struct Dirs {
 
 impl Dirs {
     pub fn from_env() -> Self {
-        let var = |name: &str| std::env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute());
-        let under = |base: Option<PathBuf>| {
-            let base = base.unwrap_or_else(std::env::temp_dir);
-            adopt_old_dir(&base.join(IDENTITY_0_1_0), base.join(IDENTITY))
+        // Only the default folders have the app's name, and a 0.1.0 folder beside them.
+        let adopted = |dir: PathBuf| match dir.ends_with(IDENTITY) {
+            true => adopt_old_dir(&dir.with_file_name(IDENTITY_0_1_0), dir),
+            false => dir,
         };
         Self {
-            config: var(ENV_CONFIG_DIR).unwrap_or_else(|| under(dirs::config_dir())),
-            data: var(ENV_DATA_DIR).unwrap_or_else(|| under(dirs::data_dir())),
+            config: adopted(ide_host::data_dirs::config_dir()),
+            data: adopted(ide_host::data_dirs::data_dir()),
             home: None,
         }
     }
@@ -80,6 +80,12 @@ fn adopt_old_dir(old: &Path, new: PathBuf) -> PathBuf {
 #[derive(Clone, Debug)]
 pub enum BackendEvent {
     Ide(IdeEvent),
+    /// Every listener had the events before this one: what [`Backend::call_behind_events`] waits for is the drop.
+    Passed(Arc<futures::channel::oneshot::Sender<()>>),
+    /// A data source was connected or refreshed, or a console may have changed its tables.
+    DatabaseRead,
+    /// Gradle reported its projects again: their source folders may be others.
+    BuildLoaded,
     /// Whether a file reached through a link, which a repository outside the project tracks, has changes; `None` when
     /// it is no such file any more.
     LinkedFile {
@@ -116,7 +122,7 @@ pub enum BackendEvent {
     /// What Settings › Files cleans in the text about to be written.
     SaveClean {
         doc: DocId,
-        found: crate::saveclean::Cleaning,
+        found: ide_edit::saveclean::Cleaning,
     },
     /// The host undid (or redid) the refactoring `id` over all its files.
     Refactored {
@@ -142,7 +148,8 @@ pub(crate) type Tagged = (Arc<str>, BackendEvent);
 /// What every window shares and that may be used from any thread.
 pub struct Core {
     host: Arc<Host>,
-    /// The plugins of every window; `None` when the host could not start.
+    /// The plugins of every window; `None` when the product has none (`ide_host::plugins::enabled`) or the host could
+    /// not start.
     plugins: Option<Arc<ide_host::plugins::PluginHost>>,
     runtime: Arc<tokio::runtime::Runtime>,
     labels: Mutex<BTreeSet<Arc<str>>>,
@@ -153,6 +160,13 @@ pub struct Core {
 }
 
 impl Core {
+    /// Runs `work` on the host runtime. It takes a boxed future so that the runtime's task code is compiled once:
+    /// [`Backend::call`] has over a thousand callers, each with a future of its own type, and a copy of that code for
+    /// each was a tenth of this crate's machine code.
+    fn spawn(&self, work: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>) {
+        self.runtime.spawn(work);
+    }
+
     pub fn host(&self) -> Arc<Host> {
         self.host.clone()
     }
@@ -186,12 +200,14 @@ impl Core {
             if tokio::time::timeout(limit, stop).await.is_err() {
                 tracing::warn!("the host did not stop within {limit:?}");
             }
-            crate::android::attach::close_all();
-            crate::daemons::stop_owned();
+            crate::lang::mobile::android::attach::close_all();
+            crate::lang::jvm::build::daemons::stop_owned();
             core.host.web.remove_html();
             done.send(()).ok();
         });
         finished.await.ok();
+        // The process may exit without returning to `main`.
+        crate::app::log::flush();
     }
 }
 
@@ -249,8 +265,33 @@ pub struct Backend {
     pub store: Arc<Store>,
     tx: UnboundedSender<Tagged>,
     /// The folders and archives (`<archive>!`) External Libraries lists, which hold Java packages.
-    pub library_roots: Arc<Mutex<Vec<PathBuf>>>,
+    pub library_roots: Arc<parking_lot::Mutex<Vec<PathBuf>>>,
+    /// The files of the documents the editors opened; see [`Backend::doc_path`].
+    opened: Arc<parking_lot::Mutex<std::collections::HashMap<ide_core::DocId, PathBuf>>>,
+    /// What a project on another machine has, `None` until it answers; see [`Backend::project_value`].
+    project_values: Arc<ProjectValues>,
 }
+
+#[derive(Default)]
+struct ProjectValues {
+    shown: parking_lot::Mutex<std::collections::HashMap<&'static str, Option<serde_json::Value>>>,
+    /// Held while a setting of the project is read, and stored again when it is changed.
+    turn: tokio::sync::Mutex<()>,
+}
+
+impl ProjectValues {
+    /// Keeps the `value` of `key` and raises `SettingsChanged` when it is another one than before.
+    fn take(&self, key: &'static str, value: serde_json::Value, window: Arc<str>, tx: &UnboundedSender<Tagged>) {
+        let before = self.shown.lock().insert(key, Some(value.clone())).flatten();
+        if before != Some(value) {
+            let event = IdeEvent::SettingsChanged { key: key.into() };
+            tx.unbounded_send((window, BackendEvent::Ide(event))).ok();
+        }
+    }
+}
+
+/// Why a window on another machine refuses files dropped from other applications.
+pub const FILES_HERE: &str = "This window shows a project on another machine and cannot take files of this computer.";
 
 type FileStamp = Option<(std::time::SystemTime, u64)>;
 
@@ -258,6 +299,11 @@ fn stamp(path: Option<&std::path::Path>) -> FileStamp {
     let meta = std::fs::metadata(path?).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
+
+/// The key of `SettingsChanged` after a hand edit of a `settings.toml`: any setting may have changed.
+pub const SETTINGS_FILE: &str = "settings.toml";
+
+const SETTINGS_POLL: Duration = Duration::from_secs(1);
 
 /// A hand edit of a `settings.toml` (the app's or the project's) reaches the window as `SettingsChanged`;
 /// polled, as no file watch covers the config folder or a gitignored `.openidea/`.
@@ -271,14 +317,14 @@ async fn watch_settings(core: Arc<Core>, host: Arc<Host>, label: Arc<str>, tx: U
     let effective = |project: Option<&Arc<ide_host::Project>>| {
         project.map_or_else(|| host.global_settings.effective(), |p| p.settings.effective())
     };
-    let mut seen = stamps(host.project(&label).ok().as_ref());
-    let mut last = effective(host.project(&label).ok().as_ref());
+    let mut seen = stamps(local_project(&host, &label).as_ref());
+    let mut last = effective(local_project(&host, &label).as_ref());
     loop {
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        tokio::time::sleep(SETTINGS_POLL).await;
         if !core.labels.lock().is_ok_and(|l| l.contains(&label)) {
             return;
         }
-        let project = host.project(&label).ok();
+        let project = local_project(&host, &label);
         let now = stamps(project.as_ref());
         if now == seen {
             continue;
@@ -337,8 +383,13 @@ impl Backend {
         cx.global::<Shared>().dirs.data.clone()
     }
 
+    /// [`Backend::data_dir`], or `None` before [`Backend::init`].
+    pub fn data_dir_if_started(cx: &App) -> Option<std::path::PathBuf> {
+        Some(cx.try_global::<Shared>()?.dirs.data.clone())
+    }
+
     pub fn init(cx: &mut App, dirs: Dirs) -> IdeResult<()> {
-        crate::typedlayout::init(cx);
+        crate::ui::typedlayout::init(cx);
         let runtime = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(4)
@@ -379,13 +430,9 @@ impl Backend {
         // `--scheduler` worker, so the login-service file stays in its data folder instead of the OS's.
         host.automations.boot.set_override_dir(Some(dirs.data.join("scheduler-service")));
         host.automations.start(&host);
-        let plugins = match crate::plugins::start_host(&dirs.data, &host, tx.clone()) {
-            Ok(plugins) => Some(plugins),
-            Err(e) => {
-                tracing::warn!("plugins are unavailable: {}", e.message);
-                None
-            }
-        };
+        let plugins = ide_host::plugins::enabled_at_start()
+            .then(|| crate::plugins::start_host(&dirs.data, &host, tx.clone()))
+            .and_then(|started| started.inspect_err(|e| tracing::warn!("plugins are unavailable: {}", e.message)).ok());
         // Saved git HTTPS credentials: askpass answers them without asking.
         ide_ssh::git_creds::init(dirs.data.join("git-credentials.json"));
         let askpass = start_askpass(tx.clone());
@@ -441,7 +488,7 @@ impl Backend {
             }
         })
         .detach();
-        crate::recorder::init(dirs.data.join("macros.json"), cx);
+        crate::edit::recorder::init(dirs.data.join("macros.json"), cx);
         cx.set_global(Shared {
             recent: Arc::new(RecentProjects::load(&dirs.config)),
             store: Store::new(dirs.data.join("recovery")),
@@ -481,7 +528,7 @@ impl Backend {
         let (notices, events) = unbounded();
         let authorize = {
             let (trust, location) = (local.trust.clone(), location.to_owned());
-            Box::new(move || crate::remote::check_trust(&trust, &location))
+            Box::new(move || crate::infra::remote::check_trust(&trust, &location))
         };
         let link = RemoteLink::new(runtime.clone(), authorize, sink_for(&label), move |event| {
             notices.unbounded_send(event).ok();
@@ -520,7 +567,7 @@ impl Backend {
     pub fn entry_kind(&self, path: &Path) -> Option<ide_vfs::EntryKind> {
         if let Some(link) = self.host.remote_link() {
             let mut call = link.call("fs_entry_kind");
-            call.arg("path", path);
+            call.path("path", path);
             return call.wait().ok();
         }
         let meta = std::fs::metadata(path).ok()?;
@@ -537,6 +584,127 @@ impl Backend {
 
     pub fn is_dir(&self, path: &Path) -> bool {
         self.entry_kind(path) == Some(ide_vfs::EntryKind::Dir)
+    }
+
+    /// The window's project when this machine has it; see [`local_project`].
+    pub fn local_project(&self) -> Option<Arc<ide_host::Project>> {
+        local_project(&self.host, &self.window)
+    }
+
+    /// An editor opened `doc` on the file `path`.
+    pub fn doc_opened(&self, doc: ide_core::DocId, path: PathBuf) {
+        if self.is_remote() {
+            self.opened.lock().insert(doc, path);
+        }
+    }
+
+    /// The file of the open document `doc`, at once: what an event names by its id. For a remote project only those of
+    /// this window's editors are known.
+    pub fn doc_path(&self, doc: ide_core::DocId) -> Option<PathBuf> {
+        match self.local_project() {
+            Some(project) => project.documents.identity(doc).ok().map(|(path, _)| path),
+            None => self.opened.lock().get(&doc).cloned(),
+        }
+    }
+
+    /// The setting `key` of the project, which `read` takes from the settings, for a view that shows it. The one of a
+    /// project on another machine is the default until that machine has answered, which raises `SettingsChanged`.
+    pub fn project_value<T: serde::de::DeserializeOwned + Default>(
+        &self,
+        key: &'static str,
+        read: impl FnOnce(&ide_core::settings::Settings) -> T,
+    ) -> T {
+        if !self.is_remote() {
+            return self.read_effective(read);
+        }
+        if let Some(value) = self.project_values.shown.lock().get(key) {
+            return value.as_ref().and_then(|v| T::deserialize(v).ok()).unwrap_or_default();
+        }
+        self.project_values.shown.lock().insert(key, None);
+        self.ask_project_value(key);
+        T::default()
+    }
+
+    /// Asks the project's machine again for the values shown here that a change of the setting `changed` touches.
+    pub fn refresh_project_values(&self, changed: &str) {
+        let shown: Vec<&'static str> = self.project_values.shown.lock().keys().copied().collect();
+        let within =
+            |key: &str, of: &str| key.strip_prefix(of).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+        for key in shown {
+            if changed == SETTINGS_FILE || within(key, changed) || within(changed, key) {
+                self.ask_project_value(key);
+            }
+        }
+    }
+
+    fn ask_project_value(&self, key: &'static str) {
+        let (host, window, values, tx) =
+            (self.host.clone(), self.window.clone(), self.project_values.clone(), self.tx.clone());
+        self.core.runtime.spawn(async move {
+            // One answer after the other: an older one must not replace a newer one.
+            let _turn = values.turn.lock().await;
+            let answer = project_setting::<serde_json::Value>(&host, &window, key).await;
+            match answer {
+                Ok(value) => values.take(key, value, window, &tx),
+                Err(_) => {
+                    // Not connected yet: the next look asks again.
+                    let mut shown = values.shown.lock();
+                    if shown.get(key).is_some_and(Option::is_none) {
+                        shown.remove(key);
+                    }
+                }
+            }
+        });
+    }
+
+    /// The setting `key` as the project has it now, for an action that must not go by a value shown before: its machine
+    /// is asked, and what the views show follows the answer.
+    pub fn current_project_value<T: serde::de::DeserializeOwned + Send + 'static>(
+        &self,
+        key: &'static str,
+        cx: &App,
+    ) -> Task<IdeResult<T>> {
+        let (values, tx) = (self.project_values.clone(), self.tx.clone());
+        self.call(cx, move |host, w| async move {
+            let _turn = values.turn.lock().await;
+            let value: serde_json::Value = project_setting(&host, &w, key).await?;
+            values.take(key, value.clone(), w, &tx);
+            serde_json::from_value(value).map_err(|e| IdeError::internal(format!("{key}: {e}")))
+        })
+    }
+
+    /// Changes settings of the project: `change` gets the value of `key` on the project's machine and returns what to
+    /// store, by key. One change at a time, so that none starts from a value that another is about to replace.
+    pub fn change_project<T: serde::de::DeserializeOwned>(
+        &self,
+        key: &'static str,
+        change: impl FnOnce(T) -> Vec<(&'static str, serde_json::Value)> + Send + 'static,
+        cx: &App,
+    ) -> Task<IdeResult<()>> {
+        let (values, tx) = (self.project_values.clone(), self.tx.clone());
+        self.call(cx, move |host, w| async move {
+            let _turn = values.turn.lock().await;
+            let changes = change(project_setting(&host, &w, key).await?);
+            for (key, value) in changes {
+                let scope = ide_workspace::SettingsScope::Project;
+                ide_host::ops::project::settings_set(&host, &w, scope, key.into(), value.to_string())?;
+            }
+            if host.remote_link().is_some() {
+                let value = project_setting(&host, &w, key).await?;
+                values.take(key, value, w, &tx);
+            }
+            Ok(())
+        })
+    }
+
+    /// A switch of a view that is a setting of the project, as [`project_value`](Self::project_value); off without one.
+    pub fn project_switch(&self, key: &'static str, read: impl FnOnce(&ide_core::settings::Settings) -> bool) -> bool {
+        (self.is_remote() || self.local_project().is_some()) && self.project_value(key, read)
+    }
+
+    /// Stores [`project_switch`](Self::project_switch) `key` in the project's settings.
+    pub fn set_project_switch(&self, key: &'static str, on: bool, cx: &App) -> Task<IdeResult<()>> {
+        self.change_project(key, move |_: bool| vec![(key, on.into())], cx)
     }
 
     /// The folder of what is kept by project path (breakpoints): apart for a remote project.
@@ -559,8 +727,19 @@ impl Backend {
             labels.insert(label.clone());
         }
         core.runtime.spawn(watch_settings(core.clone(), host.clone(), label.clone(), tx.clone()));
-        let backend =
-            Backend { host, recent, dirs, window: label, events, core, store, tx, library_roots: Arc::default() };
+        let backend = Backend {
+            host,
+            recent,
+            dirs,
+            window: label,
+            events,
+            core,
+            store,
+            tx,
+            library_roots: Arc::default(),
+            opened: Arc::default(),
+            project_values: Arc::default(),
+        };
         if !backend.is_remote() {
             backend.apply_recent_limit();
         }
@@ -574,10 +753,7 @@ impl Backend {
 
     /// The folder whose plugin enablement this window follows; a project on another machine follows the app's.
     pub fn plugin_project(&self) -> Option<PathBuf> {
-        if self.is_remote() {
-            return None;
-        }
-        self.host.project(&self.window).ok().map(|p| p.root.clone())
+        self.local_project().map(|p| p.root.clone())
     }
 
     pub fn store(cx: &App) -> Arc<Store> {
@@ -623,9 +799,9 @@ impl Backend {
 
     /// Reads part of [`Backend::effective`] without copying all of it: for what every frame asks.
     pub fn read_effective<T>(&self, read: impl FnOnce(&ide_core::settings::Settings) -> T) -> T {
-        match self.host.project(&self.window) {
-            Ok(project) => project.settings.read_effective(read),
-            Err(_) => self.host.global_settings.read_effective(read),
+        match self.local_project() {
+            Some(project) => project.settings.read_effective(read),
+            None => self.host.global_settings.read_effective(read),
         }
     }
 
@@ -671,8 +847,8 @@ impl Backend {
         self.core.runtime.spawn(async move {
             host.wait_closes().await;
             let others = core.labels.lock().map(|l| l.clone()).unwrap_or_default();
-            if !others.iter().any(|l| host.project(l).is_ok_and(|p| is_gradle(&p.root))) {
-                crate::daemons::stop_owned();
+            if !others.iter().any(|l| local_project(&host, l).is_some_and(|p| is_gradle(&p.root))) {
+                crate::lang::jvm::build::daemons::stop_owned();
             }
         });
     }
@@ -689,9 +865,9 @@ impl Backend {
     {
         let (done, result) = futures::channel::oneshot::channel();
         let (host, window) = (self.host.clone(), self.window.clone());
-        self.core.runtime.spawn(async move {
+        self.core.spawn(Box::pin(async move {
             done.send(f(host, window).await).ok();
-        });
+        }));
         cx.spawn(async move |_| {
             result.await.unwrap_or_else(|_| Err(IdeError::new(ide_core::error::ErrorKind::Cancelled, "host stopped")))
         })
@@ -721,10 +897,31 @@ impl Backend {
         Fut: Future<Output = BackendEvent> + Send + 'static,
     {
         let (host, window, tx) = (self.host.clone(), self.window.clone(), self.tx.clone());
-        self.core.runtime.spawn(async move {
+        self.core.spawn(Box::pin(async move {
             let event = f(host, window.clone()).await;
             tx.unbounded_send((window, event)).ok();
-        });
+        }));
+    }
+
+    /// Like [`call`](Self::call), but the task is done only when the listeners had the events the host raised while it
+    /// ran: for an answer that is about the text these events change.
+    pub fn call_behind_events<T, Fut>(
+        &self,
+        cx: &App,
+        f: impl FnOnce(Arc<Host>, Arc<str>) -> Fut + Send + 'static,
+    ) -> Task<IdeResult<T>>
+    where
+        T: Send + 'static,
+        Fut: Future<Output = IdeResult<T>> + Send + 'static,
+    {
+        let tx = self.tx.clone();
+        self.call(cx, move |host, window| async move {
+            let result = f(host, window.clone()).await;
+            let (passes, passed) = futures::channel::oneshot::channel();
+            tx.unbounded_send((window, BackendEvent::Passed(Arc::new(passes)))).ok();
+            passed.await.ok();
+            result
+        })
     }
 
     /// Closes the projects of all windows and stops the host.
@@ -739,18 +936,86 @@ pub fn is_gradle(root: &Path) -> bool {
         .any(|f| root.join(f).is_file())
 }
 
+/// The project of `window` when this machine has it; `None` also in a window on another machine, whose project lives in
+/// `openidea-server`: ask that with a command of `ide_host::ops`. Nothing else of this crate takes a project from the
+/// host (`clippy.toml`), so that every use of one has an answer for such a window.
+#[allow(clippy::disallowed_methods, reason = "the one place that hands out a project")]
+pub fn local_project(host: &Host, window: &str) -> Option<Arc<ide_host::Project>> {
+    host.project(window).ok()
+}
+
+/// The project of `window`, for what reads its folder from this machine's disk or starts programs on it: in a window on
+/// another machine an error that says so, as the folder there may have the path of another one here.
+#[allow(clippy::disallowed_methods, reason = "a remote window gets its own error, any other the host's")]
+pub fn project_here(host: &Host, window: &str) -> IdeResult<Arc<ide_host::Project>> {
+    match host.remote_link() {
+        Some(_) => Err(IdeError::unavailable("Not available for a project on another machine.")),
+        None => host.project(window),
+    }
+}
+
+/// The project a window had when something was asked, to tell whether the answer is still for it: a folder that was
+/// closed and opened again counts as another one.
+#[derive(Clone, Debug)]
+pub enum OpenProject {
+    Here(std::sync::Weak<ide_host::Project>),
+    /// On another machine: its window keeps the project until it closes.
+    There(PathBuf),
+}
+
+impl OpenProject {
+    pub fn of(host: &Host, window: &str) -> IdeResult<Self> {
+        match host.remote_link() {
+            Some(_) => host.project_root(window).map(Self::There),
+            None => project_here(host, window).map(|p| Self::Here(Arc::downgrade(&p))),
+        }
+    }
+
+    pub fn is_open(&self, host: &Host, window: &str) -> bool {
+        match (self, Self::of(host, window)) {
+            (Self::Here(asked), Ok(Self::Here(open))) => asked.ptr_eq(&open),
+            (Self::There(asked), Ok(Self::There(open))) => *asked == open,
+            _ => false,
+        }
+    }
+
+    /// Its folder; `None` once it is closed.
+    pub fn root(&self) -> Option<PathBuf> {
+        match self {
+            Self::Here(project) => project.upgrade().map(|p| p.root.clone()),
+            Self::There(root) => Some(root.clone()),
+        }
+    }
+}
+
 /// The text of the file `path` on the project's machine. Blocks: for a background thread.
 pub fn read_text(host: &Host, path: &Path) -> IdeResult<String> {
     let Some(link) = host.remote_link() else { return Ok(std::fs::read_to_string(path)?) };
     let mut call = link.call("fs_read_text");
     call.arg("window", ide_host::remote_link::SERVER_WINDOW);
-    call.arg("path", path);
+    call.path("path", path);
     call.wait()
+}
+
+/// The text of the file `path` of `window`'s project as its editors have it: with the unsaved changes of an open one.
+/// Blocks: for a background thread.
+pub fn text_of(host: &Host, window: &str, path: &Path) -> IdeResult<String> {
+    match local_project(host, window) {
+        Some(project) => project.text_of(path),
+        None => read_text(host, path),
+    }
+}
+
+/// The setting `key` as the project itself has it, on its machine: what a change of one of its lists starts from.
+/// [`effective_settings`] of a remote window are this machine's.
+pub async fn project_setting<T: serde::de::DeserializeOwned>(host: &Host, window: &str, key: &str) -> IdeResult<T> {
+    let value = ide_host::ops::project::settings_value(host, window, key.to_owned()).await?;
+    serde_json::from_str(&value).map_err(|e| IdeError::internal(format!("{key}: {e}")))
 }
 
 /// [`Backend::effective`] for a host call: the settings of `window`'s project, without the proxy password.
 pub fn effective_settings(host: &Host, window: &str) -> ide_core::settings::Settings {
-    host.project(window).map(|p| p.settings.effective()).unwrap_or_else(|_| host.global_settings.effective())
+    local_project(host, window).map(|p| p.settings.effective()).unwrap_or_else(|| host.global_settings.effective())
 }
 
 #[cfg(test)]
@@ -812,19 +1077,15 @@ mod adopt_old_dir_tests {
         assert!(new.exists());
     }
 
-    #[cfg(unix)]
     #[test]
     fn keeps_old_when_the_rename_fails() {
-        use std::os::unix::fs::PermissionsExt;
         let t = tempfile::tempdir().unwrap();
-        let base = t.path().join("base");
-        let (old, new) = (base.join("old"), base.join("new"));
-        std::fs::create_dir_all(&old).unwrap();
+        let old = t.path().join("old");
+        std::fs::create_dir(&old).unwrap();
         std::fs::write(old.join("a"), "x").unwrap();
-        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o555)).unwrap();
-        let got = adopt_old_dir(&old, new.clone());
-        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(got, old);
+        // No folder to move it into: this fails for root too, whom no file permission stops.
+        let new = t.path().join("missing/new");
+        assert_eq!(adopt_old_dir(&old, new.clone()), old);
         assert_eq!(std::fs::read_to_string(old.join("a")).unwrap(), "x");
         assert!(!new.exists());
     }

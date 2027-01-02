@@ -39,13 +39,13 @@ These arguments belong to the application executable:
 | `--line <n>`                  | 1-based line. `0` and `-1` (what Unity sends when it has no position) mean "unknown": the file opens without a caret position.                                |
 | `--column <n>`                | 1-based column. Omitted or unknown, the caret goes to the start of the line.                                                                                  |
 
-`--file=...`, `--line=...` and `--column=...` also work. Invalid arguments or a missing file are reported as an error. Without a project folder, `--file` opens in an open project window that contains the file, or in LightEdit.
+`--file=...`, `--line=...` and `--column=...` also work. Invalid arguments or a missing file are reported as an error. Without a project folder, `--file` opens in an open project window that contains the file, or with the Git repository or folder around it. See [Command line](/en/reference/cli).
 
-If you call the executable yourself, quote paths as your shell requires. The separately installed `openidea` command has a different syntax (`--line` and `--column` come before the file, and there is no `--file`); see [Command line](/en/reference/cli).
+If you call the executable yourself, quote paths as your shell requires.
 
 <Note>
-  On Windows, run Unity and OpenIDEA with the same permissions (both elevated or both not). If a running OpenIDEA does
-  not react to a double-click, restart both with matching permissions and try again.
+  On Windows, every start of OpenIDEA is a process of its own: each double-click opens another window instead of
+  focusing the one that has the project open.
 </Note>
 
 ## Unity project folders
@@ -90,38 +90,9 @@ The IDE notices when Unity writes those files and picks them up without reopenin
 
 ## Control the Unity Editor
 
-With the OpenIDEA package for Unity, the IDE can refresh, play, pause and step the Unity Editor that has the project open.
+The main toolbar of a Unity project shows a Unity icon next to the run widget. It uses Unity's `com.unity.pipeline` service: when the running Editor has it, the icon shows a green dot, and its menu and tooltip say what the Editor does (Play mode, compiling, reloading scripts). **Recompile Scripts** saves all files, has Unity compile the scripts and lists the compiler errors in the Problems tool window. You can cancel it in the status bar. The menu also attaches the debugger and shows the project model. The IDE reaches the service on the loopback interface with the token Unity writes to `Library/Pipeline`, and only in a trusted project.
 
-1. Add the package. **Add or Update OpenIDEA Package**, in the menu of the toolbar's Unity icon and in **Find Action…**, adds one line to `Packages/manifest.json`, which you can undo and should commit with the project, and Unity downloads the package when you switch to its window. Unity needs [Git](https://git-scm.com) on `PATH` for this.
-
-   Version 1.1.0 or later is needed; version 1.0.0 cannot be controlled. The same action updates an older version added by its git URL. A package in the project's `Packages` folder, from a `file:` path, a fork or an untagged revision is left as it is. In Restricted Mode, the action is off.
-
-   To add it in Unity instead, open **Window › Package Manager**, click **+**, choose **Install package from git URL…** and enter:
-
-   ```text
-   https://github.com/l0ng-ai/openidea-unity.git#stable
-   ```
-
-   `stable` is the latest release. Unity keeps the commit it installed in `Packages/packages-lock.json`: to get a newer release, install the same address again.
-
-2. Choose OpenIDEA under **External Script Editor** in Unity's **External Tools** preferences. The package accepts commands only while OpenIDEA is selected.
-
-The main toolbar of a Unity project shows these controls next to the run widget:
-
-| Control                      | What it does                                                                                                                                                                           |
-| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Play or Stop in Unity**    | Enters or leaves Play mode. It is off while the scripts have compile errors.                                                                                                           |
-| **Pause or Resume in Unity** | Pauses or resumes Play mode.                                                                                                                                                           |
-| **Step One Frame in Unity**  | Advances Play mode by one frame and pauses.                                                                                                                                            |
-| Unity icon                   | Shows with a green dot that the IDE is connected. Its menu has **Refresh Unity Assets**, which saves all files and has Unity import changes and compile, and adds the OpenIDEA package, attaches the debugger and opens the Unity settings. |
-
-The buttons follow Unity, also when you press Play there. They turn off for a moment while Unity reloads scripts and come back by themselves. When they stay off, point at one to see why. All of these are actions: run them from **Find Action…**, or give them shortcuts in **Settings › Keymap**.
-
-After you save a file under `Assets` or `Packages`, the IDE has Unity refresh. Unity's own **Auto Refresh** preference still applies: with it off, only **Refresh Unity Assets** refreshes. To turn the refresh after saving off, clear **Refresh Unity assets after saving a file** in **Settings › Languages & Frameworks › Unity**.
-
-The package listens on the loopback interface only, so other computers cannot control Unity.
-
-When the running Editor also has Unity's `com.unity.pipeline` service, the Unity icon's menu and tooltip say what the Editor does (Play mode, compiling, reloading scripts), and **Recompile Scripts** saves all files, has Unity compile the scripts and lists the compiler errors in the Problems tool window. You can cancel it in the status bar. The IDE reaches the service on the loopback interface with the token Unity writes to `Library/Pipeline`, and only in a trusted project.
+Play mode cannot be started, paused or stepped from the IDE. That needs a Unity package made for this app, and there is none yet.
 
 ### Test Runner and Console
 

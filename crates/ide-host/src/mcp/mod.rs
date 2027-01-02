@@ -1,31 +1,23 @@
 //! Built-in IDE tools. Transport and discovery live in `ide-mcp`.
-mod automations;
 mod background;
-pub mod catalog;
-mod check;
-mod debug;
-mod devcontainer;
-mod edit;
 mod editors;
 mod requests;
-pub(crate) mod run;
-mod vcs;
+mod tools;
 pub use background::{BackgroundProjects, McpBackgroundHold, McpBackgroundProject};
 pub use requests::Requests;
 pub use run::phpunit_tests;
-mod files;
-mod http;
-mod language;
 mod page;
-mod plugins;
 pub mod reports;
-mod search;
 pub mod service;
-mod symbols;
 mod tool;
 
 pub(crate) use tool::{PROJECT_PATH, trusted_attachments};
 mod util;
+
+// The modules of the folders, under the paths the rest of the code names them by.
+pub use tools::catalog;
+pub(crate) use tools::run;
+use tools::{automations, check, debug, devcontainer, edit, files, http, language, plugins, search, symbols, vcs};
 
 use crate::Host;
 use ide_core::{CancellationToken, IdeError};
@@ -75,7 +67,9 @@ fn areas(local_desktop: bool) -> Vec<(&'static str, Vec<tool::Tool>)> {
     if local_desktop {
         areas.push((DEV_CONTAINERS, devcontainer::tools()));
     }
-    areas.push(("Plugins", plugins::tools()));
+    if crate::plugins::enabled() {
+        areas.push(("Plugins", plugins::tools()));
+    }
     areas
 }
 

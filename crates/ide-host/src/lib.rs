@@ -2,52 +2,40 @@
 //! processes, settings and the remote services. The desktop app wraps one
 //! [`Host`] and adds windows and menus; `openidea-server`
 //! runs one on a remote machine and serves it over JSON-RPC ([`rpc`]).
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
 pub mod agent_secrets;
-pub mod android_env;
 pub mod automations;
-mod build_problems;
 pub mod catalogue;
-pub mod coalesce;
-pub mod daemon;
 pub mod data_dirs;
-pub mod devcontainer;
-pub mod devcontainer_built;
-pub mod diagnostics_store;
-mod direnv;
-pub mod environment;
-mod formatter;
+mod diagnostics;
+mod env;
+pub mod formats;
+mod language;
+mod remote;
+mod sealed;
+mod vcs;
 pub use formatter::sql_style;
-pub mod github_auth;
-pub mod gitlab;
-mod go_signature;
-mod inlined;
-mod java_runtime;
-mod kotlin_bridge;
 pub mod mcp;
 pub mod menu;
-mod metals;
 pub mod notebook;
 pub mod ops;
-mod phpstan;
 pub mod plugins;
 mod project;
-mod proxy;
-mod python_move;
-mod python_signature;
-pub mod relay;
-pub mod remote_link;
 mod requests;
 pub mod rpc;
-pub mod shell_env;
 pub(crate) mod singleflight;
-pub mod svn;
-mod swiftlint;
 pub mod trust;
-mod ts_code_style;
-mod tsc_watch;
 pub mod web_server;
-mod xcode_env;
+
+// The modules of the folders, under the paths the rest of the code names them by.
+use diagnostics::{build_problems, phpstan, swiftlint, tsc_watch};
+pub use diagnostics::{coalesce, diagnostics_store, inspections};
+pub use env::{android_env, devcontainer, devcontainer_built, environment, shell_env};
+use env::{direnv, java_runtime, xcode_env};
+use language::{formatter, go_signature, inlined, kotlin_bridge, metals, python_move, python_signature, ts_code_style};
+pub use remote::{daemon, relay, remote_link};
+pub use vcs::{github_auth, gitlab, svn};
 
 pub use project::{Project, history_retention};
 
@@ -103,7 +91,26 @@ impl HostConfig {
     }
 }
 
-pub struct Host {
+/// The backend of the app or of `openidea-server`: what every window shares, and a project for each window.
+pub struct Host(sealed::Sealed<HostFields>);
+
+impl std::ops::Deref for Host {
+    type Target = HostFields;
+
+    fn deref(&self) -> &HostFields {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Host {
+    fn deref_mut(&mut self) -> &mut HostFields {
+        &mut self.0
+    }
+}
+
+/// The fields of [`Host`], reached through it (see [`sealed::Sealed`] for why they are apart).
+#[doc(hidden)]
+pub struct HostFields {
     /// The connection of a remote window's host: its commands run on the project's machine.
     remote_link: Option<Arc<remote_link::RemoteLink>>,
     pub(crate) local_desktop: bool,
@@ -318,7 +325,7 @@ impl Host {
         ssh.set_configs(global_settings.effective().ssh.configs);
         let boot_override = if cfg!(test) { Some(data_dir.join("boot-services-test")) } else { None };
         let automations = automations::AutomationService::new(&data_dir, boot_override);
-        let host = Self {
+        let host = Self(sealed::Sealed::new(HostFields {
             remote_link: None,
             plugin_host: Arc::default(),
             local_desktop: false,
@@ -384,7 +391,7 @@ impl Host {
             closing: Default::default(),
             agent_shutdown_reason: parking_lot::Mutex::new(ide_agent::AgentShutdownReason::Quit),
             open_locks: Default::default(),
-        };
+        }));
         host.apply_proxy();
         host.apply_added_jdks();
         host.apply_git_executable();
@@ -412,6 +419,7 @@ impl Host {
     pub fn plugin_languages_changed(&self) {
         for project in self.projects() {
             project.documents.redetect_languages();
+            project.formats.reconfigure();
             let lsp = project.lsp.clone();
             self.runtime.spawn(async move { lsp.reconfigure().await });
         }
@@ -515,7 +523,7 @@ impl Host {
     /// background handle that stops its workers, agents, terminals and processes.
     fn begin_close(&self, window: &str, agent_reason: ide_agent::AgentShutdownReason) -> Option<DetachedClose> {
         self.mcp_reports.forget_window(window);
-        self.mcp_requests.forget_window(window);
+        self.mcp_requests.project_closed(window);
         self.mcp_agent_runs.forget_window(window);
         self.debugger.forget_breakpoints(self.owner_window(window));
         self.external_logs.write().remove(self.owner_window(window));
@@ -542,6 +550,7 @@ impl Host {
         }
         project.files_events_active.store(false, std::sync::atomic::Ordering::Release);
         project.plugin_diagnostics.close();
+        project.formats.close();
         // A project served without a window shares its files with a window whose root lies
         // around or below its own: their diagnostics stay.
         let background = mcp::BackgroundProjects::is_key(window);
@@ -877,6 +886,7 @@ impl Host {
         }
         for project in &projects {
             project.plugin_diagnostics.close();
+            project.formats.close();
             if let Some(bridge) = &project.kotlin_bridge {
                 bridge.stop();
             }
@@ -967,9 +977,29 @@ impl Host {
         self.requests.end(id);
     }
 
-    /// Cancels request `id`, also when it has not begun yet (it then starts out cancelled).
+    /// Cancels request `id`, also when it has not begun yet (it then starts out cancelled). In a remote window it runs
+    /// here or on the project's machine, so both are told; the one that does not know it forgets it after a while.
     pub fn cancel_request(&self, id: RequestId) {
         self.requests.cancel(id);
+        self.cancel_there("cancel_request", &id);
+    }
+
+    /// Stops the background task `id`, which runs here or on the project's machine: both are told. Whether one ended
+    /// here; the other machine's answer is its task's last event.
+    pub fn cancel_task(&self, id: ide_core::TaskId) -> bool {
+        let ended = ide_core::task::cancel(id);
+        self.cancel_there("cancel_task", &id);
+        ended
+    }
+
+    /// Not in the queue: there is a cancel for nearly every key typed on a slow link, and a Stop or the input of a
+    /// terminal would wait behind them. One that comes before its request is remembered.
+    fn cancel_there(&self, command: &'static str, id: &impl serde::Serialize) {
+        if let Some(link) = self.remote_link() {
+            let mut call = link.call(command);
+            call.arg("id", id);
+            call.send_at_once();
+        }
     }
 
     /// The lock an open of `window` holds from its check for the current project to its

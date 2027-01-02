@@ -568,7 +568,8 @@ pub async fn agent_registry_remove(host: &Host, id: String) -> IdeResult<()> {
 }
 
 /// Slash commands to complete for `provider` in `task`'s directory, or in the project
-/// before a task exists (skills and custom commands on disk included).
+/// before a task exists (skills and custom commands on disk included). In Restricted Mode only those known
+/// already: the agent is not started to ask it.
 #[command(trust = always)]
 pub async fn agent_commands(
     host: &Host,
@@ -576,7 +577,12 @@ pub async fn agent_commands(
     provider: String,
     task: Option<String>,
 ) -> IdeResult<Vec<AgentCommand>> {
-    host.project(window)?.agents.commands(&provider, task.as_deref()).await
+    let project = host.project(window)?;
+    if project.is_trusted() {
+        project.agents.commands(&provider, task.as_deref()).await
+    } else {
+        project.agents.known_commands(&provider, task.as_deref()).await
+    }
 }
 
 /// Entries of `task`'s conversation, or of its subagent `subagent`'s. On the blocking pool:
@@ -631,6 +637,19 @@ pub async fn agent_import_session(
     host.require_trust(window)?;
     let agents = host.project(window)?.agents.clone();
     blocking(move || agents.import_session(&provider, &session_id)).await
+}
+
+/// [`agent_import_session`] that answers once the recording was replayed: one that fails leaves no task behind.
+#[command(trust = trusted)]
+pub async fn agent_import_replayed(
+    host: &Host,
+    window: &str,
+    provider: String,
+    session_id: String,
+) -> IdeResult<AgentTask> {
+    host.require_trust(window)?;
+    let agents = host.project(window)?.agents.clone();
+    agents.import_local_session(provider, session_id).await
 }
 
 /// Re-read the agent's recording of an imported task.
@@ -970,7 +989,7 @@ pub async fn agent_context_usage(host: &Host, window: &str, task: String) -> Ide
     host.project(window)?.agents.context_usage(&task).await
 }
 
-#[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentStatusline {
     pub text: Option<String>,
@@ -1038,7 +1057,7 @@ fn statusline_warning_due(
 fn warn_statusline_failure(task_id: &str, category: &run::Category) {
     let label = format!("{category:?}");
     let now = std::time::Instant::now();
-    let mut warned = STATUSLINE_WARNED.lock().unwrap();
+    let mut warned = STATUSLINE_WARNED.lock().unwrap_or_else(|e| e.into_inner());
     if statusline_warning_due(warned.get(task_id), &label, now) {
         tracing::warn!(?category, "Claude Code status line failed");
         warned.insert(task_id.to_owned(), (label, now));
@@ -1098,7 +1117,7 @@ pub async fn agent_statusline(
     }
     let text = match run::run(spec, request.cancel.clone()).await {
         run::Outcome::Line(line) => {
-            STATUSLINE_WARNED.lock().unwrap().remove(&task_id);
+            STATUSLINE_WARNED.lock().unwrap_or_else(|e| e.into_inner()).remove(&task_id);
             Some(line)
         }
         run::Outcome::Failed(category) => {
@@ -3443,6 +3462,7 @@ ide_command::domain!(
     agent_handoff,
     agent_hermes_profiles,
     agent_import_listed_session,
+    agent_import_replayed,
     agent_import_session,
     agent_refresh_session,
     agent_listed_sessions,

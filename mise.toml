@@ -10,13 +10,57 @@ description = "Build the workspace"
 run = "cargo build --workspace"
 
 [tasks.test]
-description = "Run the Rust workspace tests"
-run = "cargo test --workspace"
+description = "Run the Rust workspace tests (needs 32 GB of memory; CI does it)"
+run = ["cargo nextest run --workspace", "cargo test --workspace --doc"]
+
+[tasks."test:plugins"]
+description = "Run the tests of the plugin SDK and of the official plugins, which the workspace leaves out"
+run = ".github/scripts/plugin-tests.sh"
+
+[tasks.flaky]
+description = "Run tests again and again, alone and under load: mise run flaky ide-gpui:debugger <part of the test's name>"
+run = "python3 scripts/flaky-hunt.py"
 
 [tasks.check]
-description = "Check formatting and lints, then run the tests"
+description = "Check formatting, then lint and test one crate: mise run check ide-vfs"
+usage = 'arg "<crate>"'
 run = [
   "cargo fmt --all --check",
-  "cargo clippy --workspace --all-targets -- -D warnings",
-  { task = "test" },
+  "cargo clippy -p {{usage.crate | quote}} --all-targets -- -D warnings",
+  "cargo nextest run --no-tests pass -p {{usage.crate | quote}}",
+  "cargo test --doc -p {{usage.crate | quote}}",
 ]
+
+[tasks."check:windows"]
+description = "Type-check the workspace and its tests for Windows from Linux or macOS (needs mingw-w64)"
+run = "scripts/check-windows.sh"
+
+[tasks.fuzz]
+description = "Feed damaged input to the readers of foreign files: all targets, or the named ones"
+tools = { "cargo:cargo-fuzz" = "0.13.2" }
+run = "python3 scripts/fuzz.py"
+
+[tasks.coverage]
+description = "List the lines and functions of a crate that its tests do not run: mise run coverage ide-vfs"
+tools = { "cargo:cargo-llvm-cov" = "0.9.4" }
+run = "python3 scripts/coverage.py"
+
+[tasks.mutants]
+description = "Change the code in small ways and list the changes no test notices (Docker): a crate, a tier, or the diff"
+run = "scripts/mutants/run.sh"
+
+[tasks."test:plan"]
+description = "Say which tests the changes of this branch can affect, and why: mise run test:plan --base origin/main"
+run = "python3 scripts/test-selection/plan.py"
+
+[tasks."test:plan-check"]
+description = "Check what the test selection knows about files that Cargo does not see"
+run = [
+  "python3 scripts/test-selection/test_plan.py",
+  "python3 scripts/test-selection/test_observe.py",
+  "python3 scripts/test-selection/check.py",
+]
+
+[tasks."test:selection-report"]
+description = "Sum up what the test selection would have missed in the last runs of CI: mise run test:selection-report --runs 100"
+run = "python3 scripts/test-selection/observe.py report"

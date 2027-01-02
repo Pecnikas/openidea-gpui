@@ -50,7 +50,7 @@ On every connection the desktop app checks whether the host already has the serv
 
 1. It looks for a server binary for the host's platform on your machine (see [Offline installation](#offline-installation)).
 2. Otherwise it downloads the release asset `openidea-server-<os>-<arch>.gz` for its version from
-   [GitHub releases](https://github.com/l0ng-ai/openidea/releases), verifies its SHA-256 checksum, and caches it in the
+   [GitHub releases](https://github.com/Pecnikas/openidea-gpui/releases), verifies its SHA-256 checksum, and caches it in the
    desktop's local data directory under `server/<version>/<os>-<arch>/`.
 3. It uploads the binary to the host and removes older builds of the same version.
 
@@ -131,8 +131,3 @@ The flags are meant for the desktop app, but `--version` is handy for checking a
 ls ~/.openidea/server/*/*/openidea-server
 ~/.openidea/server/<version>/<build>/openidea-server --version
 ```
-
-## Plugins
-
-The desktop's code plugins and the languages they contribute are sent to the server when the window connects, and
-the plugins run there, next to the project.

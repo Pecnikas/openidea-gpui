@@ -1,18 +1,32 @@
 name: Set up Rust
 description: >
   Installs the Rust toolchain pinned in mise.toml, the Linux libraries GPUI links against, and the
-  cargo cache.
+  cargo cache. On the project's own runner, everything the jobs need, which then stays installed there.
 inputs:
   cache-key:
     description: Cache key shared by jobs that build the same thing (Swatinem/rust-cache shared-key).
     required: true
   save-cache:
-    description: Whether this run saves the cache.
+    description: Whether this run saves the caches, that of the compiler too.
     default: "true"
+  nextest:
+    description: Whether the job runs tests with cargo-nextest. The project's own runner always has it.
+    default: "false"
+  compiler-cache:
+    description: >
+      Whether sccache keeps what the compiler makes, crate by crate, in the cache of GitHub Actions. Only for
+      tests: nothing that is released is built with it.
+    default: "false"
 runs:
   using: composite
   steps:
+    # No cache action there: the build folder and the downloads stay on the machine.
+    - name: Programs and folders of the project's runner
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      run: .github/scripts/selfhosted/setup.sh
     - name: Rust toolchain from mise.toml
+      if: runner.environment == 'github-hosted'
       shell: bash
       run: |
         set -euo pipefail
@@ -21,8 +35,12 @@ runs:
         rustup toolchain install "$version" --profile minimal --no-self-update
         rustup default "$version"
         rustc --version
+    - name: cargo-nextest
+      if: inputs.nextest == 'true' && runner.environment == 'github-hosted'
+      shell: bash
+      run: .github/scripts/install-nextest.sh
     - name: Linux libraries
-      if: runner.os == 'Linux'
+      if: runner.os == 'Linux' && runner.environment == 'github-hosted'
       shell: bash
       run: |
         sudo apt-get update -qq
@@ -30,6 +48,58 @@ runs:
           libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
           libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev subversion
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      if: runner.environment == 'github-hosted'
       with:
         shared-key: ${{ inputs.cache-key }}
         save-if: ${{ inputs.save-cache }}
+    # The cache above holds the crates of the registry. This one holds those of vendor/ and the workspace, each by what
+    # went into it, so that a change compiles only what it touches. Like the cache above it is written by main alone and
+    # read by all: GitHub keeps 10 GB for a repository, and the gigabytes of a few branches would push main's out, which
+    # every pull request starts from. The registry's thousand small crates stay out: GitHub takes 200 uploads a minute
+    # from a whole repository, and with them many entries, our own among them, would never be stored.
+    - name: Install sccache
+      if: inputs.compiler-cache == 'true' && runner.environment == 'github-hosted'
+      shell: bash
+      run: |
+        set -euo pipefail
+        version=0.23.0
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) target=x86_64-unknown-linux-musl sha256=14a7dbbc66390341a5107c442d01e2c79b384d9730eaa5e480c7fbb75133fecb ;;
+          macOS-ARM64) target=aarch64-apple-darwin sha256=7fb58b9f629842d2922912ba81ef27b06c41f32e2b5b44db389b4a98da55753b ;;
+          *) echo "::error::no sccache for $RUNNER_OS-$RUNNER_ARCH"; exit 1 ;;
+        esac
+        curl -fsSL --retry 5 -o "$RUNNER_TEMP/sccache.tar.gz" \
+          "https://github.com/mozilla/sccache/releases/download/v$version/sccache-v$version-$target.tar.gz"
+        echo "$sha256  $RUNNER_TEMP/sccache.tar.gz" | shasum -a 256 -c -
+        mkdir "$RUNNER_TEMP/sccache"
+        tar -xzf "$RUNNER_TEMP/sccache.tar.gz" -C "$RUNNER_TEMP/sccache" --strip-components 1
+    # Only the server needs the token of the cache, and it is started here: the steps that follow, which run the
+    # tests, do not see it.
+    - name: Start sccache
+      if: inputs.compiler-cache == 'true' && runner.environment == 'github-hosted'
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        SCCACHE_GHA_RW_MODE: ${{ inputs.save-cache == 'true' && 'READ_WRITE' || 'READ_ONLY' }}
+      with:
+        script: |
+          const env = { ...process.env, SCCACHE_GHA_ENABLED: 'on', SCCACHE_IDLE_TIMEOUT: '0' };
+          await exec.exec(`${process.env.RUNNER_TEMP}/sccache/sccache`, ['--start-server'], { env });
+    # In this checkout's config and not in the environment, which the programs the tests build would inherit. After
+    # the other cache is restored, whose key includes this file.
+    - name: Use sccache
+      if: inputs.compiler-cache == 'true' && runner.environment == 'github-hosted'
+      shell: bash
+      run: |
+        cat > "$RUNNER_TEMP/sccache/own-crates" <<'SCRIPT'
+        #!/bin/bash
+        # Not sh: dash drops variables whose names have a hyphen, such as CARGO_BIN_EXE_openidea-server.
+        # Cargo starts it as `own-crates rustc <arguments>`, one of them the crate's main file.
+        for argument; do
+          case $argument in
+            */registry/src/*.rs | */git/checkouts/*.rs) exec "$@" ;;
+          esac
+        done
+        exec "${0%/*}/sccache" "$@"
+        SCRIPT
+        chmod +x "$RUNNER_TEMP/sccache/own-crates"
+        printf '\n[build]\nrustc-wrapper = "%s/sccache/own-crates"\n' "$RUNNER_TEMP" >> .cargo/config.toml

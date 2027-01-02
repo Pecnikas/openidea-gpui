@@ -1966,6 +1966,16 @@ impl Window {
                     profiler::journal::record_reentrant_frame_skipped(window_id, Instant::now());
                     return;
                 }
+                // OpenIDEA: while the app quits, AppKit asks a window for a last frame after
+                // GPUI has dropped it. There is nothing left to draw.
+                let window_gone = cx.app.upgrade().is_some_and(|app| {
+                    app.try_borrow_mut()
+                        .is_ok_and(|app| !app.windows.contains_key(handle.window_id()))
+                });
+                if window_gone {
+                    log::debug!("frame requested for a closed window");
+                    return;
+                }
                 // Take the deferred flag first: `||` short-circuits, and leaving
                 // the flag set when this request already forces a render would
                 // force a second, redundant render on the next frame.
@@ -3569,6 +3579,30 @@ impl Window {
             }
         }
         self.refresh();
+    }
+
+    /// OpenIDEA: the hitboxes of the frame on screen, the front one first, each with a point where no hitbox in
+    /// front of it takes the click. Those covered everywhere are left out.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn clickable_areas(&self) -> Vec<(Bounds<Pixels>, Point<Pixels>)> {
+        let screen = Bounds::new(Point::default(), self.viewport_size());
+        let mut front: Vec<Bounds<Pixels>> = Vec::new();
+        let mut areas = Vec::new();
+        for hitbox in self.rendered_frame.hitboxes.iter().rev() {
+            let area = hitbox.bounds.intersect(&hitbox.content_mask.bounds).intersect(&screen);
+            if area.size.width < px(1.) || area.size.height < px(1.) {
+                continue;
+            }
+            let free = [(0.5, 0.5), (0.1, 0.5), (0.9, 0.5), (0.5, 0.1), (0.5, 0.9), (0.1, 0.1), (0.9, 0.9)]
+                .map(|(x, y)| area.origin + point(area.size.width * x, area.size.height * y))
+                .into_iter()
+                .find(|p| !front.iter().any(|f| f.contains(p)));
+            if let Some(free) = free {
+                areas.push((area, free));
+            }
+            front.push(area);
+        }
+        areas
     }
 
     /// The size of an em for the base font of the application. Adjusting this value allows the

@@ -826,7 +826,7 @@ fn xcodebuild_available() -> bool {
 #[test]
 fn xcode_lists_apple_projects() {
     if !xcodebuild_available() {
-        eprintln!("xcodebuild is not available; skipped");
+        ide_core::needs::skipped("xcode", "xcodebuild is not available");
         return;
     }
     for generator in ["apple-app", "apple-framework"] {
@@ -920,4 +920,15 @@ fn only_go_generators_need_go() {
     assert!(needs_program("go", &Values::new(), "go"));
     assert!(!needs_program("node", &Values::new(), "go"));
     assert!(!needs_program("no-such-generator", &Values::new(), "go"));
+}
+
+#[test]
+fn a_generator_runs_programs_for_what_it_requires_and_for_its_steps() {
+    let values = |pairs: &[(&str, &str)]| pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Values>();
+    assert!(!runs_programs("empty", &Values::new()));
+    assert!(!runs_programs("java", &values(&[("build", "maven")])), "only files");
+    assert!(runs_programs("java", &values(&[("build", "gradle")])), "a step for the wrapper, with nothing required");
+    assert!(runs_programs("go", &Values::new()));
+    assert!(runs_programs("python", &values(&[("environment", "venv")])));
+    assert!(!runs_programs("no-such-generator", &Values::new()));
 }

@@ -6,15 +6,14 @@
 //! parse instead of a full one.
 
 use super::{
-    Grammar, MAX_PARSE_BYTES, ParsedTree, SpellingRegion, Syntax, SyntaxHighlights, TreeError, highlight, outline,
-    parse_cancellable, selection,
+    Grammar, MAX_PARSE_BYTES, ParsedTree, SpellingRegion, Syntax, SyntaxHighlights, TreeError, parse_cancellable,
+    structure::{highlight, outline, selection},
 };
 use crate::FoldRange;
 use ide_core::{DocId, LanguageId, OutlineItem, Range};
 use ide_text::ByteEdit;
 use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -25,7 +24,7 @@ use tree_sitter::{InputEdit, Point, Tree};
 pub const MAX_CACHED_TREES: usize = 24;
 
 /// Counters for diagnostics (`app_metrics`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyntaxCacheStats {
     /// Documents tracked (open and observed).

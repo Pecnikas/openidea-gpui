@@ -438,7 +438,7 @@ impl Language {
                 tree_sitter_javascript::LANGUAGE,
                 include_str!("languages/javascript/highlights.scm"),
                 include_str!("languages/javascript/injections.scm"),
-                tree_sitter_javascript::LOCALS_QUERY,
+                "", // OpenIDEA: its locals query captured every identifier first, so none had a colour
             ),
             #[cfg(feature = "tree-sitter-jsdoc")]
             Self::JsDoc => (
@@ -627,10 +627,44 @@ fn declarations_and_calls<'a>(language: &str, query: &'a str) -> std::borrow::Co
         "java" => &[
             ("(method_declaration\n  name: (identifier) @function.method)", "(method_declaration\n  name: (identifier) @function)"),
             ("(method_invocation\n  name: (identifier) @function.method)", "(method_invocation\n  name: (identifier) @function.call)"),
+        // OpenIDEA: what the editor of IDEA colours apart: primitive types, `this` and `super` are keywords, the `@` is a
+        // part of the annotation, a constructor is declared like a method, and a field where it is declared is a field.
+            ("(identifier) @variable\n", "((identifier) @constant\n (#match? @constant \"^_*[A-Z][A-Z\\d_]+$\"))\n(identifier) @variable\n"),
+            ("(super) @function.builtin", "(super) @keyword"),
+            ("(this) @variable.builtin", "(this) @keyword"),
+            ("\"@\" @operator", "(marker_annotation \"@\" @attribute)\n(annotation \"@\" @attribute)"),
+            ("(constructor_declaration\n  name: (identifier) @type)", "(constructor_declaration\n  name: (identifier) @function)\n(compact_constructor_declaration\n  name: (identifier) @function)\n(field_declaration declarator: (variable_declarator name: (identifier) @property))\n(field_access field: (identifier) @property)\n(record_declaration parameters: (formal_parameters (formal_parameter name: (identifier) @property)))"),
+            ("] @type.builtin", "] @keyword"),
         ],
+        // OpenIDEA: a decorator is metadata, the word operators are keywords, the braces of an f-string are escapes, and the
+        // string a module, class or function starts with is its documentation.
         "python" => &[
+            ("(decorator) @function\n(decorator\n  (identifier) @function)", "(decorator \"@\" @attribute)\n(decorator (identifier) @attribute)\n(decorator (attribute (identifier) @attribute))\n(decorator (call function: (identifier) @attribute))\n(decorator (call function: (attribute (identifier) @attribute)))\n(module . (expression_statement (string) @comment.doc))\n(class_definition body: (block . (expression_statement (string) @comment.doc)))\n(function_definition body: (block . (expression_statement (string) @comment.doc)))"),
+            ("(escape_sequence) @escape", "(escape_sequence) @string.escape"),
+            ("  \"{\" @punctuation.special\n  \"}\" @punctuation.special", "  \"{\" @string.escape\n  \"}\" @string.escape"),
+            ("  \"and\"\n  \"in\"\n  \"is\"\n  \"not\"\n  \"or\"\n  \"is not\"\n  \"not in\"\n] @operator", "] @operator\n\n[\n  \"and\"\n  \"in\"\n  \"is\"\n  \"not\"\n  \"or\"\n  \"is not\"\n  \"not in\"\n] @keyword"),
             ("(call\n  function: (attribute attribute: (identifier) @function.method))", "(call\n  function: (attribute attribute: (identifier) @function.call))"),
             ("(call\n  function: (identifier) @function)", "(call\n  function: (identifier) @function.call)"),
+        ],
+        // OpenIDEA: the sign of a colour is a part of it.
+        "css" => &[
+            ("  \"#\"\n  \",\"", "  \",\""),
+            ("(color_value) @string.special", "(color_value) @string.special\n(color_value \"#\" @string.special)"),
+        ],
+        // OpenIDEA: all the words that declare a variable.
+        "bash" => &[
+            ("  \"export\"\n", "  \"declare\"\n  \"export\"\n  \"local\"\n  \"readonly\"\n  \"typeset\"\n  \"unsetenv\"\n"),
+        ],
+        // OpenIDEA: a date is a value like a number.
+        "yaml" => &[("  (float_scalar)\n] @number", "  (float_scalar)\n  (timestamp_scalar)\n] @number")],
+        // OpenIDEA: every word of the language is a keyword.
+        "sql" => &[
+            ("] @attribute", "] @keyword"),
+            ("] @storageclass", "] @keyword"),
+            ("] @conditional", "] @keyword"),
+            ("] @type.qualifier", "] @keyword"),
+            // A number matches the pattern of any literal too: the first one wins.
+            ("(literal) @string", "((literal) @number\n  (#match? @number \"^[-+]?([0-9]+[.]?[0-9]*|[.][0-9]+)([eE][-+]?[0-9]+)?$\"))\n(literal) @string"),
         ],
         "php" => &[
             ("(method_declaration\n  name: (name) @function.method)", "(method_declaration\n  name: (name) @function)"),

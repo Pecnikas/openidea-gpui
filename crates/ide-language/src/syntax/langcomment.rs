@@ -1,15 +1,27 @@
 //! IntelliJ IDEA's language injection comments: `// language=SQL`, `/* language=JSON */` or `# language=sql` right
 //! before a declaration, statement or argument names the language of the string that follows. Strings joined with `+`
-//! are one fragment. [`comment_injections`] finds them for the editor's colours; [`Syntax::inject_language`] and
-//! [`Syntax::uninject_language`] write and remove the comment.
+//! are one fragment. [`comment_injections`] finds them for the editor's colours and [`sql_tokens`] the SQL that needs no
+//! comment (`gosql.rs`, `sqlcalls.rs`); [`Syntax::inject_language`] and [`Syntax::uninject_language`] write and remove the comment.
 
+use super::java::embedded::sql_pieces;
+use super::structure::highlight::SyntaxHighlightKind;
 use super::{Change, LanguageId, Syntax};
 use std::borrow::Cow;
 use std::ops::Range;
 use tree_sitter::Node;
 
+mod declared;
+mod gosql;
+mod gostrings;
+mod rustgenerics;
+mod rustsql;
+mod ruststrings;
+
+/// A grammar, and the text in it.
+type Named = (Cow<'static, str>, Vec<Range<usize>>);
+
 /// Longer texts have no injected languages: they are looked for on every parse.
-const MAX_TEXT: usize = 1_000_000;
+pub(super) const MAX_TEXT: usize = 1_000_000;
 
 /// The ids offered after `language=`, all of them languages with a bundled grammar.
 pub const INJECTED_LANGUAGES: &[&str] = &[
@@ -65,7 +77,7 @@ fn grammar_name(id: &str) -> Cow<'static, str> {
 
 /// How a language writes strings and what a comment can stand before.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Host {
+pub(super) enum Host {
     Java,
     Kotlin,
     Script,
@@ -77,9 +89,16 @@ enum Host {
     Yaml,
 }
 
+/// The quote around a string, and whether `\` escapes it there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quote {
+    pub mark: char,
+    pub escapes: bool,
+}
+
 impl Host {
     /// By language id or grammar name.
-    fn of(language: &str) -> Option<Self> {
+    pub(super) fn of(language: &str) -> Option<Self> {
         Some(match language {
             "java" => Self::Java,
             "kotlin" => Self::Kotlin,
@@ -181,7 +200,7 @@ impl Host {
         }
     }
 
-    fn literal(self, node: Node) -> bool {
+    pub(super) fn literal(self, node: Node) -> bool {
         let kind = node.kind();
         match self {
             Self::Java => kind == "string_literal",
@@ -198,7 +217,7 @@ impl Host {
     }
 
     /// Whether the strings in `node` are parts of one text.
-    fn join(self, node: Node, text: &str) -> bool {
+    pub(super) fn join(self, node: Node, text: &str) -> bool {
         match node.kind() {
             "concatenated_string" | "user_defined_literal" => true,
             "parenthesized_expression" => self != Self::Yaml,
@@ -346,8 +365,28 @@ impl Host {
         self.first_literal(target).map_or_else(Vec::new, |l| self.joined(l, target.start_byte(), text))
     }
 
+    /// What cannot stand as it is in the string that has the byte `at` of `text`.
+    pub(super) fn quote_at(self, root: Node, at: usize, text: &str) -> Option<Quote> {
+        let leaf = root.descendant_for_byte_range(at, (at + 1).min(text.len()));
+        let literal = std::iter::successors(leaf, Node::parent).find(|n| self.literal(*n))?;
+        if matches!(literal.kind(), "plain_scalar" | "block_scalar" | "heredoc" | "nowdoc") {
+            return None;
+        }
+        let source = &text[literal.byte_range()];
+        let (open, close) = delimiters(source)?;
+        // Three quotes, and one with a mark behind it, let a single one stand.
+        let mut marks = close.chars();
+        let (mark, None) = (marks.next()?, marks.next()) else { return None };
+        let raw = match self {
+            Self::Go => mark == '`',
+            Self::Yaml => mark == '\'',
+            _ => source[..open].contains(['r', 'R']),
+        };
+        Some(Quote { mark, escapes: !raw })
+    }
+
     /// The text of `literal` without its quotes, substitutions and escapes.
-    fn content(self, literal: Node, text: &str) -> Vec<Range<usize>> {
+    pub(super) fn content(self, literal: Node, text: &str) -> Vec<Range<usize>> {
         let source = &text[literal.byte_range()];
         let start = literal.start_byte();
         match literal.kind() {
@@ -384,7 +423,7 @@ impl Host {
     }
 }
 
-fn children<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> {
+pub(super) fn children<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> {
     let mut cursor = node.walk();
     let mut more = cursor.goto_first_child();
     std::iter::from_fn(move || {
@@ -412,7 +451,7 @@ fn is_tagged(node: Node) -> bool {
 
 /// The length of the opening quotes, with their prefix, and the closing ones.
 fn delimiters(source: &str) -> Option<(usize, String)> {
-    let prefix = source.bytes().take_while(u8::is_ascii_alphanumeric).count();
+    let prefix = source.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'$').count();
     let raw = source[..prefix].ends_with(['r', 'R']);
     let rest = &source[prefix..];
     let hashes = rest.bytes().take_while(|b| *b == b'#').count();
@@ -447,10 +486,9 @@ fn holes(node: Node) -> Vec<Range<usize>> {
     found
 }
 
-/// As [`holes`]: a substitution begins with as many `$` as stand before the string, one without any.
+/// As [`holes`]: a substitution begins with as many `$` as the string itself, one without any.
 fn kotlin_holes(literal: Node, text: &str, body: Range<usize>) -> Vec<Range<usize>> {
-    let start = literal.start_byte();
-    let dollars = text[..start].bytes().rev().take_while(|b| *b == b'$').count().max(1);
+    let dollars = text[literal.byte_range()].bytes().take_while(|b| *b == b'$').count().max(1);
     let raw = literal.kind() == "multiline_string_literal";
     let bytes = &text.as_bytes()[..body.end];
     let ident = |c: char| c.is_alphanumeric() || c == '_';
@@ -495,7 +533,7 @@ fn kotlin_holes(literal: Node, text: &str, body: Range<usize>) -> Vec<Range<usiz
     found
 }
 
-fn minus(ranges: Vec<Range<usize>>, holes: &[Range<usize>]) -> Vec<Range<usize>> {
+pub(super) fn minus(ranges: Vec<Range<usize>>, holes: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     for range in ranges {
         let mut from = range.start;
@@ -554,14 +592,14 @@ fn language_id(host: Host, comment: &str) -> Option<(usize, &str)> {
     Some((comment.len() - rest.len(), &rest[..len.unwrap_or(rest.len())]))
 }
 
-/// Whether [`comment_injections`] finds anything in the language or grammar `language`.
+/// Whether [`string_injections`] finds anything in the language or grammar `language`.
 pub fn takes_language_comments(language: &str) -> bool {
     Host::of(language).is_some()
 }
 
 /// The strings in a tree of the grammar `language` that a comment gives a language: that language's grammar and the
 /// text in it.
-pub fn comment_injections(language: &str, root: Node, text: &str) -> Vec<(Cow<'static, str>, Vec<Range<usize>>)> {
+pub fn comment_injections(language: &str, root: Node, text: &str) -> Vec<Named> {
     let Some(host) = Host::of(language).filter(|_| text.len() <= MAX_TEXT) else { return Vec::new() };
     let mut found = Vec::new();
     for (at, _) in text.match_indices("language") {
@@ -575,6 +613,100 @@ pub fn comment_injections(language: &str, root: Node, text: &str) -> Vec<(Cow<'s
         if !ranges.is_empty() {
             found.push((grammar_name(id), ranges));
         }
+    }
+    found
+}
+
+/// The strings in a tree of the grammar `language` that hold another language: those a comment names, and SQL that Go,
+/// Rust or Kotlin code gives to a database. The comment decides where both say something.
+pub(super) fn string_injections(language: &str, root: Node, text: &str) -> Vec<Named> {
+    let mut found = comment_injections(language, root, text);
+    let detected = detected_sql(language, root, text, &found);
+    found.extend(detected.into_iter().map(|ranges| ("sql".into(), ranges)));
+    found
+}
+
+/// The SQL of [`string_injections`] that no comment names. A language that knows its SQL by the code has its place here.
+fn detected_sql(language: &str, root: Node, text: &str, commented: &[Named]) -> Vec<Vec<Range<usize>>> {
+    if text.len() > MAX_TEXT {
+        return Vec::new();
+    }
+    let named: Vec<_> = commented.iter().flat_map(|(_, ranges)| ranges.iter().cloned()).collect();
+    match language {
+        "go" => gosql::find(root, text, &named),
+        "rust" => rustsql::find(root, text, &named),
+        "kotlin" => super::sql::calls::find(root, text, &named),
+        _ => Vec::new(),
+    }
+}
+
+/// The pieces of one text, in several parts where a line break written as `\n` is all that keeps two words apart.
+pub(super) fn parted(pieces: impl IntoIterator<Item = Range<usize>>, text: &str) -> Vec<Vec<Range<usize>>> {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut parts: Vec<Vec<Range<usize>>> = Vec::new();
+    for piece in pieces {
+        let last = parts.last_mut().filter(|part| {
+            let end = part.last().map_or(0, |before| before.end);
+            let glued = text[end..piece.start].contains('\\')
+                && word(text[..end].chars().next_back())
+                && word(text[piece.start..].chars().next());
+            !glued
+        });
+        match last {
+            Some(part) => part.push(piece),
+            None => parts.push(vec![piece]),
+        }
+    }
+    parts
+}
+
+/// The tokens of the SQL that no comment names, in order. They are read one by one: such strings are often pieces of a
+/// statement, in which the grammar finds no keywords.
+pub fn sql_tokens(language: &str, root: Node, text: &str) -> Vec<(Range<usize>, SyntaxHighlightKind)> {
+    let mut found = Vec::new();
+    for parts in detected_sql(language, root, text, &comment_injections(language, root, text)) {
+        sql_pieces(&parts, text, &mut found);
+    }
+    found.sort_by_key(|(range, _)| range.start);
+    found
+}
+
+pub use declared::{Declared, declared_names};
+pub use rustgenerics::{Generic, rust_generics};
+pub use ruststrings::rust_doc_code;
+
+/// Whether [`string_tokens`] finds anything in the language or grammar `language`.
+pub fn has_string_tokens(language: &str) -> bool {
+    takes_language_comments(language) || language == "sql"
+}
+
+/// Everything the editor colours by itself in strings and comments, in order: [`sql_tokens`], and in Go formats, JSON,
+/// regular expressions, tags and routes; in Rust the placeholders of formats; in SQL the commands of a migration.
+pub fn string_tokens(language: &str, root: Node, text: &str) -> Vec<(Range<usize>, SyntaxHighlightKind)> {
+    if text.len() > MAX_TEXT {
+        return Vec::new();
+    }
+    if language == "sql" {
+        return gostrings::migration(text);
+    }
+    let mut found = sql_tokens(language, root, text);
+    if language == "go" {
+        let taken: Vec<_> =
+            string_injections(language, root, text).into_iter().flat_map(|(_, ranges)| ranges).collect();
+        found.extend(gostrings::find(root, text, &taken));
+        found.sort_by_key(|(range, _)| range.start);
+    }
+    if language == "rust" {
+        let sql = found.len();
+        found.extend(ruststrings::find(root, text));
+        let (sql, own) = found.split_at(sql);
+        let free = |r: &Range<usize>| {
+            let next = sql.partition_point(|(s, _)| s.end <= r.start);
+            sql.get(next).is_none_or(|(s, _)| s.start >= r.end)
+        };
+        let own: Vec<_> = own.iter().filter(|(r, _)| free(r)).cloned().collect();
+        found = [sql, &own].concat();
+        found.sort_by_key(|(range, _)| range.start);
     }
     found
 }
@@ -787,5 +919,13 @@ impl Syntax {
 }
 
 #[cfg(test)]
-#[path = "langcomment_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod gosql_tests;
+
+#[cfg(test)]
+mod rustsql_tests;
+
+#[cfg(test)]
+mod ruststrings_tests;

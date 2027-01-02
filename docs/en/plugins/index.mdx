@@ -3,6 +3,10 @@ title: "Overview"
 description: "What OpenIDEA plugins can do, the two kinds of plugin, and the current state of the plugin API."
 ---
 
+<Note>
+  Plugins are not part of OpenIDEA 0.5.0. These pages are kept for when they return.
+</Note>
+
 OpenIDEA plugins extend the IDE with commands, editor features, tool windows, themes, icons and languages. A plugin is a folder with a `plugin.toml` manifest. If it has code, the code is a sandboxed WebAssembly component that can only do what the user allowed.
 
 <Warning>
@@ -25,12 +29,12 @@ OpenIDEA plugins extend the IDE with commands, editor features, tool windows, th
 
 | Kind        | Contains                                                                                                                                  | Needs code | Examples                                                                                                                                                                                     |
 | ----------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Data-only   | A manifest and data files: themes, icon themes, language definitions, menus, shortcuts, settings, file templates, snippets, run detectors | No         | [harbor-night](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/harbor-night), [material-icons](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/material-icons) |
-| Code plugin | The above plus a WebAssembly component (`wasm = "dist/plugin.wasm"`)                                                                      | Yes        | [string-tools](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/string-tools), [git-toolbox](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/git-toolbox)       |
+| Data-only   | A manifest and data files: themes, icon themes, language definitions, menus, shortcuts, settings, file templates, snippets, run detectors | No         | [harbor-night](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/harbor-night), [material-icons](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/material-icons) |
+| Code plugin | The above plus a WebAssembly component (`wasm = "dist/plugin.wasm"`)                                                                      | Yes        | [string-tools](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/string-tools), [git-toolbox](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/git-toolbox)       |
 
 Declared contributions work as soon as the plugin is enabled, before any code loads: commands appear in Find Action, themes can be applied, settings pages exist. Code is loaded only when it is first needed (a command runs, a file of a declared language opens, and so on) and is unloaded again after 5 minutes without use.
 
-Code plugins are WebAssembly components targeting the `plugin` world in [`wit/`](https://github.com/l0ng-ai/openidea/tree/main/wit). The Rust SDK ([`sdk/rust/openidea-plugin`](https://github.com/l0ng-ai/openidea/tree/main/sdk/rust/openidea-plugin)) is the supported way to write them; any language with component-model tooling (`componentize-py`, `jco componentize`, TinyGo) can target the same world.
+Code plugins are WebAssembly components targeting the `plugin` world in [`wit/`](https://github.com/Pecnikas/openidea-gpui/tree/main/wit). The Rust SDK ([`sdk/rust/openidea-plugin`](https://github.com/Pecnikas/openidea-gpui/tree/main/sdk/rust/openidea-plugin)) is the supported way to write them; any language with component-model tooling (`componentize-py`, `jco componentize`, TinyGo) can target the same world.
 
 ## API version
 
@@ -44,7 +48,7 @@ Declare the API your plugin needs with `engines.openidea` in the manifest, for e
 
 ## Where plugins come from
 
-- **Marketplace:** **Settings › Plugins** lists the installed plugins first, then the official plugins and the community plugins of the [registry](https://github.com/l0ng-ai/openidea-plugins). See [Publish to the marketplace](/en/plugins/publishing/marketplace).
+- **Marketplace:** **Settings › Plugins** lists the installed plugins first, then the official plugins. See [Publish to the marketplace](/en/plugins/publishing/marketplace).
 - **Disk:** **Install Plugin from Disk…** (a folder) or **Install Plugin from Package File…** (an `.oiplugin` or `.zip`) in the gear menu of **Settings › Plugins**.
 - **Linked folders:** `openidea-plugin link` loads a folder you are developing, without installing it.
 - **Project plugins:** packages in `<project>/.openidea/plugins/<name>/` load in trusted projects only, after you approve their permissions.
@@ -66,4 +70,4 @@ Declare the API your plugin needs with `engines.openidea` in the manifest, for e
   </Card>
 </CardGroup>
 
-The full, authoritative guide is [`plugins/README.md`](https://github.com/l0ng-ai/openidea/blob/main/plugins/README.md) in the repository.
+The full, authoritative guide is [`plugins/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/plugins/README.md) in the repository.

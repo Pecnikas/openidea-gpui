@@ -1,10 +1,14 @@
 ---
 title: "Plugin Marketplace"
-description: "Browse OpenIDEA plugins: languages, frameworks, linters, themes, AI and tools from the community and the OpenIDEA team."
+description: "Browse the official OpenIDEA plugins: languages, linters, themes, AI and tools."
 mode: "custom"
 ---
 
 import { pluginCatalog } from "/snippets/plugin-catalog.jsx";
 import { Marketplace } from "/snippets/marketplace.jsx";
+
+<Note>
+  Plugins are not part of OpenIDEA 0.5.0. This page is kept for when they return.
+</Note>
 
 <Marketplace catalog={pluginCatalog} lang="en" />

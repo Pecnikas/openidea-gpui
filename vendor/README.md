@@ -3,6 +3,12 @@
 Each folder has an `OPENIDEA.md` with origin, version and what was left out. Patches to vendored sources are
 marked with `OpenIDEA:` in the code and listed here, one line per purpose (file, what, why).
 
+## sqlx-mysql 0.9.1
+
+| file | what | why |
+|---|---|---|
+| `src/options/{mod,parse}.rs`, `src/connection/stream.rs` | `MySqlConnectOptions::deprecate_eof` (also `deprecate-eof=` in a URL): `CLIENT_DEPRECATE_EOF` is requested only when it is on, which is the default | proxies and older servers advertise the capability and still send the old packets, which failed every query with `OK_Packet too short` |
+
 ## gpui-component 0.12.0
 
 | file | what | why |
@@ -11,12 +17,16 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 
 | `src/input/popovers/completion_menu.rs` | row height from `CompletionMenuOptions::row_height`, 11 rows visible; the selected row is reported to the editor and resolved through `CompletionProvider::resolve_item` | completion popup: web row height, 11 rows, resolve of the selected item (B28) |
 | `src/native_menu/{mod,macos}.rs` | an item shows the key bound to its action (key equivalent and modifiers of the first binding in the focus path; single character keys) | editor context menu shows shortcuts (B39) |
-| `src/highlighter/registry.rs`, `languages/rust/highlights.scm` | highlight names `constant.builtin` (number colour), `function.call`, `function.macro`, `function.method` (default colour); Rust calls are captured as `function.call` | literals and calls coloured as the web (A2, B26) |
+| `src/highlighter/registry.rs`, `languages/rust/highlights.scm` | highlight names `constant.builtin` (colour of `boolean`), `function.call`, `function.macro`, `function.method` (default colour); Rust calls are captured as `function.call` | literals and calls coloured as the web (A2, B26) |
+| `src/highlighter/languages/rust/highlights.scm` | traits, enums and their variants, type parameters, modules, statics, `Self`, `?`, labels, macros named by a path and escape sequences have names of their own | the colours before rust-analyzer answers are those it gives; `escape` was no name of a theme |
 | `Cargo.toml`, `src/highlighter/languages.rs`, `languages/kotlin/highlights.scm` | Kotlin uses tree-sitter-kotlin-ng and a query written for it | both Kotlin crates export `tree_sitter_kotlin`; the linker picked ng, so the sg query did not compile and Kotlin had no colours |
 | `src/highlighter/highlighter.rs` | `SyntaxHighlighter::try_new` | a test sees a query that does not compile (it fell back to plain text silently) |
 | `src/highlighter/highlighter.rs` | `set_injection_finder`, `InjectionFinder`: the application names parts of a text in other languages, also for grammars without an injections query | the string after a `language=` comment is coloured as that language |
+| `src/highlighter/highlighter.rs` | `InjectionFinder::spans`: parts the application colours itself, moved along with edits | pieces of SQL joined with `+` in Go have no keywords in the SQL grammar |
 | `src/highlighter/highlighter.rs` | an injected language that is not found under its name is looked for in lower case | the text of `<<SQL` in Perl, and a Markdown fence with "SQL" |
+| `src/highlighter/languages.rs` (`declarations_and_calls`), `languages/{javascript,typescript}/highlights.scm` | `this`, `super`, primitive types and word operators are keywords, a decorator and the `@` of an annotation are attributes, docstrings and braces of f-strings have their names, values without quotes in YAML are plain, regular expressions are `string.regex` | the colours of IDEA before a server answers (`ide-gpui/tests/idea_colours`) |
 | `src/highlighter/languages.rs`, `languages/java/injections.scm` | Java has an injections query | SQL in MyBatis, Spring Data and JPA query annotations is highlighted |
+| `src/highlighter/{mod,input_adapter}.rs` | `input_highlighter_factory` is public, and `SyntaxNode` (`src/input/mod.rs`) | dependency files lay their own colours over the grammar's and keep its folding and syntax tree |
 | `src/highlighter/registry.rs` | `ThemeStyle.background` | the markup of documentation comments has a background in Islands Light |
 | `src/highlighter/languages.rs` | tsx uses the patched typescript query and the javascript injections; lua and scala have no locals query, scala 0.26.3 like `ide-language` (two versions exported `tree_sitter_scala`), scala method calls are `function.call` | tsx methods and calls had no function colour; a Lua function declaration was coloured as a local definition |
 | `src/highlighter/registry.rs`, `src/input/input.rs` | `HighlightThemeStyle::editor_gutter_border` (`editor.gutter.border`) | gutter border (B8) |
@@ -37,6 +47,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/editor/lsp/{mod,semantic_tokens}.rs`, `editor/mod.rs`, `base/kind.rs`, `base/state.rs` | the semantic token cache survives an edit and is moved through it (`adjust_annotations` gets the old text); `semantic_tokens_cache()` | colours keep their place until the next answer |
 | `src/input/editor/lsp/{completions,overlay}.rs`, `base/{kind,state}.rs`, `editor/mod.rs` | `CompletionMenuOptions::row_height`, `CompletionProvider::resolve_item`, selection and `focused` in `CompletionMenuState`, a typed commit character accepts the selected item when the user navigated (`before_text_typed`) | completion commit characters and resolve (B28) |
 | `src/input/editor/lsp/{completions,mod}.rs`, `gpui-component/src/input/popovers/code_action_menu.rs` | `Lsp::code_action_menu` (`CodeActionMenuOptions`: UI font, text size, row height, icon per action); preferred rows bold, a divider between quick fixes and the other actions; as wide as its widest title | quick-fix popup look (B33) |
+| `src/input/editor/lsp/code_actions.rs`, `gpui-component/src/input/mod.rs` | `order_code_actions`: quick fixes first, preferred ones before the rest, over the actions of all providers; `is_quick_fix` | a fix of the app came after every action of the language server |
 | `src/input/editor/lsp/{completions,overlay}.rs` | `CompletionMenuState::session` (set by a request, kept by the hide of an edit, cleared by any other hide), `keep_completion_session` in `base/state.rs`; a deletion inside the typed word asks again and keeps the menu open | backspace in the prefix closed the popup |
 | `src/input/editor/lsp/{hover,mod}.rs` | `Lsp::hover_delay` instead of the fixed 150 ms | hover delay 500 ms as web (B31) |
 | `src/input/editor/lsp/completions.rs` | `refresh_completions`: asks the provider again for the open list's word while its first row is selected | the plugins' items show before a slow server's, which join the same list |
@@ -66,6 +77,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/mod.rs` | `LanguageConfig` is `pub` | `set_language_config` could not be called from outside the kit: YAML indent rule (B24) |
 | `src/input/base/{state,element}.rs` | `set_overview_lane_width` / `overview_lane_width`; overview mark minimum height 3 px (was 6) | 12 px lane with the web's own 6 px thumb and 3 px marks (B9) |
 | `gpui-base/src/input/editor/highlighting.rs`, `gpui-component/src/highlighter/input_adapter.rs`, `src/input/base/state.rs` | `InputHighlighter::{is_string_or_comment, tag_names_at}` (default no), `EditorState::{in_string_or_comment, tag_names_at}` read from the syntax tree | brackets in strings and comments do not pair, HTML / JSX tag names pair (B16) |
+| `src/input/base/element.rs` | `highlight_lines` goes on without a highlighter when there are diagnostics | problems of files without a grammar (`.gitignore`, `CODEOWNERS`) were counted and not underlined |
 | `src/input/base/state.rs` | `gutter_column_span(column)`: x and width of a gutter column as last painted | the 6 px triangle of deleted lines is painted at the change lane (B2) |
 | `src/input/base/{element,state}.rs` | a row with a decoration background gets no active-line fill (text and gutter); `active_fill_row()` | the line a debugger stands at keeps its band under the caret |
 | `src/input/editor/highlighting.rs`, `base/element.rs` | `InputEditorStyle::editor_gutter_border`: 1 px line at the gutter's right edge | gutter border (B8) |
@@ -95,6 +107,9 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/platform.rs` | `PlatformInputHandler`: `bounds_for_range` / `selection_bounds_for_range` are multiplied, `character_index_for_point` divided by the zoom | IME candidate window and text services use OS points |
 | `src/platform/test/platform.rs`, `src/app/test_context.rs` | `TestAppContext::set_can_select_mixed_files_and_dirs`: the test platform can answer `can_select_mixed_files_and_dirs` with false | tests cover the separate Folder… chooser of Linux and Windows |
 | `src/platform/test/platform.rs`, `src/app/test_context.rs` | `open_with_system` keeps the path, `TestAppContext::opened_path` returns it | tests of Open in Associated Application on Windows |
+| `src/window.rs`, `src/app/test_context.rs` | a frame requested for a window GPUI has already dropped is skipped; `TestAppContext::close_then_request_frame` tests it | three `window not found` errors in the log at every exit by SIGTERM on macOS |
+| `src/platform/test/platform.rs` | `reveal_path` does nothing instead of panicking | the same test presses Show in Files |
+| `src/window.rs` | `Window::clickable_areas` (test-support): the hitboxes on screen, each with a point where it takes the click | `ide-gpui/tests/window/everything.rs` clicks all there is to click |
 | `src/elements/div.rs` | `clear_active_tooltip_if_not_hoverable` also drops a tooltip that is still waiting for its delay | a click that opens a menu leaves no tooltip over its first rows |
 
 ## gpui-component 0.12.0 (zoom)
@@ -105,3 +120,9 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/highlighter/input_adapter.rs` | `next_branch_row`: a Svelte block folds up to its next `{:else}`, `{:then}` or `{:catch}` | each branch folds on its own |
 | `src/setting/{group,item}.rs` | the part of an option's title that matches the search is highlighted | the search of Settings shows why an option is listed |
 | `src/menu/popup_menu.rs` | the menu height limit reads `viewport_size` (zoomed) instead of `window_bounds` (OS points) | menu height under IDE zoom |
+
+## tree-sitter-kotlin-ng 1.2.0
+
+| file | what | why |
+|---|---|---|
+| `grammar.js`, `src/scanner.c` (and the generated `src/parser.c`, `src/node-types.json`) | newer syntax, soft keywords as names, and where a line ends; listed in its `OPENIDEA.md` | one construct the grammar did not know left the rest of a file without colours and structure |

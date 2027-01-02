@@ -66,6 +66,11 @@ fn lang(id: &str, ext: &str, server: LanguageServerConfig) -> LanguageConfig {
     }
 }
 
+/// Gradle's caches: the machine's where it names them, or empty ones that are filled from the network.
+fn gradle_user_home(dir: &Path) -> String {
+    std::env::var("GRADLE_USER_HOME").unwrap_or_else(|_| dir.join("gradle-user-home").to_string_lossy().into_owned())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires OPENIDEA_TEST_JDTLS and OPENIDEA_TEST_GRADLE_HOME, with JDK 21+"]
 async fn shared_jdtls_imports_independent_gradle_builds_and_external_root() {
@@ -97,7 +102,7 @@ async fn shared_jdtls_imports_independent_gradle_builds_and_external_root() {
     java.language_servers.retain(|s| s.name == "jdtls");
     let server = &mut java.language_servers[0];
     server.command = jdtls;
-    server.env.insert("GRADLE_USER_HOME".into(), dir.path().join("gradle-user-home").to_string_lossy().into_owned());
+    server.env.insert("GRADLE_USER_HOME".into(), gradle_user_home(dir.path()));
     server.args.extend(["-data".into(), dir.path().join("jdtls-data").to_string_lossy().into_owned()]);
     let options = server.initialization_options.as_mut().unwrap().as_table_mut().unwrap();
     let settings = options.get_mut("settings").unwrap().as_table_mut().unwrap();
@@ -202,7 +207,7 @@ async fn gradle_protobuf_generated_sources_resolve(plugin: &str) {
     java.language_servers.retain(|s| s.name == "jdtls");
     let server = &mut java.language_servers[0];
     server.command = jdtls;
-    server.env.insert("GRADLE_USER_HOME".into(), dir.path().join("gradle-user-home").to_string_lossy().into_owned());
+    server.env.insert("GRADLE_USER_HOME".into(), gradle_user_home(dir.path()));
     server.args.extend(["-data".into(), dir.path().join("jdtls-data").to_string_lossy().into_owned()]);
     let options = server.initialization_options.as_mut().unwrap().as_table_mut().unwrap();
     let settings = options.get_mut("settings").unwrap().as_table_mut().unwrap();
@@ -334,7 +339,7 @@ async fn java_searches_skip_indexed_sources_but_keep_exclusions_outside_scope() 
         server.command = bin;
     }
     server.args.extend(["-data".into(), dir.path().join("metadata").to_string_lossy().into_owned()]);
-    let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../java/java-usages/openidea-java-usages.jar");
+    let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../toolkits/java/java-usages/openidea-java-usages.jar");
     server
         .initialization_options
         .as_mut()
@@ -385,7 +390,7 @@ async fn lombok_generated_members_appear_in_document_symbols() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, source).unwrap();
     let agent = dunce::canonicalize(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../java/lombok/lombok-1.18.48-openidea.4.jar"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../toolkits/java/lombok/lombok-1.18.48-openidea.4.jar"),
     )
     .unwrap();
     std::fs::write(
@@ -578,6 +583,7 @@ async fn missing_binary_is_reported_with_install_hint() {
         tsserver_project: false,
         tsserver_project_extras: Default::default(),
         resync_on_configuration: false,
+        native: false,
         ignored_progress_token_prefixes: vec![],
         display_name: None,
         pinned: None,
@@ -805,7 +811,7 @@ async fn gopls_large_file_semantic_tokens_by_range() {
     let tokens = mgr.semantic_tokens_range(doc, range, Default::default()).await.unwrap().unwrap();
     let types: Vec<&str> = tokens.data.chunks(5).map(|t| tokens.token_types[t[3] as usize].as_str()).collect();
     assert!(tokens.data.chunks(5).all(|t| (first..=first + 2).contains(&t[0])), "{:?}", tokens.data);
-    for kind in ["function", "parameter", "type", "variable"] {
+    for kind in ["function", "parameter", "type", "property"] {
         assert!(types.contains(&kind), "{kind} missing from {types:?}");
     }
     tokio::time::timeout(Duration::from_secs(10), mgr.shutdown_all()).await.unwrap();
@@ -941,6 +947,7 @@ async fn typescript_language_server_end_to_end() {
         tsserver_project: false,
         tsserver_project_extras: Default::default(),
         resync_on_configuration: false,
+        native: false,
         ignored_progress_token_prefixes: vec![],
         display_name: None,
         pinned: None,
@@ -1016,6 +1023,7 @@ fn npm_server(tools: &Path, name: &str, bin: &str, init: Option<serde_json::Valu
         tsserver_project: false,
         tsserver_project_extras: Default::default(),
         resync_on_configuration: false,
+        native: false,
         ignored_progress_token_prefixes: vec![],
         display_name: None,
         pinned: None,
@@ -1069,12 +1077,13 @@ async fn typescript_servers_distinguish_global_and_local_function_calls() {
 
 /// Vue Language Server 3 in hybrid mode: its `tsserver/request`s go through the
 /// client to vtsls with `@vue/typescript-plugin` (issue #25). Set
-/// `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @vue/language-server typescript@6 @vtsls/language-server`.
+/// `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @vue/language-server typescript@6
+/// @vtsls/language-server vue`; the project is created inside it, so that it resolves Vue's types.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires @vue/language-server and @vtsls/language-server (OPENIDEA_TEST_NPM_TOOLS)"]
+#[ignore = "requires @vue/language-server, @vtsls/language-server and vue (OPENIDEA_TEST_NPM_TOOLS)"]
 async fn vue_hybrid_mode_end_to_end() {
     let tools = std::path::PathBuf::from(std::env::var("OPENIDEA_TEST_NPM_TOOLS").expect("OPENIDEA_TEST_NPM_TOOLS"));
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(&tools).unwrap();
     let root = dir.path().canonicalize().unwrap();
     std::fs::write(root.join("package.json"), "{\"name\":\"app\",\"private\":true}").unwrap();
     std::fs::write(root.join("tsconfig.json"), "{\"compilerOptions\":{\"strict\":true},\"include\":[\"src/**/*\"]}")
@@ -1101,9 +1110,13 @@ async fn vue_hybrid_mode_end_to_end() {
         // `count` in `{{ count }}`.
         let pos = Pos::new(5, 12);
         if with_vtsls {
+            // While the project loads, tsserver answers with `(loading...)` and `any`.
             let hover = retry("hover", Duration::from_secs(90), || {
                 let mgr = mgr.clone();
-                async move { mgr.hover(doc, pos, Default::default()).await.ok().flatten() }
+                async move {
+                    let hover = mgr.hover(doc, pos, Default::default()).await.ok().flatten()?;
+                    (!hover.contents.value.contains("(loading...)")).then_some(hover)
+                }
             })
             .await;
             assert!(hover.contents.value.contains("count: number"), "{}", hover.contents.value);
@@ -1193,7 +1206,7 @@ async fn svelte_plugin_goes_from_typescript_to_components() {
     }
 }
 
-/// The path-alias tsserver plugin (`ide-sdk/src/path-aliases.js`) on vtsls: a Vite alias the
+/// The path-alias tsserver plugin (`ide-sdk/src/languages/javascript/path-aliases.js`) on vtsls: a Vite alias the
 /// tsconfig doesn't define resolves, completes and isn't reported; one it defines keeps the
 /// tsconfig's target. Set `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @vtsls/language-server typescript@6`.
 #[tokio::test(flavor = "multi_thread")]
@@ -1208,7 +1221,8 @@ async fn bundler_path_aliases_resolve_below_tsconfig_paths() {
     }
     // What the settings hook writes for `alias: { '@': path.resolve(__dirname, 'src') }`.
     let plugin = root.join("plugin/node_modules/openidea-path-aliases");
-    std::fs::write(plugin.join("index.js"), include_str!("../../ide-sdk/src/path-aliases.js")).unwrap();
+    std::fs::write(plugin.join("index.js"), include_str!("../../ide-sdk/src/languages/javascript/path-aliases.js"))
+        .unwrap();
     let src = slash(&root.join("src"));
     let paths = serde_json::json!({ slash(&root): { "@": [src], "@/*": [format!("{src}/*")] } });
     std::fs::write(plugin.join("paths.json"), paths.to_string()).unwrap();
@@ -1514,6 +1528,12 @@ async fn vtsls_commands_open_sources_configs_logs_and_move_to_file() {
     }
     assert!(edit.contains("export function greet(name: string)"), "{edit}");
     assert!(edit.contains("import { greet } from \\\"./strings\\\""), "{edit}");
+    // vtsls asks a question about its log; its thread waits 20 s for an answer, and the test for the thread.
+    for event in events.lock().iter() {
+        if let IdeEvent::LspMessageRequest { id, .. } = event {
+            ide_lsp::answer_message_request(*id, None);
+        }
+    }
     tokio::time::timeout(Duration::from_secs(10), mgr.shutdown_all()).await.unwrap();
 }
 
@@ -1712,7 +1732,7 @@ const MDX_BUTTON: &str =
 const MDX_DOC: &str = "import { Button } from \"./Button\"\n\nexport const count = 2\n\n# Hello\n\n<Button label=\"hi\" />\n\n<Button label={count} />\n\n{count.toFixed()}\n";
 
 /// The MDX Language Server with the `typescript.tsdk` the launcher adds. Set
-/// `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @mdx-js/language-server
+/// `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @mdx-js/language-server@0.6.4
 /// typescript@6 @types/react`; the project is created inside it, so that it
 /// resolves the React types.
 #[tokio::test(flavor = "multi_thread")]
@@ -2633,8 +2653,9 @@ async fn java_analyzer_resolves_project_structure_libraries() {
     run(std::process::Command::new("jar").args(["--create", "--file", "vendor/vendor.jar", "-C", "classes", "."]));
 
     let mut java = LanguageRegistry::load(None).unwrap().get(&LanguageId::new("java")).unwrap();
-    java.language_servers.retain(|s| s.name == "java-analyzer");
-    java.language_servers[0].command = analyzer;
+    java.language_servers.truncate(1);
+    let server = &mut java.language_servers[0];
+    (server.name, server.command, server.initialization_options) = ("java-analyzer".into(), analyzer, None);
     let (mgr, _events) = manager(&root, LanguageRegistry::from_configs(vec![java]));
     let libraries = Arc::new(std::sync::Mutex::new(Vec::<ProjectLibrary>::new()));
     let (configured, project) = (libraries.clone(), root.clone());

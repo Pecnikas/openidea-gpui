@@ -2,7 +2,7 @@
 //! pattern wins for a node, and no predicates the editor does not know.
 
 use super::grammars::SPECS;
-use super::highlight::{Paint, SyntaxHighlightKind as K, lua_pattern_to_regex, paint_for};
+use super::structure::highlight::{Paint, SyntaxHighlightKind as K, lua_pattern_to_regex, paint_for};
 use tree_sitter::Language;
 
 /// Parts of the node kinds that call a function.
@@ -42,7 +42,9 @@ pub fn editor_grammars() -> impl Iterator<Item = EditorGrammar> {
         let injections = match spec.name {
             "cfml" => include_str!("../../queries/cfml/injections.scm"),
             "dockerfile" => tree_sitter_containerfile::INJECTIONS_QUERY,
+            "just" => include_str!("../../queries/just/injections.scm"),
             "perl" => ts_parser_perl::INJECTIONS_QUERY,
+            "templ" => include_str!("../../queries/templ/injections.scm"),
             _ => "",
         };
         Some(EditorGrammar { name: spec.name, language: Language::new(spec.language), highlights, injections })

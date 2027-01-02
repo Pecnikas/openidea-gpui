@@ -27,9 +27,7 @@ async fn wait(events: &Mutex<Vec<IdeEvent>>, pred: impl Fn(&DebugEvent) -> bool)
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs python3 with debugpy installed"]
 async fn debugpy_end_to_end() {
-    let ok = std::process::Command::new("python3").args(["-m", "debugpy", "--version"]).output();
-    if !ok.is_ok_and(|o| o.status.success()) {
-        eprintln!("debugpy not installed; skipping");
+    if !ide_core::needs::works("debugpy", "python3", &["-m", "debugpy", "--version"]) {
         return;
     }
     let dir = std::env::temp_dir().join(format!("openidea-dap-{}", std::process::id()));
@@ -76,7 +74,15 @@ async fn debugpy_end_to_end() {
     assert_eq!(v.value, "100");
     manager.set_breakpoints("main", script.clone(), vec![]).await.unwrap();
     manager.resume(id, thread_id).await.unwrap();
-    wait(&events, |e| matches!(e, DebugEvent::Output { output, .. } if output.contains("total 3"))).await;
     wait(&events, |e| matches!(e, DebugEvent::Terminated)).await;
+    // debugpy may send what one `print` writes in several events.
+    let printed = |e: &IdeEvent| match e {
+        IdeEvent::Debug { event: DebugEvent::Output { category, output }, .. } if category == "stdout" => {
+            Some(output.clone())
+        }
+        _ => None,
+    };
+    let printed: String = events.lock().iter().filter_map(printed).collect();
+    assert_eq!(printed.replace("\r\n", "\n"), "total 3\n");
     let _ = std::fs::remove_dir_all(&dir);
 }

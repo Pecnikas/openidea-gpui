@@ -1,0 +1,34 @@
+#[path = "../common/mod.rs"]
+mod common;
+
+mod attached_excludes;
+mod close_project;
+mod crlf_targets;
+mod data_dirs;
+mod db_consoles;
+mod db_lazy;
+mod directory_sync;
+mod direnv;
+mod distribution;
+mod external_log;
+mod folder_moved;
+mod light_edit;
+mod open_project;
+mod outer_ignore;
+mod outer_ignore_random;
+mod replace_all;
+mod replace_stale;
+mod run_configs;
+mod rust_rows;
+mod search_encoding;
+mod settings_folder_events;
+mod settings_sync;
+mod spell_check;
+mod spell_dictionary;
+mod terminal_activation;
+mod terminal_images;
+mod terminal_sdks;
+mod trust;
+mod windows_host;
+mod workspace_edits;
+mod workspaces;

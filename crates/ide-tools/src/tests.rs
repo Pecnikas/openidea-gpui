@@ -33,9 +33,7 @@ impl Env {
     #[cfg(unix)]
     fn script(&self, dir: &Path, name: &str, body: &str) {
         fs::create_dir_all(dir).unwrap();
-        let p = dir.join(name);
-        fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        archive::make_executable(&p).unwrap();
+        ide_core::script::write_executable_script(&dir.join(name), format!("#!/bin/sh\n{body}\n"));
     }
 
     #[cfg(windows)]
@@ -43,6 +41,16 @@ impl Env {
         fs::create_dir_all(dir).unwrap();
         fs::write(dir.join(format!("{name}.cmd")), format!("@echo off\r\n{body}\r\n")).unwrap();
     }
+}
+
+/// Runs a launcher that an installation wrote in this process. A program that a test beside this one starts may still
+/// hold it open, hence the copy (see [`ide_core::script::make_executable`]).
+#[cfg(unix)]
+fn written_here(launcher: &Path) -> Command {
+    use std::os::unix::fs::PermissionsExt;
+    assert_ne!(fs::metadata(launcher).unwrap().permissions().mode() & 0o111, 0, "the installation makes it executable");
+    ide_core::script::make_executable(launcher);
+    Command::new(launcher)
 }
 
 fn find<'a>(list: &'a [ToolInfo], name: &str) -> &'a ToolInfo {
@@ -99,7 +107,7 @@ fn bundled_lombok_is_available_offline_and_repairs_missing_or_corrupt_files() {
     let env = Env::new();
     let data = env.root.parent().unwrap();
     let agent = managed_bundle(data, "lombok").unwrap();
-    let checksum = include_str!("../../../java/lombok/SHA256SUMS").split_whitespace().next().unwrap();
+    let checksum = include_str!("../../../toolkits/java/lombok/SHA256SUMS").split_whitespace().next().unwrap();
     assert_eq!(sources::sha256_file(&agent).unwrap(), checksum);
     for contents in [None, Some(b"incomplete jar".as_slice())] {
         if let Some(contents) = contents {
@@ -121,7 +129,7 @@ fn concurrent_windows_get_the_same_complete_bundled_lombok() {
         let windows: Vec<_> = (0..8).map(|_| scope.spawn(|| managed_bundle(data, "lombok").unwrap())).collect();
         let paths: Vec<_> = windows.into_iter().map(|window| window.join().unwrap()).collect();
         assert!(paths.iter().all(|path| path == &paths[0]));
-        let checksum = include_str!("../../../java/lombok/SHA256SUMS").split_whitespace().next().unwrap();
+        let checksum = include_str!("../../../toolkits/java/lombok/SHA256SUMS").split_whitespace().next().unwrap();
         assert_eq!(sources::sha256_file(&paths[0]).unwrap(), checksum);
     });
 }
@@ -209,11 +217,9 @@ fn interchangeable_servers_list_their_alternatives() {
         assert_eq!(find(&list, name).alternatives, python);
     }
     assert_eq!(find(&list, "vtsls").alternatives, ["vtsls", "typescript-language-server"]);
-    for name in ["jdtls", "java-analyzer", "kmp-lsp"] {
-        assert_eq!(find(&list, name).alternatives, ["jdtls", "java-analyzer", "kmp-lsp"]);
+    for name in ["jdtls", "kmp-lsp"] {
+        assert_eq!(find(&list, name).alternatives, ["jdtls", "kmp-lsp"]);
         let languages: &[&str] = match name {
-            // It completes Spring Boot configuration keys in YAML.
-            "java-analyzer" => &["Java", "YAML"],
             "kmp-lsp" => &["Java", "Kotlin"],
             _ => &["Java"],
         };
@@ -684,7 +690,7 @@ esac"#,
     assert_eq!(info.path.as_deref(), Some(launcher.as_path()));
     let archive = env.root.join("phpactor/bin/phpactor.phar");
     assert_eq!(fs::read(&archive).unwrap(), b"<?php __HALT_COMPILER();");
-    let out = Command::new(&launcher).arg("language-server").env("PATH", &env.sys).output().unwrap();
+    let out = written_here(&launcher).arg("language-server").env("PATH", &env.sys).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), format!("php {} language-server", archive.display()));
 }
 
@@ -833,7 +839,7 @@ fn waiting_for_the_npm_prefix_can_be_cancelled() {
     env.script(&env.sys, "node", "exit 0");
     env.script(&env.sys, "npm", &format!("echo ran >> '{}'", ran.display()));
     let tools = env.tools();
-    let _other = replace::lock_tool(&env.root, "npm").unwrap();
+    let _other = install::replace::lock_tool(&env.root, "npm").unwrap();
     let cancel = CancellationToken::new();
     let (tx, rx) = std::sync::mpsc::channel();
     let result = std::thread::scope(|scope| {
@@ -868,7 +874,7 @@ fn an_npm_tool_is_not_removed_during_another_npm_install() {
     fs::create_dir_all(package.parent().unwrap()).unwrap();
     fs::write(&package, r#"{"version":"1.0.0"}"#).unwrap();
     let tools = env.tools();
-    let _other = replace::lock_tool(&env.root, "npm").unwrap();
+    let _other = install::replace::lock_tool(&env.root, "npm").unwrap();
     let result = tools.uninstall("biome", &langs());
     assert!(!ran.exists(), "npm ran while the prefix was locked");
     let error = result.unwrap_err();
@@ -883,7 +889,7 @@ fn the_npm_prefix_is_released_after_a_failure_a_cancel_and_a_panic() {
     let env = Env::new();
     env.script(&env.sys, "node", "exit 0");
     let tools = env.tools();
-    let held = || replace::lock_tool(&env.root, "npm").is_err();
+    let held = || install::replace::lock_tool(&env.root, "npm").is_err();
 
     env.script(&env.sys, "npm", "exit 1");
     let error = tools.install("stylelint", &langs(), &CancellationToken::new(), &|_| {}).unwrap_err();
@@ -1076,11 +1082,11 @@ for a in "$@"; do case "$a" in
   typescript-language-server@latest) n=typescript-language-server;;
   @vue/language-server@latest) n=vue-language-server; d=@vue/language-server;;
   @astrojs/language-server@latest) n=astro-ls; d=@astrojs/language-server;;
-  @mdx-js/language-server@latest) n=mdx-language-server; d=@mdx-js/language-server;;
+  @mdx-js/language-server@0.6.4) n=mdx-language-server; d=@mdx-js/language-server; v=0.6.4;;
   *) continue;;
 esac
 d="${{d:-$n}}"; /bin/mkdir -p "$prefix/node_modules/$d"
-echo '{{"version":"1.0.0"}}' > "$prefix/node_modules/$d/package.json"
+echo "{{\"version\":\"${{v:-1.0.0}}\"}}" > "$prefix/node_modules/$d/package.json"
 printf '#!/bin/sh\necho 1.0.0\n' > "$prefix/node_modules/.bin/$n"; /bin/chmod +x "$prefix/node_modules/.bin/$n"; d=""
 done"#,
             log = log.display()
@@ -1099,7 +1105,7 @@ done"#,
     }
     assert!(installs.contains("@vue/language-server@latest"), "{installs}");
     assert!(installs.contains("@astrojs/language-server@latest"), "{installs}");
-    assert!(installs.contains("@mdx-js/language-server@latest"), "{installs}");
+    assert!(installs.contains(registry::MDX_LANGUAGE_SERVER), "{installs}");
 
     fs::write(&log, "").unwrap();
     tools.uninstall("vue-language-server", &langs()).unwrap();
@@ -1201,7 +1207,7 @@ printf '#!/bin/sh\necho "$GEM_HOME"\n' > "$bin/solargraph"; /bin/chmod +x "$bin/
     assert_eq!(info.version.as_deref(), Some("0.50.0"));
     let wrapper = env.root.join("solargraph/bin/solargraph");
     assert_eq!(info.path.as_deref(), Some(wrapper.as_path()));
-    let out = std::process::Command::new(&wrapper).output().unwrap();
+    let out = written_here(&wrapper).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), env.root.join("solargraph/gems").to_string_lossy());
 }
 
@@ -1280,7 +1286,7 @@ exit 0"#,
     assert_eq!(info.version.as_deref(), Some("0.15.0"));
     let wrapper = env.root.join("csharp-ls/bin/csharp-ls");
     assert_eq!(info.path.as_deref(), Some(wrapper.as_path()));
-    let out = std::process::Command::new(&wrapper).output().unwrap();
+    let out = written_here(&wrapper).output().unwrap();
     assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "/opt/dotnet");
 }
 
@@ -1980,7 +1986,7 @@ fn advertised_checksum_must_be_read_and_match_an_entry() {
     for script in ["exit 1", "echo missing"] {
         env.script(&env.sys, "curl", script);
         let http = env.tools().http().unwrap();
-        assert!(expected_sha256(&http, &download, &cancel).is_err());
+        assert!(crate::install::releases::expected_sha256(&http, &download, &cancel).is_err());
         assert!(http.get_text("http://example.test/tool.zip", &cancel).unwrap_err().message.contains("HTTPS"));
     }
 }
@@ -2076,6 +2082,24 @@ fn an_npm_tsserver_plugin_is_installed_at_its_pinned_version_only() {
     fs::write(pkg.join("package.json"), r#"{"version":"0.0.1"}"#).unwrap();
     assert_eq!(status().status, ToolStatus::Missing);
     assert_eq!(managed_npm_plugin(app_data, "css-modules-kit"), None);
+}
+
+/// 0.7 of the MDX server has no TypeScript in it: whoever has it is offered the pinned version, which is older.
+#[cfg(unix)]
+#[test]
+fn another_version_of_a_server_than_the_pinned_one_is_offered_again() {
+    let env = Env::new();
+    env.script(&env.sys, "node", "exit 0");
+    env.script(&env.sys, "npm", "exit 0");
+    env.script(&env.root.join("node_modules/.bin"), "mdx-language-server", "exit 0");
+    let package = env.root.join("node_modules/@mdx-js/language-server");
+    fs::create_dir_all(&package).unwrap();
+    let pinned = registry::MDX_LANGUAGE_SERVER.rsplit_once('@').unwrap().1;
+    for (version, status) in [(pinned, ToolStatus::Installed), ("0.8.0", ToolStatus::Missing)] {
+        fs::write(package.join("package.json"), format!(r#"{{"version":"{version}"}}"#)).unwrap();
+        let info = env.tools().info("mdx-language-server", &langs()).unwrap();
+        assert_eq!((info.status, info.can_install), (status, true), "{version}");
+    }
 }
 
 /// The Rust server fallback languages use: listed with their language, installable
@@ -2390,7 +2414,7 @@ fn another_process_installing_the_tool_is_left_alone() {
     env.script(&env.sys, "go", "exit 1");
     let tools = env.tools();
     // A second open file holds the lock as another process would.
-    let other = replace::lock_tool(&env.root, "gopls").unwrap();
+    let other = install::replace::lock_tool(&env.root, "gopls").unwrap();
     assert_eq!(reinstall_error(&tools, "gopls").kind, ErrorKind::AlreadyExists);
     assert_eq!(tools.uninstall("gopls", &langs()).unwrap_err().kind, ErrorKind::AlreadyExists);
     assert_old_copy_works(&env, &tools, "gopls", "bin/gopls");

@@ -1,0 +1,27 @@
+# The runner's settings inside the containers; a store the container's user may write.
+[store]
+dir = "target/testenv/store"
+
+[profile.testenv]
+slow-timeout = { period = "60s", terminate-after = 8 }
+leak-timeout = "2s"
+failure-output = "final"
+fail-fast = false
+
+[profile.testenv.junit]
+path = "junit.xml"
+
+# jvm: each of these runs jdtls, kotlin-lsp and Gradle, over 4 GB together.
+[[profile.testenv.overrides]]
+# nextest refuses the whole file, for every suite, when no binary has a name that stands here.
+filter = "test(/^(mixed_usages_e2e|gradle_toolchain_e2e|gradle_debug_e2e|gradle_super_e2e)::/)"
+threads-required = 2
+slow-timeout = { period = "60s", terminate-after = 20 }
+
+# They create and read tables of one server's tempdb at once, and its catalog deadlocks.
+[test-groups]
+sqlserver = { max-threads = 1 }
+
+[[profile.testenv.overrides]]
+filter = "binary(=sqlserver)"
+test-group = "sqlserver"

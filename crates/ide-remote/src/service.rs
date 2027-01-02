@@ -18,7 +18,6 @@ use ide_ssh::sftp::{join, mtime_of};
 use ide_ssh::{FsConnection, RemoteEntry, RemoteFs, SshManager};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -34,7 +33,7 @@ struct RemoteEdit {
 }
 
 /// Where a local file is deployed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeployedPath {
     pub server: String,
@@ -43,7 +42,7 @@ pub struct DeployedPath {
 }
 
 /// Resolved root and project mappings of the Remote Host browser.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeploymentRoot {
     pub root: String,
     pub mappings: Vec<ResolvedMapping>,
@@ -145,7 +144,7 @@ impl RemoteService {
                 Ok(RemoteFs::new(session.sftp().await?).with_shell(session))
             }
             FsConnection::Ftp { server, secure, ftp } => {
-                let password = password.or_else(|| self.ssh.password(&ide_ssh::ftp::secret_key(server)));
+                let password = password.or_else(|| self.ssh.password(&ide_ssh::ftp::secret_key(server, ftp, *secure)));
                 Ok(RemoteFs::Ftp(ide_ssh::ftp::FtpFs::connect(ftp, *secure, password).await?))
             }
         }
@@ -321,8 +320,6 @@ impl RemoteService {
         .await
     }
 
-    // --- Remote Host browser -------------------------------------------------------
-
     /// The server root of `server_id`, resolved on the host.
     pub async fn server_root(&self, settings: &Settings, server_id: &str) -> IdeResult<String> {
         let server = server(settings, Some(server_id))?;
@@ -434,8 +431,6 @@ impl RemoteService {
         result
     }
 
-    // --- save hook -----------------------------------------------------------------
-
     /// After a document save: uploads a remote file's copy, or (automatic upload)
     /// the file to the default server. `None` when nothing applies.
     pub async fn on_saved(&self, settings: &Settings, root: &Path, path: &Path) -> Option<IdeResult<TransferReport>> {
@@ -530,8 +525,6 @@ impl RemoteService {
         }
         Some(merge_reports(reports))
     }
-
-    // --- run targets ---------------------------------------------------------------
 
     /// Starts `config` on its run target.
     /// `debugpy_lib`: the IDE's debugpy (the folder holding the `debugpy` package), uploaded for

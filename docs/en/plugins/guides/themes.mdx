@@ -19,7 +19,7 @@ my-theme/
 ```
 
 The quickest start is `openidea-plugin new my-theme --template theme`, which copies
-[Harbor Night](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/harbor-night),
+[Harbor Night](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/harbor-night),
 a complete dark theme that sets every themeable token.
 
 ## The manifest
@@ -57,8 +57,8 @@ and may not leave it. The other manifest fields are on [Manifest](/en/plugins/ma
 ```
 
 - **`tokens`** are the CSS variables of
-  [`src/styles/tokens.css`](https://github.com/l0ng-ai/openidea/blob/main/src/styles/tokens.css),
-  the IDE's single source of colours. Components never use colour literals, so every
+  the IDE,
+  its single source of colours. Components never use colour literals, so every
   surface, border, text colour, syntax colour and status colour can be themed. The
   [reference](#token-reference) lists them all.
 - **`kind`** picks the built-in base. While the theme is active the IDE runs on Islands Dark
@@ -231,7 +231,7 @@ argument; themes that ship no `.icls` keep the built-in syntax colours.
 | `--bg-feedback-*`, `--border-feedback-*`           | `Banner.infoBackground`, `Banner.errorBorderColor`, …                     |
 
 The full table is `UI_KEYS` in
-[`src/features/plugins/intellijTheme.ts`](https://github.com/l0ng-ai/openidea/blob/main/src/features/plugins/intellijTheme.ts).
+[`crates/ide-gpui/src/plugins.rs`](https://github.com/Pecnikas/openidea-gpui/blob/main/crates/ide-gpui/src/plugins.rs).
 
 #### `.icls` to editor scheme
 
@@ -260,6 +260,8 @@ The full table is `UI_KEYS` in
 | `--bg-text-search-result`, `--bg-search-result`                                      | `TEXT_SEARCH_RESULT_ATTRIBUTES`, `SEARCH_RESULT_ATTRIBUTES`                                                                      |
 | `--syn-self`, `--syn-keyword-arg`, `--syn-docstring`, `--syn-predefined`             | `PY.SELF_PARAMETER`, `PY.KEYWORD_ARGUMENT`, `PY.DOC_COMMENT`, `PY.BUILTIN_NAME`                                                  |
 | `--ansi-*`                                                                           | `CONSOLE_*_OUTPUT` (`CONSOLE_DARKGRAY_OUTPUT` is bright black, `CONSOLE_GRAY_OUTPUT` white)                                      |
+
+`--syn-dsl-style1` … `--syn-dsl-style4` are `KOTLIN_DSL_STYLE1` … `KOTLIN_DSL_STYLE4`, and `--syn-dsl-parameter` is the colour of `{id}` in the path of a route. A theme without them gives these words its keyword, property, number, annotation and escape colours.
 
 The full tables are `ICLS_COLORS` and `ICLS_ATTRIBUTES` in the same file. An attribute
 written as `<value />` has no colours of its own and shows as plain text (`TEXT`'s

@@ -5,7 +5,7 @@ A small line-oriented test language (`.idx`), unrelated to any framework:
 References also produce gutter markers. `symbols` uses host-supplied UTF-16
 syntax ranges. `invalid key` deliberately returns an out-of-bounds range.
 
-Used by `cargo test -p ide-host --test plugin_indexing` to exercise the optional
+Used by `cargo test -p ide-host --test plugins plugin_indexing::` to exercise the optional
 WIT export, lifecycle invalidation, permissions, per-window isolation, candidate
 selection and warm memory-only lookups. It is not a marketplace plugin.
 
@@ -29,6 +29,6 @@ Usages on either `route` anchor: three locations should appear. Rename `route`
 to `new.route`: the preview must contain all three anchors. Cancel leaves both
 files unchanged; applying changes both files, and one Undo restores both.
 
-Run `cargo test -p ide-host --test plugin_indexing --test plugin_refactoring`
+Run `cargo nextest run -p ide-host --test plugins plugin_indexing:: plugin_refactoring::`
 for the real Wasm graph and preview/apply/undo checks, including UTF-16 names,
 aliases, duplicate anchors and stale files.

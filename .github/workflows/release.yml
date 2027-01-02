@@ -1,10 +1,10 @@
 name: Release
-# A pushed tag v<version> (the version in crates/ide-gpui/Cargo.toml) builds the macOS arm64 DMG,
+# A pushed tag v<version> (the workspace version in Cargo.toml) builds the macOS arm64 DMG,
 # the Linux x86_64 tarball, the Windows x86_64 ZIP and the remote development servers
 # (openidea-server-<os>-<arch>.gz with its .sha256, which the app downloads for a host it has no
-# build for) and publishes them in a GitHub Release with that tag; a tag with a suffix
-# (v0.2.0-rc.1) makes a prerelease. The notes are the version's section of CHANGELOG.md, else the
-# tag message. An existing release keeps its notes and gets the files replaced.
+# build for) and publishes them in a GitHub Release with that tag; a tag with a suffix (v0.2.0-rc.1) makes a
+# prerelease. The notes are the version's section of CHANGELOG.md, else the tag message. An existing release
+# keeps its notes and gets the files replaced. Plugins are not part of a release (packaging/README.md).
 #
 # Run by hand (Actions > Release > Run workflow) it builds the chosen branch or tag:
 # - release_tag empty: a dry run; the files are only kept as workflow artifacts.
@@ -54,11 +54,11 @@ jobs:
             echo "::error::run a signed release from the matching tag"
             exit 1
           fi
-          version=$(awk '/^version *=/{gsub(/[" ]/,"",$3);print $3;exit}' crates/ide-gpui/Cargo.toml)
+          version=$(awk '/^version *=/{gsub(/[" ]/,"",$3);print $3;exit}' Cargo.toml)
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "ide-gpui $version, release tag '${TAG}'"
+          echo "version $version, release tag '${TAG}'"
           if [ -n "$TAG" ] && [ "$TAG" != "v$version" ] && [[ "$TAG" != "v$version-"?* ]]; then
-            echo "::error::tag $TAG does not match the ide-gpui version $version (crates/ide-gpui/Cargo.toml)"
+            echo "::error::tag $TAG does not match the version $version (Cargo.toml)"
             exit 1
           fi
 

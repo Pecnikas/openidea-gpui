@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: "Only these, e.g. ide-gpui:ontype ide-sdk:lib (package:test file, or lib); empty: everything"
+        description: "Only these, e.g. ide-gpui:editing ide-sdk:lib (package:test binary, or lib); empty: everything"
         default: ""
       repeat:
         description: "How often each of the targets runs"
@@ -71,10 +71,10 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: ${{ runner.os == 'macOS' && 'ci-macos' || 'platform-windows' }}
+          nextest: "true"
           save-cache: ${{ github.event_name == 'schedule' && matrix.save == true }}
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Dev profile
+      # As ci.yml's variables do. Windows does not have these, and they would change the key of its cache.
+      - name: Build without debug information
         run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
       - name: Test tools
         env:
@@ -87,6 +87,8 @@ jobs:
             echo "$(brew --prefix bash)/bin" >> "$GITHUB_PATH"
             # The Subversion tests need svn, svnadmin and svnserve; the image has none.
             brew list --versions subversion >/dev/null || brew install subversion
+            # Tests that miss one of these fail instead of skipping themselves (crates/ide-core/src/needs.rs).
+            echo "OPENIDEA_TEST_HAS=svn,svnadmin,svnserve,sqlite3,python3,openssl,git" >> "$GITHUB_ENV"
             if [ "${{ matrix.part }}" = gpui ] || [[ "$TARGETS" == *ide-gpui:* ]]; then
               # The default temp folder is behind the /var symlink; compilers and lldb report its real path.
               # The workspace tests keep it: vcs_worktrees tmp_alias_is_protected needs it under /private.
@@ -102,17 +104,20 @@ jobs:
               python3 --version
             fi
             pwsh -NoProfile -File .github/scripts/get-lldb.ps1 "$(sed -n 's/^LLVM_WINDOWS=//p' .github/tool-versions.env)"
+            echo "OPENIDEA_TEST_HAS=links" >> "$GITHUB_ENV"
             # Ahead of the image's LLVM, whose lldb-dap crashes on Rust frames.
             echo 'C:\lldb\bin' >> "$GITHUB_PATH"
           fi
       - uses: ./.github/actions/dotnet-tools
         if: matrix.part != 'gpui'
+        with:
+          # The action promises ilspycmd, and the app that ide-gpui's tests run looks for it on the PATH.
+          path: ${{ contains(inputs.targets, 'ide-gpui:') }}
       - name: Test
         env:
           TARGETS: ${{ inputs.targets }}
           REPEAT: ${{ inputs.repeat || 1 }}
         run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           if [ "$RUNNER_OS" = Windows ]; then
             [ "$(command -v lldb-dap)" = /c/lldb/bin/lldb-dap ] || { echo "::error::lldb-dap is $(command -v lldb-dap)"; exit 1; }
             lldb-dap --version
@@ -138,7 +143,11 @@ jobs:
               if [ "$name" = lib ]; then name=--lib; else name="--test=$name"; fi
               for ((i = 1; i <= REPEAT; i++)); do
                 echo "::group::${target%%:*} $name, run $i"
-                cargo test --locked -p "${target%%:*}" "$name" || failed=1
+                if [ -f "crates/${target%%:*}/tests/${target#*:}/main.rs" ]; then
+                  cargo nextest run --locked --profile ci -p "${target%%:*}" "$name" || failed=1
+                else
+                  cargo test --locked -p "${target%%:*}" "$name" || failed=1
+                fi
                 echo "::endgroup::"
               done
             done
@@ -160,13 +169,19 @@ jobs:
           sleep 2
           kill "$follow" 2>/dev/null || true
           exit "$status"
+      - name: Test the plugin SDK and the plugins
+        if: "!cancelled() && matrix.part == 'workspace' && startsWith(matrix.shard, '1/')"
+        run: CARGO_TARGET_DIR="$RUNNER_TEMP/target" .github/scripts/plugin-tests.sh
       - name: Summary
         if: always() && env.LOG != ''
         run: |
           {
             echo "### ${{ matrix.name }}: ${{ job.status }}"
             echo '```'
-            grep -E '^test .* \.\.\. FAILED$|^::error::failed' "$LOG" || echo "no failed test"
+            {
+              grep -aE '^test .* \.\.\. FAILED.?$|^::error::failed' "$LOG"
+              .github/scripts/failed-tests.sh "$LOG"
+            } | grep . || echo "no failed test"
             echo "last target started: $(grep '^::group::' "$LOG" | tail -1)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

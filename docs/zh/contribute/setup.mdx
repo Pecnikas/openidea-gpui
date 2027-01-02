@@ -25,7 +25,7 @@ sudo apt-get install build-essential pkg-config libxkbcommon-dev libxkbcommon-x1
 - `cargo install cargo-nextest`：测试运行器（`cargo test` 也可以）。
 - 某种语言的语言服务器、调试器和工具链，用于它的[冒烟测试](/zh/contribute/testing/smoke)。
 
-构建不需要 JDK：`java/` 里的 Java 扩展包以 jar 形式提交在仓库里，构建时嵌入。
+构建不需要 JDK：`toolkits/` 里的 Java 扩展包以 jar 形式提交在仓库里，构建时嵌入。
 
 ## 克隆并运行
 
@@ -44,7 +44,7 @@ cargo run -p ide-gpui
 | `cargo build --release -p ide-gpui -p ide-host --bin openidea-gpui --bin openidea-server` | 构建打包所需的应用和远程开发服务端。 |
 | `packaging/macos/bundle.sh [--dmg]`                        | 把 release 构建打包成 `dist/OpenIDEA GPUI.app`。  |
 | `cargo build -p ide-host --bin openidea-server`            | 远程开发服务端。                                  |
-| `cargo nextest run --workspace` / `cargo test --workspace` | 测试。GPUI 测试会打开窗口：没有显示器的 Linux 上用 `xvfb-run`。 |
+| `cargo test -p <crate> --test <file>` | 运行需要的测试。构建 `ide-gpui` 的单元测试需要 8 GB 以上内存，整个 workspace 需要 32 GB。GPUI 测试会打开窗口：没有显示器的 Linux 上用 `xvfb-run`。 |
 
 ## Worktree
 

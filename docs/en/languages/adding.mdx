@@ -7,15 +7,15 @@ Every language OpenIDEA knows is a TOML file in the format described here. You c
 
 - **Change a built-in language for yourself**: put a file with the same `id` in the `languages` folder of the configuration directory. It replaces the built-in definition as a whole (fields are not merged), so start from a copy of the built-in file.
 - **Add a language for yourself**: put a new file with a new `id` in the same folder.
-- **Ship a language to others**: add it to a plugin (see [Contributing a language from a plugin](#contributing-a-language-from-a-plugin)), or to the repository's `languages/` folder.
+- **Ship a language to others**: add it to the repository's `languages/` folder.
 
 The configuration directory is:
 
 | OS      | Folder                                                      |
 | ------- | ----------------------------------------------------------- |
-| macOS   | `~/Library/Application Support/ai.l0ng.openidea/languages/` |
-| Windows | `%APPDATA%\ai.l0ng.openidea\languages\`                     |
-| Linux   | `~/.config/ai.l0ng.openidea/languages/`                     |
+| macOS   | `~/Library/Application Support/io.github.pecnikas.openidea-gpui/languages/` |
+| Windows | `%APPDATA%\io.github.pecnikas.openidea-gpui\languages\`                     |
+| Linux   | `~/.config/io.github.pecnikas.openidea-gpui/languages/`                     |
 
 The folder is read once at startup, so restart the IDE after changing a file. A file that does not parse is skipped and the reason is written to the log.
 
@@ -68,7 +68,7 @@ All keys are kebab-case. Only `id` and `name` are required; a definition with no
 | `scratch-template`   | string          | Content of a new scratch file of this language. `$END$` marks where the caret goes.                                                                                                                                                                  |
 | `rainbow-brackets`   | table           | Syntax nodes whose angle brackets rainbow brackets colour; see below.                                                                                                                                                                                |
 
-Bundled tree-sitter grammars: `bash`, `c`, `cmake`, `cpp`, `csharp`, `css`, `dart`, `dockerfile`, `elixir`, `fish`, `fsharp`, `fsharp_signature`, `gdscript`, `go`, `graphql`, `haskell`, `hcl`, `html`, `java`, `javascript`, `json`, `kotlin`, `lua`, `make`, `markdown`, `nix`, `ocaml`, `ocaml_interface`, `perl`, `php`, `powershell`, `prisma`, `proto`, `python`, `r`, `ruby`, `rust`, `scala`, `swift`, `toml`, `tsx`, `typescript`, `xml`, `yaml`, `zig`. A new grammar has to be compiled into the IDE; a plugin can provide highlighting and structure for a language without a grammar instead (see [Language features](/en/plugins/guides/language-features)).
+Bundled tree-sitter grammars: `bash`, `c`, `cmake`, `cpp`, `csharp`, `css`, `dart`, `dockerfile`, `elixir`, `fish`, `fsharp`, `fsharp_signature`, `gdscript`, `go`, `graphql`, `haskell`, `hcl`, `html`, `java`, `javascript`, `json`, `just`, `kotlin`, `lua`, `make`, `markdown`, `nix`, `ocaml`, `ocaml_interface`, `perl`, `php`, `powershell`, `prisma`, `proto`, `python`, `r`, `ruby`, `rust`, `scala`, `swift`, `templ`, `toml`, `tsx`, `typescript`, `xml`, `yaml`, `zig`. A new grammar has to be compiled into the IDE.
 
 ### `[[framework-ui-modes]]`
 
@@ -112,6 +112,7 @@ Each entry starts one LSP server. Servers are listed in order; all regular serve
 | `env`                     | table        | Extra environment variables.                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `requires-env`            | string array | Environment variables the server needs, e.g. the folder of a downloaded bundle. While one is unset or empty (in `env` and in the IDE's environment), the server counts as missing and `install-hint` is shown instead of starting it.                                                                                                                                                                                                                                           |
 | `root-markers`            | string array | Files that mark a workspace root. The outermost folder above the file (within the project) that contains one becomes the server's root. A marker can be a relative path, a pattern with one `*` (`*.csproj`), or `file#table` to require a TOML table (`pyproject.toml#tool.ruff`).                                                                                                                                                                                             |
+| `native`                  | bool         | The IDE supports the language itself (`ide-formats`): the server stays off until **Settings › Language Servers** turns it on, and then takes the IDE's place. |
 | `require-root-marker`     | bool         | Serve only files below a root marker, not the whole project. Use it for a framework's server next to the language's own one.                                                                                                                                                                                                                                                                                                                                                    |
 | `initialization-options`  | table        | Sent as `initializationOptions` when the server starts.                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | `settings`                | table        | Answers the server's `workspace/configuration` requests. Without it, the requested sections are looked up in `initialization-options`.                                                                                                                                                                                                                                                                                                                                          |
@@ -167,17 +168,6 @@ formatter = { tool = "prettier", parser = "typescript", range = true }
 | `parser` | string | The tool's parser for this language (Prettier's `--parser`, e.g. `css`, `markdown`, `yaml`). |
 | `range`  | bool   | The tool can format a selection. Prettier and Ruff only; oxfmt always formats whole files.   |
 
-## Contributing a language from a plugin
-
-A plugin ships the same file and declares it in its manifest:
-
-```toml plugin.toml
-[[contributes.languages]]
-path = "languages/solidity.toml"
-```
-
-Every program the definition starts (`language-servers.command`, `debugger.command`) needs a `process:<program>` capability; a server whose program is not granted is left out, while the language itself still works. Built-in and user definitions win: a plugin cannot reuse their ids, extensions or file names. See [Language features](/en/plugins/guides/language-features) for the plugin side, and the Solidity example in [`plugins/official/solidity`](https://github.com/l0ng-ai/openidea/blob/main/plugins/official/solidity).
-
 ## Adding a built-in language
 
-To add a language to OpenIDEA itself, add `languages/<id>.toml` and register it in the `BUILTIN` table in [`crates/ide-language/src/registry.rs`](https://github.com/l0ng-ai/openidea/blob/main/crates/ide-language/src/registry.rs), where the files are embedded at build time. One-click installation of its server needs an entry in [`crates/ide-tools/src/registry.rs`](https://github.com/l0ng-ai/openidea/blob/main/crates/ide-tools/src/registry.rs) under the same `name`.
+To add a language to OpenIDEA itself, add `languages/<id>.toml` and register it in the `BUILTIN` table in [`crates/ide-language/src/registry.rs`](https://github.com/Pecnikas/openidea-gpui/blob/main/crates/ide-language/src/registry.rs), where the files are embedded at build time. One-click installation of its server needs an entry in [`crates/ide-tools/src/registry.rs`](https://github.com/Pecnikas/openidea-gpui/blob/main/crates/ide-tools/src/registry.rs) under the same `name`.

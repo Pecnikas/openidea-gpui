@@ -1,9 +1,8 @@
 //! Host platform and release-asset selection.
 
 use serde::Serialize;
-use specta::Type;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Os {
     Mac,
@@ -11,7 +10,7 @@ pub enum Os {
     Windows,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Arch {
     X64,
@@ -220,31 +219,6 @@ mod tests {
         // The plain gzip, Windows zip and universal VSIX omit the sidecar or server.
         assert_eq!(select_asset(&[names[0]], rules, MAC_ARM), None);
         assert_eq!(select_asset(&names[5..8], rules, WIN), None);
-    }
-
-    #[test]
-    fn java_analyzer_assets() {
-        let names = [
-            "java-analyzer-macos-aarch64.gz",
-            "java-analyzer-macos-x86_64.gz",
-            "java-analyzer-linux-aarch64.gz",
-            "java-analyzer-linux-x86_64.gz",
-            "java-analyzer-windows-aarch64.zip",
-            "java-analyzer-windows-x86_64.zip",
-            "java-analyzer-macos-aarch64.gz.sha256",
-            "java-analyzer-windows-x86_64.zip.sha256",
-        ];
-        let rules = crate::registry::find("java-analyzer").unwrap().asset_rules();
-        for (os, arch, expected) in [
-            (Os::Mac, Arch::Arm64, names[0]),
-            (Os::Mac, Arch::X64, names[1]),
-            (Os::Linux, Arch::Arm64, names[2]),
-            (Os::Linux, Arch::X64, names[3]),
-            (Os::Windows, Arch::Arm64, names[4]),
-            (Os::Windows, Arch::X64, names[5]),
-        ] {
-            assert_eq!(select_asset(&names, rules, Platform { os, arch }), Some(expected));
-        }
     }
 
     #[test]

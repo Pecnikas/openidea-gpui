@@ -53,7 +53,7 @@ mod tests {
             names
         };
         let before = listing();
-        crate::checkpoint_retention::sweep(&store_dir, &mut [], true, &HashSet::new(), f64::MAX);
+        crate::task::store::checkpoint_retention::sweep(&store_dir, &mut [], true, &HashSet::new(), f64::MAX);
         assert_eq!(listing(), before);
     }
 

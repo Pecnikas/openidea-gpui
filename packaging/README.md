@@ -2,6 +2,18 @@
 
 How to build the macOS, Linux and Windows packages, sign them and publish a release.
 
+## Plugin marketplace
+
+Releases carry no plugins for now: the app has them switched off (`PLUGINS_ENABLED` in `ide-host`), and the release workflow builds, signs and publishes none and needs no key. What follows is for turning them on again.
+
+`packaging/plugins.sh` writes `plugins-index.json`, which the app reads from the latest release, and the packages of `plugins/official` into `dist/`. They have to be signed; without a key the index is empty. With one it has every plugin of that folder, or the script fails; the web pages that some of them need are built by `plugins/build.sh --web`. To set the key up once:
+
+```sh
+cargo run --release -p ide-host --bin openidea-plugin -- keygen plugins.key   # prints the public key
+```
+
+Store the contents of `plugins.key` as the repository secret `PLUGIN_SIGNING_KEY` and the public key as the repository variable `OPENIDEA_OFFICIAL_PLUGIN_KEYS` (an environment variable of the release builds, compiled into the app), and keep a copy of the file outside GitHub: installed plugins update only to packages signed with the same key, or with one it endorsed.
+
 ## Building
 
 You need the Rust toolchain pinned in `mise.toml` (currently 1.100.0 with rustfmt and clippy; `mise install rust` sets it up). A clean build takes a long time: gpui, gpui-component and the OpenIDEA crates are compiled from source. Later builds are incremental.
@@ -41,7 +53,9 @@ cargo build --release --locked -p ide-gpui
 ./packaging/windows/package.ps1
 ```
 
-Tests: `cargo test -p ide-host -p ide-lsp -p ide-gpui`. The GPUI tests open windows, so on a Linux machine without a display run them under `xvfb-run`. On Linux some GPUI tests still fail, mostly because they press macOS shortcuts; they are listed with the reason in `.github/linux-test-skips.txt`, which CI skips. The tests that need real language servers are `#[ignore]`d; the Real-server e2e workflow runs them.
+`crates/ide-gpui/build.rs` puts the icon (`packaging/windows/AppIcon.ico`) and the version information (`openidea-gpui.rc`) into `openidea-gpui.exe`; `package.ps1` fails when either is missing or wrong. After a change to `packaging/macos/AppIcon.svg`, run `packaging/windows/make-icon.sh` on Linux to draw the icon again.
+
+Tests: `cargo nextest run -p ide-host -p ide-lsp -p ide-gpui`. The GPUI tests open windows, so on a Linux machine without a display run them under `xvfb-run`. On Linux some GPUI tests still fail, mostly because they press macOS shortcuts; they are listed with the reason in `.github/linux-test-skips.txt`, which CI skips. The tests that need real language servers are `#[ignore]`d; the Real-server e2e workflow runs them.
 
 CI (`.github/workflows/ci.yml`) builds and tests every push and pull request to `main` on Linux and builds on macOS arm64. The Real-server e2e workflow (`.github/workflows/e2e.yml`) runs nightly and by hand: rust-analyzer, gopls, jdtls, kotlin-lsp and Gradle against the projects in `fixtures/`.
 
@@ -49,7 +63,7 @@ CI (`.github/workflows/ci.yml`) builds and tests every push and pull request to 
 
 Releases are built by GitHub Actions (`.github/workflows/release.yml`), not on a local machine:
 
-1. Set the version in `crates/ide-gpui/Cargo.toml` (and `Cargo.lock`, which `cargo build` updates), rename the `Unreleased` section of `CHANGELOG.md` to that version with the date, and merge to `main`.
+1. Set the version in `Cargo.toml`, under `[workspace.package]` (and in `Cargo.lock` and `fuzz/Cargo.lock`, which a build there updates), rename the `Unreleased` section of `CHANGELOG.md` to that version with the date, and merge to `main`.
 2. Tag the merge commit and push the tag:
 
 ```sh

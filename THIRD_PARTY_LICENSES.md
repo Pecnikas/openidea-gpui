@@ -13,16 +13,23 @@ ConPTY runtime 1.25.260930003, embedded in Windows builds. Copyright (c) Microso
 Corporation. Licensed under MIT; see its [license](crates/ide-core/resources/conpty/LICENSE)
 and [package provenance](crates/ide-core/resources/conpty/README.md).
 
+## nginx documentation
+
+`crates/ide-language/src/conf/nginx/reference.tsv` lists nginx's directives and variables with the first sentence of
+their descriptions, extracted from the [nginx documentation](https://github.com/nginx/nginx.org) at `a13e0c8ca39d`.
+Copyright (C) 2002-2021 Igor Sysoev, Copyright (C) 2011-2026 Nginx, Inc. 2-clause BSD license, see
+[crates/ide-language/src/conf/nginx/LICENSE](crates/ide-language/src/conf/nginx/LICENSE).
+
 ## Project Lombok
 
-`java/lombok/lombok-1.18.48-openidea.4.jar` contains Project Lombok v1.18.48 with the Equinox
+`toolkits/java/lombok/lombok-1.18.48-openidea.4.jar` contains Project Lombok v1.18.48 with the Equinox
 classloader fix from [projectlombok/lombok#4059](https://github.com/projectlombok/lombok/pull/4059),
-the [compact record constructor builder fix](java/lombok/patches/builder-compact-constructor.patch),
-the [`@SneakyThrows` interface method fix](java/lombok/patches/sneaky-throws-interface-method.patch)
+the [compact record constructor builder fix](toolkits/java/lombok/patches/builder-compact-constructor.patch),
+the [`@SneakyThrows` interface method fix](toolkits/java/lombok/patches/sneaky-throws-interface-method.patch)
 and the ECJ constructor-call fix from [projectlombok/lombok#4089](https://github.com/projectlombok/lombok/pull/4089).
 Copyright (C) 2009-2021 The Project Lombok Authors. MIT license and bundled component
-notices are retained in [java/lombok/LICENSE](java/lombok/LICENSE) and inside the jar.
-Source tag, patch commits and build instructions: [java/lombok/README.md](java/lombok/README.md).
+notices are retained in [toolkits/java/lombok/LICENSE](toolkits/java/lombok/LICENSE) and inside the jar.
+Source tag, patch commits and build instructions: [toolkits/java/lombok/README.md](toolkits/java/lombok/README.md).
 
 ## JetBrains IntelliJ Platform icons
 
@@ -74,30 +81,21 @@ Their original copyright headers and Apache-2.0 licensing are retained.
 
 ## JetBrains IntelliJ Platform VCS log graph algorithms
 
-`crates/ide-vcs/src/bek.rs` and `src/features/vcs/graph.ts` adapt the Bek ordering,
-graph layout and LinearBek merge linearization algorithms from
+`crates/ide-vcs/src/log/bek.rs` adapts the Bek ordering and the graph layout from
 [intellij-community](https://github.com/JetBrains/intellij-community/tree/1d70d5c54302d655758edbd2f808fb8dea8b1764/platform/vcs-log/graph/src/com/intellij/vcs/log/graph)
-(`impl/facade/sort/bek`, `impl/permanent/GraphLayoutBuilder.kt` and
-`linearBek/LinearBekGraphBuilder.java`). Modified from the originals.
+(`impl/facade/sort/bek` and `impl/permanent/GraphLayoutBuilder.kt`). Modified from the originals.
 Copyright 2000-2026 JetBrains s.r.o. and contributors. Apache License 2.0 (below).
 
-## JetBrains IntelliJ Platform diff algorithm
+## JetBrains IntelliJ Platform MCP server
 
-`src/features/vcs/comparison/**` is a TypeScript port of the text comparison of
-[intellij-community](https://github.com/JetBrains/intellij-community) (Apache-2.0):
-`platform/util/diff` (`com.intellij.util.diff`: Diff, Reindexer, MyersLCS,
-PatienceIntLCS, UniqueLCS; `com.intellij.diff.comparison`: ByLineRt, ByWordRt,
-ByCharRt, ChunkOptimizer, ChangeCorrector, LineFragmentSplitter, TrimUtil,
-ComparisonUtil, iterables) and `platform/diff-impl` (ComparisonManagerImpl's
-`compareLinesInner` and `processBlocks`). `__tests__/ideaCases.json` is converted
-from its tests (`LineComparisonUtilTest`, `WordComparisonUtilTest`,
-`SplitComparisonUtilTest`). Modified from the originals. Copyright 2000-2026
-JetBrains s.r.o. and contributors. Apache License 2.0 (below).
+The tools of the built-in MCP server are ported from `plugins/mcp-server` of
+[intellij-community](https://github.com/JetBrains/intellij-community): `crates/ide-host/src/mcp/util.rs` and, in
+`crates/ide-host/src/mcp/tools/`, `edit.rs`, `edit/diff.rs`, `edit/format.rs`, `edit/patch.rs`, `edit/rename.rs`,
+`files.rs`, `run/build.rs`, `run/configs.rs`, `run/output.rs`, `search.rs` and `vcs.rs`. Each file names its originals
+at its top. Rewritten in Rust and modified from the originals. Copyright 2000-2026 JetBrains s.r.o. and contributors.
+Apache License 2.0 (below).
 
-`src/features/vcs/mergeDiff3.ts`, `chunkOptimizer.ts` and `mergeModel.ts` also adapt
-the IntelliJ Platform merge implementation (`MergeRangeUtil`, `MergeResolveUtil`,
-`ChunkOptimizer.LineChunkOptimizer` and `MergeConflictModel`). Modified from the
-originals. Copyright 2000-2026 JetBrains s.r.o. and contributors. Apache License 2.0 (below).
+## OpenIDEA file type and database icons
 
 `crates/ide-gpui/assets/ui-icons/openidea/**` holds OpenIDEA's own file-type icons drawn in the expui style for
 languages whose JetBrains icons are not open source (Go, Ruby, Dart, Lua, Zig,
@@ -213,29 +211,15 @@ shell and css dictionaries of [cspell-dicts](https://github.com/streetsidesoftwa
 (October 2026): lowercased, filtered and merged by OpenIDEA. Copyright Street Side Software;
 MIT licence, full text in `crates/ide-spell/src/dict/LICENSE-cspell-dicts`.
 
-## CodeMirror Angular template language
+## CodeMirror fuzzy matcher
 
-`src/editor/core/cm/angular/` (`angular.grammar`, `tokens.ts`, `index.ts` and the
-`parser.ts` generated from them) is derived from
-[@codemirror/lang-angular](https://github.com/codemirror/lang-angular) 0.1.4
-(commit `ecc5038f`). Copyright (C) 2018-2021 by Marijn Haverbeke and others; MIT
-licence, full text in `src/editor/core/cm/angular/LICENSE`. Modifications by
-OpenIDEA: control-flow blocks (`@if`, `@for`, `@switch`, `@defer`, ...) and `@let`
-declarations, key and animation binding names (`(keydown.enter)`, `[@fade]`,
-`(@fade.done)`), runs of text that entities split (`a && b`) parsed as one, and one
-token for `{` and `}`.
+`crates/ide-gpui/src/ui/fuzzy.rs` is a Rust port of the `FuzzyMatcher` of
+[@codemirror/autocomplete](https://github.com/codemirror/autocomplete) 6.20, modified from the original.
 
-## Julia CodeMirror language support
+```text
+MIT License
 
-[`@plutojl/lang-julia`](https://github.com/JuliaPluto/lang-julia) 1.2.0 and its
-[`@plutojl/lezer-julia`](https://github.com/JuliaPluto/lezer-julia) parser dependency
-provide the Julia CodeMirror 6 language mode. Both packages are MIT licensed;
-the full license text is below. The mode wraps a Lezer grammar and exposes its
-syntax tags through `julia()`.
-
-### MIT License (@plutojl/lang-julia and @plutojl/lezer-julia)
-
-Copyright (c) 2021 Andrey Popp
+Copyright (C) 2018-2021 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -244,16 +228,46 @@ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 copies of the Software, and to permit persons to whom the Software is
 furnished to do so, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
 FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
 AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+## Angular Language Service extension for Visual Studio Code
+
+`in_decorator_field` and its scanner in `crates/ide-lsp/src/languages/web/angular.rs` are a Rust port of the token scan of
+[angular/vscode-ng-language-service](https://github.com/angular/vscode-ng-language-service), modified from the original.
+
+```text
+The MIT License
+
+Copyright (c) 2014-2016 Google, Inc. http://angular.io
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
 
 ## tree-sitter-fsharp queries
 
@@ -355,7 +369,7 @@ END OF TERMS AND CONDITIONS
 
 ## Solarized
 
-The Solarized palettes in `src/styles/tokens.css` are adapted from
+The Solarized palettes in `crates/ide-gpui/src/ui/theme/palette.rs` are adapted from
 [Ethan Schoonover’s Solarized](https://github.com/altercation/solarized/tree/62f656a02f93c5190a8753159e34b385588d5ff3).
 MIT license:
 
@@ -379,101 +393,4 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-```
-
-## Atom One Light and One Dark
-
-The One palettes and semantic syntax mapping in `src/styles/tokens.css` are
-adapted from GitHub’s Atom One syntax and UI themes.
-Source revisions:
-[one-light-syntax d845790](https://github.com/atom/one-light-syntax/tree/d84579027410c576086dfca14d934c4bd74b0438),
-[one-dark-syntax 9c96f44](https://github.com/atom/one-dark-syntax/tree/9c96f4454362267ac45322063e193ccf9d2debb1),
-[one-light-ui a27bce3](https://github.com/atom/one-light-ui/tree/a27bce35088ecd323e44f5c2510bcf2d4e9efcf8),
-[one-dark-ui 18c2143](https://github.com/atom/one-dark-ui/tree/18c2143d41e17b337fff6dc7024562c4d999be17).
-Both syntax themes use the following MIT notice:
-
-```text
-Copyright (c) 2016 GitHub Inc.
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
-Both UI themes use the following MIT notice:
-
-```text
-Copyright (c) 2014 GitHub Inc.
-
-Permission is hereby granted, free of charge, to any person obtaining
-a copy of this software and associated documentation files (the
-"Software"), to deal in the Software without restriction, including
-without limitation the rights to use, copy, modify, merge, publish,
-distribute, sublicense, and/or sell copies of the Software, and to
-permit persons to whom the Software is furnished to do so, subject to
-the following conditions:
-
-The above copyright notice and this permission notice shall be
-included in all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
-EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
-MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
-NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
-LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
-WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
-## Chinese UI terminology from Visual Studio Code
-
-Some Simplified Chinese terms in `src/platform/locales/text/zh.json` follow the
-wording of the Visual Studio Code Simplified Chinese language pack
-([microsoft/vscode-loc](https://github.com/microsoft/vscode-loc), MIT), e.g.
-"未跟踪" (untracked), "合并冲突" (merge conflicts), "当前" (current), "已修改"
-(modified), "已过时" (outdated), "中止" (abort), "正在卸载" (uninstalling),
-"深色" / "浅色" (dark / light) and "只读" (read-only). The remaining translations
-are written for this project.
-
-```
-Visual Studio Code Localization Packs
-
-Copyright (c) Microsoft Corporation
-
-All rights reserved.
-
-MIT License
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE
 ```

@@ -1,170 +1,120 @@
 //! Tree-sitter driven structure: outline, folding, symbol tags, selection ranges, highlighting.
 
-mod bundler_aliases;
+mod data;
+mod go;
+mod java;
+mod kotlin;
+mod php;
+mod python;
+mod ruby;
+mod rust;
+mod sql;
+mod structure;
+mod web;
+
 mod cache;
-mod cargo_specification;
-mod cfml;
-mod configuration;
 mod csharp_types;
 mod editor;
 mod external;
-mod folding;
-mod go_errors;
-mod go_inline;
-mod go_layout;
-mod go_signature;
-mod go_tags;
 mod grammars;
-mod highlight;
-mod inheritance;
 mod inspections;
 mod intentions;
-mod java_embedded;
-mod java_inspect;
-mod java_recursion;
-mod java_strings;
-mod java_to_kotlin;
-mod kotlin_actual;
-mod kotlin_refactor;
-mod kotlin_replace;
-mod kotlin_ts;
 mod langcomment;
 pub(crate) mod lines;
 mod literals;
-pub mod markup;
-mod outline;
-mod php_actions;
-mod php_align;
-mod php_blocks;
-mod php_conditions;
-mod php_doc;
-mod php_generate;
-mod php_inherit_doc;
-mod php_keywords;
-mod php_quotes;
-mod php_rewrites;
-#[cfg(test)]
-mod php_rewrites_tests;
-mod property_keys;
-mod python_add_import;
-mod python_annotations;
-mod python_comprehensions;
-mod python_conversions;
-#[cfg(test)]
-mod python_conversions_tests;
-mod python_docs;
-mod python_docstring;
-mod python_docstring_tags;
-mod python_docstring_types;
-mod python_exports;
-mod python_facts;
-mod python_fixtures;
-mod python_formats;
-mod python_if_expression;
-mod python_imports;
-mod python_inspections;
-mod python_intentions;
-mod python_models;
-mod python_property;
-mod python_raw_strings;
-mod python_rewrites;
-#[cfg(test)]
-mod python_rewrites_tests;
-mod python_top_imports;
-mod rearrange;
 mod rewrites;
-mod rst;
-mod ruby_blocks;
-#[cfg(test)]
-mod ruby_blocks_tests;
-mod ruby_conditions;
-#[cfg(test)]
-mod ruby_conditions_tests;
-mod ruby_interpolation;
-mod rust_generate;
-mod rust_inline;
 mod script_tests;
-mod selection;
-mod sfc;
 mod shell_command;
-mod toc;
-mod unity_yaml;
-mod variable_roles;
-mod vue;
-mod web;
-mod yaml;
-mod yaml_names;
 
 use crate::{FoldRange, LanguageConfig, LanguageRegistry, ScriptRegion, SymbolTag, shader_languages, ui_toolkit};
-pub use bundler_aliases::{bundler_additional_data, bundler_aliases};
 pub use cache::{MAX_CACHED_TREES, SyntaxCache, SyntaxCacheStats};
-pub use cargo_specification::cargo_specification;
-pub use configuration::{ConfigurationKey, maven_placeholders};
 pub use csharp_types::CsharpType;
+pub use data::configuration::{ConfigurationKey, maven_placeholders};
+pub use data::property_keys::PropertyKey;
+use data::unity_yaml;
+pub use data::yaml::{YamlAnchor, YamlKeyStep, shape_yaml_outline};
+pub use data::yaml_names::{YamlDialect, YamlName, YamlNameKind, YamlNames, decode_uri_component};
 pub use editor::{EditorGrammar, editor_grammars};
 pub use external::{ExternalFold, ExternalSymbol, ExternalSyntax, ExternalToken, set_external_syntax};
-pub use go_inline::GoInlined;
-pub use go_layout::{FieldOrder, FieldOrderUse, StructLayout};
-pub use go_signature::GoFunction;
+use go::errors as go_errors;
+pub use go::inline::GoInlined;
+pub use go::jet::JetResult;
+pub use go::layout::{FieldOrder, FieldOrderUse, StructLayout};
+pub use go::signature::GoFunction;
 use grammars::{SPECS, Spec};
-pub use highlight::{SyntaxHighlightKind, SyntaxHighlights};
 use ide_core::{LanguageId, OutlineItem, Pos, Range};
-pub use inheritance::ClassBases;
 pub use inspections::{Finding, Rule as InspectionRule, findings_at};
 pub use intentions::{Change, Intention, IntentionStyle, moved, tables as markdown_table};
-pub use java_inspect::{JavaCheck, JavaCheckOptions, JavaFinding, JavaFix};
-pub use java_recursion::JavaRecursion;
-pub use java_strings::{JavaString, JavaStringEdits};
-pub use java_to_kotlin::JavaToKotlin;
-pub use kotlin_actual::{ActualStub, DeclShape};
-pub use kotlin_refactor::{
+pub use java::inspect::{JavaCheck, JavaCheckOptions, JavaFinding, JavaFix};
+pub use java::jooq::{JooqName, JooqReference, JooqTable, is_jooq_table_class, jooq_table};
+pub use java::recursion::JavaRecursion;
+pub use java::strings::{JavaString, JavaStringEdits};
+pub use java::to_kotlin::JavaToKotlin;
+pub use kotlin::actual::{ActualStub, DeclShape};
+pub use kotlin::koin::{
+    KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinParameter, KoinQualifier, KoinRequest, KoinType,
+    KoinUnit, KoinWanted, is_test_source, kotlin_top_level,
+};
+pub use kotlin::refactor::{
     KotlinArg, KotlinCall, KotlinClass, KotlinDecl, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember,
     KotlinParam, KotlinTypes, KotlinVariable, NewParam, kotlin_call_edits, kotlin_extract_interface,
     kotlin_extract_superclass, kotlin_fill_arguments, kotlin_introduce_parameter, kotlin_introduce_property,
     kotlin_literal_type,
 };
-pub use kotlin_replace::{
+pub use kotlin::replace::{
     DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam,
 };
-pub use kotlin_ts::{
+pub use kotlin::ts_client::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
 };
-pub use langcomment::{INJECTED_LANGUAGES, comment_injections, takes_language_comments};
+pub use langcomment::{
+    Declared, Generic, declared_names, has_string_tokens, rust_doc_code, rust_generics, sql_tokens, string_tokens,
+};
+pub use langcomment::{INJECTED_LANGUAGES, Quote, comment_injections, takes_language_comments};
 pub use lines::{shift_pos, shift_range};
 pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};
-pub use outline::{merge_impl_traits, merge_kinds, merge_visibility};
-pub use php_align::PhpAlignment;
-pub use php_generate::{PhpClass, PhpGenerator, PhpProperty};
-pub use php_inherit_doc::InheritDoc;
-pub use property_keys::PropertyKey;
-pub use python_conversions::PythonFile;
-pub use python_docs::{PythonImport, python_doc_url, python_import_of};
-pub use python_docstring::{DocstringStyle, python_docstring};
-pub use python_facts::{MethodBody, PythonClassFacts, PythonFacts, PythonMethodFacts, PythonSuppression};
-pub use python_fixtures::{
+pub use php::align::PhpAlignment;
+pub use php::generate::{PhpClass, PhpGenerator, PhpProperty};
+pub use php::inherit_doc::InheritDoc;
+use php::quotes as php_quotes;
+pub use python::docs::{PythonImport, python_doc_url, python_import_of, python_imports};
+pub use python::docstring::{DocstringStyle, python_docstring};
+pub use python::facts::{MethodBody, PythonClassFacts, PythonFacts, PythonMethodFacts, PythonSuppression};
+pub use python::fixtures::{
     PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport, PytestModule,
     resolve_fixture, visible_fixtures,
 };
-pub use python_inspections::{PYTHON_INSPECTIONS, PythonFix, PythonInspection, PythonProblem};
-pub use python_intentions::{PythonIntention, UNDEFINED_NAME_CODES};
-pub use python_models::{
+pub use python::inspections::{PYTHON_INSPECTIONS, PythonFix, PythonInspection, PythonProblem};
+pub use python::intentions::{PythonIntention, UNDEFINED_NAME_CODES};
+pub use python::models::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,
 };
-pub use python_property::PythonMethod;
-pub use rust_generate::{RustField, RustStruct};
-pub use rust_inline::RustInlined;
+pub use python::rewrites::conversions::PythonFile;
+pub use python::rewrites::property::PythonMethod;
+pub use rust::allow::AllowSite;
+pub use rust::cargo_specification::cargo_specification;
+pub use rust::diesel::{DieselColumn, DieselModel, DieselTable};
+pub use rust::generate::{RustField, RustStruct};
+pub use rust::inline::RustInlined;
+pub use rust::sqlx_rows::{SqlxQuery, SqlxStruct};
 pub use script_tests::{ScriptTest, merge_script_tests};
+pub use sql::embedded::{EmbeddedSql, VALUE as SQL_VALUE};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
-pub use toc::{OutdatedToc, heading_anchor};
+pub use structure::highlight::{SyntaxHighlightKind, SyntaxHighlights};
+pub use structure::inheritance::ClassBases;
+pub use structure::outline::{insert_by_range, merge_impl_traits, merge_kinds, merge_visibility};
+pub use structure::variable_roles::{VariableRole, VariableRoles};
+use structure::{folding, highlight, outline, selection, variable_roles};
 use tree_sitter::{Language, Parser, Tree};
-pub use variable_roles::{VariableRole, VariableRoles};
-pub use vue::{VueComponentImport, VueRefAccess, VueRefElement};
-pub use web::{CSS_CLASS, CSS_ID, CSS_VARIABLE, FileReference, WebReference, WebReferenceKind};
-pub use yaml::{YamlAnchor, YamlKeyStep, shape_yaml_outline};
-pub use yaml_names::{YamlDialect, YamlName, YamlNameKind, YamlNames, decode_uri_component};
+pub use web::bundler_aliases::{bundler_additional_data, bundler_aliases};
+pub use web::markup;
+pub use web::references::{CSS_CLASS, CSS_ID, CSS_VARIABLE, FileReference, WebReference, WebReferenceKind};
+pub use web::toc::{OutdatedToc, heading_anchor, without_jsx as mdx_without_jsx};
+pub use web::vue::{VueComponentImport, VueRefAccess, VueRefElement};
+use web::{cfml, rst, sfc};
 
 /// Texts larger than this are not parsed (minified bundles, generated dumps).
 pub const MAX_PARSE_BYTES: usize = 16 * 1024 * 1024;
@@ -309,6 +259,9 @@ impl Syntax {
             return None;
         }
         match lang.as_str() {
+            "hocon" => Some(crate::conf::hocon::outline(text)),
+            "nginx" => Some(crate::conf::nginx::outline(text)),
+            "systemd" => Some(crate::conf::systemd::outline(text)),
             "restructuredtext" => Some(rst::outline(text)),
             "shaderlab" | "hlsl" => Some(shader_languages::outline(lang.as_str(), text)),
             "uss" => Some(ui_toolkit::outline("uss", text)),
@@ -389,6 +342,12 @@ impl Syntax {
         if text.len() > MAX_PARSE_BYTES {
             return Vec::new();
         }
+        match lang.as_str() {
+            "hocon" => return crate::conf::hocon::folding(text),
+            "nginx" => return crate::conf::nginx::folding(text),
+            "systemd" => return crate::conf::systemd::folding(text),
+            _ => {}
+        }
         folding::custom_folding(text, self.comment_tokens(lang))
     }
 
@@ -431,7 +390,7 @@ impl Syntax {
             "vue" | "svelte" | "jsp" => "html",
             _ => self.grammar(lang).map(|g| g.spec.name)?,
         };
-        web::is_web_grammar(name).then(|| self.grammar(&LanguageId::new(name))).flatten()
+        web::references::is_web_grammar(name).then(|| self.grammar(&LanguageId::new(name))).flatten()
     }
 
     fn with_web_tree<R>(
@@ -451,22 +410,24 @@ impl Syntax {
     /// CSS class (`.card`), id (`#main`) and custom property (`--accent`)
     /// definitions of a stylesheet or of the `<style>` elements of a document.
     pub fn web_definitions(&self, lang: &LanguageId, text: &str) -> Vec<SymbolTag> {
-        self.with_web_tree(lang, text, |g, css, tree| web::definitions(g, css, tree, text)).unwrap_or_default()
+        self.with_web_tree(lang, text, |g, css, tree| web::references::definitions(g, css, tree, text))
+            .unwrap_or_default()
     }
 
     /// The `class` / `id` / `href="#…"` / `var(--…)` reference at `pos`.
     pub fn web_reference_at(&self, lang: &LanguageId, text: &str, pos: Pos) -> Option<WebReference> {
-        self.with_web_tree(lang, text, |g, css, tree| web::reference_at(g, css, tree, text, pos)).flatten()
+        self.with_web_tree(lang, text, |g, css, tree| web::references::reference_at(g, css, tree, text, pos)).flatten()
     }
 
     /// File paths written in an HTML document or stylesheet (`href`, `src`, `srcset`, `url()`, `@import`).
     pub fn web_file_references(&self, lang: &LanguageId, text: &str) -> Vec<FileReference> {
-        self.with_web_tree(lang, text, |g, css, tree| web::file_references(g, css, tree, text)).unwrap_or_default()
+        self.with_web_tree(lang, text, |g, css, tree| web::references::file_references(g, css, tree, text))
+            .unwrap_or_default()
     }
 
     /// Value ranges of the `id="name"` / `name="name"` attributes in an HTML document.
     pub fn web_anchors(&self, lang: &LanguageId, text: &str, name: &str) -> Vec<Range> {
-        self.with_web_tree(lang, text, |_, _, tree| web::anchors(tree, text, name)).unwrap_or_default()
+        self.with_web_tree(lang, text, |_, _, tree| web::references::anchors(tree, text, name)).unwrap_or_default()
     }
 
     /// Inline TS/JS `<script>` regions of a Vue SFC / HTML document, in

@@ -1,0 +1,24 @@
+syntax = "proto3";
+
+package library.v1;
+
+option go_package = "example.com/grpclibrary/gen/library/v1;libraryv1";
+
+// Library lends books.
+service Library {
+  // GetBook returns one book.
+  rpc GetBook(GetBookRequest) returns (Book);
+  // ListBooks sends every book; it is not implemented yet.
+  rpc ListBooks(ListBooksRequest) returns (stream Book);
+}
+
+message GetBookRequest {
+  int64 id = 1;
+}
+
+message ListBooksRequest {}
+
+message Book {
+  int64 id = 1;
+  string title = 2;
+}

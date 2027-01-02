@@ -62,8 +62,21 @@ pub(crate) fn create_file_bytes(path: &Path, data: &[u8]) -> IdeResult<()> {
         return Err(already_exists(path));
     }
     ensure_parent(path)?;
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(path)?;
-    file.write_all(data)?;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| match e.kind() {
+        // Made by somebody else since the look above.
+        std::io::ErrorKind::AlreadyExists => already_exists(path),
+        _ => e.into(),
+    })?;
+    let written = file.write_all(data).and_then(|()| match data {
+        [] => Ok(()),
+        _ => ide_core::atomic_file::sync(&file, path),
+    });
+    if let Err(e) = written {
+        // The next try must not find a part of the file in its way.
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(e.into());
+    }
     Ok(())
 }
 
@@ -76,7 +89,7 @@ pub(crate) fn replace_file_bytes(path: &Path, data: &[u8]) -> IdeResult<()> {
         return Err(IdeError::invalid(format!("{} is a directory", path.display())));
     }
     // Not named after `path`: the longest names leave no room for a suffix.
-    let tmp = crate::encoding::temp_path_for(&path.with_file_name("export"));
+    let tmp = ide_core::atomic_file::temp_path_for(&path.with_file_name("export"));
     // Windows doesn't rename over a read-only file.
     let locked = cfg!(windows) && existing.is_file() && existing.permissions().readonly();
     let mut options = fs::OpenOptions::new();
@@ -89,7 +102,7 @@ pub(crate) fn replace_file_bytes(path: &Path, data: &[u8]) -> IdeResult<()> {
     let mut file = options.open(&tmp)?;
     let result = (|| {
         file.write_all(data)?;
-        crate::encoding::sync(&file, path)?;
+        ide_core::atomic_file::sync(&file, path)?;
         drop(file);
         if existing.is_file() {
             fs::set_permissions(&tmp, existing.permissions())?;
@@ -348,6 +361,31 @@ fn copy_symlink(from: &Path, to: &Path, before: &mut dyn FnMut(&Path) -> IdeResu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_folder_is_not_copied_into_itself() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("source");
+        fs::create_dir_all(source.join("inner")).unwrap();
+        fs::write(source.join("inner/file"), "kept").unwrap();
+        let refused = |to: PathBuf| {
+            let error = copy(&source, &to).unwrap_err();
+            assert!(error.message.contains("into itself"), "{error}");
+            assert!(!exists(&to), "{} was started", to.display());
+        };
+        refused(source.join("copy"));
+        refused(source.join("inner/copy"));
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&source, &link).unwrap();
+            refused(link.join("copy"));
+        }
+        // Beside it, under a name that starts like its own, is another place.
+        copy(&source, &dir.path().join("source-copy")).unwrap();
+        assert_eq!(fs::read(dir.path().join("source-copy/inner/file")).unwrap(), b"kept");
+    }
 
     #[test]
     fn a_folder_the_trash_refuses_is_kept() {
