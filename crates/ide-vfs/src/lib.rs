@@ -22,7 +22,6 @@ pub use ide_core::atomic_file::{
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -55,7 +54,7 @@ pub use walk_rules::{Folder, WalkRules};
 pub use watch::RecursiveWatchSet;
 pub use watch::{WatchMode, WatchScope, Watcher};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EntryKind {
     File,
@@ -63,7 +62,7 @@ pub enum EntryKind {
     Symlink,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileEntry {
     pub name: String,
@@ -79,7 +78,6 @@ pub struct FileEntry {
     pub hidden: bool,
     /// For symlinks: what the link points to (`None` when dangling); `None`
     /// for other entries.
-    #[specta(optional)]
     pub target_kind: Option<EntryKind>,
 }
 
@@ -234,7 +232,7 @@ pub(crate) fn read_dir_with(
     Ok(entries.into_iter().map(|(_, e)| e).collect())
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoadedText {
     pub text: String,
@@ -247,7 +245,6 @@ pub struct LoadedText {
     /// File looked binary; `text` is empty and the UI should show a placeholder.
     pub binary: bool,
     /// File exceeds the code insight limit for this load.
-    #[specta(optional)]
     pub large: bool,
     /// File exceeds [`READ_ONLY_THRESHOLD`]: opened read-only.
     pub too_large: bool,

@@ -432,8 +432,7 @@ fn spots_are_checked() {
 
 #[test]
 fn summary_head_block_uses_the_editors_line_endings() {
-    // The editor text is LF-normalised (`SelectionHistory.tsx` compares `head`
-    // against `blockOf(editorText, lines)` to decide whether to show Local Changes),
+    // The editor text is LF-normalised and compared with `head` to decide whether to show Local Changes,
     // so a clean file must give HEAD's block equal to the editor's regardless of EOL.
     let cancel = CancellationToken::new();
     for content in ["one\r", "one\n", "one\r\n"] {
@@ -509,8 +508,7 @@ fn restricted_mode_runs_no_diff_driver_of_the_repository() {
 
 #[test]
 fn head_block_uses_the_editors_line_endings() {
-    // The editor text is LF-normalised (`SelectionHistory.tsx` compares `head`
-    // against `blockOf(editorText, lines)` to decide whether to show Local Changes),
+    // The editor text is LF-normalised and compared with `head` to decide whether to show Local Changes,
     // so a clean file must give HEAD's block equal to the editor's regardless of EOL.
     for content in ["one\r", "one\n", "one\r\n"] {
         let fx = Fixture::new();

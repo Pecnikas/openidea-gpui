@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 /// A JetBrains IDE's settings folder or exported archive: every
 /// entry name, and the text of the entries OpenIDEA maps (the window does the mapping).
-#[derive(serde::Serialize, specta::Type)]
+#[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JetBrainsSettings {
     pub entries: Vec<String>,

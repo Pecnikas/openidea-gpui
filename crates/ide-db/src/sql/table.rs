@@ -3,9 +3,8 @@
 use super::{qualified, quote_ident, quote_literal};
 use crate::source::DbDriver;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbSortKey")]
 pub struct SortKey {
@@ -62,7 +61,7 @@ pub fn table_page(
     sql
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbCellValue")]
 pub struct CellValue {
@@ -73,7 +72,7 @@ pub struct CellValue {
 
 /// A pending change of the table editor. `key` identifies the row: its primary
 /// key columns with their original values.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DbRowEdit {
     Update { key: Vec<CellValue>, values: Vec<CellValue> },

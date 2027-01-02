@@ -12,7 +12,6 @@ use ide_core::settings::McpBackgroundProjects;
 use ide_core::{IdeError, IdeResult, IpcPath};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,7 +29,7 @@ const MAX_PROJECTS: u32 = 32;
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
 
 /// A project served without a window, as the IDE lists it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpBackgroundProject {
     pub root: IpcPath,
@@ -39,15 +38,13 @@ pub struct McpBackgroundProject {
     /// Seconds until it is unloaded for being idle. Absent while something keeps it open
     /// and when idle projects are never unloaded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub unloads_in_seconds: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub kept_open_by: Option<McpBackgroundHold>,
 }
 
 /// What keeps an idle background project loaded.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum McpBackgroundHold {
     /// A tool call is in flight.

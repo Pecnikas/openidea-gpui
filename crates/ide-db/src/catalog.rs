@@ -6,11 +6,10 @@
 use crate::model::TableInfo;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
 /// A schema of a database and its tables and views.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbCatalogSchema")]
 pub struct CatalogSchema {
@@ -18,7 +17,7 @@ pub struct CatalogSchema {
     pub tables: Vec<TableInfo>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbCatalogDatabase")]
 pub struct CatalogDatabase {
@@ -29,7 +28,7 @@ pub struct CatalogDatabase {
 }
 
 /// What introspection has read of a data source.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 #[serde(rename = "DbSourceCatalog")]
 pub struct SourceCatalog {

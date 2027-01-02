@@ -5,10 +5,9 @@
 //! Languages › Spelling (the Typo inspection's dictionaries).
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct InspectionSettings {
     /// Profile in effect for the project: `default`, `project`, or a copy
@@ -76,7 +75,7 @@ impl InspectionSettings {
 }
 
 /// A named profile made with Copy.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CustomInspectionProfile {
     pub name: String,
@@ -86,7 +85,7 @@ pub struct CustomInspectionProfile {
 }
 
 /// Editor › Natural Languages › Spelling.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SpellingSettings {
     /// Application-level dictionary: accepted words (IDE settings).
@@ -98,43 +97,35 @@ pub struct SpellingSettings {
     /// Where "Save '…' to dictionary" writes: `project`, `application`, or a
     /// `spelling.customDictionaries` entry verbatim; empty (the default) is
     /// project when one is open, application otherwise.
-    #[specta(optional)]
     pub default_dictionary: Option<String>,
 }
 
 /// A syntax-tree inspection saved with the active inspection profile.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructuralInspection {
     pub pattern: String,
     pub language: String,
-    #[specta(optional)]
     pub replacement: Option<String>,
-    #[specta(optional)]
     pub capture: Option<String>,
-    #[specta(optional)]
     pub expression_type: Option<String>,
 }
 
 /// Changes to one inspection; absent fields keep the inspection's defaults.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct InspectionOverride {
-    #[specta(optional)]
     pub enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub structural: Option<StructuralInspection>,
-    #[specta(optional)]
     pub severity: Option<InspectionLevel>,
     /// The inspection's own options (Typo: `processCode`, `processLiterals`,
     /// `processComments`); absent ones keep their defaults.
-    #[specta(optional)]
     pub options: Option<BTreeMap<String, bool>>,
 }
 
 /// IDEA's highlighting levels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InspectionLevel {
     Error,

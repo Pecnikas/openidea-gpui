@@ -780,7 +780,7 @@ pub async fn cargo_completion(
 }
 
 /// The feature string at a position of a `Cargo.toml` and what its dependency offers.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CargoDependencyFeatures {
     pub package: String,
