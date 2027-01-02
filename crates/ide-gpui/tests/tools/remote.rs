@@ -658,6 +658,49 @@ fn the_python_console_runs_on_the_other_machine(cx: &mut TestAppContext) {
     machine.runtime.shutdown_background();
 }
 
+/// Saves the pattern `$e$.unwrap()` as the inspection `name` in a window on a project with the settings `settings`; what
+/// the panel says then.
+fn save_inspection(cx: &mut TestAppContext, settings: &str, name: &'static str) -> (Machine, PathBuf, Rig, String) {
+    let files = [("a.rs", "fn f() { g().unwrap(); }\n"), (".openidea/settings.toml", settings)];
+    let (machine, folder, mut rig) = remote(cx, &files);
+    open_at(&mut rig, &folder, "a.rs", "g()");
+    rig.cx.dispatch_action(ide_gpui::code::analysis::structural::ReplaceStructurally);
+    rig.cx.run_until_parked();
+    let panel = rig.ws.read_with(&rig.cx, |w, cx| w.inspection().read(cx).analysis.clone().expect("the panel"));
+    panel.update_in(&mut rig.cx, |p, window, cx| {
+        p.pattern.update(cx, |s, cx| s.set_value("$e$.unwrap()", window, cx));
+        p.rule.update(cx, |s, cx| s.set_value(name, window, cx));
+    });
+    rig.cx.run_until_parked();
+    panel.update(&mut rig.cx, |p, cx| p.save(cx));
+    let mut said = String::new();
+    rig.until("the answer", |cx| {
+        said = panel.read_with(cx, |p, _| p.error.clone().unwrap_or_else(|| p.summary().to_owned()));
+        said.starts_with("Saved") || said.contains("profile")
+    });
+    (machine, folder, rig, said)
+}
+
+#[gpui_kit::test]
+fn an_inspection_is_saved_where_the_other_machine_looks_for_it(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, rig, said) = save_inspection(cx, "[inspections]\nprofile = \"project\"\n", "No unwrap");
+    assert!(said.starts_with("Saved No unwrap"), "{said}");
+    assert!(std::fs::read_to_string(folder.join(".openidea/settings.toml")).unwrap().contains("structural:No unwrap"));
+    drop(rig);
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn an_inspection_is_not_saved_to_the_user_settings_of_this_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, _, rig, said) = save_inspection(cx, "", "No unwrap");
+    assert!(said.contains("profile of this project"), "{said}");
+    let here = std::fs::read_to_string(rig.dir.path().join("local/config/settings.toml")).unwrap_or_default();
+    assert!(!here.contains("No unwrap"), "{here}");
+    machine.runtime.shutdown_background();
+}
+
 /// Puts a `wsl.exe` on the `PATH` that runs the commands for the distribution `Test-1.0` on this machine, after a
 /// notice in UTF-16 as the real one prints it. `special` is a shell script that sees the command first.
 fn stand_in_for_wsl(dir: &Path, special: &str) {
