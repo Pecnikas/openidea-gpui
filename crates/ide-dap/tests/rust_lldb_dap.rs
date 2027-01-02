@@ -503,6 +503,19 @@ async fn a_nextest_filterset_selects_the_tests_that_are_debugged() {
     manager.resume(s, thread).await.unwrap();
     assert_eq!(events.stopped_after(seen).await, None, "the ordinary tests do not run");
 
+    // The default filter of the profile that the configuration's environment names.
+    std::fs::create_dir(dir.join(".config")).unwrap();
+    std::fs::write(dir.join(".config/nextest.toml"), "[profile.ci]\ndefault-filter = \"test(other)\"\n").unwrap();
+    let env = BTreeMap::from([("NEXTEST_PROFILE".to_owned(), "ci".to_owned())]);
+    let seen = events.0.lock().len();
+    manager.start(LaunchConfig { env, ..config("all()") }, owner.clone()).await.expect("lldb-dap session starts");
+    let (s, thread) = events.stopped_after(seen).await.expect("stops in the test of the profile");
+    let frames = manager.stack_trace(s, thread).await.unwrap();
+    assert_eq!(frames[0].line, 4, "{frames:?}");
+    let seen = events.0.lock().len();
+    manager.resume(s, thread).await.unwrap();
+    assert_eq!(events.stopped_after(seen).await, None, "the tests outside the profile do not run");
+
     let error = manager.start(config("test(nope)"), owner.clone()).await.unwrap_err();
     assert!(error.message.contains("No test matches"), "{}", error.message);
     let error = manager.start(config("test(nope"), owner).await.unwrap_err();
