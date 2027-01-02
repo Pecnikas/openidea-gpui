@@ -1,6 +1,6 @@
 //! Diesel: `table!` macros against the connected database, structs against those macros, and New Diesel Migration
-//! (Tools), which makes the folder of `diesel migration generate` without the Diesel CLI. Running migrations is a run
-//! configuration (`ide_run`). For sqlx, the columns of a query against the struct its rows are read into.
+//! (Tools). Running migrations is a run configuration (`ide_run`). For sqlx, the columns of a query against the struct
+//! its rows are read into.
 
 use crate::app::locale::messages;
 use crate::backend::BackendEvent;
@@ -9,13 +9,14 @@ use crate::edit::editor::DocView;
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
-use ide_core::{Diagnostic, IdeEvent, IdeResult, IpcPath, Severity};
+use ide_core::{Diagnostic, IdeError, IdeEvent, IdeResult, IpcPath, Severity};
 use ide_db::{CompletionModel, CompletionTable};
 use ide_host::Host;
+use ide_host::ops::diesel::migrations::{self, refused};
 use ide_host::ops::{self, diesel::DieselTableNames};
 use ide_language::{DieselModel, DieselTable, SqlxQuery};
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 actions!(diesel, [NewDieselMigration]);
@@ -211,49 +212,36 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
     }
 }
 
-/// The migrations folder of the Diesel project around `file`, else of the one at `root`: the nearest folder with a
-/// `diesel.toml`, which may name it.
-pub fn migrations(root: &Path, file: Option<&Path>) -> Option<PathBuf> {
-    let above = file.into_iter().flat_map(|f| f.ancestors().skip(1)).take_while(|d| d.starts_with(root));
-    let (dir, text) =
-        above.chain([root]).find_map(|dir| Some((dir, std::fs::read_to_string(dir.join("diesel.toml")).ok()?)))?;
-    let table: toml::Table = text.parse().unwrap_or_default();
-    let named = table.get("migrations_directory").and_then(|m| m.get("dir")?.as_str());
-    Some(dir.join(named.unwrap_or("migrations")))
-}
-
-/// Why a migration cannot be called `name`.
-fn refused(name: &str) -> Option<&'static str> {
-    let fits = |c: char| c.is_alphanumeric() || matches!(c, '_' | '-');
-    match name.trim() {
-        "" => Some("Enter a name"),
-        name if !name.chars().all(fits) => Some("Use letters, digits, '_' and '-'"),
-        _ => None,
-    }
-}
-
-/// Makes `<folder>/<time>_<name>` with its two files and returns `up.sql`.
-fn create(folder: &Path, name: &str, now: jiff::Zoned) -> std::io::Result<PathBuf> {
-    let dir = folder.join(format!("{}_{}", now.strftime("%Y-%m-%d-%H%M%S"), name.trim()));
-    std::fs::create_dir_all(folder)?;
-    std::fs::create_dir(&dir)?;
-    std::fs::write(dir.join("down.sql"), "-- This file should undo anything in `up.sql`\n")?;
-    let up = dir.join("up.sql");
-    std::fs::write(&up, "-- Your SQL goes here\n")?;
-    Ok(up)
-}
-
+/// Asks for the name of a migration once the project's machine has said where its folder is made.
 pub fn new_migration(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
-    let Some(root) = ws.project().map(|p| p.root.clone()) else { return };
-    let file = ws.active_editor(cx).map(|e| e.read(cx).path.clone());
-    let Some(folder) = migrations(&root, file.as_deref()) else {
-        return ws.notify(
-            Level::Info,
-            "No diesel.toml was found. Set Diesel up with `diesel setup`, or add an empty diesel.toml.",
-            cx,
-        );
-    };
-    let this = cx.weak_entity();
+    if ws.project().is_none() {
+        return;
+    }
+    let file = ws.active_editor(cx).map(|e| e.read(cx).path.clone().into());
+    let folder =
+        ws.backend().call(cx, move |host, w| async move { migrations::diesel_migrations_dir(&host, &w, file).await });
+    cx.spawn_in(window, async move |this, cx| {
+        let folder = folder.await;
+        this.update_in(cx, |ws, window, cx| match folder {
+            Ok(Some(folder)) => ask_for_name(ws, folder, window, cx),
+            Ok(None) => ws.notify(
+                Level::Info,
+                "No diesel.toml was found. Set Diesel up with `diesel setup`, or add an empty diesel.toml.",
+                cx,
+            ),
+            Err(e) => ws.notify(Level::Error, cannot_create(&e), cx),
+        })
+        .ok();
+    })
+    .detach();
+}
+
+fn cannot_create(e: &IdeError) -> String {
+    format!("Cannot create the migration: {e}")
+}
+
+fn ask_for_name(ws: &mut Workspace, folder: IpcPath, window: &mut Window, cx: &mut Context<Workspace>) {
+    let (this, backend) = (cx.weak_entity(), ws.backend().clone());
     let check: crate::ui::prompt::Validate =
         std::rc::Rc::new(|name, _| Task::ready(refused(&name).map(|why| crate::app::locale::text(why).to_string())));
     let prompt = Prompt {
@@ -263,14 +251,14 @@ pub fn new_migration(ws: &mut Workspace, window: &mut Window, cx: &mut Context<W
         choices: vec![
             Choice::new("Create", move |name, _, cx| {
                 let Some(name) = name.filter(|n| refused(n).is_none()) else { return };
-                let made = cx.background_spawn(async move {
-                    create(&folder, &name, jiff::Timestamp::now().to_zoned(jiff::tz::TimeZone::UTC))
+                let made = backend.call(cx, move |host, _| async move {
+                    migrations::diesel_create_migration(&host, folder, name).await
                 });
                 cx.spawn(async move |cx| {
                     let made = made.await;
                     this.update(cx, |ws, cx| match made {
-                        Ok(up) => ws.intel().clone().update(cx, |i, cx| i.open(up, None, cx)),
-                        Err(e) => ws.notify(Level::Error, format!("Cannot create the migration: {e}"), cx),
+                        Ok(up) => ws.intel().clone().update(cx, |i, cx| i.open(up.into_path_buf(), None, cx)),
+                        Err(e) => ws.notify(Level::Error, cannot_create(&e), cx),
                     })
                     .ok();
                 })
@@ -352,25 +340,5 @@ mod tests {
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(&text[found[0].range.clone()], "User");
         assert_eq!(found[0].message, "The query returns no column 'name', which 'User' needs");
-    }
-
-    #[test]
-    fn a_migration_is_made_where_diesel_looks_for_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        assert_eq!(migrations(root, None), None);
-        std::fs::write(root.join("diesel.toml"), "").unwrap();
-        std::fs::create_dir_all(root.join("crates/db/src")).unwrap();
-        std::fs::write(root.join("crates/db/diesel.toml"), "[migrations_directory]\ndir = \"sql\"\n").unwrap();
-        assert_eq!(migrations(root, Some(&root.join("src/main.rs"))), Some(root.join("migrations")));
-        let folder = migrations(root, Some(&root.join("crates/db/src/lib.rs"))).unwrap();
-        assert_eq!(folder, root.join("crates/db/sql"));
-
-        let now = "2026-02-03T04:05:06[UTC]".parse().unwrap();
-        let up = create(&folder, "add_users", now).unwrap();
-        assert_eq!(up, folder.join("2026-02-03-040506_add_users/up.sql"));
-        assert!(up.with_file_name("down.sql").is_file());
-        assert!(create(&folder, "add_users", "2026-02-03T04:05:06[UTC]".parse().unwrap()).is_err());
-        assert_eq!((refused("add_users"), refused("a/b").is_some(), refused(" ").is_some()), (None, true, true));
     }
 }

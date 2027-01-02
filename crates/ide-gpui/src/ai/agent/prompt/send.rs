@@ -225,9 +225,7 @@ impl AgentPanel {
 
     pub(in crate::ai::agent) fn pick_attachments(&mut self, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.backend.is_remote() {
-            let why = "The agent runs on the project's machine and cannot read files of this computer.";
-            self.error = Some(crate::app::locale::text(why).to_string());
-            return cx.notify();
+            return self.refuse_files_here(cx);
         }
         let Ok(expected) = OpenProject::of(&self.backend.host, &self.backend.window) else { return };
         let task = self.selected.clone();

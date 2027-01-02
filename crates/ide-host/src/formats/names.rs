@@ -140,7 +140,7 @@ impl Formats {
             // after they are taken, a change before them shows here and one after them when the edit is applied.
             this.documents.prepare_workspace_edit(&mut edit)?;
             let read = |path: &Path| read_with(&this.documents, path, || std::fs::read_to_string(path).ok());
-            let same = texts.iter().all(|(path, text)| read(path).as_ref() == Some(text));
+            let same = texts.iter().all(|(path, text)| read(path).as_deref() == Some(&**text));
             if !same || this.documents.version(doc)? != version {
                 return Err(moved_on());
             }
@@ -158,7 +158,7 @@ fn moved_on() -> IdeError {
 #[derive(Default)]
 struct Changes {
     edit: WorkspaceEdit,
-    texts: BTreeMap<PathBuf, String>,
+    texts: BTreeMap<PathBuf, Arc<str>>,
 }
 
 /// `None` when nothing at `pos` can be renamed.
@@ -189,31 +189,47 @@ fn changes(of: &Snapshot, pos: Pos, name: &str, context: &Context<'_>) -> IdeRes
 }
 
 fn locations(of: &Snapshot, targets: Vec<ide_formats::Target>) -> Vec<Location> {
+    // Those in one file come one after the other.
+    let mut last: Option<(Option<Arc<str>>, Document)> = None;
     let location = |target: ide_formats::Target| {
-        let (path, text) = target.file.unwrap_or_else(|| (of.path.clone(), of.text.clone()));
-        Location::file(path, range(&Document::new(&text), &target.span))
+        let (path, text) = target.file.map_or((of.path.clone(), None), |(path, text)| (path, Some(text)));
+        let same = |known: &Option<Arc<str>>| match (known, &text) {
+            (Some(known), Some(text)) => Arc::ptr_eq(known, text),
+            (known, text) => known.is_none() && text.is_none(),
+        };
+        if !last.as_ref().is_some_and(|(known, _)| same(known)) {
+            last = None;
+        }
+        let (_, document) = last.get_or_insert_with(|| {
+            let document = Document::new(text.as_deref().unwrap_or(&of.text));
+            (text, document)
+        });
+        Location::file(path, range(document, &target.span))
     };
     targets.into_iter().map(location).collect()
 }
 
+/// The text of a file, `None` for the one asked about, and what changes in it.
+type Changed = (Option<Arc<str>>, Vec<(ide_formats::Span, String)>);
+
 /// The changes as edits, those of a file together.
 fn edits(of: &Snapshot, changes: Vec<ide_formats::Change>) -> Changes {
-    let mut files: BTreeMap<PathBuf, Vec<TextEdit>> = BTreeMap::new();
-    let mut texts = BTreeMap::new();
-    for change in changes {
-        let (path, text) = match &change.target.file {
-            Some((path, text)) => (path.clone(), text.as_str()),
-            None => (of.path.clone(), of.text.as_str()),
-        };
-        let range = range(&Document::new(text), &change.target.span);
-        files.entry(path).or_default().push(TextEdit { range, new_text: change.text });
-        if let Some((path, text)) = change.target.file {
-            texts.entry(path).or_insert(text);
+    let mut files: BTreeMap<PathBuf, Changed> = BTreeMap::new();
+    for ide_formats::Change { target, text: new } in changes {
+        let (path, text) = target.file.map_or((of.path.clone(), None), |(path, text)| (path, Some(text)));
+        files.entry(path).or_insert((text, Vec::new())).1.push((target.span, new));
+    }
+    let mut out = Changes::default();
+    for (path, (text, changes)) in files {
+        let document = Document::new(text.as_deref().unwrap_or(&of.text));
+        let edit = |(span, new_text)| TextEdit { range: range(&document, &span), new_text };
+        let edits = changes.into_iter().map(edit).collect();
+        out.edit.files.push(FileEdit::Edit { path: path.clone().into(), edits, version: None });
+        if let Some(text) = text {
+            out.texts.insert(path, text);
         }
     }
-    let file = |(path, edits): (PathBuf, Vec<TextEdit>)| FileEdit::Edit { path: path.into(), edits, version: None };
-    let files = files.into_iter().map(file).collect();
-    Changes { edit: WorkspaceEdit { files, ..WorkspaceEdit::default() }, texts }
+    out
 }
 
 fn usages(found: &Found) -> Vec<Location> {

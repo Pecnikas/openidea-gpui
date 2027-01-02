@@ -65,7 +65,7 @@ impl Support for Requirements {
 
     fn definition(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
         let found = definition(file.path, file.text, offset, context.read);
-        found.map(|(_, path)| Target { file: Some((path, String::new())), span: 0..0 }).into_iter().collect()
+        found.map(|(_, path)| Target { file: Some((path, "".into())), span: 0..0 }).into_iter().collect()
     }
 
     fn reads_others(&self) -> bool {
