@@ -123,6 +123,7 @@ fn main() {
             return;
         }
         ide_gpui::app::startup::mark("backend");
+        ide_gpui::shell::workspace::watch_kept_files(cx);
         #[cfg(unix)]
         core.set(Backend::core(cx)).ok();
         ide_gpui::ui::theme::init(cx);

@@ -1,9 +1,44 @@
 //! JSON files with what the user made by hand (lists, bookmarks, connections): a damaged one is not an empty one.
 
 use crate::{IdeError, IdeResult};
+use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+
+/// A damaged file that was moved: `file` is free for a new one, `aside` holds what it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub file: PathBuf,
+    pub aside: PathBuf,
+}
+
+enum Hearing {
+    /// Nobody listens yet: what moved so far, as the stores load before there is a window.
+    Waiting(Vec<Kept>),
+    By(Box<dyn Fn(Kept) + Send>),
+}
+
+static HEARING: Mutex<Hearing> = Mutex::new(Hearing::Waiting(Vec::new()));
+
+/// Tells `listener` of every file that [moved aside](tell_kept), once each, those of before this call first. It runs
+/// on the thread of the store, which may hold its lock: hand the news over and return.
+pub fn on_kept(listener: impl Fn(Kept) + Send + 'static) {
+    let mut hearing = HEARING.lock();
+    if let Hearing::Waiting(before) = &mut *hearing {
+        std::mem::take(before).into_iter().for_each(&listener);
+    }
+    *hearing = Hearing::By(Box::new(listener));
+}
+
+/// Says that a store moved `file` to `aside`; [`keep_unless`] does so itself.
+pub fn tell_kept(file: &Path, aside: &Path) {
+    let kept = Kept { file: file.to_owned(), aside: aside.to_owned() };
+    match &mut *HEARING.lock() {
+        Hearing::Waiting(before) => before.push(kept),
+        Hearing::By(listener) => listener(kept),
+    }
+}
 
 /// The value in `file`, `None` when there is no file. Damaged and unreadable files are errors that name the file.
 pub fn read_json<T: DeserializeOwned>(file: &Path) -> IdeResult<Option<T>> {
@@ -40,6 +75,7 @@ pub fn keep_unless(file: &Path, check: impl FnOnce(&[u8]) -> Result<(), String>)
     let aside = (1..).map(free).find(|p| !p.exists()).unwrap_or_else(|| free(1));
     std::fs::rename(file, &aside)?;
     tracing::warn!("{} is damaged ({damage}): kept as {}", file.display(), aside.display());
+    tell_kept(file, &aside);
     Ok(Some(aside))
 }
 
@@ -93,5 +129,24 @@ mod tests {
         assert!(read_json::<Lists>(&file).is_err());
         assert!(keep_damaged::<Lists>(&file).is_err());
         assert!(file.is_dir());
+    }
+
+    #[test]
+    fn whoever_listens_hears_of_each_moved_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let damage = |name: &str| {
+            let file = dir.path().join(name);
+            std::fs::write(&file, "{").unwrap();
+            let aside = keep_damaged::<Lists>(&file).unwrap().unwrap();
+            assert_eq!(keep_damaged::<Lists>(&file).unwrap(), None);
+            Kept { file, aside }
+        };
+        let before = damage("before.json");
+        let (tx, heard) = std::sync::mpsc::channel();
+        on_kept(move |kept| drop(tx.send(kept)));
+        let after = damage("after.json");
+        // Other tests of this process move files too.
+        let heard: Vec<_> = heard.try_iter().filter(|k| k.file.starts_with(dir.path())).collect();
+        assert_eq!(heard, [before, after]);
     }
 }
