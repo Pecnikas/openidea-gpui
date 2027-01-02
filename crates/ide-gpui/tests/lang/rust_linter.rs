@@ -185,6 +185,85 @@ fn a_lint_is_allowed_in_the_manifest_with_alt_enter(cx: &mut TestAppContext) {
     check(&mut rig, "a check without the lint", false);
 }
 
+/// Another program changes the files while the menu is open: the chosen level would go into another line.
+#[gpui_kit::test]
+fn a_level_is_not_set_in_a_file_that_changed_since_the_menu_opened(cx: &mut TestAppContext) {
+    let manifest = [MANIFEST, b"\n[lints.clippy]\ntodo = \"deny\"\n"].concat();
+    let config = b"too-many-arguments-threshold = 8\n";
+    let files: &[(&str, &[u8])] = &[("Cargo.toml", &manifest), ("clippy.toml", config), ("src/main.rs", MAIN)];
+    let mut rig = common::rig_with(cx, files);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    let path = real(&rig.project()).join("src/main.rs");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let problem = |code: &str, message: &str| ide_core::Diagnostic {
+        range: ide_core::Range::new(ide_core::Pos::new(2, 7), ide_core::Pos::new(2, 10)),
+        severity: Severity::Warning,
+        message: message.into(),
+        source: Some("clippy".into()),
+        code: Some(code.into()),
+        unnecessary: false,
+        deprecated: false,
+        server: None,
+    };
+    let problems = vec![
+        problem("todo", "`todo` should not be present"),
+        problem("too_many_arguments", "this function has too many arguments (9/8)"),
+    ];
+    let intel = ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    intel.update(&mut rig.cx, |i, cx| i.publish(path, "test", problems, cx));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let changed = [
+        (
+            "Set 'clippy::todo' to 'allow' in Cargo.toml for package 'lint'",
+            "Cargo.toml",
+            [MANIFEST, b"\n[lints.clippy]\nfoo = \"warn\"\ntodo = \"deny\"\n"].concat(),
+            [MANIFEST, b"\n[lints.clippy]\nfoo = \"warn\"\ntodo = \"allow\"\n"].concat(),
+        ),
+        (
+            "Set 'too-many-arguments-threshold' to 9 in clippy.toml",
+            "clippy.toml",
+            b"too-many-lines-threshold = 120\ntoo-many-arguments-threshold = 8\n".to_vec(),
+            b"too-many-lines-threshold = 120\ntoo-many-arguments-threshold = 9\n".to_vec(),
+        ),
+    ];
+    for (title, name, theirs, set) in changed {
+        let file = rig.project().join(name);
+        let mut choose = |rig: &mut common::Rig, between: Option<&[u8]>| {
+            state.update_in(&mut rig.cx, |s, window, cx| {
+                s.focus(window, cx);
+                s.set_cursor_position(Position::new(2, 8), window, cx);
+            });
+            rig.cx.simulate_keystrokes("alt-enter");
+            let row = |cx: &mut VisualTestContext| {
+                state.read_with(cx, |s, _| {
+                    let menu = s.code_action_menu_state();
+                    menu.open.then(|| menu.items.iter().position(|i| i.action.title == title)).flatten()
+                })
+            };
+            rig.until_clocked("the action", |cx| row(cx).is_some());
+            if let Some(between) = between {
+                std::fs::write(&file, between).unwrap();
+            }
+            for _ in 0..row(&mut rig.cx).unwrap() {
+                rig.cx.simulate_keystrokes("down");
+            }
+            rig.cx.simulate_keystrokes("enter");
+        };
+        let told = |cx: &mut VisualTestContext| overlay.read_with(cx, |o, _| o.log().len());
+        let before = told(&mut rig.cx);
+        choose(&mut rig, Some(&theirs));
+        rig.until_clocked("the refusal", |cx| told(cx) > before || std::fs::read(&file).unwrap() != theirs);
+        assert_eq!(String::from_utf8(std::fs::read(&file).unwrap()), String::from_utf8(theirs), "{title}");
+        choose(&mut rig, None);
+        rig.until_clocked("the level", |_| std::fs::read(&file).is_ok_and(|now| now == set));
+    }
+}
+
 /// Run external linter on the fly: the edit is never saved by the test, only the idle save (a second of the test
 /// clock after the last edit) makes the external tool report on the typed text.
 fn on_the_fly(cx: &mut TestAppContext, command: &str, typed: &str, message: &str) {

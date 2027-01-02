@@ -233,9 +233,15 @@ impl CodeActionProvider for Fixes {
                             range,
                             version,
                         ));
-                        let read = |path: &std::path::Path| crate::backend::text_of(&host, &w, path).ok();
-                        let levels =
-                            crate::lang::rust::rustlint::levels(&snap.path, &snap.text, &rust_problems, range, &read);
+                        let levels = crate::lang::rust::rustlint::guarded_levels(
+                            &host,
+                            &w,
+                            &snap.path,
+                            &snap.text,
+                            &rust_problems,
+                            range,
+                        )
+                        .await;
                         // The pages stay last.
                         let pages = own
                             .iter()
