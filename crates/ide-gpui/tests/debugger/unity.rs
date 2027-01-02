@@ -62,6 +62,9 @@ fn the_title_bar_controls_the_unity_editor(cx: &mut TestAppContext) {
     let (mut editor, received) = fake_editor(root.to_string_lossy().into_owned());
     std::fs::write(root.join("Library/EditorInstance.json"), format!("{{\"process_id\": {}}}", editor.id())).unwrap();
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.unity().clone());
+    rig.until("the connection", |cx| cx.debug_bounds("unity-connection").is_some());
+    assert!(rig.cx.debug_bounds("unity-play").is_none() && !bar.read_with(&rig.cx, |b, _| b.can_add_package()));
+    rig.cx.update(|_, cx| bar.update(cx, |b, cx| b.show_controls(cx)));
     rig.until("the controls", |cx| cx.debug_bounds("unity-play").is_some());
     rig.trust();
     let b = bar.clone();

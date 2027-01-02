@@ -14,7 +14,7 @@ use ide_sdk::Sdk;
 use ide_sdk::dotnet::DotnetStatus;
 
 pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
-    vec![
+    let mut pages = vec![
         PageSpec::new("languages.dotnet", groups::LANGUAGES, ".NET")
             .order(57)
             .keywords(&["dotnet", "sdk", "global.json", "c#", "csharp", "f#", "fsharp", "visual basic"])
@@ -24,16 +24,18 @@ pub(in crate::config::settings::pages) fn pages() -> Vec<PageSpec> {
                     .hint("Written to sdk.version in the project's global.json; its other settings are kept. dotnet applies the file's rollForward to it."),
                 Opt::custom("Installed SDKs", &["dotnet --list-sdks"], installed),
             ])),
-        PageSpec::new("languages.unity", groups::LANGUAGES, "Unity")
+    ];
+    if crate::lang::dotnet::unity::PACKAGE_CONTROLS {
+        let refresh = Opt::toggle("languages.unity.refreshOnSave", "Refresh Unity assets after saving a file").hint(
+            "The connected Unity Editor imports changes under Assets and Packages and compiles, unless Auto Refresh is off in its preferences.",
+        );
+        let page = PageSpec::new("languages.unity", groups::LANGUAGES, "Unity")
             .order(60)
             .keywords(&["unity editor", "refresh assets", "auto refresh", "save", "play mode"])
-            .project_scope()
-            .section(Section::plain(vec![
-                Opt::toggle("languages.unity.refreshOnSave", "Refresh Unity assets after saving a file").hint(
-                    "The connected Unity Editor imports changes under Assets and Packages and compiles, unless Auto Refresh is off in its preferences.",
-                ),
-            ])),
-    ]
+            .project_scope();
+        pages.push(page.section(Section::plain(vec![refresh])));
+    }
+    pages
 }
 
 /// What `dotnet` last said about the open project (`answer` is `None` while it is asked).
