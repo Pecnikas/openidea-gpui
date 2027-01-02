@@ -1,0 +1,5 @@
+import { MAIN as main } from './paths';
+export const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const MAIN = `${ROOT}/main.scss`;
+export const LOOP = main + LOOP;
+export default { scss: { additionalData: `@use "${main}" as *;` + LOOP }, sass: { additionalData: `@use "${main}";\n` } };
