@@ -352,7 +352,7 @@ impl SecretStore for ClientSecrets {
         match answer {
             Ok(Ok(value)) => value,
             Ok(Err(e)) => {
-                tracing::warn!("plugin secret {plugin}/{name}: {e}");
+                tracing::warn!("a plugin's value ({plugin}/{name}): {e}");
                 None
             }
             Err(_) => None,
