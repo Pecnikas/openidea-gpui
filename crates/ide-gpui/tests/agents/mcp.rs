@@ -536,7 +536,11 @@ fn an_agent_gets_the_problems_the_window_shows(cx: &mut TestAppContext) {
     // What the window finds and what is found for the client is one problem.
     let pipeline = rig.project().join(".gitlab-ci.yml");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(pipeline.clone(), None, window, cx)));
-    rig.until_clocked("the stage", |cx| intel.read_with(cx, |i, _| i.diagnostics_for(&pipeline).len() == 1));
+    // The misspelt name is a typo as well.
+    rig.until_clocked("the stage", |cx| {
+        let found = intel.read_with(cx, |i, _| i.diagnostics_for(&pipeline));
+        found.iter().filter(|d| !d.message.starts_with("Typo")).count() == 1
+    });
     for id in 200..210 {
         ask(&mut rig, id);
     }
