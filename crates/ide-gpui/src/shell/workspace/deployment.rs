@@ -480,9 +480,14 @@ impl Workspace {
         task: Task<ide_core::IdeResult<()>>,
         cx: &mut Context<Self>,
     ) {
+        self.storing_servers += 1;
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| this.deployment_changed(&view, result, cx)).ok();
+            this.update(cx, |this, cx| {
+                this.storing_servers -= 1;
+                this.deployment_changed(&view, result, cx)
+            })
+            .ok();
         })
         .detach();
     }
@@ -505,8 +510,12 @@ impl Workspace {
         self.sync_remote_host(cx);
     }
 
-    /// Shows the servers and SSH configurations of the settings in Remote Host.
+    /// Shows the servers and SSH configurations of the settings in Remote Host. Not while a change is stored setting by
+    /// setting: the SSH configuration of an added server comes first, and Remote Host would show that host instead.
     pub(super) fn sync_remote_host(&mut self, cx: &mut Context<Self>) {
+        if self.storing_servers > 0 {
+            return;
+        }
         let (servers, ssh) = (self.deployment_settings(), self.ssh_configurations());
         self.remote_host_panel().update(cx, |p, cx| p.set_settings(&servers, &ssh, cx));
         if let Some(dialog) = self.deploy_dialog::<crate::infra::deploy::ConfigDialog>() {

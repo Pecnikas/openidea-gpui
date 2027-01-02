@@ -229,6 +229,34 @@ fn an_added_server_keeps_the_password_of_its_form(cx: &mut TestAppContext) {
     assert!(!host.ssh.needs_secret(&known));
 }
 
+/// The SSH configuration of an added server is stored before the server: Remote Host does not take it for a host to show.
+#[gpui_kit::test]
+fn remote_host_shows_the_server_that_was_added(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("index.html", b"<h1>hi</h1>\n")]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.deployment_configuration(window, cx)));
+    let config: Entity<ConfigDialog> = rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog()).expect("the dialog");
+    let form = ServerForm {
+        name: "web".into(),
+        host: "127.0.0.1".into(),
+        port: Some(9),
+        user: "deploy".into(),
+        password: String::new(),
+        save_password: false,
+        root: "/site".into(),
+    };
+    rig.cx.update(|window, cx| config.update(cx, |c, cx| c.fill(&form, window, cx)));
+    click(&mut rig, "deploy-add");
+    rig.until("the server", |cx| config.read_with(cx, |c, _| c.servers.len() == 1));
+    rig.cx.run_until_parked();
+    let (shown, added) = rig.ws.read_with(&rig.cx, |w, cx| {
+        let shown = w.remote_host_panel().read(cx).current().map(|target| target.id());
+        (shown, w.deployment_settings().servers[0].id.clone())
+    });
+    assert_eq!(shown, Some(added));
+}
+
 /// Remote Host shows a host of Tools › SSH Configurations without a deployment server: its home, another folder,
 /// the one above, and a file in the editor.
 #[gpui_kit::test]
