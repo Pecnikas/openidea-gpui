@@ -16,7 +16,7 @@ use ide_gpui::vcs::git::CommitRequest;
 use ide_host::{Host, HostConfig, rpc};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
@@ -53,6 +53,8 @@ struct Machine {
     restart: Arc<AtomicBool>,
     down: Arc<AtomicBool>,
     before_move: BeforeMove,
+    /// How many calls about data sources the window made.
+    database_calls: Arc<AtomicUsize>,
     /// The server's own host.
     host: Arc<Mutex<Option<Arc<Host>>>>,
 }
@@ -60,14 +62,24 @@ struct Machine {
 /// Runs once, when the request to move files reaches the server.
 type BeforeMove = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
 
-/// Passes what the window sends on to the server, and calls `before` ahead of a move of files.
-async fn pass_on(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin, before: BeforeMove) {
+/// Passes what the window sends on to the server, calls `before` ahead of a move of files and counts the calls about data
+/// sources.
+async fn pass_on(
+    mut from: impl AsyncRead + Unpin,
+    mut to: impl AsyncWrite + Unpin,
+    before: BeforeMove,
+    database_calls: Arc<AtomicUsize>,
+) {
     const MOVE: &[u8] = b"refactor_move_files";
-    let (mut buffer, mut seen) = (vec![0; 65536], Vec::new());
+    const DATABASE: &[u8] = b"\"db_";
+    let (mut buffer, mut seen, mut tail) = (vec![0; 65536], Vec::new(), Vec::new());
     while let Ok(n @ 1..) = from.read(&mut buffer).await {
         // A name may come in two parts.
         seen.drain(..seen.len().saturating_sub(MOVE.len()));
         seen.extend_from_slice(&buffer[..n]);
+        tail.extend_from_slice(&buffer[..n]);
+        database_calls.fetch_add(tail.windows(DATABASE.len()).filter(|w| *w == DATABASE).count(), Ordering::SeqCst);
+        tail.drain(..tail.len().saturating_sub(DATABASE.len() - 1));
         if seen.windows(MOVE.len()).any(|w| w == MOVE)
             && let Some(before) = before.lock().unwrap().take()
         {
@@ -115,7 +127,8 @@ impl Machine {
         let (connections, restart) = (Arc::<Mutex<Vec<_>>>::default(), Arc::new(AtomicBool::new(false)));
         let (down, before_move) = (Arc::new(AtomicBool::new(false)), BeforeMove::default());
         let (moving, current) = (before_move.clone(), Arc::<Mutex<Option<Arc<Host>>>>::default());
-        let serves = current.clone();
+        let (serves, database_calls) = (current.clone(), Arc::<AtomicUsize>::default());
+        let counted = database_calls.clone();
         let socket = base.join("server.sock");
         let port = runtime.block_on(async {
             let listener = tokio::net::UnixListener::bind(&socket).unwrap();
@@ -137,7 +150,7 @@ impl Machine {
                     let (r, w) = stream.into_split();
                     let (passed, r_host) = tokio::io::duplex(65536);
                     let serve = rpc::serve(host.clone(), rpc::Dispatcher::standard(), slot, r_host, w);
-                    let pass = pass_on(r, passed, moving.clone());
+                    let pass = pass_on(r, passed, moving.clone(), counted.clone());
                     let serving = tokio::spawn(async move { tokio::join!(serve, pass) });
                     held.lock().unwrap().push(serving.abort_handle());
                 }
@@ -161,7 +174,7 @@ impl Machine {
             })
             .await
         });
-        Self { runtime, port, connections, restart, down, before_move, host: current }
+        Self { runtime, port, connections, restart, down, before_move, database_calls, host: current }
     }
 
     fn drop_connections(&self) {
@@ -753,6 +766,43 @@ fn data_sources_of_the_other_machine_are_offered(cx: &mut TestAppContext) {
     rig.until("the data sources", |cx| {
         ws.read_with(cx, |w, cx| w.overlay().read(cx).log().iter().any(|e| e.text.contains("Shop")))
     });
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn completion_outside_sql_asks_the_other_machine_nothing_about_databases(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let go = "package a\n\nfunc f() {\n\tobj.Name()\n\tdb.Query(\"SELECT id FROM \")\n}\n";
+    let (machine, folder, mut rig) = remote(cx, &[("a.go", go)]);
+    let view = open_at(&mut rig, &folder, "a.go", "Name()");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let provider = state.read_with(&rig.cx, |s, _| s.lsp().completion_provider.clone()).expect("a provider");
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    // Opening the file checks the names in its SQL.
+    rig.until_clocked("the check", |_| machine.database_calls.load(Ordering::SeqCst) > 0);
+    rig.cx.run_until_parked();
+    let calls = |rig: &mut Rig, place: &str| {
+        // What the check found out about the connections is not known for ever.
+        ide_gpui::database::sqlstrings::forget(&backend.host, &backend.window, "");
+        let before = machine.database_calls.load(Ordering::SeqCst);
+        let (text, at) = (state.read_with(&rig.cx, |s, _| s.text().clone()), go.find(place).unwrap() + place.len());
+        let trigger_kind = lsp_types::CompletionTriggerKind::INVOKED;
+        let context = lsp_types::CompletionContext { trigger_kind, trigger_character: None };
+        let task = rig.cx.update(|window, cx| provider.completions(&text, at, context, window, cx));
+        let done = Arc::new(AtomicBool::new(false));
+        let ended = done.clone();
+        rig.cx.update(|_, cx| {
+            cx.spawn(async move |_| {
+                task.await.ok();
+                ended.store(true, Ordering::SeqCst);
+            })
+            .detach()
+        });
+        rig.until("the completions", |_| done.load(Ordering::SeqCst));
+        machine.database_calls.load(Ordering::SeqCst) - before
+    };
+    assert_eq!(calls(&mut rig, "obj."), 0);
+    assert_ne!(calls(&mut rig, "FROM "), 0, "in SQL the connections count");
     machine.runtime.shutdown_background();
 }
 
