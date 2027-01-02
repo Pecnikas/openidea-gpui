@@ -3,8 +3,8 @@
 //! `langactions.rs` for those that do more than edit the text; this shows and applies it.
 
 use crate::backend::Backend;
+use crate::code::edits::{Carried, stamp};
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::LanguageId;
@@ -91,7 +91,7 @@ impl CodeActionProvider for Intentions {
                         let found = if read_only { Vec::new() } else { table_of_contents(&host, &text, range.start) };
                         return Ok((found, stamp(&text), None, Vec::new()));
                     }
-                    let level = host.project(&w)?.settings.effective().languages.php.language_level;
+                    let level = crate::backend::effective_settings(&host, &w).languages.php.language_level;
                     let python = match language.as_str() {
                         "python" => crate::lang::py::pyintent::file(&host, &w, &path, &text).await,
                         _ => ide_language::PythonFile::default(),
@@ -164,7 +164,7 @@ impl CodeActionProvider for Intentions {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             return Task::ready(Ok(()));
         }
-        crate::lang::py::pyintent::perform(state, action, window, cx);
+        crate::code::edits::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }

@@ -211,6 +211,11 @@ pub enum IdeEvent {
         /// The text comes from the file (another program wrote it, a merge was resolved), not from an edit.
         #[serde(default)]
         from_disk: bool,
+        /// The workspace edit this is a part of, by the id that `WorkspaceEditApplied` reports once all its files are
+        /// written: until then an undo of this text alone would leave half of it. Missing: no such edit, or a server
+        /// that does not say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refactoring: Option<u32>,
     },
     /// A document's dirty flag changed (saved / modified externally).
     DocDirty {

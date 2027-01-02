@@ -461,6 +461,203 @@ fn a_project_over_ssh_is_edited_and_survives_lost_connections(cx: &mut TestAppCo
     machine.runtime.shutdown_background();
 }
 
+/// A window on a trusted project with `files` on the other machine, and the project's folder there.
+fn remote(cx: &mut TestAppContext, files: &[(&str, &str)]) -> (Machine, PathBuf, Rig) {
+    let dir = temp();
+    let folder = project(dir.path());
+    for (name, text) in files {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let machine = Machine::start(dir.path());
+    let host = format!("dev@127.0.0.1:{}", machine.port);
+    let rig = connect(cx, dir, &host, Some("secret"), &folder);
+    (machine, folder, rig)
+}
+
+/// Opens `name` with the caret before `at`.
+fn open_at(rig: &mut Rig, folder: &Path, name: &str, at: &str) -> Entity<DocView> {
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    let view = open(rig, &folder.join(name));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        let caret = s.text().to_string().find(at).expect("the place");
+        s.set_selected_range(caret..caret, cx);
+        s.focus(window, cx);
+    });
+    rig.cx.run_until_parked();
+    view
+}
+
+#[gpui_kit::test]
+fn save_as_writes_the_text_on_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let view = open(&mut rig, &folder.join("note.txt"));
+    type_at_start(&mut rig, &view, "one ");
+    let target = folder.join("moved/copy.txt");
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.write_as(target.clone(), cx)));
+    let ws = rig.ws.clone();
+    rig.until("the new tab", |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == target))
+    });
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "one text\n");
+    assert_eq!(std::fs::read_to_string(folder.join("note.txt")).unwrap(), "text\n");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn find_usages_lists_those_on_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let pom = "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  \
+               <groupId>g</groupId><artifactId>a</artifactId><version>1</version>\n  <properties>\n    \
+               <lib.version>3.14</lib.version>\n  </properties>\n  <description>${lib.version}</description>\n</project>\n";
+    let (machine, folder, mut rig) = remote(cx, &[("pom.xml", pom)]);
+    open_at(&mut rig, &folder, "pom.xml", "lib.version}");
+    rig.cx.dispatch_action(ide_gpui::code::lsp::FindReferences);
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
+    rig.until("the usages", |cx| {
+        panel.read_with(cx, |p, _| p.groups().iter().any(|g| g.path == folder.join("pom.xml")))
+    });
+    let lines: Vec<u32> = panel.read_with(&rig.cx, |p, _| p.groups()[0].hits.iter().map(|h| h.line).collect());
+    assert_eq!(lines, [4, 6]);
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn a_file_type_is_added_to_those_the_other_machine_has(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = "[files.fileTypeOverrides]\n\"kept.txt\" = \"json\"\n";
+    let (machine, folder, mut rig) = remote(cx, &[(".openidea/settings.toml", kept)]);
+    let view = open_at(&mut rig, &folder, "note.txt", "text");
+    rig.cx.dispatch_action(ide_gpui::project::filetypes::OverrideFileType);
+    let chooser = rig.ws.read_with(&rig.cx, |w, _| w.chooser().clone());
+    rig.until("the list of types", |cx| chooser.read_with(cx, |c, _| c.is_open()));
+    rig.cx.update(|window, cx| {
+        chooser.update(cx, |c, cx| {
+            c.set_query("Markdown", window, cx);
+            c.pick(window, cx)
+        })
+    });
+    rig.until("Markdown", |cx| view.read_with(cx, |v, _| v.language == "markdown"));
+    let settings = std::fs::read_to_string(folder.join(".openidea/settings.toml")).unwrap();
+    assert!(settings.contains("note.txt") && settings.contains("kept.txt"), "{settings}");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn context_actions_change_a_file_of_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("a.json", "{\n  \"b\": 1,\n  \"a\": 2\n}\n")]);
+    let view = open_at(&mut rig, &folder, "a.json", "\"a\"");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let listed = |cx: &VisualTestContext| {
+        let title = "Sort properties alphabetically";
+        state.read_with(cx, |s, _| s.code_action_menu_state().items.iter().position(|i| i.action.title == title))
+    };
+    rig.cx.simulate_keystrokes("alt-enter");
+    rig.until_clocked("the action", |cx| listed(cx).is_some());
+    for _ in 0..listed(&rig.cx).unwrap() {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.text().to_string()), "{\n  \"a\": 2,\n  \"b\": 1\n}\n");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn inspections_report_on_a_file_of_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("a.html", "<img src=\"a.png\">\n")]);
+    let file = folder.join("a.html");
+    open(&mut rig, &file);
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    rig.until_clocked("the problem", |cx| {
+        intel.read_with(cx, |i, _| i.diagnostics_for(&file).iter().any(|d| d.message.contains("alt")))
+    });
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn the_open_file_of_the_other_machine_goes_along_with_a_message(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    open_at(&mut rig, &folder, "note.txt", "text");
+    let agent = rig.ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    let context = agent.update(&mut rig.cx, |a, cx| {
+        a.display.attach_open_file = true;
+        a.open_file_context(cx)
+    });
+    assert_eq!(context.map(|c| c.path.to_path_buf()), Some(folder.join("note.txt")));
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn data_sources_of_the_other_machine_are_offered(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let sources = "<project><component name=\"DataSourceManagerImpl\"><data-source name=\"Shop\" uuid=\"u-1\">\
+                   <driver-ref>postgresql</driver-ref><jdbc-url>jdbc:postgresql://db.test:5432/shop</jdbc-url>\
+                   </data-source></component></project>";
+    let (machine, _, mut rig) = remote(cx, &[(".idea/dataSources.xml", sources)]);
+    let ws = rig.ws.clone();
+    let database = ws.read_with(&rig.cx, |w, _| w.database_panel());
+    database.update(&mut rig.cx, |d, cx| d.offer_idea_sources(cx));
+    rig.until("the data sources", |cx| {
+        ws.read_with(cx, |w, cx| w.overlay().read(cx).log().iter().any(|e| e.text.contains("Shop")))
+    });
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn an_unlinked_maven_project_joins_those_the_other_machine_has(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let pom = "<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>a</artifactId>\
+               <version>1</version></project>";
+    let kept = "[languages.java.maven]\nunlinkedProjects = [\"kept/pom.xml\"]\n";
+    let (machine, folder, mut rig) = remote(cx, &[("pom.xml", pom), (".openidea/settings.toml", kept)]);
+    let maven = rig.ws.read_with(&rig.cx, |w, _| w.maven().clone());
+    maven.update(&mut rig.cx, |m, cx| m.set_linked(&folder.join("pom.xml"), false, cx));
+    let settings = folder.join(".openidea/settings.toml");
+    rig.until("the setting", |_| std::fs::read_to_string(&settings).unwrap().contains("\"pom.xml\""));
+    let text = std::fs::read_to_string(&settings).unwrap();
+    assert!(text.contains("kept/pom.xml"), "{text}");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn a_switch_of_the_project_is_shown_as_the_other_machine_has_it(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let on = "[languages.typescript]\nwatchProblems = true\n";
+    let (machine, folder, mut rig) = remote(cx, &[(".openidea/settings.toml", on)]);
+    let problems = rig.ws.read_with(&rig.cx, |w, _| w.problems());
+    rig.until("the switch", |cx| problems.read_with(cx, |p, _| p.tsc_watch()));
+    problems.update(&mut rig.cx, |p, cx| p.set_tsc_watch(false, cx));
+    rig.until("the switch to go off", |cx| problems.read_with(cx, |p, _| !p.tsc_watch()));
+    let text = std::fs::read_to_string(folder.join(".openidea/settings.toml")).unwrap();
+    assert!(!text.contains("watchProblems = true"), "{text}");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+#[ignore = "needs python3"]
+fn the_python_console_runs_on_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("pyproject.toml", "[project]\nname = \"repl\"\nversion = \"0\"\n")]);
+    let made =
+        std::process::Command::new("python3").args(["-m", "venv", "--without-pip"]).arg(folder.join(".venv")).status();
+    assert!(made.unwrap().success());
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    rig.cx.dispatch_action(ide_gpui::lang::py::pyconsole::ShowPythonConsole);
+    rig.cx.update(|window, _| window.refresh());
+    let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
+    rig.until("the driver", |cx| {
+        console.read_with(cx, |c, _| c.status == ide_gpui::lang::py::pyconsole::Status::Idle && c.header.is_some())
+    });
+    machine.runtime.shutdown_background();
+}
+
 /// Puts a `wsl.exe` on the `PATH` that runs the commands for the distribution `Test-1.0` on this machine, after a
 /// notice in UTF-16 as the real one prints it. `special` is a shell script that sees the command first.
 fn stand_in_for_wsl(dir: &Path, special: &str) {

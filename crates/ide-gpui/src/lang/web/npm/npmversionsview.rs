@@ -2,8 +2,6 @@
 //! each install root of the project, and the command that fixes a mismatch, run after a confirmation.
 
 use crate::app::locale;
-use crate::lang::web::npm::npminstall;
-use crate::lang::web::npm::npmversions::{self, Command, Report, State};
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::prompt::{Choice, Level, Prompt};
 use crate::ui::theme::{self, metrics};
@@ -12,6 +10,8 @@ use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_buildfiles::npminstall;
+use ide_buildfiles::npmversions::{self, Command, Report, State};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -366,8 +366,8 @@ impl Render for NpmVersions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lang::web::npm::npmversions::Row;
     use core::prelude::v1::test;
+    use ide_buildfiles::npmversions::Row;
 
     fn report(states: &[State], notice: Option<&'static str>) -> Report {
         let rows = states

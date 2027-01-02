@@ -5,11 +5,10 @@ members = ["crates/*"]
 exclude = ["fuzz", "sdk", "plugins", "vendor"]
 
 [workspace.package]
-version = "0.1.56"
+# The version of the app and of everything it ships. Releases take it from here (release.yml, packaging/).
+version = "0.5.0"
 edition = "2024"
-rust-version = "1.96"
 license = "Apache-2.0"
-authors = ["OpenIDEA contributors"]
 
 [workspace.dependencies]
 # internal

@@ -795,7 +795,7 @@ pub fn reapply_saved_overrides_for_containers(local_data_dir: &Path, endpoint: &
         };
         let config = inspected.labels.get("devcontainer.config_file").map(String::as_str).unwrap_or("");
         if let Err(error) = apply_saved_override(local_data_dir, endpoint, Path::new(folder), config, id) {
-            tracing::warn!(%error, container = %id, "failed to re-apply saved dev container resource limits");
+            ide_core::warn_with_output!(error, "cannot apply the saved limits of container {id}");
         }
     }
 }

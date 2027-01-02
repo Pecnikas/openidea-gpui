@@ -150,7 +150,7 @@ pub fn endpoints_for<'a>(endpoints: &'a [Endpoint], method: &str, path: &str) ->
 }
 
 pub async fn definitions(host: &Host, window: &str, target: &Target) -> IdeResult<Vec<Location>> {
-    if !host.project(window)?.is_trusted() {
+    if host.require_trust(window).is_err() {
         return Ok(Vec::new());
     }
     let endpoints = routes::routes_list(host, window).await?;

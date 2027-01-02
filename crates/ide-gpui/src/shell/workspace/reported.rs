@@ -2,6 +2,7 @@
 
 use super::*;
 use ide_core::IdeResult;
+use ide_core::user_file::{self, Kept};
 use ide_workspace::SettingsScope;
 
 impl Workspace {
@@ -13,6 +14,41 @@ impl Workspace {
         }
     }
 }
+
+/// Damaged files that moved aside and no window has told of.
+#[derive(Default)]
+struct KeptFiles(Vec<Kept>);
+
+impl Global for KeptFiles {}
+
+/// From now on a window says which damaged file moved where; for those of before, the first one that opens.
+pub fn watch_kept_files(cx: &mut App) {
+    let (tx, mut rx) = futures::channel::mpsc::unbounded();
+    user_file::on_kept(move |kept| drop(tx.unbounded_send(kept)));
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Some(kept) = futures::StreamExt::next(&mut rx).await {
+            cx.update(|cx| {
+                cx.default_global::<KeptFiles>().0.push(kept);
+                show_kept_files(cx);
+            });
+        }
+    })
+    .detach();
+}
+
+pub(super) fn show_kept_files(cx: &mut App) {
+    let active = cx.active_window();
+    let windows = Workspace::live(cx);
+    let front = windows.iter().find(|(handle, _)| Some(*handle) == active).or(windows.first());
+    let Some(ws) = front.and_then(|(_, ws)| ws.upgrade()) else { return };
+    for kept in std::mem::take(&mut cx.default_global::<KeptFiles>().0) {
+        let (file, aside) = (kept.file.display().to_string(), kept.aside.display().to_string());
+        let text = crate::app::locale::messages(FILE_KEPT, &[("file", &file), ("kept", &aside)]);
+        ws.update(cx, |w, cx| w.notify(Level::Warning, text, cx));
+    }
+}
+
+const FILE_KEPT: &str = "{file} is damaged and could not be loaded. It is kept as {kept}.";
 
 impl Backend {
     /// Lets `task` run to its end and shows its error in `message`, which has an `{error}`.
@@ -35,8 +71,6 @@ impl Backend {
         let (key, value) = (key.into(), value.to_string());
         let task =
             self.call(cx, move |host, w| async move { ops::project::settings_set(&host, &w, scope, key, value) });
-        self.report(SETTING_NOT_SAVED, task, cx);
+        self.report(crate::backend::SETTING_NOT_SAVED, task, cx);
     }
 }
-
-pub(crate) const SETTING_NOT_SAVED: &str = "Cannot save the setting: {error}";

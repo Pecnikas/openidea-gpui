@@ -154,10 +154,8 @@ fn nearest(path: Option<&Path>, asked: bool, root: &Path) -> Option<(PathBuf, Ma
 
 /// The install ended well: the type checkers and External Libraries read the packages again.
 fn packages_changed(backend: &crate::backend::Backend, cx: &mut App) {
-    let task = backend.call_trusted(cx, |host, w| async move {
-        ide_host::ops::sdk::python_packages_changed(&*host.project(&w)?).await;
-        Ok(())
-    });
+    let task = backend
+        .call_trusted(cx, |host, w| async move { ide_host::ops::sdk::sdk_python_packages_changed(&host, &w).await });
     task.detach();
 }
 
@@ -177,8 +175,8 @@ pub fn start(ws: &mut Workspace, path: Option<PathBuf>, cx: &mut Context<Workspa
             Manifest::Node => {
                 let dir = path.parent().unwrap_or(&root).to_path_buf();
                 cx.background_spawn(async move {
-                    let dir = crate::lang::web::npm::npminstall::install_root(&dir, &root);
-                    Some(crate::lang::web::npm::npminstall::install_config(
+                    let dir = ide_buildfiles::npminstall::install_root(&dir, &root);
+                    Some(ide_buildfiles::npminstall::install_config(
                         &dir,
                         ide_core::project_roots::package_manager(&dir),
                     ))

@@ -94,7 +94,7 @@ impl Stale {
                     if found.is_empty() {
                         return Ok(None);
                     }
-                    let root = host.project(&w)?.root.clone();
+                    let root = host.project_root(&w)?;
                     let ignored: Ignored = crate::app::session::ui_load(&data, IGNORED).unwrap_or_default();
                     let ignored = ignored.get(&root);
                     let names: Vec<String> =

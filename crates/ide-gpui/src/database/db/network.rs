@@ -1,5 +1,4 @@
 use super::*;
-use ide_core::IdeError;
 use ide_db::{DbAuth, DbSslMode};
 
 pub(super) struct Form {
@@ -115,7 +114,7 @@ impl DatabasePanel {
         if form.busy {
             return;
         }
-        let mut source = match form.source(cx) {
+        let source = match form.source(cx) {
             Ok(s) => s,
             Err(e) => {
                 form.status = Some(e.to_owned());
@@ -136,57 +135,7 @@ impl DatabasePanel {
         let attempt = self.form_id;
         let generation = self.generation;
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let project = host.project(&w)?;
-            let db = &project.db;
-            if previous.is_none() {
-                let mut taken: Vec<String> = db.sources()?.into_iter().map(|s| s.id).collect();
-                taken.extend(db.skipped_sources().into_iter().map(|s| s.id));
-                source.id = (1..)
-                    .map(|n| format!("network-{n}"))
-                    .find(|id| !taken.contains(id))
-                    .expect("the numbers do not run out");
-            }
-            db.test(&source, Some(secret.clone()), None).await.map_err(|e| {
-                match source.driver == DbDriver::Mongodb && e.kind == ide_core::error::ErrorKind::InvalidInput {
-                    // Says which setting MongoDB can't work with.
-                    true => e,
-                    false => IdeError::invalid("Connection failed. Check the host, credentials and TLS settings."),
-                }
-            })?;
-            if !save {
-                return Ok(None);
-            }
-            let mut sources = db.sources()?;
-            let pos = sources.iter().position(|s| s.id == source.id);
-            if pos.map(|i| &sources[i]) != previous.as_ref() || !std::sync::Arc::ptr_eq(&project, &host.project(&w)?) {
-                return Err(IdeError::invalid("The project or source changed. Reopen the form."));
-            }
-            // A crash or a locked keyring must never reuse a previous host's
-            // password for this endpoint. Publish the source as session-only first.
-            let save_secret = std::mem::take(&mut source.save_password);
-            if let Some(i) = pos {
-                sources[i] = source.clone()
-            } else {
-                sources.push(source.clone())
-            }
-            db.save_sources(sources.clone()).await.map_err(|_| IdeError::invalid("Could not save the data source"))?;
-            db.set_password(&source.id, Some(secret), save_secret)
-                .await
-                .map_err(|_| IdeError::invalid("Could not store the password"))?;
-            let saved = save_secret && db.password_stored_for_session(&source);
-            if saved {
-                sources = db.sources()?;
-                let entry = sources
-                    .iter_mut()
-                    .find(|s| **s == source)
-                    .ok_or_else(|| IdeError::invalid("The source changed. Refresh data sources."))?;
-                entry.save_password = true;
-                db.save_sources(sources.clone())
-                    .await
-                    .map_err(|_| IdeError::invalid("Could not enable saved password"))?;
-            }
-            project.sink.emit(ide_core::IdeEvent::DbSourcesChanged);
-            Ok(Some((sources, source.id, save_secret && !saved)))
+            ops::db::db_check_source(&host, &w, source, previous, secret, save).await
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -200,7 +149,7 @@ impl DatabasePanel {
                 match result {
                     Err(e) => form.status = Some(e.message),
                     Ok(None) => form.status = Some("Connection successful".into()),
-                    Ok(Some((sources, id, session_only))) => {
+                    Ok(Some(ops::db::DbSavedSource { sources, id, session_only })) => {
                         this.form = None;
                         this.sources = sources;
                         this.error = session_only

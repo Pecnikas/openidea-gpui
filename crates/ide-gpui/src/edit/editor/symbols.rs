@@ -45,12 +45,13 @@ impl DocView {
             // One hidden by the filters may be left: what the window would show decides.
             let mut listed = Vec::new();
             if options.skip_single {
-                let project = host.project(&w)?;
+                let root = host.project_root(&w)?;
+                let roots = ops::project::project_roots(&host, &w)?;
                 let class = |l: &ide_core::Location| {
                     found.classified.iter().find(|c| c.location == *l).and_then(|c| c.access.clone())
                 };
                 let places = found.locations.iter().map(|l| (l.path.to_path_buf(), l.range, class(l))).collect();
-                listed = crate::navigate::search::references_in(&host, &project.root, Some(&project.roots()), places);
+                listed = crate::navigate::search::references_in(&host, &root, Some(&roots), places);
             }
             Ok((found, listed))
         });
@@ -434,7 +435,7 @@ impl DocView {
         let (text, offset) = (state.text().clone(), state.cursor());
         let (path, edits) = (self.path.clone(), self.edits);
         let lookup = cx.background_executor().spawn(async move {
-            let found = crate::lang::ruby::rails::targets(&path, &text.to_string(), offset);
+            let found = ide_buildfiles::rails::targets(&path, &text.to_string(), offset);
             let root = path.ancestors().find(|d| d.join("app").is_dir()).map(Path::to_path_buf);
             (path, found, root)
         });
@@ -456,11 +457,11 @@ impl DocView {
 
     fn show_related(
         &mut self,
-        found: Vec<crate::lang::ruby::rails::Target>,
+        found: Vec<ide_buildfiles::rails::Target>,
         root: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let pos = |t: &crate::lang::ruby::rails::Target| t.line.map(|line| Pos { line, col: 0 });
+        let pos = |t: &ide_buildfiles::rails::Target| t.line.map(|line| Pos { line, col: 0 });
         match found.as_slice() {
             [] => self.say(Level::Info, "No related symbols found".into(), cx),
             [one] => self.intel.update(cx, |i, cx| i.open(one.path.clone(), pos(one), cx)),

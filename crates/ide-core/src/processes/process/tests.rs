@@ -759,6 +759,41 @@ fn find_executable_finds_bare_names_on_the_given_path() {
 
 #[cfg(unix)]
 #[test]
+fn only_what_a_process_started_counts_as_started_by_it() {
+    let me = std::process::id();
+    assert!(started_by(me, &[me]));
+    // The shell stays and its child names itself; the second one's parent is gone at once.
+    let mut shell = Command::new("sh")
+        .args(["-c", "sleep 30 & echo $!; wait"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(shell.stdout.take().unwrap()), &mut line).unwrap();
+    let grandchild: u32 = line.trim().parse().unwrap();
+    let out = Command::new("sh").args(["-c", "sleep 30 >/dev/null 2>&1 & echo $!"]).output().unwrap();
+    let orphan: u32 = String::from_utf8(out.stdout).unwrap().trim().parse().unwrap();
+
+    let found = [
+        started_by(shell.id(), &[me]),
+        started_by(grandchild, &[me]),
+        started_by(grandchild, &[1_000_000_000, shell.id()]),
+        started_by(shell.id(), &[grandchild]),
+        started_by(me, &[shell.id()]),
+        started_by(orphan, &[me]),
+        started_by(grandchild, &[]),
+    ];
+    for pid in [grandchild, orphan] {
+        // SAFETY: ends the processes this test started.
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    }
+    shell.wait().unwrap();
+    assert_eq!(found, [true, true, true, false, false, false, false]);
+    assert!(!started_by(i32::MAX as u32, &[me, i32::MAX as u32]), "no process has this id");
+}
+
+#[cfg(unix)]
+#[test]
 fn process_tree_lists_the_child_of_a_shell() {
     let mut cmd = Command::new("sh");
     own_group(&mut cmd).args(["-c", "sleep 5 & wait"]);

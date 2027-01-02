@@ -2,19 +2,18 @@
 //! text has rested, with their fixes in Show Context Actions (Alt+Enter).
 
 use crate::backend::{Backend, BackendEvent};
+use crate::code::analysis::CHECK_DELAY;
 use crate::code::analysis::inspections::{is_on, is_shown, producer_name, profile_of};
+use crate::code::edits::{Carried, CarriedEdits, EditActions, stamp};
 use crate::code::lsp::{Intel, pos_at};
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::{Carried, stamp};
-use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, LanguageId, Severity};
 use ide_language::{Finding, Intention, IntentionStyle};
 use std::ops::Range;
 use std::path::Path;
-use std::time::Duration;
 
-const DELAY: Duration = Duration::from_millis(300);
 /// Not for files with a JSON schema, whose types are checked against that.
 const WITHOUT_SCHEMA: &str = "yaml-incompatible-types";
 /// Not for the sources of tests.
@@ -48,7 +47,7 @@ pub fn install(
         crate::lang::py::pydantic::track(path.to_path_buf(), rule.producer, intel.clone(), cx);
     }
     let fixes = Fixes { view: cx.weak_entity() };
-    state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(std::rc::Rc::new(fixes)));
+    state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(std::rc::Rc::new(CarriedEdits(fixes))));
 }
 
 fn style_of(unit: String, settings: &ide_core::settings::Settings) -> IntentionStyle {
@@ -93,7 +92,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.text_inspections.task = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let asked = this.update(cx, |v, cx| {
             let text = v.text(cx);
@@ -102,7 +101,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
             let may_block =
                 v.language == "rust" && may_block(&crate::exec::targets::slashes(&v.rel_path().to_string_lossy()));
             let task = v.backend.call(cx, move |host, w| async move {
-                let settings = host.project(&w)?.settings.effective();
+                let settings = crate::backend::effective_settings(&host, &w);
                 let (profile, style) = (profile_of(&settings), style_of(unit, &settings));
                 let wanted = |producer: &str| !(may_block && producer.starts_with("rust-blocking"));
                 let syntax = host.syntax();
@@ -187,7 +186,7 @@ fn action(fix: Intention, quick: bool, stamp: u64) -> lsp_types::CodeAction {
     }
 }
 
-impl CodeActionProvider for Fixes {
+impl EditActions for Fixes {
     fn id(&self) -> SharedString {
         "text-inspections".into()
     }
@@ -216,7 +215,7 @@ impl CodeActionProvider for Fixes {
             let Some((backend, language, unit, mut found)) = asked else { return Ok(Vec::new()) };
             let task = cx.update(|cx| {
                 backend.call(cx, move |host, w| async move {
-                    let settings = host.project(&w)?.settings.effective();
+                    let settings = crate::backend::effective_settings(&host, &w);
                     let (profile, style) = (profile_of(&settings), style_of(unit, &settings));
                     let syntax = host.syntax();
                     found.retain(|f| is_on(&profile, f.producer));
@@ -243,18 +242,6 @@ impl CodeActionProvider for Fixes {
             let fixes = task.await.unwrap_or_default();
             Ok(cx.update(|_| fixes.into_iter().map(|(fix, quick)| action(fix, quick, of)).collect()))
         })
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        crate::lang::py::pyintent::perform(state, action, window, cx);
-        Task::ready(Ok(()))
     }
 }
 

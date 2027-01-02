@@ -50,7 +50,7 @@ impl Global for State {}
 
 fn root(draft: &Entity<Draft>, cx: &App) -> Option<std::path::PathBuf> {
     let backend = draft.read(cx).backend().clone();
-    Some(backend.host.project(&backend.window).ok()?.root.clone())
+    backend.host.project_root(&backend.window).ok()
 }
 
 /// Asks `dotnet` about the project, after pinning `pin` when given.

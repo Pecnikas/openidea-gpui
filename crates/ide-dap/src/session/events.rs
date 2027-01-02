@@ -4,7 +4,7 @@ use super::{Session, state_from};
 use crate::manager::DebugManager;
 use crate::model::BreakpointState;
 use crate::session::connection::Incoming;
-use crate::session::debuggee::{DEBUGGEE_EXIT_WAIT, report_stop_exit, wait_for_debuggee};
+use crate::session::debuggee::{DEBUGGEE_EXIT_WAIT, program_named, report_stop_exit, wait_for_debuggee};
 use crate::session::terminal::{report_program_exit, run_in_terminal};
 use ide_core::event::DebugEvent;
 use ide_core::{IdeEvent, TaskId};
@@ -161,9 +161,9 @@ async fn on_event(mgr: &Arc<DebugManager>, s: &Arc<Session>, event: &str, mut bo
         // A core dump's pid is the crashed program's: here it may be any other process.
         "process" | "processid" if !s.core_dump => {
             let pid = int("systemProcessId").or_else(|| int("processId"));
-            // Stop signals this process and what it started.
-            if let Some(pid) = pid.and_then(ide_core::process::signal_target) {
-                s.debuggee_pid.store(pid.into(), Ordering::Release);
+            if let Some(pid) = pid {
+                let local = body.get("isLocalProcess").and_then(Value::as_bool) != Some(false);
+                program_named(s, pid, local);
             }
         }
         "thread" => {

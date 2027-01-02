@@ -703,6 +703,142 @@ fn fs_read_dir_lists_a_granted_directory() {
     assert!(err.contains("fs.read:"), "{err}");
 }
 
+/// `editor.apply-edits-at` changes an open document only at the version the plugin has seen.
+#[test]
+fn versioned_edits_need_the_grant_and_the_current_version() {
+    let f = fixture(Limits::default());
+    f.workspace.open("src/notes.txt", &[]);
+    f.workspace.type_text("src/notes.txt", "typed ");
+    let path = f.project.join("src/notes.txt");
+    let document = || PluginWorkspace::document(&*f.workspace, &path).unwrap();
+    let (version, text) = document();
+    assert!(version > 0);
+    let edit = |path: &str, version: u64| f.run("misbehave", "edit-at", Some(&format!("{path} {version} new ")));
+
+    f.install(&misbehave_pkg());
+    let err = edit("src/notes.txt", version).unwrap_err();
+    assert!(err.contains("editor.write"), "{err}");
+    assert_eq!(document(), (version, text.clone()));
+
+    f.install(&misbehave_with(f._tmp.path(), "misbehave-editor", "editor.write"));
+    for stale in [version - 1, version + 1] {
+        let err = edit("src/notes.txt", stale).unwrap_err();
+        assert!(err.contains("changed"), "version {stale}: {err}");
+        assert_eq!(document(), (version, text.clone()), "version {stale}");
+    }
+    assert!(edit("../secret.txt", 0).is_err());
+    let applied: u64 = edit("src/notes.txt", version).unwrap().unwrap().parse().unwrap();
+    assert!(applied > version);
+    assert_eq!(document(), (applied, format!("new {text}")));
+    // The version before its own edit is as old as any other.
+    assert!(edit("src/notes.txt", version).is_err());
+    assert_eq!(document(), (applied, format!("new {text}")));
+}
+
+/// The choices a plugin's New Project form reads from a server are asked for only while the plugin may reach its host.
+#[test]
+fn a_project_generator_reaches_only_a_host_that_is_granted() {
+    let direct = ide_core::proxy_settings::ProxyMode::None;
+    ide_core::proxy_settings::set_proxy(ide_core::proxy_settings::ProxySettings { mode: direct, ..Default::default() });
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    // Hanging up is enough: the form then shows its fallback.
+    std::thread::spawn(move || {
+        for client in server.incoming() {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            drop(client);
+        }
+    });
+
+    let f = fixture(Limits::default());
+    let pkg = f._tmp.path().join("generator");
+    std::fs::create_dir(&pkg).unwrap();
+    std::fs::write(
+        pkg.join("plugin.toml"),
+        "id = 'net-generator'\nname = 'Generator'\nversion = '1.0.0'\nengines.openidea = '^1.24'\n\
+         [[contributes.projectGenerators]]\npath = 'generator.toml'\n",
+    )
+    .unwrap();
+    std::fs::write(
+        pkg.join("generator.toml"),
+        format!(
+            "id = 'net-generator-demo'\nname = 'Demo'\ngroup = 'Java'\nicon = 'folder'\n\
+             [[steps]]\nlabel = 'Run'\nprogram = 'git'\n\
+             [[remote-fields]]\nid = 'release'\nlabel = 'Release:'\nurl = 'https://127.0.0.1:{port}/a.json'\n\
+             value-key = 'id'\nfallback = ['offline']\n"
+        ),
+    )
+    .unwrap();
+    f.install(&pkg);
+    let requests = || {
+        let before = asked.load(std::sync::atomic::Ordering::SeqCst);
+        let cancel = ide_core::CancellationToken::new();
+        let fields = ide_scaffold::options("net-generator-demo", &Default::default(), &cancel).unwrap();
+        assert_eq!(fields[0].default, "offline");
+        asked.load(std::sync::atomic::Ordering::SeqCst) - before
+    };
+    assert!(requests() > 0, "granted when it was installed");
+    f.host.set_capability("net-generator", "net:127.0.0.1", false).unwrap();
+    assert_eq!(requests(), 0);
+    f.host.set_capability("net-generator", "net:127.0.0.1", true).unwrap();
+    assert!(requests() > 0);
+}
+
+/// The log tab of a plugin's run reads files for the page, outside the sandbox of the plugin itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_log_is_read_only_where_the_plugin_may_read() {
+    use ide_host::plugins::commands::plugin_run_log_tail;
+    let tmp = tempfile::tempdir().unwrap();
+    let base = dunce::canonicalize(tmp.path()).unwrap();
+    let (root, granted) = (base.join("project"), base.join("granted"));
+    for (dir, log) in [(&root, "in the project"), (&granted, "in the granted folder")] {
+        std::fs::create_dir(dir).unwrap();
+        std::fs::write(dir.join("app.log"), log).unwrap();
+    }
+    let secret = base.join("secret.txt");
+    std::fs::write(&secret, "top secret").unwrap();
+    let host = Arc::new(Host::new(HostConfig { local_data_dir: base.join("local"), ..common::host_config(&base) }));
+    host.trust.decide(&root, true, false).unwrap();
+    host.open_project("main", &root).unwrap();
+    let plugins =
+        Arc::new(PluginHost::new(base.join("plugins"), Arc::new(|_: Option<&str>, _| {}), Limits::default()).unwrap());
+    let project_only = plugins.install_from_dir(&misbehave_pkg(), &Consent::all()).unwrap().id;
+    let tail = async |id: &str, path: &Path| {
+        plugin_run_log_tail(&host, &plugins, "main", id.into(), path.to_str().unwrap().into(), 0, None).await
+    };
+
+    let log = tail(&project_only, &root.join("app.log")).await.unwrap();
+    assert_eq!((log.content.as_str(), log.exists), ("in the project", true));
+    assert!(
+        !tail(&project_only, &root.join("later.log")).await.unwrap().exists,
+        "the program may not have made it yet"
+    );
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&secret, root.join("link.log")).unwrap();
+    for refused in [&secret, &root.join("../secret.txt"), &granted.join("app.log"), &root.join("link.log")] {
+        match tail(&project_only, refused).await {
+            Err(error) => assert_eq!(error.kind, ide_core::error::ErrorKind::PermissionDenied, "{error}"),
+            Ok(log) => assert!(cfg!(windows) && !log.exists, "{}: {log:?}", refused.display()),
+        }
+    }
+    assert!(tail("nobody.knows", &root.join("app.log")).await.is_err());
+
+    plugins.uninstall(&project_only).unwrap();
+    let folder_only = misbehave_granted(&base, &granted);
+    let manifest = folder_only.join("plugin.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap().replace("\"project.read\", ", "");
+    std::fs::write(&manifest, text).unwrap();
+    let id = plugins.install_from_dir(&folder_only, &Consent::all()).unwrap().id;
+    assert_eq!(tail(&id, &granted.join("app.log")).await.unwrap().content, "in the granted folder");
+    assert!(!tail(&id, &granted.join("later.log")).await.unwrap().exists);
+    for refused in [&secret, &root.join("app.log")] {
+        assert!(tail(&id, refused).await.is_err(), "{}", refused.display());
+    }
+    host.shutdown().await;
+}
+
 /// `project.write` creates and replaces files under the project root, and never
 /// leaves it, through the real component.
 #[test]
@@ -2387,7 +2523,7 @@ fn idle_instances_are_reclaimed_and_schedules_reactivate() {
     assert_eq!(f.host.instances(), 0);
     let info = f.host.info_of("misbehave").unwrap();
     assert_eq!((info.status, info.stats.reclaims), (PluginStatus::Inactive, 1));
-    assert_eq!(f.command_titles("misbehave").len(), 29, "contributions stay");
+    assert_eq!(f.command_titles("misbehave").len(), 30, "contributions stay");
     assert_eq!(f.run("misbehave", "echo", Some("y")).unwrap().as_deref(), Some("y"));
     assert_eq!(f.host.info_of("misbehave").unwrap().stats.activations, 2);
 

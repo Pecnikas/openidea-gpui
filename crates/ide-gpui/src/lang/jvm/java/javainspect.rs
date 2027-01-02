@@ -3,19 +3,17 @@
 //! nothing until the profile gives them one; their fix is offered all the same.
 
 use crate::backend::Backend;
+use crate::code::analysis::CHECK_DELAY;
 use crate::code::analysis::inspections::{Profile, is_on, producer_id};
+use crate::code::edits::{Carried, EditActions, stamp};
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::{Carried, stamp};
-use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_core::settings::InspectionLevel;
 use ide_core::{Diagnostic, Severity};
 use ide_language::{JavaCheck, JavaCheckOptions, JavaFinding};
 use std::collections::HashSet;
 use std::ops::Range;
-use std::time::Duration;
-
-const DELAY: Duration = Duration::from_millis(300);
 
 /// The producers of the problems, as the inspection profile names them.
 pub const BREAK_LABEL: &str = "java-unnecessary-label-on-break-statement";
@@ -120,7 +118,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.javainspect.task = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let asked = this.update(cx, |v, cx| {
             let text = v.text(cx);
@@ -187,7 +185,7 @@ pub struct Fix {
     pub view: WeakEntity<DocView>,
 }
 
-impl CodeActionProvider for Fix {
+impl EditActions for Fix {
     fn id(&self) -> SharedString {
         "java-inspections".into()
     }
@@ -222,18 +220,6 @@ impl CodeActionProvider for Fix {
             });
             Ok(actions.collect())
         })
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        crate::lang::py::pyintent::perform(state, action, window, cx);
-        Task::ready(Ok(()))
     }
 }
 

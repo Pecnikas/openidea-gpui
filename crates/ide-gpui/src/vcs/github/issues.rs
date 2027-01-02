@@ -8,6 +8,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_github::GhApiRequest;
 use ide_host::{Host, ops};
@@ -226,7 +227,7 @@ async fn issue_page(
     if let Some(n) = query.and_then(issue_number) {
         let found = api(host, w, request(repo, &format!("/issues/{n}"), "GET", None)).await;
         let issue = match found {
-            Err(e) if e.message.contains("404") => None,
+            Err(e) if e.kind == ErrorKind::NotFound => None,
             found => Some(found?).filter(|i| i.get("pull_request").is_none()),
         };
         return Ok((issue.into_iter().collect(), None));

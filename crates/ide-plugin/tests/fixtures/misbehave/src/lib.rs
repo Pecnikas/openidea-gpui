@@ -121,6 +121,19 @@ impl commands::Guest for Misbehave {
                 project.write_file(&arg.unwrap_or_default(), "written inside the project\n").map(|()| None)
             }
 
+            // `editor.apply-edits-at`: arg is "path version text", the text goes to the start.
+            "edit-at" => {
+                let project = ctx.project().ok_or_else(|| failed("no project is open"))?;
+                let arg = arg.unwrap_or_default();
+                let mut parts = arg.splitn(3, ' ');
+                let path = parts.next().unwrap_or_default();
+                let version = parts.next().and_then(|v| v.parse().ok()).ok_or_else(|| failed("no version"))?;
+                let start = types::Position { line: 0, character: 0 };
+                let text = parts.next().unwrap_or_default().to_owned();
+                let edit = types::TextEdit { range: types::Range { start, end: start }, text };
+                openidea::plugin::editor::apply_edits_at(&project, path, version, &[edit]).map(|v| Some(v.to_string()))
+            }
+
             // API 1.3 `process.start`: a program kept running behind a handle.
             "child" => {
                 let cmd = process::Command {

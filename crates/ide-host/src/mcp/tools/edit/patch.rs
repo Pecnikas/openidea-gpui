@@ -398,6 +398,14 @@ fn is_file_start(lines: &[&str], i: usize) -> bool {
         || (l.starts_with("--- ") && lines.get(i + 1).is_some_and(|n| n.starts_with("+++ ")) && l != "--- ")
 }
 
+/// Whether a `---` and a `+++` line are the header of one file: `a/x` and `b/x`, `x` and `x`, or one is `/dev/null`.
+fn names_one_file(old: &str, new: &str) -> bool {
+    let (Some(old), Some(new)) = (old.strip_prefix("--- "), new.strip_prefix("+++ ")) else { return false };
+    let prefixed = old.starts_with("a/") && new.starts_with("b/");
+    let (old, new) = (diff_path(old, "a/"), diff_path(new, "b/"));
+    prefixed || old == new || old.is_none() || new.is_none()
+}
+
 /// `offset` numbers lines in errors (the diff may sit inside `*** Begin Patch`).
 fn parse_unified(lines: &[&str], offset: usize) -> Result<Vec<FileOp>, String> {
     let mut ops = Vec::new();
@@ -488,14 +496,15 @@ fn parse_unified_hunk(lines: &[&str], i: &mut usize, header: &str, n: usize) -> 
     let first = *i;
     while let Some(&line) = lines.get(*i) {
         let done = old_left == 0 && new_left == 0;
-        // `-- x` removed before `++ y` added looks like the header of a file. A header is followed by its hunk, and
-        // the counts tell when the last two lines of this hunk are.
+        // `-- x` removed before `++ y` added looks like the header of a file. A header is followed by its hunk. So are
+        // the last two lines of this one, which the counts tell, unless they are one too high: then the names do.
         let header = is_file_start(lines, *i)
             && !(counts.is_some()
                 && old_left > 0
                 && new_left > 0
                 && line.starts_with("--- ")
-                && ((old_left, new_left) == (1, 1) || !lines.get(*i + 2).is_some_and(|l| l.starts_with("@@"))));
+                && ((old_left, new_left) == (1, 1) && !names_one_file(line, lines[*i + 1])
+                    || !lines.get(*i + 2).is_some_and(|l| l.starts_with("@@"))));
         if line.starts_with("@@") || header {
             break;
         }
