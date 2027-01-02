@@ -16,6 +16,15 @@ pub const UNDO: &str = if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" 
 pub const SELECT_ALL: &str = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
 pub const GO_TO_DECLARATION: &str = if cfg!(target_os = "macos") { "cmd-b" } else { "ctrl-b" };
 
+/// The manifest of a program the debugger stops in. Its own profile wins over `CARGO_PROFILE_DEV_DEBUG=0` and
+/// `CARGO_PROFILE_DEV_STRIP` in the environment of the tests, which save disk and would leave it without debug info.
+pub fn debuggable_manifest(name: &str) -> String {
+    format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [profile.dev.package.{name}]\ndebug = true\nstrip = false\n"
+    )
+}
+
 pub struct Rig {
     pub dir: tempfile::TempDir,
     pub ws: Entity<Workspace>,

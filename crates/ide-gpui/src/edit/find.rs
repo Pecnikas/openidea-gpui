@@ -24,6 +24,10 @@ actions!(find, [FindInFile, ReplaceInFile]);
 
 pub const MAX_COUNT: usize = 9_999;
 const MAX_PAINTED: usize = 2_000;
+/// The pause in typing that starts a search.
+const SEARCH_AFTER: std::time::Duration = std::time::Duration::from_millis(150);
+/// A longer selection (bytes) is not searched for: neither its occurrences nor as the text of the find bar.
+pub(crate) const MAX_SEARCHED_SELECTION: usize = 200;
 
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Options {
@@ -314,7 +318,7 @@ fn search_later(view: &mut DocView, cx: &mut Context<DocView>) {
         (view.find.serial, view.state.read(cx).text().clone(), view.find.opts.clone(), view.decor.rev);
     view.find.seen = Some((rev, opts.clone(), view.find.open));
     view.find.later = Some(cx.spawn(async move |this, cx| {
-        cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
+        cx.background_executor().timer(SEARCH_AFTER).await;
         let found = cx.background_spawn(async move { find_matches(&text.to_string(), &opts) }).await;
         this.update(cx, |view, cx| {
             if view.find.serial == serial {
@@ -404,7 +408,7 @@ pub fn open(view: &mut DocView, replace: bool, window: &mut Window, cx: &mut Con
     let seed = {
         let s = view.state.read(cx);
         let r = s.selected_range();
-        (!r.is_empty() && r.len() <= 200).then(|| s.text().slice(r).to_string())
+        (!r.is_empty() && r.len() <= MAX_SEARCHED_SELECTION).then(|| s.text().slice(r).to_string())
     };
     if let Some(seed) = seed {
         view.find.opts.search = seed;

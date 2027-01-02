@@ -25,7 +25,7 @@ are the backend, one domain each.
 
 ## Build and test
 
-Memory and disk are the limits. rustc needs over 8 GB for the unit tests of `ide-gpui` and 5.5 GB for those of
+Memory and disk are the limits. rustc needs about 11 GB for the unit tests of `ide-gpui` and 5.5 GB for those of
 `ide-host`. One linked test binary is about 1 GB, and there are over 400.
 
 - Build what you need: `cargo check -p <crate>`, then `cargo test -p <crate> --test <file> <name>` or `--lib <name>`.

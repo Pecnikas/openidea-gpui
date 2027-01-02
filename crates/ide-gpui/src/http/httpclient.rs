@@ -1,4 +1,4 @@
-//! HTTP Client (`features/http-client`): a play icon on each request of an `.http` file sends it; the response
+//! HTTP Client: a play icon on each request of an `.http` file sends it; the response
 //! opens in an editor tab with its status, headers and body. The environment (`http-client.env.json`) chosen in
 //! the tab or with Select HTTP Environment fills the `{{variables}}`; the history keeps every exchange that ran no
 //! script. The play icon of a `run` line sends the requests it names, one after the other. What the tab shows can
@@ -596,7 +596,7 @@ impl Render for ResponseView {
                     .gap_1()
                     .child(
                         div()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .text_color(p.fg_secondary)
                             .child(format!("{} {}", exchange.request.method, exchange.request.url)),
                     )
@@ -674,7 +674,7 @@ impl Render for ResponseView {
                             .min_h_0()
                             .flex()
                             .flex_col()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .text_size(metrics::fs_ui())
                             .child(list(self.list.clone(), row).flex_1().min_h_0())
                             .into_any_element()
@@ -688,7 +688,7 @@ impl Render for ResponseView {
                         .px_3()
                         .flex()
                         .flex_col()
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_family())
                         .text_size(metrics::fs_ui())
                         .children(exchange.response.iter().flat_map(|r| r.headers.iter()).map(|(k, v)| {
                             div()
@@ -922,12 +922,11 @@ impl Workspace {
             self.http.subscribed = Some(view.entity_id());
             cx.subscribe(&view, |this, view, event: &ResponseEvent, cx| match event {
                 ResponseEvent::ClearGlobals => {
-                    this.backend()
-                        .call_trusted(cx, |host, w| async move {
-                            host.project(&w)?.http_globals.lock().clear();
-                            Ok(())
-                        })
-                        .detach();
+                    let task = this.backend().call_trusted(cx, |host, w| async move {
+                        host.project(&w)?.http_globals.lock().clear();
+                        Ok(())
+                    });
+                    this.backend().report("Cannot clear the global variables: {error}", task, cx);
                 }
                 ResponseEvent::Rerun => {
                     if let Some(source) = view.read(cx).source.clone() {

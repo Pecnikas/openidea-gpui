@@ -26,7 +26,7 @@ pub struct Outline {
     id: u64,
 }
 
-/// What the web version pins: scopes, not the fields and variables inside them.
+/// What sticks to the top: scopes, not the fields and variables inside them.
 fn scope(kind: SymbolKind) -> bool {
     use SymbolKind::*;
     matches!(

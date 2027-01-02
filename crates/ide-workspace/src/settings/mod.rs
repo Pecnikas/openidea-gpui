@@ -26,7 +26,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use toml_edit::{DocumentMut, Item, Table};
 
-/// The UI languages the frontend ships (`LOCALES` in `src/platform/i18n.ts`).
+/// The UI languages that `appearance.locale` can name.
 pub const UI_LOCALES: &[&str] = &["en", "zh", "zh-TW", "ko", "fr", "pl", "pt", "es", "tr", "ru"];
 
 /// Maps an OS language tag (`tr-TR`, `fr_CA.UTF-8`, `zh-Hant-HK`) to one of [`UI_LOCALES`], English otherwise.
@@ -75,7 +75,7 @@ pub struct SettingsStore {
     members: Mutex<ProjectSettingsReader>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsScope {
     Global,
@@ -83,14 +83,14 @@ pub enum SettingsScope {
 }
 
 /// A value of a settings layer that doesn't deserialize: its key path and serde's message.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct InvalidSetting {
     /// Empty when the entire layer was ignored.
     pub path: Vec<String>,
     pub message: String,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SettingsWarning {
     pub file: ide_core::IpcPath,
     pub scope: SettingsScope,

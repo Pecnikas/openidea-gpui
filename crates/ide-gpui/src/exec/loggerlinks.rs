@@ -32,7 +32,7 @@ static COMMENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/|/
 /// The classes a log line names where `links`, its other links, leave room; not looked up yet.
 pub fn find(text: &str, links: &[Link]) -> Vec<Link> {
     // A stack frame links its file already.
-    if text.len() > 4000 || !LEVEL.is_match(text) || FRAME.is_match(text) {
+    if text.len() > crate::exec::links::MAX_LINE || !LEVEL.is_match(text) || FRAME.is_match(text) {
         return Vec::new();
     }
     let chars = |to: usize| text[..to].chars().count();

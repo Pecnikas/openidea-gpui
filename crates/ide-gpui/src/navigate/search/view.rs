@@ -303,7 +303,7 @@ impl SearchPanel {
         )
     }
 
-    /// The match colour of the web (`--bg-search-match`).
+    /// The colour of a match (`--bg-search-match`).
     pub fn hit_color(cx: &App) -> Hsla {
         crate::ui::theme::palette(cx).search_match
     }

@@ -2,12 +2,11 @@
 
 use ide_core::{IdeError, IdeResult, settings::ExternalDiffSettings};
 use serde::Deserialize;
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// One side of the diff: a file on disk, or text written to a temporary file.
-#[derive(Clone, Debug, Deserialize, Type)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalDiffSide {
     /// A saved file, passed to the tool as it is.

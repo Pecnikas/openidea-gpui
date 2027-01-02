@@ -10,7 +10,6 @@ dunce.workspace = true
 ide-core.workspace = true
 ide-vfs.workspace = true
 serde.workspace = true
-specta.workspace = true
 grep-searcher.workspace = true
 grep-regex.workspace = true
 grep-matcher.workspace = true
