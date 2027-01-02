@@ -276,7 +276,7 @@ impl ConnectWindow {
         self.wait(
             task,
             move |this, result, window, cx| match result {
-                Err(e) if e.message.starts_with("Unknown SSH host key for ") => {
+                Err(e) if e.data == Some(ide_core::error::ErrorData::UnknownSshHostKey) => {
                     this.pending_key = Some((target, action))
                 }
                 Err(e) if ssh::credential_error(&e) => {

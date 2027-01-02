@@ -3,7 +3,7 @@
 //! aware of string literals, quoted identifiers, comments and PostgreSQL dollar
 //! quoting.
 //! MySQL strings take backslash escapes (no `NO_BACKSLASH_ESCAPES`) and double
-//! quotes (no `ANSI_QUOTES`), its defaults; the console's lexer.ts reads them alike.
+//! quotes (no `ANSI_QUOTES`), its defaults.
 //! Routine and trigger bodies, the mysql client's `DELIMITER` and SQL Server's
 //! `GO` end statements where each dialect's own client ends them.
 //! Offsets are UTF-16 code units, like everything on the IPC boundary.

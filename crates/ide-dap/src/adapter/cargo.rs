@@ -6,6 +6,7 @@
 use crate::adapter::find_binary;
 use ide_core::{IdeError, IdeResult};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -61,6 +62,7 @@ pub fn crate_name(program: &Path) -> Option<String> {
 pub async fn build(
     cwd: &Path,
     args: &[String],
+    env: &BTreeMap<String, String>,
     filter: &CargoFilter,
     cancel: &ide_core::CancellationToken,
     on_output: impl Fn(String) + Send + Sync + 'static,
@@ -69,16 +71,8 @@ pub async fn build(
         return Err(IdeError::cancelled());
     }
     let cargo = find_binary("cargo", cwd).ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
-    let mut cmd = tokio::process::Command::new(cargo);
-    cmd.current_dir(cwd);
-    ide_core::process::prepare(cmd.as_std_mut());
-    ide_core::process::own_group(cmd.as_std_mut());
-    cmd.args(args)
-        .arg("--message-format=json-render-diagnostics")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    let mut cmd = command(&cargo, cwd, args, env);
+    cmd.arg("--message-format=json-render-diagnostics");
     on_output(format!("> cargo {}\n", args.join(" ")));
     let mut child = cmd.spawn().map_err(|e| IdeError::unavailable(format!("failed to run cargo: {e}")))?;
     #[cfg(windows)]
@@ -130,6 +124,16 @@ pub async fn build(
     }
 }
 
+/// `env` is the run configuration's own: cargo builds and selects the same as when it runs the configuration.
+fn command(cargo: &Path, cwd: &Path, args: &[String], env: &BTreeMap<String, String>) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(cargo);
+    cmd.current_dir(cwd).envs(env);
+    ide_core::process::prepare(cmd.as_std_mut());
+    ide_core::process::own_group(cmd.as_std_mut());
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    cmd
+}
+
 /// Ends cargo with the compilers and test binaries it started: one left behind keeps the lock of the target folder.
 async fn end_tree(pid: Option<u32>, #[cfg(windows)] job: Option<ide_core::process::Job>) {
     let Some(pid) = pid else { return };
@@ -174,13 +178,16 @@ fn selected(list: &Value) -> Option<Selected> {
         }
         let Some(program) = suite.get("binary-path").and_then(Value::as_str) else { continue };
         let mut args = Vec::new();
-        // All tests need no names. The harness leaves the ignored ones out by itself.
-        let left_out = |t: &Value| !matches(t) && t.pointer("/filter-match/reason") != Some(&"ignored".into());
+        // All tests need no names. The harness leaves the ignored ones out by itself, but not the ordinary ones that
+        // `--run-ignored only` leaves out for the same reason.
+        let ignored = |t: &Value| t.get("ignored").and_then(Value::as_bool) == Some(true);
+        let by_itself = |t: &Value| ignored(t) && t.pointer("/filter-match/reason") == Some(&"ignored".into());
+        let left_out = |t: &Value| !matches(t) && !by_itself(t);
         if tests.values().any(left_out) {
             args.extend(chosen.iter().map(|(name, _)| (*name).clone()));
             args.push("--exact".to_owned());
         }
-        if chosen.iter().any(|(_, t)| t.get("ignored").and_then(Value::as_bool) == Some(true)) {
+        if chosen.iter().any(|(_, t)| ignored(t)) {
             args.push("--include-ignored".to_owned());
         }
         found = Some(Selected { program: program.into(), args, others: Vec::new() });
@@ -192,25 +199,22 @@ fn selected(list: &Value) -> Option<Selected> {
 pub async fn nextest_selection(
     cwd: &Path,
     args: &[String],
+    env: &BTreeMap<String, String>,
     cancel: &ide_core::CancellationToken,
 ) -> IdeResult<Selected> {
     let cargo = find_binary("cargo", cwd).ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
-    nextest_selection_of(&cargo, cwd, args, cancel).await
+    nextest_selection_of(&cargo, cwd, args, env, cancel).await
 }
 
 async fn nextest_selection_of(
     cargo: &Path,
     cwd: &Path,
     args: &[String],
+    env: &BTreeMap<String, String>,
     cancel: &ide_core::CancellationToken,
 ) -> IdeResult<Selected> {
-    let mut cmd = tokio::process::Command::new(cargo);
-    cmd.current_dir(cwd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    cmd.kill_on_drop(true);
-    ide_core::process::prepare(cmd.as_std_mut());
-    ide_core::process::own_group(cmd.as_std_mut());
     let failed = |e: std::io::Error| IdeError::unavailable(format!("failed to run cargo: {e}"));
-    let child = cmd.spawn().map_err(failed)?;
+    let child = command(cargo, cwd, args, env).spawn().map_err(failed)?;
     let pid = child.id();
     #[cfg(windows)]
     let job = pid.and_then(ide_core::process::Job::for_pid);
@@ -294,6 +298,65 @@ mod tests {
         let most = suite("/t/most", json!({ "e": test(false, "matches"), "slow": ignored }));
         assert!(selected(&list(json!({ "app::most": most }))).unwrap().args.is_empty());
     }
+
+    /// What nextest 0.9.155 says of `--run-ignored`: the reason "ignored" stands at every test the option leaves out,
+    /// with `only` at the ordinary ones.
+    #[test]
+    fn run_ignored_decides_which_tests_reach_the_harness() {
+        let yes = |ignored: bool| json!({ "ignored": ignored, "filter-match": { "status": "matches" } });
+        let no = |ignored: bool, reason: &str| {
+            let status = json!({ "status": "mismatch", "reason": reason });
+            json!({ "ignored": ignored, "filter-match": status })
+        };
+        let args = |tests: Value| {
+            let list = json!({ "rust-suites": { "app": { "binary-path": "/t/app", "testcases": tests } } });
+            selected(&list).unwrap().args
+        };
+        let only = args(json!({ "fast": no(false, "ignored"), "slow": yes(true) }));
+        assert_eq!(only, ["slow", "--exact", "--include-ignored"]);
+        assert_eq!(args(json!({ "slow": yes(true) })), ["--include-ignored"], "only, and all tests are ignored ones");
+        assert_eq!(args(json!({ "fast": yes(false), "slow": yes(true) })), ["--include-ignored"], "all");
+        let all = args(json!({ "fast": no(false, "expression"), "slow": yes(true) }));
+        assert_eq!(all, ["slow", "--exact", "--include-ignored"], "all, with a filter");
+        assert!(args(json!({ "fast": yes(false), "slow": no(true, "ignored") })).is_empty(), "default");
+        let default =
+            args(json!({ "fast": yes(false), "other": no(false, "expression"), "slow": no(true, "ignored") }));
+        assert_eq!(default, ["fast", "--exact"], "default, with a filter");
+    }
+
+    #[tokio::test]
+    async fn the_build_gets_the_environment_of_the_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\n").unwrap();
+        let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
+        std::fs::write(dir.path().join("Cargo.toml"), manifest).unwrap();
+        let target = dir.path().join("elsewhere");
+        let env = BTreeMap::from([("CARGO_TARGET_DIR".to_owned(), target.to_string_lossy().into_owned())]);
+        let (args, filter) = (["build".to_owned()], CargoFilter::default());
+        let program = build(dir.path(), &args, &env, &filter, &Default::default(), |_| {}).await.unwrap();
+        assert!(program.starts_with(&target), "{program:?}");
+    }
+
+    /// The default filter of a nextest profile, which `NEXTEST_PROFILE` names.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nextest_lists_with_the_environment_of_the_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        let cargo = dir.path().join("cargo");
+        let list = |test: &str| {
+            let tests = json!({ test: { "ignored": false, "filter-match": { "status": "matches" } },
+                "left out": { "ignored": false, "filter-match": { "status": "mismatch", "reason": "default-filter" } } });
+            json!({ "rust-suites": { "app": { "binary-path": "/t/app", "testcases": tests } } })
+        };
+        std::fs::write(dir.path().join("ci"), list("of_ci").to_string()).unwrap();
+        std::fs::write(dir.path().join("default"), list("of_default").to_string()).unwrap();
+        ide_core::script::write_executable_script(&cargo, "#!/bin/sh\ncat \"${NEXTEST_PROFILE:-default}\"\n");
+        let env = BTreeMap::from([("NEXTEST_PROFILE".to_owned(), "ci".to_owned())]);
+        let found = nextest_selection_of(&cargo, dir.path(), &[], &env, &Default::default()).await.unwrap();
+        assert_eq!(found.args, ["of_ci", "--exact"]);
+    }
+
     /// As cargo starts rustc or nextest a test binary that hangs.
     #[cfg(unix)]
     #[tokio::test]
@@ -310,7 +373,8 @@ mod tests {
             }
             cancel.cancel();
         };
-        let (answer, ()) = tokio::join!(nextest_selection_of(&cargo, dir.path(), &[], &cancel), stop);
+        let env = BTreeMap::new();
+        let (answer, ()) = tokio::join!(nextest_selection_of(&cargo, dir.path(), &[], &env, &cancel), stop);
         assert_eq!(answer.unwrap_err().kind, ide_core::error::ErrorKind::Cancelled);
         let pid: libc::pid_t = std::fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
