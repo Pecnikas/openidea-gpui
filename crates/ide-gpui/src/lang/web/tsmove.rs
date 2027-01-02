@@ -1,5 +1,5 @@
 //! Refactor › Move › Move to File of vtsls: the command needs a target, chosen from tsserver's
-//! suggestions and the project's other files of the same language (`typescriptCommands.ts`).
+//! suggestions and the project's other files of the same language.
 
 use crate::code::lsp::{Provider, Slot};
 use crate::ui::chooser::{Item, Picked};

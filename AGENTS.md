@@ -25,10 +25,13 @@ are the backend, one domain each.
 
 ## Build and test
 
-Memory and disk are the limits. rustc needs over 8 GB for the unit tests of `ide-gpui` and 5.5 GB for those of
-`ide-host`. One linked test binary is about 1 GB, and there are over 400.
+Memory and disk are the limits. rustc needs about 11 GB for the unit tests of `ide-gpui` and 5.5 GB for those of
+`ide-host`. One linked test binary is about 1 GB, and there are about 200.
 
 - Build what you need: `cargo check -p <crate>`, then `cargo test -p <crate> --test <file> <name>` or `--lib <name>`.
+- The tests of `ide-gpui` and `ide-host` are one binary for each folder of `tests/`, and a file is a module of it:
+  `cargo nextest run -p <crate> --test <folder> <file>::<name>`. Always with nextest, which gives each test a process:
+  under `cargo test` they change each other's environment. `.github/scripts/install-nextest.sh` installs it.
 - No `--workspace` tests with less than 32 GB of memory or 400 GB of free disk. Test the crates you touched and those
   that use what you changed.
 - With 16 GB: `-j1` for `ide-gpui --lib`, `-j2` for `ide-host`, and one heavy build at a time.

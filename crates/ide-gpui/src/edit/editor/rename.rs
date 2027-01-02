@@ -1,0 +1,201 @@
+//! Rename at the caret, and the refactorings of the host that touch an open document.
+
+use super::*;
+
+impl DocView {
+    /// Enter and Tab finish a rename in place, Escape and undo cancel it; other keys are not touched.
+    pub(super) fn rename_key(&mut self, commit: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.rename.is_none() {
+            return;
+        }
+        if commit {
+            crate::code::refactor::rename::commit(self, window, cx)
+        } else {
+            crate::code::refactor::rename::cancel(self, window, cx)
+        }
+        cx.stop_propagation();
+    }
+
+    pub fn rename_active(&self) -> bool {
+        self.rename.is_some()
+    }
+
+    /// Copy Reference: the key path at the caret in YAML and JSON (`jobs.build.steps[0].uses`); elsewhere
+    /// the path from the project root and the caret's line, as `src/main.rs:12`.
+    pub(crate) fn reference(&self, cx: &App) -> String {
+        let state = self.state.read(cx);
+        let pos = lsp::pos_at(state.text(), state.cursor());
+        let text = state.text().to_string();
+        let host = &self.backend.host;
+        if let Ok(Some(path)) = ide_host::ops::yaml::key_path(host, &self.backend.window, self.doc, &text, pos) {
+            return path;
+        }
+        let json = self.json_path(cx).map(|path| crate::lang::json::jsonpath::reference(&path));
+        json.filter(|path| !path.is_empty()).unwrap_or_else(|| self.path_with_line(false, cx))
+    }
+
+    pub(crate) fn rename_dialog(&mut self, initial: String, window: &mut Window, cx: &mut Context<Self>) {
+        let (view, old) = (cx.entity(), self.word(cx));
+        if old.is_empty() || self.read_only {
+            return;
+        }
+        let prompt = Prompt {
+            title: crate::app::locale::message("Rename {name}", "name", &old),
+            body: "Every reference is renamed.".into(),
+            input: Some(initial),
+            choices: vec![
+                Choice::new("Rename", move |name, window, cx| {
+                    let Some(name) = name.filter(|n| !n.is_empty() && *n != old) else { return };
+                    view.update(cx, |this, cx| this.apply_rename(name, None, window, cx));
+                })
+                .primary(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    pub(crate) fn apply_rename(
+        &mut self,
+        name: String,
+        at: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let python = self.language == "python";
+        let scripts = crate::lang::web::jschain::has_scripts(&self.language) || self.language == "html";
+        let new_name = name.clone();
+        self.ask_at(
+            at,
+            move |host, w, id, doc, pos| async move {
+                use crate::lang::py::python::FixtureRename;
+                let fixture = match python {
+                    true => crate::lang::py::python::rename_fixture(&host, &w, id, doc, pos, name.clone()).await?,
+                    false => None,
+                };
+                let (edit, note) = match fixture {
+                    Some(FixtureRename::Refused(why)) => return Ok(Renaming::Refused(why)),
+                    Some(FixtureRename::Edit(edit, note)) => (edit, note.map(|n| format!("; {n}"))),
+                    None => {
+                        let renamed = ide_host::ops::lsp::lsp_rename(&host, &w, id, doc, pos, name).await?;
+                        let incomplete = renamed.incomplete.is_some();
+                        // A shorthand property can stand for another name than the one that is renamed.
+                        if !renamed.edit.files.is_empty() && (incomplete || (renamed.preview && scripts)) {
+                            let project = host.project(&w)?;
+                            let read = |path: &std::path::Path| project.text_of(path).ok();
+                            let review = crate::code::refactor::renamepreview::Review::new(
+                                renamed.edit,
+                                incomplete,
+                                &project.root,
+                                read,
+                            );
+                            return Ok(Renaming::Review(review));
+                        }
+                        let note = incomplete.then(|| "; some usages could not be checked".to_owned());
+                        (renamed.edit, note)
+                    }
+                };
+                let files = edit.files.len();
+                ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await?;
+                Ok(Renaming::Done(files, note))
+            },
+            move |this, done, window, cx| match done {
+                Renaming::Review(review) => {
+                    let view = cx.entity();
+                    // The preview reads the workspace, which may be asking for this rename.
+                    window.defer(cx, move |window, cx| {
+                        crate::code::refactor::renamepreview::open(view, &new_name, review, window, cx)
+                    });
+                }
+                Renaming::Done(files, note) => {
+                    let note = note.unwrap_or_default();
+                    this.say(
+                        Level::Info,
+                        format!("Renamed in {files} file(s); open files without unsaved changes were saved{note}"),
+                        cx,
+                    )
+                }
+                Renaming::Refused(why) => this.say(Level::Error, why, cx),
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// Remembers the refactoring that just changed this file, and follows the host when it undoes or redoes it.
+    pub(super) fn refactoring_event(&mut self, event: &BackendEvent, cx: &mut Context<Self>) {
+        match event {
+            BackendEvent::Ide(IdeEvent::WorkspaceEditApplied { id, paths, changed, .. })
+                if paths.iter().any(|p| p.0 == self.path) =>
+            {
+                let touched = changed.as_ref().is_none_or(|c| c.contains(&self.doc));
+                self.refactor = Some(Refactor {
+                    id: *id,
+                    hash: recovery::hash(&self.text(cx)),
+                    undone: false,
+                    file_move: false,
+                    touched,
+                });
+            }
+            BackendEvent::Refactored { id, redo, file_move, result }
+                if self.refactor.is_some_and(|r| r.id == *id && r.file_move == *file_move) =>
+            {
+                self.host_undo = false;
+                self.state.update(cx, |s, _| s.set_history_paused(false));
+                match result {
+                    Ok(_) => {
+                        if self.refactor.is_some_and(|r| r.touched) {
+                            self.state.update(cx, |s, _| s.skip_history_step(*redo));
+                        }
+                        self.refactor = self.refactor.filter(|r| !r.file_move).map(|r| Refactor {
+                            hash: recovery::hash(&self.text(cx)),
+                            undone: !*redo,
+                            ..r
+                        });
+                    }
+                    Err(e) => {
+                        self.refactor = None;
+                        self.say(Level::Error, e.to_string(), cx);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// cmd-Z and cmd-shift-Z right after a refactoring go to the host, which reverts or reapplies every file at once.
+    pub(super) fn history_key(&mut self, redo: bool, cx: &mut Context<Self>) {
+        let Some(r) = self.refactor else { return };
+        if r.undone != redo || r.hash != recovery::hash(&self.text(cx)) {
+            return;
+        }
+        cx.stop_propagation();
+        cx.emit(DocEvent::Refactoring { id: r.id, redo, file_move: r.file_move });
+    }
+
+    /// The Project tree moved this file, or updated its references, as file move `id`: undo goes to the host while the
+    /// text is still what the move left.
+    pub fn remember_file_move(&mut self, id: u32, cx: &mut Context<Self>) {
+        self.refactor =
+            Some(Refactor { id, hash: recovery::hash(&self.text(cx)), undone: false, file_move: true, touched: true });
+    }
+
+    /// Refactoring `id` moved this file here, or its undo moved it back: the host takes that back or repeats it.
+    pub(super) fn remember_refactoring(&mut self, id: u32, undone: bool, cx: &mut Context<Self>) {
+        self.refactor =
+            Some(Refactor { id, hash: recovery::hash(&self.text(cx)), undone, file_move: false, touched: false });
+    }
+
+    /// The text is still what a refactoring left, so the next undo goes to the host.
+    pub fn refactoring(&self) -> bool {
+        self.refactor.is_some_and(|r| !r.undone)
+    }
+
+    /// Edits that come from the host while a refactoring is undone stay out of the history.
+    pub(super) fn pause_for(&mut self, id: u32, file_move: bool, cx: &mut Context<Self>) {
+        if self.refactor.is_some_and(|r| r.id == id && r.file_move == file_move) {
+            self.host_undo = true;
+            self.state.update(cx, |s, _| s.set_history_paused(true));
+        }
+    }
+}

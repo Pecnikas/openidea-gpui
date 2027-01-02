@@ -2,8 +2,7 @@
 //!
 //! A `Ui` extension point validates a declaration completely in Rust and
 //! commits it as JSON into the [`UiStore`]; the client receives the store's
-//! snapshot and projects each item onto an existing `register*` function
-//! (`defineUiPoint` in `src/features/plugins/projection.ts`). Large payloads
+//! snapshot and projects each item onto its place in the window. Large payloads
 //! (icon SVGs) go into the store's assets and are fetched on demand.
 
 use crate::capability::Capability;
@@ -11,14 +10,13 @@ use crate::index::ContributionIndex;
 use crate::point::{Disposable, ExtensionPoint, Package, Placement, Prepared};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// One projected declaration.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiContribution {
     pub plugin_id: String,
@@ -27,7 +25,6 @@ pub struct UiContribution {
     /// Stable within (plugin, point): the client keys its registrations on it.
     pub key: String,
     /// The validated declaration, shaped by the point.
-    #[specta(type = specta_typescript::Unknown)]
     pub decl: serde_json::Value,
 }
 

@@ -2,11 +2,10 @@
 //! (one JSON object per line).
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
 /// Whether docker can be used, and why not.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum DockerAvailability {
     Ready {
@@ -21,7 +20,7 @@ pub enum DockerAvailability {
     DaemonDown { message: String, context: Option<String> },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerContainer {
     pub id: String,
@@ -58,7 +57,7 @@ impl DockerContainer {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerImage {
     pub id: String,
@@ -82,7 +81,7 @@ impl DockerImage {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerVolume {
     pub name: String,
@@ -95,7 +94,7 @@ pub struct DockerVolume {
     pub labels: BTreeMap<String, String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerNetwork {
     pub id: String,
@@ -114,7 +113,7 @@ pub struct DockerNetwork {
 }
 
 /// One layer in `docker image history --no-trunc --format '{{json .}}'`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerImageLayer {
     pub id: String,
@@ -126,7 +125,7 @@ pub struct DockerImageLayer {
 }
 
 /// Process table returned by `docker top <container>`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerProcessList {
     pub titles: Vec<String>,
@@ -134,7 +133,7 @@ pub struct DockerProcessList {
 }
 
 /// Live resource metrics returned by `docker stats --no-stream --no-trunc --format '{{json .}}'`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerContainerStats {
     pub cpu_perc: String,
@@ -146,7 +145,7 @@ pub struct DockerContainerStats {
 }
 
 /// CPU and memory capacity of the Docker daemon / VM (`docker info`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerHostResources {
     pub cpus: Option<u32>,
@@ -155,7 +154,7 @@ pub struct DockerHostResources {
 }
 
 /// Effective cgroup resource limits on a Docker container (`HostConfig`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerContainerLimits {
     /// CPU core limit (`NanoCpus / 1e9`, else `CpuQuota / CpuPeriod`), `None` if unlimited.
@@ -172,7 +171,7 @@ pub struct DockerContainerLimits {
 /// Docker cannot remove an existing CPU or memory limit on a running container (sending `0`
 /// succeeds as a no-op and leaves the previous cap applied), so non-positive values are ignored.
 /// Removing a limit requires recreating the container.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerContainerUpdate {
     pub cpus: Option<f64>,
@@ -190,7 +189,7 @@ impl DockerContainerUpdate {
 }
 
 /// Exit / OOM state of a Docker container (`State`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerContainerOomState {
     /// A stopped container whose `State.OOMKilled` flag is set.
@@ -204,7 +203,7 @@ pub struct DockerContainerOomState {
 }
 
 /// Limits, OOM state and labels extracted from `docker inspect <container>`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerContainerResourceInspect {
     pub limits: DockerContainerLimits,
@@ -213,7 +212,7 @@ pub struct DockerContainerResourceInspect {
 }
 
 /// Everything the Services tree shows, fetched in one go.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerSnapshot {
     pub availability: DockerAvailability,
@@ -231,7 +230,7 @@ pub struct DockerSnapshot {
 }
 
 /// One relevant `docker events` entry.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerEvent {
     /// `container`, `image`, `volume`, `network`.
@@ -242,7 +241,7 @@ pub struct DockerEvent {
 }
 
 /// A line of `docker logs` output.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerLogLine {
     pub stderr: bool,

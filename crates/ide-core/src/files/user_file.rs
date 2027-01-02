@@ -74,6 +74,17 @@ mod tests {
     }
 
     #[test]
+    fn a_file_cut_anywhere_is_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("lists.json");
+        let whole = r#"{"é": [1, 23], "b": [], "c\n": [4]}"#;
+        for end in 0..whole.len() {
+            std::fs::write(&file, &whole.as_bytes()[..end]).unwrap();
+            assert!(read_json::<Lists>(&file).is_err(), "cut at {end}");
+        }
+    }
+
+    #[test]
     fn a_file_that_cannot_be_read_stays() {
         let dir = tempfile::tempdir().unwrap();
         // A folder cannot be read as a file, for any user.

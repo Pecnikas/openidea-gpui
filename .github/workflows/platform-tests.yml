@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: "Only these, e.g. ide-gpui:ontype ide-sdk:lib (package:test file, or lib); empty: everything"
+        description: "Only these, e.g. ide-gpui:editing ide-sdk:lib (package:test binary, or lib); empty: everything"
         default: ""
       repeat:
         description: "How often each of the targets runs"
@@ -177,7 +177,10 @@ jobs:
           {
             echo "### ${{ matrix.name }}: ${{ job.status }}"
             echo '```'
-            grep -E '^test .* \.\.\. FAILED$|^::error::failed' "$LOG" || echo "no failed test"
+            # libtest's lines, those of cargo-test-each.sh, and nextest's for a last try, without their colours and times.
+            LC_ALL=C sed $'s/\x1b\\[[0-9;]*m//g; s/\r$//' "$LOG" \
+              | grep -aE '^test .* \.\.\. FAILED$|^::error::failed|^ +(TRY [2-9] |FLKY-)?(FAIL|FL|TMT|TIMEOUT|ABRT|ABORT|SIG[A-Z0-9]+|LEAK-FAIL|FL\+LK)( [0-9/]+)? +\[' \
+              | LC_ALL=C sed -E 's/^ +//; s/\[[^]]*\] +(\([^)]*\) +)?//' | sort -u | grep . || echo "no failed test"
             echo "last target started: $(grep '^::group::' "$LOG" | tail -1)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

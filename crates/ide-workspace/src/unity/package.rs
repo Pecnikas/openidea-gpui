@@ -5,7 +5,6 @@ use ide_text::Document;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use specta::Type;
 use std::collections::HashMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -19,7 +18,7 @@ const VERSION: Version = Version::new(1, 1, 0);
 const BRANCH: &str = "stable";
 const SIZE_LIMIT: u64 = 4 * 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UnityPackage {
     /// Also when the project takes it from a folder, a fork or an untagged revision.

@@ -1,4 +1,4 @@
-//! Rename in place (`editor/lsp/inplaceRename.ts`, `rename.ts`): the name is edited in the editor, its other occurrences
+//! Rename in place: the name is edited in the editor, its other occurrences
 //! in the file follow as you type. Enter or Tab (or leaving the name) renames through the language server, Escape puts
 //! the old name back, shift-F6 again opens the dialog. The live edits stay out of the undo history and the old text is
 //! put back before the server renames, so the project-wide rename is one undoable edit computed against the original text.

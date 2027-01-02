@@ -1366,7 +1366,7 @@ pub async fn lsp_resolve_library_source(
 }
 
 /// A library source as the Java server shows it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibrarySourceDocument {
     /// A path, or a `jdt://` URI.
@@ -3449,7 +3449,7 @@ pub async fn lsp_execute_code_action(
 
 /// Commands of this module the remote server answers.
 /// Versioned plugin visuals, refreshed after the editor synchronizes its buffer.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginLanguageVisuals {
     pub version: u64,
@@ -3518,7 +3518,7 @@ pub async fn plugin_language_visuals(host: &Host, window: &str, doc: DocId) -> I
 }
 /// The gutter actions of plugin language visuals alone: asking again for the plugins that were
 /// too late leaves the document's injections, colors and hover actions as they are.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginGutterActions {
     pub actions: Vec<(String, ide_plugin::language_features::GutterAction)>,

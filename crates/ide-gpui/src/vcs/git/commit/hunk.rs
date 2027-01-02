@@ -101,13 +101,14 @@ impl Git {
             panel.map_or((false, true), |p| p.read_with(cx, |p, _| (p.sign_off(), p.runs_hooks())));
         let (text, path) = (message.clone(), shown.path.clone());
         let id = RequestId::next();
-        let hooks = crate::vcs::git::HookOutput::default();
-        let printed = hooks.channel();
+        // No merge is being concluded here (see `commit`): only hooks have something to say.
+        let notes = crate::vcs::git::CommitNotes::default();
+        let on_note = notes.channel();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            commit(&host, &w, &roots, root, shown, message, sign_off, run_hooks, id, printed).await
+            commit(&host, &w, &roots, root, shown, message, sign_off, run_hooks, id, on_note).await
         });
         self.exec("Committing\u{2026}", task, cx, move |this, lost, cx| {
-            this.hook_output = hooks.take();
+            this.hook_output = notes.printed();
             this.remember(text);
             this.log_wanted.then(|| this.reload_log(cx));
             this.before_commit = vec![path];
@@ -134,7 +135,7 @@ async fn commit(
     sign_off: bool,
     run_hooks: bool,
     request: RequestId,
-    on_output: Channel<String>,
+    on_note: Channel<ide_vcs::CommitNote>,
 ) -> IdeResult<Option<String>> {
     let ShownHunk { path, hunk, new_text } = shown;
     if crate::backend::effective_settings(host, w).vcs.git.staging_area {
@@ -194,7 +195,7 @@ async fn commit(
         exclude: vec![IpcPath(root.clone())],
         ..Default::default()
     };
-    vcs::vcs_commit(host, w, Some(root), message, options, request, on_output).await?;
+    vcs::vcs_commit(host, w, Some(root), message, options, request, on_note).await?;
     let Some(restore) = restore else { return Ok(None) };
     let put_back = async {
         let entry = vcs::vcs_staged_text(host, w, path.clone()).await?.filter(|e| lf(&e.text) == selected);

@@ -5,7 +5,6 @@ mod client;
 use ide_core::{IdeError, IdeResult};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashSet};
 use std::net::{Ipv4Addr, Ipv6Addr};
 
@@ -19,7 +18,7 @@ pub trait SecretStore: Send + Sync {
     fn keys(&self, prefix: &str) -> Vec<String>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AiProtocol {
     Responses,
@@ -29,7 +28,7 @@ pub enum AiProtocol {
     Gemini,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiModel {
     pub id: String,
@@ -37,7 +36,7 @@ pub struct AiModel {
     pub enabled: bool,
 }
 
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiService {
     pub id: String,
@@ -56,7 +55,7 @@ pub struct AiService {
     pub has_key: bool,
 }
 
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiSelection {
     pub service_id: String,
@@ -66,7 +65,7 @@ pub struct AiSelection {
     pub overrides: BTreeMap<String, String>,
 }
 
-#[derive(Default, Serialize, Deserialize, Type)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiCatalog {
     pub revision: String,

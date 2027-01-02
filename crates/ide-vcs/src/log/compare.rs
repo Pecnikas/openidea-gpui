@@ -4,10 +4,9 @@ use crate::model::status::ChangeKind;
 use crate::{Repos, cli};
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompareScope {
     pub repositories: Vec<IpcPath>,
@@ -16,7 +15,7 @@ pub struct CompareScope {
     pub single_file: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkingTreeChange {
     pub path: String,
@@ -26,7 +25,7 @@ pub struct WorkingTreeChange {
     pub removed: u32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryComparison {
     pub root: IpcPath,
@@ -39,7 +38,7 @@ pub struct RepositoryComparison {
     pub missing_revision: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompareResult {
     pub repositories: Vec<RepositoryComparison>,
