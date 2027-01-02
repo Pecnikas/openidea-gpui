@@ -382,17 +382,22 @@ impl Git {
                 this.log_wanted.then(|| this.reload_log(cx));
             }
             if let Some(stopped) = commits.stopped {
-                return this.fail(this.stopped_commit_text(amend, &commits.made, &stopped), cx);
+                let mut text = this.stopped_commit_text(amend, &commits.made, &stopped);
+                if !commits.local_changes.is_empty() {
+                    text = format!("{text}\n\n{}", commits.local_changes);
+                }
+                return this.fail(text, cx);
             }
             this.before_commit = this.changes.iter().map(|c| c.path.0.clone()).collect();
             cx.emit(GitEvent::Committed);
-            if !commits.not_back.is_empty() {
-                let title =
-                    crate::app::locale::text("Committed, but the local changes put aside for the merge are not back");
-                this.fail(format!("{title}\n\n{}", commits.not_back), cx);
+            if !commits.local_changes.is_empty() {
+                this.fail(commits.local_changes, cx);
             }
             if push {
+                // An operation clears the text of the one before; this one still says where the changes are.
+                let kept = std::mem::take(&mut this.output);
                 this.push_committed(commits.made, cx);
+                this.output = kept;
             }
         });
         self.committing = Some((id, stopped));
@@ -493,8 +498,8 @@ pub(in crate::vcs::git) struct Commits {
     stopped: Option<StoppedCommit>,
     /// What the hooks of the commits printed.
     printed: String,
-    /// See [`CommitNotes::not_back`].
-    not_back: String,
+    /// See [`CommitNotes::local_changes`].
+    local_changes: String,
 }
 
 /// Collects what successful commits have to say.
@@ -516,15 +521,23 @@ impl CommitNotes {
     pub(in crate::vcs::git) fn printed(&self) -> String {
         self.texts(|note| match note {
             ide_vcs::CommitNote::Hooks(text) => Some(ide_core::output_encoding::strip_ansi(text).trim_end().to_owned()),
-            ide_vcs::CommitNote::ChangesNotBack(_) => None,
+            ide_vcs::CommitNote::ChangesNotBack(_) | ide_vcs::CommitNote::ChangesInConflict(_) => None,
         })
     }
 
-    /// Why local changes put aside for a merge are not back; empty when they are.
-    pub(in crate::vcs::git) fn not_back(&self) -> String {
-        self.texts(|note| match note {
-            ide_vcs::CommitNote::ChangesNotBack(why) => Some(why.clone()),
-            ide_vcs::CommitNote::Hooks(_) => None,
+    /// What to know of the local changes put aside for a merge; empty when they are back as they were.
+    pub(in crate::vcs::git) fn local_changes(&self) -> String {
+        self.texts(|note| {
+            let (title, text) = match note {
+                ide_vcs::CommitNote::ChangesNotBack(why) => {
+                    ("Committed, but the local changes put aside for the merge are not back", why)
+                }
+                ide_vcs::CommitNote::ChangesInConflict(copy) => {
+                    ("Committed, and the local changes put aside for the merge are back with conflicts", copy)
+                }
+                ide_vcs::CommitNote::Hooks(_) => return None,
+            };
+            Some(format!("{}\n\n{text}", crate::app::locale::text(title)))
         })
     }
 }
@@ -617,7 +630,12 @@ async fn commit_planned(
     for (i, (root, options)) in planned.into_iter().enumerate() {
         if roots.len() > 1 && stop.is_cancelled() {
             let stopped = StoppedCommit { at: Vec::new(), rest: rest(i), error: ide_core::IdeError::cancelled() };
-            return Ok(Commits { made, stopped: Some(stopped), printed: notes.printed(), not_back: notes.not_back() });
+            return Ok(Commits {
+                made,
+                stopped: Some(stopped),
+                printed: notes.printed(),
+                local_changes: notes.local_changes(),
+            });
         }
         let commit = vcs::vcs_commit(host, w, root.clone(), message.clone(), options, request, notes.channel());
         if let Err(error) = commit.await {
@@ -625,11 +643,16 @@ async fn commit_planned(
                 return Err(error);
             }
             let stopped = StoppedCommit { at: root.into_iter().collect(), rest: rest(i + 1), error };
-            return Ok(Commits { made, stopped: Some(stopped), printed: notes.printed(), not_back: notes.not_back() });
+            return Ok(Commits {
+                made,
+                stopped: Some(stopped),
+                printed: notes.printed(),
+                local_changes: notes.local_changes(),
+            });
         }
         made.push(root);
     }
-    Ok(Commits { made, stopped: None, printed: notes.printed(), not_back: notes.not_back() })
+    Ok(Commits { made, stopped: None, printed: notes.printed(), local_changes: notes.local_changes() })
 }
 
 /// The commit of each repository that has something to commit, submodules before their parents.
