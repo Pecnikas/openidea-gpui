@@ -133,6 +133,19 @@ impl PersistedState {
         }
         !self.disabled.contains(id)
     }
+
+    /// Adds what `stored` says and this state does not.
+    fn add(&mut self, stored: Self) {
+        self.disabled.extend(stored.disabled);
+        for (project, overrides) in stored.project_overrides {
+            let own = self.project_overrides.entry(project).or_default();
+            for (id, enabled) in overrides {
+                own.entry(id).or_insert(enabled);
+            }
+        }
+        self.theme = self.theme.take().or(stored.theme);
+        self.market_url = self.market_url.take().or(stored.market_url);
+    }
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -477,6 +490,8 @@ pub struct PluginHost {
     ledger: Arc<Mutex<Ledger>>,
     plugins: Arc<RwLock<BTreeMap<String, Arc<LoadedPlugin>>>>,
     state: Arc<Mutex<PersistedState>>,
+    /// The file of `state` was there at the start and could not be read.
+    state_unread: AtomicBool,
     /// What every plugin's [`api::PluginApi`] shares: sink, registry,
     /// workspace, status items, tasks, subscriptions.
     shared: Arc<api::Shared>,
@@ -555,10 +570,13 @@ impl PluginHost {
     pub fn new(plugins_dir: PathBuf, sink: Arc<dyn PluginEventSink>, limits: Limits) -> IdeResult<Self> {
         std::fs::create_dir_all(&plugins_dir)?;
         install::recover(&plugins_dir);
-        let state = std::fs::read_to_string(plugins_dir.join(STATE_FILE))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let state = ide_core::user_file::read_json::<PersistedState>(&plugins_dir.join(STATE_FILE));
+        let state_unread = AtomicBool::new(state.is_err());
+        let state = state.unwrap_or_else(|e| {
+            tracing::warn!("plugin state: {}", e.message);
+            None
+        });
+        let state = state.unwrap_or_default();
         let registry = Arc::new(ExtensionRegistry::new());
         let extension_changes: dependencies::PendingChanges = Arc::default();
         let changes = extension_changes.clone();
@@ -671,6 +689,7 @@ impl PluginHost {
             index,
             plugins,
             state: Arc::new(Mutex::new(state)),
+            state_unread,
             shared,
             queues: Mutex::default(),
             delivering: Default::default(),
@@ -4619,8 +4638,16 @@ impl PluginHost {
     }
 
     fn save_state(&self) {
-        let json = serde_json::to_string_pretty(&*self.state.lock()).unwrap_or_default();
         let file = self.plugins_dir.join(STATE_FILE);
+        let mut state = self.state.lock();
+        if self.state_unread.load(Ordering::Relaxed)
+            && let Ok(stored) = ide_core::user_file::read_json(&file)
+        {
+            self.state_unread.store(false, Ordering::Relaxed);
+            state.add(stored.unwrap_or_default());
+        }
+        let json = serde_json::to_string_pretty(&*state).unwrap_or_default();
+        drop(state);
         let saved =
             ide_core::user_file::keep_damaged::<PersistedState>(&file).and_then(|_| Ok(std::fs::write(file, json)?));
         if let Err(e) = saved {
@@ -5182,6 +5209,24 @@ mod tests {
         wake.wait(Duration::ZERO);
         drop(host);
         assert!(wake.wait(Duration::ZERO), "shutdown must release a parked pump");
+    }
+
+    #[test]
+    fn a_state_that_could_not_be_read_at_the_start_is_not_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, away) = (tmp.path().join("plugins"), tmp.path().join("away.json"));
+        let file = dir.join(STATE_FILE);
+        // A folder cannot be read as a file, for any user.
+        std::fs::create_dir_all(&file).unwrap();
+        let host = PluginHost::new(dir, Arc::new(|_: Option<&str>, _| {}), Limits::default()).unwrap();
+        std::fs::write(&away, r#"{"disabled": ["acme.off"], "project_overrides": {"/p": {"acme.on": true}}}"#).unwrap();
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&away, &file).unwrap();
+        host.set_market_url(Some("https://market.invalid".into()));
+        let saved = ide_core::user_file::read_json::<PersistedState>(&file).unwrap().unwrap();
+        assert!(saved.disabled.contains("acme.off"));
+        assert!(saved.project_overrides["/p"]["acme.on"]);
+        assert_eq!(saved.market_url.as_deref(), Some("https://market.invalid"));
     }
 
     #[derive(Deserialize, Debug)]
