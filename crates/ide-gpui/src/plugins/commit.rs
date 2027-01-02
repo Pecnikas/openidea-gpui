@@ -3,8 +3,8 @@
 
 use super::ui;
 use crate::backend::Backend;
+use crate::backend::SETTING_NOT_SAVED;
 use crate::shell::workspace::Workspace;
-use crate::shell::workspace::reported::SETTING_NOT_SAVED;
 use crate::vcs::git::CommitPanel;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::*;
