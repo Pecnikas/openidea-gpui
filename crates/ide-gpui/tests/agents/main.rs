@@ -11,3 +11,4 @@ mod plugin_completion;
 mod plugin_providers;
 mod plugin_window;
 mod plugins;
+mod plugins_off;

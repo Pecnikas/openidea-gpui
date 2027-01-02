@@ -248,7 +248,9 @@ pub async fn start(config: WebServerConfig, base: PathBuf) -> IdeResult<RunningW
         .map(Arc::new)
         .map_err(|e| IdeError::internal(format!("language definitions: {e}")))?;
     let plugin_languages = RemotePluginLanguages::new(Some(&data_dir));
-    languages.attach_plugins(plugin_languages.store().clone());
+    if crate::plugins::enabled_at_start() {
+        languages.attach_plugins(plugin_languages.store().clone());
+    }
 
     let hub = Arc::new(WebEventHub::default());
     let sink_hub = hub.clone();
@@ -283,14 +285,16 @@ pub async fn start(config: WebServerConfig, base: PathBuf) -> IdeResult<RunningW
 
     let shell = Arc::new(WebShellState::new(&config_dir, default_project, config.trust_project));
     let mut dispatcher = Dispatcher::standard();
-    dispatcher.add(SYNC_COMMAND, crate::catalogue::TrustClass::Trusted, move |c| {
-        let remote = plugin_languages.clone();
-        async move {
-            let report = remote.sync(c.arg("languages")?, c.arg::<Option<_>>("servers")?.unwrap_or_default());
-            c.host.plugin_languages_changed();
-            Ok(report)
-        }
-    });
+    if crate::plugins::enabled() {
+        dispatcher.add(SYNC_COMMAND, crate::catalogue::TrustClass::Trusted, move |c| {
+            let remote = plugin_languages.clone();
+            async move {
+                let report = remote.sync(c.arg("languages")?, c.arg::<Option<_>>("servers")?.unwrap_or_default());
+                c.host.plugin_languages_changed();
+                Ok(report)
+            }
+        });
+    }
     commands::register(&mut dispatcher, shell.clone());
 
     let bind_addr = format!("{}:{}", config.host, config.port);
