@@ -5248,6 +5248,24 @@ mod tests {
         assert_eq!(saved.market_url.as_deref(), Some("https://market.invalid"));
     }
 
+    #[test]
+    fn a_plugin_enabled_again_after_a_damaged_state_was_set_aside_stays_enabled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("plugins");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(STATE_FILE), "{\"disabled\": [").unwrap();
+        let open = || PluginHost::new(dir.clone(), Arc::new(|_: Option<&str>, _| {}), Limits::default()).unwrap();
+        let host = open();
+        host.state.lock().disabled.insert("acme.x".into());
+        host.set_market_url(Some("https://market.invalid".into()));
+        host.state.lock().disabled.remove("acme.x");
+        host.set_market_url(None);
+        for host in [host, open()] {
+            assert!(host.state.lock().disabled.is_empty());
+            assert_eq!(host.market_url(), None);
+        }
+    }
+
     #[derive(Deserialize, Debug)]
     struct Budget {
         answer_ms: Option<u32>,

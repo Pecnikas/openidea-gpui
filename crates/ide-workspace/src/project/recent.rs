@@ -868,6 +868,26 @@ mod tests {
     }
 
     #[test]
+    fn what_is_removed_after_a_damaged_list_was_set_aside_stays_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in ["recent.json", "recent-groups.json"] {
+            std::fs::write(tmp.path().join(name), "[{").unwrap();
+        }
+        let recent = RecentProjects::load(tmp.path());
+        let [a, b] = ["a", "b"].map(|n| tmp.path().join(n));
+        let group = |name: &str| RecentProjectGroup { name: name.into(), paths: Vec::new(), expanded: true };
+        recent.touch(&a, None).unwrap();
+        recent.touch(&b, None).unwrap();
+        recent.remove(&a).unwrap();
+        recent.set_groups(vec![group("one"), group("two")]).unwrap();
+        recent.set_groups(vec![group("two")]).unwrap();
+        for recent in [recent, RecentProjects::load(tmp.path())] {
+            assert_eq!(recent.paths(), [b.clone()]);
+            assert_eq!(recent.groups(), [group("two")]);
+        }
+    }
+
+    #[test]
     fn damaged_lists_are_kept_beside_the_new_ones() {
         let tmp = tempfile::tempdir().unwrap();
         for name in ["recent.json", "recent-groups.json"] {
