@@ -53,11 +53,13 @@ pub fn connection(server: &DeploymentServer) -> FsConnection {
     }
 }
 
-/// The key a server's password is kept under: its SSH configuration, or `ftp:` and the server for FTP.
+/// The key a server's password is kept under: its SSH configuration, or [`ide_ssh::ftp::secret_key`].
 pub fn secret_key(server: &DeploymentServer) -> String {
     match server.kind {
         DeploymentType::Sftp => server.ssh_config.clone(),
-        DeploymentType::Ftp | DeploymentType::Ftps => ide_ssh::ftp::secret_key(&server.id),
+        DeploymentType::Ftp | DeploymentType::Ftps => {
+            ide_ssh::ftp::secret_key(&server.id, &server.ftp, server.kind == DeploymentType::Ftps)
+        }
         DeploymentType::Local => server.id.clone(),
     }
 }
@@ -1892,8 +1894,8 @@ mod tests {
         let server =
             |kind| DeploymentServer { id: "prod".into(), ssh_config: "prod".into(), kind, ..Default::default() };
         assert_eq!(secret_key(&server(DeploymentType::Sftp)), "prod");
-        assert_eq!(secret_key(&server(DeploymentType::Ftp)), "ftp:prod");
-        assert_eq!(secret_key(&server(DeploymentType::Ftps)), "ftp:prod");
+        assert_eq!(secret_key(&server(DeploymentType::Ftp)), "ftp:prod:@:21");
+        assert_eq!(secret_key(&server(DeploymentType::Ftps)), "ftps:prod:@:21");
     }
 
     #[test]
