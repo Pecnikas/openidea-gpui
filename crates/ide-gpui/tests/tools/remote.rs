@@ -1,5 +1,6 @@
 //! A project opened over SSH in the IDE window: files, ports, a lost connection and a restarted server.
-//! Unix only: the server a real host runs is started here.
+//! Unix only: the server a real host runs is started here. It shares this machine's disk: what a window must not read
+//! from it belongs in `remote_apart.rs`.
 #![cfg(unix)]
 
 use crate::common;
@@ -209,7 +210,7 @@ fn wait<T>(cx: &mut TestAppContext, what: &str, mut found: impl FnMut(&mut TestA
     }
 }
 
-fn click(window: &mut VisualTestContext, what: &'static str) {
+pub(crate) fn click(window: &mut VisualTestContext, what: &'static str) {
     window.run_until_parked();
     let at = window.debug_bounds(what).unwrap_or_else(|| panic!("{what} is not shown")).center();
     window.simulate_click(at, Modifiers::default());
@@ -275,7 +276,7 @@ fn state(rig: &mut Rig) -> State {
     ws.read_with(&rig.cx, |w, cx| w.remote().unwrap().read(cx).state().clone())
 }
 
-fn open(rig: &mut Rig, path: &Path) -> Entity<DocView> {
+pub(crate) fn open(rig: &mut Rig, path: &Path) -> Entity<DocView> {
     let (ws, path) = (rig.ws.clone(), path.to_owned());
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
     let mut found = None;
@@ -286,7 +287,7 @@ fn open(rig: &mut Rig, path: &Path) -> Entity<DocView> {
     found.unwrap()
 }
 
-fn type_at_start(rig: &mut Rig, view: &Entity<DocView>, text: &str) {
+pub(crate) fn type_at_start(rig: &mut Rig, view: &Entity<DocView>, text: &str) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let text = text.to_owned();
     rig.cx.update(|window, cx| {
@@ -295,7 +296,7 @@ fn type_at_start(rig: &mut Rig, view: &Entity<DocView>, text: &str) {
     rig.cx.run_until_parked();
 }
 
-fn save(rig: &mut Rig, view: &Entity<DocView>, file: &Path, text: &str) {
+pub(crate) fn save(rig: &mut Rig, view: &Entity<DocView>, file: &Path, text: &str) {
     view.update(&mut rig.cx, |v, cx| v.save(cx));
     rig.until_clocked("the save", |cx| {
         !view.read_with(cx, |v, _| v.is_dirty()) && std::fs::read_to_string(file).is_ok_and(|t| t == text)
@@ -409,7 +410,7 @@ fn walk(rig: &mut Rig, project: &Path, here: &Path, mut drop: impl FnMut(), shel
     }
 }
 
-fn project(dir: &Path) -> PathBuf {
+pub(crate) fn project(dir: &Path) -> PathBuf {
     let project = dir.join("project");
     std::fs::create_dir(&project).unwrap();
     std::fs::write(project.join("note.txt"), "text\n").unwrap();
@@ -417,7 +418,7 @@ fn project(dir: &Path) -> PathBuf {
 }
 
 /// A folder with a home of its own: the SSH client reads and writes `~/.ssh`.
-fn temp() -> tempfile::TempDir {
+pub(crate) fn temp() -> tempfile::TempDir {
     let dir = tempfile::Builder::new().prefix("remote-").tempdir().unwrap();
     let home = dir.path().join("local/home");
     std::fs::create_dir_all(&home).unwrap();
@@ -427,7 +428,7 @@ fn temp() -> tempfile::TempDir {
 }
 
 /// The tests of this file change the environment, and the event route of the stand-in server is one per process.
-static ALONE: Mutex<()> = Mutex::new(());
+pub(crate) static ALONE: Mutex<()> = Mutex::new(());
 
 /// One test for both: the event route of the stand-in server is one per process.
 #[gpui_kit::test]
@@ -524,7 +525,7 @@ fn remote(cx: &mut TestAppContext, files: &[(&str, &str)]) -> (Machine, PathBuf,
 }
 
 /// Opens `name` with the caret before `at`.
-fn open_at(rig: &mut Rig, folder: &Path, name: &str, at: &str) -> Entity<DocView> {
+pub(crate) fn open_at(rig: &mut Rig, folder: &Path, name: &str, at: &str) -> Entity<DocView> {
     rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open(rig, &folder.join(name));
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
@@ -1035,7 +1036,7 @@ fn a_switch_of_the_project_is_shown_as_the_other_machine_has_it(cx: &mut TestApp
 }
 
 /// What is kept of the unsaved text of `path`, once it is on this machine's disk.
-fn recovered(rig: &mut Rig, path: &Path) -> ide_gpui::app::recovery::Entry {
+pub(crate) fn recovered(rig: &mut Rig, path: &Path) -> ide_gpui::app::recovery::Entry {
     let folder = rig.dir.path().join("local/data/recovery");
     let mut kept = None;
     rig.until_clocked("the recovery file", |_| {
@@ -1047,24 +1048,6 @@ fn recovered(rig: &mut Rig, path: &Path) -> ide_gpui::app::recovery::Entry {
         kept.is_some()
     });
     kept.unwrap()
-}
-
-/// The two machines of these tests share a disk: what the file is changed to after it was opened stands for the one
-/// this machine has at the same path.
-#[gpui_kit::test]
-fn recovered_text_keeps_the_permissions_the_file_has_on_the_other_machine(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt as _;
-    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
-    let (machine, folder, mut rig) = remote(cx, &[("run.sh", "echo\n")]);
-    let script = folder.join("run.sh");
-    let chmod = |mode| std::fs::set_permissions(&script, std::fs::Permissions::from_mode(mode)).unwrap();
-    chmod(0o755);
-    let view = open(&mut rig, &script);
-    chmod(0o640);
-    type_at_start(&mut rig, &view, "one ");
-    let kept = recovered(&mut rig, &script);
-    assert_eq!(kept.mode, Some(0o755));
-    machine.runtime.shutdown_background();
 }
 
 /// The settings of a project with the deployment servers `one` and `two`, which are folders beside it.
@@ -1256,7 +1239,7 @@ fn an_inspection_is_not_saved_to_the_user_settings_of_this_machine(cx: &mut Test
 
 /// Puts a `wsl.exe` on the `PATH` that runs the commands for the distribution `Test-1.0` on this machine, after a
 /// notice in UTF-16 as the real one prints it. `special` is a shell script that sees the command first.
-fn stand_in_for_wsl(dir: &Path, special: &str) {
+pub(crate) fn stand_in_for_wsl(dir: &Path, special: &str) {
     let bin = dir.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let script = format!(
@@ -1276,7 +1259,7 @@ exec "$@"
     unsafe { std::env::set_var("PATH", path.unwrap()) };
 }
 
-fn open_in_wsl(cx: &mut TestAppContext, dir: tempfile::TempDir, folder: &Path) -> Rig {
+pub(crate) fn open_in_wsl(cx: &mut TestAppContext, dir: tempfile::TempDir, folder: &Path) -> Rig {
     let mut dialog =
         connect_dialog(cx, &dir, |cx| ide_gpui::infra::remote::open_with_distros(vec!["Test-1.0".into()], cx));
     let through = dialog.debug_bounds("remote-through").unwrap();
@@ -1357,15 +1340,7 @@ fn a_project_at_a_path_that_only_the_other_machine_has(cx: &mut TestAppContext) 
     std::fs::create_dir(here.join("acme")).unwrap();
     std::fs::write(here.join("main.py"), "import acme.gone\nimport requests\n").unwrap();
     let (folder, home) = (Path::new("/mnt/there"), Path::new("/mnt/home"));
-    // Every command of the "distribution" gets a `/mnt` of its own; the folders behind it are the test's.
-    let special = format!(
-        r#"export HOME='{0}' TMPDIR='{0}' OPENIDEA_SERVER_IDLE_TIMEOUT_SECONDS=5
-exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home && mount --bind "$0" /mnt/there \
-  && mount --bind "$1" /mnt/home && shift && exec "$@"' '{1}' '{2}' "$@""#,
-        home.display(),
-        here.display(),
-        server_home.display(),
-    );
+    let special = crate::remote_apart::own_disk(&here, folder, &server_home, home);
     stand_in_for_wsl(dir.path(), &special);
     let mut rig = open_in_wsl(cx, dir, folder);
     let _server = Daemon(home.to_owned());
@@ -1638,7 +1613,7 @@ fn a_project_on_a_real_ssh_host(cx: &mut TestAppContext) {
 }
 
 /// The `openidea-server` daemon with this home. It goes on while a shell runs in it.
-struct Daemon(PathBuf);
+pub(crate) struct Daemon(pub(crate) PathBuf);
 
 impl Daemon {
     fn running(&self) -> bool {

@@ -20,6 +20,8 @@ mod lspconsole;
 mod notebook;
 mod profiler;
 mod remote;
+#[cfg(target_os = "linux")]
+mod remote_apart;
 mod remote_host;
 mod run;
 mod services;
