@@ -143,7 +143,7 @@ fn is_build_file(path: &Path) -> bool {
 
 /// The build and settings scripts of a build, relative to the project's root.
 fn build_scripts(model: &GradleModel) -> impl Iterator<Item = PathBuf> {
-    let settings = ["settings.gradle", "settings.gradle.kts"].map(|name| Path::new(&model.dir).join(name));
+    let settings = super::GRADLE_SETTINGS.map(|name| Path::new(&model.dir).join(name));
     settings.into_iter().chain(model.projects.iter().filter_map(|p| p.build_file.as_ref()).map(PathBuf::from))
 }
 
@@ -154,7 +154,7 @@ fn build_inputs(model: &GradleModel) -> impl Iterator<Item = PathBuf> {
     let own = ["gradle.properties", wrapper, &catalog].map(|name| Path::new(&model.dir).join(name));
     let nested = model.projects.iter().filter(|p| p.build.as_ref() == Some(&p.path));
     let nested = nested.flat_map(|p| {
-        ["settings.gradle", "settings.gradle.kts", "gradle.properties"].map(|name| Path::new(&p.dir).join(name))
+        super::GRADLE_SETTINGS.into_iter().chain(["gradle.properties"]).map(|name| Path::new(&p.dir).join(name))
     });
     build_scripts(model).chain(own).chain(nested)
 }

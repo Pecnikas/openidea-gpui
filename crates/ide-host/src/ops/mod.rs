@@ -77,6 +77,7 @@ impl<T> Clone for Channel<T> {
 ide_command::domains!(
     agent: crate::ops::agent,
     analysis: crate::ops::analysis,
+    inspect_fixes: crate::ops::analysis::fixes,
     android_preview: crate::ops::android_preview,
     assembly: crate::ops::assembly,
     build: crate::ops::build,

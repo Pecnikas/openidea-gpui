@@ -33,7 +33,7 @@ pub enum Item {
     Hidden(usize),
 }
 
-/// `frames.ts` `isLibraryFrame`.
+/// Whether a frame is library code: the adapter says so, or its file is in a package folder or outside the project.
 pub fn is_library(hint: Option<&str>, path: Option<&Path>, root: Option<&Path>) -> bool {
     if matches!(hint, Some("subtle" | "deemphasize")) {
         return true;
@@ -50,7 +50,7 @@ pub fn is_library(hint: Option<&str>, path: Option<&Path>, root: Option<&Path>) 
     LIBRARY.iter().any(|l| text.get(start..).is_some_and(|below| below.contains(l)))
 }
 
-/// `frames.ts` `groupFrames`: a run of library frames collapses unless it is one frame, the first one or the selected one.
+/// A run of library frames collapses unless it is one frame, the first one or the selected one.
 pub fn group(frames: &[Frame], selected: usize, show_all: bool) -> Vec<Item> {
     let mut out = Vec::new();
     let mut run = Vec::new();
@@ -124,7 +124,7 @@ const INLINE_SPAN: usize = 60;
 const INLINE_PER_LINE: usize = 4;
 const INLINE_WIDTH: usize = 40;
 
-/// A value on one line, at most `max` characters (`values.ts` `inlineValue`).
+/// A value on one line, at most `max` characters.
 pub fn one_line(value: &str, max: usize) -> String {
     let flat = value.split('\n').map(str::trim).collect::<Vec<_>>().join(" ");
     if flat.chars().count() > max {
@@ -272,7 +272,7 @@ pub fn dollar_names(path: &Path) -> bool {
     matches!(ext, "kt" | "kts" | "dart" | "php" | "groovy" | "gradle" | "sh" | "bash" | "zsh")
 }
 
-/// The text after the end of a line of code: `name: value` of up to four known locals (`inlineValuesFor`).
+/// The text after the end of a line of code: `name: value` of up to four known locals.
 pub fn inline_values(line: &str, dollar: bool, locals: &[(String, String)]) -> Option<String> {
     values_of(&identifiers(line, dollar), locals)
 }
