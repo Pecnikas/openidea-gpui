@@ -63,6 +63,7 @@ reason = "not built on Linux: would count as missed"
 
 [left_out]
 ide-gpui = "84,000 mutants, and a build of its tests takes over 8 GB and minutes"
+ide-features = "has no code"
 ide-command = "macros that only its doctests check, which nextest does not run"
 ide-jvm-inspect = "its tests are in ide-dap"
 
@@ -160,6 +161,9 @@ sample = 300
 [crate.ide-http]
 tier = "b"
 args = ["--lib", "--test=cookie_jar", "--test=curl_paste", "--test=file_body", "--test=grpc", "--test=import_run", "--test=json_body", "--test=pre_request_scripts", "--test=request_tags", "--test=response_cap", "--test=response_download", "--test=response_handlers", "--test=splitting", "--test=streaming", "--test=text_bodies", "--test=tls"]
+sample = 300
+[crate.ide-routes]
+tier = "b"
 sample = 300
 [crate.ide-search]
 tier = "b"

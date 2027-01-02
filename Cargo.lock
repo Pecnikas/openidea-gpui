@@ -6576,6 +6576,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-features"
+version = "0.5.0"
+dependencies = [
+ "ide-core",
+ "ide-gitlab",
+ "ide-gpui",
+ "ide-heap",
+ "ide-index",
+ "ide-sdk",
+ "ide-ssh",
+ "insta",
+ "keyring-core",
+ "proptest",
+ "tokio",
+ "tonic",
+ "tonic-health",
+]
+
+[[package]]
 name = "ide-flutter"
 version = "0.5.0"
 dependencies = [

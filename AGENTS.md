@@ -35,7 +35,8 @@ Memory and disk are the limits. rustc needs about 11 GB for the unit tests of `i
 - No `--workspace` tests with less than 32 GB of memory or 400 GB of free disk. Test the crates you touched and those
   that use what you changed.
 - With 16 GB: `-j1` for `ide-gpui --lib`, `-j2` for `ide-host`, and one heavy build at a time.
-- Keep the same `-p` set between calls: another set changes the features and rebuilds the dependencies.
+- Keep the same `-p` set between calls: another set changes the features and rebuilds the dependencies. With
+  `-p ide-features` beside any crate the dependencies stay the same.
 - A cold build takes many minutes. Run it in the background or with a long timeout, one command per call.
 - Tests that open windows need a display: `xvfb-run` on Linux.
 - Run the app with `cargo run -p ide-gpui --bin openidea-gpui`. Stop only processes you started, by process id.

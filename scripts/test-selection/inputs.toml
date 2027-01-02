@@ -190,7 +190,8 @@ reads = [".github/workflows/release.yml", "packaging/server.sh"]
 packages = ["ide-host", "ide-lsp"]
 
 [jobs.linux-rest]
-except = ["ide-host", "ide-lsp", "ide-gpui"]
+# ide-features uses every crate and has no test.
+except = ["ide-host", "ide-lsp", "ide-gpui", "ide-features"]
 # Selected by nearly every change, and seconds long: not worth a job of half an hour.
 ignore = ["ide-core:ignored_tests", "ide-core:test_modules", "ide-core:nextest_filters", "ide-core:gpui_base_layer"]
 

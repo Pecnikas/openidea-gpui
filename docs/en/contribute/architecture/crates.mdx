@@ -25,6 +25,7 @@ Each crate's `lib.rs` opens with a module doc comment describing its contract; r
 | `ide-workspace` | The project model: open documents, settings layering, recent projects, session state, local history.                                                                                       |
 | `ide-jsonrpc`   | `Content-Length` framed transport and a JSON-RPC 2.0 peer, shared by the LSP and DAP clients; newline-delimited JSON for ACP.                                                              |
 | `ide-command`   | Declares a backend command once, on the function that implements it (`#[command]`), and derives its RPC handler, the branch for remote windows and its trust class.                        |
+| `ide-features`  | Nothing to run. `cargo test -p <crate> -p ide-features` builds the dependencies with the features of the whole workspace, so that another crate does not build them again. CI does this everywhere.  |
 
 ## Code intelligence
 

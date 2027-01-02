@@ -12,6 +12,7 @@
 # --targets "<package>:<target>[:<module>] ..." instead of packages runs just those targets of them, or modules.
 # The integration tests of ide-host and ide-gpui are a few binaries with a module for each file. Their tests change environment
 # variables and what a process has one of, so such a package runs under nextest, which starts a process for each.
+# Every package is built beside ide-features, so that all have the same dependencies (crates/ide-features/Cargo.toml).
 # --shard k/n runs every n-th test target, starting with the k-th, so n jobs share the targets.
 # --alone <package>:<target> names a target too long to share a shard: `--shard k/n` leaves it out and
 # `--shard alone` runs only it. Give every job the same --alone, so that the target is in exactly one of them.
@@ -159,7 +160,7 @@ batch_size() {
 build() { # <package> <cargo flags...>
   local pkg=$1
   shift
-  cargo test --locked -p "$pkg" "$@" --no-run --message-format=json-render-diagnostics |
+  cargo test --locked -p "$pkg" -p ide-features "$@" --no-run --message-format=json-render-diagnostics |
     # A compiler or its cache may print a line of its own between the JSON; jq would stop there, and cargo with it.
     jq -rR 'fromjson? | select(.reason == "compiler-artifact" and .executable != null and .profile.test) | .executable'
 }
@@ -183,12 +184,12 @@ start_tests() { # <package> <cargo flags...> -- <test binary args...>
   shift
   if by_process "$pkg"; then
     cargo nextest run --locked --profile ci --no-tests pass --test-threads "$test_threads" \
-      -p "$pkg" "${flags[@]}" -- "$@" 2> >(tee "$errors" >&2) && return
+      -p "$pkg" -p ide-features "${flags[@]}" -- "$@" 2> >(tee "$errors" >&2) && return
     sleep 1 # for tee, which nothing waits for: a process a test left behind may hold its input open
     # Without the status: `ide-host::vcs svn::commits`.
     mapfile -t names < <("$(dirname "$0")/failed-tests.sh" "$errors" | sed -E 's/^.* ([^ ]+ +[^ ]+)$/\1/' | sort -u)
   else
-    cargo test --locked -p "$pkg" --no-fail-fast "${flags[@]}" -- "$@" 2> >(tee "$errors" >&2) && return
+    cargo test --locked -p "$pkg" -p ide-features --no-fail-fast "${flags[@]}" -- "$@" 2> >(tee "$errors" >&2) && return
     sleep 1
     # Cargo ends with the targets that failed: `-p ide-host --test svn`.
     mapfile -t names < <(grep -oE '`-p [^`]+`' "$errors" | tr -d '`' | sort -u)
@@ -270,7 +271,7 @@ run() { # <package> <target> <cargo target flags...>
     # A skip names one test, not every test that contains it, but libtest's --exact would also make the
     # caller's filters exact: list the tests the caller's arguments select, then run those not skipped by name.
     local listed keep=() name
-    if ! listed=$(cargo test --locked -q -p "$pkg" "$@" -- --list --format terse "${args[@]}" 2>/dev/null); then
+    if ! listed=$(cargo test --locked -q -p "$pkg" -p ide-features "$@" -- --list --format terse "${args[@]}" 2>/dev/null); then
       failed+=("$pkg $* (list)")
       echo "::endgroup::"
       return
@@ -287,7 +288,7 @@ run() { # <package> <target> <cargo target flags...>
     if [ "$parts" -gt 1 ]; then
       # Ignored tests take no time; counted, they would make the parts uneven.
       local ignored all=("${keep[@]}") i=0
-      ignored=$(cargo test --locked -q -p "$pkg" "$@" -- --list --format terse --ignored "${args[@]}" 2>/dev/null)
+      ignored=$(cargo test --locked -q -p "$pkg" -p ide-features "$@" -- --list --format terse --ignored "${args[@]}" 2>/dev/null)
       keep=()
       for name in "${all[@]}"; do
         ! grep -qxF -- "$name: test" <<< "$ignored" || continue
@@ -339,7 +340,7 @@ for pkg in "${pkgs[@]}"; do
   run_batch "$pkg"
   if grep -Eq '^(lib|rlib)[ ,]' <<< "$kinds" && in_shard "$pkg:doc"; then
     echo "::group::$pkg --doc"
-    cargo test --locked -p "$pkg" --doc || failed+=("$pkg --doc")
+    cargo test --locked -p "$pkg" -p ide-features --doc || failed+=("$pkg --doc")
     echo "::endgroup::"
   fi
 done

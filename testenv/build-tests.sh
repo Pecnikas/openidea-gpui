@@ -12,12 +12,12 @@ mapfile -t targets < <(awk '!/^#/ && NF && $2 != "lib" {print "--test=" $2}' "${
 mapfile -t libs < <(awk '!/^#/ && $2 == "lib" {print "--package=" $1}' "${lists[@]}" | sort -u)
 mkdir -p target/testenv/store && chmod -R a+rwX target/testenv
 build() { cargo nextest list --locked "$@" --list-type binaries-only --message-format json; }
-# --workspace keeps the features, and so the built crates, the same whatever is selected. Only the unit tests are
-# built by crate: those of the big ones take the most memory and time.
+# --workspace, and ide-features where crates are named, keep the features, and so the built crates, the same whatever is
+# selected. Only the unit tests are built by crate: those of the big ones take the most memory and time.
 parts=$(mktemp -d)
 trap 'rm -rf "$parts"' EXIT
 [ ${#targets[@]} = 0 ] || build --workspace "${targets[@]}" > "$parts/tests.json"
-[ ${#libs[@]} = 0 ] || build "${libs[@]}" --lib > "$parts/libs.json"
+[ ${#libs[@]} = 0 ] || build "${libs[@]}" --package=ide-features --lib > "$parts/libs.json"
 jq -s 'reduce .[] as $part ({}; . * $part)' "$parts"/*.json > target/testenv/binaries.json
 cargo metadata --locked --format-version 1 > target/testenv/cargo.json
 cp "$here/nextest.toml" target/testenv/nextest.toml

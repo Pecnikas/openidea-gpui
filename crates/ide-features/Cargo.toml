@@ -1,0 +1,35 @@
+[package]
+name = "ide-features"
+description = "Nothing to run: selected beside another crate, it makes cargo build the dependencies of both with the same features"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Cargo builds a dependency with the features that the selected packages ask for, so `-p ide-host` and `-p ide-gpui`
+# need two builds of a third of all packages, and CI would need a cache for each. `-p ide-host -p ide-features` gets
+# the features of the whole workspace, and every job starts from one cache (`.github/scripts/cargo-test-each.sh`).
+
+[features]
+# Builds the test below, and with it every dependency: CI does so before it saves the cache.
+build = []
+
+[[test]]
+name = "everything"
+required-features = ["build"]
+
+[dependencies]
+# It uses every other crate.
+ide-gpui = { path = "../ide-gpui" }
+# What only the tests of some crates use, with features that the app does not ask for.
+ide-core = { workspace = true, features = ["testing"] }
+ide-gitlab = { workspace = true, features = ["mock"] }
+ide-heap = { workspace = true, features = ["testing"] }
+ide-index = { workspace = true, features = ["bench-support"] }
+ide-sdk = { workspace = true, features = ["testing"] }
+ide-ssh = { workspace = true, features = ["testing"] }
+insta.workspace = true
+keyring-core = { workspace = true, features = ["sample"] }
+proptest = { workspace = true, features = ["attr-macro"] }
+tokio = { workspace = true, features = ["test-util"] }
+tonic = { version = "0.14", default-features = false, features = ["transport", "router"] }
+tonic-health = "0.14"
