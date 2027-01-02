@@ -353,7 +353,7 @@ impl User {
         user
     }
 
-    /// The web's `mergeTemplates`: built-ins without the deleted ones, edited ones replaced, then the user's own.
+    /// Built-ins without the deleted ones, edited ones replaced, then the user's own.
     fn live(&self) -> Vec<Live> {
         let deleted: HashSet<&str> = self.custom.deleted.iter().map(String::as_str).collect();
         let builtin: HashSet<&str> = data().live.iter().map(|t| t.id.as_str()).collect();
@@ -506,7 +506,7 @@ pub fn python_context(text: &str, offset: usize) -> Option<&'static str> {
     Some(if statement { PYTHON_STATEMENT } else { PYTHON_EXPRESSION })
 }
 
-/// The web's `applicableTemplates`; `context` is what the caret's place adds to the language.
+/// The templates offered at the caret; `context` is what the caret's place adds to the language.
 pub fn applicable(user: &User, language: &str, path: &Path, in_code: bool, context: Option<&'static str>) -> Vec<Live> {
     let unity = unity_context(language, path);
     user.live()
@@ -640,7 +640,7 @@ pub(crate) fn dedent_selection(text: &str, indent: &str) -> Vec<String> {
         .collect()
 }
 
-/// The web's `expandTemplate`, as snippet source text (`snippet.rs` syntax; tabs are indent levels still to resolve).
+/// The template's text as snippet source (`snippet.rs` syntax; tabs are indent levels still to resolve).
 pub fn expand(body: &str, variables: &[Var], fill: &Fill, env: &Env) -> String {
     let segs = parse_body(body);
     let declared: HashMap<&str, &Var> = variables.iter().map(|v| (v.name.as_str(), v)).collect();
@@ -756,7 +756,7 @@ pub fn reindent(source: &str, base: &str, unit: &str) -> String {
 
 const ABBREV: fn(char) -> bool = |c| c.is_alphanumeric() || matches!(c, '_' | '$' | '!' | '#' | '@' | '.' | '-');
 
-/// The web's `wordBefore`: the abbreviation before the caret, stopping at a `.`.
+/// The abbreviation before the caret, stopping at a `.`.
 pub fn word_before(line_before: &str) -> Option<&str> {
     let start = line_before.char_indices().rev().take_while(|(_, c)| ABBREV(*c)).last().map(|(i, _)| i)?;
     let w = &line_before[start..];

@@ -24,6 +24,7 @@ Each crate's `lib.rs` opens with a module doc comment describing its contract; r
 | `ide-vfs`       | File system access: directory listing, text loading/saving with encoding detection, watching, project walking. The UI never touches the disk directly.                                     |
 | `ide-workspace` | The project model: open documents, settings layering, recent projects, session state, local history.                                                                                       |
 | `ide-jsonrpc`   | `Content-Length` framed transport and a JSON-RPC 2.0 peer, shared by the LSP and DAP clients; newline-delimited JSON for ACP.                                                              |
+| `ide-command`   | Declares a backend command once, on the function that implements it (`#[command]`), and derives its RPC handler, the branch for remote windows and its trust class.                        |
 
 ## Code intelligence
 
@@ -36,44 +37,56 @@ Each crate's `lib.rs` opens with a module doc comment describing its contract; r
 | `ide-search`     | Find / Replace in Files on ripgrep's engine crates.                                                                                                                                                               |
 | `ide-analysis`   | Project-wide analyses over syntax trees: Locate Duplicates and Search / Replace Structurally.                                                                                                                     |
 | `ide-spell`      | Spell checking of comments, strings and declared names: bundled Hunspell en_US / en_GB, programming terms, user dictionaries.                                                                                     |
-| `ide-edit`       | Editing logic of the app that needs only the text: carets, editing commands, word and case rules, tags, snippets, keeping a buffer and the backend in step.                                                       |
-| `ide-buildfiles` | What build and project files say, from their text and the folders around them: Kotlin Multiplatform source sets, Cargo targets, Go packages, Compose services, Unity assemblies.                                  |
-| `ide-codegen`    | Code the IDE writes from text alone: Generate for C and C++ classes, and types with Rust declarations from a JSON sample.                                                                                         |
+| `ide-edit`       | Editing logic of the app that needs only the text: document sync, literals, snippets, tags, what a save cleans up. No UI type and no host.                                                                        |
+| `ide-codegen`    | Code the IDE writes from text alone: C and C++ members, and types inferred from a JSON sample.                                                                                                                    |
+| `ide-formats`    | Syntax checks, schema completion and hover for configuration formats, without language servers.                                                                                                                   |
+| `ide-buildfiles` | What build and project files say, read from their text: source sets, targets, packages, Compose services.                                                                                                         |
 
 ## Run, debug and build
 
-| Crate          | Responsibility                                                                                                                                                                                                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ide-run`      | Run configurations: detection, persistence, process lifecycle and output streaming.                                                                                                                                                                                |
-| `ide-dap`      | Debug Adapter Protocol client: sessions, breakpoints, threads, frames, variables, evaluation.                                                                                                                                                                      |
-| `ide-build`    | Maven and Gradle tool-window models (POM parsing, Gradle task lists, background sync) and Build Project for Maven, Gradle, Cargo, Go and TypeScript.                                                                                                               |
-| `ide-coverage` | Run with Coverage: launch plans for coverage tools and report parsers (lcov, Go cover profiles, JaCoCo XML).                                                                                                                                                       |
-| `ide-profiler` | Run with Profiler: sampling-profiler launch plans and one call-tree model from their outputs.                                                                                                                                                                      |
-| `ide-sdk`      | SDKs and toolchains: interpreter discovery (Python, Node.js, Rust, Go, TypeScript), virtualenvs, pip, applying the selected toolchain to language servers, runs and terminals. Embeds the JDT LS extension bundles `java-usages` and `kotlin-bridge` from `toolkits/`. |
-| `ide-tools`    | Installer for language servers and debug adapters: registry, detection, download/extract into the managed tools directory, never needing `sudo`. Embeds the patched Lombok agent for JDT LS.                                                                       |
-| `ide-terminal` | Integrated terminal sessions over a native PTY (rendered by `ide-gpui` with `alacritty_terminal`).                                                                                                                                                                                   |
+| Crate             | Responsibility                                                                                                                                                                                                                                                         |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ide-run`         | Run configurations: detection, persistence, process lifecycle and output streaming.                                                                                                                                                                                    |
+| `ide-dap`         | Debug Adapter Protocol client: sessions, breakpoints, threads, frames, variables, evaluation.                                                                                                                                                                          |
+| `ide-build`       | Maven and Gradle tool-window models (POM parsing, Gradle task lists, background sync) and Build Project for Maven, Gradle, Cargo, Go and TypeScript.                                                                                                                   |
+| `ide-coverage`    | Run with Coverage: launch plans for coverage tools and report parsers (lcov, Go cover profiles, JaCoCo XML).                                                                                                                                                           |
+| `ide-profiler`    | Run with Profiler: sampling-profiler launch plans and one call-tree model from their outputs.                                                                                                                                                                          |
+| `ide-sdk`         | SDKs and toolchains: interpreter discovery (Python, Node.js, Rust, Go, TypeScript), virtualenvs, pip, applying the selected toolchain to language servers, runs and terminals. Embeds the JDT LS extension bundles `java-usages` and `kotlin-bridge` from `toolkits/`. |
+| `ide-tools`       | Installer for language servers and debug adapters: registry, detection, download/extract into the managed tools directory, never needing `sudo`. Embeds the patched Lombok agent for JDT LS.                                                                           |
+| `ide-terminal`    | Integrated terminal sessions over a native PTY (rendered by `ide-gpui` with `alacritty_terminal`).                                                                                                                                                                     |
+| `ide-scaffold`    | New Project: the generator catalog (`generators/*.toml`), project templates, official framework CLIs and project services such as Spring Initializr.                                                                                                                   |
+| `ide-streams`     | Java Stream Debugger engine: finds stream chains and links the recorded elements.                                                                                                                                                                                      |
+| `ide-heap`        | HotSpot `.hprof` parser and heap-snapshot analysis for the debugger's JVM Memory view.                                                                                                                                                                                 |
+| `ide-jvm-attach`  | HotSpot attach-socket client and class-histogram parser for the JVM Memory view.                                                                                                                                                                                       |
+| `ide-jvm-inspect` | Shared types and the `JvmInspector` trait for reading live JVM objects while a debug session is suspended.                                                                                                                                                             |
+| `ide-jdwp`        | JDWP codec and a transparent debugger link that counts the object ids it receives, so that it can release them.                                                                                                                                                        |
 
 ## Tools and integrations
 
-| Crate          | Responsibility                                                                                                                                    |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ide-vcs`      | Git: gitoxide for fast reads, the git CLI for writes.                                                                                             |
-| `ide-github`   | GitHub pull requests through the `gh` CLI.                                                                                                        |
-| `ide-db`       | Database tools for SQLite, PostgreSQL and MySQL/MariaDB: data sources, connections, introspection, queries, table editing.                        |
-| `ide-http`     | HTTP Client: `.http` request files, environments, execution, response history; builds every HTTP client of the backend with the configured proxy. |
-| `ide-docker`   | Docker for the Services tool window through the `docker` CLI.                                                                                     |
-| `ide-android`  | Android devices and logcat through the `adb` CLI.                                                                                                 |
-| `ide-notebook` | Native notebook documents and owned Jupyter kernel sessions.                                                                                      |
-| `ide-agent`    | Coding agents over the Agent Client Protocol: tasks, sessions, worktrees and their timelines.                                                     |
-| `ide-mcp`      | The IDE's MCP server for AI agents outside the IDE: Streamable HTTP on `127.0.0.1`, its discovery file and the stdio bridge.                      |
-| `ide-web`      | The built-in static web server for project files on `127.0.0.1`, and detection / launching of installed browsers.                                 |
+| Crate                 | Responsibility                                                                                                                                    |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ide-vcs`             | Git: gitoxide for fast reads, the git CLI for writes.                                                                                             |
+| `ide-github`          | GitHub pull requests through the `gh` CLI.                                                                                                        |
+| `ide-gitlab`          | GitLab (gitlab.com and self-hosted) through its REST API: accounts, projects, merge requests, pipelines.                                          |
+| `ide-svn`             | Subversion on the installed `svn` CLI.                                                                                                            |
+| `ide-db`              | Database tools for SQLite, PostgreSQL and MySQL/MariaDB: data sources, connections, introspection, queries, table editing.                        |
+| `ide-http`            | HTTP Client: `.http` request files, environments, execution, response history; builds every HTTP client of the backend with the configured proxy. |
+| `ide-docker`          | Docker for the Services tool window through the `docker` CLI.                                                                                     |
+| `ide-android`         | Android devices and logcat through the `adb` CLI.                                                                                                 |
+| `ide-android-preview` | Android XML and Jetpack Compose previews: the engine, its JDK and the resident JVM worker.                                                        |
+| `ide-flutter`         | Flutter devices from the `flutter daemon` protocol, and the project's DevTools server.                                                            |
+| `ide-notebook`        | Native notebook documents and owned Jupyter kernel sessions.                                                                                      |
+| `ide-agent`           | Coding agents over the Agent Client Protocol: tasks, sessions, worktrees and their timelines.                                                     |
+| `ide-ai`              | Shared AI model services: protocol clients and model selection. Only the backend resolves credentials.                                            |
+| `ide-mcp`             | The IDE's MCP server for AI agents outside the IDE: Streamable HTTP on `127.0.0.1`, its discovery file and the stdio bridge.                      |
+| `ide-web`             | The built-in static web server for project files on `127.0.0.1`, and detection / launching of installed browsers.                                 |
 
 ## Remote
 
-| Crate        | Responsibility                                                                                                                                                                                                                                                                                   |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `ide-ssh`    | SSH for every remote feature: configurations and `~/.ssh/config` hosts, host-key trust, authentication, remote commands, SFTP, port forwarding, askpass for `ssh` / `git`.                                                                                                                       |
-| `ide-remote` | SFTP deployment (mappings, upload, download, sync) and run targets (SSH, Docker, Compose). Not remote development itself.                                                                                                                                                                        |
+| Crate        | Responsibility                                                                                                                                                                                                                                                                      |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ide-ssh`    | SSH for every remote feature: configurations and `~/.ssh/config` hosts, host-key trust, authentication, remote commands, SFTP, port forwarding, askpass for `ssh` / `git`.                                                                                                          |
+| `ide-remote` | SFTP deployment (mappings, upload, download, sync) and run targets (SSH, Docker, Compose). Not remote development itself.                                                                                                                                                           |
 | `ide-host`   | The IDE backend without a UI toolkit: projects per window, terminals, processes, settings, trust, plugins, MCP and the `ops/` operations. Also builds the `openidea-server` binary (remote development) and the `openidea-plugin` CLI (plugin starter templates in `templates.rs`). |
 
 ## Plugins
@@ -85,8 +98,8 @@ Each crate's `lib.rs` opens with a module doc comment describing its contract; r
 
 ## Desktop app
 
-| Crate      | Responsibility                                                                                                                                                                             |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Crate      | Responsibility                                                                                                                                                                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `ide-gpui` | The native app (binary `openidea-gpui`), the only shipped product: GPUI windows, views and dialogs, one module per feature in the area folders of `src/`, actions and keymap, `theme.rs`, the plugin UI. Built on the vendored `gpui-kit` (`vendor/`). |
 
 ## Outside the workspace

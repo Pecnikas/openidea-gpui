@@ -25,6 +25,9 @@ use std::time::Duration;
 /// How long a quit or a termination signal waits for the host to stop its children.
 pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(10);
 
+/// The notice when a setting could not be written; `{error}` is the host's message.
+pub(crate) const SETTING_NOT_SAVED: &str = "Cannot save the setting: {error}";
+
 pub const IDENTITY: &str = ide_host::data_dirs::APP_ID;
 const IDENTITY_0_1_0: &str = "ai.l0ng.openidea.gpui";
 
@@ -154,6 +157,13 @@ pub struct Core {
 }
 
 impl Core {
+    /// Runs `work` on the host runtime. It takes a boxed future so that the runtime's task code is compiled once:
+    /// [`Backend::call`] has over a thousand callers, each with a future of its own type, and a copy of that code for
+    /// each was a tenth of this crate's machine code.
+    fn spawn(&self, work: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>) {
+        self.runtime.spawn(work);
+    }
+
     pub fn host(&self) -> Arc<Host> {
         self.host.clone()
     }
@@ -253,6 +263,10 @@ pub struct Backend {
     tx: UnboundedSender<Tagged>,
     /// The folders and archives (`<archive>!`) External Libraries lists, which hold Java packages.
     pub library_roots: Arc<parking_lot::Mutex<Vec<PathBuf>>>,
+    /// The files of the documents the editors opened; see [`Backend::doc_path`].
+    opened: Arc<parking_lot::Mutex<std::collections::HashMap<ide_core::DocId, PathBuf>>>,
+    /// What a project on another machine has; see [`Backend::project_switch`].
+    switches: Arc<parking_lot::Mutex<std::collections::HashMap<&'static str, bool>>>,
 }
 
 type FileStamp = Option<(std::time::SystemTime, u64)>;
@@ -544,6 +558,63 @@ impl Backend {
         self.entry_kind(path) == Some(ide_vfs::EntryKind::Dir)
     }
 
+    /// An editor opened `doc` on the file `path`.
+    pub fn doc_opened(&self, doc: ide_core::DocId, path: PathBuf) {
+        if self.is_remote() {
+            self.opened.lock().insert(doc, path);
+        }
+    }
+
+    /// The file of the open document `doc`, at once: what an event names by its id. For a remote project only those of
+    /// this window's editors are known.
+    pub fn doc_path(&self, doc: ide_core::DocId) -> Option<PathBuf> {
+        match self.host.project(&self.window) {
+            Ok(project) => project.documents.identity(doc).ok().map(|(path, _)| path),
+            Err(_) => self.opened.lock().get(&doc).cloned(),
+        }
+    }
+
+    /// A switch of a view that is a setting of the project: `key`, which `read` takes from the settings. The one of a
+    /// project on another machine is asked for the first time; its answer raises `SettingsChanged`.
+    pub fn project_switch(&self, key: &'static str, read: impl FnOnce(&ide_core::settings::Settings) -> bool) -> bool {
+        if let Ok(project) = self.host.project(&self.window) {
+            return project.settings.read_effective(read);
+        }
+        if !self.is_remote() {
+            return false;
+        }
+        if let Some(on) = self.switches.lock().get(key) {
+            return *on;
+        }
+        self.switches.lock().insert(key, false);
+        let this = (self.host.clone(), self.window.clone(), self.switches.clone(), self.tx.clone());
+        self.core.runtime.spawn(async move {
+            let (host, window, switches, tx) = this;
+            match project_setting::<bool>(&host, &window, key).await {
+                Ok(true) => {
+                    switches.lock().insert(key, true);
+                    let event = IdeEvent::SettingsChanged { key: key.into() };
+                    tx.unbounded_send((window, BackendEvent::Ide(event))).ok();
+                }
+                Ok(false) => {}
+                // Not connected yet: the next look asks again.
+                Err(_) => drop(switches.lock().remove(key)),
+            }
+        });
+        false
+    }
+
+    /// Stores [`project_switch`](Self::project_switch) `key` in the project's settings.
+    pub fn set_project_switch(&self, key: &'static str, on: bool, cx: &App) -> Task<IdeResult<()>> {
+        let switches = self.switches.clone();
+        self.call(cx, move |host, w| async move {
+            let scope = ide_workspace::SettingsScope::Project;
+            ide_host::ops::project::settings_set(&host, &w, scope, key.into(), on.to_string())?;
+            switches.lock().insert(key, on);
+            Ok(())
+        })
+    }
+
     /// The folder of what is kept by project path (breakpoints): apart for a remote project.
     pub fn project_store(&self) -> &Path {
         if self.is_remote() { &self.dirs.data } else { &self.dirs.config }
@@ -564,8 +635,19 @@ impl Backend {
             labels.insert(label.clone());
         }
         core.runtime.spawn(watch_settings(core.clone(), host.clone(), label.clone(), tx.clone()));
-        let backend =
-            Backend { host, recent, dirs, window: label, events, core, store, tx, library_roots: Arc::default() };
+        let backend = Backend {
+            host,
+            recent,
+            dirs,
+            window: label,
+            events,
+            core,
+            store,
+            tx,
+            library_roots: Arc::default(),
+            opened: Arc::default(),
+            switches: Arc::default(),
+        };
         if !backend.is_remote() {
             backend.apply_recent_limit();
         }
@@ -694,9 +776,9 @@ impl Backend {
     {
         let (done, result) = futures::channel::oneshot::channel();
         let (host, window) = (self.host.clone(), self.window.clone());
-        self.core.runtime.spawn(async move {
+        self.core.spawn(Box::pin(async move {
             done.send(f(host, window).await).ok();
-        });
+        }));
         cx.spawn(async move |_| {
             result.await.unwrap_or_else(|_| Err(IdeError::new(ide_core::error::ErrorKind::Cancelled, "host stopped")))
         })
@@ -726,10 +808,10 @@ impl Backend {
         Fut: Future<Output = BackendEvent> + Send + 'static,
     {
         let (host, window, tx) = (self.host.clone(), self.window.clone(), self.tx.clone());
-        self.core.runtime.spawn(async move {
+        self.core.spawn(Box::pin(async move {
             let event = f(host, window.clone()).await;
             tx.unbounded_send((window, event)).ok();
-        });
+        }));
     }
 
     /// Closes the projects of all windows and stops the host.
@@ -744,6 +826,49 @@ pub fn is_gradle(root: &Path) -> bool {
         .any(|f| root.join(f).is_file())
 }
 
+/// The project of `window`, for what reads its folder from this machine's disk or starts programs on it: in a window on
+/// another machine an error that says so, as the folder there may have the path of another one here.
+pub fn project_here(host: &Host, window: &str) -> IdeResult<Arc<ide_host::Project>> {
+    match host.remote_link() {
+        Some(_) => Err(IdeError::unavailable("Not available for a project on another machine.")),
+        None => host.project(window),
+    }
+}
+
+/// The project a window had when something was asked, to tell whether the answer is still for it: a folder that was
+/// closed and opened again counts as another one.
+#[derive(Clone, Debug)]
+pub enum OpenProject {
+    Here(std::sync::Weak<ide_host::Project>),
+    /// On another machine: its window keeps the project until it closes.
+    There(PathBuf),
+}
+
+impl OpenProject {
+    pub fn of(host: &Host, window: &str) -> IdeResult<Self> {
+        match host.remote_link() {
+            Some(_) => host.project_root(window).map(Self::There),
+            None => host.project(window).map(|p| Self::Here(Arc::downgrade(&p))),
+        }
+    }
+
+    pub fn is_open(&self, host: &Host, window: &str) -> bool {
+        match (self, Self::of(host, window)) {
+            (Self::Here(asked), Ok(Self::Here(open))) => asked.ptr_eq(&open),
+            (Self::There(asked), Ok(Self::There(open))) => *asked == open,
+            _ => false,
+        }
+    }
+
+    /// Its folder; `None` once it is closed.
+    pub fn root(&self) -> Option<PathBuf> {
+        match self {
+            Self::Here(project) => project.upgrade().map(|p| p.root.clone()),
+            Self::There(root) => Some(root.clone()),
+        }
+    }
+}
+
 /// The text of the file `path` on the project's machine. Blocks: for a background thread.
 pub fn read_text(host: &Host, path: &Path) -> IdeResult<String> {
     let Some(link) = host.remote_link() else { return Ok(std::fs::read_to_string(path)?) };
@@ -751,6 +876,22 @@ pub fn read_text(host: &Host, path: &Path) -> IdeResult<String> {
     call.arg("window", ide_host::remote_link::SERVER_WINDOW);
     call.arg("path", path);
     call.wait()
+}
+
+/// The text of the file `path` of `window`'s project as its editors have it: with the unsaved changes of an open one.
+/// Blocks: for a background thread.
+pub fn text_of(host: &Host, window: &str, path: &Path) -> IdeResult<String> {
+    match host.project(window) {
+        Ok(project) => project.text_of(path),
+        Err(_) => read_text(host, path),
+    }
+}
+
+/// The setting `key` as the project itself has it, on its machine: what a change of one of its lists starts from.
+/// [`effective_settings`] of a remote window are this machine's.
+pub async fn project_setting<T: serde::de::DeserializeOwned>(host: &Host, window: &str, key: &str) -> IdeResult<T> {
+    let value = ide_host::ops::project::settings_value(host, window, key.to_owned()).await?;
+    serde_json::from_str(&value).map_err(|e| IdeError::internal(format!("{key}: {e}")))
 }
 
 /// [`Backend::effective`] for a host call: the settings of `window`'s project, without the proxy password.

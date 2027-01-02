@@ -2,18 +2,17 @@
 //! `.properties` file, XML elements with nothing between their tags, and names a Gradle version catalog does not declare.
 
 use crate::backend::BackendEvent;
+use crate::code::analysis::CHECK_DELAY;
+use crate::code::edits::{Carried, EditActions, stamp};
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::{Carried, stamp};
-use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, Severity};
 use regex::Regex;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::LazyLock;
-use std::time::Duration;
 
-const DELAY: Duration = Duration::from_millis(300);
 /// Longer files are left alone.
 const MAX: usize = 200_000;
 
@@ -67,7 +66,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     let Some(producer) = of(view) else { return };
     view.configinspect.task = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let read = this.update(cx, |v, cx| {
             let root = v.backend.host.project_root(&v.backend.window).ok();
@@ -308,7 +307,7 @@ pub struct Fix {
     pub view: WeakEntity<DocView>,
 }
 
-impl CodeActionProvider for Fix {
+impl EditActions for Fix {
     fn id(&self) -> SharedString {
         "config-inspections".into()
     }
@@ -349,18 +348,6 @@ impl CodeActionProvider for Fix {
             });
             Ok(actions.collect())
         })
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        crate::lang::py::pyintent::perform(state, action, window, cx);
-        Task::ready(Ok(()))
     }
 }
 

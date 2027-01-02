@@ -80,7 +80,7 @@ pub enum Item {
 }
 
 impl Item {
-    /// Web priorities: a lower one sits further left and overflows first.
+    /// An item with a lower one sits further left and overflows first.
     pub fn priority(self) -> u32 {
         match self {
             Item::Tasks => 0,
@@ -716,9 +716,9 @@ impl StatusBar {
         self.typescript_ask = None;
         let Some(view) = self.view(cx).filter(|v| v.read(cx).is_typescript()) else { return };
         let doc = view.read(cx).doc;
-        let task = self
-            .backend
-            .call_trusted(cx, move |host, w| async move { host.project(&w)?.lsp.typescript_version(doc).await });
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            ide_host::ops::lsp::lsp_typescript_version(&host, &w, doc).await
+        });
         self.typescript_ask = Some(cx.spawn(async move |this, cx| {
             if let Ok(version) = task.await {
                 this.update(cx, |this, cx| {
@@ -854,11 +854,8 @@ impl StatusBar {
 
     /// The project settings file, where the interpreter is stored, until the Settings window has its page.
     pub(crate) fn interpreter_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let host = self.backend.host.clone();
-        let file = host
-            .project(&self.backend.window)
-            .ok()
-            .and_then(|p| p.settings.file(ide_workspace::SettingsScope::Project).map(|f| f.to_path_buf()));
+        let root = self.backend.host.project_root(&self.backend.window).ok();
+        let file = root.map(|root| ide_core::project_dir::path(&root, "settings.toml"));
         match file.filter(|f| self.backend.is_file(f)) {
             Some(file) => {
                 // The menu action and the tool windows call this from inside an update of the workspace.
@@ -1515,11 +1512,9 @@ impl StatusBar {
                 }
                 frame(320., cx)
                     .key_context("QuickOpen")
-                    .on_action(cx.listener(|this, _: &crate::navigate::quick::QuickUp, _, cx| this.step_schema(-1, cx)))
-                    .on_action(
-                        cx.listener(|this, _: &crate::navigate::quick::QuickDown, _, cx| this.step_schema(1, cx)),
-                    )
-                    .on_action(cx.listener(|this, _: &crate::navigate::quick::QuickClose, _, cx| this.close(cx)))
+                    .on_action(cx.listener(|this, _: &crate::ui::chooser::QuickUp, _, cx| this.step_schema(-1, cx)))
+                    .on_action(cx.listener(|this, _: &crate::ui::chooser::QuickDown, _, cx| this.step_schema(1, cx)))
+                    .on_action(cx.listener(|this, _: &crate::ui::chooser::QuickClose, _, cx| this.close(cx)))
                     .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("JSON Schema"))
                     .child(div().px(px(8.)).pb(px(4.)).child(Input::new(&self.search)))
                     .children(list)

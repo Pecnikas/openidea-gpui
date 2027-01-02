@@ -98,9 +98,9 @@ pub fn package_roots(path: &Path, text: &str) -> Vec<PathBuf> {
 
 /// The source and test roots of every module of the project.
 fn project_source_roots(host: &Host, w: &str) -> Vec<PathBuf> {
-    let (Ok(project), Ok(roots)) = (host.project(w), ops::project::project_roots(host, w)) else { return Vec::new() };
+    let (Ok(root), Ok(roots)) = (host.project_root(w), ops::project::project_roots(host, w)) else { return Vec::new() };
     let sources = roots.roots.into_iter().filter(|r| matches!(r.kind, RootKind::Source | RootKind::Test));
-    sources.map(|r| project.root.join(r.path)).collect()
+    sources.map(|r| root.join(r.path)).collect()
 }
 
 /// The folder of the package named at byte `col` of `line` in the file at `path`: in its own module, then in the

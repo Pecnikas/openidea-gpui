@@ -268,10 +268,9 @@ pub async fn targets(host: &Host, window: &str, path: PathBuf, segment: Segment)
 }
 
 async fn named(host: &Host, window: &str, path: PathBuf, segment: Segment) -> IdeResult<Vec<Location>> {
-    let project = host.project(window)?;
+    let root = host.project_root(window)?;
     if !segment.class {
         let roots = ops::project::project_roots(host, window)?.roots;
-        let root = project.root.clone();
         let dirs = ops::blocking(move || Ok(package_dirs(&root, &roots, &path, &segment.name))).await?;
         let zero = ide_core::Range::new(Pos::new(0, 0), Pos::new(0, 0));
         return Ok(dirs.into_iter().map(|d| Location { path: d.into(), range: zero, uri: None }).collect());
@@ -279,26 +278,21 @@ async fn named(host: &Host, window: &str, path: PathBuf, segment: Segment) -> Id
     let qualified = segment.name.replace('$', ".");
     let (container, simple) = qualified.rsplit_once('.').unwrap_or(("", &qualified));
     let (container, simple) = (container.to_owned(), simple.to_owned());
-    let found = ops::nav::find_symbols_named(host, window, vec![simple.clone()], project.root.as_path().into()).await?;
-    let wanted = container.clone();
-    let own = ops::blocking(move || {
-        let types = [SymbolKind::Class, SymbolKind::Interface, SymbolKind::Enum, SymbolKind::Struct];
-        let mut own: Vec<Location> = Vec::new();
-        for s in found.into_iter().filter(|s| types.contains(&s.kind)) {
-            let Ok(source) = ide_vfs::load_text(&s.path) else { continue };
-            let package = package_of(&source.text);
-            let outer = wanted.strip_prefix(package).map(|o| o.trim_start_matches('.'));
-            // `wanted` is the package, or the package and the class around this one.
-            let inside = s.container.as_deref().unwrap_or_default();
-            let inside = inside.strip_prefix(package).unwrap_or(inside).trim_start_matches('.');
-            if outer.is_some_and(|o| o == inside || (!inside.is_empty() && o.rsplit('.').next() == Some(inside))) {
-                own.push(Location { path: s.path, range: s.range, uri: None });
-            }
+    let found = ops::nav::find_symbols_named(host, window, vec![simple.clone()], root.as_path().into()).await?;
+    let types = [SymbolKind::Class, SymbolKind::Interface, SymbolKind::Enum, SymbolKind::Struct];
+    let mut own: Vec<Location> = Vec::new();
+    for s in found.into_iter().filter(|s| types.contains(&s.kind)) {
+        let Ok(source) = ops::fs::fs_read_text(host, window, s.path.to_path_buf()).await else { continue };
+        let package = package_of(&source);
+        let outer = container.strip_prefix(package).map(|o| o.trim_start_matches('.'));
+        // `container` is the package, or the package and the class around this one.
+        let inside = s.container.as_deref().unwrap_or_default();
+        let inside = inside.strip_prefix(package).unwrap_or(inside).trim_start_matches('.');
+        if outer.is_some_and(|o| o == inside || (!inside.is_empty() && o.rsplit('.').next() == Some(inside))) {
+            own.push(Location { path: s.path, range: s.range, uri: None });
         }
-        Ok(own)
-    })
-    .await?;
-    if !own.is_empty() || !project.is_trusted() {
+    }
+    if !own.is_empty() || host.require_trust(window).is_err() {
         return Ok(own);
     }
     let symbols = ops::lsp::lsp_workspace_symbols(host, window, RequestId::next(), simple.clone()).await?;

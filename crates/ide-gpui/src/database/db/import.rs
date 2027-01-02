@@ -185,10 +185,11 @@ impl DatabasePanel {
     pub fn offer_idea_sources(&mut self, cx: &mut Context<Self>) {
         let data = self.backend.dirs.data.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let root = host.project(&w)?.root.clone();
+            let root = host.project_root(&w)?;
             let dir = root.join(".idea");
-            let Ok(xml) = std::fs::read_to_string(dir.join("dataSources.xml")) else { return Ok((root, Vec::new())) };
-            let local = std::fs::read_to_string(dir.join("dataSources.local.xml")).unwrap_or_default();
+            let read = |name: &str| ops::fs::fs_read_text(&host, &w, dir.join(name));
+            let Ok(xml) = read("dataSources.xml").await else { return Ok((root, Vec::new())) };
+            let local = read("dataSources.local.xml").await.unwrap_or_default();
             let mut found = parse(&xml, &local, &root);
             let known: HashSet<String> = ops::db::db_sources(&host, &w)?.into_iter().map(|s| s.id).collect();
             let ignored: Ignored = crate::app::session::ui_load(&data, IGNORED_KEY).unwrap_or_default();

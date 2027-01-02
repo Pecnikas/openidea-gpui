@@ -1,5 +1,7 @@
 //! The log file a bug report asks for: what was logged and why the process ended are in it, whoever else writes to it.
 
+#[cfg(unix)]
+use crate::common;
 use ide_gpui::app::log;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -56,9 +58,14 @@ fn log_dependency() {
     tracing::warn!(target: "sqlx::query", "select 'hunter2'");
 }
 
+/// The full name of the helper `name` of this file, as `--exact` takes it.
+fn helper(name: &str) -> String {
+    format!("{}::{name}", module_path!().split_once("::").unwrap().1)
+}
+
 fn start(data: &Path, role: &str, rust_log: Option<&str>) -> std::process::Child {
     let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args(["--ignored", "--exact", "app"]).env(DATA, data).env(ROLE, role).env_remove("RUST_LOG");
+    command.args(["--ignored", "--exact", &helper("app")]).env(DATA, data).env(ROLE, role).env_remove("RUST_LOG");
     if let Some(filter) = rust_log {
         command.env("RUST_LOG", filter);
     }
@@ -127,6 +134,54 @@ fn several_processes_share_the_file_and_lose_nothing() {
             .collect();
         assert!(records.iter().copied().eq(0..RECORDS), "writer {writer}: {} records", records.len());
     }
+}
+
+/// The app opens a project whose `.envrc` fails; `direnv` is the one that the test put on `PATH`.
+#[cfg(unix)]
+#[gpui_kit::test]
+#[ignore = "helper process, not a test: an app whose direnv fails"]
+fn app_with_direnv(cx: &mut gpui_kit::TestAppContext) {
+    log::init();
+    log::open(&data());
+    log::start_writer();
+    let mut rig = common::rig_with(cx, &[(".envrc", b"export A=1\n")]);
+    rig.trust();
+    let file = data().join("logs/openidea.log");
+    rig.until("direnv", |_| {
+        log::flush();
+        std::fs::read_to_string(&file).is_ok_and(|log| log.contains("direnv failed in "))
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_failing_program_prints_is_not_in_the_file() {
+    let run = |rust_log: Option<&str>| {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        ide_core::script::write_executable_script(
+            &bin.join("direnv"),
+            "#!/bin/sh\necho 'the password of the database is hunter2' >&2\nexit 7\n",
+        );
+        let path = std::env::join_paths(
+            std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),
+        )
+        .unwrap();
+        let mut app = Command::new(std::env::current_exe().unwrap());
+        app.args(["--ignored", "--exact", &helper("app_with_direnv")]).env(DATA, tmp.path()).env("PATH", path);
+        match rust_log {
+            Some(filter) => app.env("RUST_LOG", filter),
+            None => app.env_remove("RUST_LOG"),
+        };
+        let out = app.output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        read(tmp.path(), "openidea.log")
+    };
+    let log = run(None);
+    assert!(log.contains("direnv exited with exit status: 7 in ") && log.contains("direnv failed in "), "{log}");
+    assert!(!log.contains("hunter2"), "{log}");
+    assert!(run(Some("info")).contains("hunter2"), "RUST_LOG asks for it");
 }
 
 /// The program itself: its first record is there even where no window can open.

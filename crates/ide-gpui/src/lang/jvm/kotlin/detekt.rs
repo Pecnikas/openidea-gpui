@@ -34,9 +34,11 @@ pub const SOURCE: &str = "detekt";
 
 /// What detekt 2 prints when sources it checks with types have compiler errors.
 const UNRESOLVED: &str = "compiler errors found during analysis";
+/// The longest run, and how long its output is still read once it ended.
+const LIMIT: Duration = Duration::from_secs(300);
+const OUTPUT_LIMIT: Duration = Duration::from_secs(2);
 /// The newest `--jvm-target` every detekt 2 knows.
 const NEWEST_TARGET: u32 = 24;
-const LIMIT: Duration = Duration::from_secs(300);
 const WHERE: &str = "Settings \u{203a} Languages & Frameworks \u{203a} Detekt";
 const CONFIGS: [&str; 4] = ["detekt.yml", ".detekt.yml", "config/detekt/detekt.yml", "config/detekt.yml"];
 const BASELINES: [&str; 3] = ["detekt-baseline.xml", "config/detekt/baseline.xml", "config/detekt/detekt-baseline.xml"];
@@ -432,7 +434,7 @@ fn exec(bin: &Path, args: &[OsString], cwd: &Path, cancel: &CancellationToken) -
             return Err(if cancel.is_cancelled() {
                 IdeError::cancelled()
             } else {
-                IdeError::unavailable("detekt did not finish in 5 minutes")
+                IdeError::unavailable(format!("detekt did not finish in {} minutes", LIMIT.as_secs() / 60))
             });
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -444,7 +446,7 @@ type Reader = (std::thread::JoinHandle<()>, std::sync::Arc<Mutex<Vec<u8>>>);
 
 /// What a reader thread read, also when something the tool started still holds its pipe after it ended.
 fn collect((reader, buffer): Reader) -> Vec<u8> {
-    let end = std::time::Instant::now() + Duration::from_secs(2);
+    let end = std::time::Instant::now() + OUTPUT_LIMIT;
     while !reader.is_finished() && std::time::Instant::now() < end {
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -703,7 +705,7 @@ async fn check(
         None
     } else {
         kotlin_classpath(host, window, input.clone(), &cancel).await.unwrap_or_else(|e| {
-            tracing::info!("detekt runs without types: {}", e.message);
+            ide_core::warn_with_output!(e.message, "detekt runs without types");
             None
         })
     };
@@ -752,7 +754,7 @@ fn start(
     now: Now,
     cx: &mut App,
 ) -> Task<Result<Option<Summary>, String>> {
-    let project = match backend.host.project(&backend.window) {
+    let project = match crate::backend::project_here(&backend.host, &backend.window) {
         Ok(project) => project,
         Err(e) => return Task::ready(Err(e.message)),
     };
@@ -907,7 +909,10 @@ impl Workspace {
         };
         let (Some(rule), range) = (found.code, found.range) else { return };
         let backend = self.backend().clone();
-        let Ok(project) = backend.host.project(&backend.window) else { return };
+        let project = match crate::backend::project_here(&backend.host, &backend.window) {
+            Ok(project) => project,
+            Err(e) => return self.notify(Level::Info, crate::app::locale::text(&e.message).to_string(), cx),
+        };
         let settings = project.settings.read_effective(|s| s.languages.detekt.clone());
         let root = project.root.clone();
         let open = open_hashes(self.editors(), cx).get(&path).copied();

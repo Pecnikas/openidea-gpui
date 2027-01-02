@@ -3,9 +3,10 @@
 //! read, properties a later line of the same section overrides, and `root` inside a section.
 
 use crate::app::locale::{message, messages, text as tr};
+use crate::code::analysis::CHECK_DELAY;
+use crate::code::edits::{Carried, EditActions, stamp};
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::{Carried, stamp};
-use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_buildfiles::compose::Item;
 use ide_core::{Diagnostic, Pos, Severity};
@@ -13,13 +14,11 @@ use ide_text::{line_end, line_start};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
-use std::time::Duration;
 
 pub const INVALID_VALUE: &str = "editorconfig-invalid-value";
 pub const DUPLICATE_PROPERTY: &str = "editorconfig-duplicate-property";
 pub const MISPLACED_ROOT: &str = "editorconfig-misplaced-root";
 pub const PRODUCERS: [&str; 3] = [INVALID_VALUE, DUPLICATE_PROPERTY, MISPLACED_ROOT];
-const DELAY: Duration = Duration::from_millis(300);
 
 pub fn applies(path: &Path) -> bool {
     path.file_name().is_some_and(|n| n == ".editorconfig")
@@ -278,7 +277,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.editorconfig = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         this.update(cx, |v, cx| {
             let text = v.text(cx);
@@ -331,7 +330,7 @@ pub struct Fixes {
     pub backend: crate::backend::Backend,
 }
 
-impl CodeActionProvider for Fixes {
+impl EditActions for Fixes {
     fn id(&self) -> SharedString {
         "editorconfig-fixes".into()
     }
@@ -356,18 +355,6 @@ impl CodeActionProvider for Fixes {
             ..Default::default()
         });
         Task::ready(Ok(actions.collect()))
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        crate::lang::py::pyintent::perform(state, action, window, cx);
-        Task::ready(Ok(()))
     }
 }
 

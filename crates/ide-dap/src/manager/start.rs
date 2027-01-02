@@ -23,6 +23,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+/// The process an `attach` names: `pid` for the LLDB adapters, `processId` (js-debug takes text too) for the others.
+fn attach_pid(request: &str, arguments: &Value) -> Option<u32> {
+    let pid = arguments.get("processId").or_else(|| arguments.get("pid")).filter(|_| request == "attach")?;
+    pid.as_u64().and_then(|pid| u32::try_from(pid).ok()).or_else(|| pid.as_str()?.trim().parse().ok())
+}
+
 /// debugpy hands a subprocess (`subProcess: true`, forked or spawned) over as an `attach` whose
 /// `connect` is its own client listener: the child session is another connection to the running
 /// adapter, as VS Code makes it, not a new adapter that would take that port for a debug server.
@@ -211,10 +217,10 @@ impl DebugManager {
                     event: ide_core::event::DebugEvent::Output { category: "console".into(), output: line },
                 });
             };
-            let mut program = cargo::build(&cwd, &cargo_args, &filter, &cancel, say.clone()).await?;
+            let mut program = cargo::build(&cwd, &cargo_args, &config.env, &filter, &cancel, say.clone()).await?;
             if let Some(list) = cargo.get("nextestList").and_then(Value::as_array) {
                 let list: Vec<String> = list.iter().filter_map(|a| a.as_str().map(str::to_owned)).collect();
-                let selected = cargo::nextest_selection(&cwd, &list, &cancel).await?;
+                let selected = cargo::nextest_selection(&cwd, &list, &config.env, &cancel).await?;
                 if !selected.others.is_empty() {
                     say(format!("The filter also selects tests of {}: not debugged\n", selected.others.join(", ")));
                 }
@@ -467,6 +473,9 @@ impl DebugManager {
         let session = Arc::new(session);
         if let Some(launch_type) = arguments.get("type").and_then(Value::as_str) {
             let _ = session.launch_type.set(launch_type.to_owned());
+        }
+        if let Some(pid) = attach_pid(&session.request, &arguments) {
+            let _ = session.attach_pid.set(pid);
         }
         // rdbg execs the debuggee in its own process and sends no DAP process event.
         if let Some(pid) = rdbg_pid {

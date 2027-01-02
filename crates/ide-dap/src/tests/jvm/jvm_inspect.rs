@@ -215,14 +215,16 @@ async fn session_end_lets_go_of_a_waiting_inspector() {
 
 #[tokio::test]
 async fn target_carries_pid_for_launch() {
-    let h = harness(Script { debuggee_pid: Some(4242), java_process_id: true, ..Script::default() });
+    let pid = running_program();
+    let h = harness(Script { debuggee_pid: Some(pid), java_process_id: true, ..Script::default() });
     let fake = Arc::new(FakeInspector::default());
     let id = stopped_with(&h, java_config("launch"), &fake).await;
     h.manager.jvm_memory_instances(id, "A".into(), 10).await.unwrap();
     assert_eq!(
         *fake.targets.lock(),
-        [VmTarget { pid: Some(4242), attach_host: None, attach_port: None, generation: 1 }]
+        [VmTarget { pid: Some(pid), attach_host: None, attach_port: None, generation: 1 }]
     );
+    h.manager.stop(id).await.unwrap();
 }
 
 #[tokio::test]

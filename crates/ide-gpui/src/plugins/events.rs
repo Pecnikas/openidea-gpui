@@ -330,7 +330,7 @@ impl Workspace {
         let view = view.read(cx);
         let path = view.path.clone();
         if modes && let Some(mode) = crate::edit::vim::mode(cx) {
-            use crate::edit::vim::engine::Mode;
+            use ide_edit::vim::engine::Mode;
             let (name, sub) = match mode {
                 Mode::Normal => ("normal", None),
                 Mode::Insert => ("insert", None),

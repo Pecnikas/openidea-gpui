@@ -1,6 +1,7 @@
 //! Smart keys in JSON: the comma Enter adds after a property, and the quotes `:` puts around its name.
 
 use super::Change;
+use ide_text::line_start;
 use std::ops::Range;
 
 /// What is open at a place in the text.
@@ -109,10 +110,6 @@ fn context(text: &str, pos: usize) -> Context {
         previous,
         in_string_or_comment: false,
     }
-}
-
-fn line_start(text: &str, at: usize) -> usize {
-    text[..at].rfind('\n').map_or(0, |i| i + 1)
 }
 
 fn indent_of(text: &str, at: usize) -> &str {

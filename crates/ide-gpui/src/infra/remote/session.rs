@@ -7,7 +7,7 @@ use crate::backend::Backend;
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::*;
-use ide_core::error::ErrorKind;
+use ide_core::error::{ErrorData, ErrorKind};
 use ide_core::{IdeError, IdeResult};
 use ide_host::Host;
 use ide_host::remote_link::LinkEvent;
@@ -320,7 +320,7 @@ impl RemoteSession {
             Err(e) => {
                 self.message = e.message.clone();
                 match (&mut self.target, &e) {
-                    (_, e) if e.message.starts_with("Unknown SSH host key for ") => self.state = State::HostKey,
+                    (_, e) if e.data == Some(ErrorData::UnknownSshHostKey) => self.state = State::HostKey,
                     // A rejected credential must not be retried on the automatic backoff timer.
                     (Target::Ssh(target), e) if ssh::credential_error(e) => {
                         target.replace_secret(String::new());

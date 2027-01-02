@@ -104,9 +104,8 @@ fn has_kotlin(dir: &Path, modules: &[PathBuf], cancel: &CancellationToken) -> Id
             if kind.is_file() && name.ends_with(".kt") {
                 return Ok(true);
             }
-            let skipped =
-                name.starts_with('.') || matches!(&*name, "build" | "buildSrc" | "target" | "out" | "node_modules");
-            if kind.is_dir() && !skipped && modules.binary_search(&path).is_err() {
+            let searched = name != "buildSrc" && ide_core::folders::is_searched_dir(dir, &path);
+            if kind.is_dir() && searched && modules.binary_search(&path).is_err() {
                 folders.push(path);
             }
         }
@@ -165,6 +164,17 @@ mod tests {
         };
         let gradle = ide_build::GradleModel { projects: dirs.iter().map(project).collect(), ..Default::default() };
         BuildModel { gradle: vec![gradle], ..Default::default() }
+    }
+
+    #[test]
+    fn kotlin_only_in_a_package_named_like_output_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path().join("build.gradle"));
+        write(dir.path().join("build/generated/B.kt"));
+        let cancel = CancellationToken::new();
+        assert!(!has_kotlin(dir.path(), &[], &cancel).unwrap());
+        write(dir.path().join("src/main/kotlin/com/acme/build/A.kt"));
+        assert!(has_kotlin(dir.path(), &[], &cancel).unwrap());
     }
 
     #[test]

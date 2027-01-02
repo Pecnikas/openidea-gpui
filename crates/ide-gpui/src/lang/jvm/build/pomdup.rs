@@ -2,22 +2,21 @@
 //! duplicate dependency in Show Context Actions. The host resolves the coordinates with the POM's parents and profiles.
 
 use crate::backend::BackendEvent;
+use crate::code::analysis::CHECK_DELAY;
+use crate::code::edits::{Carried, CarriedEdits, EditActions, stamp};
 use crate::code::lsp::Slot;
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::{Carried, stamp};
-use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_build::maven::PomDuplicateDependency;
 use ide_core::{Diagnostic, IdeEvent, Pos, Severity};
 use ide_text::line_start;
 use std::ops::Range;
 use std::path::Path;
-use std::time::Duration;
 
 /// The producer of the problems, as the inspection profile names it.
 pub const PRODUCER: &str = "maven-duplicate-dependencies";
 const INSPECTION: &str = "builtin:maven-duplicate-dependencies";
-const DELAY: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
 pub struct Check {
@@ -60,7 +59,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     let slot = view.pomdup.slot.clone();
     view.pomdup.task = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let asked = this.update(cx, |v, cx| {
             let text = v.text(cx);
@@ -107,10 +106,7 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
     if !is_xml(&view.path) {
         return;
     }
-    let pom = |doc: &ide_core::DocId| {
-        let project = view.backend.host.project(&view.backend.window).ok();
-        project.and_then(|p| p.documents.identity(*doc).ok()).is_some_and(|(path, _)| is_pom(&path))
-    };
+    let pom = |doc: &ide_core::DocId| view.backend.doc_path(*doc).is_some_and(|path| is_pom(&path));
     let stale = match event {
         BackendEvent::Edited { doc, .. } | BackendEvent::Saved { doc, .. } => pom(doc),
         BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
@@ -161,13 +157,14 @@ impl Fix {
     pub fn install(view: WeakEntity<DocView>, path: &Path, state: &mut EditorState) {
         if is_xml(path) {
             let providers = &mut state.lsp_mut().code_action_providers;
-            providers.push(std::rc::Rc::new(crate::lang::jvm::build::pommodel::Fix { view: view.clone() }));
-            providers.push(std::rc::Rc::new(Fix { view }));
+            providers
+                .push(std::rc::Rc::new(CarriedEdits(crate::lang::jvm::build::pommodel::Fix { view: view.clone() })));
+            providers.push(std::rc::Rc::new(CarriedEdits(Fix { view })));
         }
     }
 }
 
-impl CodeActionProvider for Fix {
+impl EditActions for Fix {
     fn id(&self) -> SharedString {
         PRODUCER.into()
     }
@@ -207,18 +204,6 @@ impl CodeActionProvider for Fix {
             });
             Ok(actions.collect())
         })
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        crate::lang::py::pyintent::perform(state, action, window, cx);
-        Task::ready(Ok(()))
     }
 }
 

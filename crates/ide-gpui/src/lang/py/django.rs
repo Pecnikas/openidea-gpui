@@ -3,9 +3,10 @@
 //! templates.
 
 use crate::backend::BackendEvent;
+use crate::code::analysis::CHECK_DELAY;
 use crate::code::analysis::inspections;
+use crate::code::edits::{Carried, stamp};
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState, Rope, RopeExt as _};
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, IdeResult, IpcPath, Location, Pos, Severity};
@@ -20,10 +21,8 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
 
-/// How long the text rests before it is checked, and the length from which it is not.
-const DELAY: Duration = Duration::from_millis(300);
+/// The length from which a text is not checked.
 const MAX_LENGTH: usize = 200_000;
 /// What the Create template action carries: the file.
 const CREATE: &str = "createTemplate";
@@ -136,7 +135,7 @@ pub fn maybe_name(before: &str) -> bool {
 
 /// The first of each name, and its file.
 fn named(host: &Host, window: &str, all: IdeResult<Vec<Named>>) -> Vec<(String, String)> {
-    let root = host.project(window).ok().map(|p| p.root.clone());
+    let root = host.project_root(window).ok();
     let mut out: Vec<(String, String)> = Vec::new();
     for one in all.unwrap_or_default() {
         if out.iter().all(|(name, _)| *name != one.name) {
@@ -245,7 +244,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.django.task = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let Ok((of, task)) = this.update(cx, |v, cx| problems(v, cx)) else { return };
         let found = task.await;
@@ -381,7 +380,7 @@ impl CodeActionProvider for Fixes {
     ) -> Task<Result<()>> {
         let path = action.data.as_ref().and_then(|d| serde_json::from_value::<PathBuf>(d.get(CREATE)?.clone()).ok());
         let Some(path) = path else {
-            crate::lang::py::pyintent::perform(state, action, window, cx);
+            crate::code::edits::perform(state, action, window, cx);
             return Task::ready(Ok(()));
         };
         let view = self.view.clone();

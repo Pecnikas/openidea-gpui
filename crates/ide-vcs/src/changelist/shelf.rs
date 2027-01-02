@@ -703,7 +703,7 @@ fn shelf_groups(
         // Only names the groups: the changes are shelved also when the lists cannot be read.
         crate::changelist::changelists::load(&ide_core::project_dir::path(path, "changelists.json")).unwrap_or_else(
             |e| {
-                tracing::warn!("shelving without the changelists: {}", e.message);
+                ide_core::warn_with_output!(e.message, "shelving without the changelists");
                 crate::model::changelist::ChangelistState::initial()
             },
         )

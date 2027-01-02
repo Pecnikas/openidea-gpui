@@ -543,6 +543,28 @@ fn issues_load_one_page_of_the_chosen_state_at_a_time(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_issue_looked_up_by_number_is_missing_only_when_github_says_so(cx: &mut TestAppContext) {
+    let mut rig = github_project(cx);
+    let mut state = two_accounts();
+    state["issues"] = serde_json::json!({"me/app": [
+        {"number":1, "title":"One", "body":"", "state":"open"},
+        {"number":404, "title":"Its page cannot be loaded", "body":"", "state":"open", "offline":true},
+    ]});
+    let (page, _gh) = issues_page(&mut rig, state);
+    click_issues(&mut rig, "issues-search");
+    for (number, error) in [("#77", None), ("#404", Some("i/o timeout"))] {
+        rig.cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
+        rig.cx.simulate_input(number);
+        rig.cx.simulate_keystrokes("enter");
+        rig.until("the answer", |cx| page.read_with(cx, |p, _| !p.busy()));
+        assert_eq!(page.read_with(&rig.cx, |p, _| p.numbers()), [0u64; 0], "{number}");
+        let told = page.read_with(&rig.cx, |p, _| p.error().map(str::to_owned));
+        assert_eq!(told.is_some(), error.is_some(), "{number}: {told:?}");
+        assert!(told.unwrap_or_default().contains(error.unwrap_or_default()), "{number}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_public_repository_takes_new_issues_without_triage_access_but_keeps_their_state(cx: &mut TestAppContext) {
     let mut rig = github_project(cx);
     let mut state = two_accounts();

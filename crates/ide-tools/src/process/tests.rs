@@ -400,3 +400,18 @@ fn quiet_run_timeout_kills_what_the_child_started() {
         std::thread::sleep(Duration::from_millis(20));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_server_error_is_retried_also_when_curl_adds_its_reason() {
+    use std::os::unix::process::ExitStatusExt;
+    let failed = std::process::ExitStatus::from_raw(22 << 8);
+    let retried =
+        |error: &str| curl_would_retry(failed, &format!("curl: (22) The requested URL returned error: {error}\n"));
+    for error in ["408", "429", "500", "502", "503", "504", "503 Service Unavailable", "500 Error 404"] {
+        assert!(retried(error), "{error}");
+    }
+    for error in ["401 Unauthorized", "404", "501", "505", "5030", ""] {
+        assert!(!retried(error), "{error}");
+    }
+}

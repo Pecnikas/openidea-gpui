@@ -71,22 +71,23 @@ pub fn reactor_poms<'a>(root: &'a Path, model: &'a BuildModel) -> impl Iterator<
     })
 }
 
-fn has_kotlin_sources(root: &Path) -> bool {
-    let Ok(entries) = std::fs::read_dir(root) else { return false };
+fn has_kotlin_sources(module: &Path) -> bool {
+    has_kotlin_below(module, module)
+}
+
+fn has_kotlin_below(module: &Path, dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else { return false };
     entries.flatten().any(|entry| {
         let Ok(kind) = entry.file_type() else { return false };
         if kind.is_file() {
             entry.path().extension().is_some_and(|e| e == "kt")
         } else {
             kind.is_dir()
-                && !matches!(
-                    entry.file_name().to_str(),
-                    Some("target" | "build" | "out" | "bin" | "node_modules" | ".git" | ".openidea")
-                )
+                && ide_core::folders::is_searched_dir(module, &entry.path())
                 && !["pom.xml", "build.gradle", "build.gradle.kts", "settings.gradle", "settings.gradle.kts"]
                     .iter()
                     .any(|marker| entry.path().join(marker).is_file())
-                && has_kotlin_sources(&entry.path())
+                && has_kotlin_below(module, &entry.path())
         }
     })
 }
@@ -389,6 +390,21 @@ fn kotlin_class(bytes: &[u8]) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kotlin_only_in_a_package_named_like_output_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |path: &str| {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "").unwrap();
+        };
+        write("pom.xml");
+        write("target/generated-sources/A.kt");
+        assert!(!has_kotlin_sources(dir.path()));
+        write("src/main/kotlin/com/acme/build/A.kt");
+        assert!(has_kotlin_sources(dir.path()));
+    }
 
     #[test]
     fn every_kotlin_target_must_succeed_even_when_maven_fails_elsewhere() {

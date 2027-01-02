@@ -4,9 +4,10 @@
 
 use crate::app::locale::{message, messages};
 use crate::backend::{Backend, BackendEvent};
+use crate::code::analysis::CHECK_DELAY;
+use crate::code::edits::{Carried, EditActions, stamp};
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::{Carried, stamp};
-use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent};
 use ide_formats::ci::{self, Fix, Problem, github};
@@ -15,10 +16,8 @@ use ide_workspace::Documents;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 pub const PRODUCERS: [&str; 6] = ci::INSPECTIONS;
-const DELAY: Duration = Duration::from_millis(300);
 
 pub use ide_host::formats::ci::applies;
 
@@ -61,12 +60,13 @@ fn diagnostic(text: &str, problem: &Problem) -> Diagnostic {
 
 /// Checks the file again once the text has rested (`now`: at once).
 pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
-    if !applies(&view.path) {
+    // The check reads the files the pipeline names from this machine's disk, which has others at their paths.
+    if !applies(&view.path) || view.backend.is_remote() {
         return;
     }
     view.ci_names = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let asked = this.update(cx, |v, cx| (v.text(cx), Checked::new(&v.backend, &v.path)));
         let Ok((text, checked)) = asked else { return };
@@ -93,10 +93,7 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
     }
     let read = |path: &Path| path != view.path && (applies(path) || path.ends_with("Dockerfile"));
     let stale = match event {
-        BackendEvent::Edited { doc, .. } => {
-            let project = view.backend.host.project(&view.backend.window).ok();
-            project.and_then(|p| p.documents.identity(*doc).ok()).is_some_and(|(path, _)| read(&path))
-        }
+        BackendEvent::Edited { doc, .. } => view.backend.doc_path(*doc).is_some_and(|path| read(&path)),
         // A folder that went takes its files along without naming them.
         BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
             modified.iter().any(|p| read(p))
@@ -115,7 +112,7 @@ pub struct Fixes {
     pub path: PathBuf,
 }
 
-impl CodeActionProvider for Fixes {
+impl EditActions for Fixes {
     fn id(&self) -> SharedString {
         "ci-name-fixes".into()
     }
@@ -127,6 +124,9 @@ impl CodeActionProvider for Fixes {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
+        if self.backend.is_remote() {
+            return Task::ready(Ok(Vec::new()));
+        }
         let text = state.read(cx).text().to_string();
         let all = PRODUCERS.into_iter().chain([crate::lang::config::workflowneeds::UNDEFINED]);
         let on: Vec<&str> = all.filter(|p| crate::code::analysis::inspections::is_on_in(&self.backend, p)).collect();
@@ -145,18 +145,6 @@ impl CodeActionProvider for Fixes {
             };
             Ok(checked.fixes(&text, range, |p| on.contains(&p)).into_iter().map(action).collect())
         })
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        crate::lang::py::pyintent::perform(state, action, window, cx);
-        Task::ready(Ok(()))
     }
 }
 

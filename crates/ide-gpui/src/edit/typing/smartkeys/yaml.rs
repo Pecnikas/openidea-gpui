@@ -2,6 +2,7 @@
 //! item with everything nested in it, `server.ssl.enabled` pasted as nested keys, and the nesting of a pasted block.
 
 use super::Change;
+use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -55,14 +56,6 @@ struct Outline {
     nodes: Vec<Node>,
     barriers: Vec<usize>,
     docs: Vec<usize>,
-}
-
-fn line_start(text: &str, at: usize) -> usize {
-    text[..at].rfind('\n').map_or(0, |i| i + 1)
-}
-
-fn line_end(text: &str, at: usize) -> usize {
-    text[at..].find('\n').map_or(text.len(), |i| at + i)
 }
 
 fn blank(text: &str) -> bool {

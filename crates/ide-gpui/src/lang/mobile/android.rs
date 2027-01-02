@@ -9,6 +9,7 @@ pub mod devices;
 pub mod preview;
 pub mod unittests;
 
+use crate::lang::jvm::build::{GRADLE_SCRIPTS, GRADLE_SETTINGS};
 use crate::shell::workspace::Workspace;
 use crate::ui::chooser::{Item, Picked};
 use crate::ui::prompt::Level;
@@ -88,7 +89,7 @@ pub fn read_script(text: &str) -> Option<(Option<String>, Option<String>)> {
 /// The folder `dir` is a Gradle module of: the nearest one up to `root` with a `settings.gradle(.kts)` (Flutter and
 /// React Native keep theirs in `android/`), else `root`.
 fn gradle_root(dir: &Path, root: &Path) -> PathBuf {
-    let has_settings = |d: &Path| ["settings.gradle.kts", "settings.gradle"].iter().any(|f| d.join(f).is_file());
+    let has_settings = |d: &Path| GRADLE_SETTINGS.iter().any(|f| d.join(f).is_file());
     dir.ancestors().take_while(|d| d.starts_with(root)).find(|d| has_settings(d)).unwrap_or(root).to_path_buf()
 }
 
@@ -101,7 +102,7 @@ pub fn app_modules(root: &Path) -> Vec<AppModule> {
 }
 
 fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<AppModule>) {
-    for script in ["build.gradle.kts", "build.gradle"] {
+    for script in GRADLE_SCRIPTS {
         if let Ok(text) = std::fs::read_to_string(dir.join(script)) {
             if let Some((application_id, namespace)) = read_script(&text) {
                 let rel = dir.strip_prefix(gradle_root(dir, root)).unwrap_or(dir);
@@ -248,11 +249,13 @@ pub fn select_variant(ws: &mut Workspace, window: &mut Window, cx: &mut Context<
 
 fn save_variant(ws: &mut Workspace, choice: Choice, cx: &mut Context<Workspace>) {
     let task = ws.backend().call(cx, move |host, w| async move {
-        let mut chosen = host.project(&w)?.settings.effective().languages.android.build_variants;
+        let key = "languages.android.buildVariants";
+        let mut chosen: std::collections::BTreeMap<String, String> =
+            crate::backend::project_setting(&host, &w, key).await?;
         chosen.extend(choice.modules.into_iter().map(|m| (m, choice.variant.clone())));
         let value = serde_json::to_string(&chosen).map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
         let scope = ide_workspace::SettingsScope::Project;
-        ops::project::settings_set(&host, &w, scope, "languages.android.buildVariants".into(), value).map(drop)
+        ops::project::settings_set(&host, &w, scope, key.into(), value).map(drop)
     });
     cx.spawn(async move |this, cx| {
         if let Err(e) = task.await {

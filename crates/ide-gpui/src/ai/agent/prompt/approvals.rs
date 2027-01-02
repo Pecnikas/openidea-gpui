@@ -233,7 +233,7 @@ impl AgentPanel {
         self.rules =
             Some(Rules { security: None, project, allowed, blocked, project_blocked, _subscriptions: vec![a, b, c] });
         let own = self.backend.call(cx, |host, w| async move {
-            if host.project(&w).is_err() {
+            if host.project_root(&w).is_err() {
                 return Ok(None);
             }
             Ok(Some(ops::project::settings_project_blocked_commands(&host, &w).await.map_err(|e| e.message)))

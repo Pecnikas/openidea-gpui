@@ -1,6 +1,6 @@
 #[cfg(unix)]
 use super::{Log, recording_owner};
-use super::{Script, bp, config, harness};
+use super::{Script, bp, config, harness, running_program};
 #[cfg(unix)]
 use crate::manager::DebugManager;
 use crate::model::{Breakpoint, BreakpointState, LaunchConfig};
@@ -130,9 +130,9 @@ async fn a_line_of_lldb_s_disassembly_is_not_put_in_the_source_file() {
 /// A new launch waits for the program of an ended session, but never for one the user started.
 #[tokio::test]
 async fn only_a_launched_program_counts_as_ending_after_its_session() {
-    // No process has this id.
-    let pid = i32::MAX as u32;
-    for (request, ending) in [("launch", vec![pid]), ("attach", Vec::new())] {
+    for request in ["launch", "attach"] {
+        let pid = running_program();
+        let ending = if request == "launch" { vec![pid] } else { Vec::new() };
         let h = harness(Script { debuggee_pid: Some(pid), ..Script::default() });
         let id = h.start(LaunchConfig { request: request.into(), ..config() }).await.unwrap();
         for _ in 0..500 {
