@@ -208,3 +208,84 @@ fn a_refactoring_of_a_file_in_two_groups_is_undone_in_both_views(cx: &mut TestAp
         shown(cx).iter().all(|v| v.read_with(cx, |v, cx| v.text(cx) == "hello\n"))
     });
 }
+
+/// Changes `a.txt`, open and focused, and `b.txt`, which is not open, and stops the host right before it says so.
+fn refactor_held(cx: &mut TestAppContext) -> (Rig, Entity<DocView>, std::sync::mpsc::Sender<()>) {
+    let mut rig = rig_with(cx, &files(&[("a.txt", "hello\n"), ("b.txt", "hello\n")]));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    open(&mut rig, "a.txt", 1);
+    let a = views(&rig)[0].clone();
+    focus_editor(&mut rig, &a);
+    let (release, held) = std::sync::mpsc::channel();
+    let (host, window) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().host.clone(), w.backend().window.clone()));
+    host.project(&window).unwrap().documents.test_hold_report_until(held);
+    let p = rig.project();
+    let both = vec![edit(p.join("a.txt"), vec![(0, 0)]), edit(p.join("b.txt"), vec![(0, 0)])];
+    run_edit(&mut rig, WorkspaceEdit { files: both, preconditions: Vec::new() });
+    rig.until("the change in both files", |cx| {
+        a.read_with(cx, |v, cx| v.text(cx) == "world\n")
+            && std::fs::read_to_string(p.join("b.txt")).is_ok_and(|b| b == "world\n")
+    });
+    (rig, a, release)
+}
+
+fn wait_for_both(rig: &mut Rig, a: &Entity<DocView>, what: &str, want: &str) {
+    let b = rig.project().join("b.txt");
+    rig.until(what, |cx| {
+        a.read_with(cx, |v, cx| v.text(cx) == want) && std::fs::read_to_string(&b).is_ok_and(|b| b == want)
+    });
+}
+
+const REDO: &str = if cfg!(target_os = "macos") { "cmd-shift-z" } else { "ctrl-y" };
+
+#[gpui_kit::test]
+fn undo_before_the_host_reports_a_refactoring_reverts_every_file(cx: &mut TestAppContext) {
+    let (mut rig, a, release) = refactor_held(cx);
+    rig.cx.simulate_keystrokes(common::UNDO);
+    rig.cx.run_until_parked();
+    assert_eq!(texts(&rig), ["world\n"], "not this file alone");
+    release.send(()).unwrap();
+    wait_for_both(&mut rig, &a, "the undo", "hello\n");
+    rig.until("the host to finish", |cx| a.read_with(cx, |v, _| !v.refactoring()));
+    rig.cx.simulate_keystrokes(REDO);
+    wait_for_both(&mut rig, &a, "the redo", "world\n");
+}
+
+#[gpui_kit::test]
+fn redo_takes_back_an_undo_that_waits_for_the_host(cx: &mut TestAppContext) {
+    let (mut rig, a, release) = refactor_held(cx);
+    rig.cx.simulate_keystrokes(common::UNDO);
+    rig.cx.simulate_keystrokes(REDO);
+    release.send(()).unwrap();
+    rig.settle(std::time::Duration::from_millis(500));
+    wait_for_both(&mut rig, &a, "the refactoring to stay", "world\n");
+    rig.cx.simulate_keystrokes(common::UNDO);
+    wait_for_both(&mut rig, &a, "the undo", "hello\n");
+}
+
+#[gpui_kit::test]
+fn typing_before_the_host_reports_a_refactoring_makes_undo_an_ordinary_one(cx: &mut TestAppContext) {
+    let (mut rig, a, release) = refactor_held(cx);
+    rig.cx.simulate_keystrokes("x");
+    rig.cx.simulate_keystrokes(common::UNDO);
+    rig.cx.run_until_parked();
+    assert_eq!(texts(&rig), ["world\n"], "the letter is gone, the refactoring stays");
+    release.send(()).unwrap();
+    rig.settle(std::time::Duration::from_millis(500));
+    wait_for_both(&mut rig, &a, "the refactoring to stay", "world\n");
+}
+
+#[gpui_kit::test]
+fn undo_pressed_again_while_the_host_undoes_a_refactoring_changes_nothing_more(cx: &mut TestAppContext) {
+    let (mut rig, a, release) = refactor_held(cx);
+    for _ in 0..3 {
+        rig.cx.simulate_keystrokes(common::UNDO);
+    }
+    release.send(()).unwrap();
+    let p = rig.project();
+    rig.until("the undo", |cx| a.read_with(cx, |v, cx| v.text(cx) == "hello\n"));
+    rig.cx.simulate_keystrokes(common::UNDO);
+    rig.until("the host to finish", |cx| a.read_with(cx, |v, _| !v.refactoring()));
+    assert_eq!(texts(&rig), ["hello\n"]);
+    assert_eq!(std::fs::read_to_string(p.join("b.txt")).unwrap(), "hello\n");
+}

@@ -178,6 +178,18 @@ struct Refactor {
     file_move: bool,
     /// The refactoring changed this editor's text: only then it left a history step to skip when the host undoes it.
     touched: bool,
+    stage: Stage,
+}
+
+/// Whether the host has changed every file of a refactoring. It says so after the editor shows the change of its own.
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    Running,
+    /// Undo was pressed meanwhile: it is done for all files once they are written.
+    UndoAsked,
+    /// The user typed meanwhile: the next undo is an ordinary one.
+    Typed,
+    Done,
 }
 
 /// Scrolls the caret line to the middle when it is outside the visible rows or near their edge.
@@ -1230,6 +1242,7 @@ impl DocView {
             changes: changes.changes,
             workspace_edit: false,
             from_disk: false,
+            refactoring: None,
         });
         if self.state.read(cx).is_composing() || !self.held.is_empty() {
             self.held.push(event);
