@@ -356,6 +356,21 @@ async fn a_heading_is_renamed_in_the_files_that_link_to_it() {
     assert_eq!(actions, [("Change to \"guide\"".to_owned(), Some(HEADING.to_owned()))]);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_heading_that_moved_since_is_not_renamed() {
+    let _one = ONE.lock().await;
+    let f = Fixture::new(&[("guide.md", "# Old\n")]);
+    let doc = f.show("guide.md").await;
+    f.links("guide.md", &[]).await;
+    let at = Pos::new(0, 3);
+    let renamed = ops::lsp::lsp_rename(&f.host, "main", RequestId::next(), doc, at, "Title".into()).await.unwrap().edit;
+    f.edit(doc, "# New\n# Old\n");
+    let refused = ops::lsp::apply_workspace_edit(&f.host, "main", renamed).await.unwrap_err();
+    assert_eq!(refused.kind, ide_core::error::ErrorKind::OutOfSync);
+    let project = f.host.project("main").unwrap();
+    assert_eq!(project.documents.text_snapshot(doc).unwrap().text, "# New\n# Old\n");
+}
+
 /// A server that the settings name takes the IDE's place, whichever of the two it is.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_markdown_server_can_be_had_instead() {

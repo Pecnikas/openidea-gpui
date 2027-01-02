@@ -131,7 +131,7 @@ fn redact_fallback_home_paths(input: &str) -> String {
             i += skip;
             continue;
         }
-        let ch = input[i..].chars().next().unwrap();
+        let ch = input[i..].chars().next().expect("`i` is before the end");
         out.push(ch);
         i += ch.len_utf8();
     }

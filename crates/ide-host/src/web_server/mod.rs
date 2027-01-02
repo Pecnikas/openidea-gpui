@@ -14,7 +14,7 @@ use commands::WebShellState;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use futures::{SinkExt, StreamExt};
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderValue};
 use hyper::server::conn::http1;
@@ -44,6 +44,8 @@ use tokio_tungstenite::tungstenite::protocol::Role;
 const WS_PING_INTERVAL: Duration = Duration::from_secs(25);
 /// Minimum uncompressed asset size (bytes) before applying gzip compression.
 const GZIP_MIN_BYTES: usize = 1024;
+/// Largest sign-in request body. It is read before the token is checked, so anyone who reaches the port can send one.
+const MAX_AUTH_BODY_BYTES: usize = 16 * 1024;
 const AUTH_COOKIE_NAME: &str = "openidea_token";
 const WEB_META_TAG: &str = r#"<meta name="openidea-web" content="1">"#;
 
@@ -677,7 +679,7 @@ fn text_response(status: StatusCode, content_type: &'static str, body: impl Into
         .header(header::CONTENT_TYPE, content_type)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .body(Full::new(body.into()))
-        .unwrap()
+        .expect("the headers are constants")
 }
 
 fn is_websocket_upgrade(req: &Request<Incoming>) -> bool {
@@ -769,7 +771,9 @@ async fn handle_http(req: Request<Incoming>, state: Arc<ServerState>) -> Respons
                     .header(header::SET_COOKIE, auth_cookie_header(&req, &safe_path, token))
                     .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
                     .body(Full::new(Bytes::new()))
-                    .unwrap();
+                    .unwrap_or_else(|_| {
+                        text_response(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", "Bad Request")
+                    });
             }
         }
         AuthStatus::Authorized => {}
@@ -785,7 +789,9 @@ async fn handle_http(req: Request<Incoming>, state: Arc<ServerState>) -> Respons
                 .status(StatusCode::TEMPORARY_REDIRECT)
                 .header(header::LOCATION, format!("{last_segment}/{query}"))
                 .body(Full::new(Bytes::new()))
-                .unwrap();
+                .unwrap_or_else(|_| {
+                    text_response(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", "Bad Request")
+                });
         }
     }
 
@@ -797,8 +803,11 @@ async fn handle_auth_post(req: Request<Incoming>, raw_path: &str, state: &Server
         return text_response(StatusCode::OK, "application/json", r#"{"ok":true}"#);
     };
     let cookie_hdr = auth_cookie_header(&req, raw_path, expected);
-    let body = match req.into_body().collect().await {
+    let body = match Limited::new(req.into_body(), MAX_AUTH_BODY_BYTES).collect().await {
         Ok(b) => b.to_bytes(),
+        Err(e) if e.is::<LengthLimitError>() => {
+            return text_response(StatusCode::PAYLOAD_TOO_LARGE, "text/plain; charset=utf-8", "Payload Too Large");
+        }
         Err(_) => return text_response(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", "Bad Request"),
     };
     let supplied = serde_json::from_slice::<Value>(&body)
@@ -817,7 +826,7 @@ async fn handle_auth_post(req: Request<Incoming>, raw_path: &str, state: &Server
             .header(header::SET_COOKIE, cookie_hdr)
             .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
             .body(Full::new(Bytes::from_static(br#"{"ok":true}"#)))
-            .unwrap();
+            .expect("the headers are valid");
     }
     text_response(StatusCode::UNAUTHORIZED, "application/json", r#"{"error":"invalid token"}"#)
 }
@@ -867,7 +876,7 @@ document.getElementById("f").addEventListener("submit", async (e) => {
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-store")
         .body(Full::new(Bytes::from_static(HTML.as_bytes())))
-        .unwrap()
+        .expect("the headers are constants")
 }
 
 /// Headers of the pages the browser shows (the workbench and the sign-in page): no other site
@@ -902,7 +911,7 @@ fn handle_ws_upgrade(req: Request<Incoming>, state: Arc<ServerState>) -> Respons
         .header(header::CONNECTION, "Upgrade")
         .header(header::SEC_WEBSOCKET_ACCEPT, accept)
         .body(Full::new(Bytes::new()))
-        .unwrap()
+        .expect("the accept key is base64")
 }
 
 fn collect_arg_channels(val: &Value, out: &mut Vec<u64>) {
@@ -1260,7 +1269,7 @@ async fn serve_static_file(path: &Path, rel: &str, head_only: bool, gzip: bool) 
         if compressible {
             builder = builder.header(header::VARY, "Accept-Encoding");
         }
-        return builder.body(Full::new(Bytes::new())).unwrap();
+        return builder.body(Full::new(Bytes::new())).expect("the headers are constants and numbers");
     }
     let bytes = match tokio::fs::read(path).await {
         Ok(b) => b,
@@ -1286,7 +1295,7 @@ async fn serve_static_file(path: &Path, rel: &str, head_only: bool, gzip: bool) 
     if encoded_gzip {
         builder = builder.header(header::CONTENT_ENCODING, "gzip");
     }
-    builder.body(Full::new(Bytes::from(payload))).unwrap()
+    builder.body(Full::new(Bytes::from(payload))).expect("the headers are constants and numbers")
 }
 
 fn inject_web_meta(html: &str) -> String {
@@ -1331,7 +1340,7 @@ async fn serve_index_html(web_dir: &Path, head_only: bool, gzip: bool) -> Respon
     if encoded_gzip {
         builder = builder.header(header::CONTENT_ENCODING, "gzip");
     }
-    builder.body(Full::new(body)).unwrap()
+    builder.body(Full::new(body)).expect("the headers are constants and numbers")
 }
 
 #[cfg(test)]
@@ -1633,6 +1642,25 @@ mod tests {
             assert!(answer.starts_with("HTTP/1.1 200"), "{right}: {answer}");
             assert!(answer.contains("openidea_token=secret-token-123"), "{right}: {answer}");
         }
+        let fields = "token=secret-token-123&pad=";
+        let largest = format!("{fields}{}", "x".repeat(MAX_AUTH_BODY_BYTES - fields.len()));
+        let answer = sign_in(&largest).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+
+        // One byte more is refused without waiting for the rest of what was announced.
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "POST /api/auth HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{largest}x",
+            1 << 30
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        tokio::time::timeout(Duration::from_secs(10), stream.read_to_string(&mut answer))
+            .await
+            .expect("the server answers before the whole body is there")
+            .unwrap();
+        assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+        assert!(!answer.to_ascii_lowercase().contains("set-cookie"), "{answer}");
         server.shutdown().await;
     }
 
