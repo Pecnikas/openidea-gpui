@@ -1,5 +1,5 @@
 //! `${classpath}` and `${testClasspath}` of a Java configuration, resolved before the launch
-//! (web: `prepareJavaLaunch`, `platform/javaLaunch.ts`; the host's own copy is `mcp/run/configs.rs`).
+//! (the host's own copy is `mcp/run/configs.rs`).
 
 use crate::exec::runtypes::{CLASSPATH, TEST_CLASSPATH};
 use ide_core::{IdeResult, RequestId};
@@ -57,7 +57,7 @@ pub fn main_class(args: &[String]) -> (Option<&str>, Option<bool>) {
     (None, test)
 }
 
-/// The configuration with the placeholders, the module path and the launcher filled in (`resolveJavaCommand`).
+/// The configuration with the placeholders, the module path and the launcher filled in.
 pub fn resolved(config: &RunConfig, info: &JavaLaunchInfo) -> RunConfig {
     let cp = info.class_paths.join(&info.path_list_separator);
     let mut args = Vec::new();
@@ -75,7 +75,7 @@ pub fn resolved(config: &RunConfig, info: &JavaLaunchInfo) -> RunConfig {
     RunConfig { command, args, ..config.clone() }
 }
 
-/// The module (relative to the project root) of a JVM source file (`jvmModuleDir` without a build model).
+/// The module (relative to the project root) of a JVM source file.
 pub fn module_of(rel: &str) -> Option<String> {
     let rel = rel.replace('\\', "/");
     let parts: Vec<&str> = rel.split('/').collect();
@@ -85,7 +85,7 @@ pub fn module_of(rel: &str) -> Option<String> {
     })
 }
 
-/// The module of a configuration saved without one (`findJavaModule`): the one that declares the main class.
+/// The module of a configuration saved without one: the one that declares the main class.
 async fn find_module(host: &Host, window: &str, root: &Path, main: &str) -> IdeResult<Option<String>> {
     let outer = main.split('$').next().unwrap_or(main);
     let (pkg, simple) = outer.rsplit_once('.').unwrap_or(("", outer));
@@ -113,7 +113,7 @@ async fn find_module(host: &Host, window: &str, root: &Path, main: &str) -> IdeR
     Ok((modules.len() == 1).then(|| modules.into_iter().next().unwrap_or_default()))
 }
 
-/// `java` arguments split into VM options, main class and program arguments (`parseJavaArgs`).
+/// `java` arguments split into VM options, main class and program arguments.
 #[derive(Debug, Default, PartialEq)]
 pub struct JavaArgs {
     pub vm_args: Vec<String>,

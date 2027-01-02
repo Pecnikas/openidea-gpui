@@ -46,7 +46,7 @@ pub fn schemes(root: &Path) -> Vec<XcodeScheme> {
 /// only a workspace that is named after an `.xcodeproj` in `root`, or that references one
 /// ([`references_project`]), counts: a leftover or unrelated workspace would lack the schemes.
 /// With a `Podfile` it is the one `pod install` wrote: named after a project, else the first by
-/// name (the frontend's `podsWorkspace` in `src/features/run/cocoapodsActions.ts`).
+/// name.
 pub fn root_workspace(root: &Path) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = fs::read_dir(root).ok()?.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
     dirs.sort();

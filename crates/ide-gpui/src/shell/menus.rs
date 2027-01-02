@@ -242,7 +242,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         });
         on!(rust, crate::lang::json::jsonstructs::PasteJsonAsStructs, |this, window, cx| {
             if let Some(view) = this.active_editor(cx) {
-                let lang = crate::lang::rust::jsonrust::Rust::for_file(&view.read(cx).path);
+                let lang = ide_codegen::jsonrust::Rust::for_file(&view.read(cx).path);
                 crate::lang::json::jsonstructs::open(this, view, Box::new(lang), window, cx);
             }
         });
@@ -1827,7 +1827,13 @@ pub fn menus() -> Vec<Menu> {
         ),
         menu("Tools", tools_actions()),
         menu("Window", crate::shell::wintabs::menu_items()),
-        menu("Help", vec![MenuItem::action("What's New", crate::shell::whatsnew::WhatsNew)]),
+        menu(
+            "Help",
+            vec![
+                MenuItem::action("What's New", crate::shell::whatsnew::WhatsNew),
+                MenuItem::action(crate::app::log::SHOW_LOG, crate::app::log::ShowLog),
+            ],
+        ),
     ];
     crate::app::locale::menus(&mut menus);
     menus

@@ -19,7 +19,7 @@ pub(super) fn cpp(text: &str) -> Vec<Target> {
     out
 }
 
-/// `int main(` / `void main(` at the start of a line (web: `standaloneTargets`).
+/// `int main(` / `void main(` at the start of a line.
 fn is_c_main(line: &str) -> bool {
     let t = line.trim_start();
     let Some(after) = t.strip_prefix("int").or_else(|| t.strip_prefix("void")) else { return false };
@@ -40,8 +40,8 @@ fn builds(config: &RunConfig, file: &Path, canonical: &Option<std::path::PathBuf
     sources.lines().any(|s| s == file || canonical.as_deref() == Some(s))
 }
 
-/// The CMake target that runs a C / C++ `kind` of `file` (web: `cmakeTargets`, `cppTestExecutable`): for a test, the
-/// GoogleTest, Catch2 or doctest executable built from it; for `main`, its application.
+/// The CMake target that runs a C / C++ `kind` of `file`: for a test, the GoogleTest, Catch2 or doctest executable
+/// built from it; for `main`, its application.
 pub fn native_owner<'a>(kind: Kind, file: &Path, configs: &'a [RunConfig]) -> Option<&'a RunConfig> {
     let canonical = file.canonicalize().ok().filter(|c| c != file);
     let mut owners = configs.iter().filter(|c| builds(c, file, &canonical));
@@ -60,8 +60,8 @@ pub fn native_owner<'a>(kind: Kind, file: &Path, configs: &'a [RunConfig]) -> Op
     }
 }
 
-/// The configuration that runs a C / C++ target (web: `cppTestProduction`): the CMake target, for a test with its
-/// framework's filter for the declaration that `line` starts with (its arguments may be wrapped into the next lines).
+/// The configuration that runs a C / C++ target: the CMake target, for a test with its framework's filter for the
+/// declaration that `line` starts with (its arguments may be wrapped into the next lines).
 pub fn native_config(target: &Target, file: &Path, rel: &str, line: &str, configs: &[RunConfig]) -> Option<RunConfig> {
     let owner = native_owner(target.kind, file, configs)?;
     if target.kind != Kind::Test {
@@ -117,8 +117,8 @@ pub(super) fn gleam(text: &str, rel: &str) -> Vec<Target> {
         .collect()
 }
 
-/// The configuration that runs the `main` of a C or C++ file no CMake target builds (web: `compiled`): the file is
-/// compiled on its own into the run cache by a before launch step, so Debug launches the same binary.
+/// The configuration that runs the `main` of a C or C++ file no CMake target builds: the file is compiled on its own
+/// into the run cache by a before launch step, so Debug launches the same binary.
 pub fn single_file_config(file: &Path, rel: &str) -> Option<RunConfig> {
     let c = file.extension().and_then(|e| e.to_str()) == Some("c");
     let tools: &[&str] = if c { &["clang", "gcc", "cc"] } else { &["clang++", "g++", "c++"] };

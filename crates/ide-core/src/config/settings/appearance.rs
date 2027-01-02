@@ -2,7 +2,7 @@
 
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FileColorSettings {
     pub enabled: bool,
@@ -24,7 +24,7 @@ impl Default for FileColorSettings {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FileColor {
     /// A built-in scope (`Tests`, `Production`, `Project Files`, `Non-Project Files`) or a
@@ -34,7 +34,7 @@ pub struct FileColor {
     pub color: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GeneralSettings {
     pub reopen_last_project: bool,
@@ -105,7 +105,7 @@ impl Default for GeneralSettings {
 }
 
 /// System Settings › Date Formats (Git log, Local History, blame).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DateFormatSettings {
     /// Use `pattern` / `use24_hour` instead of the system locale's format.
@@ -124,7 +124,7 @@ impl Default for DateFormatSettings {
 }
 
 /// Notifications page: global switches and the per-group display type.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NotificationSettings {
     pub balloons: bool,
@@ -153,7 +153,7 @@ impl Default for NotificationSettings {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NotificationGroupSettings {
     /// `balloon` | `sticky` | `none`
@@ -170,7 +170,7 @@ impl Default for NotificationGroupSettings {
 
 /// Where the Navigation Bar (the file path breadcrumbs) is shown. Mirrors
 /// IDEA's `View | Appearance | Navigation Bar` (Top / Status Bar / Don't show).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NavigationBarPosition {
     /// Above the editor, below the main menu / toolbar.
@@ -183,13 +183,12 @@ pub enum NavigationBarPosition {
     Hidden,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AppearanceSettings {
     /// A built-in theme id (`light`, `dark`, `dark-hc`, …), `system` (legacy
     /// "Sync with OS"), or a plugin's theme: `plugin:<plugin-id>/<theme-id>`.
     #[serde(deserialize_with = "theme_id")]
-    #[specta(type = String)]
     pub theme: String,
     pub accent: String,
     pub ui_font_size: f32,
@@ -197,10 +196,8 @@ pub struct AppearanceSettings {
     /// Follow the OS light/dark mode with the preferred themes below.
     pub sync_with_os: bool,
     #[serde(deserialize_with = "theme_id")]
-    #[specta(type = String)]
     pub preferred_light_theme: String,
     #[serde(deserialize_with = "theme_id")]
-    #[specta(type = String)]
     pub preferred_dark_theme: String,
     /// A plugin's file icon theme (`<plugin-id>/<theme-id>`); empty = the built-in icons.
     pub file_icon_theme: String,
@@ -271,7 +268,7 @@ pub struct AppearanceSettings {
 }
 
 /// Appearance › Presentation Assistant: shows the name and shortcut of each action the user runs.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PresentationAssistantSettings {
     pub enabled: bool,
@@ -298,7 +295,7 @@ impl Default for PresentationAssistantSettings {
 }
 
 /// Appearance › Background Image. An empty `path` shows no image.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BackgroundImageSettings {
     pub path: String,
@@ -320,7 +317,7 @@ impl Default for BackgroundImageSettings {
 /// Main toolbar entries per side, in order: title widget ids (`project`,
 /// `vcs.branch`…) or `action:<id>`. Widgets in neither list nor `hidden`
 /// (registered later) keep their default place.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FileIconThemeOptions {
     pub groups: BTreeMap<String, bool>,
@@ -338,7 +335,7 @@ pub struct FileIconThemeOptions {
     pub accent: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MainToolbarSettings {
     pub left: Vec<String>,
@@ -403,7 +400,7 @@ impl Default for AppearanceSettings {
 }
 
 /// Imported editor colour scheme on top of a built-in base.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomColorScheme {
     pub name: String,

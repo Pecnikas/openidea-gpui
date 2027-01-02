@@ -5,6 +5,7 @@ use ide_core::RequestId;
 use ide_host::Host;
 use ide_host::ops::sdk::{sdk_python_effective, sdk_python_packages};
 use ide_lsp::types::{CompletionItem, CompletionKind, CompletionList};
+use ide_text::line_start;
 use std::path::Path;
 
 fn in_name(c: char) -> bool {
@@ -14,7 +15,7 @@ fn in_name(c: char) -> bool {
 /// Where the package name starts that `offset` is at the end of; `None` where a line takes no name.
 pub fn name_start(text: &str, offset: usize) -> Option<usize> {
     let before = text.get(..offset)?;
-    let line = before.rfind('\n').map_or(0, |at| at + 1);
+    let line = line_start(before, before.len());
     let above = before[..line].trim_end_matches(['\n', '\r']);
     let comment = above.rsplit('\n').next().is_some_and(|l| l.trim_start().starts_with('#'));
     let name = before[line..].trim_start_matches([' ', '\t']);

@@ -5,7 +5,7 @@
 //! through [`pos_at`] and [`offset_of`].
 
 use crate::backend::{Backend, BackendEvent};
-use crate::edit::editor::DocView;
+use crate::edit::editor::{DocView, HOST_TEXT_POLL};
 use crate::shell::workspace::ToolId;
 use futures::future::{Either, Future};
 use gpui_kit::component::input::{CompletionProvider, DefinitionProvider, HoverProvider, Rope, RopeExt as _};
@@ -91,6 +91,9 @@ actions!(
         ConvertJavaToKotlin
     ]
 );
+
+/// Looks at whether the host has the text, before a request on it is given up: two seconds.
+const HOST_TEXT_POLLS: usize = 200;
 
 /// A C, C++ or Objective-C file (by extension), whose `#include` lines and macros clangd knows.
 pub fn is_c_family(path: &Path) -> bool {
@@ -205,7 +208,7 @@ pub struct Diag {
     pub range: Range<usize>,
     pub severity: Severity,
     pub message: String,
-    /// Shown at the Typo level (the spelling producer), as the web's `cm-lsp-typo`.
+    /// Shown at the Typo level (the spelling producer).
     pub typo: bool,
     pub unnecessary: bool,
 }
@@ -634,20 +637,18 @@ impl Provider {
         }));
     }
 
-    /// Waits until the host holds exactly the text the request was made on.
     /// Waits until the host holds the text of `len` bytes; `None`: whatever text the editor has by then.
     async fn synced(view: &WeakEntity<DocView>, len: Option<usize>, cx: &mut AsyncApp) -> bool {
-        for _ in 0..200 {
+        for _ in 0..HOST_TEXT_POLLS {
             match view.read_with(cx, |v, _| v.sync_state(len.unwrap_or_else(|| v.sync_len()))) {
                 Ok(Some(true)) => return true,
-                Ok(Some(false)) => cx.background_executor().timer(Duration::from_millis(10)).await,
+                Ok(Some(false)) => cx.background_executor().timer(HOST_TEXT_POLL).await,
                 _ => return false,
             }
         }
         false
     }
 
-    /// Runs a host call on the text of `len` bytes once the host has it.
     /// Shows `items` as the diagnostics `source` reports for `path`, as if the host had raised them.
     pub fn publish(&self, path: PathBuf, source: &str, items: Vec<ide_core::Diagnostic>, cx: &mut App) {
         let source = source.to_owned();
@@ -676,6 +677,7 @@ impl Provider {
         .detach();
     }
 
+    /// Runs a host call on the text of `len` bytes once the host has it.
     pub fn ask<T, F>(
         &self,
         slot: &Slot,

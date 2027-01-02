@@ -1,5 +1,4 @@
 //! Search Everywhere: one popup over classes, files, symbols, actions and text, with a tab per kind.
-//! Web source: `src/features/search/everywhere/model.ts` (tabs, sections, limits).
 
 use crate::backend::{Backend, BackendEvent};
 use crate::code::lsp::Intel;

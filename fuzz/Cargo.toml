@@ -263,6 +263,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "log_text"
+path = "fuzz_targets/log_text.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "text_positions"
 path = "fuzz_targets/text_positions.rs"
 test = false

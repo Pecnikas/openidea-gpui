@@ -4,19 +4,18 @@
 
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use toml_edit::{Array, DocumentMut, Item, value};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CrateKind {
     Library,
     Binary,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CrateField {
     Name,
@@ -24,14 +23,14 @@ pub enum CrateField {
 }
 
 /// What the dialog showed: the manifest text the preview came from and whether it changes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Previewed {
     pub manifest: String,
     pub changes: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CrateRequest {
     pub workspace: PathBuf,
@@ -44,13 +43,13 @@ pub struct CrateRequest {
     pub previewed: Option<Previewed>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CrateRejection {
     pub field: CrateField,
     pub message: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CratePlan {
     /// The crate's folder, with `..` and links resolved against the workspace folder.
@@ -68,7 +67,7 @@ pub struct CratePlan {
     pub rejection: Option<CrateRejection>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CrateCreated {
     pub folder: PathBuf,
