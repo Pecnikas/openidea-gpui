@@ -742,11 +742,25 @@ impl CompletionProvider for Provider {
             .upgrade()
             .filter(|v| !only_templates && crate::lang::py::django::applies(&v.read(cx).language))
             .map(|v| (v.read(cx).path.clone(), text.clone(), v.read(cx).language.clone()));
-        let sql = self
-            .view
-            .upgrade()
-            .filter(|v| !only_templates && crate::database::sqlstrings::applies(&v.read(cx).language))
-            .map(|v| (text.clone(), v.read(cx).language.clone()));
+        let sql = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
+            let v = v.read(cx);
+            if !crate::database::sqlstrings::applies(&v.language) {
+                return None;
+            }
+            let (state, language) = (v.state.clone(), v.language.clone());
+            let (tell, likely) = futures::channel::oneshot::channel();
+            // The editor asks from inside its own update, where its syntax tree cannot be read.
+            cx.spawn({
+                let language = language.clone();
+                async move |cx| {
+                    let may =
+                        |cx: &mut App| crate::database::sqlstrings::may_complete(&language, state.read(cx), offset);
+                    tell.send(cx.update(may)).ok();
+                }
+            })
+            .detach();
+            Some((text.clone(), language, likely))
+        });
         let requirements = self
             .view
             .upgrade()
@@ -782,23 +796,26 @@ impl CompletionProvider for Provider {
                 let _ = tx.send(list);
             }
         });
-        // The aliases of a Gradle version catalog in `libs.findLibrary("…")`.
-        let aliases =
-            self.view.upgrade().filter(|_| !only_templates && line_before(&text, offset).contains("find")).and_then(
-                |v| {
-                    let v = v.read(cx);
-                    let root = v.root.clone().or_else(|| v.path.parent().map(Path::to_path_buf)).unwrap_or_default();
-                    crate::lang::jvm::build::cataloglookup::complete(&v.path, &root, &text.to_string(), offset)
-                },
-            );
-        // Its accessors, `libs.ktor.client`, in a build script.
-        let accessors = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
+        // The aliases of a Gradle version catalog in `libs.findLibrary("…")`, and its accessors, `libs.ktor.client`, in a
+        // build script. The catalogs are files that may be long.
+        let from_catalogs = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
+            use crate::lang::jvm::build::{catalog, cataloglookup};
             let v = v.read(cx);
-            if !crate::lang::jvm::build::catalog::is_script(&v.path) || !line_before(&text, offset).contains('.') {
+            let line = line_before(&text, offset);
+            let looks_up = line.contains("find") && cataloglookup::applies(&v.path);
+            let accesses = line.contains('.') && catalog::is_script(&v.path);
+            if !looks_up && !accesses {
                 return None;
             }
-            let root = v.root.clone().or_else(|| v.path.parent().map(Path::to_path_buf)).unwrap_or_default();
-            crate::lang::jvm::build::catalog::complete(&v.path, &root, &text.to_string(), offset)
+            let path = v.path.clone();
+            let root = v.root.clone().or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
+            let text = text.clone();
+            Some(cx.background_spawn(async move {
+                let text = text.to_string();
+                let aliases = looks_up.then(|| cataloglookup::complete(&path, &root, &text, offset)).flatten();
+                let accessors = accesses.then(|| catalog::complete(&path, &root, &text, offset)).flatten();
+                (aliases, accessors)
+            }))
         });
         let pom = self.pom.get();
         let ask = (!only_templates && !in_id && arrived.is_none()).then(|| {
@@ -825,7 +842,8 @@ impl CompletionProvider for Provider {
                     let items = found.iter().map(|o| django_item(o, &rope, from..offset)).collect();
                     return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
                 }
-                if let Some((rope, language)) = sql
+                if let Some((rope, language, likely)) = sql
+                    && likely.await.unwrap_or(true)
                     && let Some((range, names)) =
                         crate::database::sqlstrings::complete(&host, &w, &language, &rope.to_string(), offset).await
                 {
@@ -1019,6 +1037,10 @@ impl CompletionProvider for Provider {
             let keywords = match keywords {
                 Some(task) => task.await,
                 None => Vec::new(),
+            };
+            let (aliases, accessors) = match from_catalogs {
+                Some(task) => task.await,
+                None => (None, None),
             };
             let mut list = match asked {
                 Ok(list) => list,

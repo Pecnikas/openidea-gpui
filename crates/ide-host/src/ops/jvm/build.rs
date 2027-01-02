@@ -665,14 +665,18 @@ pub async fn android_sdk_status(host: &Host, window: &str) -> IdeResult<crate::a
     .await
 }
 
-/// Reading the profiles runs nothing, so an untrusted project lists them too.
+/// Reading the profiles runs nothing, so an untrusted project lists them too, from the files in its folder.
 #[command(trust = always)]
 pub async fn cmake_profiles(host: &Host, window: &str) -> IdeResult<CMakeProfileList> {
     let project = host.project(window)?;
     let (root, settings) = (project.root.clone(), project.settings.effective());
+    let includes =
+        if project.is_trusted() { ide_run::CMakeIncludes::Anywhere } else { ide_run::CMakeIncludes::Project };
     blocking(move || {
-        let presets_error = if settings.cmake.ignore_presets { None } else { ide_run::cmake_presets(&root).err() };
-        Ok(CMakeProfileList { profiles: ide_run::cmake_listed_profiles(&root, &settings.cmake), presets_error })
+        let presets_error =
+            if settings.cmake.ignore_presets { None } else { ide_run::cmake_presets(&root, includes).err() };
+        let profiles = ide_run::cmake_listed_profiles(&root, &settings.cmake, includes);
+        Ok(CMakeProfileList { profiles, presets_error })
     })
     .await
 }

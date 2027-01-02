@@ -1309,7 +1309,7 @@ impl DatabasePanel {
         let key = id.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             ops::db::db_connect(&host, &w, key.clone()).await?;
-            crate::database::sqlstrings::forget(&host, &w, &key).await;
+            crate::database::sqlstrings::forget(&host, &w, &key);
             ops::db::db_schemas(&host, &w, key).await
         });
         let generation = self.generation;

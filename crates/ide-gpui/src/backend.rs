@@ -567,7 +567,7 @@ impl Backend {
     pub fn entry_kind(&self, path: &Path) -> Option<ide_vfs::EntryKind> {
         if let Some(link) = self.host.remote_link() {
             let mut call = link.call("fs_entry_kind");
-            call.arg("path", path);
+            call.path("path", path);
             return call.wait().ok();
         }
         let meta = std::fs::metadata(path).ok()?;
@@ -655,6 +655,22 @@ impl Backend {
                 }
             }
         });
+    }
+
+    /// The setting `key` as the project has it now, for an action that must not go by a value shown before: its machine
+    /// is asked, and what the views show follows the answer.
+    pub fn current_project_value<T: serde::de::DeserializeOwned + Send + 'static>(
+        &self,
+        key: &'static str,
+        cx: &App,
+    ) -> Task<IdeResult<T>> {
+        let (values, tx) = (self.project_values.clone(), self.tx.clone());
+        self.call(cx, move |host, w| async move {
+            let _turn = values.turn.lock().await;
+            let value: serde_json::Value = project_setting(&host, &w, key).await?;
+            values.take(key, value.clone(), w, &tx);
+            serde_json::from_value(value).map_err(|e| IdeError::internal(format!("{key}: {e}")))
+        })
     }
 
     /// Changes settings of the project: `change` gets the value of `key` on the project's machine and returns what to
@@ -977,7 +993,7 @@ pub fn read_text(host: &Host, path: &Path) -> IdeResult<String> {
     let Some(link) = host.remote_link() else { return Ok(std::fs::read_to_string(path)?) };
     let mut call = link.call("fs_read_text");
     call.arg("window", ide_host::remote_link::SERVER_WINDOW);
-    call.arg("path", path);
+    call.path("path", path);
     call.wait()
 }
 
