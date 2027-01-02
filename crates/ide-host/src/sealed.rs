@@ -36,12 +36,12 @@ impl<T> std::ops::Deref for Sealed<T> {
     type Target = T;
 
     fn deref(&self) -> &T {
-        self.0.get()
+        Hold::get(&*self.0)
     }
 }
 
 impl<T> std::ops::DerefMut for Sealed<T> {
     fn deref_mut(&mut self) -> &mut T {
-        self.0.get_mut()
+        Hold::get_mut(&mut *self.0)
     }
 }

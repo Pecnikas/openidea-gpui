@@ -454,6 +454,12 @@ impl std::ops::Deref for PluginHost {
     }
 }
 
+impl std::ops::DerefMut for PluginHost {
+    fn deref_mut(&mut self) -> &mut PluginHostFields {
+        &mut self.0
+    }
+}
+
 /// The fields of [`PluginHost`], reached through it (see `sealed::Sealed` for why they are apart).
 #[doc(hidden)]
 pub struct PluginHostFields {
