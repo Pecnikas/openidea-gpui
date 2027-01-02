@@ -384,6 +384,8 @@ pub struct DocView {
     ),
     pub find: crate::edit::find::Find,
     refactor: Option<Refactor>,
+    /// The file moves before the one in `refactor`, the latest last: once that one is undone, undo goes on with them.
+    earlier_moves: Vec<Refactor>,
     /// The refactoring that the host undoes or redoes right now: its id, and whether it is a file move.
     host_undo: Option<(u32, bool)>,
     /// The file move of the Project tree that is updating the references in this file.
@@ -1130,6 +1132,7 @@ impl DocView {
             format_inputs: (known, info.editorconfig.clone(), detected),
             find,
             refactor: None,
+            earlier_moves: Vec::new(),
             host_undo: None,
             file_move: None,
             key_hover: false,
