@@ -1555,7 +1555,8 @@ pub async fn vcs_rollback_submodules(
 }
 
 /// Commit hooks may run for a long time. Cancel with `cancel_request(request)`.
-/// `on_output` gets what the hooks of a successful Git commit printed.
+/// `on_note` gets what a successful Git commit has to say: what its hooks printed, and local changes that did not come
+/// back after a merge.
 #[command(trust = trusted)]
 pub async fn vcs_commit(
     host: &Host,
@@ -1564,20 +1565,20 @@ pub async fn vcs_commit(
     message: String,
     options: CommitOptions,
     request: RequestId,
-    on_output: Channel<String>,
+    on_note: Channel<ide_vcs::CommitNote>,
 ) -> IdeResult<String> {
     host.require_trust(window)?;
     let project = host.project(window)?;
     let cancel = host.begin_project_request(window, request);
     let result = blocking(move || {
-        let output = |text: String| {
-            let _ = on_output.send(text);
+        let note = |note| {
+            let _ = on_note.send(note);
         };
         project.with_backend_recorded(repo.as_deref(), None, |r| {
             let encoding = |path: &Path| project.vcs_encoding(path, None);
             match r.as_git() {
                 Some(git) => {
-                    let commit = || git.commit_with_cancel(&message, &options, &encoding, &cancel, &output);
+                    let commit = || git.commit_with_cancel(&message, &options, &encoding, &cancel, &note);
                     project.agents.review_commit(git, commit)
                 }
                 None if cancel.is_cancelled() => Err(ide_core::IdeError::cancelled()),
