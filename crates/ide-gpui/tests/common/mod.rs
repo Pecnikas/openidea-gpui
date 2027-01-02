@@ -210,6 +210,7 @@ pub fn rig_opened(
     ide_core::process::restore_interrupts();
     keep_git_line_endings();
     ignore_users_git_config();
+    nobody_signed_in();
     stand_in_for_adb();
     stand_in_for_the_agent_registry();
     cx.executor().allow_parking();
@@ -285,18 +286,18 @@ pub fn no_schemas(data: &Path) {
     quoted.filter(|word| word.starts_with("https://")).for_each(|url| keep(url, "{}"));
 }
 
-/// For a test that presses everything there is: this process and what it starts reach no server, and the agents and
-/// `gh` of the person who runs the tests, signed in as they are, stay out of it. Once per process, before the first
-/// window.
-pub fn keep_to_this_machine() {
+/// Failing stand-ins first on `PATH` for the programs that act in somebody's name and on their bill: the agents and
+/// the clients of GitHub and GitLab of whoever runs the tests, signed in as they are. Once per process; a test with a
+/// program of its own under one of these names calls this first and then puts its own folder before it.
+pub fn nobody_signed_in() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let root = Path::new(env!("CARGO_TARGET_TMPDIR"));
         std::fs::create_dir_all(root).unwrap();
-        let dir = root.join("not-signed-in");
+        let dir = root.join("no-accounts");
         if !dir.is_dir() {
-            let build = tempfile::Builder::new().prefix("not-signed-in-build-").tempdir_in(root).unwrap().keep();
-            for name in ["claude", "codex", "copilot", "dsh", "gemini", "gh"] {
+            let build = tempfile::Builder::new().prefix("no-accounts-build-").tempdir_in(root).unwrap().keep();
+            for name in ["claude", "codex", "copilot", "dsh", "gemini", "gh", "glab"] {
                 let script = build.join(name);
                 std::fs::write(&script, "#!/usr/bin/env python3\nimport sys\n\nsys.exit('not signed in')\n").unwrap();
                 make_executable(&script);
@@ -311,8 +312,18 @@ pub fn keep_to_this_machine() {
         let path = std::env::var_os("PATH").unwrap_or_default();
         let path = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path))).unwrap();
         // SAFETY: before the first window of the process opens and any program is looked up.
+        unsafe { std::env::set_var("PATH", path) };
+    });
+}
+
+/// For a test that presses everything there is, Install and Sign In with it: no server is reached from this process or
+/// from what it starts. Before the first window.
+pub fn no_network() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: before the first window of the process opens and any program is started.
         unsafe {
-            std::env::set_var("PATH", path);
+            // It would name the real one past the stand-in.
             std::env::remove_var("OPENIDEA_GH");
             for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
                 // Nothing listens on the discard port.
