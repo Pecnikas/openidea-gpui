@@ -172,6 +172,8 @@ mod tests {
         assert_eq!(end(&range.start), (format!("{sha}_12_11"), Some("new".into()), None, Some(11)), "an added line");
         assert_eq!(end(&range.end), (format!("{sha}_12_13"), None, Some(12), Some(13)), "an unchanged one");
         assert_eq!((p.old_line, p.new_line), (Some(12), Some(13)));
+        let sent = serde_json::to_value(&range.end).unwrap();
+        assert!(sent.get("type").is_none(), "GitLab wants it left out for an unchanged line: {sent}");
         assert_eq!(position_for(&file, &refs, true, 11, 11).line_range, None);
     }
 

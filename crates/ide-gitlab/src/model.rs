@@ -327,14 +327,14 @@ pub struct LineRange {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RangeEnd {
     /// GitLab's name of a line of a diff: the SHA-1 of the file's path and the line on both sides.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_code: Option<String>,
     /// `old` for a removed line, `new` for an added one, nothing for an unchanged one.
-    #[serde(default, rename = "type")]
+    #[serde(default, rename = "type", skip_serializing_if = "Option::is_none")]
     pub kind: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub old_line: Option<u32>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub new_line: Option<u32>,
 }
 
