@@ -2,7 +2,6 @@
 //! New from Template). Up, Down and Escape are the quick open's keys; Enter picks the selected row, or the typed
 //! text when the list allows free text and nothing matches.
 
-use crate::navigate::quick::{QuickClose, QuickDown, QuickUp, TickRow};
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
@@ -12,6 +11,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+
+// The keys of every filtered list, quick open's among them; the namespace is theirs since they were its own.
+actions!(quick, [QuickUp, QuickDown, QuickClose, TickRow]);
 
 #[derive(Clone, Debug, Default)]
 pub struct Item {

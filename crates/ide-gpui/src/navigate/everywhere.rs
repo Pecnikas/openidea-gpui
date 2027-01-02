@@ -2,7 +2,7 @@
 
 use crate::backend::{Backend, BackendEvent};
 use crate::code::lsp::Intel;
-use crate::navigate::quick::{QuickClose, QuickDown, QuickUp};
+use crate::ui::chooser::{QuickClose, QuickDown, QuickUp};
 use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use gpui_kit::component::ActiveTheme as _;
