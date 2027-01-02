@@ -1,0 +1,8 @@
+id = "metal"
+name = "Metal"
+extensions = ["metal"]
+line-comment = "//"
+block-comment = ["/*", "*/"]
+indent = { tab-size = 4, insert-spaces = true }
+ui-mode = "C++"
+tree-sitter = "cpp"

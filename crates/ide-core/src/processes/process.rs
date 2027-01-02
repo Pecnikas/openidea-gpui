@@ -28,6 +28,14 @@ pub fn restore_interrupts() {
     }
 }
 
+/// As on Unix: a launcher that starts the app in a process group of its own turns Ctrl+C off for it, and every child
+/// inherits that, the shells of the terminal among them.
+#[cfg(windows)]
+pub fn restore_interrupts() {
+    // SAFETY: without a handler the call only changes the attribute of this process that its children inherit.
+    unsafe { windows_sys::Win32::System::Console::SetConsoleCtrlHandler(None, 0) };
+}
+
 /// Raises the workbench's soft descriptor limit before it starts child processes.
 pub fn raise_open_file_limit() {
     #[cfg(any(target_os = "linux", target_os = "macos"))]

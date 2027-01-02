@@ -7,6 +7,7 @@ pub mod entry;
 pub mod groups;
 pub mod keymap;
 pub mod look;
+pub mod mainmenu;
 pub mod memory;
 pub mod menus;
 pub mod modes;

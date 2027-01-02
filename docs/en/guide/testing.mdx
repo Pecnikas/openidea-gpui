@@ -33,6 +33,7 @@ Running a single test creates a temporary run configuration based on the project
 | --------------------------- | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
 | Rust                        | `#[test]` functions, `mod tests`                                                              | `cargo test`, `cargo nextest`                                  |
 | JavaScript / TypeScript     | `test`, `it`, `describe`, `suite`, `context` (also `.each`, `.only`, `.skip`)                 | Jest or Vitest via test script; Playwright; Cypress; Deno, Bun |
+| Dart, Flutter               | `test`, `group`, `testWidgets`, `patrolTest`, `blocTest`, `testGoldens` and others             | `dart test`, `flutter test`, Patrol                            |
 | Python                      | pytest `def test_*` and `class Test*`, unittest `TestCase` subclasses                         | pytest, Django `manage.py test`                                |
 | Go                          | `func TestX(t *testing.T)`, benchmarks                                                        | `go test`                                                      |
 | Java, Kotlin, Scala, Groovy | JUnit `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory`, `@TestTemplate`; TestNG; Spock features in Groovy | Maven Surefire (`-Dtest=`) or Gradle (`--tests`)               |
@@ -86,6 +87,21 @@ Turn on **Modify options › Watch for changes** in a Jest or Vitest test config
 ## Navigate between code and tests
 
 **Navigate › Test** (`⌘⇧T` / `Ctrl+Shift+T`) jumps from a class to its tests and back, using common naming conventions (`FooTest`, `test_foo.py`, `foo.test.ts`…) and the project's source and test roots. With several matches it shows a chooser. With none, **Create New Test…** creates one from the file templates.
+
+## Test identifiers
+
+UI tests find elements by a name that the code gives them. No language server knows that the two belong together; OpenIDEA links them by the text:
+
+| In the code                                                                                         | In the tests                                                                                       |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `data-testid`, `data-test-id`, `data-test`, `data-cy`, `data-qa` in HTML, JSX, Vue, Svelte and Astro | `getByTestId` and the like (Playwright, Testing Library), `[data-testid=…]` selectors, `cy.get`     |
+| `testID` in React Native                                                                            | `getByTestId`, Detox's `by.id`                                                                     |
+| `Modifier.testTag("…")` in Compose                                                                  | `onNodeWithTag`, `hasTestTag`                                                                      |
+| `android:id="@+id/…"` in layouts                                                                    | `withId(R.id.…)` in Espresso and Kaspresso                                                          |
+| `Key('…')`, `ValueKey('…')` in Flutter                                                              | `find.byKey`, Patrol's `$(#…)`                                                                     |
+| `accessibilityIdentifier` in SwiftUI and UIKit                                                      | `app.buttons["…"]` and other queries of XCUITest                                                    |
+
+**Go to Declaration or Usages** on a name in a test leads to the element, and on the element to the tests that use it. In a test, the names of the project complete.
 
 ## Coverage
 

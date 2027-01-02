@@ -609,8 +609,11 @@ mcp_set_focused_editor trusted
 mcp_set_open_editors trusted
 mcp_ui_ready trusted
 mcp_unload_background_project always
+nav_alchemy always
 nav_csharp_unused_types trusted
 nav_document_file always
+nav_env_names always
+nav_env_vars always
 nav_index_definitions always
 nav_inheritance always
 nav_pydantic_check always
@@ -631,6 +634,8 @@ nav_python_stubs always
 nav_resolve_module always
 nav_string_keys always
 nav_symbols_named always
+nav_test_id_names always
+nav_test_ids always
 notebook_cell_docs trusted
 notebook_close always
 notebook_debug_start trusted

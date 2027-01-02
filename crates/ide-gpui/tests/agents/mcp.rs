@@ -536,7 +536,11 @@ fn an_agent_gets_the_problems_the_window_shows(cx: &mut TestAppContext) {
     // What the window finds and what is found for the client is one problem.
     let pipeline = rig.project().join(".gitlab-ci.yml");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(pipeline.clone(), None, window, cx)));
-    rig.until_clocked("the stage", |cx| intel.read_with(cx, |i, _| i.diagnostics_for(&pipeline).len() == 1));
+    // The misspelt name is a typo as well.
+    rig.until_clocked("the stage", |cx| {
+        let found = intel.read_with(cx, |i, _| i.diagnostics_for(&pipeline));
+        found.iter().filter(|d| !d.message.starts_with("Typo")).count() == 1
+    });
     for id in 200..210 {
         ask(&mut rig, id);
     }
@@ -560,5 +564,32 @@ fn an_agent_gets_the_problems_the_window_shows(cx: &mut TestAppContext) {
         }
     }
     assert_eq!(told["total"], 0, "{told}");
+    stop(&mut rig);
+}
+
+/// Some checks run in an editor alone: a file without one is opened for them, out of sight.
+#[gpui_kit::test]
+fn an_agent_gets_the_problems_of_a_file_that_is_not_open(cx: &mut TestAppContext) {
+    let _server = SERVER.lock().unwrap_or_else(|e| e.into_inner());
+    let config = b"root = true\n\n[*]\nindent_style = tubs\n";
+    let mut rig = rig_with(cx, &[("app/.editorconfig", config), ("a.txt", b"text\n")]);
+    rig.trust();
+    let (url, token) = serve(&mut rig);
+    let open = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(open, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    let arguments = serde_json::json!({ "filePath": "app/.editorconfig", "errorsOnly": false });
+    let (answer, mut found) = (call(&url, &token, 1, "get_file_problems", arguments), None);
+    rig.until_clocked("the answer", |_| {
+        found = answer.try_recv().ok();
+        found.is_some()
+    });
+    let found = tool_text(&found.expect("waited for").expect("an answer"));
+    assert!(found.contains("tubs"), "{found}");
+    rig.cx.run_until_parked();
+    let tabs: Vec<_> =
+        rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).tabs().iter().map(|t| t.read(cx).name()).collect());
+    assert_eq!(tabs, ["a.txt"]);
     stop(&mut rig);
 }

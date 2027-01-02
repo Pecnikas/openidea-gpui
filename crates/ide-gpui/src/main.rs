@@ -1,17 +1,12 @@
 // A release build on Windows is a GUI program: no console window opens with it.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
-#[cfg(unix)]
 use futures::StreamExt as _;
-#[cfg(unix)]
 use ide_gpui::app::instance::{self, Claim};
 use ide_gpui::app::log;
-#[cfg(unix)]
-use ide_gpui::backend::Core;
-use ide_gpui::backend::{Backend, Dirs, IDENTITY};
+use ide_gpui::backend::{Backend, Core, Dirs, IDENTITY};
 use ide_gpui::shell::workspace::Workspace;
 use std::path::PathBuf;
-#[cfg(unix)]
 use std::sync::{Arc, OnceLock};
 
 fn main() {
@@ -62,7 +57,6 @@ fn main() {
     let _flush = log::FlushAtEnd;
     ide_gpui::app::startup::begin();
     // A Finder launch has no shell PATH. Both calls change the environment, so they run before any thread starts.
-    #[cfg(unix)]
     ide_core::process::restore_interrupts();
     ide_core::process::raise_open_file_limit();
     ide_gpui::lang::jvm::build::daemons::mark_process();
@@ -85,7 +79,6 @@ fn main() {
             std::process::exit(2);
         }
     }
-    #[cfg(unix)]
     let primary = match instance::claim(&dirs.data, &args) {
         Claim::Forwarded => return,
         Claim::Primary(primary) => Some(primary),
@@ -100,9 +93,7 @@ fn main() {
     }
     // Only now may another thread start: the changes of the environment above assume there is none.
     log::start_writer();
-    #[cfg(unix)]
     let core = Arc::new(OnceLock::<Arc<Core>>::new());
-    #[cfg(unix)]
     let instance = primary.map(|primary| {
         let (tx, rx) = futures::channel::mpsc::unbounded();
         let core = core.clone();
@@ -124,7 +115,6 @@ fn main() {
         }
         ide_gpui::app::startup::mark("backend");
         ide_gpui::shell::workspace::watch_kept_files(cx);
-        #[cfg(unix)]
         core.set(Backend::core(cx)).ok();
         ide_gpui::ui::theme::init(cx);
         ide_gpui::shell::look::show_splash(cx);
@@ -158,7 +148,6 @@ fn main() {
         if ide_gpui::shell::whatsnew::check_after_update(&Backend::core(cx).host()) {
             Workspace::show_whats_new_in_first(cx);
         }
-        #[cfg(unix)]
         if let Some(mut rx) = instance {
             cx.spawn(async move |cx: &mut gpui_kit::AsyncApp| {
                 while let Some(args) = rx.next().await {

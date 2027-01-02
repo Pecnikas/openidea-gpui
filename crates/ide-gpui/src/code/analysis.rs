@@ -7,6 +7,7 @@ pub mod intentions;
 pub mod langactions;
 pub mod langcomments;
 pub mod problems;
+pub mod spelling;
 pub mod structural;
 pub mod textinspect;
 

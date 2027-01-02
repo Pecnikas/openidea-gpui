@@ -669,3 +669,40 @@ async fn a_record_is_formatted_on_its_line() {
     let long = f.show("c.jsonl").await;
     assert_eq!(ops::doc::commands::doc_outline(&f.host, "main", long).await.unwrap().len(), 501);
 }
+
+/// Keys of Spring Boot from a jar in the local Maven repository: nothing is asked of a server or the network.
+#[tokio::test(flavor = "multi_thread")]
+async fn spring_boot_explains_its_keys_from_the_jars_that_are_here() {
+    let pom = "<project><parent><groupId>org.springframework.boot</groupId>\
+               <artifactId>spring-boot-starter-parent</artifactId><version>3.4.1</version></parent></project>";
+    let metadata = r#"{"properties": [
+        {"name": "server.port", "type": "java.lang.Integer", "description": "Server HTTP port.", "defaultValue": 8080},
+        {"name": "server.address", "type": "java.net.InetAddress"}]}"#;
+    let f = Fixture::new(&[
+        ("pom.xml", pom),
+        ("src/main/resources/application.yml", "server:\n  port: many\n  \n"),
+        ("src/main/resources/application-dev.yml", "server:\n  port: ${PORT:8080}\nother:\n  key: 1\n"),
+        ("src/main/resources/application.properties", "server.\n"),
+        ("src/main/resources/messages.properties", "server.\n"),
+    ]);
+    let repository = f.root.join("../m2");
+    let folder = repository.join("org/springframework/boot/spring-boot/3.4.1");
+    std::fs::create_dir_all(&folder).unwrap();
+    let mut jar = zip::ZipWriter::new(std::fs::File::create(folder.join("spring-boot-3.4.1.jar")).unwrap());
+    jar.start_file("META-INF/spring-configuration-metadata.json", zip::write::SimpleFileOptions::default()).unwrap();
+    std::io::Write::write_all(&mut jar, metadata.as_bytes()).unwrap();
+    jar.finish().unwrap();
+    let setting = serde_json::json!(repository.to_string_lossy());
+    let scope = ide_workspace::settings::SettingsScope::Global;
+    f.host.global_settings.set(scope, "languages.java.maven.localRepository", setting).unwrap();
+
+    let yaml = f.show("src/main/resources/application.yml").await;
+    f.problems("src/main/resources/application.yml", &["Incorrect type. Expected \"integer\"."]).await;
+    assert_eq!(f.completion(yaml, 2, 2).await, ["address"]);
+    f.show("src/main/resources/application-dev.yml").await;
+    f.problems("src/main/resources/application-dev.yml", &[]).await;
+    let properties = f.show("src/main/resources/application.properties").await;
+    assert_eq!(f.completion(properties, 0, 7).await, ["server.address", "server.port"]);
+    let other = f.show("src/main/resources/messages.properties").await;
+    assert_eq!(f.completion(other, 0, 7).await, [""; 0]);
+}

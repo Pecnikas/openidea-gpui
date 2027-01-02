@@ -9,7 +9,7 @@ use gpui::{
 use gpui_base::TestSupportExt as _;
 pub(crate) use gpui_base::input::CodeActionItem;
 
-const MAX_MENU_WIDTH: Pixels = px(320.);
+const MAX_MENU_WIDTH: Pixels = px(600.);
 const MAX_MENU_HEIGHT: Pixels = px(480.);
 
 use crate::{

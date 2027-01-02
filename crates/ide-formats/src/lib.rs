@@ -26,7 +26,7 @@ pub mod requirements;
 mod suggest;
 pub mod support;
 
-pub use complete::{Item, ItemKind};
+pub use complete::{Item, ItemKind, escape};
 pub use containers::compose;
 use containers::{docker, stages};
 use documents::schema::Schema;
