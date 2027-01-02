@@ -5,6 +5,7 @@
 use crate::edit::actions::{Out, Sel};
 use crate::edit::editor::DocView;
 use gpui_kit::{Context, Window};
+use ide_text::{line_end, line_start};
 
 mod svelte;
 mod template;
@@ -81,14 +82,6 @@ fn pair(language: &str, tags: &[Tag]) -> Pairs {
     }
     errors += open.len();
     Pairs { next_of, open, errors }
-}
-
-fn line_start(text: &str, at: usize) -> usize {
-    text[..at].rfind('\n').map_or(0, |i| i + 1)
-}
-
-fn line_end(text: &str, at: usize) -> usize {
-    text[at..].find('\n').map_or(text.len(), |i| at + i)
 }
 
 fn indent_at(text: &str, at: usize) -> &str {

@@ -2,16 +2,9 @@
 //! statement, which keeps it one statement.
 
 use super::{Change, parsed};
+use ide_text::{line_end, line_start};
 use std::ops::Range;
 use tree_sitter::Node;
-
-fn line_start(text: &str, at: usize) -> usize {
-    text[..at].rfind('\n').map_or(0, |i| i + 1)
-}
-
-fn line_end(text: &str, at: usize) -> usize {
-    text[at..].find('\n').map_or(text.len(), |i| at + i)
-}
 
 fn ancestors(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
     std::iter::successors(Some(node), |n| n.parent())
