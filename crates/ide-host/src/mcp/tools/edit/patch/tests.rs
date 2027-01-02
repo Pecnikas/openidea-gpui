@@ -605,9 +605,26 @@ fn removed_dashes_before_added_pluses_are_no_file_header() {
     assert_eq!(apply_patch("-- old comment\nend\n", hunk).unwrap(), "++ counter\nend\n");
     let last = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- one\n+++ two\n@@ -3 +3 @@\n-c\n+d\n";
     assert_eq!(apply_patch("-- one\nb\nc\n", last).unwrap(), "++ two\nb\nd\n");
-    // The next file, after a hunk whose counts are too high.
-    let two = "--- a/x\n+++ b/x\n@@ -1,9 +1,9 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n";
-    assert_eq!(parse(two).unwrap().iter().map(FileOp::path).collect::<Vec<_>>(), ["x", "y"]);
+}
+
+#[test]
+fn counts_that_are_too_high_do_not_reach_into_the_next_file() {
+    let change = "@@ -1 +1 @@\n-e\n+f\n";
+    for (old, new, hunk) in [
+        ("a/y", "b/y", change),
+        ("y", "y", change),
+        ("a/y.orig", "b/y", change),
+        ("/dev/null", "b/y", "@@ -0,0 +1 @@\n+f\n"),
+        ("a/y", "/dev/null", "@@ -1 +0,0 @@\n-e\n"),
+    ] {
+        for (removed, added) in [(3, 3), (4, 4), (4, 3), (3, 4), (5, 5), (10, 10)] {
+            let first = format!("--- a/x\n+++ b/x\n@@ -1,{removed} +1,{added} @@\n a\n-b\n+c\n d\n");
+            let patch = format!("{first}--- {old}\n+++ {new}\n{hunk}");
+            let ops = parse(&patch).unwrap_or_else(|e| panic!("{e}\n{patch}"));
+            assert_eq!(ops.len(), 2, "{patch}");
+            assert_eq!(apply("a\nb\nd\n", update(&ops)).unwrap().text, "a\nc\nd\n", "{patch}");
+        }
+    }
 }
 
 #[test]

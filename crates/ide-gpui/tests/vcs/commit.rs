@@ -658,6 +658,26 @@ fn cmd_alt_k_commits_the_ticked_files_and_pushes(cx: &mut TestAppContext) {
     assert_eq!(git_cli(&dir, &["log", "-1", "--format=%s"]).trim(), "by key");
 }
 
+/// The push can still go to the configured remote; that no other one is offered is explained.
+#[gpui_kit::test]
+fn the_push_dialog_says_when_the_remotes_cannot_be_read(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let bare = rig.dir.path().join("remote.git");
+    git_cli(rig.dir.path(), &["init", "--bare", bare.to_str().unwrap()]);
+    git_cli(&dir, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    wait(&mut rig, &git, "the branch", |g| g.info.is_some());
+    // `git remote` refuses a remote whose address has no value.
+    let config = dir.join(".git/config");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("{text}[remote \"damaged\"]\n\turl\n")).unwrap();
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.sync_dialog().clone());
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.open_push(window, cx)));
+    rig.until("the reason", |cx| dialog.read_with(cx, |d, _| d.plan().is_some() && d.error().is_some()));
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.remote().map(str::to_owned)).as_deref(), Some("origin"));
+}
+
 #[gpui_kit::test]
 fn a_forced_push_asks_first_and_a_new_push_dialog_starts_without_force(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
