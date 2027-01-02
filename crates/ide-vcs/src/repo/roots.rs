@@ -486,7 +486,7 @@ impl Repos {
                     status
                 }
                 Err(e) => {
-                    tracing::warn!("git status of {}: {e}", repo.root().display());
+                    ide_core::warn_with_output!(e, "git status of {} failed", repo.root().display());
                     first_error.get_or_insert(e);
                     continue;
                 }

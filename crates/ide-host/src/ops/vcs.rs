@@ -175,7 +175,7 @@ fn merged_status(project: &crate::Project, paths: Option<&[std::path::PathBuf]>)
                 STATUS_FAILURES.lock().remove(backend.root());
             }
             Err(e) => {
-                tracing::warn!("status of {}: {e}", backend.root().display());
+                ide_core::warn_with_output!(e, "no version control status of {}", backend.root().display());
                 // Said once per root and message, not on every refresh: the Changes view would
                 // otherwise show that root as unchanged without a word.
                 let root = backend.root().to_path_buf();
