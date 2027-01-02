@@ -466,7 +466,8 @@ mod tests {
             Arc::new(move |cmd| match cmd {
                 "uname -sm; command -v openidea-server || true" => (format!("{uname}\n/opt/bin/openidea-server\n"), 0),
                 "/opt/bin/openidea-server --version" => ("openidea-server 0.4.0 (protocol 6)\n".into(), 0),
-                cmd if cmd.starts_with("chmod 700 ") => (String::new(), 0),
+                // The upload, and its move into place.
+                cmd if cmd.starts_with("mkdir -p ") || cmd.starts_with("chmod 700 ") => (String::new(), 0),
                 _ => (String::new(), 1),
             }),
         )
