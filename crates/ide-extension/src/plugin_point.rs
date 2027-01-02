@@ -2,7 +2,6 @@
 //! (`[[extension-points]]`), and the check of a contribution against them.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
 const MAX_FIELDS: usize = 32;
@@ -11,7 +10,7 @@ const MAX_ID: usize = 128;
 const MAX_TEXT: usize = 64 * 1024;
 const MAX_LIST: usize = 1000;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum FieldType {
     String,
@@ -22,7 +21,7 @@ pub enum FieldType {
 }
 
 /// `[[extension-points]]`: a kind of contribution the declaring plugin's code reads.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PointDecl {
     /// `<plugin id>.<name>`.

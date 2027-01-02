@@ -95,7 +95,7 @@ impl ReportedFiles {
         self.0.lock().insert(path, holds);
     }
 
-    /// Adds `paths`, the files the frontend knows of, without changing the ones already here.
+    /// Adds `paths`, the files the window knows of, without changing the ones already here.
     pub(crate) fn merge(&self, paths: Vec<PathBuf>) {
         let mut files = self.0.lock();
         for path in paths {

@@ -2,10 +2,9 @@
 
 use crate::HostError;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// ContentAction data exchanged with the IDE.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentAction {
     pub id: String,
@@ -16,7 +15,7 @@ pub struct ContentAction {
 }
 
 /// ContentTab data exchanged with the IDE.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentTab {
     pub key: String,
@@ -29,7 +28,7 @@ pub struct ContentTab {
 }
 
 /// ContentDiff data exchanged with the IDE.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentDiff {
     pub left: String,
@@ -40,7 +39,7 @@ pub struct ContentDiff {
 }
 
 /// A diff opened by a plugin (API 1.10): `None` is a side where the file doesn't exist.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileDiff {
     pub left: Option<String>,
@@ -86,7 +85,7 @@ impl ContentDiff {
 
 /// Where `open-file-diff-at` (API 1.24) or `open-review-diff-at` (API 1.25) scrolls the diff viewer: a zero-based
 /// line of one side.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffPosition {
     pub line: u32,
@@ -161,21 +160,21 @@ impl From<ContentDiff> for FileDiff {
 }
 
 /// A complete replacement of the discussions for one immutable diff.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffReview {
     pub can_comment: bool,
     pub threads: Vec<ReviewThread>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReviewSide {
     Left,
     Right,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewThread {
     pub id: String,
@@ -189,7 +188,7 @@ pub struct ReviewThread {
     pub comments: Vec<ReviewComment>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewComment {
     pub author: String,
@@ -198,7 +197,7 @@ pub struct ReviewComment {
 }
 
 /// Actions are scoped to the key and path supplied when the diff opened.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DiffReviewAction {
     /// Zero-based, inclusive range.
@@ -218,7 +217,7 @@ pub enum DiffReviewAction {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiffReviewEvent {
     pub request_id: String,
@@ -228,7 +227,7 @@ pub struct DiffReviewEvent {
 }
 
 /// ContentTabReply data exchanged with the IDE.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentTabReply {
     pub content: Option<String>,
@@ -243,7 +242,7 @@ pub struct ContentTabReply {
 ///
 /// Ordinary pseudo-terminals combine stdout and stderr and can change
 /// buffering, input handling, and terminal behavior.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PluginOutputMode {
     /// Separate stdout and stderr pipes in the Run console (default).
@@ -254,7 +253,7 @@ pub enum PluginOutputMode {
 }
 
 /// Per-launch options for `run.start-with-options` (API 1.18).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginRunStartOptions {
     pub debug: bool,
@@ -262,7 +261,7 @@ pub struct PluginRunStartOptions {
 }
 
 /// PluginRunConfiguration data exchanged with the IDE.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginRunConfiguration {
     pub id: String,
@@ -284,7 +283,7 @@ pub struct PluginRunConfiguration {
 }
 
 /// How Debug starts a plugin configuration (API 1.9 `launch-configurations.debugger`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "type")]
 pub enum PluginDebugger {
     /// `program` under the debugger of this language id.
@@ -296,7 +295,7 @@ pub enum PluginDebugger {
 }
 
 /// RunStarted data exchanged with the IDE (API 1.21).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunStarted {
     pub id: String,
@@ -305,7 +304,7 @@ pub struct RunStarted {
 }
 
 /// Draft passed to `run.upsert-configuration` (API 1.21).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunConfigDraft {
     pub id: Option<String>,
@@ -320,7 +319,7 @@ pub struct RunConfigDraft {
 }
 
 /// RunExited data exchanged with the IDE.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunExited {
     pub id: String,
@@ -330,7 +329,7 @@ pub struct RunExited {
 }
 
 /// TerminalExited data exchanged with the IDE.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalExited {
     pub id: String,
@@ -340,7 +339,7 @@ pub struct TerminalExited {
 }
 
 /// ContentTabAction data exchanged with the IDE.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentTabAction {
     pub request_id: String,
@@ -350,7 +349,7 @@ pub struct ContentTabAction {
 }
 
 /// Incremental test tree data.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestStart {
     pub id: String,
@@ -360,7 +359,7 @@ pub struct TestStart {
 }
 
 /// Incremental test tree data.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestPassed {
     pub id: String,
@@ -368,7 +367,7 @@ pub struct TestPassed {
 }
 
 /// Incremental test tree data.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestFailed {
     pub id: String,
@@ -380,7 +379,7 @@ pub struct TestFailed {
 }
 
 /// Incremental test tree data.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestSkipped {
     pub id: String,
@@ -388,7 +387,7 @@ pub struct TestSkipped {
 }
 
 /// Incremental test tree data.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TestOutput {
     pub id: String,
@@ -396,7 +395,7 @@ pub struct TestOutput {
 }
 
 /// A test update, carried by the optional test-results export.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PluginTestEvent {
     SuiteStarted(TestStart),

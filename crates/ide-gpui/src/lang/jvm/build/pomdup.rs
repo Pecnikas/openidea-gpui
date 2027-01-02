@@ -2,6 +2,7 @@
 //! duplicate dependency in Show Context Actions. The host resolves the coordinates with the POM's parents and profiles.
 
 use crate::backend::BackendEvent;
+use crate::code::analysis::CHECK_DELAY;
 use crate::code::lsp::Slot;
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
@@ -9,14 +10,13 @@ use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_build::maven::PomDuplicateDependency;
 use ide_core::{Diagnostic, IdeEvent, Pos, Severity};
+use ide_text::line_start;
 use std::ops::Range;
 use std::path::Path;
-use std::time::Duration;
 
 /// The producer of the problems, as the inspection profile names it.
 pub const PRODUCER: &str = "maven-duplicate-dependencies";
 const INSPECTION: &str = "builtin:maven-duplicate-dependencies";
-const DELAY: Duration = Duration::from_millis(300);
 
 #[derive(Default)]
 pub struct Check {
@@ -59,7 +59,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     let slot = view.pomdup.slot.clone();
     view.pomdup.task = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let asked = this.update(cx, |v, cx| {
             let text = v.text(cx);
@@ -140,7 +140,7 @@ pub fn offset(text: &str, pos: Pos) -> usize {
 
 /// The bytes that go with the element at `from..to`: its whole lines when nothing else is on them.
 pub fn removal(text: &str, from: usize, to: usize) -> Range<usize> {
-    let start = text[..from].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, from);
     let end = text[to..].find('\n').map(|i| to + i);
     let blank = |s: &str| s.chars().all(|c| matches!(c, ' ' | '\t' | '\r'));
     if !blank(&text[start..from]) || !blank(&text[to..end.unwrap_or(text.len())]) {

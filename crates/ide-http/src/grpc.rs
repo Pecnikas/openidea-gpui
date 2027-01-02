@@ -14,7 +14,6 @@ use prost::Message;
 use prost_reflect::prost_types::FileDescriptorProto;
 use prost_reflect::{DescriptorPool, DynamicMessage, MethodDescriptor, SerializeOptions};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -29,7 +28,7 @@ const RESERVED_HEADERS: [&str; 6] =
     ["content-type", "content-length", "te", "host", "grpc-encoding", "grpc-accept-encoding"];
 
 /// How a call ended: `grpc-status` and `grpc-message`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GrpcStatus {
     pub code: u32,

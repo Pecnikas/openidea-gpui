@@ -2,8 +2,6 @@
 
 use super::*;
 
-// --- the tool window -------------------------------------------------------------------------------
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DebugTab {
     Threads,

@@ -3,10 +3,9 @@
 use crate::model::session::{AgentCommand, AgentConfigOption};
 use crate::model::task::AgentCapabilities;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentProvider {
     pub id: String,
@@ -59,7 +58,7 @@ pub struct AgentProvider {
 
 /// The installs of a built-in agent's CLI that its Executable setting offers, and how to
 /// sign in to the one it launches from a terminal.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentExecutables {
     /// The managed install first, then the ones on `PATH` in `PATH` order.
@@ -68,11 +67,10 @@ pub struct AgentExecutables {
     pub login_program: Option<String>,
     /// Qoder's own sign-in state. Omitted when unavailable or the CLI cannot report it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub signed_in: Option<bool>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentExecutable {
     pub path: String,
@@ -85,7 +83,7 @@ pub struct AgentExecutable {
 }
 
 /// Why the executable cannot be changed in built-in agent settings.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentCommandReadOnlyReason {
     PackageRunner,
@@ -94,7 +92,7 @@ pub enum AgentCommandReadOnlyReason {
 }
 
 /// An authenticated `github.com` account stored in GitHub CLI (`gh`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhAuthAccount {
     pub login: String,
@@ -102,7 +100,7 @@ pub struct GhAuthAccount {
 }
 
 /// GitHub Copilot's default sign-in status alongside the accounts available through `gh`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CopilotAuthStatus {
     pub authenticated: bool,
@@ -114,7 +112,7 @@ pub struct CopilotAuthStatus {
 }
 
 /// The account Claude Code is signed in to. Not `Debug`, so account details stay out of logs.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeAuthStatus {
     pub signed_in: bool,
@@ -124,7 +122,7 @@ pub struct ClaudeAuthStatus {
 }
 
 /// Output and completion of an interactive sign-in PTY started by the IDE.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum AgentLoginEvent {
     Output { data: String },
@@ -132,7 +130,7 @@ pub enum AgentLoginEvent {
 }
 
 /// Where an agent comes from.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum AgentSource {
     Builtin,
@@ -148,7 +146,7 @@ pub enum AgentSource {
 
 /// What an agent says about itself when it starts (`initialize` only: no session, so no
 /// MCP servers, hooks or sign-in run).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentProbe {
     pub provider: String,
@@ -167,7 +165,7 @@ pub struct AgentProbe {
 /// Payload for creating a custom ACP agent, or an instance of built-in `base` (which
 /// launches as its base does when `command` is empty); the id becomes the
 /// `<config>/agents/<id>.toml` file name.
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CustomAgentInput {
     pub id: String,
@@ -182,7 +180,7 @@ pub struct CustomAgentInput {
 }
 
 /// What importing one entry of a JetBrains `acp.json` file did.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AcpImportOutcome {
     /// The `agent_servers` key the entry was imported from.

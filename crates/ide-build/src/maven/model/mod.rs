@@ -17,7 +17,6 @@ use ide_core::maven_config::interpolate;
 use raw::{RawDep, RawPlugin};
 use resolver::{MAX_PARENT_DEPTH, Resolver};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -65,7 +64,7 @@ impl NonJavaCompilers {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MavenPlugin {
     pub group_id: String,
@@ -77,7 +76,7 @@ pub struct MavenPlugin {
     pub goals: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MavenDependency {
     pub group_id: String,
@@ -93,15 +92,12 @@ pub struct MavenDependency {
     pub children: Vec<MavenDependency>,
     /// Why Maven left this occurrence out of the resolved graph (`dependency:tree -Dverbose`).
     #[serde(default)]
-    #[specta(optional)]
     pub omitted: Option<Omission>,
     /// The version that won when `omitted` is `Conflict`.
     #[serde(default)]
-    #[specta(optional)]
     pub conflict_with: Option<String>,
     /// The version requested before `<dependencyManagement>` replaced it.
     #[serde(default)]
-    #[specta(optional)]
     pub managed_from: Option<String>,
 }
 
@@ -150,7 +146,7 @@ pub fn artifact_file(
 }
 
 /// Why a dependency occurrence is not part of the resolved graph.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Omission {
     /// Another occurrence of the same version is nearer the root.
@@ -161,11 +157,10 @@ pub enum Omission {
     Cycle,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MavenProfile {
     /// Owning project folder when displayed in a workspace.
-    #[specta(optional)]
     pub project_root: Option<String>,
     pub id: String,
     /// On unless the Maven tool window turns it off: `activeByDefault` while no other profile of

@@ -8,7 +8,6 @@ use crate::model::{LogcatLevel, LogcatLine};
 use crate::process;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::process::Command;
 use std::time::Duration;
 
@@ -17,7 +16,7 @@ const BATCH_IDLE: Duration = Duration::from_millis(60);
 const BATCH_MAX: usize = 300;
 
 /// A booted simulator, as `simctl list devices booted -j` reports it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BootedSimulator {
     pub udid: String,

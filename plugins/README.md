@@ -4568,7 +4568,7 @@ once.
 - **Troubleshooting:** `openidea-plugin check` says why a package would be
   refused. Settings › Plugins shows each plugin's state, why it failed if it
   did, and its call stats (§3, _Sandbox and limits_). `host::log` lines go to
-  the IDE log (Help › _Show Log in Finder_ / _Explorer_ / _Files_) tagged with
+  the IDE log (_Show Log_ in Find Action) tagged with
   the plugin id; debug and trace lines are written when the IDE is started
   with `RUST_LOG=info,ide_plugin=trace`. `eprintln!` output is logged as
   well, and a panic's message is shown with the crash.
@@ -4681,7 +4681,7 @@ Rebuild them after changing a plugin, the SDK or the WIT files:
 plugins/build.sh                         # all of them
 plugins/build.sh official/solidity       # one
 plugins/build.sh --check                 # what CI runs: nothing stale, everything builds
-cargo test -p ide-host --test plugins
+cargo nextest run -p ide-host --test plugins
 ```
 
 Next to each `dist/plugin.wasm`, `dist/plugin.wasm.sources` fingerprints the

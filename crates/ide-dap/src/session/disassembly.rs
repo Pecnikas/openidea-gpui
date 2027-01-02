@@ -2,13 +2,12 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use specta::Type;
 
 /// The most instructions one request asks for.
 pub const MAX_INSTRUCTIONS: u32 = 1000;
 
 /// One disassembled instruction.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Instruction {
     /// Address as the adapter writes it (`0x5555…`); also a memory reference for the next request.
@@ -17,11 +16,9 @@ pub struct Instruction {
     pub instruction: String,
     /// Its machine code as hex (`488b45d8`), when the adapter sends it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub bytes: Option<String>,
     /// The function it belongs to, when the adapter names it (often on the first instruction only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub symbol: Option<String>,
 }
 

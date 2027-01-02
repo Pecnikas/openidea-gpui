@@ -2,6 +2,7 @@
 //! `.properties` file, XML elements with nothing between their tags, and names a Gradle version catalog does not declare.
 
 use crate::backend::BackendEvent;
+use crate::code::analysis::CHECK_DELAY;
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
@@ -11,9 +12,7 @@ use regex::Regex;
 use std::ops::Range;
 use std::path::Path;
 use std::sync::LazyLock;
-use std::time::Duration;
 
-const DELAY: Duration = Duration::from_millis(300);
 /// Longer files are left alone.
 const MAX: usize = 200_000;
 
@@ -67,7 +66,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     let Some(producer) = of(view) else { return };
     view.configinspect.task = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let read = this.update(cx, |v, cx| {
             let root = v.backend.host.project_root(&v.backend.window).ok();

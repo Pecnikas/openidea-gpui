@@ -6,7 +6,6 @@ use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath, LanguageId, Loca
 use ide_language::{PropertyKey, Syntax};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -14,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 const MAX_FILES: usize = 500;
 const MAX_TARGETS: usize = 200;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StringKeyTarget {
     pub kind: SymbolKind,
@@ -24,7 +23,7 @@ pub struct StringKeyTarget {
 }
 
 /// The property name a string holds and the declarations of that name.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StringKeys {
     pub name: String,

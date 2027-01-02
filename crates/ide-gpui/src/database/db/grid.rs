@@ -43,8 +43,8 @@ pub struct Grid {
     /// The number of the first row of all: 1, or 0 for an array.
     origin: usize,
     widths: Vec<Pixels>,
-    /// The font size `widths` were worked out for.
-    measured: Option<Pixels>,
+    /// The font `widths` were worked out for.
+    measured: Option<(SharedString, Pixels)>,
     /// The menu of the cells, where it opened.
     pub(super) menu: Option<Point<Pixels>>,
     pub selected: Option<(usize, usize)>,
@@ -242,6 +242,11 @@ impl Grid {
         self.scroll.set_offset(offset);
     }
 
+    /// The family the columns were last measured in, which is the one the cells are drawn in.
+    pub fn font_family(&self) -> Option<&SharedString> {
+        self.measured.as_ref().map(|(family, _)| family)
+    }
+
     /// Where the cells are on screen.
     pub fn view(&self) -> Bounds<Pixels> {
         self.scroll.bounds()
@@ -321,9 +326,9 @@ impl Grid {
     pub(super) fn measure(&mut self, cx: &App) {
         const SAMPLE: usize = 100;
         const LONGEST: usize = 60;
-        let size = metrics::fs_ui();
+        let (family, size) = (theme::code_family(), metrics::fs_ui());
         let text = cx.text_system();
-        let font = text.resolve_font(&font(theme::CODE_FONT));
+        let font = text.resolve_font(&font(family.clone()));
         let mut known: HashMap<char, Pixels> = HashMap::new();
         let mut width = |s: &str| {
             // A character the font lacks comes from another one: a full em fits it.
@@ -340,7 +345,7 @@ impl Grid {
             (width(name).max(cells) + px(24.)).ceil().clamp(px(56.), px(420.))
         });
         self.widths = widths.collect();
-        self.measured = Some(size);
+        self.measured = Some((family, size));
     }
 
     fn key(&mut self, e: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -469,7 +474,7 @@ impl Grid {
     }
 
     /// The wash of a cell under the current settings.
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn heat_of(&self, row: usize, col: usize) -> Option<super::heatmap::Heat> {
         self.heat.as_ref()?.1.as_ref()?.heat(col, self.rows[row][col].as_deref())
     }
@@ -503,7 +508,7 @@ pub(super) fn tool_button_labelled(
 
 impl Render for Grid {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.measured != Some(metrics::fs_ui()) {
+        if self.measured != Some((theme::code_family(), metrics::fs_ui())) {
             self.measure(cx);
         }
         let widths = self.widths.clone();
@@ -625,7 +630,7 @@ impl Render for Grid {
             .min_w_0()
             .min_h_0()
             .overflow_scroll()
-            .font_family(theme::CODE_FONT)
+            .font_family(theme::code_family())
             .text_size(metrics::fs_ui())
             .text_color(p.fg)
             .child(

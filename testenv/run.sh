@@ -78,6 +78,8 @@ unknown=$(docker exec -u tester "$name" cargo-nextest nextest list --binaries-me
   jq -r '."rust-suites"[] | "\(."package-name") \(if .kind == "lib" then .kind else ."binary-name" end)" as $target
     | "\($target) *", (.testcases | keys[] | "\($target) \(.)")' |
   awk 'FILENAME == "-" {
+      n = split($3, part, "::"); module = ""
+      for (i = 1; i < n; i++) { module = module part[i] "::"; known[$1, $2, module "*"] }
       do { known[$1, $2, $3]; at = index($3, "::"); $3 = substr($3, at + 2) } while (at)
       next
     }

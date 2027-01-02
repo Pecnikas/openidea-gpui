@@ -30,7 +30,7 @@ const GAP_TRUST_TENTHS: usize = 9;
 /// mirror. With a histogram that amount is fitted to its `java.lang.Class` row; otherwise (or when
 /// the fit is rejected) it comes from a table measured per JDK and reference size, within a few
 /// bytes per mirror, or is 32 when the JDK is unknown.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SizeSource {
     /// The JVM's class histogram from the capture.

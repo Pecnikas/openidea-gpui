@@ -1,6 +1,7 @@
 //! SSH is used only to reach an explicitly chosen host, bootstrap its server and forward selected ports.
 
 use super::{client, windows};
+use ide_core::error::ErrorData;
 use ide_core::remote_settings::{SshAuth, SshConfiguration};
 use ide_core::{IdeError, IdeResult};
 use ide_host::Host;
@@ -15,15 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Host-key rejection and a forbidden folder can also be PermissionDenied. Neither
 /// should solicit a new secret or retry a previously rejected one.
 pub fn credential_error(error: &IdeError) -> bool {
-    error.kind == ide_core::error::ErrorKind::PermissionDenied
-        && [
-            "SSH authentication failed for ",
-            "SSH password required for ",
-            "SSH key passphrase required for ",
-            "cannot decrypt SSH key ",
-        ]
-        .iter()
-        .any(|prefix| error.message.starts_with(*prefix))
+    matches!(error.data, Some(ErrorData::Credential { .. }))
 }
 
 pub fn aliases(text: &str) -> BTreeSet<String> {
@@ -373,9 +366,10 @@ mod tests {
     #[test]
     fn concrete_aliases_and_listener_addresses() {
         let denied = |message| IdeError::new(ide_core::error::ErrorKind::PermissionDenied, message);
-        assert!(credential_error(&denied("SSH authentication failed for user@box")));
-        assert!(credential_error(&denied("SSH key passphrase required for /key")));
-        assert!(!credential_error(&denied("SSH host key changed for user@box")));
+        for rejected in [true, false] {
+            assert!(credential_error(&denied("no").with_data(ErrorData::Credential { rejected })));
+        }
+        assert!(!credential_error(&denied("SSH authentication failed for a folder of that name")));
         assert_eq!(
             aliases("Host * !ignored\nHOST=box dev-? # note\n  HostName other\nHost dev box\n"),
             BTreeSet::from(["box".into(), "dev".into()])
