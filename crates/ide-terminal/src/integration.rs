@@ -557,9 +557,11 @@ mod tests {
         // Login shells that never read .zshrc (non-interactive ones) restore via .zlogin.
         assert!(ZLOGIN.contains("ZDOTDIR=${OPENIDEA_USER_ZDOTDIR:-$HOME}"));
         assert!(ZLOGIN.contains("unset OPENIDEA_USER_ZDOTDIR _openidea_dir"));
-        if cfg!(windows) {
-            return; // apply() only integrates on Unix
-        }
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "zsh is integrated on Unix only")]
+    fn the_generated_zshrc_restores_histfile() {
         let mut args = vec!["-l".to_owned()];
         let mut env = BTreeMap::from([("ZDOTDIR".to_owned(), "/home/me/zsh".to_owned())]);
         assert!(apply("zsh", &mut args, &mut env, None));

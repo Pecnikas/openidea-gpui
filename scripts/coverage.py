@@ -14,12 +14,15 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Memory for each parallel rustc, in GB. cargo starts ide-gpui while rustc still works on ide-host, and each takes
 # up to 8.
 RUSTC_GB = {"ide-gpui": 8, "ide-host": 4}
 DEFAULT_RUSTC_GB = 2.5
+# Seconds after which a test is given up, as in .config/nextest.toml.
+TEST_TIMEOUT = 600
 
 
 def fail(message):
@@ -275,21 +278,42 @@ class Measurement:
         os.makedirs(raw)
         # The tests start cargo and programs of their own: they get the counters' file and not the build's settings.
         environment = dict(os.environ, CARGO_MANIFEST_DIR=self.folder)
-        environment["LLVM_PROFILE_FILE"] = os.path.join(raw, "%4m.profraw")
-        command = [executable, *self.arguments.filter]
-        if self.crate == "ide-gpui" and sys.platform == "linux" and not os.environ.get("DISPLAY"):
-            command = ["xvfb-run", "--auto-servernum", *command]
+        environment["LLVM_PROFILE_FILE"] = os.path.join(raw, "%8m.profraw")
+
+        def start(*arguments):
+            return subprocess.run(
+                [executable, *arguments],
+                cwd=self.folder,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                errors="replace",
+                timeout=TEST_TIMEOUT,
+            )
+
+        def listed(*arguments):
+            lines = start("--list", "--format=terse", *arguments, *self.arguments.filter).stdout.splitlines()
+            return {line[: -len(": test")] for line in lines if line.endswith(": test")}
+
+        def one(test):
+            try:
+                result = start("--exact", test, "--nocapture")
+            except subprocess.TimeoutExpired:
+                return test, f"no end after {TEST_TIMEOUT} s"
+            return test, result.stdout if result.returncode else None
+
         started = time.time()
-        result = subprocess.run(
-            command, cwd=self.folder, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            errors="replace", stdin=subprocess.DEVNULL,
-        )
-        summary = re.findall(r"^test result: .*$", result.stdout, re.M)
-        print(f"{self.crate} {name}: {summary[-1] if summary else 'no result'} ({time.time() - started:.0f} s)")
-        if result.returncode:
-            self.failed.append(name)
+        tests = sorted(listed() - listed("--ignored"))
+        # Each test is a process, as in nextest: some set what a process has only one of.
+        with ThreadPoolExecutor(os.cpu_count()) as pool:
+            broken = [(test, text) for test, text in pool.map(one, tests) if text is not None]
+        print(f"{self.crate} {name}: {len(tests) - len(broken)} of {len(tests)} passed ({time.time() - started:.0f} s)")
+        if broken:
+            self.failed += [f"{name} {test}" for test, _ in broken]
             with open(os.path.join(self.work, f"{name}.log"), "w", encoding="utf-8") as log:
-                log.write(result.stdout)
+                log.writelines(f"=== {test}\n{text}\n" for test, text in broken)
         written = glob.glob(os.path.join(raw, "*.profraw"))
         if written:
             self.add(written, [executable, *programs])
@@ -360,6 +384,12 @@ def main():
     for name in arguments.test:
         if name not in known:
             fail(f"no integration test {name} in {', '.join(crates)}")
+    if "ide-gpui" in crates and sys.platform == "linux" and not os.environ.get("DISPLAY"):
+        # One X server for the whole run: one for each test would cost seconds, and two could pick the same number.
+        if not shutil.which("xvfb-run"):
+            fail("the tests of ide-gpui need a display or xvfb-run")
+        again = [sys.executable, os.path.abspath(__file__), *sys.argv[1:]]
+        os.execvp("xvfb-run", ["xvfb-run", "--auto-servernum", *again])
     failed = []
     for crate in crates:
         folder = os.path.dirname(packages[crate]["manifest_path"])
@@ -383,7 +413,7 @@ def main():
         failed += [f"{crate} {name}" for name in measurement.failed]
     if failed:
         print("\nfailed, so what they cover may be missing above: " + ", ".join(failed))
-        print("output: target/coverage/report/<crate>/<test>.log")
+        print("output: target/coverage/report/<crate>/<target>.log")
         sys.exit(1)
 
 
