@@ -303,6 +303,8 @@ deploy_sync trusted
 deploy_test_connection outside_restricted
 deploy_upload trusted
 deploy_upload_revisions trusted
+diesel_create_migration always
+diesel_migrations_dir always
 diesel_project_tables trusted
 django_complete trusted
 django_declaration trusted

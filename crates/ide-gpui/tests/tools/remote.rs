@@ -1281,6 +1281,31 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
         view.is_some_and(|v| v.read_with(cx, |v, cx| v.path.starts_with(home) && v.text(cx).contains("host.test/a")))
     });
 
+    // A Diesel migration is made where the diesel.toml over there says.
+    std::fs::write(here.join("diesel.toml"), "[migrations_directory]\ndir = \"sql\"\n").unwrap();
+    rig.cx.update(|window, cx| {
+        window.dispatch_action(Box::new(ide_gpui::lang::rust::diesel::NewDieselMigration), cx);
+    });
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the question for a name", |cx| {
+        overlay.read_with(cx, |o, _| {
+            o.title() == Some("New Diesel Migration") && o.body().unwrap().contains("/mnt/there/sql")
+        })
+    });
+    rig.cx.simulate_input("add_users");
+    rig.until_clocked("the check of the name", |cx| {
+        overlay.read_with(cx, |o, cx| o.verdict(cx).is_some_and(|(_, allowed)| allowed))
+    });
+    rig.cx.simulate_keystrokes("enter");
+    rig.until("the migration", |cx| {
+        let view = ws.read_with(cx, |w, cx| w.active_editor(cx));
+        view.is_some_and(|v| {
+            v.read_with(cx, |v, _| v.path.starts_with(folder.join("sql")) && v.path.ends_with("up.sql"))
+        })
+    });
+    let made = std::fs::read_dir(here.join("sql")).unwrap().next().unwrap().unwrap().path();
+    assert!(made.to_str().unwrap().ends_with("_add_users") && made.join("down.sql").is_file(), "{made:?}");
+
     // Rename and Move in the Project tree, and Undo of the move.
     let (tree, overlay) = ws.read_with(&rig.cx, |w, _| (w.tree().clone(), w.overlay().clone()));
     let choose = |rig: &mut Rig, file: &str| {
