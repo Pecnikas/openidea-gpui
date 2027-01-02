@@ -105,7 +105,8 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
 
 /// Adds `word` to the project's dictionary, or to that of the application when no project is open.
 async fn save(host: Arc<Host>, window: Arc<str>, word: String) -> IdeResult<()> {
-    let project = host.project(&window).ok().filter(|p| !p.light);
+    // The words of a project on another machine are not read here, so a word goes to this machine's dictionary.
+    let project = crate::backend::local_project(&host, &window).filter(|p| !p.light);
     let (scope, key, mut words) = match &project {
         Some(p) => (SettingsScope::Project, "spelling.projectWords", p.settings.effective().spelling.project_words),
         None => (SettingsScope::Global, "spelling.ideWords", host.global_settings.effective().spelling.ide_words),
