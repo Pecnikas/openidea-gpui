@@ -3,7 +3,7 @@
 use super::fastlane::{self, LaneOption, has_gem};
 use super::paints::{Paint, fastfile_paints, podfile_paints};
 use super::pbxproj::{self, TestBundle};
-use super::{plist, pods, spm, uitest};
+use super::{plist, pods, spm};
 
 const FASTFILE: &str = include_str!("samples/Fastfile");
 
@@ -281,20 +281,6 @@ fn a_podfile_and_a_podspec_show_their_pods() {
     let paints = podfile_paints(spec);
     assert_eq!(painted(spec, &paints, Paint::Package), ["B"]);
     assert!(painted(spec, &paints, Paint::Field).starts_with(&["name", "source"]), "{paints:?}");
-}
-
-#[test]
-fn identifiers_are_found_on_both_sides() {
-    let app = "Button(\"Go\") {}\n  .accessibilityIdentifier(\"login.go\")\nview.accessibilityIdentifier = \"field\"\n// .accessibilityIdentifier(\"old\")\n.accessibilityIdentifier(\"row-\\(id)\")\nv.accessibilityIdentifier = @\"objc\";\n";
-    let names = |found: Vec<uitest::Identifier>| found.into_iter().map(|i| i.name).collect::<Vec<_>>();
-    assert_eq!(names(uitest::declared(app)), ["login.go", "field", "objc"]);
-    let test = "app.buttons[\"login.go\"].tap()\napp.cells.matching(identifier: \"row\").firstMatch\napp.descendants(matching: .any)[\"any\"]\napp.staticTexts.element(matching: .any, identifier: \"title\")\nlet a = dict[\"no\"]\nXCTAssert(app.buttons[\"https://x\"].exists) // app.buttons[\"c\"]\n";
-    assert_eq!(names(uitest::used(test)), ["login.go", "row", "any", "title", "https://x"]);
-    let xib = r#"<button><accessibility key="accessibilityConfiguration" identifier="sb"/><userDefinedRuntimeAttribute type="string" keyPath="accessibilityIdentifier" value="rt"/></button>"#;
-    assert_eq!(names(uitest::declared_in_xml(xib)), ["sb", "rt"]);
-    assert_eq!(uitest::typed("x\n  app.buttons[\"log"), Some("log"));
-    assert_eq!(uitest::typed("app.buttons.matching(identifier: \""), Some(""));
-    assert_eq!(uitest::typed("dict[\"log"), None);
 }
 
 #[test]

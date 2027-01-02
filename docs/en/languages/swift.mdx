@@ -157,7 +157,6 @@ On macOS, classes and methods of XCTest (also of XCUITest) and the tests and sui
 
 - **Screenshots and other attachments** of a run are exported from the result bundle, and linked in the output of their test. They are kept until the next run of Xcode tests.
 - **Failures of UI tests** have a line that says what to do about them: no element matched, several did, the element cannot be tapped, the app was not idle or not running.
-- **Accessibility identifiers**: **Go to Declaration** on `app.buttons["login"]` or `matching(identifier: "login")` leads to `.accessibilityIdentifier("login")` in the app's Swift or Objective-C code or in a storyboard, and from there to the tests that use it. Inside such a string, completion offers the identifiers of the app. An identifier that is computed is not found.
 - **Live templates** for tests: `xctest`, `xctestm`, `uitest`, `uitap`, `uiwait`, `uishot`, `sttest`, `stargs`, `expect` and others, in the **Swift** group of **Settings › Editor › Live Templates**.
 
 ### Coverage of Xcode tests

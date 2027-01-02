@@ -5,7 +5,6 @@ pub mod cppcode;
 pub mod cpptests;
 pub mod fastlane;
 pub mod headersource;
-pub mod identifiers;
 pub mod iostools;
 pub mod sanitizers;
 pub mod swift;

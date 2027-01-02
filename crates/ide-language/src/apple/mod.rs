@@ -14,7 +14,6 @@ pub mod settings;
 pub mod spm;
 #[cfg(test)]
 mod tests;
-pub mod uitest;
 
 pub use paints::{Paint, fastfile_paints, podfile_paints};
 
