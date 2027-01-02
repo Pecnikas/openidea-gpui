@@ -1,4 +1,12 @@
 {
+  "Asks where OpenIDEA got the tools it installed. Tools of your own are left alone.": "Проверяет источники, из которых OpenIDEA установила инструменты. Инструменты, установленные вами, не затрагиваются.",
+  "Background network requests are blocked in Settings.": "Фоновые сетевые запросы запрещены в настройках.",
+  "Check for Tool Updates": "Проверить обновления инструментов",
+  "Figures that Python code shows with plt.show() appear here.": "Здесь появляются графики, которые код на Python показывает через plt.show().",
+  "Language Servers and Tools": "Языковые серверы и инструменты",
+  "No value for {names}": "Нет значения для {names}",
+  "Open Record in Scratch File": "Открыть запись в черновике",
+  "Put the caret on a record without mistakes in a JSON Lines file": "Поставьте курсор на запись без ошибок в файле JSON Lines",
   "The files could not be checked": "Не удалось проверить файлы",
   "\"{name}\" is running": "«{name}» уже выполняется",
   "$NAME$ is a variable the expansion asks for; $END$ is where the caret ends; $SELECTION$ is the surrounded text.": "$NAME$ — переменная, значение которой запрашивается при раскрытии; $END$ — конечное положение курсора; $SELECTION$ — окружаемый текст.",
