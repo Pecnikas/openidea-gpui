@@ -1424,6 +1424,7 @@ mod tests {
     }
 
     /// The IDE's own variable, which a process can set safely only for a child: the test above, run again with it.
+    #[cfg(unix)]
     #[test]
     fn the_gradle_jvms_get_no_options_of_the_ide() {
         let run = std::process::Command::new(std::env::current_exe().unwrap())
