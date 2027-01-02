@@ -277,7 +277,7 @@ impl Drop for Container<'_> {
     fn drop(&mut self) {
         let args = ["rm", "--force", "--volumes", &self.name].map(String::from);
         if let Err(e) = ide_docker::cli(self.endpoint, None, &args, QUICK, None) {
-            tracing::warn!("cannot remove container {}: {}", self.name, e.message);
+            ide_core::warn_with_output!(e.message, "cannot remove container {}", self.name);
         }
     }
 }
@@ -327,7 +327,7 @@ fn take(
         let args = ["cp".into(), format!("{}:{folder}", container.name), format!("{}/", parent.to_string_lossy())];
         match ide_docker::cli(endpoint, None, &args, COPY_TIMEOUT, None) {
             Ok(_) => folders.push(folder),
-            Err(e) => tracing::warn!("cannot copy {folder} from {}: {}", container.name, e.message),
+            Err(e) => ide_core::warn_with_output!(e.message, "cannot copy {folder} from {}", container.name),
         }
     }
     drop(container);

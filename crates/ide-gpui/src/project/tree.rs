@@ -620,10 +620,10 @@ pub struct Tree {
 
 struct Renamed {
     id: u32,
-    from: PathBuf,
-    to: PathBuf,
-    /// The folder whose listing the move (and its undo) changes, and the item Undo selects.
-    reload: PathBuf,
+    /// Each file or folder, from where it was to where it is.
+    moves: Vec<(PathBuf, PathBuf)>,
+    /// The folders whose listing the move (and its undo) changes, and the item Undo selects.
+    reload: Vec<PathBuf>,
     restored: PathBuf,
 }
 

@@ -295,9 +295,7 @@ impl Documents {
             self.notify_moved(&moves);
             remembered = Some(id);
             let by_agent = by_agent || quiet;
-            if let Some(gate) = self.report_gate.lock().take() {
-                gate.recv().ok();
-            }
+            self.hold_report();
             self.sink.emit(IdeEvent::WorkspaceEditApplied {
                 id,
                 paths: affected,
@@ -305,6 +303,8 @@ impl Documents {
                 by_agent,
                 changed: Some(changed),
             });
+        } else {
+            self.hold_report();
         }
         Ok(remembered)
     }
@@ -329,8 +329,15 @@ impl Documents {
         let _ = release.recv();
     }
 
-    /// Holds the report of the next workspace edit, whose files are written by then, until `release` delivers a
-    /// message. For the integration tests of `ide-gpui` only.
+    fn hold_report(&self) {
+        let gate = self.report_gate.lock().take();
+        if let Some(gate) = gate {
+            gate.recv().ok();
+        }
+    }
+
+    /// Holds the next workspace edit, or the file move whose references it updates, once its files are written and
+    /// before it is reported, until `release` delivers a message. For the integration tests of `ide-gpui` only.
     #[doc(hidden)]
     pub fn test_hold_report_until(&self, release: std::sync::mpsc::Receiver<()>) {
         *self.report_gate.lock() = Some(release);
