@@ -243,7 +243,7 @@ pub fn rig_opened(
     }
     prepare(&project);
     let base = dir.path().to_path_buf();
-    no_schema_catalog(&Dirs::under(&base).data);
+    no_schemas(&Dirs::under(&base).data);
     if decided {
         ide_gpui::shell::entry::trust::record_restricted(&Dirs::under(&base).data, &project);
     }
@@ -267,13 +267,22 @@ pub fn rig_opened(
     rig
 }
 
-/// The list of SchemaStore, which every JSON, YAML and TOML file asks for, without an entry: the tests need none, and
-/// theirs would depend on a server.
-fn no_schema_catalog(data: &Path) {
+/// The schemas a JSON, YAML or TOML file is matched with, as an app with its folders under `data` has kept them from
+/// before: SchemaStore's list without an entry, and the schemas the language definitions name without a rule. The
+/// tests need none, and theirs would depend on a server.
+pub fn no_schemas(data: &Path) {
     const CATALOG: &str = "https://www.schemastore.org/api/json/catalog.json";
-    let copy = ide_host::formats::copy_of(&data.join("cache/json-schemas"), CATALOG);
-    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
-    std::fs::write(copy, r#"{ "schemas": [] }"#).unwrap();
+    const DEFINITIONS: [&str; 3] = [
+        include_str!("../../../../languages/json.toml"),
+        include_str!("../../../../languages/jsonc.toml"),
+        include_str!("../../../../languages/yaml.toml"),
+    ];
+    let cache = data.join("cache/json-schemas");
+    std::fs::create_dir_all(&cache).unwrap();
+    let keep = |url: &str, text: &str| std::fs::write(ide_host::formats::copy_of(&cache, url), text).unwrap();
+    keep(CATALOG, r#"{ "schemas": [] }"#);
+    let quoted = DEFINITIONS.iter().flat_map(|text| text.split('"'));
+    quoted.filter(|word| word.starts_with("https://")).for_each(|url| keep(url, "{}"));
 }
 
 /// For a test that presses everything there is: this process and what it starts reach no server, and the agents and
