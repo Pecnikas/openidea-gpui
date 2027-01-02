@@ -105,3 +105,62 @@ async fn a_hunspell_dictionary_keeps_its_word_count_line() {
     assert_eq!(std::fs::read_to_string(root.join("de_TEST.dic")).unwrap(), "3\npyorm\nmesage\nkurz\nwrng\n");
     host.shutdown().await;
 }
+
+/// Each dictionary lists one word that is otherwise a typo.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restricted_project_brings_only_dictionaries_within_its_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = dunce::canonicalize(tmp.path()).unwrap();
+    let root = base.join("project");
+    std::fs::create_dir_all(root.join(".openidea")).unwrap();
+    let (own, outside, user) = (root.join("team.txt"), base.join("outside.txt"), base.join("user.txt"));
+    for (file, word) in [(&own, "ownwrod"), (&outside, "outsidewrod"), (&user, "userwrod")] {
+        std::fs::write(file, format!("{word}\n")).unwrap();
+    }
+    let names = ["team.txt", "../outside.txt", outside.to_str().unwrap(), user.to_str().unwrap()];
+    std::fs::write(
+        root.join(".openidea/settings.toml"),
+        format!("[spelling]\ncustomDictionaries = {}\n", serde_json::json!(names)),
+    )
+    .unwrap();
+    std::fs::write(root.join("a.md"), "ownwrod outsidewrod userwrod\n").unwrap();
+    let host = host(&base.join("app"));
+    host.global_settings
+        .set(SettingsScope::Global, "spelling.customDictionaries", serde_json::json!([names[3]]))
+        .unwrap();
+    assert!(!host.open_project("main", &root).unwrap().is_trusted());
+    let doc = ops::doc::doc_open(&host, "main", root.join("a.md")).await.unwrap().id;
+    let typos = async |request: u32| {
+        let found = ops::spell::spell_check(&host, "main", doc, Default::default(), ide_core::RequestId(request)).await;
+        found.unwrap().into_iter().map(|t| t.word).collect::<Vec<_>>()
+    };
+    let save =
+        async |entry: &str| ops::spell::spell_save_to_dictionary(&host, "main", entry.into(), "kurz".into()).await;
+
+    assert_eq!(typos(1).await, ["outsidewrod"]);
+    for entry in [names[1], names[2]] {
+        assert!(save(entry).await.unwrap_err().message.contains("Restricted Mode"), "{entry}");
+    }
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outsidewrod\n");
+    for (entry, file) in [(names[0], &own), (names[3], &user)] {
+        save(entry).await.unwrap();
+        assert!(std::fs::read_to_string(file).unwrap().ends_with("kurz\n"), "{entry}");
+    }
+    // A link in the project is not in it.
+    #[cfg(unix)]
+    {
+        for target in [outside.clone(), base.join("missing.txt")] {
+            std::fs::remove_file(&own).unwrap();
+            std::os::unix::fs::symlink(&target, &own).unwrap();
+            assert!(save(names[0]).await.is_err(), "{}", target.display());
+        }
+        assert!(!base.join("missing.txt").exists());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outsidewrod\n");
+    }
+
+    host.set_project_trust(&root, true, false).await.unwrap();
+    assert!(!typos(2).await.contains(&"outsidewrod".to_owned()));
+    save(names[1]).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "outsidewrod\nkurz\n");
+    host.shutdown().await;
+}
