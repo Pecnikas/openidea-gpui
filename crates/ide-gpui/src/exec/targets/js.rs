@@ -106,7 +106,7 @@ fn is_js(rel: &str) -> bool {
     matches!(Path::new(rel).extension().and_then(|e| e.to_str()), Some("js" | "mjs" | "cjs"))
 }
 
-/// How a TypeScript file runs, as the web version picks it (`jsRuntime` of `features/run/producers.ts`).
+/// How a TypeScript file runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TsRuntime {
     /// Node.js strips the types itself (23.6+, 22.18+).
@@ -436,10 +436,9 @@ fn package_runner(dir: &Path) -> Option<JsTestRunner> {
     }
 }
 
-/// Where a JS/TS test runs and with what: a file with its own `node:test` import runs from its package; otherwise
-/// the nearest package above it (inside the project) that has a test runner, else the nearest package, else the
-/// project; the runner the package declares, else Vitest when one is installed above the file, else Jest (web
-/// `testConfigFor`, per workspace member).
+/// Where a JS/TS test runs and with what: a file with its own `node:test` import runs from its package; otherwise the
+/// nearest package above it (inside the project) that has a test runner, else the nearest package, else the project;
+/// the runner the package declares, else Vitest when one is installed above the file, else Jest.
 pub fn js_test_package(file: &Path, rel: &str) -> Option<(PathBuf, JsTestRunner)> {
     let text = std::fs::read_to_string(file).unwrap_or_default();
     if text.contains("'node:test'") || text.contains("\"node:test\"") {

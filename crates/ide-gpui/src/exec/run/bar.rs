@@ -12,7 +12,7 @@ pub enum Menu {
     Profiles,
 }
 
-/// The icon of a configuration kind in the chooser (`configIcon` of the web version).
+/// The icon of a configuration kind in the chooser.
 pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
     match kind {
         "make" => "file-makefile",
@@ -54,7 +54,7 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "kotlin" => "file-kotlin-script",
         "zig" | "zig-application" => "file-zig",
         "native" => "file-binary",
-        "python" | "pytest" | "unittest" | "doctest" | "django" | "sphinx" => "file-python",
+        kind if ide_run::is_python_kind(kind) => "file-python",
         "phpunit" | "composer" => "file-php",
         "dart-command" => "file-dart",
         _ if is_test => "check",
@@ -187,7 +187,7 @@ impl RunBar {
         rows
     }
 
-    /// Lists the enabled profiles afresh (saved ones, then presets), as the web chooser does when it opens.
+    /// Lists the enabled profiles afresh (saved ones, then presets).
     fn load_profiles(&mut self, cx: &mut Context<Self>) {
         self.profiles = None;
         let backend = self.workspace.read_with(cx, |w, _| w.backend().clone());

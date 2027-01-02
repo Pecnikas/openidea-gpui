@@ -13,13 +13,13 @@ pub(super) fn resolve_start(start: PathBuf) -> (PathBuf, Option<PathBuf>) {
 }
 
 impl Workspace {
-    /// The windows that are open, oldest first.
     /// The workspace of `window`.
     pub fn of_window(window: &Window, cx: &App) -> Option<Entity<Workspace>> {
         let handle = window.window_handle();
         Workspace::live(cx).into_iter().find(|(h, _)| *h == handle).and_then(|(_, ws)| ws.upgrade())
     }
 
+    /// The windows that are open, oldest first.
     pub fn open_windows(cx: &App) -> Vec<WeakEntity<Workspace>> {
         Workspace::live(cx).into_iter().map(|(_, ws)| ws).collect()
     }

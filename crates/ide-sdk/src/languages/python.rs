@@ -19,25 +19,23 @@ pub(crate) use index::{IndexCache, cached_configured_index_in, index_stamp, pip_
 use parking_lot::Mutex;
 pub use requirements::{ImportMetadata, Unsatisfied, import_metadata, unsatisfied_requirements};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PythonPackage {
     pub name: String,
     pub version: String,
     /// The newest release the interpreter can install; only [`list_packages`] with `outdated` sets it.
-    #[specta(optional)]
     pub latest_version: Option<String>,
 }
 
 /// The tool that creates a new Python environment in "Add Python Interpreter".
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VenvTool {
     /// `base -m venv <location>`.

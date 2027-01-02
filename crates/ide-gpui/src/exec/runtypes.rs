@@ -1,5 +1,5 @@
-//! The per-type forms of the run configuration dialog (web: `features/run/types.ts`, `goTypes.ts`,
-//! `pythonTypes.ts`, `jvmTypes.ts`): each type has fields stored in `params`, and the command line they produce.
+//! The per-type forms of the run configuration dialog: each type has fields stored in `params`, and the command line
+//! they produce.
 
 mod android;
 mod cargo;
@@ -26,7 +26,7 @@ pub use native::{
 };
 use ruby::{RAKE, RSPEC, RUBY};
 use script::{DJANGO, GO, NODE, NODE_ATTACH, NPM, PYTEST, PYTHON, SPHINX};
-pub use script::{go_remote_address, node_inspector_address, split_node_args};
+pub use script::{NODE_INSPECTOR_PORT, go_remote_address, node_inspector_address, split_node_args};
 
 use crate::exec::run::join_args;
 use ide_run::RunConfig;
@@ -104,7 +104,7 @@ fn words(params: &Params, key: &str) -> Vec<String> {
 fn line(command: impl Into<String>, args: Vec<String>) -> Line {
     Line { command: command.into(), args, cwd: None }
 }
-/// The JRE's `java` when one is chosen, else the stored executable (`jreJava` in `jvmTypes.ts`).
+/// The JRE's `java` when one is chosen, else the stored executable.
 fn java(params: &Params) -> String {
     let (home, executable) = (p(params, "jre"), p(params, "executable"));
     if home.is_empty() {

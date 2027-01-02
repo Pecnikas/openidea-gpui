@@ -88,7 +88,7 @@ async fn subscribers_do_not_replace_or_close_each_other() {
     mgr.shared.emit(AgentEvent::Providers);
     assert_eq!(main.lock().len(), 1);
     assert_eq!(child.lock().len(), 1);
-    // A reloaded webview replaces only its own old channel.
+    // A reloaded window replaces only its own old channel.
     let reloaded = Arc::new(Mutex::new(Vec::new()));
     subscribe("editor-main-1", &reloaded);
     mgr.shared.emit(AgentEvent::Providers);

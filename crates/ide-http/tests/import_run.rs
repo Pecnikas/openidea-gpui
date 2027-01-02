@@ -325,6 +325,7 @@ fn nested_run_gets_env_file_of_starting_file() {
             env_mount: None,
             env_dir: None,
             cookies: None,
+            script_time: ide_http::SCRIPT_TIME,
         },
         &HashMap::new(),
     )
@@ -382,6 +383,7 @@ async fn run_steps(steps: &[RunStep], root: &Path, env_file: &Path, env: Option<
                 env_mount: None,
                 env_dir: None,
                 cookies: None,
+                script_time: ide_http::SCRIPT_TIME,
             },
             &globals,
             &cancel,

@@ -327,7 +327,7 @@ pub fn launch_avd(sdk: Option<&Path>, avd: &str, cold_boot: bool) -> IdeResult<(
 /// What the run device chooser lists: the devices adb knows and the AVDs, each running
 /// AVD carrying its emulator's serial. `avd_error` says why there are no AVDs when the
 /// emulator is missing or fails, which leaves the devices usable.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AndroidRunTargets {
     pub devices: Vec<AndroidDevice>,
