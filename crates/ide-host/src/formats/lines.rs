@@ -1,15 +1,17 @@
 //! JSON Lines files: logs and datasets of any size. Their text is never copied, and after an edit only the lines it
 //! touched are read again.
 
-use super::{Formats, Snapshot, diagnostic};
-use ide_core::{CancellationToken, DocId, Pos};
-use ide_formats::Format;
-use ide_formats::jsonl::Records;
+use super::schemas::{Lookup, Schemas};
+use super::{Formats, MissingSchema, Snapshot, diagnostic};
+use ide_core::{CancellationToken, Diagnostic, DocId, Pos};
+use ide_formats::jsonl::{self, Records};
 use ide_formats::schema::Schema;
 use ide_formats::value::{Data, Node};
+use ide_formats::{Format, Problem};
 use ide_text::{AppliedChange, Document};
 use parking_lot::Mutex;
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The problems of the lines at a version of the document.
@@ -40,7 +42,103 @@ fn nothing() -> Node {
     Node::new(0..0, Data::Missing)
 }
 
+/// The address of the schema of the records, and the schema when it could be loaded.
+fn schema_of_records(schemas: &Schemas, lookup: &Lookup) -> Option<(String, Option<Arc<Schema>>)> {
+    let source = schemas.find(lookup)?;
+    let url = source.for_document(&nothing())?;
+    let schema = schemas.schema(&url, lookup, &nothing());
+    if let (Some(schema), Some(name)) = (&schema, source.name) {
+        schema.name.get_or_init(|| name);
+    }
+    Some((url, schema))
+}
+
+/// Where the schema comes from that the records are checked with: a record can have what it keeps in a file that was
+/// not needed so far.
+fn widening<'a>(
+    current: &'a Mutex<Option<Arc<Schema>>>,
+    wider: &'a (dyn Fn(&Node) -> Option<Arc<Schema>> + 'a),
+) -> impl Fn(&Node) -> Option<Arc<Schema>> + 'a {
+    move |node| {
+        let mut current = current.lock();
+        if current.as_ref().is_some_and(|s| s.lacks(node)) {
+            *current = wider(node).or(current.take());
+        }
+        current.clone()
+    }
+}
+
+/// What is wrong in the records, and the notice where the check stopped.
+fn found(records: &Records, document: &Document, described: bool) -> Vec<Diagnostic> {
+    let notice = records.stop_notice(described);
+    let found = records.problems().map(|(line, p)| (line, p.clone())).chain(notice);
+    let item = |(line, mut problem): (usize, Problem)| {
+        let start = document.pos_to_byte(Pos::new(line as u32, 0));
+        problem.span = start + problem.span.start..start + problem.span.end;
+        diagnostic(document, Format::JsonLines, problem)
+    };
+    found.map(item).collect()
+}
+
+/// What a check of a file nobody has to show found.
+pub(super) struct Checked {
+    pub problems: Vec<Diagnostic>,
+    pub missing: Option<MissingSchema>,
+    /// The lines with a problem, by their number.
+    pub lines: HashMap<u32, String>,
+}
+
 impl Formats {
+    /// Checks the records of `document`, or of the file at `path` as far as they are checked. `None`: it was stopped, or
+    /// there is no such text.
+    pub(super) fn check_records(
+        self: &Arc<Self>,
+        path: &Path,
+        document: Option<Document>,
+        cancel: &CancellationToken,
+    ) -> Option<Checked> {
+        let schemas = self.borrow_schemas(Format::JsonLines)?;
+        let of = Snapshot { path: path.to_path_buf(), format: Format::JsonLines, text: String::new(), version: 0 };
+        let lookup = self.sources(&of);
+        let (mut missing, mut schema, mut address) = (None, None, String::new());
+        match schema_of_records(&schemas, &lookup) {
+            Some((url, Some(found))) if found.problem.is_none() => (schema, address) = (Some(found), url),
+            Some((url, found)) => {
+                missing = Some(MissingSchema { url, problem: found.and_then(|s| s.problem.clone()) });
+            }
+            None => {}
+        }
+        if cancel.is_cancelled() {
+            return None;
+        }
+        let described = schema.is_some();
+        let (document, more) = match document {
+            Some(document) => (document, false),
+            None => {
+                let (text, more) = self.documents.load_first_lines(path, jsonl::read_for(described) as u64).ok()??;
+                (Document::new(&ide_text::normalize_line_endings(&text)), more)
+            }
+        };
+        let current = Mutex::new(schema);
+        let wider = |node: &Node| schemas.schema(&address, &lookup, node);
+        let pick = widening(&current, &wider);
+        let mut records = Records::default();
+        let (pick, cancelled) = (described.then_some(&pick as ide_formats::Pick<'_>), || cancel.is_cancelled());
+        let checked = match more {
+            true => records.check_beginning(&document, document.rope().len_bytes(), pick, &cancelled),
+            false => records.check(&document, pick, &cancelled),
+        };
+        if !checked {
+            return None;
+        }
+        let problems = found(&records, &document, described);
+        let mut lines = HashMap::new();
+        for line in problems.iter().map(|p| p.range.start.line) {
+            lines.entry(line).or_insert_with(|| document.line(line).unwrap_or_default());
+        }
+        Some(Checked { problems, missing, lines })
+    }
+
     /// The path of a JSON Lines file that is checked here, whatever its size.
     pub(super) fn path_of_lines(&self, doc: DocId) -> Option<PathBuf> {
         if self.format_of(doc)? != Format::JsonLines {
@@ -59,13 +157,7 @@ impl Formats {
         if !schemas.settled(&lookup) && !self.read_lines(doc, &of, &document, None, cancel) {
             return;
         }
-        let source = schemas.find(&lookup);
-        let url = source.as_ref().and_then(|s| s.for_document(&nothing()));
-        let schema = url.as_ref().and_then(|url| schemas.schema(url, &lookup, &nothing()));
-        if let (Some(schema), Some(name)) = (&schema, source.and_then(|s| s.name)) {
-            schema.name.get_or_init(|| name);
-        }
-        let (Some(url), Some(schema)) = (url, schema) else {
+        let Some((url, Some(schema))) = schema_of_records(&schemas, &lookup) else {
             self.read_lines(doc, &of, &document, None, cancel);
             return;
         };
@@ -106,33 +198,19 @@ impl Formats {
         };
         let described = schema.is_some();
         let current = Mutex::new(schema.as_ref().map(|(s, _)| s.clone()));
-        let pick = |node: &Node| {
-            let (_, wider) = schema.as_ref()?;
-            let mut current = current.lock();
-            if current.as_ref().is_some_and(|s| s.lacks(node)) {
-                *current = wider(node).or(current.take());
-            }
-            current.clone()
-        };
+        let wider = |node: &Node| schema.as_ref().and_then(|(_, wider)| wider(node));
+        let pick = widening(&current, &wider);
         if !records.check(document, described.then_some(&pick), &|| cancel.is_cancelled()) {
             return false;
         }
-        let notice = records.stop_notice(described);
-        let found = records.problems().map(|(line, p)| (line, p.clone())).chain(notice);
-        let items: Vec<_> = found
-            .map(|(line, mut problem)| {
-                let start = document.pos_to_byte(Pos::new(line as u32, 0));
-                problem.span = start + problem.span.start..start + problem.span.end;
-                diagnostic(document, of.format, problem)
-            })
-            .collect();
+        let items = found(&records, document, described);
         let mut service = self.service.lock();
         let Some(open) = service.as_mut().and_then(|s| s.documents.get_mut(&doc)) else { return false };
         if cancel.is_cancelled() || open.lines.version != Some(of.version) {
             return false;
         }
         open.lines.records = records;
-        open.lines.schema = current.into_inner();
+        open.lines.schema = current.lock().take();
         open.uses = open.lines.schema.iter().map(|s| s.url().to_owned()).collect();
         if open.path != of.path {
             self.emit(&open.path, open.format, Vec::new());

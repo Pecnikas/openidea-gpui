@@ -3495,3 +3495,29 @@ fn reading_a_closed_file_opens_no_document() {
     assert!(f.rec.log.lock().is_empty(), "{:?}", f.rec.log.lock());
     assert!(f.docs.open_documents().is_empty());
 }
+
+#[test]
+fn the_first_lines_of_a_file_are_whole_and_decoded() {
+    let f = fixture();
+    let read = |bytes: &[u8], max: u64| {
+        let path = f.root.join("first.jsonl");
+        fs::write(&path, bytes).unwrap();
+        f.docs.load_first_lines(&path, max).unwrap()
+    };
+    let some = |text: &str, more| Some((text.to_owned(), more));
+    let text = "{}\n\"\u{44f}\u{44f}\"\n1";
+    assert_eq!(read(text.as_bytes(), 100), some(text, false));
+    // Within a character, and within the first line.
+    assert_eq!(read(text.as_bytes(), 5), some("{}\n", true));
+    assert_eq!(read(text.as_bytes(), 2), some("", true));
+    for little in [true, false] {
+        // U+010A and U+0A01 have the byte of a line break.
+        let units = "\u{feff}{}\n\"\u{10a}\u{a01}\"\n1".encode_utf16();
+        let bytes: Vec<u8> = units.flat_map(|u| if little { u.to_le_bytes() } else { u.to_be_bytes() }).collect();
+        for max in 8..16 {
+            assert_eq!(read(&bytes, max), some("{}\n", true), "{max}");
+        }
+        assert_eq!(read(&bytes, 100), some("{}\n\"\u{10a}\u{a01}\"\n1", false));
+    }
+    assert_eq!(read(b"{}\n\0\x01\x02\0\0\n", 100), None);
+}

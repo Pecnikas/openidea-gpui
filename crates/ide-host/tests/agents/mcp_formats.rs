@@ -410,3 +410,37 @@ async fn json_lines_are_checked_line_by_line_at_any_size() {
     let found = f.json("get_file_problems", json!({"filePath": "many.ndjson"})).await;
     assert_eq!(found["checkedLines"], 1000);
 }
+
+/// The most memory the process has had, in MB.
+#[cfg(target_os = "linux")]
+fn peak() -> u64 {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let line = status.lines().find_map(|l| l.strip_prefix("VmHWM:")).unwrap();
+    line.trim().trim_end_matches(" kB").parse::<u64>().unwrap() / 1024
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test(flavor = "multi_thread")]
+async fn only_the_beginning_of_long_json_lines_is_held() {
+    let schema = r#"{"type": "object", "properties": {"a": {"type": "string"}}}"#;
+    let f = Fixture::new(&[("record.json", schema)]);
+    f.set("jsonSchemas", json!([{"name": "Record", "schema": "record.json", "files": ["*.jsonl"]}]));
+    let record = format!("{{\"a\": \"{}\"}}\n", "x".repeat(1 << 20));
+    let names: Vec<String> = (0..4).map(|n| format!("{n}.jsonl")).collect();
+    for name in &names {
+        let text = format!("{{\"a\": 1}}\n{}", record.repeat(24));
+        std::fs::write(f.root.join(name), text).unwrap();
+        // The rest takes no place on the disk.
+        std::fs::File::options().write(true).open(f.root.join(name)).unwrap().set_len(400 << 20).unwrap();
+    }
+    let before = peak();
+    let args = json!({"filePaths": names, "errorsOnly": false, "timeout": 60000});
+    let checked = f.json("check_files", args).await;
+    for file in checked["files"].as_array().unwrap() {
+        assert_eq!((&file["status"], &file["checkedLines"]), (&json!("checkedByIde"), &json!(21)), "{file}");
+        let problems = file["problems"].as_array().unwrap();
+        assert_eq!((lines(problems), &problems[0]["lineContent"]), (vec![1, 22], &json!("{\"a\": 1}")), "{file}");
+    }
+    let taken = peak() - before;
+    assert!(taken < 300, "{taken} MB");
+}
