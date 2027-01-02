@@ -48,6 +48,17 @@ pub enum ErrorData {
     /// An item could not be moved to the Trash (or the system has none) and is still in place;
     /// the message gives the reason. Deleting it permanently is the user's decision.
     TrashUnavailable,
+    /// The SSH server's host key is not in `known_hosts`; the message has its fingerprint. Trusting it is the
+    /// user's decision.
+    UnknownSshHostKey,
+    /// A server or a key file wants a password or passphrase: none was given, or (`rejected`) a wrong one.
+    Credential {
+        rejected: bool,
+    },
+    /// The HTTP status a request failed with.
+    HttpStatus {
+        status: u16,
+    },
 }
 
 /// Git's reported result for each destination ref. A remote with several push URLs can
@@ -121,6 +132,10 @@ impl IdeError {
         if self.data.is_none() {
             self.data = Some(ErrorData::Tool { tool: tool.into(), missing: false });
         }
+        self
+    }
+    pub fn with_data(mut self, data: ErrorData) -> Self {
+        self.data = Some(data);
         self
     }
     pub fn missing_tool(tool: impl Into<String>) -> Self {

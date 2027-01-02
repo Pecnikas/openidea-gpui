@@ -3,6 +3,7 @@
 use crate::backend::{Backend, BackendEvent};
 use crate::code::lsp::Intel;
 use crate::shell::workspace::ToolId;
+use crate::ui::chooser::{QuickClose, QuickDown, QuickUp};
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -13,23 +14,7 @@ use ide_index::SymbolFilter;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-actions!(
-    quick,
-    [
-        OpenFile,
-        RecentFiles,
-        NavigationBar,
-        OpenSymbol,
-        OpenClass,
-        GoToLine,
-        QuickUp,
-        QuickDown,
-        QuickLeft,
-        QuickRight,
-        QuickClose,
-        TickRow
-    ]
-);
+actions!(quick, [OpenFile, RecentFiles, NavigationBar, OpenSymbol, OpenClass, GoToLine, QuickLeft, QuickRight]);
 
 const LIMIT: u32 = 50;
 

@@ -1,4 +1,5 @@
 //! Flutter run/debug commands and recorded daemon / machine streams.
+#[cfg(unix)]
 use crate::common;
 
 // The tests that run the fake flutter script are Unix only.

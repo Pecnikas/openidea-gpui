@@ -1,4 +1,4 @@
-//! The GitHub Actions tool window (`features/github/actions`): the workflow runs of the project's github.com
+//! The GitHub Actions tool window: the workflow runs of the project's github.com
 //! repository (the current branch's by default) with their jobs, the selected job's log and the re-runs, through
 //! `gh api` (REST `actions/runs`, `actions/jobs`). While a run or a job is active the list is read again every
 //! 15 seconds, and the log of a running job is read again with it.

@@ -946,7 +946,7 @@ pub fn store<Fut>(
     })
     .detach();
     let result = cx.spawn(async move |_| result.await.unwrap_or(Ok(())));
-    backend.report(crate::shell::workspace::reported::SETTING_NOT_SAVED, result, cx);
+    backend.report(crate::backend::SETTING_NOT_SAVED, result, cx);
 }
 
 /// Whether a [`store`] has not ended yet: the settings files are older than what the windows show.
@@ -1015,7 +1015,7 @@ pub fn attach(window: &mut Window, cx: &mut App) {
 pub fn tooltip(
     text: impl Into<gpui_kit::SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
-    tooltip_raw(crate::shell::ctxmenu::key_names(&crate::app::locale::text(&text.into())))
+    tooltip_raw(crate::ui::ctxpop::key_names(&crate::app::locale::text(&text.into())))
 }
 
 /// [`tooltip`] for text that is data (a variable's value), shown as it is.

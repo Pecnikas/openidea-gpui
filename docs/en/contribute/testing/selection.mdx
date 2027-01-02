@@ -19,7 +19,7 @@ mise run test:selection-report --runs 100       # what the last runs of CI found
 - **A test file** selects itself. Shared code in `tests/` selects the integration and unit tests of its crate, data in `tests/fixtures/` the dependants as well.
 - **`Cargo.lock`** selects the crates that use a package which changed, directly or through others.
 - **A `Cargo.toml`** selects its crate and every crate that shares the features of a dependency that changed. A change of `[features]`, or of the workspace's `Cargo.toml` outside its dependencies, selects everything.
-- **A file outside the crates** selects what `scripts/test-selection/inputs.toml` says: the crates that build it in, or the tests that read it. The list `nothing` there has the files no test reads, such as `docs/`.
+- **A file outside the crates** selects what `scripts/test-selection/inputs.toml` says: the crates that build it in, or the tests that read it. The list `nothing` there has the files no test reads, such as `docs/`, and the list `everything` those that change how every test runs.
 - **Anything else** selects everything.
 
 It stops at the crate. `ide-gpui` depends on all others and its tests open the whole window, so a finer answer there would be a guess, and compiling the crate takes most of the time anyway.
