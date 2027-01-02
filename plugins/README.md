@@ -4755,15 +4755,15 @@ A new host function touches:
 | `wit/*.wit`, copied to `sdk/rust/openidea-plugin/wit`     | `api_compat.rs::the_sdk_carries_the_hosts_wit` |
 | `crates/ide-plugin/src/wit_host.rs`: binding, capability  | the compiler (bindgen's traits)                |
 | `crates/ide-plugin/src/runtime.rs`: `HostApi` method      | the compiler                                   |
-| `crates/ide-host/src/plugins/api.rs`: implementation      | the compiler (desktop and `openidea-server`)   |
+| `crates/ide-host/src/plugins/api/`: implementation        | the compiler (desktop and `openidea-server`)   |
 | SDK `src/host.rs`: the wasm and the mock `imp`            | the compiler (CI builds both targets)          |
 | SDK public wrapper                                        | SDK `tests/wit_coverage.rs`                    |
 | Capability: `ide-extension/src/capability.rs`, consent UI | review; a test that a missing grant is denied  |
 | The API table above                                       | review                                         |
 
-Then run `plugins/build.sh`; CI's `plugins` job runs `plugins/build.sh --check`
-plus fmt, clippy (host and wasm) and the tests of the SDK, the official
-plugins and the fixtures.
+Then run `plugins/build.sh`; CI runs the tests of the SDK and the plugins
+(`.github/scripts/plugin-tests.sh`), but not `plugins/build.sh --check`, fmt or
+clippy: run those yourself.
 
 ### File selection (API 1.16)
 
