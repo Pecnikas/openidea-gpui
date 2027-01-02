@@ -1564,7 +1564,8 @@ mod tests {
             store
         };
         let store = open(cx);
-        for line in [1, 2, 1] {
+        // The second save is the one that could read the first.
+        for line in [1, 1, 2] {
             store.update(cx, |s, cx| s.toggle(&a, line, "text", None, cx));
             write(store.update(cx, |s, _| s.snapshot()).expect("a change to save"));
         }
