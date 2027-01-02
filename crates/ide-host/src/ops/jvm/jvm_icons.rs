@@ -4,7 +4,6 @@ use ide_command::command;
 use ide_core::{CancellationToken, IdeError, IdeResult, LanguageId};
 use ide_syntax::{JvmPresentation, Snapshot, StructureService, jvm_type_header};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::{
     collections::HashMap,
     fs::File,
@@ -18,7 +17,7 @@ pub const PREFIX_BYTES: u64 = 64 * 1024;
 const MAX_BATCH: usize = 64;
 const MAX_CACHE: usize = 4096;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JvmFilePresentation {
     pub path: PathBuf,

@@ -22,7 +22,6 @@ use ide_core::cli_process::{CliTool, Decoding, Input, Stream};
 use ide_core::container::is_podman;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -295,7 +294,7 @@ pub fn containers(ep: &DockerEndpoint, labels: &[String]) -> IdeResult<Vec<Docke
     list_containers(ep, &args)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ContainerOp {
     Start,
@@ -335,7 +334,7 @@ pub fn container_op(ep: &DockerEndpoint, ids: &[String], op: ContainerOp) -> Ide
     run(ep, &args, LIFECYCLE).map(drop)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DockerObject {
     Container,
@@ -756,7 +755,7 @@ fn login_in(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PruneTarget {
     Containers,
@@ -796,7 +795,7 @@ pub fn prune(
     run_streaming(ep, None, args, cancel, on_output)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ComposeOp {
     Start,
@@ -841,7 +840,7 @@ pub fn compose_op(
 }
 
 /// A service of a Compose project, as the labels of one of its containers describe it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposeService {
     pub project: String,

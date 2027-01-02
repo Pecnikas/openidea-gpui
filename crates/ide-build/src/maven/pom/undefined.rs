@@ -7,12 +7,11 @@ use crate::maven::pom::is_project_element;
 use crate::xml;
 use ide_core::Range;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// A `${property}` reference in a Maven POM with no matching property definition.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PomUndefinedProperty {
     /// The property name inside `${...}`.

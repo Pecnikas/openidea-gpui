@@ -6,7 +6,6 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -14,7 +13,7 @@ use std::path::{Path, PathBuf};
 const LOCATIONS: [&str; 2] = [".devcontainer/devcontainer.json", ".devcontainer.json"];
 
 /// Minimum host / Docker VM resources declared by `hostRequirements` in `devcontainer.json`.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostRequirements {
     /// Minimum CPU cores (`hostRequirements.cpus`).
@@ -32,7 +31,7 @@ impl HostRequirements {
 }
 
 /// Where a dev container's CPU / memory limit is configured.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ResourceLimitSource {
     #[default]
@@ -48,7 +47,7 @@ pub enum ResourceLimitSource {
 }
 
 /// Per-project, per-machine CPU / memory limit override persisted locally by OpenIDEA.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalResourceOverride {
     pub cpus: Option<f64>,
@@ -62,7 +61,7 @@ impl LocalResourceOverride {
 }
 
 /// Read-only CPU / memory limits read from `devcontainer.json` (`runArgs`) or Compose.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConfiguredResourceLimits {
     pub cpus: Option<f64>,

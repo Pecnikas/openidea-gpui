@@ -2,7 +2,6 @@
 //! ([`spec`]) and its model ([`model`]). The desktop app has a menu of its own.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -999,7 +998,7 @@ pub fn spec(os: Os) -> Vec<Entry> {
 }
 
 /// What a clicked menu item asks the client to do.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MenuRoute {
     pub action: String,
@@ -1073,7 +1072,7 @@ pub fn action_ids(spec: &[Entry]) -> Vec<&'static str> {
 }
 
 /// Localised labels and keymap accelerators, pushed by the client.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MenuConfig {
     pub locale: String,
@@ -1094,7 +1093,7 @@ pub struct MenuConfig {
 }
 
 /// An item of a client-listed menu slot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DynamicItem {
     pub action: String,
@@ -1202,7 +1201,7 @@ impl MenuConfig {
 
 /// A recent Remote Development project (SSH, WSL, Dev Container), kept by the client: Open
 /// Recent lists it among the local projects, as Manage Projects does.
-#[derive(Debug, Clone, PartialEq, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteRecent {
     /// `ssh://host/path`, `wsl://Ubuntu/path`…: what `file.openRecentProject` gets back.
@@ -1318,7 +1317,7 @@ pub fn recent_items(
 
 /// A menu entry for a menu bar drawn by the client (Windows title bar).
 /// Labels are the English defaults; the client localises them like the native menu.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum MenuNode {
     Submenu {

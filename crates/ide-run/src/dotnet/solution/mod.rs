@@ -16,14 +16,14 @@ const SOLUTION_FOLDER: &str = "2150E333-8FDC-42A3-9474-1A3956D46DE8";
 const MAX_DEPTH: usize = 64;
 
 /// A virtual folder of a solution: its folder names, its solution items and its projects.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Folder {
     pub path: Vec<String>,
     pub files: Vec<IpcPath>,
     pub projects: Vec<IpcPath>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Solution {
     pub path: IpcPath,
     /// Every project, those in folders included.
@@ -32,7 +32,7 @@ pub struct Solution {
     pub folders: Vec<Folder>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Package {
     pub name: String,
     /// Empty when the project files do not say.
@@ -40,7 +40,7 @@ pub struct Package {
 }
 
 /// A project and what its file references by itself; what these bring in turn is not known without a restore.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     pub path: IpcPath,
     /// A solution lists it, but the file is not there.
@@ -50,7 +50,7 @@ pub struct Project {
     pub frameworks: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
     pub solutions: Vec<Solution>,
     /// The projects outside every solution.
