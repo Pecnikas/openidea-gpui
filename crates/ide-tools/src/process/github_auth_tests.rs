@@ -24,6 +24,18 @@ mod unix {
     fn quote(path: &Path) -> String {
         format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
     }
+
+    /// The reason is what curl says and its exit code, which the caller reads next.
+    #[test]
+    fn a_curl_that_ends_without_reading_the_token_is_left_to_report_why() {
+        let mut child = Command::new("sh").args(["-c", "exit 5"]).stdin(Stdio::piped()).spawn().unwrap();
+        while child.try_wait().unwrap().is_none() {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        send_auth(&mut child, Some("gho_example")).unwrap();
+        assert_eq!(child.wait().unwrap().code(), Some(5));
+    }
+
     struct Fixture {
         dir: tempfile::TempDir,
         http: Http,
