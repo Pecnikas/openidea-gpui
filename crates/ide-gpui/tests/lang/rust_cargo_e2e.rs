@@ -207,7 +207,8 @@ async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
                  let tried = mark.exists();\n    std::fs::write(&mark, \"\").unwrap();\n    assert!(tried);\n}\n\n\
                  #[test]\nfn never_lucky() {\n    panic!(\"no\");\n}\n";
     std::fs::write(root.join("tests/luck.rs"), flaky).unwrap();
-    assert_eq!(runtypes::nextest_profiles(&root), ["ci"]);
+    let nextest = std::fs::read_to_string(root.join(runtypes::NEXTEST_CONFIG)).unwrap();
+    assert_eq!(runtypes::nextest_profiles(&nextest), ["ci"]);
     let mut q = cargo.new_params();
     for (key, value) in [("command", "nextest"), ("nextestProfile", "ci"), ("filterset", "test(lucky)")] {
         q.insert(key.into(), value.into());
