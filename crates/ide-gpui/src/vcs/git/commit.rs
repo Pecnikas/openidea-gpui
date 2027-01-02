@@ -710,15 +710,7 @@ impl CommitPanel {
         if files.is_empty() {
             return;
         }
-        if let Some(busy) = self.git.read(cx).busy.clone() {
-            if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
-                let text = crate::app::locale::message(
-                    "{busy} Try again when it finishes.",
-                    "busy",
-                    &crate::app::locale::text(&busy),
-                );
-                overlay.update(cx, |o, cx| o.notify(crate::ui::prompt::Level::Warning, text, cx));
-            }
+        if self.git.update(cx, |g, cx| g.occupied(cx)) {
             return;
         }
         self.git.update(cx, |g, cx| match from {
