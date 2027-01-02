@@ -17,8 +17,9 @@ fn lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
 /// A version of a module. The time and the commit in `v0.0.0-20230817173708-d852ddb80c63` and the `+incompatible` after
 /// a version say nothing to a reader.
 fn version(word: &str, at: usize, out: &mut Paints) {
-    static TAIL: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"[-.]\d{14}-[0-9a-f]{12}(?:\+incompatible)?$|\+incompatible$").unwrap());
+    static TAIL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[-.]\d{14}-[0-9a-f]{12}(?:\+incompatible)?$|\+incompatible$").expect("a valid pattern")
+    });
     let tail = TAIL.find(word).map_or(word.len(), |m| m.start());
     out.push((at..at + tail, Role::Version));
     out.push((at + tail..at + word.len(), Role::Muted));
@@ -57,9 +58,10 @@ pub(super) fn module(text: &str, out: &mut Paints) {
         Regex::new(
             r"^(?:v?[0-9]+(?:\.[0-9]+)*(?:[+-][a-zA-Z0-9_.-]+)*|(?:go)?[0-9]+\.[0-9]+(?:\.[0-9]+)?(?:[a-z]+[0-9]+)?(?:-[\w.-]+)?)$",
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
-    static STRING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^(?:"(?:[^"\\]|\\.)*"|`[^`]*`)"#).unwrap());
+    static STRING: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"^(?:"(?:[^"\\]|\\.)*"|`[^`]*`)"#).expect("a valid pattern"));
     let (mut block, mut word_of): (bool, &str) = (false, "");
     for (start, line) in lines(text) {
         if !block {

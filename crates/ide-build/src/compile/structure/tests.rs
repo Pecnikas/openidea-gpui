@@ -634,7 +634,7 @@ const JAVA_BUILD_JAR: &str =
     concat!(env!("CARGO_MANIFEST_DIR"), "/../../toolkits/java/java-build/openidea-java-build.jar");
 
 fn test_jdk() -> Option<StructureJdk> {
-    let home = std::env::var_os("JAVA_HOME").map(PathBuf::from).filter(|h| h.join("bin").is_dir())?;
+    let home = ide_core::needs::java_home()?;
     let major = fs::read_to_string(home.join("release"))
         .ok()
         .and_then(|text| {
@@ -741,10 +741,7 @@ fn layout_deduplicates_duplicate_targets_without_ping_pong() {
 
 #[test]
 fn incremental_structure_build_compiles_only_changed_and_affected_files() {
-    let Some(jdk) = test_jdk() else {
-        eprintln!("skipped: needs JAVA_HOME");
-        return;
-    };
+    let Some(jdk) = test_jdk() else { return };
     let jar = Path::new(JAVA_BUILD_JAR);
     let tmp = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(tmp.path()).unwrap().join("shop");
@@ -840,10 +837,7 @@ fn incremental_structure_build_compiles_only_changed_and_affected_files() {
 
 #[test]
 fn incremental_structure_build_reads_sources_in_the_project_encoding() {
-    let Some(jdk) = test_jdk() else {
-        eprintln!("skipped: needs JAVA_HOME");
-        return;
-    };
+    let Some(jdk) = test_jdk() else { return };
     let tmp = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(tmp.path()).unwrap().join("gbk");
     let cache = tmp.path().join("cache");
@@ -882,10 +876,7 @@ fn write_jar(path: &Path) {
 
 #[test]
 fn incremental_structure_war_syncs_only_changed_files_and_skips_unchanged() {
-    let Some(jdk) = test_jdk() else {
-        eprintln!("skipped: needs JAVA_HOME");
-        return;
-    };
+    let Some(jdk) = test_jdk() else { return };
     let jar = Path::new(JAVA_BUILD_JAR);
     let tmp = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(tmp.path()).unwrap().join("webapp");
@@ -1213,10 +1204,7 @@ fn jar_artifact_switching_from_copy_to_extract_cleans_previously_copied_librarie
 
 #[test]
 fn jar_artifact_extract_mode_runs_standalone_with_java_dash_jar() {
-    let Some(jdk) = test_jdk() else {
-        eprintln!("skipped: needs JAVA_HOME");
-        return;
-    };
+    let Some(jdk) = test_jdk() else { return };
     let tmp = tempfile::tempdir().unwrap();
 
     // 1. Build a small dependency library JAR (with dummy signature files that would break java -jar if kept).

@@ -15,6 +15,7 @@ mod structure;
 mod tests;
 mod up_to_date;
 
+pub use crate::build_turn::with_build_slot;
 pub use fingerprint::{LaunchFingerprint, builds_outside, launch_fingerprint, menu_fingerprint};
 use ide_core::{Range, Severity};
 pub use launch::launch_resources::process_launch_resources;
@@ -36,15 +37,14 @@ pub use plans::modules::record_module_build;
 pub use plans::native::{MAKEFILES, MESON_BUILD_DIR, meson_configured};
 pub use plans::tsc_watch::{ts_out_dir, tsc_watch, tsc_watch_roots};
 pub use plans::{Narrowing, compdb, plan};
+pub use runner::run;
 pub(crate) use runner::{claim_maven_outputs, run_sharing_outputs};
-pub use runner::{run, with_build_slot};
 use serde::{Deserialize, Serialize};
 pub use single::{
     SingleFileTarget, compile_file_plan, compile_file_plan_cancellable, find_javac, gradle_compile_file_plan,
     gradle_source_set, has_gradle_file_target, javac_step, maven_system_classpath, module_classpath,
     module_classpath_without_build, module_classpaths, single_file_classpath, single_file_target,
 };
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 pub use structure::{
@@ -57,7 +57,7 @@ pub use up_to_date::{class_files_stamp, forget_menu_builds, menu_up_to_date, rec
 /// Diagnostics source of build messages in the Problems view and the editor.
 pub const DIAGNOSTICS_SOURCE: &str = "build";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BuildKind {
     /// Incremental compile of sources and tests.
@@ -68,7 +68,7 @@ pub enum BuildKind {
     Artifacts,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BuildSystem {
     Maven,
@@ -198,7 +198,7 @@ impl BuildPlan {
 }
 
 /// A compiler message in IDE coordinates (0-based line, UTF-16 column).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BuildMessage {
     pub severity: Severity,
@@ -209,7 +209,7 @@ pub struct BuildMessage {
     pub code: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum BuildEvent {
     /// The build starts: its tree root.
@@ -237,7 +237,7 @@ pub enum BuildEvent {
     },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BuildResult {
     pub system: BuildSystem,

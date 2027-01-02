@@ -14,9 +14,10 @@ use crate::jbuild::outputs::{remove_classes, remove_foreign_classes};
 use crate::jbuild::sources::content_stamps;
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult, Severity};
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// A source set that takes longer is logged with what it spent the time on.
@@ -34,7 +35,7 @@ impl JavaBuildService {
     }
 
     pub(crate) fn lock(&self, dir: &Path) -> Arc<Mutex<()>> {
-        self.locks.lock().unwrap().entry(dir.to_path_buf()).or_default().clone()
+        self.locks.lock().entry(dir.to_path_buf()).or_default().clone()
     }
 
     /// Compiles what changed in one source set (see [`incremental`]).
@@ -88,6 +89,8 @@ impl JavaBuildService {
         let traceable = split.is_some();
         let (stamp_options, class_path) = split.unwrap_or_else(|| (options.clone(), String::new()));
         let old_stamp = previous.as_ref().map(|p| &p.stamp);
+        // As they are on disk: the stamps of `content_stamps` can be older ones of the same bytes.
+        let libraries_on_disk: Vec<_> = set.libraries.iter().map(|library| file_stamp(library)).collect();
         let (libraries, library_contents) =
             content_stamps(&set.libraries, old_stamp.map(|s| (s.libraries.as_slice(), &s.library_contents)));
         let (processor_path, processor_contents) = content_stamps(
@@ -639,7 +642,7 @@ impl JavaBuildService {
                 }
             }
             // A library replaced meanwhile: the fingerprints may not be of what javac read.
-            if set.libraries.iter().map(|e| file_stamp(e)).ne(state.stamp.libraries.iter().map(|(_, s)| *s)) {
+            if set.libraries.iter().map(|library| file_stamp(library)).ne(libraries_on_disk) {
                 lookups = None;
             }
         }

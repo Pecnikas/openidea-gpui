@@ -170,6 +170,7 @@ async fn execute_http(
                     env_mount: ctx.mount_root.as_deref(),
                     env_dir: env_dir_prepare.as_deref(),
                     cookies: Some(&cookies_prepare),
+                    script_time: ide_http::SCRIPT_TIME,
                 },
                 &globals_prepare,
                 &cancel_prepare,
@@ -302,6 +303,7 @@ pub async fn http_curl(
                 env_mount: ctx.mount_root.as_deref(),
                 env_dir: env_dir.as_deref(),
                 cookies: cookies.as_ref(),
+                script_time: ide_http::SCRIPT_TIME,
             },
             &globals,
         )
@@ -338,6 +340,17 @@ pub async fn http_environment_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn generated_requests_are_added_after_the_ones_there_are() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, line) = append_request(dir.path(), "### a\nGET http://a\n").unwrap();
+        assert_eq!(line, 0);
+        let (_, line) = append_request(dir.path(), "### b\nGET http://b\n").unwrap();
+        let text = std::fs::read_to_string(path).unwrap();
+        assert_eq!(text, "### a\nGET http://a\n\n### b\nGET http://b\n");
+        assert_eq!(text.lines().nth(line as usize), Some("### b"));
+    }
     use crate::{Host, HostConfig};
     use ide_core::RequestId;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -834,8 +847,59 @@ pub fn http_from_curl(command: String) -> Option<String> {
     ide_http::curl::from_curl(&command)
 }
 
+/// The scratch file with the requests that Endpoints generates.
+pub const REQUESTS_FILE: &str = "generated-requests.http";
+
+/// Adds `block` to the generated requests on disk; returns the file and the line of the new request.
+fn append_request(dir: &Path, block: &str) -> std::io::Result<(PathBuf, u32)> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(REQUESTS_FILE);
+    let old = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e),
+    };
+    let (gap, line) = gap_before(&old);
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
+    file.write_all(format!("{gap}{block}").as_bytes())?;
+    Ok((path, line))
+}
+
+/// What separates a new request from `old`, and the line the request then starts at.
+pub fn gap_before(old: &str) -> (&'static str, u32) {
+    let gap = match () {
+        _ if old.trim().is_empty() => "",
+        _ if old.ends_with("\n\n") => "",
+        _ if old.ends_with('\n') => "\n",
+        _ => "\n\n",
+    };
+    (gap, (old.matches('\n').count() + gap.len()) as u32)
+}
+
+/// Adds `block` to the generated requests, in the scratch folder of the machine the project is on; the file and the line of
+/// the new request. Allowed in Restricted Mode, as making a scratch file is: nothing of the project is read or run.
+#[command(trust = always)]
+pub async fn http_add_request(host: &Host, block: String) -> IdeResult<(ide_core::IpcPath, u32)> {
+    let dir = crate::ops::fs::fs_scratches_dir(host).await?.into_path_buf();
+    host.blocking(move || {
+        let (path, line) = append_request(&dir, &block)?;
+        Ok((path.into(), line))
+    })
+    .await
+}
+
+/// Forgets the variables the scripts of the project's requests set (`client.global.set`).
+#[command(trust = trusted)]
+pub async fn http_globals_clear(host: &Host, window: &str) -> IdeResult<()> {
+    host.project(window)?.http_globals.lock().clear();
+    Ok(())
+}
+
 ide_command::domain!(
-    http: http_cookie_delete,
+    http: http_add_request,
+    http_globals_clear,
+    http_cookie_delete,
     http_cookies,
     http_cookies_clear,
     http_curl,

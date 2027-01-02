@@ -170,8 +170,8 @@ fn shell(command: &str) -> Command {
 }
 
 async fn communicate(child: &mut Child, input: &str) -> Outcome {
-    let mut stdin = child.stdin.take().unwrap();
-    let mut stdout = child.stdout.take().unwrap();
+    let mut stdin = child.stdin.take().expect("piped");
+    let mut stdout = child.stdout.take().expect("piped");
     let mut prefix = Vec::with_capacity(MAX_STDOUT_BYTES);
     let status = {
         let write = async move {

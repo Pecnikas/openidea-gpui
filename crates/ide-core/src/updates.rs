@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -38,7 +37,7 @@ pub fn is_newer(latest: &str, current: &str) -> bool {
 
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UpdateSource {
     #[default]
@@ -63,7 +62,7 @@ impl UpdateSource {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateInfo {
     pub version: String,
@@ -72,14 +71,14 @@ pub struct UpdateInfo {
     pub date: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCheck {
     pub enabled: bool,
     pub update: Option<UpdateInfo>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
     /// Unix milliseconds of the last successful check in this process.

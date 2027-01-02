@@ -25,7 +25,7 @@ static LOCK: Mutex<()> = Mutex::new(());
 /// Reads the secrets of an older version's file, by key (`None`: not that format).
 pub type Legacy = fn(serde_json::Value) -> Option<BTreeMap<String, String>>;
 
-#[derive(Clone, Copy, Deserialize, Serialize, specta::Type)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LegacyPasswordAction {
     Check,
@@ -62,7 +62,7 @@ impl Vault for DefaultStore {
         match keyring::Entry::store_status() {
             Ok(()) => true,
             Err(e) => {
-                WARNED.call_once(|| tracing::warn!("saved passwords: no credential store: {e}"));
+                WARNED.call_once(|| tracing::warn!("no credential store: {e}"));
                 false
             }
         }
@@ -163,7 +163,7 @@ impl SecretFile {
                             None
                         }
                         Err(e) => {
-                            tracing::warn!("saved passwords: {key}: {e}");
+                            tracing::warn!("credential store: cannot read an entry ({key}): {e}");
                             None
                         }
                     }
@@ -205,7 +205,7 @@ impl SecretFile {
                         Ok(()) | Err(StoreError::NoEntry) => {}
                         Err(e) => {
                             // Kept in the index so that the next delete tries again.
-                            tracing::warn!("saved passwords: could not forget {key}: {e}");
+                            tracing::warn!("credential store: could not forget an entry ({key}): {e}");
                             return;
                         }
                     }
@@ -221,7 +221,7 @@ impl SecretFile {
                         && let Err(e) = self.vault.delete(&service(&id), key)
                         && !matches!(e, StoreError::NoEntry)
                     {
-                        tracing::warn!("saved passwords: could not forget {key}: {e}");
+                        tracing::warn!("credential store: could not forget an entry ({key}): {e}");
                         return;
                     }
                     self.write_logged(&old);
@@ -299,7 +299,7 @@ impl SecretFile {
                 if let Err(e) = std::fs::remove_file(&pending)
                     && e.kind() != std::io::ErrorKind::NotFound
                 {
-                    tracing::warn!("saved passwords: could not remove {}: {e}", pending.display());
+                    tracing::warn!("credential store: could not remove a file ({}): {e}", pending.display());
                 }
                 return Ok(None);
             }
@@ -314,11 +314,16 @@ impl SecretFile {
     /// credentials, or hold secrets); the store starts over.
     fn set_aside(&self, why: &str) -> Contents {
         let aside = self.path.with_extension(format!("json.unreadable-{}", new_id()));
-        tracing::warn!("saved passwords: {}: {why}; moved to {}", self.path.display(), aside.display());
+        tracing::warn!(
+            "credential store: the list of entries ({}): {why}; moved to {}",
+            self.path.display(),
+            aside.display()
+        );
         if let Err(e) = std::fs::rename(&self.path, &aside) {
             // Not overwritten either: nothing is saved until it can be moved.
             return Contents::Plaintext(BTreeMap::new(), format!("{}: {e}", self.path.display()));
         }
+        ide_core::user_file::tell_kept(&self.path, &aside);
         Contents::Index(Index { id: new_id(), keys: BTreeSet::new() })
     }
 
@@ -359,10 +364,10 @@ impl SecretFile {
                     index.keys.insert(key.clone());
                 }
                 Err(e @ (StoreError::TooLong(..) | StoreError::Invalid(..))) if !self.keep_legacy_until_moved => {
-                    tracing::warn!("saved passwords: {key} does not fit the credential store and is forgotten: {e}");
+                    tracing::warn!("credential store: an entry does not fit and is forgotten ({key}): {e}");
                 }
                 Err(e) => {
-                    tracing::warn!("saved passwords: could not move {key} to the credential store: {e}");
+                    tracing::warn!("credential store: could not move an entry there ({key}): {e}");
                     return Contents::Plaintext(old, e.to_string());
                 }
             }
@@ -381,7 +386,9 @@ impl SecretFile {
     }
 
     fn write(&self, contents: &impl Serialize) -> IdeResult<()> {
-        let err = |e: std::io::Error| IdeError::unavailable(format!("saved passwords: {}: {e}", self.path.display()));
+        let err = |e: std::io::Error| {
+            IdeError::unavailable(format!("cannot use the saved passwords ({}): {e}", self.path.display()))
+        };
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(err)?;
         }
@@ -397,7 +404,7 @@ impl SecretFile {
 }
 
 fn unavailable(why: &str) -> IdeError {
-    IdeError::unavailable(format!("saved passwords: {why}"))
+    IdeError::unavailable(format!("cannot use the saved passwords in the credential store: {why}"))
 }
 
 /// The passphrase macOS's `ssh` keeps for identity file `key` in the login Keychain
@@ -772,7 +779,7 @@ mod tests {
         }
     }
 
-    /// Saving a password from a Tauri command runs on a tokio runtime; the
+    /// Saving a password from a command runs on a tokio runtime; the
     /// Secret Service's blocking client starts a runtime of its own and panics
     /// when both share a thread ("Cannot start a runtime from within a runtime").
     #[tokio::test(flavor = "multi_thread")]

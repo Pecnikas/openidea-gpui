@@ -3,15 +3,15 @@
 use super::{LineIndex, PomNavigationOptions, child_value, descendants_named};
 use crate::maven::model::raw::parse_pom;
 use crate::maven::model::resolver::{MAX_PARENT_DEPTH, Resolver};
+use crate::maven::pom::is_project_element;
 use crate::xml;
 use ide_core::Range;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// A `${property}` reference in a Maven POM with no matching property definition.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PomUndefinedProperty {
     /// The property name inside `${...}`.
@@ -38,16 +38,10 @@ pub fn undefined_properties_with(text: &str, path: &Path, options: PomNavigation
         return Vec::new();
     };
     let root = doc.root_element();
-    if root.tag_name().name() != "project" {
+    if !is_project_element(root) {
         return Vec::new();
     }
     let root_ns = root.tag_name().namespace();
-    if !root_ns.is_none_or(|ns| {
-        let lower = ns.trim().to_ascii_lowercase();
-        lower.starts_with("http://maven.apache.org/pom/") || lower.starts_with("https://maven.apache.org/pom/")
-    }) {
-        return Vec::new();
-    }
     let Some(pom) = parse_pom(text) else {
         return Vec::new();
     };

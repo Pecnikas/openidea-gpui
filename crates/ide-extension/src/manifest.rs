@@ -23,7 +23,7 @@
 //!
 //! Manifests in the 0.1 format (`openidea-api = "0.1"`, `permissions = [...]`)
 //! still parse: permissions become required capabilities and the plugin is
-//! activated at start-up, as before.
+//! activated at start-up.
 
 use crate::capability::Capability;
 use crate::plugin_api::{ExportDecl, validate_calls};
@@ -1401,6 +1401,33 @@ mod commands_api_tests {
 #[cfg(test)]
 mod net_ask_api_tests {
     use super::*;
+
+    #[test]
+    fn each_event_needs_the_api_it_came_with() {
+        for (event, minor) in [
+            ("document-changed", 6),
+            ("websocket-ready", 6),
+            ("project-closed", 18),
+            ("watched-files-changed", 18),
+            ("project-tree-expanded", 21),
+            ("build-synced", 23),
+            ("java-classes-redefined", 23),
+            ("http-environment-changed", 25),
+            ("problems-changed-paths", 26),
+            ("window-focused", 26),
+            ("editor-context-changed", 27),
+        ] {
+            let parse = |minor: u32| {
+                Manifest::parse(&format!(
+                    "id = 'test'\nname = 'Test'\nversion = '0.1.0'\nwasm = 'plugin.wasm'\nengines.openidea = '^1.{minor}'\nactivation = ['on-event:{event}']\n"
+                ))
+            };
+            let error = parse(minor - 1).expect_err(event);
+            assert!(error.contains(&format!("new in plugin API 1.{minor}")), "{event}: {error}");
+            assert!(parse(minor).is_ok(), "{event}: {:?}", parse(minor));
+        }
+    }
+
     #[test]
     fn api_1_5_declarations_require_api_1_5() {
         for declaration in ["[capabilities]\nrequired = [\"net:ask\"]", "[capabilities]\noptional = [\"net:ask\"]"] {
@@ -1413,93 +1440,6 @@ mod net_ask_api_tests {
                     parsed.unwrap();
                 } else {
                     assert!(parsed.unwrap_err().contains("new in plugin API 1.5"), "{engine}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn realtime_events_require_api_1_6() {
-        for declaration in
-            ["activation = [\"on-event:document-changed\"]", "activation = [\"on-event:websocket-ready\"]"]
-        {
-            for engine in ["^1.5", "^1.6"] {
-                let manifest = format!(
-                    "id = 'test'\nname = 'Test'\nversion = '0.1.0'\nwasm = 'plugin.wasm'\nengines.openidea = '{engine}'\n{declaration}\n"
-                );
-                let parsed = Manifest::parse(&manifest);
-                if engine == "^1.6" {
-                    parsed.unwrap();
-                } else {
-                    assert!(parsed.unwrap_err().contains("new in plugin API 1.6"), "{engine}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn project_closed_and_watched_files_events_require_api_1_18() {
-        for kind in ["project-closed", "watched-files-changed"] {
-            for engine in ["^1.17", "^1.18"] {
-                let manifest = format!(
-                    "id = 'test'\nname = 'Test'\nversion = '0.1.0'\nwasm = 'plugin.wasm'\nengines.openidea = '{engine}'\nactivation = [\"on-event:{kind}\"]\n"
-                );
-                let parsed = Manifest::parse(&manifest);
-                if engine == "^1.18" {
-                    parsed.unwrap();
-                } else {
-                    assert!(parsed.unwrap_err().contains("new in plugin API 1.18"), "{kind} {engine}");
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn project_tree_expanded_requires_api_1_21() {
-        for engine in ["^1.20", "^1.21"] {
-            let manifest = format!(
-                "id = 'test'\nname = 'Test'\nversion = '0.1.0'\nwasm = 'plugin.wasm'\nengines.openidea = '{engine}'\nactivation = [\"on-event:project-tree-expanded\"]\n"
-            );
-            let parsed = Manifest::parse(&manifest);
-            if engine == "^1.21" {
-                parsed.unwrap();
-            } else {
-                assert!(parsed.unwrap_err().contains("new in plugin API 1.21"), "{engine}");
-            }
-        }
-    }
-
-    #[test]
-    fn http_environment_events_require_api_1_25() {
-        let manifest = |engine: &str| {
-            format!(
-                "id = 'test'\nname = 'Test'\nversion = '0.1.0'\nwasm = 'plugin.wasm'\nengines.openidea = '{engine}'\nactivation = [\"on-event:http-environment-changed\"]\n"
-            )
-        };
-        Manifest::parse(&manifest("^1.25")).unwrap();
-        assert!(Manifest::parse(&manifest("^1.24")).unwrap_err().contains("new in plugin API 1.25"));
-    }
-
-    #[test]
-    fn editor_context_requires_api_1_27() {
-        let manifest = "id = 'test'\nname = 'Test'\nversion = '0.1.0'\nwasm = 'plugin.wasm'\nactivation = ['on-event:editor-context-changed']";
-        let parse = |engine| Manifest::parse(&format!("{manifest}\nengines.openidea = '{engine}'"));
-        assert!(parse("^1.26").unwrap_err().contains("new in plugin API 1.27"));
-        parse("^1.27").unwrap();
-    }
-
-    #[test]
-    fn problems_changed_paths_and_window_focused_require_api_1_26() {
-        for event in ["problems-changed-paths", "window-focused"] {
-            for engine in ["^1.25", "^1.26"] {
-                let manifest = format!(
-                    "id = 'test'\nname = 'Test'\nversion = '0.1.0'\nwasm = 'plugin.wasm'\nengines.openidea = '{engine}'\nactivation = [\"on-event:{event}\"]\n"
-                );
-                let parsed = Manifest::parse(&manifest);
-                if engine == "^1.26" {
-                    parsed.unwrap();
-                } else {
-                    assert!(parsed.unwrap_err().contains("new in plugin API 1.26"), "{event} {engine}");
                 }
             }
         }
@@ -1520,36 +1460,6 @@ mod net_ask_api_tests {
             let error = Manifest::parse(&manifest("^1.23")).unwrap_err();
             assert!(error.contains("new in plugin API 1.24"), "{declaration}: {error}");
             Manifest::parse(&manifest("^1.24")).unwrap();
-        }
-    }
-
-    #[test]
-    fn build_synced_requires_api_1_23() {
-        for engine in ["^1.22", "^1.23"] {
-            let manifest = format!(
-                "id = 'test'\nname = 'Test'\nversion = '0.1.0'\nwasm = 'plugin.wasm'\nengines.openidea = '{engine}'\nactivation = [\"on-event:build-synced\"]\n"
-            );
-            let parsed = Manifest::parse(&manifest);
-            if engine == "^1.23" {
-                parsed.unwrap();
-            } else {
-                assert!(parsed.unwrap_err().contains("new in plugin API 1.23"), "{engine}");
-            }
-        }
-    }
-
-    #[test]
-    fn java_classes_redefined_event_requires_api_1_23() {
-        for engine in ["^1.22", "^1.23"] {
-            let manifest = format!(
-                "id = 'test'\nname = 'Test'\nversion = '0.1.0'\nwasm = 'plugin.wasm'\nengines.openidea = '{engine}'\nactivation = [\"on-event:java-classes-redefined\"]\n"
-            );
-            let parsed = Manifest::parse(&manifest);
-            if engine == "^1.23" {
-                parsed.unwrap();
-            } else {
-                assert!(parsed.unwrap_err().contains("new in plugin API 1.23"), "{engine}");
-            }
         }
     }
 

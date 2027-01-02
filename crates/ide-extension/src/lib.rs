@@ -15,7 +15,11 @@
 //! Dependency direction: `ide-core` ← `ide-extension` ← feature crates (their
 //! extension points) and `ide-plugin` (Wasm) ← `ide-host` (assembly).
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod capability;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod index;
 pub mod index_check;
 pub mod install_set;

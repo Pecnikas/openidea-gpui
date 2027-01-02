@@ -2,13 +2,12 @@
 use crate::{EntryKind, ExcludeMatcher, rules::GitignoreStack};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DirectoryCompareStatus {
     LeftOnly,
@@ -18,7 +17,7 @@ pub enum DirectoryCompareStatus {
 }
 
 /// What makes two files equal (IDEA's "Compare by").
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DirectoryCompareMode {
     /// Identical bytes.
@@ -30,30 +29,24 @@ pub enum DirectoryCompareMode {
     SizeAndTimestamp,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectoryCompareEntry {
     pub path: String,
     pub status: DirectoryCompareStatus,
     pub left_kind: Option<EntryKind>,
     pub right_kind: Option<EntryKind>,
-    #[specta(optional)]
     pub left_link: Option<String>,
-    #[specta(optional)]
     pub right_link: Option<String>,
     /// File sizes in bytes; directories and symlinks have none.
-    #[specta(optional)]
     pub left_size: Option<f64>,
-    #[specta(optional)]
     pub right_size: Option<f64>,
     /// Last modification, milliseconds since the Unix epoch.
-    #[specta(optional)]
     pub left_modified: Option<f64>,
-    #[specta(optional)]
     pub right_modified: Option<f64>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectoryCompareProgress {
     pub scanned: u32,
@@ -64,7 +57,7 @@ pub struct DirectoryCompareProgress {
 }
 
 /// One row's synchronisation, applied by [`DirectorySyncOperation`] batches.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DirectorySyncAction {
     CopyToLeft,
@@ -73,7 +66,7 @@ pub enum DirectorySyncAction {
     DeleteRight,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectorySyncOperation {
     /// Relative to both comparison roots.
@@ -83,7 +76,7 @@ pub struct DirectorySyncOperation {
     pub overwrite: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectorySyncFailure {
     pub path: String,
@@ -91,7 +84,7 @@ pub struct DirectorySyncFailure {
     pub message: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectorySyncProgress {
     pub done: u32,
@@ -834,6 +827,24 @@ mod tests {
         copy_merge(&left.join("sub"), &right.join("sub"), true, None, &["/build".into()], (&left, &right)).unwrap();
         assert_eq!(fs::read(right.join("sub/build/keep")).unwrap(), b"included below sub");
         assert_eq!(fs::read(right.join("sub/protected")).unwrap(), b"keep destination");
+    }
+
+    #[test]
+    fn a_copy_stays_within_the_compared_folders() {
+        let tmp = tempfile::tempdir().unwrap();
+        let [left, right, outside] = ["left", "right", "outside"].map(|name| tmp.path().join(name));
+        put(&left, "file", b"new");
+        put(&outside, "secret", b"outside");
+        fs::create_dir(&right).unwrap();
+        let refused = |from: &Path, to: &Path, reason: &str| {
+            let error = copy_merge(from, to, true, None, &[], (&left, &right)).unwrap_err();
+            assert!(error.message.contains(reason), "{error}");
+        };
+        refused(&outside.join("secret"), &right.join("secret"), "must belong to the comparison roots");
+        refused(&left.join("file"), &outside.join("secret"), "must belong to the comparison roots");
+        refused(Path::new("left/file"), &right.join("file"), "requires absolute paths");
+        assert_eq!(fs::read(outside.join("secret")).unwrap(), b"outside");
+        assert_eq!(fs::read_dir(&right).unwrap().count(), 0);
     }
 
     #[test]

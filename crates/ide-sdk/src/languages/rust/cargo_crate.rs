@@ -4,19 +4,18 @@
 
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use toml_edit::{Array, DocumentMut, Item, value};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CrateKind {
     Library,
     Binary,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CrateField {
     Name,
@@ -24,14 +23,14 @@ pub enum CrateField {
 }
 
 /// What the dialog showed: the manifest text the preview came from and whether it changes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Previewed {
     pub manifest: String,
     pub changes: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CrateRequest {
     pub workspace: PathBuf,
@@ -44,13 +43,13 @@ pub struct CrateRequest {
     pub previewed: Option<Previewed>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CrateRejection {
     pub field: CrateField,
     pub message: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CratePlan {
     /// The crate's folder, with `..` and links resolved against the workspace folder.
@@ -68,7 +67,7 @@ pub struct CratePlan {
     pub rejection: Option<CrateRejection>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CrateCreated {
     pub folder: PathBuf,
@@ -544,7 +543,7 @@ mod tests {
         assert_eq!(deep.rejection, None);
         assert_eq!(deep.covered_by, None, "`*` stops at a slash");
         assert_eq!(deep.manifest_preview.len(), 2, "{:?}", deep.manifest_preview);
-        let Some(cargo) = cargo() else { return };
+        let Some(cargo) = ide_core::needs::program("cargo") else { return };
         let before = manifest(dir.path());
         let made = create_of(&cargo, dir.path(), &dir.path().join("crates/b"), "b", LIB).unwrap();
         assert_eq!(made.entry, dir.path().join("crates/b/src/lib.rs"));
@@ -554,7 +553,7 @@ mod tests {
 
     #[test]
     fn a_glob_spelled_differently_leaves_the_manifest_as_previewed() {
-        let Some(cargo) = cargo() else { return };
+        let Some(cargo) = ide_core::needs::program("cargo") else { return };
         let comments = "# top\n[workspace]\nmembers = [\n    \"./crates/*\", # keep\n    # tail\n]\nresolver = \"2\"\n";
         for text in [
             "[workspace]\nmembers = [\"./crates/*\"]\n",
@@ -601,7 +600,7 @@ mod tests {
         );
         let deep = workspace("[workspace]\nmembers = [\"crates/**\"]\n", &[]);
         assert!(rejected(deep.path(), "crates/foo", "foo").contains("crates/foo/src would match `crates/**`"));
-        let Some(cargo) = cargo() else { return };
+        let Some(cargo) = ide_core::needs::program("cargo") else { return };
         let made = workspace("[workspace]\nmembers = [\"crates/*/*\"]\n", &[("crates/net/http", "http")]);
         let new = Command::new(&cargo)
             .args(["new", "--vcs", "none", "--lib", "--name", "foo", "crates/foo"])
@@ -756,7 +755,7 @@ mod tests {
 
     #[test]
     fn the_added_entry_is_where_and_how_cargo_puts_it() {
-        let Some(cargo) = cargo() else { return };
+        let Some(cargo) = ide_core::needs::program("cargo") else { return };
         let cases = [
             "[workspace]\nmembers = [\"a\", \"e\"]\n",
             "[workspace]\nmembers = [\"c\", \"e\"]\n",

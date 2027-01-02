@@ -26,7 +26,7 @@ pub use gpui_base::input::CursorBlink;
 /// through the concrete state of their control, never across the public API.
 pub(crate) use gpui_base::input::InputBaseState;
 pub use gpui_base::input::{
-    Backspace, BufferPoint, CodeActionItem, CodeActionProvider, CompletionHighlighter,
+    Backspace, BufferPoint, CodeActionItem, CodeActionProvider, is_quick_fix, order_code_actions, CompletionHighlighter,
     CompletionMenuOptions, CompletionProvider, Copy, Cut, DefinitionProvider, Delete,
     DeleteToBeginningOfLine, DeleteToEndOfLine, DeleteToNextWordEnd, DeleteToPreviousWordStart,
     DisplayMap, DisplayPoint, DocumentColorProvider, DocumentRangeSemanticTokensProvider,

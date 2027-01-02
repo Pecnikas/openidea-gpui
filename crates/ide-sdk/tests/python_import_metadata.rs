@@ -26,7 +26,11 @@ fn dist(site: &Path, folder: &str, name: &str, files: &[&str]) {
 }
 
 fn venv_site() -> Option<(tempfile::TempDir, PathBuf, PathBuf)> {
-    let base = python3()?;
+    let base = python3();
+    if base.is_none() {
+        ide_core::needs::skipped("python3", "python3 is not installed");
+    }
+    let base = base?;
     let temp = tempfile::tempdir().unwrap();
     let venv = temp.path().join("venv");
     let made = Command::new(&base).args(["-I", "-m", "venv", "--without-pip"]).arg(&venv).status().unwrap();

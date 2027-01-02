@@ -26,7 +26,7 @@ impl Task {
         if !acp::auth_required(*code, message) {
             return None;
         }
-        tracing::warn!(task = %self.id, code, %message, "agent sign-in failed");
+        ide_core::warn_with_output!(message, "agent task {}: sign-in failed with code {code}", self.id);
         let Some(guidance) = guidance else { return Some(message.clone()) };
         Some(if message.trim().is_empty() || guidance.contains(message) {
             guidance.to_owned()

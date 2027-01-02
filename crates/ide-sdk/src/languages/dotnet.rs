@@ -4,7 +4,6 @@ use crate::exec::query_in;
 use crate::{Sdk, discover::dotnet_sdks};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use specta::Type;
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::ops::Range;
@@ -15,7 +14,7 @@ use std::time::Duration;
 const TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The `global.json` `dotnet` reads for the project: the nearest one at or above its folder.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GlobalJson {
     pub path: ide_core::IpcPath,
@@ -29,7 +28,7 @@ pub struct GlobalJson {
     pub roll_forward: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DotnetStatus {
     /// `dotnet` is on the project's search path.
@@ -237,7 +236,7 @@ pub fn user_secrets_id(project: &Path, init: bool) -> Result<Option<String>, Str
 }
 
 /// Why `dotnet ef` cannot run in a folder.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EfProblem {
     /// The tool manifest names it, but it was never restored (`dotnet tool restore`).
@@ -276,6 +275,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(tmp.path()).unwrap();
         if !status(&root).found {
+            ide_core::needs::skipped("dotnet", "the .NET SDK is not installed");
             return;
         }
         let xml = "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>";
@@ -324,7 +324,7 @@ mod tests {
             command.env("APPDATA", dir);
         }
         let Ok(output) = command.output() else {
-            assert!(std::env::var_os("CI").is_none(), "dotnet is required in CI");
+            ide_core::needs::skipped("dotnet", "dotnet is not installed");
             return;
         };
         assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stdout));
@@ -402,13 +402,10 @@ mod tests {
         assert_eq!((file.in_project, file.version, file.roll_forward.as_deref()), (true, None, Some("latestMajor")));
     }
 
-    /// The real CLI; with `CI` set a missing `dotnet` fails the test instead of skipping it.
+    /// The real CLI.
     #[test]
     fn real_dotnet_resolves_what_the_status_reports() {
-        let Some(dotnet) = crate::exec::which("dotnet") else {
-            assert!(std::env::var_os("CI").is_none(), "dotnet is not on PATH");
-            return;
-        };
+        let Some(dotnet) = ide_core::needs::program("dotnet") else { return };
         let tmp = tempfile::tempdir().unwrap();
         let parent = dunce::canonicalize(tmp.path()).unwrap();
         let project = parent.join("app");

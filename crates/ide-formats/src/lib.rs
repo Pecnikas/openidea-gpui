@@ -3,41 +3,43 @@
 //! Nothing here keeps state: a document is parsed for a check or a completion and dropped afterwards. The only thing
 //! worth keeping is a [`schema::Schema`], which the caller owns.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
+mod containers;
+mod documents;
+mod paths;
+
 pub mod ci;
 mod complete;
-pub mod compose;
 mod conf;
-mod docker;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod graphql;
-pub mod json;
-pub mod jsonl;
 pub mod just;
 mod make;
 pub mod manifests;
 pub mod markdown;
 pub mod names;
-pub mod path_rules;
 mod plain;
 pub mod proto;
 pub mod requirements;
-mod rules;
-pub mod schema;
-mod stages;
 mod suggest;
 pub mod support;
-pub mod toml;
-pub mod value;
-mod xml;
-pub mod yaml;
 
 pub use complete::{Item, ItemKind};
+pub use containers::compose;
+use containers::{docker, stages};
+use documents::schema::Schema;
+use documents::value::Node;
+pub use documents::value::Span;
+use documents::xml;
+pub use documents::{json, jsonl, schema, toml, value, yaml};
 pub use ide_docker::dockerfile::{DiskFiles, Entry, Files, Project};
-use schema::Schema;
+pub use paths::path_rules;
+use paths::rules;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 pub use support::{Change, Support, Target};
-use value::Node;
-pub use value::Span;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Severity {
@@ -220,8 +222,7 @@ fn json_with_comments(path: &Path) -> bool {
 /// A document of a format with schemas, parsed.
 fn documents(format: Format, text: &str) -> (Vec<Node>, Vec<Problem>) {
     if let Some(at) = too_deep(text) {
-        let problem = Problem::error(at..at + 1, "The document is nested too deeply to be checked.", "depth");
-        return (Vec::new(), vec![problem]);
+        return (Vec::new(), vec![depth_problem(at)]);
     }
     let one = |(node, problems): (Option<Node>, Vec<Problem>)| (node.into_iter().collect(), problems);
     match format {
@@ -273,6 +274,10 @@ fn too_deep(text: &str) -> Option<usize> {
         }
         depth > MAX_BRACKETS
     })
+}
+
+fn depth_problem(at: usize) -> Problem {
+    Problem::error(at..at + 1, "The document is nested too deeply to be checked.", "depth")
 }
 
 /// The schema of one document of a file: every object of a Kubernetes manifest has its own.

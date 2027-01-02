@@ -1,8 +1,10 @@
 //! Remote files over FTP, or FTPS with `AUTH TLS`. Remote paths are POSIX strings.
 
-use crate::sftp::{RemoteEntry, join, parent};
+use crate::session::credential;
+use crate::sftp::{RemoteEntry, join, parent, staged_upload_name};
 use ide_core::remote_settings::FtpConnection;
 use ide_core::{CancellationToken, IdeError, IdeResult, error::ErrorKind};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -10,7 +12,7 @@ use suppaftp::list::{File, ListParser, PosixPexQuery};
 use suppaftp::tokio::{AsyncRustlsConnector, AsyncRustlsFtpStream};
 use suppaftp::types::FileType;
 use suppaftp::{FtpError, Mode, Status};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt, AsyncWriteExt};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -97,6 +99,58 @@ fn folder(name: &str, path: &str) -> RemoteEntry {
     }
 }
 
+/// What a server tells about one file, as far as an upload has to keep it.
+struct Facts {
+    is_link: bool,
+    mode: Option<u32>,
+}
+
+/// The entry of a file in a `LIST` or `STAT` reply; `None` for a folder, whose files are listed.
+fn listed_facts(reply: &str) -> Option<Facts> {
+    let mut entries = reply.lines().filter_map(|line| {
+        let bits = line.split_whitespace().next()?;
+        Some(Facts { is_link: bits.starts_with('l'), mode: Some(mode_of(bits)?) })
+    });
+    entries.next().filter(|_| entries.next().is_none())
+}
+
+/// The mode `-rwsr-x--T` stands for; an ACL mark may follow it.
+fn mode_of(bits: &str) -> Option<u32> {
+    let bits = bits.as_bytes();
+    if !matches!(bits.len(), 10 | 11) || !matches!(bits[0], b'-' | b'l') {
+        return None;
+    }
+    bits[1..10].iter().enumerate().try_fold(0, |mode, (i, bit)| {
+        let (here, special) = (0o400 >> i, 0o4000 >> (i / 3));
+        Some(match (i % 3, bit) {
+            (_, b'-') => mode,
+            (0, b'r') | (1, b'w') | (2, b'x') => mode | here,
+            (2, b's' | b't') => mode | here | special,
+            (2, b'S' | b'T') => mode | special,
+            _ => return None,
+        })
+    })
+}
+
+/// The entry in an `MLST` reply: `type=file;unix.mode=0644; /a.txt`.
+fn mlst_facts(reply: &str) -> Facts {
+    let facts = reply.trim_start().split(' ').next().unwrap_or_default().to_ascii_lowercase();
+    let mode = facts.split(';').find_map(|fact| u32::from_str_radix(fact.strip_prefix("unix.mode=")?, 8).ok());
+    Facts { is_link: facts.contains("slink") || facts.contains("symlink"), mode: mode.map(|mode| mode & 0o7777) }
+}
+
+/// Why an upload is not staged.
+struct InPlace {
+    text: String,
+    /// It will be the same for every file of the folder.
+    for_folder: bool,
+}
+
+/// Whether the server answered, and said no; otherwise the connection is broken.
+fn refused(e: &FtpError) -> bool {
+    matches!(e, FtpError::UnexpectedResponse(_))
+}
+
 /// One logged-in FTP control connection; operations take turns on it.
 pub struct FtpFs {
     ftp: tokio::sync::Mutex<AsyncRustlsFtpStream>,
@@ -104,6 +158,8 @@ pub struct FtpFs {
     /// `MLSD` listings (exact UTC times); otherwise `LIST`, with `MDTM` for times when supported.
     mlsd: bool,
     mdtm: bool,
+    /// Folders where an upload cannot be staged, because the server refuses new names or renames there.
+    in_place: std::sync::Mutex<HashSet<String>>,
 }
 
 impl FtpFs {
@@ -119,9 +175,7 @@ impl FtpFs {
         let (user, password) = if user.is_empty() {
             ("anonymous", "anonymous@".to_owned())
         } else {
-            let password = password.ok_or_else(|| {
-                IdeError::new(ErrorKind::PermissionDenied, format!("FTP password required for {label}"))
-            })?;
+            let password = password.ok_or_else(|| credential(format!("FTP password required for {label}"), false))?;
             (user, password)
         };
         let connect = async {
@@ -138,10 +192,7 @@ impl FtpFs {
             return Err(match e {
                 FtpError::UnexpectedResponse(r) if r.status == Status::NotLoggedIn => {
                     let reply = describe(&FtpError::UnexpectedResponse(r));
-                    IdeError::new(
-                        ErrorKind::PermissionDenied,
-                        format!("FTP authentication failed for {label}: {reply}"),
-                    )
+                    credential(format!("FTP authentication failed for {label}: {reply}"), true)
                 }
                 e => err(&label, e),
             });
@@ -158,7 +209,7 @@ impl FtpFs {
         let home = ftp.pwd().await.map_err(|e| err(&label, e))?;
         let features = ftp.feat().await.unwrap_or_default();
         let (mlsd, mdtm) = (features.contains_key("MLST"), features.contains_key("MDTM"));
-        Ok(Self { ftp: tokio::sync::Mutex::new(ftp), home, mlsd, mdtm })
+        Ok(Self { ftp: tokio::sync::Mutex::new(ftp), home, mlsd, mdtm, in_place: Default::default() })
     }
 
     pub fn home(&self) -> String {
@@ -261,10 +312,141 @@ impl FtpFs {
         Ok(buf)
     }
 
+    async fn facts(&self, path: &str) -> Option<Facts> {
+        let mut ftp = self.ftp.lock().await;
+        // Over the control connection: a refused `LIST` can leave a server unable to open the next data connection.
+        let told = match ftp.custom_command(format!("STAT {path}"), &[Status::File, Status::Directory]).await {
+            Ok(reply) => Some(reply),
+            // ProFTPD's code. Expecting it makes suppaftp leave all lines but the first unread.
+            Err(FtpError::UnexpectedResponse(reply)) if reply.status == Status::System => Some(reply),
+            Err(_) => None,
+        };
+        let answered = told.is_some();
+        let listed = told.and_then(|reply| listed_facts(&reply.as_string().ok()?));
+        if listed.is_some() {
+            return listed;
+        }
+        if self.mlsd {
+            return ftp.mlst(Some(path)).await.ok().map(|reply| mlst_facts(&reply));
+        }
+        // vsftpd lists nothing for a link in the current folder.
+        let unlisted = answered && ftp.size(path).await.is_ok();
+        unlisted.then_some(Facts { is_link: true, mode: None })
+    }
+
+    /// Whether the server says so itself: a folder that nobody may enter looks like a missing file to `is_dir`.
+    async fn is_file(&self, path: &str) -> bool {
+        let mut ftp = self.ftp.lock().await;
+        if ftp.size(path).await.is_ok() {
+            return true;
+        }
+        self.mlsd && ftp.mlst(Some(path)).await.is_ok_and(|reply| reply.to_ascii_lowercase().contains("type=file;"))
+    }
+
+    async fn set_mode(&self, path: &str, mode: u32) -> bool {
+        let command = format!("SITE CHMOD {mode:o} {path}");
+        let ok = &[Status::CommandOk, Status::RequestedFileActionOk];
+        self.ftp.lock().await.custom_command(command, ok).await.is_ok()
+    }
+
+    async fn rename_raw(&self, from: &str, to: &str) -> Result<(), FtpError> {
+        self.ftp.lock().await.rename(from, to).await
+    }
+
+    async fn discard(&self, temp: &str) {
+        if let Err(e) = self.ftp.lock().await.rm(temp).await {
+            tracing::warn!("FTP: cannot remove the unfinished upload {temp}: {}", describe(&e));
+        }
+    }
+
+    /// Uploads `input` under a temporary name beside `path` and renames it into place once it is complete, so that a
+    /// connection that breaks leaves the old file as it was. Where the server does not allow that, writes over `path`.
+    async fn replace(&self, path: &str, input: &mut (impl AsyncRead + AsyncSeek + Unpin)) -> IdeResult<()> {
+        let folder = parent(path).unwrap_or_default().to_owned();
+        if !folder.is_empty() {
+            self.mkdir_all(&folder).await?;
+        }
+        if self.is_dir(path).await {
+            return Err(IdeError::invalid(format!("{path} is a folder")));
+        }
+        if !self.in_place.lock().expect("no panic under the lock").contains(&folder) {
+            let beside = || if folder.is_empty() { staged_upload_name() } else { join(&folder, &staged_upload_name()) };
+            let Some(reason) = self.stage(path, &beside(), &beside(), input).await? else { return Ok(()) };
+            tracing::info!("FTP: writing over {path} in place: {}", reason.text);
+            if reason.for_folder {
+                self.in_place.lock().expect("no panic under the lock").insert(folder);
+            }
+            input.seek(std::io::SeekFrom::Start(0)).await?;
+        }
+        self.store(path, input, None).await
+    }
+
+    /// `None` once `input` is in place; otherwise nothing has changed, and the reason says what the server refused.
+    async fn stage(
+        &self,
+        path: &str,
+        temp: &str,
+        backup: &str,
+        input: &mut (impl AsyncRead + Unpin),
+    ) -> IdeResult<Option<InPlace>> {
+        let old = self.facts(path).await;
+        if old.as_ref().is_some_and(|old| old.is_link) {
+            return Ok(Some(InPlace { text: "it is a link".into(), for_folder: false }));
+        }
+        let opened = self.ftp.lock().await.put_with_stream(temp).await;
+        let mut stream = match opened {
+            Ok(stream) => stream,
+            Err(e) if refused(&e) => {
+                return Ok(Some(InPlace {
+                    text: format!("no new file beside it ({})", describe(&e)),
+                    for_folder: true,
+                }));
+            }
+            Err(e) => return Err(err(path, e)),
+        };
+        let sent = match tokio::io::copy(input, &mut stream).await {
+            Ok(_) => stream.finish().await.map_err(|e| err(path, e)),
+            Err(e) => {
+                drop(stream);
+                Err(e.into())
+            }
+        };
+        if let Err(e) = sent {
+            self.discard(temp).await;
+            return Err(e);
+        }
+        if let Some(mode) = old.and_then(|old| old.mode)
+            && !self.set_mode(temp, mode).await
+            && self.facts(temp).await.and_then(|new| new.mode) != Some(mode)
+        {
+            self.discard(temp).await;
+            return Ok(Some(InPlace { text: format!("a new file cannot get its mode {mode:o}"), for_folder: false }));
+        }
+        let Err(e) = self.rename_raw(temp, path).await else { return Ok(None) };
+        if !refused(&e) {
+            return Err(err(path, e));
+        }
+        // The server renames onto no name that is taken: the old file makes room, and comes back if that is in vain.
+        if self.is_file(path).await && self.rename_raw(path, backup).await.is_ok() {
+            if self.rename_raw(temp, path).await.is_ok() {
+                self.discard(backup).await;
+                return Ok(None);
+            }
+            if let Err(e) = self.rename_raw(backup, path).await {
+                return Err(IdeError::new(
+                    ErrorKind::Io,
+                    format!("{}; the old file is kept as {backup}, the new one as {temp}", err(path, e).message),
+                ));
+            }
+        }
+        self.discard(temp).await;
+        Ok(Some(InPlace { text: format!("no rename ({})", describe(&e)), for_folder: true }))
+    }
+
     async fn store(
         &self,
         path: &str,
-        input: &mut (impl tokio::io::AsyncRead + Unpin),
+        input: &mut (impl AsyncRead + Unpin),
         cancel: Option<&CancellationToken>,
     ) -> IdeResult<()> {
         if let Some(dir) = parent(path) {
@@ -290,7 +472,7 @@ impl FtpFs {
 
     /// Writes `data`, creating missing parent folders.
     pub async fn write(&self, path: &str, data: &[u8], mtime: Option<u32>) -> IdeResult<()> {
-        self.store(path, &mut &data[..], None).await?;
+        self.replace(path, &mut std::io::Cursor::new(data)).await?;
         if let Some(t) = mtime {
             self.set_mtime(path, t).await;
         }
@@ -299,7 +481,7 @@ impl FtpFs {
 
     pub async fn upload(&self, local: &Path, remote: &str, preserve_time: bool) -> IdeResult<()> {
         let mut input = tokio::fs::File::open(local).await?;
-        self.store(remote, &mut input, None).await?;
+        self.replace(remote, &mut input).await?;
         if let Some(t) = preserve_time.then(|| crate::sftp::mtime_of(local)).flatten() {
             self.set_mtime(remote, t).await;
         }
@@ -502,5 +684,322 @@ mod tests {
         let names: Vec<_> = fs.list("/zone").await.unwrap().into_iter().map(|e| e.name).collect();
         assert_eq!(names, ["data"]);
         fs.close().await;
+    }
+
+    type Files = Arc<std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>>;
+
+    async fn file_server(files: Files) -> FtpFs {
+        serve(files, Rules::default()).await.0
+    }
+
+    /// What a server does otherwise than most.
+    #[derive(Clone, Copy, Default)]
+    struct Rules {
+        /// Loses the data connection halfway through an upload.
+        cuts_uploads: bool,
+        /// Refuses to rename onto a name that is taken.
+        keeps_taken_names: bool,
+        refuses_renames: bool,
+        /// Takes uploads to files that exist, and no others.
+        refuses_new_files: bool,
+        refuses_chmod: bool,
+        /// Does not know `STAT`.
+        refuses_stat: bool,
+        /// Lists nothing for a link, and has no `MLST`.
+        hides_links: bool,
+        /// Lets nobody into the folder `/site/a.txt`.
+        locks_folder: bool,
+    }
+
+    /// Modes of the files that have another than `644`; `None` for a link.
+    type Modes = Arc<std::sync::Mutex<std::collections::BTreeMap<String, Option<u32>>>>;
+    type Commands = Arc<std::sync::Mutex<Vec<String>>>;
+
+    /// Serves `files` (folders end with `/`) to one client. It loses the data connection halfway through `/cut.bin`.
+    async fn serve(files: Files, rules: Rules) -> (FtpFs, Modes, Commands) {
+        use tokio::io::{AsyncBufReadExt, BufReader};
+        use tokio::net::TcpListener;
+
+        let control = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = control.local_addr().unwrap().port();
+        let (modes, commands) = (Modes::default(), Commands::default());
+        let (changed, seen) = (modes.clone(), commands.clone());
+        tokio::spawn(async move {
+            let (modes, commands) = (changed, seen);
+            let mut renamed = String::new();
+            let (stream, _) = control.accept().await.unwrap();
+            let (read, mut write) = stream.into_split();
+            let mut lines = BufReader::new(read).lines();
+            let mut data: Option<TcpListener> = None;
+            write.write_all(b"220 Ready\r\n").await.unwrap();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let (cmd, arg) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+                commands.lock().unwrap().push(line.clone());
+                let exists = files.lock().unwrap().contains_key(arg);
+                let is_folder = files.lock().unwrap().contains_key(&format!("{arg}/"));
+                if cmd == "STOR" && (is_folder || rules.refuses_new_files && !exists) {
+                    write.write_all(b"553 Could not create file\r\n").await.unwrap();
+                    continue;
+                }
+                if matches!(cmd, "MLSD" | "RETR" | "STOR") {
+                    write.write_all(b"150 Opening data connection\r\n").await.unwrap();
+                    let (mut conn, _) = data.take().unwrap().accept().await.unwrap();
+                    let known = files.lock().unwrap().clone();
+                    let mut reply = "226 Transfer complete\r\n";
+                    if cmd == "STOR" {
+                        let mut body = Vec::new();
+                        if rules.cuts_uploads {
+                            body.resize(1000, 0);
+                            conn.read_exact(&mut body).await.unwrap();
+                            reply = "426 Connection closed; transfer aborted\r\n";
+                        } else {
+                            let _ = conn.read_to_end(&mut body).await;
+                        }
+                        files.lock().unwrap().insert(arg.to_owned(), body);
+                    } else if cmd == "MLSD" {
+                        for (path, body) in &known {
+                            let Some(name) = path.strip_prefix(arg).filter(|n| !n.is_empty()) else { continue };
+                            let (name, kind) = name.strip_suffix('/').map_or((name, "file"), |name| (name, "dir"));
+                            if !name.contains('/') {
+                                let entry = format!("type={kind};size={}; {name}\r\n", body.len());
+                                conn.write_all(entry.as_bytes()).await.unwrap();
+                            }
+                        }
+                    } else {
+                        let body = &known[arg];
+                        let cut = arg == "/cut.bin";
+                        conn.write_all(if cut { &body[..body.len() / 2] } else { body }).await.unwrap();
+                        if cut {
+                            reply = "426 Connection closed; transfer aborted\r\n";
+                        }
+                    }
+                    drop(conn);
+                    write.write_all(reply.as_bytes()).await.unwrap();
+                    continue;
+                }
+                let folder = format!("{}/", arg.trim_end_matches('/'));
+                let reply: String = match cmd {
+                    "USER" => "331 Password required\r\n".into(),
+                    "PASS" => "230 Logged in\r\n".into(),
+                    "TYPE" => "200 Type set\r\n".into(),
+                    "PWD" => "257 \"/\" is the current directory\r\n".into(),
+                    "FEAT" => {
+                        if rules.hides_links {
+                            "211-Extensions\r\n SIZE\r\n211 End\r\n".into()
+                        } else {
+                            "211-Extensions\r\n MLST type*;size*;\r\n211 End\r\n".into()
+                        }
+                    }
+                    "CWD" if rules.locks_folder && arg == "/site/a.txt" => "550 Permission denied\r\n".into(),
+                    "CWD" if folder == "/" || files.lock().unwrap().contains_key(&folder) => "250 OK\r\n".into(),
+                    "MKD" => {
+                        files.lock().unwrap().insert(folder, Vec::new());
+                        format!("257 \"{arg}\" created\r\n")
+                    }
+                    "DELE" if files.lock().unwrap().remove(arg).is_some() => {
+                        modes.lock().unwrap().remove(arg);
+                        "250 Deleted\r\n".into()
+                    }
+                    "RNFR" if (exists || is_folder) && !rules.refuses_renames => {
+                        renamed = arg.to_owned();
+                        "350 Ready for RNTO\r\n".into()
+                    }
+                    "RNTO" if !(is_folder || exists && rules.keeps_taken_names) => {
+                        let inside = format!("{renamed}/");
+                        let moved = |name: &String| *name == renamed || name.starts_with(&inside);
+                        let mut files = files.lock().unwrap();
+                        let entries: Vec<_> = files.extract_if(.., |name, _| moved(name)).collect();
+                        files.extend(entries.into_iter().map(|(name, body)| (name.replacen(&renamed, arg, 1), body)));
+                        let mut modes = modes.lock().unwrap();
+                        modes.remove(arg);
+                        if let Some(mode) = modes.remove(&renamed) {
+                            modes.insert(arg.to_owned(), mode);
+                        }
+                        "250 Renamed\r\n".into()
+                    }
+                    "STAT" if exists && !rules.refuses_stat => {
+                        let bits = match modes.lock().unwrap().get(arg) {
+                            Some(None) => "lrwxrwxrwx",
+                            Some(Some(0o600)) => "-rw-------",
+                            _ => "-rw-r--r--",
+                        };
+                        // vsftpd answers 213, ProFTPD 211.
+                        let code = if bits == "-rw-------" { 211 } else { 213 };
+                        let entry = format!("{bits}   1 me  me  3 Jan 01 00:00 {arg}\r\n");
+                        let hidden = rules.hides_links && bits.starts_with('l');
+                        format!("{code}-Status:\r\n{}{code} End\r\n", if hidden { "" } else { &entry })
+                    }
+                    "STAT" if is_folder => {
+                        let known = files.lock().unwrap().clone();
+                        let inside = known.keys().filter_map(|name| name.strip_prefix(&folder));
+                        let entry = |name: &str| format!("-rwxr-xr-x   1 me  me  3 Jan 01 00:00 {name}\r\n");
+                        let entries: String = inside.filter(|name| !name.is_empty()).map(entry).collect();
+                        format!("213-Status:\r\n{entries}213 End\r\n")
+                    }
+                    "SIZE" if exists && !is_folder => "213 3\r\n".into(),
+                    "SITE" if arg.starts_with("CHMOD ") && !rules.refuses_chmod => {
+                        let (mode, path) = arg["CHMOD ".len()..].split_once(' ').unwrap();
+                        modes.lock().unwrap().insert(path.to_owned(), Some(u32::from_str_radix(mode, 8).unwrap()));
+                        "200 Mode changed\r\n".into()
+                    }
+                    "PASV" => {
+                        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                        let p = listener.local_addr().unwrap().port();
+                        data = Some(listener);
+                        format!("227 Entering Passive Mode (127,0,0,1,{},{})\r\n", p >> 8, p & 0xff)
+                    }
+                    _ => "550 Not available\r\n".into(),
+                };
+                write.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let connection = FtpConnection { host: "127.0.0.1".into(), port: Some(port), user: "me".into(), passive: true };
+        (FtpFs::connect(&connection, false, Some("pw".into())).await.unwrap(), modes, commands)
+    }
+
+    /// Uploads `new` over `/site/a.txt`, which holds `old`, to a server with `rules`.
+    async fn replaced(rules: Rules, mode: Option<u32>) -> (IdeResult<()>, Files, Modes, Commands) {
+        let files: Files = Arc::default();
+        files.lock().unwrap().extend([("/site/".into(), Vec::new()), ("/site/a.txt".into(), b"old".to_vec())]);
+        let (fs, modes, commands) = serve(files.clone(), rules).await;
+        modes.lock().unwrap().insert("/site/a.txt".into(), mode);
+        let result = fs.write("/site/a.txt", &vec![b'n'; 300_000], None).await;
+        // Asked over the same connection, so the server is done with the upload.
+        fs.create_dir("/done").await.unwrap();
+        (result, files, modes, commands)
+    }
+
+    fn names(files: &Files) -> Vec<String> {
+        files.lock().unwrap().keys().filter(|name| !name.ends_with('/')).cloned().collect()
+    }
+
+    #[test]
+    fn modes_are_read_from_listings() {
+        let mode = |reply: &str| listed_facts(reply).map(|facts| (facts.is_link, facts.mode));
+        assert_eq!(mode("213-Status:\r\n-rwsr-x--T 1 a b 3 Jan 1 1970 x y\r\n213 End"), Some((false, Some(0o5750))));
+        assert_eq!(mode("lrwxrwxrwx. 1 a b 3 Jan 1 1970 x -> y"), Some((true, Some(0o777))));
+        assert_eq!(mode("-rw-r--r-- 1 a b 3 Jan 1 1970 x\n-rw-r--r-- 1 a b 3 Jan 1 1970 y"), None);
+        assert_eq!(mode("213 no such file"), None);
+        assert_eq!(mlst_facts(" type=file;UNIX.mode=0640; /a unix.mode=1;").mode, Some(0o640));
+        assert!(mlst_facts("type=OS.unix=slink:/b; /a").is_link);
+    }
+
+    #[tokio::test]
+    async fn an_upload_that_breaks_off_leaves_the_old_file() {
+        let (result, files, _, _) = replaced(Rules { cuts_uploads: true, ..Rules::default() }, Some(0o644)).await;
+        result.unwrap_err();
+        assert!(files.lock().unwrap()["/site/a.txt"] == b"old", "the old file is gone");
+        assert_eq!(names(&files), ["/site/a.txt"], "the part that came is not left behind");
+    }
+
+    #[tokio::test]
+    async fn an_upload_takes_the_place_and_the_mode_of_the_old_file() {
+        for rules in [
+            Rules::default(),
+            Rules { keeps_taken_names: true, ..Rules::default() },
+            Rules { refuses_renames: true, ..Rules::default() },
+            Rules { refuses_new_files: true, ..Rules::default() },
+            Rules { refuses_chmod: true, ..Rules::default() },
+        ] {
+            let (result, files, modes, _) = replaced(rules, Some(0o600)).await;
+            result.unwrap();
+            assert_eq!(files.lock().unwrap()["/site/a.txt"].len(), 300_000);
+            assert_eq!(names(&files), ["/site/a.txt"]);
+            assert_eq!(modes.lock().unwrap()["/site/a.txt"], Some(0o600));
+        }
+        let (result, files, ..) = replaced(Rules { refuses_stat: true, ..Rules::default() }, Some(0o644)).await;
+        result.unwrap();
+        assert_eq!((names(&files).len(), files.lock().unwrap()["/site/a.txt"].len()), (1, 300_000));
+    }
+
+    #[tokio::test]
+    async fn an_upload_to_a_link_goes_to_what_it_names() {
+        for hides_links in [false, true] {
+            let (result, files, modes, commands) = replaced(Rules { hides_links, ..Rules::default() }, None).await;
+            result.unwrap();
+            assert_eq!(files.lock().unwrap()["/site/a.txt"].len(), 300_000);
+            assert_eq!(modes.lock().unwrap()["/site/a.txt"], None, "still a link");
+            assert!(!commands.lock().unwrap().iter().any(|c| c.starts_with("RN")));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_upload_never_takes_the_place_of_a_folder() {
+        for entries in [&["", "x", "y"][..], &[""], &["", "x"]] {
+            for is_link in [false, true] {
+                for locks_folder in [false, true] {
+                    let files: Files = Arc::default();
+                    let inside = entries.iter().map(|name| (format!("/site/a.txt/{name}"), b"kept".to_vec()));
+                    files.lock().unwrap().extend([("/site/".to_owned(), Vec::new())].into_iter().chain(inside));
+                    if is_link {
+                        files.lock().unwrap().insert("/site/a.txt".into(), Vec::new());
+                    }
+                    let before = files.lock().unwrap().clone();
+                    let (fs, modes, _) = serve(files.clone(), Rules { locks_folder, ..Rules::default() }).await;
+                    if is_link {
+                        modes.lock().unwrap().insert("/site/a.txt".into(), None);
+                    }
+                    let error = fs.write("/site/a.txt", b"new", None).await.unwrap_err();
+                    assert!(*files.lock().unwrap() == before, "{entries:?} {is_link} {locks_folder}: {files:?}");
+                    if !locks_folder {
+                        assert_eq!(error.message, "/site/a.txt is a folder");
+                        assert_eq!(error.kind, ErrorKind::InvalidInput);
+                    }
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_refuses_renames_is_asked_once() {
+        let files: Files = Arc::default();
+        files.lock().unwrap().insert("/a.txt".into(), b"old".to_vec());
+        let (fs, _, commands) = serve(files.clone(), Rules { refuses_renames: true, ..Rules::default() }).await;
+        for name in ["/a.txt", "/b.txt", "/c.txt"] {
+            fs.write(name, b"new", None).await.unwrap();
+        }
+        assert_eq!(names(&files), ["/a.txt", "/b.txt", "/c.txt"]);
+        let uploads = commands.lock().unwrap().iter().filter(|c| c.starts_with("STOR")).count();
+        assert_eq!(uploads, 4, "the first one twice, then each once");
+    }
+
+    #[tokio::test]
+    async fn a_download_replaces_the_local_file_only_when_it_is_complete() {
+        let files: Files = Arc::default();
+        files.lock().unwrap().extend([("/cut.bin".into(), vec![b'n'; 4000]), ("/whole.bin".into(), vec![b'n'; 4000])]);
+        let fs = file_server(files).await;
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local.bin");
+        std::fs::write(&local, "old").unwrap();
+        fs.download("/cut.bin", &local).await.unwrap_err();
+        assert_eq!(std::fs::read(&local).unwrap(), b"old");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1, "the part that came is not left behind");
+        // The connection is in step with the server again.
+        fs.download("/whole.bin", &local).await.unwrap();
+        assert_eq!(std::fs::read(&local).unwrap(), vec![b'n'; 4000]);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_new_upload_never_replaces_a_file_and_leaves_no_part_when_cancelled() {
+        let files: Files = Arc::default();
+        files.lock().unwrap().insert("/taken.txt".into(), b"theirs".to_vec());
+        let fs = file_server(files.clone()).await;
+        let dir = tempfile::tempdir().unwrap();
+        let local = dir.path().join("local.txt");
+        std::fs::write(&local, "mine").unwrap();
+        let cancel = CancellationToken::new();
+        let taken = fs.upload_new(&local, "/taken.txt", &cancel).await.unwrap_err();
+        assert_eq!(taken.kind, ErrorKind::AlreadyExists);
+
+        fs.upload_new(&local, "/a/b/new.txt", &cancel).await.unwrap();
+        cancel.cancel();
+        let cancelled = fs.upload_new(&local, "/a/cancelled.txt", &cancel).await.unwrap_err();
+        assert_eq!(cancelled.kind, ErrorKind::Cancelled);
+        // Asked over the same connection, so the server is done with the upload.
+        assert!(fs.stat("/a/cancelled.txt").await.unwrap().is_none());
+        let left = files.lock().unwrap().clone();
+        assert_eq!(left.keys().collect::<Vec<_>>(), ["/a/", "/a/b/", "/a/b/new.txt", "/taken.txt"]);
+        assert_eq!((left["/taken.txt"].as_slice(), left["/a/b/new.txt"].as_slice()), (&b"theirs"[..], &b"mine"[..]));
     }
 }

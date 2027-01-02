@@ -12,12 +12,19 @@ import pathlib
 import re
 import sys
 import time
+from urllib.parse import unquote
 
 docs = {}
 asked = {}
 published = set()
+loaded = set()
 held_ontype = {}
 log = open(os.environ["FAKE_LS_LOG"], "a", buffering=1) if os.environ.get("FAKE_LS_LOG") else None
+
+
+def file_of(uri):
+    # On Windows `file:///C:/a.rs`, or `file:///c%3A/a.rs`, is C:/a.rs.
+    return pathlib.Path(unquote(uri[len("file:///" if os.name == "nt" else "file://"):]))
 
 
 def read():
@@ -163,8 +170,11 @@ def handle(req):
             send({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32603, "message": "Index unavailable"}})
         else:
             main = params["files"][0]["oldUri"].rsplit("/", 1)[0] + "/main.fk"
-            reply(req, {"changes": {main: [{"newText": "price", "range": {
-                "start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 16}}}]}})
+            changes = {main: [{"newText": "price", "range": {
+                "start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 16}}}]}
+            if docs.get(moved, "").startswith("mod rename-retry"):
+                changes[moved] = changes[main]
+            reply(req, {"changes": changes})
     elif method == "java-analyzer/classFile":
         reply(req, {"uri": pathlib.Path(os.environ["FAKE_LS_CLASS"]).as_uri()})
     elif method == "java-analyzer/projectClasspath":
@@ -175,7 +185,11 @@ def handle(req):
         if "FAKE_LS_CLASSPATH" in os.environ:
             send({"jsonrpc": "2.0", "method": "$/progress",
                   "params": {"token": "java-analyzer/load", "value": {"kind": "end"}}})
-        publish(d["uri"])
+        # A file opened again is reported late, or (below zero) not at all.
+        delay = float(os.environ.get("FAKE_LS_REOPEN_DELAY", 0)) if d["uri"] in published else 0
+        time.sleep(max(delay, 0))
+        if delay >= 0:
+            publish(d["uri"])
         # `show: <file>` asks the client to show that file of the folder, its second line's word selected,
         # as sourcekit-lsp's Expand Macro does with the expansion.
         m = re.search(r"show: (\S+)", d["text"])
@@ -184,6 +198,10 @@ def handle(req):
             send({"jsonrpc": "2.0", "id": 9002, "method": "window/showDocument", "params": {
                 "uri": shown, "takeFocus": True,
                 "selection": {"start": {"line": 1, "character": 2}, "end": {"line": 1, "character": 7}}}})
+    elif method == "textDocument/didClose" and "FAKE_LS_REOPEN_DELAY" in os.environ:
+        # As real servers do: a closed file has no problems.
+        send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+              "params": {"uri": params["textDocument"]["uri"], "diagnostics": []}})
     elif method == "textDocument/didChange":
         uri = params["textDocument"]["uri"]
         for change in params["contentChanges"]:
@@ -254,6 +272,12 @@ def handle(req):
             reply(held[0], held[1])
     elif method == "textDocument/codeAction":
         uri = params["textDocument"]["uri"]
+        if uri.endswith("/loading.fk") and uri not in loaded:
+            # As rust-analyzer: no actions while it loads, and a refresh once it has.
+            loaded.add(uri)
+            reply(req, None)
+            send({"jsonrpc": "2.0", "id": "loaded", "method": "workspace/inlayHint/refresh", "params": None})
+            return
         bad = [d for d in params.get("context", {}).get("diagnostics", []) if d.get("code") == "E0425"]
         if bad:
             name = re.search(r"`(\w+)`", bad[0]["message"]).group(1)
@@ -308,7 +332,7 @@ def handle(req):
         uri, pos = asked_at["textDocument"]["uri"], asked_at["range"]["start"]
         if "callers" in params["data"]["id"]:
             changes = {}
-            for path in pathlib.Path(uri[len("file://"):]).parent.glob("*.rs"):
+            for path in file_of(uri).parent.glob("*.rs"):
                 text = docs.get(path.as_uri()) or path.read_text()
                 new = re.sub(r"next\((\w)\)", r"\1 + 1", re.sub(r"fn next.*", "", text))
                 whole = {"start": {"line": 0, "character": 0}, "end": {"line": text.count("\n"), "character": 0}}

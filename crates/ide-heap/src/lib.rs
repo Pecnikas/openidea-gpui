@@ -1,5 +1,7 @@
 //! HotSpot `.hprof` heap-dump reading and analysis for the debugger's JVM Memory view.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod analysis;
 mod column;
 mod compare;
@@ -7,6 +9,8 @@ mod disk;
 mod dominators;
 mod error;
 mod files;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod graph;
 mod hprof;
 mod ids;

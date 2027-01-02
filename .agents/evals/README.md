@@ -29,8 +29,13 @@ python3 .agents/evals/run.py report
 - Use the same `--model` for all arms. One task has up to three builds in a row: leave the machine alone meanwhile.
 - The agent works unattended. Claude Code runs in `auto` permission mode and without your own settings, Codex in its
   `workspace-write` sandbox with the hooks of this repository trusted.
-- Codex notes the folders of the tasks as trusted in its `config.toml`. It reads your `~/.codex`: take personal instructions out, or set `CODEX_HOME` to a folder with only a login. For its
-  plugin arms, install the plugins there first (`codex plugin marketplace add .`, `codex plugin add superpowers@openidea`).
+- Codex runs with your login and without your `config.toml`, so your plugins and servers are in no arm. Name what you want
+  from it: `--model`, and `--config model_reasoning_effort=high`. On Windows also `--config windows.sandbox=elevated`, or
+  the sandbox you use.
+- Its plugin arms do read your `config.toml`, and note the folders of the tasks as trusted there. Set `CODEX_HOME` to a
+  folder with only a login, and install the plugins there first (`codex plugin marketplace add .`,
+  `codex plugin add superpowers@openidea`).
+- On Windows run it from Git Bash, which has `perl`, and keep the path of `--work` short.
 - The old commits take SQLx from the address in their own `Cargo.lock`; `verify` needs the network for that.
 
 All six tasks, three arms, three runs are 54 runs for each agent. In a trial of Claude Code on a cloud machine with 4 CPUs the

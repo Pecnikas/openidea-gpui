@@ -94,7 +94,7 @@ impl AgentSecrets {
                 Ok(Kept::Store)
             }
             Err(e) => {
-                tracing::warn!("agent settings: {key} is kept in {}: {}", self.local.display(), e.message);
+                tracing::warn!("agent settings: {key} is kept in the file ({}): {}", self.local.display(), e.message);
                 if !in_local {
                     self.edit_local(|local| local.insert(key.to_owned(), value.to_owned()).as_deref() != Some(value))?;
                 }
@@ -112,7 +112,7 @@ impl AgentSecrets {
         values.remove(key);
         self.store.delete(key);
         if let Err(e) = self.edit_local(|local| local.remove(key).is_some()) {
-            tracing::warn!("agent settings: could not forget {key}: {}", e.message);
+            tracing::warn!("agent settings: could not forget a value ({key}): {}", e.message);
         }
     }
 
@@ -137,7 +137,7 @@ impl AgentSecrets {
     fn read_local(&self) -> BTreeMap<String, String> {
         match std::fs::read(&self.local) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                tracing::warn!("agent settings: {}: {e}", self.local.display());
+                tracing::warn!("agent settings: file ({}): {e}", self.local.display());
                 BTreeMap::new()
             }),
             Err(_) => BTreeMap::new(),
@@ -150,6 +150,7 @@ impl AgentSecrets {
         if !edit(&mut local) {
             return Ok(());
         }
+        ide_core::user_file::keep_damaged::<BTreeMap<String, String>>(&self.local)?;
         if local.is_empty() {
             return match std::fs::remove_file(&self.local) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
@@ -220,6 +221,23 @@ mod tests {
         assert_eq!(secrets.keys("mcp/user/"), ["mcp/user/a/env/TOKEN"]);
         secrets.delete("mcp/user/a/env/TOKEN");
         assert_eq!(secrets.get("mcp/user/a/env/TOKEN"), None);
+    }
+
+    #[test]
+    fn a_damaged_file_of_local_values_is_kept_beside_the_new_one() {
+        let tmp = tempfile::tempdir().unwrap();
+        let local = tmp.path().join("agent-secrets.local.json");
+        std::fs::write(&local, "{\"mcp/user/b/env/TOKEN\": \"value-1").unwrap();
+        let store = SecretFile::with_vault(
+            tmp.path().join("agent-secrets.json"),
+            |v| serde_json::from_value(v).ok(),
+            Arc::new(NoStore),
+        );
+        let secrets = AgentSecrets::with_store(store, local.clone());
+        secrets.set("mcp/user/a/env/TOKEN", "value-2").unwrap();
+        assert_eq!(secrets.get("mcp/user/a/env/TOKEN").as_deref(), Some("value-2"));
+        let kept = std::fs::read_to_string(tmp.path().join("agent-secrets.local.json.damaged")).unwrap();
+        assert!(kept.ends_with("value-1"));
     }
 
     #[test]
