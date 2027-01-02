@@ -23,8 +23,8 @@ impl Module {
     }
 
     /// The files that can declare the module: the crate roots, or the file of the module around it. None for a
-    /// file that is a crate root or that no module is around.
-    pub fn parents(&self, project: &Path) -> Result<Vec<PathBuf>, String> {
+    /// file that is a crate root or that no module is around. `is_file` asks the project's machine.
+    pub fn parents(&self, project: &Path, is_file: impl Fn(&Path) -> bool) -> Result<Vec<PathBuf>, String> {
         let dir = &self.dir;
         let is_crate = dir.file_name().is_some_and(|n| n == "src") || dir == project;
         let files = if is_crate {
@@ -37,11 +37,11 @@ impl Module {
         }
         let flat = dir.join(format!("{}.rs", self.name));
         let other = if self.path == flat { dir.join(&self.name).join("mod.rs") } else { flat };
-        if other.is_file() {
+        if is_file(&other) {
             let other = other.display().to_string();
             return Err(crate::app::locale::message("Rust module already exists at {path}", "path", &other));
         }
-        let found: Vec<_> = files.into_iter().filter(|f| f.is_file()).collect();
+        let found: Vec<_> = files.into_iter().filter(|f| is_file(f)).collect();
         let mut chars = self.name.chars();
         let valid = chars.next().is_some_and(|c| c.is_alphabetic() || c == '_')
             && chars.all(|c| c.is_alphanumeric() || c == '_')
@@ -122,7 +122,7 @@ mod tests {
         let parents = |files: &[(&str, &str)], folder: &str, name: &str, own: bool| {
             let dir = project(files);
             let module = Module::new(dir.path().join(folder), name.into(), own);
-            module.parents(dir.path()).map(|found| {
+            module.parents(dir.path(), Path::is_file).map(|found| {
                 let rel = |p: PathBuf| p.strip_prefix(dir.path()).unwrap().to_string_lossy().replace('\\', "/");
                 found.into_iter().map(rel).collect::<Vec<_>>()
             })

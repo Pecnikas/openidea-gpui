@@ -620,9 +620,10 @@ fn the_irb_console_runs_on_the_bundle_takes_a_selection_and_restarts(cx: &mut Te
     assert!(focused.ends_with("sample.rb"));
 
     // Restart: a new IRB, which has not loaded the library yet.
-    let root = rig.project();
+    let (root, backend) = (rig.project(), rig.ws.read_with(&rig.cx, |w, _| w.backend().clone()));
     rig.cx.update(|_, cx| {
-        run.update(cx, |r, cx| r.kill_and_restart(ide_gpui::lang::ruby::irb::console_config(&root), cx))
+        let config = ide_gpui::lang::ruby::irb::console_config(&root, |path| backend.entry_kind(path));
+        run.update(cx, |r, cx| r.kill_and_restart(config, cx))
     });
     let (tab, second) = console_ready(&mut rig, Some(first));
     assert_ne!(first, second);

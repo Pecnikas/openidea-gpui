@@ -244,7 +244,7 @@ impl Tree {
             let own_folder = k.label == nf::RUST_MOD_FOLDER;
             let around = if own_folder { target_dir.parent().unwrap_or(&dir) } else { &target_dir };
             let module = crate::lang::rust::rustmodule::Module::new(around.to_path_buf(), name.clone(), own_folder);
-            match module.parents(self.root.as_deref().unwrap_or(&dir)) {
+            match module.parents(self.root.as_deref().unwrap_or(&dir), |file| self.backend.is_file(file)) {
                 Err(message) => return self.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx)),
                 Ok(parents) if parents.is_empty() => {}
                 Ok(mut parents) if parents.len() == 1 => {

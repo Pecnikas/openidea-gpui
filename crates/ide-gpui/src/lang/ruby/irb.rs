@@ -7,6 +7,7 @@ use crate::shell::workspace::{ToolId, Workspace};
 use gpui_kit::*;
 use ide_run::RunConfig;
 use ide_text::{line_end, line_start};
+use ide_vfs::EntryKind;
 use std::path::Path;
 
 actions!(irb, [RunIrbConsole, ExecuteSelectionInIrbConsole]);
@@ -14,13 +15,15 @@ actions!(irb, [RunIrbConsole, ExecuteSelectionInIrbConsole]);
 /// The id of the console's run configuration, which is never saved.
 pub const CONFIG_ID: &str = "irb-console";
 
-pub fn console_config(root: &Path) -> RunConfig {
-    let bundled = root.join("Gemfile").is_file() || root.join("gems.rb").is_file();
-    let (name, command, args): (&str, &str, Vec<String>) = if root.join("bin/rails").is_file() {
+/// `kind` says what a path is on the project's machine.
+pub fn console_config(root: &Path, kind: impl Fn(&Path) -> Option<EntryKind>) -> RunConfig {
+    let is_file = |name: &str| kind(&root.join(name)) == Some(EntryKind::File);
+    let bundled = is_file("Gemfile") || is_file("gems.rb");
+    let (name, command, args): (&str, &str, Vec<String>) = if is_file("bin/rails") {
         ("Rails Console", "ruby", vec!["bin/rails".into(), "console".into()])
     } else {
         let mut args: Vec<String> = Vec::new();
-        if root.join("lib").is_dir() {
+        if kind(&root.join("lib")) == Some(EntryKind::Dir) {
             args.push("-Ilib".into());
         }
         if bundled {
@@ -51,7 +54,7 @@ pub fn console_config(root: &Path) -> RunConfig {
 /// Shows the running console, or starts one.
 pub fn open(ws: &mut Workspace, cx: &mut Context<Workspace>) {
     let Some(root) = ws.project().map(|p| p.root.clone()) else { return };
-    show_or_start(ws, console_config(&root), cx);
+    show_or_start(ws, console_config(&root, |path| ws.backend().entry_kind(path)), cx);
 }
 
 /// Shows the running console of `config`, or starts one.
@@ -71,11 +74,11 @@ pub fn show_or_start(ws: &mut Workspace, config: RunConfig, cx: &mut Context<Wor
 /// Starts the console again (a new IRB) when it runs, as a change of the project Ruby asks.
 pub fn restart_if_running(ws: &mut Workspace, cx: &mut Context<Workspace>) {
     let Some(root) = ws.project().map(|p| p.root.clone()) else { return };
-    let run = ws.run_bar().read(cx).run().clone();
+    let (run, backend) = (ws.run_bar().read(cx).run().clone(), ws.backend().clone());
     cx.defer(move |cx| {
         run.update(cx, |r, cx| {
             if r.is_running(CONFIG_ID) {
-                r.kill_and_restart(console_config(&root), cx);
+                r.kill_and_restart(console_config(&root, |path| backend.entry_kind(path)), cx);
             }
         })
     });
@@ -110,7 +113,8 @@ pub fn editor_code(ws: &Workspace, language: &str, cx: &App) -> Option<String> {
 pub fn execute_selection(ws: &mut Workspace, cx: &mut Context<Workspace>) {
     let Some(code) = editor_code(ws, "ruby", cx) else { return };
     let Some(root) = ws.project().map(|p| p.root.clone()) else { return };
-    send(ws, console_config(&root), code, false, cx);
+    let config = console_config(&root, |path| ws.backend().entry_kind(path));
+    send(ws, config, code, false, cx);
 }
 
 /// Sends `code` to the console of `config`, starting it first when it is not running. `paste`: the console is ready
@@ -124,8 +128,15 @@ pub fn send(ws: &mut Workspace, config: RunConfig, code: String, paste: bool, cx
 
 #[cfg(test)]
 mod tests {
-    use super::{code_at_caret, console_config};
+    use super::{EntryKind, code_at_caret};
     use core::prelude::v1::test;
+
+    fn console_config(root: &std::path::Path) -> ide_run::RunConfig {
+        super::console_config(root, |path| {
+            let meta = std::fs::metadata(path).ok()?;
+            Some(if meta.is_dir() { EntryKind::Dir } else { EntryKind::File })
+        })
+    }
 
     #[test]
     fn the_selection_or_the_caret_line_is_sent() {

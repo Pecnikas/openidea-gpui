@@ -447,10 +447,10 @@ impl Workspace {
                         if this.remote.is_none() && crate::backend::is_gradle(&root) {
                             this.pinned.insert(ToolId::Gradle);
                         }
-                        if root.join("pom.xml").is_file() {
+                        if this.backend.is_file(&root.join("pom.xml")) {
                             this.pinned.insert(ToolId::Maven);
                         }
-                        if root.join("build.sbt").is_file() {
+                        if this.backend.is_file(&root.join("build.sbt")) {
                             this.pinned.insert(ToolId::Sbt);
                         }
                         this.gradle.update(cx, |g, cx| g.project_opened(root.clone(), cx));

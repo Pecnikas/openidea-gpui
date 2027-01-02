@@ -153,7 +153,8 @@ impl Run {
                 if args.is_empty() {
                     Err("The build tool project is unavailable or the command line is empty".to_owned())
                 } else {
-                    let program = before_launch_program(&dir, kind, cfg!(windows));
+                    let windows = cfg!(windows) && !self.backend.is_remote();
+                    let program = before_launch_program(&dir, kind, windows, |path| self.backend.exists(path));
                     Ok(step_config(&config, &label, &program, args, Some(dir.into())))
                 }
             }
@@ -344,10 +345,10 @@ pub(crate) fn is_local_dotnet(config: &RunConfig) -> bool {
 
 /// The program of a Maven or Gradle step: the build's wrapper as `./mvnw` / `./gradlew` in `dir` (the
 /// start maps it to the `.cmd` / `.bat` on Windows, so a WSL, SSH or container target gets the script),
-/// else the tool on PATH.
-pub(super) fn before_launch_program(dir: &Path, kind: &str, windows: bool) -> String {
+/// else the tool on PATH. `exists` asks the project's machine, and `windows` says what that is.
+pub(super) fn before_launch_program(dir: &Path, kind: &str, windows: bool, exists: impl Fn(&Path) -> bool) -> String {
     let name = if kind == "maven" { "mvnw" } else { "gradlew" };
-    if dir.join(ide_core::process::wrapper_file(name, windows)).exists() {
+    if exists(&dir.join(ide_core::process::wrapper_file(name, windows))) {
         format!("./{name}")
     } else {
         kind.replace("maven", "mvn")
