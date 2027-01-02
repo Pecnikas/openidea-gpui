@@ -464,6 +464,7 @@ fn a_comment_stands_beneath_its_line_and_one_is_written_at_the_caret(cx: &mut Te
                 body: "Why?".into(),
                 created_at: "2026-01-01T00:00:00Z".into(),
             }],
+            whole_file: false,
             can_reply: true,
             can_resolve: false,
             can_edit: false,

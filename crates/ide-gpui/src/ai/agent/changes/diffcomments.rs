@@ -107,6 +107,7 @@ impl AgentPanel {
                 body: c.body.clone(),
                 created_at: String::new(),
             }],
+            whole_file: false,
             can_reply: false,
             can_resolve: false,
             can_edit: true,

@@ -195,6 +195,14 @@ pub fn list_args(q: &PrListQuery) -> Vec<String> {
         args.push("@me".into());
     }
     let mut search: Vec<&str> = Vec::new();
+    // GitHub lists by number, and by relevance once there is a search; the latest activity goes first here.
+    if !q.search.split_whitespace().any(|word| word.starts_with("sort:")) {
+        search.push("sort:updated-desc");
+    }
+    if q.state == PrStateFilter::Closed {
+        // `gh` counts the merged ones in.
+        search.push("is:unmerged");
+    }
     if q.review_requested {
         search.push("review-requested:@me");
     }

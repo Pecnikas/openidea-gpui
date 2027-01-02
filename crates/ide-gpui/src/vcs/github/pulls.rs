@@ -90,6 +90,22 @@ pub fn badges(pr: &PullRequestSummary) -> Vec<String> {
     out
 }
 
+/// Why GitHub would refuse to merge now, in words; what it does not know yet it is asked to try. An administrator may
+/// pass over the rules of the branch.
+pub fn merge_blocked(d: &PullRequestDetails, admin: bool) -> Option<&'static str> {
+    if d.summary.is_draft {
+        return Some("This pull request is a draft: mark it as ready to merge it.");
+    }
+    if d.mergeable == "CONFLICTING" {
+        return Some("It has conflicts with the base branch, which have to be resolved first.");
+    }
+    match d.merge_state_status.as_str() {
+        "BLOCKED" if !admin => Some("The rules of the base branch block the merge: a review or a check is missing."),
+        "BEHIND" if !admin => Some("The branch is behind the base branch and has to be updated first."),
+        _ => None,
+    }
+}
+
 fn check_icon(status: CheckStatus) -> &'static str {
     match status {
         CheckStatus::Success => "success",
@@ -201,6 +217,14 @@ impl PullRequestsPanel {
     pub fn repo(&self) -> Option<&GhRepo> {
         match &self.availability {
             Some(GhAvailability::Ready { repo, .. }) => Some(repo),
+            _ => None,
+        }
+    }
+
+    /// The signed-in user.
+    fn login(&self) -> Option<&str> {
+        match &self.availability {
+            Some(GhAvailability::Ready { login, .. }) => login.as_deref(),
             _ => None,
         }
     }
@@ -352,8 +376,9 @@ impl PullRequestsPanel {
         self.selected = None;
         self.details = None;
         self.comments.clear();
-        self.comments_error = None;
-        self.notice = None;
+        (self.comments_error, self.error, self.notice) = (None, None, None);
+        // What is still being read is dropped when it comes.
+        self.details_loading = false;
         cx.notify();
     }
 
@@ -378,7 +403,7 @@ impl PullRequestsPanel {
     /// Reads the shown pull request again (and its comments, handing the threads to its open diffs).
     pub fn reload(&mut self, cx: &mut Context<Self>) {
         let Some(number) = self.selected else { return };
-        self.details_loading = true;
+        (self.details_loading, self.error) = (true, None);
         let repo = self.repo().map(|r| r.name_with_owner.clone());
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let details = ops::github::gh_pr_view(&host, &w, None, number).await?;
@@ -417,15 +442,14 @@ impl PullRequestsPanel {
     }
 
     fn hand_threads(&mut self, cx: &mut Context<Self>) {
-        let threads = self.threads();
+        let (Some(number), repo) = (self.selected, self.shown_repo.clone().unwrap_or_default()) else { return };
+        self.hand_threads_of(&repo, number, self.threads(), cx);
+    }
+
+    /// Gives the open diffs of pull request `number` its threads, whatever this window shows now.
+    fn hand_threads_of(&mut self, repo: &str, number: u32, threads: Vec<ReviewThread>, cx: &mut Context<Self>) {
         self.diffs.retain(|(_, _, d)| d.upgrade().is_some());
-        let repo = self.shown_repo.clone().unwrap_or_default();
-        for tab in self
-            .diffs
-            .iter()
-            .filter(|(r, n, _)| *r == repo && Some(*n) == self.selected)
-            .filter_map(|(_, _, d)| d.upgrade())
-        {
+        for tab in self.diffs.iter().filter(|(r, n, _)| r == repo && *n == number).filter_map(|(_, _, d)| d.upgrade()) {
             tab.update(cx, |t, cx| t.set_review_threads(threads.clone(), cx));
         }
     }
@@ -707,13 +731,16 @@ impl PullRequestsPanel {
                 ReviewPost::Reply { to, body } => {
                     (format!("repos/{repo}/pulls/{number}/comments/{to}/replies"), serde_json::json!({ "body": body }))
                 }
-                ReviewPost::New { path, line, side, body, .. } => (
-                    format!("repos/{repo}/pulls/{number}/comments"),
-                    serde_json::json!({
-                        "body": body, "commit_id": head, "path": path, "line": line,
-                        "side": if side == DiffSide::Original { "LEFT" } else { "RIGHT" },
-                    }),
-                ),
+                ReviewPost::New { path, start, line, side, body } => {
+                    let side = if side == DiffSide::Original { "LEFT" } else { "RIGHT" };
+                    let mut comment = serde_json::json!({
+                        "body": body, "commit_id": head, "path": path, "line": line, "side": side,
+                    });
+                    if start < line {
+                        (comment["start_line"], comment["start_side"]) = (start.into(), side.into());
+                    }
+                    (format!("repos/{repo}/pulls/{number}/comments"), comment)
+                }
             };
             let task = backend.call_trusted(cx, move |host, w| async move {
                 let request = GhApiRequest {
@@ -726,13 +753,13 @@ impl PullRequestsPanel {
                 ops::github::gh_api(&host, &w, None, request).await?;
                 ops::github::gh_pr_review_comments(&host, &w, None, number).await
             });
-            let me = me.clone();
+            let (me, repo) = (me.clone(), repo.clone());
             cx.spawn(async move |cx| {
                 let comments = task.await?;
                 me.update(cx, |this, cx| {
-                    if this.selected == Some(number) {
+                    this.hand_threads_of(&repo, number, threads_of(&comments), cx);
+                    if this.selected == Some(number) && this.shown_repo.as_deref() == Some(&*repo) {
                         this.comments = comments;
-                        this.hand_threads(cx);
                         cx.notify();
                     }
                 })
@@ -948,6 +975,13 @@ impl PullRequestsPanel {
                         .flex_row()
                         .gap_1()
                         .child(div().flex_1().min_w_0().truncate().child(pr.title.clone()))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("gh-pr-updated-{number}"))
+                                .flex_none()
+                                .text_color(p.fg_muted)
+                                .child(crate::vcs::gitlab::ago(Some(&pr.updated_at))),
+                        )
                         .child(div().flex_none().text_color(p.fg_muted).child(format!("#{number}"))),
                 )
                 .child(
@@ -975,10 +1009,42 @@ impl PullRequestsPanel {
             .child(div().id("gh-prs-list").flex_1().min_h_0().overflow_y_scroll().children(rows).children(empty))
     }
 
+    /// A pull request that is being read, or could not be: the list is a step back, and the reading can be tried again.
+    fn render_unread(&self, p: &theme::Palette, cx: &mut Context<Self>) -> Div {
+        let back = crate::edit::find::icon_button("gh-pr-back", "chevron-left", "Back to the list".into(), false, cx)
+            .on_click(cx.listener(|this, _, _, cx| this.back(cx)));
+        let title = self.selected.map(|n| format!("#{n}")).unwrap_or_default();
+        let retry = tagged(
+            "gh-pr-retry",
+            Button::new("gh-pr-retry").small().label("Retry").on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
+        );
+        div()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
+                    .child(div().debug_selector(|| "gh-pr-back".into()).child(back))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(title)),
+            )
+            .child(match self.details_loading {
+                true => div().text_color(p.fg_muted).child("Loading\u{2026}"),
+                false => div().flex().flex_row().child(retry),
+            })
+    }
+
     fn render_details(&self, d: &PullRequestDetails, p: &theme::Palette, cx: &mut Context<Self>) -> Stateful<Div> {
         let s = &d.summary;
         let busy = self.busy.is_some();
         let open = s.state == PrState::Open;
+        let blocked = merge_blocked(d, self.repo().is_some_and(|r| r.viewer_permission == "ADMIN"));
+        // GitHub takes no approval and no request for changes from the author.
+        let own = self.login().is_some_and(|login| login.eq_ignore_ascii_case(&s.author));
         let merges = self.repo().map(|r| MergeMethod::ALL.into_iter().filter(|m| m.allowed(r)).collect::<Vec<_>>());
         let header = div()
             .flex()
@@ -1025,14 +1091,14 @@ impl PullRequestsPanel {
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| this.checkout(cx))),
             ))
-            .when(open, |el| {
+            .when(open && blocked.is_none(), |el| {
                 el.children(merges.unwrap_or_default().into_iter().map(|m| {
                     tagged(
                         format!("gh-pr-merge-{}", m.api()),
                         Button::new(SharedString::from(format!("gh-pr-merge-{}", m.api())))
                             .small()
                             .label(m.label())
-                            .disabled(busy || d.mergeable == "CONFLICTING")
+                            .disabled(busy)
                             .on_click(cx.listener(move |this, _, window, cx| this.merge(m, window, cx))),
                     )
                 }))
@@ -1048,27 +1114,26 @@ impl PullRequestsPanel {
                     .flex_row()
                     .flex_wrap()
                     .gap_1()
-                    .child(tagged(
-                        "gh-pr-approve",
-                        Button::new("gh-pr-approve")
-                            .small()
-                            .primary()
-                            .label("Approve")
-                            .disabled(busy || !open)
-                            .on_click(
+                    .children((open && !own).then(|| {
+                        tagged(
+                            "gh-pr-approve",
+                            Button::new("gh-pr-approve").small().primary().label("Approve").disabled(busy).on_click(
                                 cx.listener(|this, _, window, cx| this.submit_review(ReviewEvent::Approve, window, cx)),
                             ),
-                    ))
-                    .child(tagged(
-                        "gh-pr-request-changes",
-                        Button::new("gh-pr-request-changes")
-                            .small()
-                            .label("Request Changes")
-                            .disabled(busy || !open)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.submit_review(ReviewEvent::RequestChanges, window, cx)
-                            })),
-                    ))
+                        )
+                    }))
+                    .children((open && !own).then(|| {
+                        tagged(
+                            "gh-pr-request-changes",
+                            Button::new("gh-pr-request-changes")
+                                .small()
+                                .label("Request Changes")
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.submit_review(ReviewEvent::RequestChanges, window, cx)
+                                })),
+                        )
+                    }))
                     .child(tagged(
                         "gh-pr-comment",
                         Button::new("gh-pr-comment").small().label("Comment").disabled(busy).on_click(
@@ -1150,6 +1215,13 @@ impl PullRequestsPanel {
                     .children(s.labels.iter().map(|l| badge(l.name.clone(), p))),
             )
             .child(actions)
+            .children(blocked.filter(|_| open).map(|why| {
+                div()
+                    .debug_selector(|| "gh-pr-merge-blocked".into())
+                    .text_size(metrics::fs_small())
+                    .text_color(p.fg_muted)
+                    .child(crate::app::locale::text(why))
+            }))
             .child(section("Review", p))
             .child(review)
             .child(section("Description", p))
@@ -1281,7 +1353,7 @@ impl Render for PullRequestsPanel {
         } else if let Some(details) = self.details.as_ref().filter(|d| Some(d.summary.number) == self.selected) {
             self.render_details(details, &p, cx).into_any_element()
         } else if self.selected.is_some() {
-            div().p_2().text_color(p.fg_muted).child("Loading\u{2026}").into_any_element()
+            self.render_unread(&p, cx).into_any_element()
         } else {
             self.render_list(&p, cx).into_any_element()
         };
