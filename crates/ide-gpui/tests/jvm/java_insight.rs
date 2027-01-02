@@ -251,6 +251,7 @@ fn hovering_a_catalog_accessor_shows_its_coordinates(cx: &mut TestAppContext) {
 #[cfg(unix)]
 #[gpui_kit::test]
 fn completion_in_a_build_script_does_not_wait_for_its_catalog(cx: &mut TestAppContext) {
+    use std::io::Write as _;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -275,7 +276,9 @@ fn completion_in_a_build_script_does_not_wait_for_its_catalog(cx: &mut TestAppCo
             }
             tell.send(asked.load(Ordering::SeqCst)).unwrap();
             // Whoever reads it gets the catalog, also a second time.
-            while std::fs::write(&to, "[libraries]\nktor-client = \"io.ktor:client:2.3.4\"\n").is_ok() {
+            while let Ok(mut pipe) = std::fs::OpenOptions::new().write(true).open(&to) {
+                pipe.write_all(b"[libraries]\nktor-client = \"io.ktor:client:2.3.4\"\n").ok();
+                drop(pipe);
                 std::thread::sleep(Duration::from_millis(50));
             }
         });
