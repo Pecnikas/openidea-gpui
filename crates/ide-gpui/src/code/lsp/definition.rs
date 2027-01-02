@@ -137,6 +137,10 @@ impl Provider {
         let full = text.to_string();
         let row = full[..offset.min(full.len())].matches('\n').count();
         let col = offset - full[..offset.min(full.len())].rfind('\n').map_or(0, |i| i + 1);
+        // The module cache of another machine is not read from here.
+        if self.backend.is_remote() {
+            return None;
+        }
         let cache = match self.backend.host.project(&self.backend.window) {
             Ok(project) => crate::lang::go::golang::project_module_cache(&project.root, &project.settings.effective()),
             Err(_) => crate::lang::go::golang::module_cache(),

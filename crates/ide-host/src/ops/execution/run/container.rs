@@ -44,7 +44,7 @@ pub(super) async fn prepare(
         let container_root = container_root(&endpoint, &root, &target)?;
         let file_env = env_files(&root, &config)?;
         let (service_env, service_ports) = server_context(&data_dir, &root, &target, &config);
-        let name = container_name(&config.id, &unique());
+        let name = container_name(&config.id, &ide_core::container::unique_suffix());
         let debugging = if debug { Some(Debugging::prepare(&data_dir)?) } else { None };
         let note = if debug && node_debug(&config) {
             Some(format!("{NODE_DEBUG_FOLDER}{container_root}"))
@@ -253,7 +253,7 @@ impl PhpContainer {
         volumes: &[(PathBuf, String)],
         args: &[String],
     ) -> IdeResult<(std::process::Command, String)> {
-        let name = container_name("php-tool", &unique());
+        let name = container_name("php-tool", &ide_core::container::unique_suffix());
         let tool = ide_remote::docker::PhpTool {
             docker: &self.docker,
             target: &self.target,
@@ -374,12 +374,4 @@ fn user(root: &Path, target: &RunTarget) -> Option<(u32, u32)> {
     }
     let _ = (root, target);
     None
-}
-
-/// Distinguishes runs of the same configuration.
-fn unique() -> String {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static COUNT: AtomicU32 = AtomicU32::new(0);
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    format!("{:x}-{}", secs & 0xff_ffff, COUNT.fetch_add(1, Ordering::Relaxed))
 }

@@ -15,14 +15,11 @@ const ALLOWED: &[(&str, &str, &str)] = &[
     ("backend.rs", "lang::jvm", "stops the Gradle daemons this app started when it quits"),
     ("backend.rs", "lang::mobile", "closes the Android attach sessions when it quits"),
     ("backend.rs", "plugins::start_host", "starts the plugin host every window shares"),
-    ("ui/chooser.rs", "navigate::quick", "the list's own actions (up, down, close, tick) are declared by quick open"),
-    ("ui/ctxpop.rs", "shell::ctxmenu", "key_names and keystroke_label, how a shortcut is spelled on this system"),
+    ("ui/ctxpop.rs", "shell::ctxmenu", "keystroke_label, which asks the keymap settings how a shortcut is shown"),
     ("ui/dialog.rs", "shell::workspace", "the CloseTab action closes a dialog as Escape does"),
     ("ui/gfx.rs", "shell::workspace", "the quiet-window timers are methods over Context<Workspace>"),
     ("ui/prompt.rs", "config::settings", "buttons_top, where the Settings window has its buttons"),
-    ("ui/theme.rs", "shell::ctxmenu", "key_names for the shortcut in a tooltip"),
     ("ui/theme.rs", "shell::viewopts", "code_size, the code font size with the editor zoom"),
-    ("ui/theme.rs", "shell::workspace", "the id of the notice that a setting could not be saved"),
 ];
 
 /// The parts of `src` that form the base: a file, or a folder with the module file beside it.
