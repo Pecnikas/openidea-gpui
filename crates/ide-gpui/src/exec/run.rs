@@ -310,6 +310,8 @@ struct Job {
     console: Option<Rc<RefCell<Pending>>>,
     /// The folder a Rust Single File launch compiles into: it goes with the launch to its tab or debug session.
     rundir: Option<runtypes::RunDir>,
+    /// The configuration has the options that the project's machine gives a Cargo run.
+    has_cargo_options: bool,
     /// The plugin's device this launch runs on, once it is ready.
     device: Option<devices::Chosen>,
     /// Run with Coverage of a JVM application: gets the report its agent writes, planned on the resolved launch.
@@ -1585,6 +1587,9 @@ impl Run {
         if config.kind == "node-attach" {
             job.debug = true;
         }
+        if self.backend.is_remote() && !job.has_cargo_options && crate::exec::targets::takes_cargo_options(&config) {
+            return self.start_with_cargo_options(config, job, cx);
+        }
         // A gutter run follows the project's Rust test runner.
         let config = if config.id.starts_with("gutter:") {
             let nextest = crate::exec::targets::nextest(&self.backend.host, &self.backend.window);
@@ -1640,6 +1645,37 @@ impl Run {
         let run = cx.entity();
         editors
             .update(cx, |e, cx| e.save_all_then(move |_, cx| run.update(cx, |r, cx| r.steps(config, 0, job, cx)), cx));
+    }
+
+    /// [`Self::start_job`] of a Cargo run in a project on another machine, with the options that machine has for it.
+    fn start_with_cargo_options(&mut self, config: RunConfig, mut job: Job, cx: &mut Context<Self>) {
+        let options =
+            self.backend.call_trusted(cx, |host, w| async move { ops::cargo::cargo_run_options(&host, &w).await });
+        cx.spawn(async move |this, cx| {
+            let options = options.await;
+            this.update(cx, |this, cx| {
+                let options = match options {
+                    Ok(options) => options,
+                    Err(e) => {
+                        this.tell(e.message.clone(), cx);
+                        return job.fail(this, e.message, cx);
+                    }
+                };
+                let with_options = |config: RunConfig| {
+                    let nextest = options.nextest && config.id.starts_with("gutter:");
+                    let config = crate::exec::targets::with_rust_test_runner(config, nextest);
+                    crate::exec::targets::with_run_options(config, &options)
+                };
+                job.has_cargo_options = true;
+                job.cargo_rerun = job.cargo_rerun.take().map(|rerun| {
+                    let doctests = rerun.doctests.clone().map(with_options);
+                    Rc::new(CargoRerun { original: rerun.original.clone(), doctests })
+                });
+                this.start_job(with_options(config), job, cx)
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// The `rustc` of the project's Rust toolchain, else the one on the search path.
@@ -1818,14 +1854,14 @@ mod tests {
     #[test]
     fn a_before_launch_step_starts_the_wrapper_as_a_relative_posix_path() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(before_launch_program(dir.path(), "maven", true), "mvn");
-        assert_eq!(before_launch_program(dir.path(), "gradle", false), "gradle");
+        assert_eq!(before_launch_program(dir.path(), "maven", true, Path::exists), "mvn");
+        assert_eq!(before_launch_program(dir.path(), "gradle", false, Path::exists), "gradle");
         std::fs::write(dir.path().join("mvnw.cmd"), "").unwrap();
         std::fs::write(dir.path().join("gradlew"), "").unwrap();
-        assert_eq!(before_launch_program(dir.path(), "maven", true), "./mvnw");
-        assert_eq!(before_launch_program(dir.path(), "maven", false), "mvn");
-        assert_eq!(before_launch_program(dir.path(), "gradle", false), "./gradlew");
-        assert_eq!(before_launch_program(dir.path(), "gradle", true), "gradle");
+        assert_eq!(before_launch_program(dir.path(), "maven", true, Path::exists), "./mvnw");
+        assert_eq!(before_launch_program(dir.path(), "maven", false, Path::exists), "mvn");
+        assert_eq!(before_launch_program(dir.path(), "gradle", false, Path::exists), "./gradlew");
+        assert_eq!(before_launch_program(dir.path(), "gradle", true, Path::exists), "gradle");
     }
 
     #[test]

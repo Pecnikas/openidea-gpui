@@ -388,6 +388,29 @@ pub fn rustc(root: &Path, settings: &Settings) -> Option<PathBuf> {
     tool(root, settings, "rustc")
 }
 
+/// The package of the project's root `Cargo.toml`, `None` for a virtual manifest (or no Cargo project).
+pub fn root_package(root: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
+    let manifest: toml::Value = toml::from_str(&text).ok()?;
+    Some(manifest.get("package")?.get("name")?.as_str()?.to_owned())
+}
+
+/// The packages a cargo command without `-p` or `--workspace` selects in the project at `root`: the workspace's
+/// `default-members`, else the root package; none for a virtual workspace, which selects every member.
+pub fn default_packages(root: &Path) -> Vec<String> {
+    let manifest: Option<toml::Value> =
+        std::fs::read_to_string(root.join("Cargo.toml")).ok().and_then(|t| toml::from_str(&t).ok());
+    let members = manifest.as_ref().and_then(|m| m.get("workspace")?.get("default-members")?.as_array().cloned());
+    match members {
+        Some(members) => {
+            let members: Vec<String> = members.iter().filter_map(|m| m.as_str().map(str::to_owned)).collect();
+            let dirs = ide_core::project_roots::expand_members(root, &members, "Cargo.toml");
+            dirs.iter().filter_map(|dir| root_package(dir)).collect()
+        }
+        None => root_package(root).into_iter().collect(),
+    }
+}
+
 fn tool(root: &Path, settings: &Settings, name: &str) -> Option<PathBuf> {
     let bin = crate::apply::rust_bin(root, settings).map(|(b, _)| b);
     bin.map(|b| b.join(exe(name))).filter(|p| p.is_file()).or_else(|| crate::exec::which(name))
@@ -711,5 +734,32 @@ mod tests {
         let star = CargoDependency { name: "x".into(), req: "*".into(), ..Default::default() };
         let plan = plan_of(vec![member("a", None, vec![star])]);
         assert_eq!(texts(&plan.steps[0], FindingLevel::Blocker).len(), 1);
+    }
+
+    #[test]
+    fn a_workspace_s_default_members_are_its_default_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |rel: &str, text: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"crates/*\"]\ndefault-members = [\"crates/core\", \".\"]\n",
+        );
+        write("crates/core/Cargo.toml", "[package]\nname = \"core\"\n");
+        write("crates/extra/Cargo.toml", "[package]\nname = \"extra\"\n");
+        assert_eq!(default_packages(dir.path()), ["core", "app"]);
+        write(
+            "Cargo.toml",
+            "[package]\nname = \"app\"\n[workspace]\nmembers = [\"crates/*\"]\ndefault-members = [\"crates/*\"]\n",
+        );
+        write("crates/notes/README", "not a package\n");
+        assert_eq!(default_packages(dir.path()), ["core", "extra"], "a glob names every package folder it matches");
+        write("Cargo.toml", "[package]\nname = \"app\"\n[workspace]\nmembers = [\"crates/*\"]\n");
+        assert_eq!(default_packages(dir.path()), ["app"]);
+        write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
+        assert!(default_packages(dir.path()).is_empty());
     }
 }

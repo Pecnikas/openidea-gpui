@@ -2,7 +2,7 @@
 use super::js::{ask_node_version, probe_version};
 use super::js::{claim_node_version, node_versions, record_node_version};
 use super::ruby::declares_rake_test;
-use super::rust::{with_saved_test_template, with_test_template};
+use super::rust::{with_run_options, with_test_template};
 use super::*;
 
 #[test]
@@ -779,35 +779,9 @@ fn the_test_options_of_the_cargo_template_reach_the_ide_s_own_test_runs() {
 
     let dir = tempfile::tempdir().unwrap();
     ide_run::save_templates(dir.path(), &[cargo("template:cargo", &["test", "--", "--nocapture"])]).unwrap();
-    let run = with_saved_test_template(cargo("gutter:src/lib.rs:t", &["test"]), dir.path());
+    let options = ide_host::ops::cargo::CargoRunOptions::of(dir.path(), &Default::default());
+    let run = with_run_options(cargo("gutter:src/lib.rs:t", &["test"]), &options);
     assert_eq!(run.args, ["test", "--", "--nocapture"]);
-}
-
-#[test]
-fn a_workspace_s_default_members_are_its_default_packages() {
-    let dir = tempfile::tempdir().unwrap();
-    let write = |rel: &str, text: &str| {
-        let path = dir.path().join(rel);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    };
-    write(
-        "Cargo.toml",
-        "[package]\nname = \"app\"\n[workspace]\nmembers = [\"crates/*\"]\ndefault-members = [\"crates/core\", \".\"]\n",
-    );
-    write("crates/core/Cargo.toml", "[package]\nname = \"core\"\n");
-    write("crates/extra/Cargo.toml", "[package]\nname = \"extra\"\n");
-    assert_eq!(default_packages(dir.path()), ["core", "app"]);
-    write(
-        "Cargo.toml",
-        "[package]\nname = \"app\"\n[workspace]\nmembers = [\"crates/*\"]\ndefault-members = [\"crates/*\"]\n",
-    );
-    write("crates/notes/README", "not a package\n");
-    assert_eq!(default_packages(dir.path()), ["core", "extra"], "a glob names every package folder it matches");
-    write("Cargo.toml", "[package]\nname = \"app\"\n[workspace]\nmembers = [\"crates/*\"]\n");
-    assert_eq!(default_packages(dir.path()), ["app"]);
-    write("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n");
-    assert!(default_packages(dir.path()).is_empty());
 }
 
 #[test]

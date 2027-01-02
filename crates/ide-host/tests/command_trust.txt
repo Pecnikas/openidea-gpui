@@ -150,11 +150,13 @@ build_run trusted
 build_sync trusted
 cancel_request always
 cancel_task always
+cargo_check_dependencies trusted
 cargo_completion trusted
 cargo_crate_create trusted
 cargo_crate_names trusted
 cargo_crate_plan always
 cargo_dependency_features trusted
+cargo_run_options trusted
 cargo_workspace trusted
 close_project always
 cmake_cache always

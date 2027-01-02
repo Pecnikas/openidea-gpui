@@ -166,6 +166,9 @@ pub fn expand(ws: &mut Workspace, module: bool, cx: &mut Context<Workspace>) {
     let Some(view) = ws.active_editor(cx).filter(|v| v.read(cx).language == "rust") else { return };
     let Some(root) = ws.project().map(|p| p.root.clone()) else { return };
     let backend = ws.backend().clone();
+    if let Err(e) = crate::backend::here(&backend.host) {
+        return ws.notify(Level::Info, e.message, cx);
+    }
     let (path, text, caret) = {
         let view = view.read(cx);
         (view.path.clone(), view.text(cx), view.state.read(cx).cursor())

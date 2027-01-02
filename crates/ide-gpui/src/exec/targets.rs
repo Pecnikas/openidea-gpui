@@ -6,6 +6,7 @@ mod native;
 mod ruby;
 mod rust;
 
+pub use ide_sdk::cargo::root_package;
 pub use js::{
     JsTestRunner, TsRuntime, awaits_node_version, has_jsx, js_name_pattern, js_runner, js_test_package,
     needs_transform, node_type_stripping, node_version_of, package_scripts, script, script_config, script_dir,
@@ -21,8 +22,8 @@ pub use native::{gleam_config, is_gleam, is_native, native_config, native_owner,
 use ruby::{is_rake_file, is_rake_target, rake, rspec, ruby_config, ruby_shebang};
 use rust::{by_folder, code_only, loose_config, rust};
 pub use rust::{
-    default_packages, is_loose, loose_whole, nextest, root_package, rustc_config, takes_cargo_options,
-    with_cargo_options, with_project_cargo_options, with_rust_test_runner,
+    is_loose, loose_whole, nextest, rustc_config, takes_cargo_options, with_cargo_options, with_project_cargo_options,
+    with_run_options, with_rust_test_runner,
 };
 
 use ide_run::RunConfig;

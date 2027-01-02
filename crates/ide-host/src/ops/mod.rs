@@ -41,7 +41,7 @@ pub use mobile::{android_preview, flutter, ios, xcode_bsp, xcode_clean, xcode_fi
 use python::pytest_fixtures;
 pub use python::{django, plots, pydantic_fields, pytest_fixture_types, python_stubs, rst};
 pub use settings::{settings_import, settings_sync};
-pub use toolchain::{scaffold, sdk, tools};
+pub use toolchain::{cargo, cargo_check, rust_console, scaffold, sdk, tools};
 pub use vcs::{github, svn};
 
 use crate::Host;
@@ -81,6 +81,8 @@ ide_command::domains!(
     android_preview: crate::ops::android_preview,
     assembly: crate::ops::assembly,
     build: crate::ops::build,
+    cargo: crate::ops::cargo,
+    cargo_check: crate::ops::cargo_check,
     bytes: crate::ops::bytes,
     coverage: crate::ops::coverage,
     db: crate::ops::db,
@@ -127,6 +129,7 @@ ide_command::domains!(
     routes: crate::ops::routes,
     run: crate::ops::run,
     run_commands: crate::ops::run::commands,
+    rust_console: crate::ops::rust_console,
     scaffold: crate::ops::scaffold,
     sdk: crate::ops::sdk,
     sdk_container_php: crate::ops::sdk::container_php,

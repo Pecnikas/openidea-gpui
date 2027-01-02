@@ -1,6 +1,7 @@
 //! Rust: programs, tests, doctests and benchmarks of a file, and Cargo's options for running them.
 
 use super::*;
+use ide_host::ops::cargo::CargoRunOptions;
 
 /// Strips strings and line comments, roughly, so braces inside them do not count.
 pub(super) fn code_only(line: &str) -> String {
@@ -562,25 +563,21 @@ pub(super) fn with_test_template(mut config: RunConfig, template: &RunConfig) ->
 }
 
 /// [`with_cargo_options`] with the project's Rust settings, and the test options of its Cargo template, for a
-/// configuration the IDE made.
+/// configuration the IDE made. Nothing changes in a remote window, whose project is asked with `cargo_run_options`.
 pub fn with_project_cargo_options(config: RunConfig, host: &ide_host::Host, window: &str) -> RunConfig {
-    if !takes_cargo_options(&config) {
-        return config;
-    }
-    let rust = crate::backend::effective_settings(host, window).languages.rust;
-    let root = host.project_root(window).ok();
-    let defaults = root.as_deref().map(default_packages).unwrap_or_default();
-    let config = with_cargo_options(config, &rust.features, &rust.profile, &defaults);
-    match root {
-        Some(root) => with_saved_test_template(config, &root),
+    match crate::backend::local_project(host, window).filter(|_| takes_cargo_options(&config)) {
+        Some(project) => with_run_options(config, &CargoRunOptions::of(&project.root, &project.settings.effective())),
         None => config,
     }
 }
 
-/// [`with_test_template`] with the Cargo template of the project at `root`.
-pub(super) fn with_saved_test_template(config: RunConfig, root: &Path) -> RunConfig {
-    let templates = ide_run::load_templates(root).unwrap_or_default();
-    match templates.iter().find(|t| t.kind == "cargo") {
+/// [`with_project_cargo_options`] with the project's `options`.
+pub fn with_run_options(config: RunConfig, options: &CargoRunOptions) -> RunConfig {
+    if !takes_cargo_options(&config) {
+        return config;
+    }
+    let config = with_cargo_options(config, &options.features, &options.profile, &options.default_packages);
+    match &options.template {
         Some(template) => with_test_template(config, template),
         None => config,
     }
@@ -606,48 +603,6 @@ fn glob_matches(pattern: &str, text: &str) -> bool {
     glob(pattern.as_bytes(), text.as_bytes())
 }
 
-/// The folders a workspace path of `root` names: the path itself, or for a glob (`crates/*`) every folder it
-/// matches, sorted, as cargo expands `members` and `default-members`.
-fn member_dirs(root: &Path, pattern: &str) -> Vec<PathBuf> {
-    let mut dirs = vec![root.to_path_buf()];
-    for segment in pattern.split('/').filter(|s| !s.is_empty() && *s != ".") {
-        dirs = if segment.contains(['*', '?']) {
-            let matching = |dir: &PathBuf| {
-                let mut found: Vec<PathBuf> = std::fs::read_dir(dir)
-                    .into_iter()
-                    .flatten()
-                    .flatten()
-                    .filter(|e| e.path().is_dir() && glob_matches(segment, &e.file_name().to_string_lossy()))
-                    .map(|e| e.path())
-                    .collect();
-                found.sort();
-                found
-            };
-            dirs.iter().flat_map(matching).collect()
-        } else {
-            dirs.into_iter().map(|d| d.join(segment)).collect()
-        };
-    }
-    dirs
-}
-
-/// The packages a cargo command without `-p` or `--workspace` selects in the project at `root`: the workspace's
-/// `default-members`, else the root package; none for a virtual workspace, which selects every member.
-pub fn default_packages(root: &Path) -> Vec<String> {
-    let manifest: Option<toml::Value> =
-        std::fs::read_to_string(root.join("Cargo.toml")).ok().and_then(|t| toml::from_str(&t).ok());
-    let members = manifest.as_ref().and_then(|m| m.get("workspace")?.get("default-members")?.as_array().cloned());
-    match members {
-        Some(members) => members
-            .iter()
-            .filter_map(|m| m.as_str())
-            .flat_map(|m| member_dirs(root, m))
-            .filter_map(|dir| root_package(&dir))
-            .collect(),
-        None => root_package(root).into_iter().collect(),
-    }
-}
-
 /// The target of a program or benchmark whose package is not known, by its folder.
 pub(super) fn by_folder(file: &Path, rel: &str, kind: Kind) -> Option<ide_buildfiles::cargotargets::Selected> {
     let option = match kind {
@@ -663,13 +618,6 @@ pub(super) fn by_folder(file: &Path, rel: &str, kind: Kind) -> Option<ide_buildf
     let folder = file.parent().and_then(Path::file_name).filter(|_| stem == "main");
     let name = folder.map_or(stem, |f| f.to_string_lossy()).into_owned();
     Some(ide_buildfiles::cargotargets::Selected { args: vec![option.to_owned(), name], features: Vec::new() })
-}
-
-/// The package of the project's root `Cargo.toml`, `None` for a virtual manifest (or no Cargo project).
-pub fn root_package(root: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(root.join("Cargo.toml")).ok()?;
-    let manifest: toml::Value = toml::from_str(&text).ok()?;
-    Some(manifest.get("package")?.get("name")?.as_str()?.to_owned())
 }
 
 /// Whether the project's Rust tests run with `cargo nextest run` (Rust settings, Test runner).

@@ -142,7 +142,44 @@ impl Debugger {
         let Some(config) = config.or_else(|| run.read(cx).selected_config().cloned()) else {
             return self.fail("No run configuration selected.".into(), cx);
         };
-        let config = crate::exec::targets::with_project_cargo_options(config, &self.backend.host, &self.backend.window);
+        if !self.backend.is_remote() || !crate::exec::targets::takes_cargo_options(&config) {
+            let (host, window) = (&self.backend.host, &self.backend.window);
+            let config = crate::exec::targets::with_project_cargo_options(config, host, window);
+            return self.start_ready(config, root, run, check, steps_done, cx);
+        }
+        // The project's machine has the options.
+        self.starting = true;
+        cx.notify();
+        let options = self
+            .backend
+            .call_trusted(cx, |host, w| async move { ide_host::ops::cargo::cargo_run_options(&host, &w).await });
+        cx.spawn(async move |this, cx| {
+            let options = options.await;
+            this.update(cx, |this, cx| {
+                this.starting = false;
+                match options {
+                    Ok(options) => {
+                        let config = crate::exec::targets::with_run_options(config, &options);
+                        this.start_ready(config, root, run, check, steps_done, cx)
+                    }
+                    Err(e) => this.fail(e.message, cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// [`Self::start_checked`] with the configuration as the project has it run.
+    fn start_ready(
+        &mut self,
+        config: ide_run::RunConfig,
+        root: PathBuf,
+        run: Entity<crate::exec::run::Run>,
+        check: bool,
+        steps_done: bool,
+        cx: &mut Context<Self>,
+    ) {
         let mut config = crate::lang::native::swift::for_debug(config);
         // Rerun prepares it again: a Flutter session reruns on the device chosen then, not the one it ran on.
         let rerun = config.clone();

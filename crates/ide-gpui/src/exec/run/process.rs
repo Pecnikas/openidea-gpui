@@ -5,8 +5,8 @@ use super::*;
 /// Rerun Failed derives fresh filters from the original command each time. The plain Rerun button
 /// repeats the filtered command(s), including a separate rustdoc invocation when necessary.
 pub(super) struct CargoRerun {
-    original: RunConfig,
-    doctests: Option<RunConfig>,
+    pub(super) original: RunConfig,
+    pub(super) doctests: Option<RunConfig>,
 }
 
 impl Run {
