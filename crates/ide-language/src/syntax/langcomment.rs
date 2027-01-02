@@ -1,7 +1,7 @@
 //! IntelliJ IDEA's language injection comments: `// language=SQL`, `/* language=JSON */` or `# language=sql` right
 //! before a declaration, statement or argument names the language of the string that follows. Strings joined with `+`
 //! are one fragment. [`comment_injections`] finds them for the editor's colours and [`sql_tokens`] the SQL that needs no
-//! comment (`gosql.rs`, `sqlcalls.rs`); [`Syntax::inject_language`] and [`Syntax::uninject_language`] write and remove the comment.
+//! comment (`gosql.rs`, `rustsql.rs`, `codesql.rs`); [`Syntax::inject_language`] and [`Syntax::uninject_language`] write and remove the comment.
 
 use super::java::embedded::sql_pieces;
 use super::structure::highlight::SyntaxHighlightKind;
@@ -10,6 +10,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use tree_sitter::Node;
 
+mod codesql;
 mod declared;
 mod gosql;
 mod gostrings;
@@ -87,6 +88,8 @@ pub(super) enum Host {
     Cpp,
     Php,
     Yaml,
+    CSharp,
+    Ruby,
 }
 
 /// The quote around a string, and whether `\` escapes it there.
@@ -109,6 +112,8 @@ impl Host {
             "c" | "cpp" => Self::Cpp,
             "php" => Self::Php,
             "yaml" => Self::Yaml,
+            "csharp" => Self::CSharp,
+            "ruby" => Self::Ruby,
             _ => return None,
         })
     }
@@ -197,6 +202,16 @@ impl Host {
                 "flow_node" | "block_node" => children(node).any(|c| self.literal(c)),
                 _ => matches!(kind, "block_mapping_pair" | "block_sequence_item"),
             },
+            Self::CSharp => matches!(
+                kind,
+                "field_declaration"
+                    | "property_declaration"
+                    | "local_declaration_statement"
+                    | "expression_statement"
+                    | "return_statement"
+                    | "global_statement"
+            ),
+            Self::Ruby => matches!(kind, "assignment" | "call" | "return" | "chained_string"),
         }
     }
 
@@ -213,15 +228,20 @@ impl Host {
             Self::Yaml => {
                 matches!(kind, "plain_scalar" | "single_quote_scalar" | "double_quote_scalar" | "block_scalar")
             }
+            Self::CSharp => matches!(
+                kind,
+                "string_literal" | "verbatim_string_literal" | "raw_string_literal" | "interpolated_string_expression"
+            ),
+            Self::Ruby => kind == "string",
         }
     }
 
     /// Whether the strings in `node` are parts of one text.
     pub(super) fn join(self, node: Node, text: &str) -> bool {
         match node.kind() {
-            "concatenated_string" | "user_defined_literal" => true,
-            "parenthesized_expression" => self != Self::Yaml,
-            "binary_expression" | "binary_operator" => {
+            "concatenated_string" | "user_defined_literal" | "chained_string" => true,
+            "parenthesized_expression" | "parenthesized_statements" => self != Self::Yaml,
+            "binary_expression" | "binary_operator" | "binary" => {
                 let operator = if self == Self::Php { "." } else { "+" };
                 let mut before = node.start_byte();
                 let Some(found) = children(node).find(|c| {
@@ -281,6 +301,11 @@ impl Host {
                     | "match_block"
             ),
             Self::Yaml => matches!(kind, "block_mapping" | "block_sequence" | "flow_mapping" | "flow_sequence"),
+            Self::CSharp => matches!(
+                kind,
+                "block" | "declaration_list" | "lambda_expression" | "anonymous_method_expression" | "attribute_list"
+            ),
+            Self::Ruby => matches!(kind, "block" | "do_block" | "lambda" | "body_statement"),
         }
     }
 
@@ -379,7 +404,8 @@ impl Host {
         let (mark, None) = (marks.next()?, marks.next()) else { return None };
         let raw = match self {
             Self::Go => mark == '`',
-            Self::Yaml => mark == '\'',
+            Self::Yaml | Self::Ruby => mark == '\'',
+            Self::CSharp => source[..open].contains('@'),
             _ => source[..open].contains(['r', 'R']),
         };
         Some(Quote { mark, escapes: !raw })
@@ -451,7 +477,7 @@ fn is_tagged(node: Node) -> bool {
 
 /// The length of the opening quotes, with their prefix, and the closing ones.
 fn delimiters(source: &str) -> Option<(usize, String)> {
-    let prefix = source.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'$').count();
+    let prefix = source.bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'$' | b'@')).count();
     let raw = source[..prefix].ends_with(['r', 'R']);
     let rest = &source[prefix..];
     let hashes = rest.bytes().take_while(|b| *b == b'#').count();
@@ -617,8 +643,8 @@ pub fn comment_injections(language: &str, root: Node, text: &str) -> Vec<Named> 
     found
 }
 
-/// The strings in a tree of the grammar `language` that hold another language: those a comment names, and SQL that Go,
-/// Rust or Kotlin code gives to a database. The comment decides where both say something.
+/// The strings in a tree of the grammar `language` that hold another language: those a comment names, and SQL that the
+/// code gives to a database. The comment decides where both say something.
 pub(super) fn string_injections(language: &str, root: Node, text: &str) -> Vec<Named> {
     let mut found = comment_injections(language, root, text);
     let detected = detected_sql(language, root, text, &found);
@@ -635,8 +661,18 @@ fn detected_sql(language: &str, root: Node, text: &str, commented: &[Named]) -> 
     match language {
         "go" => gosql::find(root, text, &named),
         "rust" => rustsql::find(root, text, &named),
-        "kotlin" => super::sql::calls::find(root, text, &named),
-        _ => Vec::new(),
+        "kotlin" => {
+            let mut found = super::sql::calls::find(root, text, &named);
+            let taken: Vec<_> = found.iter().flatten().cloned().chain(named).collect();
+            found.extend(codesql::find(Host::Kotlin, root, text, &taken));
+            found
+        }
+        _ => match Host::of(language) {
+            Some(host @ (Host::Python | Host::Script | Host::Java | Host::Php | Host::CSharp | Host::Ruby)) => {
+                codesql::find(host, root, text, &named)
+            }
+            _ => Vec::new(),
+        },
     }
 }
 
