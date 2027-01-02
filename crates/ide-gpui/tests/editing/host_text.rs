@@ -29,9 +29,13 @@ fn insert(rig: &mut Rig, view: &Entity<DocView>, text: &str) {
 #[gpui_kit::test]
 fn a_command_runs_as_soon_as_the_host_has_what_was_typed(cx: &mut TestAppContext) {
     let (mut rig, view) = open(cx);
-    for i in 0..5 {
-        insert(&mut rig, &view, "// a\n");
-        rig.cx.dispatch_action(SurroundWith);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    for i in 0..20 {
+        // In one step, so that the host cannot have the text yet when the command asks.
+        rig.cx.update(|window, cx| {
+            state.update(cx, |s, cx| s.insert("// a\n".to_owned(), window, cx));
+            window.dispatch_action(Box::new(SurroundWith), cx);
+        });
         rig.until("the popup", |cx| cx.debug_bounds("surround-menu-0").is_some());
         rig.cx.simulate_keystrokes("escape");
         rig.cx.run_until_parked();
