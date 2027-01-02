@@ -68,8 +68,6 @@ pub fn with_report(mut config: RunConfig, root: Option<&std::path::Path>) -> Run
     config
 }
 
-// --- Jest and Vitest ---
-
 const PASS_MARKS: &str = "\u{2713}\u{2714}\u{221a}";
 const FAIL_MARKS: &str = "\u{2715}\u{00d7}\u{2717}\u{2716}";
 const SKIP_MARKS: &str = "\u{25cb}\u{2193}\u{2298}\u{270e}";

@@ -1,5 +1,5 @@
 //! `{{field}}` / `{{field|filter|…}}` substitution and `when` conditions. The UI renders
-//! field defaults with the same rules (`src/features/new-project/template.ts`).
+//! field defaults with the same rules.
 
 use crate::model::{Values, When};
 

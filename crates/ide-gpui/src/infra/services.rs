@@ -1,7 +1,6 @@
-//! The Services tool window (`features/services`), Docker node: the containers of the default daemon, grouped by
-//! Compose project and service; the selected container's log streams beside the tree, with Start, Stop and Restart.
-//! `docker events` keep the list current. Images are pulled, pushed and started, commands run in a container, and
-//! Compose services scaled.
+//! The Services tool window, Docker node: the containers of the default daemon, grouped by Compose project and service;
+//! the selected container's log streams beside the tree, with Start, Stop and Restart. `docker events` keep the list
+//! current. Images are pulled, pushed and started, commands run in a container, and Compose services scaled.
 
 use crate::backend::Backend;
 use crate::ui::ctxpop::Row as MenuRow;
@@ -717,7 +716,7 @@ impl Render for ServicesPanel {
                 .on_scroll(cx.listener(|this, event, window, cx| this.log_scrolled(event, window, cx)))
                 .px_2()
                 .py_1()
-                .font_family(theme::CODE_FONT)
+                .font_family(theme::code_family())
                 .text_size(metrics::fs_ui())
                 .children(lines.iter().enumerate().map(|(i, l)| {
                     let marks = self.find.marks(i).map(|(range, current)| {

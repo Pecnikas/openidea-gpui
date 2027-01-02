@@ -21,7 +21,6 @@ use ide_syntax::{
     StructureService, StructureSupport, SyntaxErrors,
 };
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Mutex};
@@ -150,7 +149,7 @@ pub async fn syntax_identifiers_in_files(
 }
 
 /// A function or method of a file and its whole extent.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FunctionExtent {
     pub name: String,
     pub range: Range,
@@ -231,7 +230,7 @@ pub async fn syntax_structural_ranges(
 
 /// Code › Convert Java File to Kotlin File: the edit that rewrites `path` as Kotlin and renames it
 /// to `.kt` (not applied), with what was left as commented Java.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JavaFileToKotlin {
     pub edit: WorkspaceEdit,
@@ -287,7 +286,7 @@ fn end_of(text: &str) -> Pos {
 
 /// Preview of a TypeScript client for the Spring handler at the caret: the client, and what the destination file
 /// makes of each piece. Nothing runs and nothing is written.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KotlinTsPreview {
     pub client: TsClient,

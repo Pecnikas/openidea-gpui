@@ -7,7 +7,6 @@ use ide_core::IdeResult;
 use ide_workspace::memory::{self, CpuSampler, MemoryCategory, MemoryRoot, ProcessMemory, ProcessTable};
 use ide_workspace::system::SystemSampler;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -20,7 +19,7 @@ pub(crate) struct HostMetricsSampler {
 }
 
 /// One process outside OpenIDEA's own process tree on the host (read-only in the UI).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostProcess {
     pub pid: u32,
@@ -30,7 +29,7 @@ pub struct HostProcess {
 }
 
 /// Snapshot of host-wide CPU, memory, network, disk and process usage.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostMetrics {
     /// Overall CPU utilization across all logical cores (`0..=100`); `null` on the first sample.

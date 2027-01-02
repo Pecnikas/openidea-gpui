@@ -3,9 +3,8 @@
 use crate::model::task::{AgentToolStatus, AgentTurnSummary, InterruptionReason};
 use ide_core::IpcPath;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentImage {
     pub mime_type: String,
@@ -13,22 +12,20 @@ pub struct AgentImage {
     pub data: String,
     pub name: Option<String>,
     /// The `[Image #n]` label in the prompt text for an inline attachment.
-    #[specta(optional)]
     pub inline_number: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentToolDiff {
     pub path: IpcPath,
     pub added: u32,
     pub removed: u32,
     #[serde(default)]
-    #[specta(optional)]
     pub preview: Option<AgentDiffPreview>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentDiffPreview {
     /// Unified hunks from this call, independent of subsequent edits.
@@ -39,7 +36,7 @@ pub struct AgentDiffPreview {
 }
 
 /// What a subagent is doing, as its parent reports it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentSubagentStatus {
     Running,
@@ -50,7 +47,7 @@ pub enum AgentSubagentStatus {
     Failed,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentPlanItem {
     pub content: String,
@@ -58,7 +55,7 @@ pub struct AgentPlanItem {
     pub status: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentPermissionOption {
     pub id: String,
@@ -68,7 +65,7 @@ pub struct AgentPermissionOption {
 }
 
 /// A question the agent asks with `AskUserQuestion`, answered by picking options or typing.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentQuestion {
     /// Stable answer identity when the provider supplies question ids.
@@ -82,7 +79,7 @@ pub struct AgentQuestion {
     pub options: Vec<AgentQuestionOption>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentQuestionOption {
     pub label: String,
@@ -93,13 +90,13 @@ pub struct AgentQuestionOption {
 }
 
 /// A form the agent asks the user to fill in (ACP `elicitation/create`, form mode).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentForm {
     pub fields: Vec<AgentFormField>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentFormField {
     /// The property name the answer is keyed by.
@@ -123,7 +120,7 @@ pub struct AgentFormField {
     pub max: Option<f64>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentFormFieldKind {
     Text,
@@ -136,7 +133,7 @@ pub enum AgentFormFieldKind {
     Choices,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentFormOption {
     pub value: String,
@@ -146,7 +143,7 @@ pub struct AgentFormOption {
 }
 
 /// What an [`AgentEntry::Tool`] call that compacted the conversation reported.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentCompaction {
     /// Tokens in the context before and after, when the agent reported them.
@@ -157,19 +154,18 @@ pub struct AgentCompaction {
 }
 
 /// How full a subagent's context window is, as its agent reports it.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSubagentContext {
     /// Tokens in its context window, as its latest request counted them.
     pub used: u32,
     /// Size of its model's context window, when known.
     #[serde(default)]
-    #[specta(optional)]
     pub size: Option<u32>,
 }
 
 /// One item of a task's conversation.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AgentEntry {
     User {
@@ -243,7 +239,6 @@ pub enum AgentEntry {
         command: Option<String>,
         /// Set on the call that stands for a compaction of the conversation.
         #[serde(default)]
-        #[specta(optional)]
         compaction: Option<Box<AgentCompaction>>,
         /// The command line from the structured input before that unwrapping, for Copy Command
         /// and the tooltip; `None` when the agent gave no command or it was saved before this was kept.
@@ -277,11 +272,9 @@ pub enum AgentEntry {
         activity: Option<String>,
         /// The model it runs on, as its agent reports it.
         #[serde(default)]
-        #[specta(optional)]
         model: Option<String>,
         /// Its context use, as its agent reports it.
         #[serde(default)]
-        #[specta(optional)]
         context: Option<AgentSubagentContext>,
         started_ms: f64,
         /// When it last stopped working; `None` while it works.
@@ -324,7 +317,6 @@ pub enum AgentEntry {
         message: String,
         /// A notice the agent reported (a config warning) rather than a failure.
         #[serde(default)]
-        #[specta(optional)]
         warning: bool,
     },
 }

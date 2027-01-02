@@ -1213,7 +1213,7 @@ debugAdapter = "debugpy"
 
 /// Regression for #10986: a plugin's `run.start` / `run.start-with-options` and host-side
 /// `run_configuration` must resolve dynamic `[[contributes.runConfigurations]]` exports even
-/// before the frontend lists run configurations (including right after plugin reload/restart).
+/// before the window lists run configurations (including right after plugin reload/restart).
 #[tokio::test(flavor = "multi_thread")]
 async fn start_run_resolves_dynamic_configuration_without_prior_listing() {
     use ide_host::plugins::{Consent, PluginEvent, PluginHost, WindowRequest};

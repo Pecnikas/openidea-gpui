@@ -611,7 +611,7 @@ fn add_kotlin_step_filters(mut config: LaunchConfig, roots: &[PathBuf]) -> Launc
     config
 }
 
-/// The key under which the frontend passes the command line it echoes in the Debug console;
+/// The key under which the window passes the command line it echoes in the Debug console;
 /// the session prints it once started, with the options added here.
 const LAUNCH_ECHO: &str = "__launchEcho";
 

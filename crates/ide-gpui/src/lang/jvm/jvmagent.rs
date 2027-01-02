@@ -1,5 +1,5 @@
 //! Debug of Maven and Gradle configurations: the build tool starts the JVM with a JDWP agent that waits, and when
-//! it reports its port the Java debugger attaches (web: `features/run/javaDebug.ts`).
+//! it reports its port the Java debugger attaches.
 
 use ide_run::RunConfig;
 use regex::Regex;

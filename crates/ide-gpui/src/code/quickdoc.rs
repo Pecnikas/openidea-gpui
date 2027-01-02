@@ -1,6 +1,6 @@
 //! Quick documentation (F1, ctrl-J): the hover answer in a window of its own. The first press shows it above the caret and it
 //! closes when the caret moves or on Escape; a second press pins it, and a pinned window stays while the caret moves and the
-//! text is edited until its close button is pressed (the web moves it to the Documentation tool window the same way). A pinned
+//! text is edited until its close button is pressed. A pinned
 //! window asks again at the new caret after the hover delay and shows the answer in place of the old one.
 //! A link of Go documentation and a type name in a Go signature lead to that symbol's documentation in the same window
 //! (`godoc`); Back returns, and cmd-click opens the link in the browser.
@@ -61,8 +61,7 @@ pub fn blocks(markdown: &str) -> Vec<Block> {
     out
 }
 
-/// What clangd's hover says a macro expands to: the code after the `// Expands to` line of its code block (web:
-/// `macroExpansion`).
+/// What clangd's hover says a macro expands to: the code after the `// Expands to` line of its code block.
 pub fn macro_expansion(blocks: &[Block]) -> Option<String> {
     blocks.iter().find_map(|b| {
         let Block::Code(_, code) = b else { return None };
@@ -360,7 +359,7 @@ impl QuickDoc {
             .border_color(p.border_popup)
             .bg(p.popup)
             .text_color(p.fg)
-            .text_size(px(13.))
+            .text_size(theme::metrics::fs_ui())
             .occlude()
             .child(
                 div()
@@ -401,8 +400,8 @@ impl QuickDoc {
                     Block::Code(_, t) => div()
                         .pr_12()
                         .pb_1()
-                        .font_family(theme::CODE_FONT)
-                        .text_size(px(12.))
+                        .font_family(theme::code_family())
+                        .text_size(theme::metrics::fs_small())
                         .whitespace_nowrap()
                         .children(
                             t.lines()
@@ -454,8 +453,8 @@ impl QuickDoc {
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
-                                .font_family(theme::CODE_FONT)
-                                .text_size(px(12.))
+                                .font_family(theme::code_family())
+                                .text_size(theme::metrics::fs_small())
                                 .child(statement),
                         )
                         .child(

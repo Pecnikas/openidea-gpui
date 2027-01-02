@@ -12,7 +12,7 @@ impl TruncatedCell {
     }
 }
 
-/// FNV-1a over UTF-16 code units, one step per unit (the same on the client: see `cutCells.ts`).
+/// FNV-1a over UTF-16 code units, one step per unit (the same on the client).
 pub(super) fn fnv1a_utf16(text: &str) -> u32 {
     let mut hash: u32 = 0x811c_9dc5;
     let mut pair = [0u16; 2];

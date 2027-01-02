@@ -1,6 +1,5 @@
 //! The debug launch of a Java or Kotlin configuration: the classpath is resolved with the debug build,
-//! then java-debug (inside jdtls) or the Kotlin adapter gets what `javaLaunchConfig` hands it in the web
-//! app (`src/features/debugger/java.ts`).
+//! then java-debug (inside jdtls) or the Kotlin adapter is asked to launch it.
 
 use crate::exec::launch::join;
 use crate::lang::jvm::java::javarun::{self, JavaArgs};
@@ -11,6 +10,12 @@ use ide_host::ops;
 use ide_run::RunConfig;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set by integration tests: a configuration's `testJavaDebugServer` parameter then names a local DAP server that
+/// stands in for jdtls. The app never sets it, so the parameter means nothing there.
+#[doc(hidden)]
+pub static TEST_DEBUG_SERVER: AtomicBool = AtomicBool::new(false);
 
 pub const JAVA_ADAPTER: &str = "java-debug";
 
@@ -47,13 +52,13 @@ pub fn is_jvm_adapter(adapter: &str) -> bool {
     matches!(adapter, JAVA_ADAPTER | KOTLIN_ADAPTER)
 }
 
-/// VM options a launch adds for the console (`consoleVmArgs`): Spring only colours output on a terminal.
+/// VM options a launch adds for the console: Spring only colours output on a terminal.
 fn console_vm_args(config: &RunConfig, own: &[String]) -> Vec<String> {
     let set = own.iter().any(|a| a.starts_with("-Dspring.output.ansi.enabled="));
     if config.kind == "spring-boot" && !set { vec!["-Dspring.output.ansi.enabled=always".into()] } else { vec![] }
 }
 
-/// java-debug takes `args` / `vmArgs` as text (`joinJavaArgs`).
+/// java-debug takes `args` / `vmArgs` as text.
 pub fn join_java_args(args: &[String]) -> String {
     args.iter()
         .map(|a| {
@@ -88,7 +93,7 @@ fn is_pom_only(root: &Path) -> bool {
     regex::Regex::new(r"<packaging>\s*pom\s*</packaging>").is_ok_and(|re| re.is_match(&own_pom(&pom)))
 }
 
-/// The name jdtls knows the folder's Java project by (`javaProjectName`): Eclipse's descriptor, the Maven
+/// The name jdtls knows the folder's Java project by: Eclipse's descriptor, the Maven
 /// artifactId, else the folder name. Gradle projects are named by their folder.
 pub fn java_project_name(root: &Path) -> String {
     let read = |f: &str| std::fs::read_to_string(root.join(f)).unwrap_or_default();
@@ -393,8 +398,8 @@ pub fn run_module(root: &Path, config: &RunConfig) -> String {
         .unwrap_or_else(|_| cwd.to_string_lossy().into_owned())
 }
 
-/// The attach request for the JVM a Maven or Gradle run started with a JDWP agent listening on `port`
-/// (`javaAttachConfig`); `config` is that run.
+/// The attach request for the JVM a Maven or Gradle run started with a JDWP agent listening on `port`;
+/// `config` is that run.
 pub async fn attach_launch(
     host: &Host,
     window: &str,
@@ -433,10 +438,10 @@ pub async fn attach_launch(
         Debugger::Java => {}
     }
     // Integration tests can substitute a local DAP server for jdtls without changing the attach request.
-    #[cfg(feature = "test-support")]
-    let recorded = config.extras.params.get("testJavaDebugServer").and_then(|s| s.parse::<u16>().ok());
-    #[cfg(not(feature = "test-support"))]
-    let recorded: Option<u16> = None;
+    let recorded = TEST_DEBUG_SERVER
+        .load(Ordering::Relaxed)
+        .then(|| config.extras.params.get("testJavaDebugServer")?.parse::<u16>().ok())
+        .flatten();
     let server = match recorded {
         Some(server) => server,
         None => {

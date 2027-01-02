@@ -1,4 +1,4 @@
-//! The file templates of New (web `features/templates/files`): the entries a folder offers, the file name a typed name
+//! The file templates of New: the entries a folder offers, the file name a typed name
 //! becomes and the text of the new file. The built-in set is the subset that needs no includes.
 
 use ide_workspace::roots::{RootKind, SourceFolder};
@@ -503,8 +503,6 @@ pub fn jvm_package(rel: &str, roots: &[SourceFolder]) -> String {
     if parts.iter().all(ident) { parts.join(".") } else { String::new() }
 }
 
-/// The body with its variables filled in and the caret mark removed; a line naming an empty package goes away, with
-/// one blank line after it.
 /// Whether New offers `kind` of `template` under the project's Default test runner (Settings › Python ›
 /// Testing): an explicit `pytest` or `unittest` hides the other's test kind; `auto` offers both.
 pub fn kind_offered(template: &Template, kind: &Kind, test_runner: &str) -> bool {
@@ -558,6 +556,8 @@ pub fn esm_package(dir: &Path) -> bool {
         .is_some_and(|p| p["type"] == "module")
 }
 
+/// The body with its variables filled in and the caret mark removed; a line naming an empty package goes away, with
+/// one blank line after it.
 pub fn render(body: &str, name: &str, file: &str, package: &str) -> String {
     render_with(body, &Default::default(), "", name, file, package)
 }
