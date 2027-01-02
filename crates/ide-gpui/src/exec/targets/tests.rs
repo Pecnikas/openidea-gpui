@@ -1,4 +1,6 @@
-use super::js::{ask_node_version, claim_node_version, node_versions, probe_version, record_node_version};
+#[cfg(unix)]
+use super::js::{ask_node_version, probe_version};
+use super::js::{claim_node_version, node_versions, record_node_version};
 use super::ruby::declares_rake_test;
 use super::rust::{with_saved_test_template, with_test_template};
 use super::*;

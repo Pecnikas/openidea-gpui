@@ -152,22 +152,44 @@ fn installed_charset(name: &str) -> Option<String> {
     charmap(Some(name)).flatten()
 }
 
+/// Whether `locale` itself, by its name or its path, reports an error in what was written to its standard error.
+fn complains(stderr: &str) -> bool {
+    stderr.lines().filter_map(|line| line.split_once(": ")).any(|(who, _)| who.rsplit('/').next() == Some("locale"))
+}
+
 /// The character set that programs get with the locale `name`, or without one in this environment: `Some(None)` when
 /// they cannot set it. `None` where there is no `locale` to ask.
 fn charmap(name: Option<&str>) -> Option<Option<String>> {
-    let mut command = Command::new("locale");
-    command.arg("charmap").stdin(Stdio::null());
+    charmap_from(&mut probe(), name)
+}
+
+fn charmap_from(locale: &mut Command, name: Option<&str>) -> Option<Option<String>> {
+    locale.arg("charmap");
     if let Some(name) = name {
-        command.env("LC_ALL", name);
+        locale.env("LC_ALL", name);
     }
-    let out = command.output().ok()?;
+    let out = locale.output().ok()?;
     // It succeeds with a missing locale as well, and says so.
-    Some(out.stderr.is_empty().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()))
+    let missing = complains(&String::from_utf8_lossy(&out.stderr));
+    Some((!missing).then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()))
 }
 
 fn installed_utf8_locale() -> Option<String> {
-    let out = Command::new("locale").arg("-a").stdin(Stdio::null()).output().ok()?;
+    let out = probe().arg("-a").output().ok()?;
     pick_utf8(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// `locale`, without a console window on Windows. Not by [`crate::process::prepare`]: that takes the login shell's
+/// environment, which is read with the help of these answers.
+fn probe() -> Command {
+    let mut command = Command::new("locale");
+    command.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(crate::process::CREATE_NO_WINDOW);
+    }
+    command
 }
 
 /// The preferred UTF-8 locale among the lines of `locale -a`. `C.UTF-8` changes nothing but the character set; older
@@ -250,5 +272,28 @@ mod tests {
         let env = [("LANG", "xx_XX.UTF-8"), ("LC_ALL", "C"), ("LC_TERMINAL", "iTerm2"), ("EDITOR", "vi")];
         let env = env.map(|(k, v)| (k.into(), v.into())).to_vec();
         assert_eq!(without_missing(env.clone()), env[1..]);
+    }
+
+    /// The loader writes to the standard error of every program when a preload library is gone.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_others_print_does_not_make_a_locale_missing() {
+        if charmap(None).is_none() {
+            crate::needs::skipped("locale", "no `locale` to ask");
+            return;
+        }
+        let ask = |name| charmap_from(probe().env("LD_PRELOAD", "/gone/libgone.so"), Some(name)).unwrap();
+        assert!(ask("C").is_some(), "installed");
+        assert_eq!(ask("xx_XX.UTF-8"), None, "missing");
+    }
+
+    #[test]
+    fn knows_the_complaint_of_locale() {
+        assert!(complains("locale: Cannot set LC_ALL to default locale: No such file or directory\n"));
+        let wrapped =
+            "wrapper: hello\n/usr/bin/locale: Cannot set LC_CTYPE to default locale: No such file or directory";
+        assert!(complains(wrapped), "started by its path");
+        assert!(!complains("ERROR: ld.so: object 'libgone.so' from LD_PRELOAD cannot be preloaded: ignored.\n"));
+        assert!(!complains(""));
     }
 }
