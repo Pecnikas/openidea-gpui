@@ -160,6 +160,31 @@ fn generated_classes_name_the_table_and_its_columns() {
 }
 
 #[test]
+fn a_module_is_compared_once_for_all_its_files() {
+    let migration = |n: u32| IpcPath::from(PathBuf::from(format!("/p/{}/V{n}__a.sql", if n < 10 { "a" } else { "b" })));
+    let paths: Vec<IpcPath> = (0..20).map(migration).chain([PathBuf::from("/p/notes.txt").into()]).collect();
+    let compared = Mutex::new(Vec::new());
+    let module = |path: &IpcPath| {
+        let sql = path.0.extension().is_some_and(|e| e == "sql");
+        sql.then(|| (path.0.parent().unwrap().to_path_buf(), PathBuf::from("/p")))
+    };
+    let found = by_module(&paths, module, |module, _| {
+        compared.lock().unwrap().push(module.to_path_buf());
+        let difference = |n: u32| JooqDifference {
+            table: format!("t{n}"),
+            column: None,
+            missing: true,
+            migration: JooqMigration { path: migration(n), pos: Pos::new(0, 0), text: String::new() },
+            class: None,
+        };
+        if module.ends_with("a") { vec![difference(3), difference(4)] } else { vec![difference(13)] }
+    });
+    assert_eq!(compared.into_inner().unwrap(), [PathBuf::from("/p/a"), PathBuf::from("/p/b")]);
+    let found: Vec<_> = found.iter().enumerate().flat_map(|(i, d)| d.iter().map(move |d| (i, &*d.table))).collect();
+    assert_eq!(found, [(3, "t3"), (4, "t4"), (13, "t13")]);
+}
+
+#[test]
 fn only_migrations_and_build_files_drop_the_index() {
     let root = PathBuf::from("/p/jooq-cache-test");
     let cached = |path: &str| {
@@ -199,8 +224,8 @@ async fn a_sync_of_the_build_moves_migrations_to_their_module() {
         Host::new(crate::HostConfig { local_data_dir: base.join("local"), ..crate::HostConfig::for_test(&base) });
     let project = host.open_project("main", &root).unwrap();
     let stale = || async {
-        let found = jooq_stale(&host, "main", migration.clone().into()).await.unwrap();
-        found.into_iter().map(|d| (d.table, d.column)).collect::<Vec<_>>()
+        let found = jooq_stale(&host, "main", vec![migration.clone().into()]).await.unwrap();
+        found.into_iter().flatten().map(|d| (d.table, d.column)).collect::<Vec<_>>()
     };
     assert_eq!(stale().await, [], "the migrations are taken for those of the root project");
 
