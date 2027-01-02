@@ -968,7 +968,7 @@ pub fn usages_bundle(data_dir: &Path) -> Option<PathBuf> {
     install_bundle(
         data_dir,
         "java-usages",
-        "1.23.2",
+        "1.23.3",
         include_bytes!("../../../../../toolkits/java/java-usages/openidea-java-usages.jar"),
     )
 }

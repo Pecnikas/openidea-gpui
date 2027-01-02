@@ -6,13 +6,18 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import org.eclipse.core.resources.IMarker;
 import org.eclipse.core.resources.IProject;
+import org.eclipse.core.resources.IResource;
 import org.eclipse.core.resources.ResourcesPlugin;
+import org.eclipse.core.runtime.CoreException;
 import org.eclipse.core.runtime.IPath;
 import org.eclipse.core.runtime.IProgressMonitor;
+import org.eclipse.core.runtime.IStatus;
 import org.eclipse.core.runtime.OperationCanceledException;
 import org.eclipse.core.runtime.Path;
 import org.eclipse.core.runtime.Platform;
+import org.eclipse.core.runtime.Status;
 import org.eclipse.jdt.core.IJavaModel;
 import org.eclipse.jdt.core.IJavaProject;
 import org.eclipse.jdt.core.IPackageFragmentRoot;
@@ -34,6 +39,8 @@ import org.osgi.framework.Bundle;
  * next build failed with "Unable to load annotation processor factory" until jdtls restarted (#4105).
  */
 public final class RefreshArchivesCommand implements IDelegateCommandHandler {
+    private static final String GRADLE_ERROR = "org.eclipse.buildship.core.errormarker";
+
     @Override
     public Object executeCommand(String command, List<Object> arguments, IProgressMonitor monitor) throws Exception {
         if ("openidea.java.updateProjectConfigurations".equals(command)) {
@@ -43,7 +50,11 @@ public final class RefreshArchivesCommand implements IDelegateCommandHandler {
                     .toList();
             Collection<IProject> projects = ProjectUtils.getProjectsFromDocumentIdentifiers(files);
             if (!projects.isEmpty()) {
-                JavaLanguageServerPlugin.getProjectsManager().updateProjects(projects, true).join(0, monitor);
+                var job = JavaLanguageServerPlugin.getProjectsManager().updateProjects(projects, true);
+                job.join(0, monitor);
+                IStatus result = job.getResult();
+                if (result != null && result.getSeverity() == IStatus.ERROR) throw new CoreException(result);
+                checkGradle(projects);
             }
             return null;
         }
@@ -67,6 +78,17 @@ public final class RefreshArchivesCommand implements IDelegateCommandHandler {
             }
         }
         return closed;
+    }
+
+    /** jdtls drops the result of a Gradle synchronization; one that failed leaves Buildship's marker. */
+    private static void checkGradle(Collection<IProject> projects) throws CoreException {
+        for (IProject project : projects) {
+            if (!project.isAccessible()) continue;
+            for (IMarker marker : project.findMarkers(GRADLE_ERROR, true, IResource.DEPTH_ONE)) {
+                if (marker.getAttribute(IMarker.SEVERITY, IMarker.SEVERITY_INFO) != IMarker.SEVERITY_ERROR) continue;
+                throw new CoreException(Status.error(marker.getAttribute(IMarker.MESSAGE, "The Gradle import failed")));
+            }
+        }
     }
 
     /** JDT APT caches a class loader per project over the factory path; the next build creates new ones. */

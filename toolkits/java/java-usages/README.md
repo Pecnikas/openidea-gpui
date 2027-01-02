@@ -92,7 +92,7 @@ is not a claim of full IntelliJ feature parity.
 ## Rebuild and delivery
 
 The checked-in jar is embedded by ide-sdk `include_bytes!`, installed as
-`java-usages-1.23.2.jar`, and added alongside existing initialization bundles.
+`java-usages-1.23.3.jar`, and added alongside existing initialization bundles.
 Users need no compiler, Maven or Python. Manifest/install version must change
 when replacing the bundle because OSGi caches bundles.
 
@@ -171,6 +171,10 @@ Version 1.23.2 walks `@ConfigurationProperties` types breadth-first and stops a 
 nested types refer to each other after 1,024 expansions, so the configuration index finishes
 and later lookups reuse it; its reproducible SHA-256 is
 `482c04158f287176844ed746159c123d5f993f12b707e3bb31d16f18f16c1b0e`.
+Version 1.23.3 answers `openidea.java.updateProjectConfigurations` with an error when the import fails.
+jdtls drops the result of a Gradle synchronization, so the command looks for the marker Buildship leaves
+(`tests/project-update.py`); its reproducible SHA-256 is
+`af5ca809360bcdaac2aa9afeb145ba23f5713beaa43840a849bc314aab121170`.
 
 ```sh
 export PATH=/path/to/jdk25/bin:$PATH
