@@ -1318,6 +1318,7 @@ impl Host {
             root.clone(),
             trusted.clone(),
             self.local_data_dir.join("cache").join("json-schemas"),
+            self.local_data_dir.join("cache").join(&project_key).join("graphql"),
             sink.clone(),
             self.runtime.clone(),
         );
@@ -1820,6 +1821,7 @@ impl Host {
             dir.clone(),
             trusted.clone(),
             self.local_data_dir.join("cache").join("json-schemas"),
+            self.local_data_dir.join("cache").join(&project_key).join("graphql"),
             sink.clone(),
             self.runtime.clone(),
         );

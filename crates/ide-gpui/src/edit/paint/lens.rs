@@ -314,6 +314,8 @@ struct Answer {
     cost: Option<Duration>,
     blame: Option<Option<Vec<BlameLine>>>,
     server: Option<Vec<ide_lsp::types::CodeLens>>,
+    /// The addresses of a GraphQL configuration.
+    schemas: Option<Vec<ide_host::formats::RemoteSchema>>,
     rev: u64,
 }
 
@@ -473,6 +475,7 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
                 }
                 out
             };
+            let graphql = crate::lang::web::graphqlschema::applies(&path);
             let blamed = async {
                 if blame {
                     Some(ide_host::ops::vcs::commands::vcs_blame(&host, &w, path, None, None).await.ok())
@@ -483,12 +486,19 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
             let lenses = async {
                 if server { ide_host::ops::lsp::lsp_code_lens(&host, &w, doc, true).await.ok() } else { None }
             };
+            let schemas = async {
+                if !server || !graphql {
+                    return None;
+                }
+                ide_host::ops::graphql::graphql_remote_schemas(&host, &w, doc).await.ok()
+            };
             let counts = async {
                 let started = std::time::Instant::now();
                 (counts.await, asks.then(|| started.elapsed()))
             };
-            let ((counts, cost), blame, server) = futures::future::join3(counts, blamed, lenses).await;
-            Ok(Answer { targets, counts, cost, blame, server, rev })
+            let ((counts, cost), blame, server, schemas) =
+                futures::future::join4(counts, blamed, lenses, schemas).await;
+            Ok(Answer { targets, counts, cost, blame, server, schemas, rev })
         },
         move |v, answer, cx| {
             let Some(answer) = answer else { return };
@@ -498,11 +508,14 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
                 lens.counts_rev = answer.rev;
                 lens.retries = 0;
             }
-            if let Some(found) = answer.server {
-                let found = server_lenses(found);
-                if !found.is_empty() || lens.server.as_ref().is_none_or(|(r, _)| *r != answer.rev) {
-                    lens.server = Some((answer.rev, found));
-                }
+            let mut found = answer.server.map(server_lenses);
+            if let Some(schemas) = answer.schemas {
+                found.get_or_insert_default().extend(crate::lang::web::graphqlschema::lenses(schemas));
+            }
+            if let Some(found) = found
+                && (!found.is_empty() || lens.server.as_ref().is_none_or(|(r, _)| *r != answer.rev))
+            {
+                lens.server = Some((answer.rev, found));
             }
             lens.cost = answer.cost.unwrap_or(lens.cost);
             let missing = answer.counts.iter().any(Option::is_none) && usages;
@@ -742,6 +755,8 @@ pub fn run_server_lens(view: &mut DocView, lens: ServerLens, window: &mut Window
         }
         "rust-analyzer.showReferences" => view.show_usages(lens.at, window, cx),
         COMPONENT_USAGES => cx.emit(crate::edit::editor::DocEvent::FileUsages),
+        crate::lang::web::graphqlschema::LOAD => crate::lang::web::graphqlschema::load(view, lens.at, cx),
+        crate::lang::web::graphqlschema::LOADING => {}
         _ => {
             let command =
                 ide_lsp::types::Command { title: lens.title, command: lens.command, arguments: lens.arguments };

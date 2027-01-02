@@ -300,6 +300,8 @@ pub struct Context<'a> {
     pub root: Option<&'a Path>,
     /// The text of any file: as it is in an editor, else on disk.
     pub read: &'a dyn Fn(&Path) -> Option<String>,
+    /// Where the copy of the schema behind an address of a GraphQL configuration is kept, loaded or not.
+    pub schema_copy: &'a dyn Fn(&Path, &str) -> PathBuf,
     /// The names in a folder, those of folders with a `/` at the end.
     pub list: &'a dyn Fn(&Path) -> Vec<String>,
     /// Whether the answer is no longer wanted.
@@ -323,6 +325,7 @@ impl Context<'static> {
         imports: &Vec::new,
         root: None,
         read: &|_| None,
+        schema_copy: &|_, _| PathBuf::new(),
         list: &|_| Vec::new(),
         files: &|_| Vec::new(),
         cancelled: &|| false,

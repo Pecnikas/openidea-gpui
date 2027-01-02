@@ -44,7 +44,9 @@ pub struct Project {
     pub documents: Files,
     pub include: Files,
     pub exclude: Files,
-    /// A part of the schema can't be read here: it comes from a server, a script or the environment.
+    /// Where the copies of the schemas behind an address are. There is no file before the user has one loaded.
+    pub copies: Vec<PathBuf>,
+    /// A part of the schema can't be read here: it comes from a script or a repository.
     pub incomplete: bool,
 }
 
@@ -112,6 +114,11 @@ fn pointers(value: Option<&Value>) -> Vec<String> {
     }
 }
 
+/// Whether a schema pointer is, or can become, an address to load a schema from.
+pub(super) fn is_address(pointer: &str) -> bool {
+    ["http://", "https://", "${"].iter().any(|start| pointer.starts_with(start))
+}
+
 /// Whether a schema pointer names files with a schema language document or an introspection result.
 fn local(pointer: &str) -> bool {
     let pointer = pointer.trim_start_matches('!');
@@ -124,13 +131,18 @@ fn local(pointer: &str) -> bool {
     !remote && !code
 }
 
+/// Where the copy of the schema behind an address of a configuration is kept; whether there is one doesn't matter.
+pub type CopyOf<'a> = dyn Fn(&Path, &str) -> PathBuf + 'a;
+
 impl Project {
-    fn new(folder: &Path, value: &Value) -> Self {
+    fn new(config: &Path, folder: &Path, value: &Value, copy: &CopyOf<'_>) -> Self {
         let schema = pointers(value.get("schema"));
         let (here, elsewhere): (Vec<String>, Vec<String>) = schema.into_iter().partition(|p| local(p));
+        let (remote, unknown): (Vec<String>, Vec<String>) = elsewhere.into_iter().partition(|p| is_address(p));
         let files = |key: &str| Files::new(folder, &pointers(value.get(key)));
         Self {
-            incomplete: !elsewhere.is_empty() || here.is_empty(),
+            incomplete: !unknown.is_empty() || here.is_empty() && remote.is_empty(),
+            copies: remote.iter().map(|address| copy(config, address)).collect(),
             schema: Files::new(folder, &here),
             documents: files("documents"),
             include: files("include"),
@@ -145,11 +157,11 @@ impl Project {
 
 impl Config {
     /// The configuration in `text`; `None` when the file has none, or is a script this can't follow.
-    pub fn parse(path: &Path, text: &str) -> Option<Self> {
+    pub fn parse(path: &Path, text: &str, copy: &CopyOf<'_>) -> Option<Self> {
         let name = path.file_name()?.to_str()?;
         let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
         let value = match extension {
-            "ts" | "cts" | "mts" | "js" | "cjs" | "mjs" => script(text)?,
+            _ if is_script(path) => script(text)?,
             "json" if name == "package.json" => serde_json::from_str::<Value>(text).ok()?.get("graphql")?.clone(),
             "toml" => serde_json::to_value(toml::from_str::<toml::Value>(text).ok()?).ok()?,
             // JSON is YAML too.
@@ -163,10 +175,10 @@ impl Config {
                     // A project can be written as its schema alone.
                     let whole = value.get("schema").is_some();
                     let value = if whole { value.clone() } else { serde_json::json!({ "schema": value }) };
-                    Project::new(folder, &value)
+                    Project::new(path, folder, &value, copy)
                 })
                 .collect(),
-            None => vec![Project::new(folder, &value)],
+            None => vec![Project::new(path, folder, &value, copy)],
         };
         Some(Self { path: path.to_owned(), projects })
     }
@@ -183,8 +195,14 @@ impl Config {
     }
 }
 
+pub(super) fn is_script(path: &Path) -> bool {
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    matches!(extension, "ts" | "cts" | "mts" | "js" | "cjs" | "mjs")
+}
+
 /// The `schema` and `documents` a script writes as literals: `schema: './schema.graphql'`, `documents: ['src/**']`.
-fn script(text: &str) -> Option<Value> {
+/// Of a pointer with options (`{ 'https://…': { headers } }`) only the pointer is known, and nothing after it.
+pub(super) fn script(text: &str) -> Option<Value> {
     if text.contains("projects") {
         return None;
     }
@@ -193,16 +211,23 @@ fn script(text: &str) -> Option<Value> {
         let at = text.match_indices(key).map(|(i, _)| &text[i + key.len()..]);
         let mut values = at.filter_map(|rest| rest.trim_start_matches(['\'', '"']).trim_start().strip_prefix(':'));
         let Some(value) = values.next().map(str::trim_start) else { continue };
-        let literal =
-            if value.starts_with('[') { &value[..value.find(']')?] } else { value.split(['\n', ',']).next()? };
+        let literal = match value.chars().next()? {
+            '[' => &value[..value.find(']')?],
+            '{' => &value[..value.find('}')?],
+            _ => value.split(['\n', ',']).next()?,
+        };
         let mut strings = Vec::new();
         let mut rest = literal;
         while let Some(from) = rest.find(['\'', '"', '`']) {
             let quote = &rest[from..=from];
             let inner = &rest[from + 1..];
             let to = inner.find(quote)?;
-            strings.push(Value::String(inner[..to].to_owned()));
             rest = &inner[to + 1..];
+            if rest.trim_start().starts_with(':') {
+                strings.push(serde_json::json!({ &inner[..to]: null }));
+                break;
+            }
+            strings.push(Value::String(inner[..to].to_owned()));
         }
         out.insert(key.to_owned(), Value::Array(strings));
     }
@@ -214,8 +239,12 @@ fn script(text: &str) -> Option<Value> {
 mod tests {
     use super::*;
 
+    fn copy(config: &Path, address: &str) -> PathBuf {
+        Path::new("/cache").join(config.file_name().unwrap()).join(address.replace('/', "_"))
+    }
+
     fn project(name: &str, text: &str) -> Project {
-        Config::parse(&Path::new("/p").join(name), text).unwrap().projects.remove(0)
+        Config::parse(&Path::new("/p").join(name), text, &copy).unwrap().projects.remove(0)
     }
 
     #[test]
@@ -241,14 +270,14 @@ mod tests {
             assert!(!found.documents.contains(Path::new("/p/src/old/y.gql")), "{name}");
             assert!(!found.incomplete, "{name}");
         }
-        assert!(Config::parse(Path::new("/p/package.json"), "{}").is_none());
-        assert!(Config::parse(Path::new("/p/graphql.config.js"), "module.exports = load()").is_none());
+        assert!(Config::parse(Path::new("/p/package.json"), "{}", &copy).is_none());
+        assert!(Config::parse(Path::new("/p/graphql.config.js"), "module.exports = load()", &copy).is_none());
     }
 
     #[test]
     fn patterns_start_at_the_folder_of_the_configuration() {
         let text = "schema: ['../shared/*.graphql', ./own.graphql]\n";
-        let config = Config::parse(Path::new("/p/[old] {a}/app/.graphqlrc"), text).unwrap();
+        let config = Config::parse(Path::new("/p/[old] {a}/app/.graphqlrc"), text, &copy).unwrap();
         let schema = &config.projects[0].schema;
         assert!(schema.contains(Path::new("/p/[old] {a}/shared/x.graphql")));
         assert!(schema.contains(Path::new("/p/[old] {a}/app/own.graphql")));
@@ -258,17 +287,29 @@ mod tests {
 
     #[test]
     fn a_schema_from_elsewhere_is_incomplete() {
-        for schema in ["https://example.com/graphql", "src/schema.ts", "${SCHEMA}", "github:a/b#main:s.graphql"] {
+        for schema in ["src/schema.ts", "github:a/b#main:s.graphql", "git:main:s.graphql"] {
             assert!(project(".graphqlrc", &format!("schema: \"{schema}\"\n")).incomplete, "{schema}");
         }
-        assert!(project(".graphqlrc", "schema:\n  - https://x.y:\n      headers: {}\n  - local.graphql\n").incomplete);
+        assert!(project(".graphqlrc", "documents: a.graphql\n").incomplete);
+    }
+
+    #[test]
+    fn a_schema_behind_an_address_has_a_copy() {
+        for schema in ["https://example.com/graphql", "${SCHEMA}", "${HOST:http://localhost}/graphql"] {
+            let found = project(".graphqlrc", &format!("schema: \"{schema}\"\n"));
+            assert_eq!(found.copies, [copy(Path::new("/p/.graphqlrc"), schema)]);
+            assert!(!found.incomplete, "{schema}");
+        }
+        let both = project(".graphqlrc", "schema:\n  - https://x.y:\n      headers: {}\n  - local.graphql\n");
+        assert_eq!(both.copies.len(), 1);
+        assert!(both.schema.contains(Path::new("/p/local.graphql")));
     }
 
     #[test]
     fn a_file_belongs_to_the_project_that_names_it() {
         let text = "projects:\n  a:\n    schema: a/s.graphql\n    documents: a/**/*.graphql\n  b: b/s.graphql\n  \
                     c:\n    schema: c.graphql\n    include: c/**\n";
-        let config = Config::parse(Path::new("/p/.graphqlrc.yml"), text).unwrap();
+        let config = Config::parse(Path::new("/p/.graphqlrc.yml"), text, &copy).unwrap();
         let of = |path: &str| config.project(&Path::new("/p").join(path));
         assert_eq!(of("a/x.graphql"), Some(0));
         assert_eq!(of("b/s.graphql"), Some(1));

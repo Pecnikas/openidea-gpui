@@ -426,6 +426,8 @@ go_module_versions trusted
 go_playground_share always
 go_related trusted
 go_vet_project trusted
+graphql_load_schema trusted
+graphql_remote_schemas trusted
 gradle_dependencies trusted
 gradle_link_projects trusted
 gradle_published_catalog trusted

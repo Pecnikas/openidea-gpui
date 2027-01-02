@@ -3,6 +3,7 @@
 pub mod analysis;
 pub mod dependencies;
 mod env_names;
+pub mod graphql;
 pub mod lsp;
 pub mod nav;
 pub mod refactor;

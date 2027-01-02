@@ -8,6 +8,7 @@ mod formats;
 mod go_modules;
 mod go_signature;
 mod go_vet;
+mod graphql_remote;
 mod ilspy;
 mod inline_e2e;
 mod linked_formats;

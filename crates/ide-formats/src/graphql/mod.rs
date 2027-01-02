@@ -7,11 +7,13 @@ mod index;
 mod introspection;
 mod names;
 mod project;
+mod remote;
 mod support;
 #[cfg(test)]
 mod tests;
 mod walk;
 
 pub use index::Place;
-pub use project::{Project, Read};
+pub use project::{Project, Read, is_config};
+pub use remote::{Remote, document, expand, remotes};
 pub use support::{Graphql, is_held};

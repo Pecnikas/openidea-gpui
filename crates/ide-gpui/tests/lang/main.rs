@@ -17,6 +17,7 @@ mod gopls_docs;
 mod gopls_generate;
 mod gopls_install;
 mod gopls_save;
+mod graphql_schema;
 mod importpaste;
 mod importpaste_gopls;
 mod inspect_e2e;

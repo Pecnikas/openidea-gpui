@@ -7,6 +7,7 @@
 mod check;
 pub mod ci;
 mod files;
+mod graphql;
 mod imports;
 mod lines;
 mod names;
@@ -15,6 +16,8 @@ mod schemas;
 mod spring;
 
 pub use check::{Check, CheckedText, INSPECTIONS, MissingSchema};
+pub use graphql::RemoteSchema;
+pub use ide_formats::graphql::is_config as is_graphql_config;
 pub use ide_formats::markdown;
 #[doc(hidden)]
 pub use schemas::copy_of;
@@ -91,6 +94,8 @@ pub struct Formats {
     root: PathBuf,
     trusted: Arc<AtomicBool>,
     cache: PathBuf,
+    /// The GraphQL schemas of this project that the user had loaded.
+    loaded_schemas: PathBuf,
     sink: SharedSink,
     runtime: tokio::runtime::Handle,
     release_after: Mutex<Duration>,
@@ -146,6 +151,7 @@ impl Formats {
         root: PathBuf,
         trusted: Arc<AtomicBool>,
         cache: PathBuf,
+        loaded_schemas: PathBuf,
         sink: SharedSink,
         runtime: tokio::runtime::Handle,
     ) -> Arc<Self> {
@@ -160,6 +166,7 @@ impl Formats {
             root,
             trusted,
             cache,
+            loaded_schemas,
             sink,
             runtime,
             release_after: Mutex::new(RELEASE_AFTER),
@@ -484,6 +491,7 @@ impl Formats {
             imports: &|| imports.all(),
             root: of.path.starts_with(&self.root).then_some(self.root.as_path()),
             read: &|path| imports.read(path),
+            schema_copy: &|config, address| self.schema_copy(config, address),
             list: &|folder| imports.list(folder),
             files: &|accepts| imports.of_project(accepts, cancel),
             cancelled: &|| cancel.is_cancelled(),

@@ -37,7 +37,7 @@ fn ask<T>(file: File<'_>, context: &Context<'_>, ask: impl FnOnce(&Project) -> T
         lock(&CHANGED).insert(root.to_owned(), HashSet::new());
         let files = (context.files)(&concerns);
         let files = files.into_iter().chain([file.path.to_owned()]);
-        let project = Project::new(root, files, &read, context.cancelled);
+        let project = Project::new(root, files, &read, context.schema_copy, context.cancelled);
         if (context.cancelled)() {
             lock(&CHANGED).remove(root);
             return None;
@@ -47,9 +47,9 @@ fn ask<T>(file: File<'_>, context: &Context<'_>, ask: impl FnOnce(&Project) -> T
     let project = held.get_mut(root)?;
     let changed = lock(&CHANGED).get_mut(root).map(std::mem::take).unwrap_or_default();
     for path in changed {
-        project.set(&path, &read);
+        project.set(&path, &read, context.schema_copy);
     }
-    project.set(file.path, &read);
+    project.set(file.path, &read, context.schema_copy);
     let answer = ask(project);
     if UNWANTED.swap(false, Ordering::AcqRel) {
         forget(&mut held);

@@ -1,7 +1,7 @@
 //! The GraphQL files of a project and the schemas they make up. A schema is put together when something first asks for
 //! it, and again after one of its files changed.
 
-use super::config::{Config, NAMES, clean};
+use super::config::{Config, CopyOf, NAMES, clean};
 use super::index::{Index, Kind};
 use super::introspection;
 use crate::Problem;
@@ -327,25 +327,31 @@ pub fn concerns(path: &Path) -> bool {
 
 impl Project {
     /// Reads the documents and configurations among `files`; a run that `stop` ends early knows less.
-    pub fn new(root: &Path, files: impl Iterator<Item = PathBuf>, read: &Read<'_>, stop: &dyn Fn() -> bool) -> Self {
+    pub fn new(
+        root: &Path,
+        files: impl Iterator<Item = PathBuf>,
+        read: &Read<'_>,
+        copy: &CopyOf<'_>,
+        stop: &dyn Fn() -> bool,
+    ) -> Self {
         let mut project =
             Self { root: clean(root), files: BTreeMap::new(), configs: Vec::new(), scopes: Mutex::default() };
         for path in files.filter(|p| concerns(p)) {
             if stop() {
                 break;
             }
-            project.set(&path, read);
+            project.set(&path, read, copy);
         }
         project
     }
 
     /// Takes in a file that was changed, made or deleted.
-    pub fn set(&mut self, path: &Path, read: &Read<'_>) {
+    pub fn set(&mut self, path: &Path, read: &Read<'_>, copy: &CopyOf<'_>) {
         let path = clean(path);
         if is_config(&path) {
             let before = self.configs.len();
             self.configs.retain(|c| c.path != path);
-            let config = read(&path).and_then(|text| Config::parse(&path, &text));
+            let config = read(&path).and_then(|text| Config::parse(&path, &text, copy));
             if config.is_none() && before == self.configs.len() {
                 return;
             }
@@ -356,6 +362,18 @@ impl Project {
                     && let Some(text) = read(named)
                 {
                     self.files.insert(named.clone(), Arc::new(File::parse(named, text)));
+                }
+            }
+            // The configuration counts as changed when one of its copies was loaded: they are looked at each time.
+            for copy in config.iter().flat_map(|c| &c.projects).flat_map(|p| &p.copies) {
+                match read(copy) {
+                    Some(text) if self.files.get(copy).is_some_and(|f| f.text == text) => {}
+                    Some(text) => {
+                        self.files.insert(copy.clone(), Arc::new(File::parse(copy, text)));
+                    }
+                    None => {
+                        self.files.remove(copy);
+                    }
                 }
             }
             self.configs.extend(config);
@@ -432,8 +450,13 @@ impl Project {
                 let folder = path.parent().unwrap_or(&self.root);
                 match config.and_then(|c| c.projects.get(*project)) {
                     Some(p) => {
-                        let schema: Vec<_> = self.files.values().filter(|f| p.schema.contains(&f.path)).collect();
-                        let incomplete = p.incomplete || schema.is_empty();
+                        let schema: Vec<_> = self
+                            .files
+                            .values()
+                            .filter(|f| p.schema.contains(&f.path) || p.copies.contains(&f.path))
+                            .collect();
+                        let unloaded = p.copies.iter().any(|copy| !self.files.contains_key(copy));
+                        let incomplete = p.incomplete || unloaded || schema.is_empty();
                         // Fragments are found wherever they are below the configuration.
                         (schema, self.below(folder).collect(), incomplete)
                     }

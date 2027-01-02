@@ -25,7 +25,7 @@ mod toolchain;
 pub mod vcs;
 
 // The modules of the folders, under the paths the rest of the code names them by.
-pub use code::{analysis, dependencies, lsp, nav, refactor, spell, syntax, test_ids, yaml};
+pub use code::{analysis, dependencies, graphql, lsp, nav, refactor, spell, syntax, test_ids, yaml};
 pub use dotnet::{assembly, csharp_unused, unity};
 pub use execution::{coverage, debug, run, term};
 pub use files::{bytes, doc, fs, history};
@@ -99,6 +99,7 @@ ide_command::domains!(
     go_playground: crate::ops::go_playground,
     go_related: crate::ops::go_related,
     gojet: crate::ops::gojet,
+    graphql: crate::ops::graphql,
     heap: crate::ops::heap,
     history: crate::ops::history,
     host_metrics: crate::ops::host_metrics,

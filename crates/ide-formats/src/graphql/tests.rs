@@ -6,7 +6,12 @@ use std::path::{Path, PathBuf};
 fn load(files: &[(&str, &str)]) -> Project {
     let all: HashMap<PathBuf, String> =
         files.iter().map(|(name, text)| (Path::new("/p").join(name), (*text).to_owned())).collect();
-    Project::new(Path::new("/p"), all.keys().cloned(), &|p| all.get(p).cloned(), &|| false)
+    Project::new(Path::new("/p"), all.keys().cloned(), &|p| all.get(p).cloned(), &copy, &|| false)
+}
+
+/// The copy of every schema behind an address, in these tests.
+fn copy(_: &Path, _: &str) -> PathBuf {
+    PathBuf::from("/cache/schema.graphql")
 }
 
 fn problems(project: &Project, path: &str) -> Vec<String> {
@@ -185,9 +190,9 @@ fn a_change_is_seen_by_the_other_files() {
     let mut project = library("{ books { pages } }");
     assert_eq!(problems(&project, "documents/a.graphql").len(), 1);
     let more = LIBRARY.replace("\r\n", "\n").replace("  year: Int\n", "  year: Int\n  pages: Int\n");
-    project.set(Path::new("/p/schema/library.graphql"), &|_| Some(more.clone()));
+    project.set(Path::new("/p/schema/library.graphql"), &|_| Some(more.clone()), &copy);
     assert_eq!(problems(&project, "documents/a.graphql"), [""; 0]);
-    project.set(Path::new("/p/schema/library.graphql"), &|_| None);
+    project.set(Path::new("/p/schema/library.graphql"), &|_| None, &copy);
     assert!(!problems(&project, "documents/a.graphql").is_empty());
 }
 
@@ -305,10 +310,37 @@ fn unfinished_documents_are_read() {
     let path = Path::new("/p/documents/a.graphql");
     for at in (0..=whole.len()).filter(|i| i % 3 == 0) {
         let cut = &whole[..at];
-        project.set(path, &|_| Some(cut.to_owned()));
+        project.set(path, &|_| Some(cut.to_owned()), &copy);
         project.check(path);
         project.complete(path, cut, at);
         project.hover(path, at);
         project.definitions(path, at);
     }
+}
+
+#[test]
+fn a_schema_behind_an_address_counts_once_it_is_loaded() {
+    let config = "schema:\n  - https://x.test/graphql\n  - more.graphql\n";
+    let (more, query) = ("extend type Query { more: Int }\n", "{ film more nope }\n");
+    let mut project = load(&[(".graphqlrc", config), ("more.graphql", more), ("q.graphql", query)]);
+    assert!(problems(&project, "q.graphql").is_empty());
+
+    let change = |project: &mut Project, text: Option<&str>| {
+        let config = config.to_owned();
+        let read = |p: &Path| {
+            if p == Path::new("/cache/schema.graphql") { text.map(str::to_owned) } else { Some(config.clone()) }
+        };
+        project.set(Path::new("/p/.graphqlrc"), &read, &copy);
+    };
+    change(&mut project, Some("type Query { film: String }\n"));
+    assert_eq!(problems(&project, "q.graphql").len(), 1);
+    assert!(problems(&project, "q.graphql")[0].contains("`nope`"));
+    let places = project.definitions(Path::new("/p/q.graphql"), 2).unwrap().1;
+    assert_eq!(places[0].path.as_path(), Path::new("/cache/schema.graphql"));
+
+    // Loaded again, with more in it.
+    change(&mut project, Some("type Query { film: String nope: ID }\n"));
+    assert!(problems(&project, "q.graphql").is_empty());
+    change(&mut project, None);
+    assert!(problems(&project, "q.graphql").is_empty());
 }

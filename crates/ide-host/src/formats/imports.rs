@@ -47,7 +47,10 @@ impl<'f> Imports<'f> {
     /// The text as it is in the editor, or on disk.
     pub fn read(&self, path: &Path) -> Option<String> {
         super::files::read_with(&self.formats.documents, path, || {
-            let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES);
+            // The schema of a whole service is bigger than what people write.
+            let loaded = path.starts_with(&self.formats.loaded_schemas);
+            let most = if loaded { super::graphql::MAX_BYTES as u64 } else { MAX_BYTES };
+            let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= most);
             small.then(|| std::fs::read_to_string(path).ok()).flatten()
         })
     }

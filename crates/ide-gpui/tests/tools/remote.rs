@@ -1470,6 +1470,30 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
         view.is_some_and(|v| v.read_with(cx, |v, cx| v.path.starts_with(home) && v.text(cx).contains("host.test/a")))
     });
 
+    // A GraphQL schema is loaded by the other machine, kept there, and opens from there.
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = format!("http://{}/schema.graphql", server.local_addr().unwrap());
+    std::thread::spawn(move || {
+        let (mut stream, _) = server.accept().unwrap();
+        std::io::Read::read(&mut stream, &mut [0; 4096]).unwrap();
+        let schema = "type Query { film: String }";
+        let length = schema.len();
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{schema}").unwrap();
+    });
+    std::fs::write(here.join(".graphqlrc.yml"), format!("schema: {address}\n")).unwrap();
+    let view = open(&mut rig, &folder.join(".graphqlrc.yml"));
+    let lens = |cx: &VisualTestContext| {
+        view.read_with(cx, |v, _| {
+            let rows = v.lens.rows.borrow();
+            rows.iter().flat_map(|r| &r.server).map(|l| l.title.clone()).collect::<Vec<_>>()
+        })
+    };
+    rig.until_clocked("the address", |cx| lens(cx) == ["Load GraphQL schema"]);
+    view.update(&mut rig.cx, |v, cx| {
+        ide_gpui::lang::web::graphqlschema::load(v, ide_core::Pos::new(0, 8), cx);
+    });
+    rig.until_clocked("the schema", |cx| lens(cx) == ["Update GraphQL schema"]);
+
     // A Diesel migration is made where the diesel.toml over there says.
     std::fs::write(here.join("diesel.toml"), "[migrations_directory]\ndir = \"sql\"\n").unwrap();
     rig.cx.update(|window, cx| {

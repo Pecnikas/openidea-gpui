@@ -732,6 +732,14 @@ impl DocView {
             let pull = crate::infra::services::image::PullIntention { path: info.path.to_path_buf() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(pull)));
         }
+        if let Some(provider) = provider.as_ref().filter(|_| crate::lang::web::graphqlschema::applies(&info.path)) {
+            let load = crate::lang::web::graphqlschema::Load {
+                backend: backend.clone(),
+                provider: provider.clone(),
+                view: cx.weak_entity(),
+            };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(load)));
+        }
         if let Some(provider) =
             provider.as_ref().filter(|_| crate::code::analysis::intentions::supported(&backend, &language))
         {
