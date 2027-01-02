@@ -202,6 +202,19 @@ class CheckTest(unittest.TestCase):
         rules = {**RULES, "computed": [{"file": "crates/top/src/lib.rs", "reads": ["samples/**"]}]}
         self.assertEqual(len(self.problems(rules=rules)), 1, "an entry nobody needs")
 
+    def test_what_the_plan_ignores_is_run_by_the_job_lists(self):
+        workflow = """jobs:
+  lists:
+    steps:
+      - run: cargo test --locked -p low --test lists --test more
+  other:
+    steps:
+      - run: cargo test -p low --test own
+"""
+        for names, missing in ((["low:lists", "low:more"], []), (["low:lists", "low:own"], ["low:own"]), (["top:lists"], ["top:lists"])):
+            self.assertEqual(check.unlisted({"jobs": {"rest": {"ignore": names}}}, workflow), missing)
+        self.assertEqual(check.unlisted(RULES, "jobs:\n"), ["low:lists"])
+
 
 if __name__ == "__main__":
     unittest.main()
