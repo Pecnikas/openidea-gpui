@@ -1329,6 +1329,15 @@ fn tools_actions() -> Vec<MenuItem> {
         MenuItem::action("Vim", crate::edit::vim::ToggleVim).checked(crate::edit::vim::shown_on()),
         MenuItem::action("Reload .ideavimrc", crate::edit::vim::ReloadRc),
     ];
+    if !ide_host::plugins::enabled() {
+        items.retain(|item| match item {
+            MenuItem::Action { action, .. } => {
+                let action = action.as_any();
+                !action.is::<crate::plugins::ShowPlugins>() && !action.is::<crate::plugins::InstallPluginFromDisk>()
+            }
+            _ => true,
+        });
+    }
     items.extend(crate::plugins::ui::tools_menu());
     items
 }

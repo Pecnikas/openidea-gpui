@@ -8,10 +8,17 @@ use ide_core::{IdeResult, IpcPath, RequestId};
 use ide_scaffold::{CreateRequest, Field, GeneratorInfo, Requirement, ScaffoldEvent, Values};
 use std::path::PathBuf;
 
+/// The generator that makes a plugin for this IDE.
+const PLUGIN_GENERATOR: &str = "openidea-plugin";
+
 /// The project generators File › New Project offers, in list order.
 #[command(trust = always)]
 pub fn scaffold_catalog() -> Vec<GeneratorInfo> {
-    ide_scaffold::catalog()
+    let mut generators = ide_scaffold::catalog();
+    if !crate::plugins::enabled() {
+        generators.retain(|g| g.id != PLUGIN_GENERATOR);
+    }
+    generators
 }
 
 /// The fields a generator's project service adds for `values`; cancellable with
