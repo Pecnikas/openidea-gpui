@@ -233,7 +233,7 @@ fn a_level_is_not_set_in_a_file_that_changed_since_the_menu_opened(cx: &mut Test
     ];
     for (title, name, theirs, set) in changed {
         let file = rig.project().join(name);
-        let mut choose = |rig: &mut common::Rig, between: Option<&[u8]>| {
+        let choose = |rig: &mut common::Rig, between: Option<&[u8]>| {
             state.update_in(&mut rig.cx, |s, window, cx| {
                 s.focus(window, cx);
                 s.set_cursor_position(Position::new(2, 8), window, cx);
