@@ -15,6 +15,16 @@ impl AgentManager {
     /// for Claude Code the skills and custom commands on disk it has not listed (for
     /// Hermes, its profile's skills), and the skills hub's active skills for every agent.
     pub async fn commands(&self, provider: &str, task: Option<&str>) -> IdeResult<Vec<AgentCommand>> {
+        self.list_commands(provider, task, true).await
+    }
+
+    /// [`commands`](Self::commands) without starting the agent to ask it, which would run in the project's folder:
+    /// for a project that is not trusted.
+    pub async fn known_commands(&self, provider: &str, task: Option<&str>) -> IdeResult<Vec<AgentCommand>> {
+        self.list_commands(provider, task, false).await
+    }
+
+    async fn list_commands(&self, provider: &str, task: Option<&str>, ask: bool) -> IdeResult<Vec<AgentCommand>> {
         let (provider, offered, cwd) = match task {
             Some(id) => {
                 let task = self.task(id)?;
@@ -33,7 +43,7 @@ impl AgentManager {
         // Commands the agent implements itself and never lists (its CLI builtins):
         // merged without duplicating what `availableCommands` or the disk offer.
         let mut offered = offered;
-        if task.is_none() {
+        if ask && task.is_none() {
             let shared = self.shared.clone();
             let provider_id = provider.clone();
             let flight = blocking(move || {

@@ -6973,6 +6973,7 @@ dependencies = [
  "codebook-tree-sitter-just",
  "criterion 0.5.1",
  "dunce",
+ "heck 0.5.0",
  "ide-core",
  "ide-extension",
  "ide-text",
