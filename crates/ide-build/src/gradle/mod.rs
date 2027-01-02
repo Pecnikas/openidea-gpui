@@ -34,7 +34,6 @@ pub use script::{applied_scripts, script_dependencies, script_java_version, scri
 pub(crate) use script::{file_properties, project_build_dir};
 use serde::{Deserialize, Serialize};
 pub use settings::{Settings, parse_settings};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 #[cfg(test)]
@@ -53,7 +52,7 @@ pub(crate) const CANONICAL_PATHS_SCRIPT: &str = include_str!("scripts/canonical-
 pub(crate) const NO_CONFIGURATION_CACHE: [&str; 2] =
     ["-Dorg.gradle.configuration-cache=false", "-Dorg.gradle.unsafe.configuration-cache=off"];
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GradleModel {
     /// Project-relative directory of the build (where `settings.gradle` is); `""` = project root.
@@ -71,11 +70,10 @@ pub struct GradleModel {
     pub sync_error: Option<String>,
     /// Linked in IntelliJ IDEA (`.idea/gradle.xml`) and not found by discovery.
     #[serde(default)]
-    #[specta(optional)]
     pub linked_in_idea: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GradleProject {
     /// Gradle path: `:` for the root project, `:app`, `:libs:core`; for a project of a
@@ -89,7 +87,6 @@ pub struct GradleProject {
     pub tasks: Vec<GradleTask>,
     /// Configurations Gradle can resolve, or null before Gradle reports the project.
     #[serde(default)]
-    #[specta(optional)]
     pub resolvable_configurations: Option<Vec<String>>,
     /// Identity path of the nested build holding the project (`:lib` for `includeBuild`,
     /// `:buildSrc`); null for the opened build.
@@ -97,29 +94,26 @@ pub struct GradleProject {
     pub build: Option<String>,
     /// Source sets and targets of a Kotlin Multiplatform project, from the last sync.
     #[serde(default)]
-    #[specta(optional)]
     pub kotlin: Option<KotlinProject>,
     /// The project's `Test` tasks, or null before Gradle reports the project.
     #[serde(default)]
-    #[specta(optional)]
     pub test_tasks: Option<Vec<GradleTestTask>>,
     /// Whether the last sync reported an Android plugin in the project.
     #[serde(default)]
-    #[specta(optional)]
     pub android: bool,
     /// The selected build variant of an Android module that has some.
     #[serde(skip)]
     pub android_variant: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KotlinProject {
     pub sets: Vec<KotlinSourceSet>,
     pub targets: Vec<KotlinTarget>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KotlinSourceSet {
     pub name: String,
@@ -128,7 +122,7 @@ pub struct KotlinSourceSet {
     pub depends_on: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KotlinTarget {
     pub name: String,
@@ -146,7 +140,7 @@ pub struct KotlinTarget {
     pub binaries: Vec<NativeBinary>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct KotlinCompilation {
     pub name: String,
@@ -154,7 +148,7 @@ pub struct KotlinCompilation {
     pub sets: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NativeBinary {
     pub name: String,
@@ -167,7 +161,7 @@ pub struct NativeBinary {
 }
 
 /// A `Test` task and the source folders of the source sets whose test classes it runs.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GradleTestTask {
     /// Name in its project (`test`, `integrationTest`).
@@ -176,7 +170,7 @@ pub struct GradleTestTask {
     pub source_folders: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GradleTask {
     pub name: String,

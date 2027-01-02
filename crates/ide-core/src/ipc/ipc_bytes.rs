@@ -13,9 +13,8 @@ use std::fmt;
 use std::ops::Deref;
 
 /// A binary argument or result of an IPC command.
-#[derive(Clone, Default, PartialEq, Eq, specta::Type)]
-#[specta(transparent)]
-pub struct IpcBytes(#[specta(type = String)] pub Vec<u8>);
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct IpcBytes(pub Vec<u8>);
 
 impl IpcBytes {
     pub fn into_vec(self) -> Vec<u8> {

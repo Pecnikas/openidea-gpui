@@ -160,7 +160,8 @@ build() { # <package> <cargo flags...>
   local pkg=$1
   shift
   cargo test --locked -p "$pkg" "$@" --no-run --message-format=json-render-diagnostics |
-    jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profile.test) | .executable'
+    # A compiler or its cache may print a line of its own between the JSON; jq would stop there, and cargo with it.
+    jq -rR 'fromjson? | select(.reason == "compiler-artifact" and .executable != null and .profile.test) | .executable'
 }
 
 delete() { # <executables, one per line>
@@ -245,7 +246,13 @@ run() { # <package> <target> <cargo target flags...>
   fi
   if [ ${#skip[@]} -eq 0 ] && [ ${#modules[@]} -eq 0 ] && [ "$parts" -eq 1 ]; then
     batch+=("$*")
-    if $first_batch; then most=2; else most=$(batch_size); fi
+    if $first_batch; then
+      most=2
+      # The compiler takes 8 GB for its unit tests and 5 GB for the library.
+      [ "$pkg" != ide-gpui ] || [ "$memory" -ge 24 ] || most=1
+    else
+      most=$(batch_size)
+    fi
     [ ${#batch[@]} -lt "$most" ] || run_batch "$pkg"
     return
   fi

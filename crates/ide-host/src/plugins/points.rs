@@ -14,7 +14,7 @@ const MAX_TITLE: usize = 256;
 
 /// `[[contributes.commands]]`: an action `plugin.<plugin-id>.<id>` in Search
 /// Everywhere and the keymap editor; shown before the plugin's code runs.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CommandDecl {
     pub id: String,

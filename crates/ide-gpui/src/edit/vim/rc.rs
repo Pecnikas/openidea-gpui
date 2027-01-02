@@ -1,4 +1,4 @@
-//! `~/.openideavimrc`, else `~/.ideavimrc` (web: `vim/rc.ts`): the safe subset users keep there, `map` variants,
+//! `~/.openideavimrc`, else `~/.ideavimrc`: the safe subset users keep there, `map` variants,
 //! `let mapleader` / `maplocalleader`, `if` blocks (`rcscript.rs`) and IdeaVim's `<Action>(id)` / `:action id` mappings. `set` knows `ignorecase` and
 //! `smartcase`; other options and everything else are reported as ignored, never run.
 

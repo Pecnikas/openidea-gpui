@@ -21,13 +21,12 @@ pub use languages::jvm::{java, jdtls, jdtls_workspaces, kotlin_compiler, lombok,
 pub use languages::rust::{cargo, cargo_crate, cargo_lints};
 pub use languages::{arduino, container_python, dotnet, flutter, go, godot, php, python, ruby};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
 pub use discover::{detect, detect_node, jdk_sdk, node_version, python_interpreter_sdk};
 
 /// What [`detect`] looks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SdkKind {
     Python,
@@ -55,7 +54,7 @@ pub enum SdkKind {
 }
 
 /// One installed interpreter / toolchain.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Sdk {
     /// Executable (`python`, `node`, `pnpm`) or directory (Rust toolchain bin

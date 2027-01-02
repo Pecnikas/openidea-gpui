@@ -13,7 +13,6 @@ pub mod python_sync;
 pub use cache::VersionCache;
 use ide_core::{CancellationToken, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// A repository adapter; Maven/npm can use the same cache and editor protocol.
 pub trait DependencyVersionSource: Send + Sync {
@@ -30,14 +29,14 @@ pub trait DependencyVersionSource: Send + Sync {
 }
 
 /// Completion items of a `Cargo.toml`: crate names, versions or features, each replacing `range`.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CargoCompletion {
     pub range: ide_core::Range,
     pub items: Vec<CargoCompletionItem>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CargoCompletionItem {
     pub label: String,
@@ -46,14 +45,14 @@ pub struct CargoCompletionItem {
     pub detail: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DependencyUpdate {
     pub latest: String,
     pub replacement: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManifestDependency {
     pub package: String,
@@ -63,7 +62,7 @@ pub struct ManifestDependency {
     pub to: u32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DependencyVersions {
     pub dependency: ManifestDependency,
@@ -72,7 +71,7 @@ pub struct DependencyVersions {
 }
 
 /// What the registry says of the package at a place of a manifest.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PackageAbout {
     pub markdown: String,
@@ -82,7 +81,7 @@ pub struct PackageAbout {
 }
 
 /// A requirement the project's interpreter does not satisfy.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnsatisfiedRequirement {
     pub dependency: ManifestDependency,
@@ -90,7 +89,7 @@ pub struct UnsatisfiedRequirement {
     pub installed: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PythonRequirements {
     /// The interpreter checked, which installs go to.
@@ -99,30 +98,28 @@ pub struct PythonRequirements {
 }
 
 /// One distribution a sync adds, with the imports that need it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncAddition {
     pub package: String,
     pub imports: Vec<String>,
     /// Another requirements file of the folder that declares it (not included by this one).
-    #[specta(optional)]
     pub declared_in: Option<String>,
 }
 
 /// An import several installed distributions provide: the user picks one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyncChoice {
     /// The module that several distributions ship.
     pub import: String,
     pub candidates: Vec<String>,
     /// Another requirements file of the folder that declares one of the candidates.
-    #[specta(optional)]
     pub declared_in: Option<String>,
 }
 
 /// What a requirements file lacks for the imports of its folder's Python files.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequirementsSync {
     /// The interpreter that mapped imports to distributions.

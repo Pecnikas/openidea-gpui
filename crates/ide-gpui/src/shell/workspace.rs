@@ -138,6 +138,8 @@ fn canonical(path: &Path) -> PathBuf {
 
 /// The Trusted Locations row of the gear menu, past the rows of its submenus.
 const GEAR_TRUST: usize = 1000;
+/// How long a closing app waits for the recovery text to reach the disk.
+const RECOVERY_LIMIT: Duration = Duration::from_millis(100);
 
 pub struct ProjectState {
     pub root: PathBuf,
@@ -1362,7 +1364,7 @@ impl Workspace {
             this.editors.update(cx, |a, cx| a.flush_recovery(cx));
             let recovery = this.recovery.clone();
             async move {
-                recovery.sync(Duration::from_millis(100));
+                recovery.sync(RECOVERY_LIMIT);
             }
         })
         .detach();

@@ -24,7 +24,6 @@ use ide_core::IpcPath;
 use ide_vcs::{CheckoutRecord, LineHunk, Repo, diff_hunks};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -81,14 +80,14 @@ fn hunk_count(base: Option<&str>, current: &str) -> usize {
 }
 
 /// A file as the client saw it when asking to change its queue entry.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentReviewTarget {
     pub path: IpcPath,
     pub revision: u32,
 }
 
 /// What Keep accepts: a file as the client saw it, one hunk of it or all of them.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentReviewKeep {
     pub path: IpcPath,
@@ -98,7 +97,7 @@ pub struct AgentReviewKeep {
     pub hunk: Option<AgentReviewLines>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct AgentReviewLines {
     pub start: u32,
     pub lines: u32,
@@ -112,7 +111,7 @@ pub struct ReviewUndo {
     pub text: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentReviewHunks {
     /// The queued file the asked path leads to now.
     pub path: IpcPath,

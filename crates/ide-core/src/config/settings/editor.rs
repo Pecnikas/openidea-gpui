@@ -2,14 +2,13 @@
 
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EditorSettings {
     pub font_family: String,
     pub font_size: f32,
     /// Largest document (in MiB) eligible for syntax analysis and language-server features.
     #[serde(deserialize_with = "code_insight_limit_mb")]
-    #[specta(type = u8)]
     pub max_code_insight_file_size_mb: u8,
     pub line_height: f32,
     /// Line height as a multiple of the font's own height, as in IntelliJ IDEA; it follows the font, its size and the
@@ -136,7 +135,7 @@ impl Default for EditorSettings {
 }
 
 /// Color Scheme › Language Defaults › Rainbow brackets: which delimiters are coloured.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RainbowBracketKinds {
     pub round: bool,
@@ -152,7 +151,7 @@ impl Default for RainbowBracketKinds {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FileSettings {
     /// Save on focus loss / tab switch, like IDEA.
@@ -212,7 +211,7 @@ impl Default for FileSettings {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ComposeFileOverride {
     Kept,
@@ -220,7 +219,7 @@ pub enum ComposeFileOverride {
 }
 
 /// One language's file name and hashbang patterns on top of its definition.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FileTypeAssociation {
     /// Added file name patterns: `*.foo`, `Jenkinsfile`, `Dockerfile.*` (`*` and `?` wildcards).
@@ -232,7 +231,7 @@ pub struct FileTypeAssociation {
 }
 
 /// A user-defined file type: highlighting by words and comment delimiters, without a language server.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CustomFileType {
     pub name: String,

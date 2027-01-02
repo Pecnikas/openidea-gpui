@@ -6,11 +6,10 @@ use crate::ops::pytest_fixtures::{import_search, layers_of};
 use ide_core::{LanguageId, Pos};
 use ide_language::{PytestFixtureUseKind, PytestModule, Syntax, python_imports, resolve_fixture};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FixtureTypes {
     pub function: String,
