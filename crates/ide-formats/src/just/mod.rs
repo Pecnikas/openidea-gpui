@@ -43,7 +43,7 @@ impl Support for Just {
 
     fn definition(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
         let found = definitions(file.path, file.text, offset, context.root, context.read);
-        let target = |d: Definition| Target { file: Some((d.path, d.text)), span: d.span };
+        let target = |d: Definition| Target { file: Some((d.path, d.text.into())), span: d.span };
         found.map(|(_, all)| all.into_iter().map(target).collect()).unwrap_or_default()
     }
 

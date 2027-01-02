@@ -1,10 +1,11 @@
 //! The stages of a Dockerfile with the `target`s of the Compose files that build it: one name in several files.
 
 use super::docker;
-use crate::{Change, Context, File, Format, Project, Target, compose, in_compose, names, target_in};
+use crate::{Change, Context, File, Format, Project, Target, absolute, compose, in_compose, names};
 use crate::{Span, names::Names};
 use ide_docker::dockerfile::Dockerfile;
 use std::path::Path;
+use std::sync::Arc;
 
 /// A stage that is asked about.
 struct Stage<'a> {
@@ -38,15 +39,14 @@ fn at<'a>(file: File<'_>, offset: usize, context: &Context<'a>) -> Option<Stage<
 impl Stage<'_> {
     /// Its places in the Dockerfile and in the Compose files of the project.
     fn places(&self, file: File<'_>, context: &Context<'_>, declaration: bool) -> Vec<Target> {
-        let place = |path: &str, span: Span| {
-            if path == self.project.path {
-                Target { file: None, span }
-            } else {
-                target_in(file, &self.project, path, span)
-            }
+        // The text the spans are of, and not the file read once more.
+        let places = |path: &str, text: &str, spans: Vec<Span>| {
+            let other = (path != self.project.path && !spans.is_empty())
+                .then(|| (absolute(file, &self.project, path), Arc::<str>::from(text)));
+            spans.into_iter().map(move |span| Target { file: other.clone(), span })
         };
         let own = if declaration { self.names.places() } else { self.names.used.clone() };
-        let mut all: Vec<Target> = own.into_iter().map(|span| place(&self.path, span)).collect();
+        let mut all: Vec<Target> = places(&self.path, &self.text, own).collect();
         // An earlier stage of the same name is never a target.
         if built(&self.text, &self.names.name).as_ref() != Some(&self.names) {
             return all;
@@ -64,7 +64,7 @@ impl Stage<'_> {
             let of_this = targets
                 .into_iter()
                 .filter(|t| t.dockerfile == self.path && t.name.eq_ignore_ascii_case(&self.names.name));
-            all.extend(of_this.map(|t| place(&path, t.at)));
+            all.extend(places(&path, &text, of_this.map(|t| t.at).collect()));
         }
         all
     }

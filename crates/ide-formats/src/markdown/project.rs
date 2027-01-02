@@ -4,7 +4,7 @@ use super::page::{self, Link, LinkKind, Page, loose};
 use crate::{Context, Entry, File, Files};
 use ide_docker::dockerfile::parent;
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -152,6 +152,9 @@ pub struct Around<'a> {
     pub pages: &'a mut Pages,
     /// Whether `[[…]]` are links here.
     pub vault: bool,
+    own_text: OnceCell<Arc<str>>,
+    /// Of the other files the answer is made of; `None` for one that can't be read.
+    texts: HashMap<String, Option<Arc<str>>>,
     site: OnceCell<bool>,
     /// Every file of the project the index knows.
     names: OnceCell<Option<Vec<String>>>,
@@ -178,6 +181,8 @@ impl<'a> Around<'a> {
             own,
             pages,
             vault,
+            own_text: OnceCell::new(),
+            texts: HashMap::new(),
             site: OnceCell::new(),
             names: OnceCell::new(),
             named: OnceCell::new(),
@@ -188,8 +193,36 @@ impl<'a> Around<'a> {
         if path == "." { self.root.clone() } else { path.split('/').fold(self.root.clone(), |at, part| at.join(part)) }
     }
 
-    pub fn text(&self, path: &str) -> Option<String> {
-        if path == self.path { Some(self.file.text.to_owned()) } else { (self.context.read)(&self.absolute(path)) }
+    fn read(&self, path: &str) -> Option<Arc<str>> {
+        (self.context.read)(&self.absolute(path)).map(Into::into)
+    }
+
+    /// The text of a file, read once: the answers to one question share it.
+    pub fn snapshot(&mut self, path: &str) -> Option<Arc<str>> {
+        if path == self.path {
+            return Some(self.own_text.get_or_init(|| self.file.text.into()).clone());
+        }
+        if let Some(known) = self.texts.get(path) {
+            return known.clone();
+        }
+        let text = self.read(path);
+        self.texts.insert(path.to_owned(), text.clone());
+        text
+    }
+
+    /// Makes [`Self::page`] the one of [`Self::snapshot`]. `true` when it was of another text: a change on disk is
+    /// reported a while after it was made, and the places in the page are of the text before it.
+    pub fn bring_up_to_date(&mut self, path: &str) -> bool {
+        if path == self.path {
+            return false;
+        }
+        let now = self.snapshot(path).map(|text| page::digest(&text));
+        if self.page(path).map(|page| page.digest) == now {
+            return false;
+        }
+        self.pages.read.remove(path);
+        self.page(path);
+        true
     }
 
     /// A Markdown file as it is now.
@@ -203,12 +236,14 @@ impl<'a> Around<'a> {
         if let Some(known) = self.pages.read.get(path) {
             return known.clone();
         }
-        let page = (self.context.read)(&self.absolute(path)).map(|text| {
+        let text = self.texts.get(path).cloned().unwrap_or_else(|| self.read(path));
+        let page = text.map(|text| {
             let mut page = if is_mdx(path) { page::read_mdx(&text, self.vault) } else { page::read(&text, self.vault) };
             // Only the file itself is asked for these.
             (page.labels, page.unknown, page.code) = Default::default();
             page.links.shrink_to_fit();
             page.headings.shrink_to_fit();
+            page.digest = page::digest(&text);
             Arc::new(page)
         });
         self.pages.read.insert(path.to_owned(), page.clone());
@@ -376,8 +411,19 @@ impl<'a> Around<'a> {
         titled.filter(|_| !like.is_empty()).map_or(Reached::NoNote, |(path, _)| Reached::Page(path))
     }
 
-    /// The links to the file `path`, with the file each is in.
+    /// The links to the file `path`, with the file each is in, as the [`Self::snapshot`] of that has them.
     pub fn links_to(&mut self, path: &str) -> Vec<(String, Arc<Page>, usize)> {
+        loop {
+            let found = self.links_known_to(path);
+            let files: BTreeSet<&str> = found.iter().map(|(from, ..)| from.as_str()).collect();
+            // A file is read once, so that this ends.
+            if files.into_iter().filter(|from| self.bring_up_to_date(from)).count() == 0 {
+                return found;
+            }
+        }
+    }
+
+    fn links_known_to(&mut self, path: &str) -> Vec<(String, Arc<Page>, usize)> {
         let notes = |link: &Link| {
             let want = link.path.to_lowercase();
             let lower = path.to_lowercase();

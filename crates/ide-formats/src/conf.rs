@@ -42,7 +42,7 @@ impl Files<'_> {
     fn targets(&self, places: Vec<Location>) -> Vec<Target> {
         let target = |place: Location| {
             let own = place.path == self.file.path;
-            let file = if own { None } else { Some((place.path.clone(), self.read(&place.path)?.to_string())) };
+            let file = if own { None } else { Some((place.path.clone(), (*self.read(&place.path)?).into())) };
             Some(Target { file, span: place.span.into() })
         };
         places.into_iter().filter_map(target).collect()
