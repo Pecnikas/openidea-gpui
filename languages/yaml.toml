@@ -2,7 +2,7 @@ id = "yaml"
 name = "YAML"
 formatter = { tool = "prettier", parser = "yaml", range = false }
 extensions = ["yaml", "yml"]
-filenames = [".clang-format", ".clang-tidy", ".clangd", ".gemrc", "pnpm-lock.yaml", "CITATION.cff"]
+filenames = [".clang-format", ".clang-tidy", ".clangd", ".gemrc", "pnpm-lock.yaml", "pubspec.lock", "CITATION.cff"]
 first-line = "^%YAML"
 line-comment = "#"
 indent = { tab-size = 2, insert-spaces = true }
