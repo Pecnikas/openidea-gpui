@@ -31,8 +31,9 @@ actions!(android, [LaunchEmulator, ColdBootEmulator, StopEmulator, PairDevices])
 /// The `plugin_id` of a provider built into the IDE.
 const BUILTIN: &str = "openidea";
 const AVD: &str = "avd:";
-/// How long a started emulator gets to come online, and how often it is looked for.
-pub const BOOT: Duration = Duration::from_secs(180);
+/// How long a started emulator gets until `adb devices` lists it as online, and how often it is asked. A cold start
+/// takes minutes on a slow machine.
+pub const BOOT: Duration = Duration::from_secs(300);
 pub const POLL: Duration = Duration::from_secs(2);
 
 pub fn provider() -> DeviceProvider {
