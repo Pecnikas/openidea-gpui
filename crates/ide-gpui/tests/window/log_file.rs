@@ -1,8 +1,7 @@
 //! The log file a bug report asks for: what was logged and why the process ended are in it, whoever else writes to it.
 
 #[cfg(unix)]
-mod common;
-
+use crate::common;
 use ide_gpui::app::log;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -59,10 +58,14 @@ fn log_dependency() {
     tracing::warn!(target: "sqlx::query", "select 'hunter2'");
 }
 
+/// The full name of the helper `name` of this file, as `--exact` takes it.
+fn helper(name: &str) -> String {
+    format!("{}::{name}", module_path!().split_once("::").unwrap().1)
+}
+
 fn start(data: &Path, role: &str, rust_log: Option<&str>) -> std::process::Child {
-    let helper = format!("{}::app", module_path!().split_once("::").unwrap().1);
     let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args(["--ignored", "--exact", &helper]).env(DATA, data).env(ROLE, role).env_remove("RUST_LOG");
+    command.args(["--ignored", "--exact", &helper("app")]).env(DATA, data).env(ROLE, role).env_remove("RUST_LOG");
     if let Some(filter) = rust_log {
         command.env("RUST_LOG", filter);
     }
@@ -166,7 +169,7 @@ fn what_a_failing_program_prints_is_not_in_the_file() {
         )
         .unwrap();
         let mut app = Command::new(std::env::current_exe().unwrap());
-        app.args(["--ignored", "--exact", "app_with_direnv"]).env(DATA, tmp.path()).env("PATH", path);
+        app.args(["--ignored", "--exact", &helper("app_with_direnv")]).env(DATA, tmp.path()).env("PATH", path);
         match rust_log {
             Some(filter) => app.env("RUST_LOG", filter),
             None => app.env_remove("RUST_LOG"),
