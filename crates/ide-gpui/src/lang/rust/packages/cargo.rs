@@ -4,19 +4,23 @@
 //! Each member's Dependencies list its crates from `Cargo.lock`, transitive ones below them; double-click, Enter or
 //! Cmd+click opens a crate's source.
 
-use crate::backend::Backend;
+use crate::backend::{Backend, BackendEvent};
 use crate::ui::icons;
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_core::IdeEvent;
 use ide_host::ops;
 use ide_run::RunConfig;
 use ide_sdk::cargo::{CargoPackage, CargoTarget, CargoWorkspace, PublishPlan};
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+
+const PROFILE: &str = "languages.rust.profile";
+const DEV: &str = "dev";
 
 actions!(cargo, [ShowPublishOrder]);
 
@@ -263,6 +267,12 @@ impl CargoPanel {
                 this.run_command(window, cx);
             }
         });
+        let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
+            BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if key.starts_with("languages.rust") => {
+                this.read_settings(cx)
+            }
+            _ => {}
+        });
         Self {
             backend,
             focus: cx.focus_handle(),
@@ -270,7 +280,7 @@ impl CargoPanel {
             previous: None,
             publish_when_loaded: false,
             features: Vec::new(),
-            profile: "dev".into(),
+            profile: DEV.into(),
             collapsed: HashSet::new(),
             expanded: HashSet::new(),
             lock: Vec::new(),
@@ -280,7 +290,7 @@ impl CargoPanel {
             command,
             history: Vec::new(),
             recalled: None,
-            _subscriptions: vec![subscription],
+            _subscriptions: vec![subscription, events],
         }
     }
 
@@ -304,8 +314,7 @@ impl CargoPanel {
 
     /// Reload Project: reads `cargo metadata` and the Rust settings again.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let rust = self.backend.effective().languages.rust;
-        (self.features, self.profile) = (rust.features, rust.profile);
+        self.read_settings(cx);
         // A reload while one runs keeps the workspace loaded before both.
         if let Load::Loaded(w) = std::mem::replace(&mut self.load, Load::Loading) {
             self.previous = Some(w);
@@ -550,6 +559,15 @@ impl CargoPanel {
         cx.notify();
     }
 
+    /// Takes the chosen features and the profile from the project's settings.
+    pub fn read_settings(&mut self, cx: &mut Context<Self>) {
+        self.features = super::cargofeatures::chosen(&self.backend);
+        // Empty until another machine has answered.
+        let profile = self.backend.project_value(PROFILE, |s| s.languages.rust.profile.clone());
+        self.profile = if profile.is_empty() { DEV.into() } else { profile };
+        cx.notify();
+    }
+
     fn store(&self, key: &'static str, value: String, cx: &mut Context<Self>) {
         self.backend.save_setting(ide_workspace::SettingsScope::Project, key, value, cx);
     }
@@ -558,19 +576,20 @@ impl CargoPanel {
         let Some(w) = self.workspace() else { return };
         let package = &w.packages[p];
         let name = format!("{}/{}", package.name, package.features[f].name);
-        if !self.features.contains(&name) {
-            self.features.push(name);
+        let on = !self.features.contains(&name);
+        if on {
+            self.features.push(name.clone());
         } else {
             self.features.retain(|n| *n != name);
         }
-        let value = serde_json::to_string(&self.features).unwrap_or_else(|_| "[]".into());
-        self.store("languages.rust.features", value, cx);
+        let task = super::cargofeatures::choose(&self.backend, name, on, cx);
+        self.backend.report(crate::backend::SETTING_NOT_SAVED, task, cx);
         cx.notify();
     }
 
     fn toggle_profile(&mut self, cx: &mut Context<Self>) {
-        self.profile = if self.profile == "release" { "dev".into() } else { "release".into() };
-        self.store("languages.rust.profile", serde_json::Value::from(self.profile.clone()).to_string(), cx);
+        self.profile = if self.profile == "release" { DEV.into() } else { "release".into() };
+        self.store(PROFILE, serde_json::Value::from(self.profile.clone()).to_string(), cx);
         cx.notify();
     }
 

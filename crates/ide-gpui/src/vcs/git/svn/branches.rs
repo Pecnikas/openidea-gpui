@@ -120,7 +120,9 @@ impl BranchesDialog {
         let (layout, root) = (self.layout(cx), self.root.clone());
         self.loading = true;
         let task = self.git.read(cx).backend().call_trusted(cx, move |host, w| async move {
-            let mut all = crate::backend::effective_settings(&host, &w).vcs.svn.branch_configurations;
+            const KEY: &str = "vcs.svn.branchConfigurations";
+            let mut all: std::collections::BTreeMap<String, SvnBranchConfig> =
+                crate::backend::project_setting(&host, &w, KEY).await?;
             let key = root.to_string_lossy().replace('\\', "/");
             if layout == SvnBranchConfig::default() {
                 all.remove(&key);
@@ -129,7 +131,7 @@ impl BranchesDialog {
             }
             let value = serde_json::to_string(&all).map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
             let scope = ide_workspace::SettingsScope::Project;
-            ide_host::ops::project::settings_set(&host, &w, scope, "vcs.svn.branchConfigurations".into(), value)
+            ide_host::ops::project::settings_set(&host, &w, scope, KEY.into(), value)
         });
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
