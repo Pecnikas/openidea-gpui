@@ -1,7 +1,7 @@
 //! Paths on the IPC boundary are `/`-separated on every OS, so the UI can split,
 //! join and compare them without caring about Windows. Path fields of IPC types
 //! are [`IpcPath`]: a `PathBuf` (derefs to `Path`) that serializes `C:\a\b` (and `\\?\C:\a\b`) as
-//! `C:/a/b` and is a plain `string` in the generated bindings.
+//! `C:/a/b` and is a plain string in JSON.
 //!
 //! Incoming paths need nothing: Windows accepts `C:/a/b`, and `Path` equality
 //! and hashing are component-wise.

@@ -102,6 +102,11 @@ tests = ["ide-core:ignored_tests"]
 paths = ["Cargo.toml", "crates/*/Cargo.toml"]
 tests = ["ide-core:one_version"]
 
+# Looks for every crate on the page of the crates.
+[[input]]
+paths = ["docs/en/contribute/architecture/crates.mdx", "crates/*/Cargo.toml"]
+tests = ["ide-core:crates_page"]
+
 # Looks for what the base of the app refers to.
 [[input]]
 paths = ["crates/ide-gpui/src/**"]
