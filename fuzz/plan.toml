@@ -10,6 +10,9 @@ timeout = 10
 memory_mb = 2048
 
 # The targets below ask many questions about each input, or write files: slower, so they get fewer.
+[target.assigned]
+runs = 200_000
+
 [target.config]
 runs = 50_000
 
