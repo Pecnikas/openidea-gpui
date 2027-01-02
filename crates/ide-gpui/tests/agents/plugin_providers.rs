@@ -3,7 +3,8 @@
 
 use crate::common;
 
-use common::{Rig, rig_fake, rig_with};
+use common::Rig;
+use common::with_plugins::{rig_fake, rig_with};
 use gpui_kit::{Modifiers, TestAppContext, px};
 use ide_gpui::plugins::ui::RunCommand;
 use std::path::PathBuf;

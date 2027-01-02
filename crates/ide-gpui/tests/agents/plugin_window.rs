@@ -6,7 +6,8 @@
 
 use crate::common;
 
-use common::{Rig, rig_with};
+use common::Rig;
+use common::with_plugins::rig_with;
 use gpui_kit::{AppContext as _, ClipboardItem, Focusable as _, Modifiers, MouseButton, TestAppContext, px};
 use ide_gpui::config::mutes::{self, Topic};
 use ide_gpui::plugins::ui::RunCommand;
