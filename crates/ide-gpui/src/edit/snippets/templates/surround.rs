@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The web's `multiLineStatement`: the whole lines of the statement (or member) when it spans several lines and shares
+/// The whole lines of the statement (or member) when it spans several lines and shares
 /// them with no other code; Surround With without a selection wraps this instead of the caret line.
 pub fn multi_line_statement(
     text: &str,
@@ -34,7 +34,7 @@ pub struct Entry {
     pub template: bool,
 }
 
-/// The web's `surroundersFor` plus `surroundEntries`: language surrounders (1-9, 0, A-Z) then the `$SELECTION$` templates.
+/// Language surrounders (1-9, 0, A-Z) then the `$SELECTION$` templates.
 /// `indented`: the text's first line is, so it is likely inside a block; `context`: what the text adds to the language.
 pub fn surround_entries(
     user: &User,

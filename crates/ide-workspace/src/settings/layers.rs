@@ -180,7 +180,7 @@ pub(super) fn parse_layer(text: &str) -> Result<Json, String> {
 
 /// Older settings stored the navigation bar choice as a boolean (`showNavigationBar`,
 /// `true` = enabled). Remap it into the three-state `navigationBar` before
-/// deserialization, so a plain `navigationBar` field is all specta has to export.
+/// deserialization.
 fn normalize_navigation_bar(mut layer: Json) -> Json {
     let Some(appearance) = layer.get_mut("appearance").and_then(Json::as_object_mut) else {
         return layer;

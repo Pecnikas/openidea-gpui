@@ -12,13 +12,12 @@ use std::{
 use ide_core::{IdeError, IdeResult, IpcPath, error::ErrorKind};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use specta::Type;
 use uuid::Uuid;
 
 use self::raw::{Layout, Member, Node};
 use crate::kernel::KernelOutput;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotebookSnapshot {
     pub id: String,
@@ -29,27 +28,23 @@ pub struct NotebookSnapshot {
     pub can_redo: bool,
     pub nbformat: u32,
     pub nbformat_minor: u32,
-    #[specta(type = specta_typescript::Unknown)]
     pub metadata: Value,
     pub cells: Vec<NotebookCell>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotebookCell {
     pub id: String,
     pub cell_type: String,
     pub source: String,
-    #[specta(type = specta_typescript::Unknown)]
     pub metadata: Value,
-    #[specta(type = Vec<specta_typescript::Unknown>)]
     pub outputs: Vec<Value>,
     pub execution_count: Option<u32>,
-    #[specta(type = specta_typescript::Unknown)]
     pub attachments: Value,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum NotebookEdit {
     SetSource {
@@ -86,7 +81,6 @@ pub enum NotebookEdit {
     },
     SetOutputs {
         cell: String,
-        #[specta(type = Vec<specta_typescript::Unknown>)]
         outputs: Vec<Value>,
         execution_count: Option<u32>,
     },

@@ -1,0 +1,37 @@
+#[path = "../common/mod.rs"]
+mod common;
+
+mod askpass;
+mod closed_window_frame;
+mod everything;
+mod external_tools;
+mod gfx;
+mod keymap_contexts;
+mod locale_dialogs;
+mod look;
+mod memory;
+mod menukeys;
+mod menus;
+mod platform_cases;
+mod quicklists;
+mod quit;
+mod races;
+mod recovery;
+mod reqsync;
+mod save_clean;
+mod settings_keymap;
+mod settings_pages;
+mod settings_servers;
+mod settings_sync;
+mod settings_warning;
+mod settings_watch;
+mod settings_window;
+mod statusbar;
+mod tbdialog;
+mod titlebar;
+mod toolprompt;
+mod ui;
+mod windowing;
+mod windows;
+mod windows_console;
+mod workbench;
