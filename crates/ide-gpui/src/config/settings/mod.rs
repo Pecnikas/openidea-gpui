@@ -149,14 +149,14 @@ impl Draft {
     pub fn reload(&mut self) {
         let host = &self.backend.host;
         let global = host.global_settings.layer(SettingsScope::Global);
-        let project = crate::backend::local_project(host, &self.backend.window);
-        self.has_project = project.as_ref().is_some_and(|p| p.settings.file(SettingsScope::Project).is_some());
+        let local = crate::backend::local_project(host, &self.backend.window);
+        let project = local.as_ref().map(|p| &p.settings).or(host.remote_settings()).filter(|s| s.has_project());
+        self.has_project = project.is_some();
         self.project_layer = project
-            .as_ref()
-            .map(|p| serde_json::to_value(p.settings.layer(SettingsScope::Project)).unwrap_or_default())
+            .map(|s| serde_json::to_value(s.layer(SettingsScope::Project)).unwrap_or_default())
             .unwrap_or_default();
         self.background_here = self.background_edit().unwrap_or_else(|| self.background_saved());
-        let effective = project.map_or_else(|| host.global_settings.own(), |p| p.settings.own());
+        let effective = project.map_or_else(|| host.global_settings.own(), |s| s.own());
         self.saved =
             [serde_json::to_value(global).unwrap_or_default(), serde_json::to_value(effective).unwrap_or_default()];
         if !self.has_project {
@@ -166,8 +166,11 @@ impl Draft {
 
     /// Whether the project's own file has a background image, also one equal to the user's.
     fn background_saved(&self) -> bool {
-        let project = self.backend.local_project();
-        project.is_some_and(|p| p.settings.project_has(BACKGROUND).unwrap_or(false))
+        let has = |settings: &ide_workspace::SettingsStore| settings.project_has(BACKGROUND).unwrap_or(false);
+        match self.backend.local_project() {
+            Some(project) => has(&project.settings),
+            None => self.backend.host.remote_settings().is_some_and(|s| has(s)),
+        }
     }
 
     /// The unapplied answer to This project only.
@@ -445,6 +448,9 @@ impl Draft {
                 }
                 let result = ide_host::ops::project::settings_set(&host, &w, scope, key.clone(), value.to_string());
                 results.push(result.map(drop).map_err(|e| format!("{key}: {}", e.message)));
+            }
+            if let Err(e) = ide_host::ops::project::fetch_remote_settings(&host, &w).await {
+                tracing::warn!("the settings of the remote project were not read again: {}", e.message);
             }
             let mut file_results = Vec::new();
             for (name, text) in file_writes {

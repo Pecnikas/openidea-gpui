@@ -207,6 +207,23 @@ pub fn settings_set(
     Ok(applied.settings)
 }
 
+/// The text of the project's own settings file, empty without one; `None` without a project.
+#[command(trust = always)]
+pub async fn settings_project_text(host: &Arc<Host>, window: &str) -> IdeResult<Option<String>> {
+    let Some(project) = host.project(window).ok().filter(|p| !p.light) else { return Ok(None) };
+    host.blocking(move || project.settings.read_project_text()).await
+}
+
+/// Asks the project's machine for the project's own settings, which then hold in [`Host::remote_settings`]. Whether they
+/// changed; never in a window on this machine.
+pub async fn fetch_remote_settings(host: &Arc<Host>, window: &str) -> IdeResult<bool> {
+    let Some(settings) = host.remote_settings().cloned() else { return Ok(false) };
+    match settings_project_text(host, window).await? {
+        Some(text) => host.blocking(move || Ok(settings.set_project_text(text))).await,
+        None => Ok(false),
+    }
+}
+
 /// Effective source / test / resource / excluded roots of the window's project:
 /// auto-detected from build files, overridden by Settings › Project Structure.
 /// Off the UI thread: Gradle source roots may walk the project for builds, slow on a share.
@@ -547,6 +564,9 @@ pub fn set_settings(
         }
         None => host.global_settings.set(SettingsScope::Global, key, value)?,
     };
+    if let Some(remote) = host.remote_settings() {
+        remote.reload();
+    }
     if let Some(p) = &current {
         p.documents.set_settings_defaults(ide_workspace::FileDefaults::from_settings(&settings, Some(&p.root)));
     }
@@ -985,6 +1005,7 @@ ide_command::domain!(
     settings_get,
     settings_get_global,
     settings_project_blocked_commands,
+    settings_project_text,
     settings_removed_theme,
     settings_set,
     workspace_attach,

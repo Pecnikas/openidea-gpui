@@ -113,6 +113,8 @@ impl std::ops::DerefMut for Host {
 pub struct HostFields {
     /// The connection of a remote window's host: its commands run on the project's machine.
     remote_link: Option<Arc<remote_link::RemoteLink>>,
+    /// The user settings of this machine with those of the remote window's project over them.
+    remote_settings: Option<Arc<SettingsStore>>,
     pub(crate) local_desktop: bool,
     /// See [`rpc::ServerInfo::instance`].
     pub(crate) instance: String,
@@ -272,6 +274,7 @@ impl Host {
 
     /// Sends this host's commands to the server behind `link` (see [`remote_link`]).
     pub fn with_remote_link(mut self, link: Arc<remote_link::RemoteLink>) -> Self {
+        self.remote_settings = Some(Arc::new(SettingsStore::load(&self.config_dir, None)));
         self.remote_link = Some(link);
         self
     }
@@ -286,6 +289,12 @@ impl Host {
 
     pub fn remote_link(&self) -> Option<&Arc<remote_link::RemoteLink>> {
         self.remote_link.as_ref()
+    }
+
+    /// The settings of a remote window: this machine's, with those of its project over them once its server sent them
+    /// (`ops::project::fetch_remote_settings`).
+    pub fn remote_settings(&self) -> Option<&Arc<SettingsStore>> {
+        self.remote_settings.as_ref()
     }
 
     /// Uses `home` as the user's home folder (when given) instead of the system's.
@@ -327,6 +336,7 @@ impl Host {
         let automations = automations::AutomationService::new(&data_dir, boot_override);
         let host = Self(sealed::Sealed::new(HostFields {
             remote_link: None,
+            remote_settings: None,
             plugin_host: Arc::default(),
             local_desktop: false,
             instance: uuid::Uuid::new_v4().to_string(),

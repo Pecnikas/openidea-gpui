@@ -315,7 +315,7 @@ async fn watch_settings(core: Arc<Core>, host: Arc<Host>, label: Arc<str>, tx: U
         )
     };
     let effective = |project: Option<&Arc<ide_host::Project>>| {
-        project.map_or_else(|| host.global_settings.effective(), |p| p.settings.effective())
+        project.map_or_else(|| effective_settings(&host, &label), |p| p.settings.effective())
     };
     let mut seen = stamps(local_project(&host, &label).as_ref());
     let mut last = effective(local_project(&host, &label).as_ref());
@@ -346,7 +346,10 @@ async fn watch_settings(core: Arc<Core>, host: Arc<Host>, label: Arc<str>, tx: U
                 p.documents.set_file_defaults(ide_workspace::FileDefaults::from_settings(&effective, Some(&p.root)));
                 effective
             }
-            None => host.global_settings.effective(),
+            None => {
+                let user = host.global_settings.effective();
+                host.remote_settings().map_or(user, |s| s.reload())
+            }
         };
         if after == last {
             continue;
@@ -627,6 +630,7 @@ impl Backend {
 
     /// Asks the project's machine again for the values shown here that a change of the setting `changed` touches.
     pub fn refresh_project_values(&self, changed: &str) {
+        self.fetch_remote_settings();
         let shown: Vec<&'static str> = self.project_values.shown.lock().keys().copied().collect();
         let within =
             |key: &str, of: &str| key.strip_prefix(of).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
@@ -635,6 +639,27 @@ impl Backend {
                 self.ask_project_value(key);
             }
         }
+    }
+
+    /// Asks a project on another machine for its own settings; `SettingsChanged` follows when they are others.
+    fn fetch_remote_settings(&self) {
+        if !self.is_remote() {
+            return;
+        }
+        let (host, window, values, tx) =
+            (self.host.clone(), self.window.clone(), self.project_values.clone(), self.tx.clone());
+        self.core.runtime.spawn(async move {
+            // One answer after the other, as for the values.
+            let _turn = values.turn.lock().await;
+            match ide_host::ops::project::fetch_remote_settings(&host, &window).await {
+                Ok(true) => {
+                    let event = IdeEvent::SettingsChanged { key: SETTINGS_FILE.into() };
+                    tx.unbounded_send((window, BackendEvent::Ide(event))).ok();
+                }
+                Ok(false) => {}
+                Err(e) => tracing::debug!("the settings of the remote project: {}", e.message),
+            }
+        });
     }
 
     fn ask_project_value(&self, key: &'static str) {
@@ -691,6 +716,7 @@ impl Backend {
             }
             if host.remote_link().is_some() {
                 let value = project_setting(&host, &w, key).await?;
+                ide_host::ops::project::fetch_remote_settings(&host, &w).await?;
                 values.take(key, value, w, &tx);
             }
             Ok(())
@@ -801,7 +827,7 @@ impl Backend {
     pub fn read_effective<T>(&self, read: impl FnOnce(&ide_core::settings::Settings) -> T) -> T {
         match self.local_project() {
             Some(project) => project.settings.read_effective(read),
-            None => self.host.global_settings.read_effective(read),
+            None => self.host.remote_settings().map_or(&self.host.global_settings, |s| s).read_effective(read),
         }
     }
 
@@ -948,9 +974,15 @@ pub fn local_project(host: &Host, window: &str) -> Option<Arc<ide_host::Project>
 /// another machine an error that says so, as the folder there may have the path of another one here.
 #[allow(clippy::disallowed_methods, reason = "a remote window gets its own error, any other the host's")]
 pub fn project_here(host: &Host, window: &str) -> IdeResult<Arc<ide_host::Project>> {
+    here(host)?;
+    host.project(window)
+}
+
+/// An error that says so in a window on another machine, for what this machine's disk and programs are needed for.
+pub fn here(host: &Host) -> IdeResult<()> {
     match host.remote_link() {
         Some(_) => Err(IdeError::unavailable("Not available for a project on another machine.")),
-        None => host.project(window),
+        None => Ok(()),
     }
 }
 
@@ -1007,15 +1039,19 @@ pub fn text_of(host: &Host, window: &str, path: &Path) -> IdeResult<String> {
 }
 
 /// The setting `key` as the project itself has it, on its machine: what a change of one of its lists starts from.
-/// [`effective_settings`] of a remote window are this machine's.
+/// [`effective_settings`] of a remote window have this machine's user settings below the project's own.
 pub async fn project_setting<T: serde::de::DeserializeOwned>(host: &Host, window: &str, key: &str) -> IdeResult<T> {
     let value = ide_host::ops::project::settings_value(host, window, key.to_owned()).await?;
     serde_json::from_str(&value).map_err(|e| IdeError::internal(format!("{key}: {e}")))
 }
 
-/// [`Backend::effective`] for a host call: the settings of `window`'s project, without the proxy password.
+/// [`Backend::effective`] for a host call: the settings of `window`'s project, without the proxy password. For a project
+/// on another machine they are this machine's user settings with the project's own over them.
 pub fn effective_settings(host: &Host, window: &str) -> ide_core::settings::Settings {
-    local_project(host, window).map(|p| p.settings.effective()).unwrap_or_else(|| host.global_settings.effective())
+    match local_project(host, window) {
+        Some(project) => project.settings.effective(),
+        None => host.remote_settings().map_or_else(|| host.global_settings.effective(), |s| s.effective()),
+    }
 }
 
 #[cfg(test)]

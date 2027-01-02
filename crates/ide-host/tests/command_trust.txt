@@ -845,6 +845,7 @@ search_validate always
 settings_get always
 settings_get_global always
 settings_project_blocked_commands always
+settings_project_text always
 settings_removed_theme always
 settings_set always
 settings_take_warnings always

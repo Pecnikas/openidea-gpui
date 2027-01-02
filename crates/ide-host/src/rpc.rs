@@ -36,7 +36,9 @@ use std::sync::{Arc, OnceLock};
 /// of another version would highlight the wrong characters of non-ASCII names.
 /// 7: `vcs_commit` streams its notes as `CommitNote` (`onNote`), `ErrorData` has more variants, and the window asks for
 /// commands that older servers lack (`doc_path`, `inspect_fix`, `settings_value` and others of remote windows).
-pub const PROTOCOL_VERSION: u32 = 7;
+/// 8: the window asks for commands that older servers lack (`cargo_run_options`, `settings_project_text`, `ssh_add_config`
+/// and others), and the SSH commands act on the server's own configurations.
+pub const PROTOCOL_VERSION: u32 = 8;
 pub const SESSION_REPLACED: &str = "session_replaced";
 /// The server dropped a streaming argument; a client that doesn't know it keeps the receiver.
 pub const CHANNEL_END: &str = "channel_end";

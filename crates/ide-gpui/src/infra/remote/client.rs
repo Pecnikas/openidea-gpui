@@ -53,6 +53,9 @@ pub async fn open(
             // The user trusted this location here; the server only learns about it.
             ops::project::project_trust_set(remote, root.into(), true, false).await?;
         }
+        if let Err(e) = ops::project::fetch_remote_settings(remote, window).await {
+            tracing::warn!("the settings of the remote project: {}", e.message);
+        }
         Ok(opened)
     }
     .await;

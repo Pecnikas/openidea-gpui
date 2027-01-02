@@ -1740,3 +1740,37 @@ fn choosing_a_keymap_changes_only_this_system() {
         serde_json::json!({ HOST_KEYMAP_OS: "custom.a", other: "custom.b" })
     );
 }
+
+#[test]
+fn the_settings_of_a_project_on_another_machine_lie_over_the_user_s() {
+    let (here, there) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(here.path().join("settings.toml"), "[editor]\ntabSize = 3\nfontSize = 15\n").unwrap();
+    let store = SettingsStore::load(here.path(), None);
+    assert!(!store.has_project(), "not before the other machine has answered");
+    assert_eq!(store.effective().editor.tab_size, 3);
+
+    let project = SettingsStore::load(&there.path().join("config"), Some(there.path()));
+    assert_eq!(project.read_project_text().unwrap().as_deref(), Some(""));
+    assert_eq!(SettingsStore::load(there.path(), None).read_project_text().unwrap(), None);
+    // What only the user may decide does not come from a project, wherever it is.
+    let text = "[editor]\ntabSize = 8\n[mcpServer]\nport = 7001\n";
+    std::fs::create_dir_all(there.path().join(".openidea")).unwrap();
+    std::fs::write(there.path().join(".openidea/settings.toml"), text).unwrap();
+    let text = project.read_project_text().unwrap().unwrap();
+    assert!(store.set_project_text(text.clone()) && store.has_project());
+    assert!(!store.set_project_text(text), "nothing new");
+    let user = SettingsStore::load(here.path(), None).effective();
+    assert_eq!((store.effective().editor.tab_size, store.effective().editor.font_size), (8, user.editor.font_size));
+    assert_eq!(store.effective().mcp_server.port, user.mcp_server.port);
+    assert_eq!(store.layer(SettingsScope::Project).editor.tab_size, 8);
+    assert_eq!(store.layer(SettingsScope::Global).editor.tab_size, 3);
+    assert!(store.project_has("editor.tabSize").unwrap() && !store.project_has("editor.fontSize").unwrap());
+    assert!(store.set(SettingsScope::Project, "editor.tabSize", json!(2)).is_err(), "it is written over there");
+
+    // The user's own settings are read again, the project's stay.
+    std::fs::write(here.path().join("settings.toml"), "[editor]\ntabSize = 3\nfontSize = 20\n").unwrap();
+    store.reload();
+    assert_eq!((store.effective().editor.tab_size, store.effective().editor.font_size as u32), (8, 20));
+    assert!(store.set_project_text(String::new()));
+    assert_eq!(store.effective().editor.tab_size, 3);
+}

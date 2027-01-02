@@ -64,6 +64,8 @@ pub fn initialize_global_locale(config_dir: &Path, system_language: impl FnOnce(
 pub struct SettingsStore {
     global_file: PathBuf,
     project_file: Option<PathBuf>,
+    /// The text of the project's file when that is on another machine ([`Self::set_project_text`]).
+    project_text: RwLock<Option<String>>,
     effective: RwLock<Settings>,
     warnings: RwLock<Vec<SettingsWarning>>,
     /// `effective` without `contributions`: what the Settings dialog shows and writes from.
@@ -121,16 +123,8 @@ fn project_settings(
     project_file: Option<&Path>,
     warnings: &mut Vec<SettingsWarning>,
 ) -> Settings {
-    let below = &user.0;
     let layer = project_file.and_then(readable_project_file).and_then(|file| Some((file, read_layer(file)?)));
-    let merged = layer.and_then(|(file, layer)| load_layer(file, SettingsScope::Project, below, layer, warnings));
-    let mut settings = match (merged, user) {
-        (Some((_, settings)), _) => settings,
-        (None, std::borrow::Cow::Owned((_, Some(settings)))) => settings,
-        (None, std::borrow::Cow::Borrowed((_, Some(settings)))) => settings.clone(),
-        (None, std::borrow::Cow::Owned((below, None))) => serde_json::from_value(below).unwrap_or_default(),
-        (None, std::borrow::Cow::Borrowed((below, None))) => serde::Deserialize::deserialize(below).unwrap_or_default(),
-    };
+    let mut settings = merged_settings(user, layer, warnings);
     if let Some(root) = project_file.and_then(Path::parent).and_then(Path::parent)
         && let Ok(Some(workspace)) = crate::project::workspace::Workspace::load(root)
         && workspace.is_container(root)
@@ -140,6 +134,23 @@ fn project_settings(
             workspace.projects.iter().map(|p| ide_core::ipc_path::to_ipc(p)).collect();
     }
     settings
+}
+
+/// `layer`, the project's with its file's name for warnings, merged onto `user`.
+fn merged_settings(
+    user: std::borrow::Cow<'_, UserLayer>,
+    layer: Option<(&Path, Json)>,
+    warnings: &mut Vec<SettingsWarning>,
+) -> Settings {
+    let below = &user.0;
+    let merged = layer.and_then(|(file, layer)| load_layer(file, SettingsScope::Project, below, layer, warnings));
+    match (merged, user) {
+        (Some((_, settings)), _) => settings,
+        (None, std::borrow::Cow::Owned((_, Some(settings)))) => settings,
+        (None, std::borrow::Cow::Borrowed((_, Some(settings)))) => settings.clone(),
+        (None, std::borrow::Cow::Owned((below, None))) => serde_json::from_value(below).unwrap_or_default(),
+        (None, std::borrow::Cow::Borrowed((below, None))) => serde::Deserialize::deserialize(below).unwrap_or_default(),
+    }
 }
 
 /// `own` with the Project Structure plugins contribute added under it: a folder `own` marks keeps
@@ -239,6 +250,7 @@ impl SettingsStore {
         let store = Self {
             global_file: config_dir.join(PROJECT_FILE),
             project_file: project_root.map(|r| project_dir::path(r, PROJECT_FILE)),
+            project_text: RwLock::default(),
             effective: RwLock::new(Settings::default()),
             warnings: RwLock::default(),
             own: RwLock::new(Settings::default()),
@@ -247,6 +259,39 @@ impl SettingsStore {
         };
         store.reload();
         store
+    }
+
+    /// Makes this the settings of a project on another machine, whose file holds `text` (empty: there is none). Writes
+    /// to it go to that machine, not through [`Self::set`]. Whether the text is another one than before.
+    pub fn set_project_text(&self, text: String) -> bool {
+        {
+            let mut held = self.project_text.write();
+            if held.as_ref() == Some(&text) {
+                return false;
+            }
+            *held = Some(text);
+        }
+        self.reload();
+        true
+    }
+
+    /// The text of the project's file, for the window that has this project on another machine; `None` without a
+    /// project, empty without a file.
+    pub fn read_project_text(&self) -> IdeResult<Option<String>> {
+        if self.file(SettingsScope::Project).is_none() {
+            return Ok(None);
+        }
+        let Some(file) = self.readable(SettingsScope::Project) else { return Ok(Some(String::new())) };
+        match std::fs::read_to_string(file) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Some(String::new())),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    /// Whether the project has settings of its own, here or on its machine.
+    pub fn has_project(&self) -> bool {
+        self.project_file.is_some() || self.project_text.read().is_some()
     }
 
     /// The settings of the project at `root` under the same user settings.
@@ -285,7 +330,16 @@ impl SettingsStore {
     fn compute(&self) -> Settings {
         let mut warnings = Vec::new();
         let user = user_layer(&self.global_file, read_layer_text(&self.global_file).as_deref(), &mut warnings);
-        let settings = project_settings(std::borrow::Cow::Owned(user), self.project_file.as_deref(), &mut warnings);
+        let user = std::borrow::Cow::Owned(user);
+        let settings = match self.project_text.read().as_deref() {
+            Some(text) => {
+                let name = Path::new(PROJECT_FILE);
+                // Its machine warns of what is wrong with it.
+                let layer = parse_layer_text(name, text).map(|layer| (name, layer));
+                merged_settings(user, layer, &mut Vec::new())
+            }
+            None => project_settings(user, self.project_file.as_deref(), &mut warnings),
+        };
         *self.warnings.write() = warnings;
         settings
     }
@@ -317,9 +371,15 @@ impl SettingsStore {
 
     /// Settings defined in `scope`'s file alone (without merging the other layer).
     pub fn layer(&self, scope: SettingsScope) -> Settings {
-        if let Some(file) = self.readable(scope)
-            && let Some(mut layer) = read_layer(file)
-        {
+        let apart = self.project_text.read().clone().filter(|_| scope == SettingsScope::Project);
+        let (file, layer) = match apart {
+            Some(text) => (Path::new(PROJECT_FILE), parse_layer_text(Path::new(PROJECT_FILE), &text)),
+            None => match self.readable(scope) {
+                Some(file) => (file, read_layer(file)),
+                None => return Settings::default(),
+            },
+        };
+        if let Some(mut layer) = layer {
             let below = defaults_json();
             if scope == SettingsScope::Project {
                 restrict_project_layer(&below, &mut layer);
@@ -335,6 +395,9 @@ impl SettingsStore {
 
     /// The project's own file as written; `Null` when there is none.
     fn project_layer(&self) -> IdeResult<Json> {
+        if let Some(text) = self.project_text.read().as_deref() {
+            return parse_layer(text).map_err(|e| IdeError::invalid(format!("{PROJECT_FILE} is not valid TOML: {e}")));
+        }
         let Some(file) = self.file(SettingsScope::Project) else { return Ok(Json::Null) };
         let text = match std::fs::read_to_string(file) {
             Ok(text) => text,
