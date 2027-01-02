@@ -3,7 +3,7 @@
 #
 #   message <file>        a commit message (.githooks/commit-msg)
 #   author                who the next commit is by (.githooks/pre-commit)
-#   staged                the lines the next commit adds (.githooks/pre-commit)
+#   staged                the lines the next commit adds (.githooks/pre-commit); lines that only moved are not new
 #   push                  the commits being pushed, as Git names them on stdin (.githooks/pre-push)
 #   pr <base> <head>      a pull request: its commits and added lines; PR_TITLE and PR_BODY (CI)
 use strict;
@@ -45,10 +45,14 @@ sub prose {
     return $text;
 }
 
+sub english_problem {
+    my ($where, $found) = @_;
+    return "$where: write it in English (found \"$found\"). Put a sample of another script in `backticks`.";
+}
+
 sub check_english {
     my ($where, $text) = @_;
-    return unless prose($text) =~ /($OTHER_SCRIPT)/;
-    push @problems, "$where: write it in English (found \"$1\"). Put a sample of another script in `backticks`.";
+    push @problems, english_problem($where, $1) if prose($text) =~ /($OTHER_SCRIPT)/;
 }
 
 sub check_subject {
@@ -76,18 +80,42 @@ sub check_author {
     push @problems, "$where: the author is $email. A commit is by the person who answers for it, also when an agent wrote it: run `.githooks/setup.sh`, or set `git config author.name` and `git config author.email`. For commits already made: `git rebase <base> --exec 'git commit --amend --no-edit --reset-author'`.";
 }
 
+# What the rules find in a line of a file, by rule. Empty for a file that the rule is not for.
+sub line_problems {
+    my ($file, $line) = @_;
+    my %found;
+    $found{upstream} = 1 if $file !~ $ORIGIN_FILES && $line =~ $UPSTREAM;
+    $found{english} = $1
+        if $file !~ $NOT_PROSE && ($file =~ $TEXT_FILE || $line =~ $COMMENT) && prose($line) =~ /($OTHER_SCRIPT)/;
+    return %found;
+}
+
 sub check_added_lines {
-    my ($file, $line) = ('', 0);
+    my (@added, %moved);
+    my ($old, $new, $line) = ('', '', 0);
     for (git('diff', '--unified=0', '--no-color', '--no-ext-diff', '--no-renames', @_)) {
-        if (m{^\+\+\+ (?:b/(.*?)\t?$|/dev/null)}) { $file = $1 // ''; next }
+        if (m{^--- (?:a/(.*?)\t?$|/dev/null)}) { $old = $1 // ''; next }
+        if (m{^\+\+\+ (?:b/(.*?)\t?$|/dev/null)}) { $new = $1 // ''; next }
         if (/^\@\@ -\S+ \+(\d+)/) { $line = $1; next }
-        next unless $file ne '' && s/^\+//;
-        my $where = "$file:" . $line++;
-        if ($file !~ $ORIGIN_FILES && $_ =~ $UPSTREAM) {
-            push @problems, "$where: refers to the project this one was forked from. Use this repository's own address.";
+        if ($new ne '' && /^\+(.*)/s) {
+            my $text = $1;
+            my %found = line_problems($new, $text);
+            push @added, [$new, $line, $text, \%found] if %found;
+            $line++;
+        } elsif ($old ne '' && /^-(.*)/s) {
+            my $text = $1;
+            my %found = line_problems($old, $text);
+            $moved{$_}{$text =~ s/^\s+|\s+$//gr} = 1 for keys %found;
         }
-        next if $file =~ $NOT_PROSE;
-        check_english($where, $_) if $file =~ $TEXT_FILE || $_ =~ $COMMENT;
+    }
+    for (@added) {
+        my ($file, $at, $text, $found) = @$_;
+        $text =~ s/^\s+|\s+$//g;
+        # The same line went away elsewhere, and the rule was for that place too: a file that was renamed, or code that
+        # moved. Not a line that comes from a translation, where it was allowed.
+        push @problems, "$file:$at: refers to the project this one was forked from. Use this repository's own address."
+            if $found->{upstream} && !$moved{upstream}{$text};
+        push @problems, english_problem("$file:$at", $found->{english}) if $found->{english} && !$moved{english}{$text};
     }
 }
 
