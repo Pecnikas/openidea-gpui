@@ -310,7 +310,11 @@ pub fn nobody_signed_in() {
             }
         }
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let path = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path))).unwrap();
+        // On Windows cargo and nextest add a folder of `target/` per native library. Together they are longer than the
+        // 8,191 characters that cmd reads, and a script started through it, such as npm's, finds no program.
+        let target = root.parent().unwrap();
+        let inherited = std::env::split_paths(&path).filter(|dir| !cfg!(windows) || !dir.starts_with(target));
+        let path = std::env::join_paths(std::iter::once(dir).chain(inherited)).unwrap();
         // SAFETY: before the first window of the process opens and any program is looked up.
         unsafe { std::env::set_var("PATH", path) };
     });
