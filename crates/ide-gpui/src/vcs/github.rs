@@ -33,10 +33,20 @@ pub struct AccountsState {
     pub accounts: Vec<Account>,
     /// `owner/name` of the project's GitHub remote (`origin` first).
     pub repo: Option<String>,
+    /// The server of `repo`.
+    pub host: Option<String>,
     pub access: Vec<(String, AccountStatus)>,
 }
 
 impl AccountsState {
+    /// The account the calls for the project run as.
+    fn effective(&self) -> Option<String> {
+        match self.host.as_deref() {
+            None | Some(ide_github::GITHUB_COM) => self.status.effective_account.clone(),
+            Some(host) => self.accounts.iter().find(|a| a.own.is_some() && a.host == host).map(name_of),
+        }
+    }
+
     pub fn access_of(&self, login: &str) -> Option<&AccountStatus> {
         self.access.iter().find(|(l, _)| l == login).map(|(_, s)| s)
     }
@@ -83,7 +93,8 @@ async fn read(
         }))
     })
     .await?;
-    Ok(AccountsState { status, accounts, repo: repo.map(|r| r.full_name()), access })
+    let (name, host) = repo.map(|r| (r.full_name(), r.host)).unzip();
+    Ok(AccountsState { status, accounts, repo: name, host, access })
 }
 
 /// Git › GitHub Accounts…: refreshes on open, on Refresh and when the window comes back to the front (after a
@@ -246,7 +257,7 @@ impl Render for AccountsPage {
             return view.clone().into_any_element();
         }
         let p = *theme::palette(cx);
-        let hint = self.forge.sign_in_hint();
+        let hint = crate::app::locale::text("For an account of the GitHub CLI, run `gh auth login` in a terminal.");
         let Some(state) = self.state.clone() else {
             let text = match (&self.error, self.loading) {
                 (Some(e), _) => e.clone(),
@@ -323,7 +334,7 @@ impl Render for AccountsPage {
             "Automatic (an account logged in to here, else the GitHub CLI's active one)",
         )))
         .chain(logins.iter().enumerate().map(|(i, l)| Radio::new(("gh-account-choice", i + 1)).label(l.clone())));
-        let effective = state.status.effective_account.clone();
+        let effective = state.effective();
         div()
             .flex()
             .flex_col()

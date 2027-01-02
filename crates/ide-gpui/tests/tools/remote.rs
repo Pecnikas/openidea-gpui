@@ -707,13 +707,13 @@ fn forge_accounts_of_this_machine_serve_a_project_of_the_other(cx: &mut TestAppC
             found = found.take().or_else(|| answer.try_recv().ok());
             found.is_some()
         });
-        found.unwrap().unwrap()
+        found.unwrap()
     };
     let end = Instant::now() + Duration::from_secs(30);
     let found = loop {
         // The other machine notices the new repository a moment later.
         match ask(&mut rig) {
-            ide_github::GhAvailability::Ready { repo, login } => break (repo.name_with_owner, login),
+            Ok(ide_github::GhAvailability::Ready { repo, login }) => break (repo.name_with_owner, login),
             other => assert!(Instant::now() < end, "{other:?}"),
         }
         std::thread::sleep(Duration::from_millis(100));

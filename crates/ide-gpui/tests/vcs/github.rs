@@ -188,6 +188,8 @@ fn a_closed_dialog_ends_the_sign_in(cx: &mut TestAppContext) {
     rig.until("the code", |cx| probe.read_with(cx, |f, _| f.code().is_some()));
     drop(probe);
     drop(view);
+    // Entities go with the next update.
+    rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
     server.entered.store(true, std::sync::atomic::Ordering::SeqCst);
     std::thread::sleep(std::time::Duration::from_millis(300));

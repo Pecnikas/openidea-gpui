@@ -841,6 +841,7 @@
   "Git": "Git",
   "Git Remotes": "Удалённые репозитории Git",
   "GitHub Accounts": "Аккаунты GitHub",
+  "For an account of the GitHub CLI, run `gh auth login` in a terminal.": "Чтобы добавить аккаунт GitHub CLI, выполните `gh auth login` в терминале.",
   "Log In with GitHub": "Войти через GitHub",
   "Log In": "Войти",
   "Log Out": "Выйти",
