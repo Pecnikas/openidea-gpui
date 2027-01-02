@@ -41,8 +41,6 @@ pub const MAX_PLUGIN_FILES: usize = 512;
 /// Maximum unpacked bytes allowed inside one installed agent plugin bundle (8 MiB).
 pub const MAX_PLUGIN_BYTES: u64 = 8 << 20;
 
-const SKIP_DIRS: &[&str] = &["node_modules", "target", "dist", "build", "out", "vendor", "coverage", ".git", ".idea"];
-
 const MANIFEST_CANDIDATES: &[(&str, AgentPluginFormat)] = &[
     ("plugin.json", AgentPluginFormat::AgentPluginsV1),
     (".openidea/plugin.json", AgentPluginFormat::OpenIdea),

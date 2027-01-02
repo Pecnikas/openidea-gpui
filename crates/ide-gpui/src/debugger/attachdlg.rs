@@ -133,9 +133,11 @@ fn reselect(old: &[AttachableProcess], selected: Option<usize>, new: &[Attachabl
 
 /// The Unity Editors the project can attach to, listed by Unity's debugger; none outside a Unity project.
 async fn unity_editors(host: &ide_host::Host, w: &str) -> ide_core::IdeResult<Vec<AttachableProcess>> {
-    let Some(project) = host.project(w).ok().filter(|_| host.require_trust(w).is_ok()) else { return Ok(Vec::new()) };
-    let root = project.root.clone();
-    if !host.blocking(move || Ok(ide_workspace::unity::is_project(&root))).await? {
+    if host.require_trust(w).is_err() {
+        return Ok(Vec::new());
+    }
+    let version = host.project_root(w)?.join("ProjectSettings/ProjectVersion.txt");
+    if ops::fs::fs_entry_kind(host, version).await.is_err() {
         return Ok(Vec::new());
     }
     ops::debug::debug_unity_processes(host, w).await

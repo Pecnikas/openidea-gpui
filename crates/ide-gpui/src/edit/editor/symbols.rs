@@ -45,12 +45,13 @@ impl DocView {
             // One hidden by the filters may be left: what the window would show decides.
             let mut listed = Vec::new();
             if options.skip_single {
-                let project = host.project(&w)?;
+                let root = host.project_root(&w)?;
+                let roots = ops::project::project_roots(&host, &w)?;
                 let class = |l: &ide_core::Location| {
                     found.classified.iter().find(|c| c.location == *l).and_then(|c| c.access.clone())
                 };
                 let places = found.locations.iter().map(|l| (l.path.to_path_buf(), l.range, class(l))).collect();
-                listed = crate::navigate::search::references_in(&host, &project.root, Some(&project.roots()), places);
+                listed = crate::navigate::search::references_in(&host, &root, Some(&roots), places);
             }
             Ok((found, listed))
         });

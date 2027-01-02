@@ -52,11 +52,7 @@ async fn edit(
     for usages in usages.chunk_by(|a, b| a.path == b.path) {
         let file = usages[0].path.to_path_buf();
         // As the server sees it: with the unsaved changes of an open file.
-        let documents = &host.project(window)?.documents;
-        let other = match documents.by_path(&file) {
-            Some(doc) => documents.snapshot(doc).map(|s| s.text.to_string()),
-            None => crate::backend::read_text(host, &file),
-        };
+        let other = ide_host::ops::fs::fs_read_text(host, window, file.clone()).await;
         let Ok(other) = (if file == path { Ok(text.to_owned()) } else { other }) else {
             return Ok(Found::Refused(NOT_READ, Some(usages[0].clone())));
         };

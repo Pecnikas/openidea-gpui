@@ -116,6 +116,7 @@ impl SyncDialog {
                 match result {
                     Ok(plan) => {
                         this.target.update(cx, |t, cx| t.set_value(plan.target.clone(), window, cx));
+                        this.error = plan.remotes_error.clone();
                         this.plan = Some(plan);
                     }
                     Err(e) => this.error = Some(e.message),

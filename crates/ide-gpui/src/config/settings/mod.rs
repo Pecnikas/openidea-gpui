@@ -508,8 +508,8 @@ fn written_as(now: &Json, stored: &Json) -> bool {
     }
 }
 
-/// Writes `text` to the config directory's file `name` through a temporary file, so a reader never
-/// sees half of it.
+/// Writes `text` to the config directory's file `name` so that a reader never sees half of it. A file that is a link,
+/// e.g. into a folder of dotfiles, stays one.
 fn write_config_file(config: &std::path::Path, name: &str, text: &str) -> std::io::Result<()> {
     if name.contains(['/', '\\']) || name.starts_with('.') {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file of the config directory"));
@@ -519,9 +519,7 @@ fn write_config_file(config: &std::path::Path, name: &str, text: &str) -> std::i
     // The pages show their defaults for a file that does not load: `text` lacks what it holds.
     ide_core::user_file::keep_unless(&file, |bytes| loads(name, bytes))
         .map_err(|e| std::io::Error::other(e.message))?;
-    let tmp = config.join(format!(".{name}.tmp"));
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, file)
+    ide_vfs::write_atomic(&file, text.as_bytes()).map(drop).map_err(|e| std::io::Error::other(e.message))
 }
 
 /// Whether the page of the config directory's file `name` could load `bytes`, else what is wrong with them.
@@ -547,6 +545,26 @@ pub fn open(backend: Backend, page: Option<&str>, window: &mut Window, cx: &mut 
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_config_file_stays_a_link() {
+        let (config, dotfiles) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let name = crate::edit::snippets::templates::LIVE_FILE;
+        let (link, target) = (config.path().join(name), dotfiles.path().join(name));
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        // Not there yet, good, and damaged.
+        for before in [None, Some("{}"), Some("{\"templates\": {")] {
+            if let Some(before) = before {
+                std::fs::write(&target, before).unwrap();
+            }
+            write_config_file(config.path(), name, "{\"templates\": {}}").unwrap();
+            assert_eq!(std::fs::read_link(&link).unwrap(), target, "{before:?}");
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), "{\"templates\": {}}", "{before:?}");
+        }
+        let kept = std::fs::read_to_string(dotfiles.path().join(format!("{name}.damaged"))).unwrap();
+        assert_eq!(kept, "{\"templates\": {");
+    }
 
     #[test]
     fn a_damaged_config_file_is_kept_beside_the_new_one() {

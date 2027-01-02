@@ -235,7 +235,16 @@ impl Documents {
         // commit turns this into an expendable undo snapshot.
         fs::write(record.directory.path().join("recovery"), b"commit in progress")?;
         let _active = ActiveEdit::new(&self.workspace_edit_active);
-        if let Err(error) = self.apply_sequence(&edit, before_operation, &mut record.written, by_agent) {
+        let id = remember.then(|| {
+            let mut history = self.workspace_edits.lock();
+            history.next += 1;
+            history.next
+        });
+        self.refactoring.store(id.unwrap_or_default(), Ordering::Relaxed);
+        let applied = self.apply_sequence(&edit, before_operation, &mut record.written, by_agent);
+        // What a failure puts back is no part of it.
+        self.refactoring.store(0, Ordering::Relaxed);
+        if let Err(error) = applied {
             return Err(self.recover(record, error, Vec::new()));
         }
         record.after = match self.fingerprints(&roots) {
@@ -250,7 +259,7 @@ impl Documents {
             return Err(self.recover(record, error.into(), Vec::new()));
         }
         let mut remembered = None;
-        if remember {
+        if let Some(id) = id {
             let changed: Vec<DocId> = record
                 .documents
                 .iter()
@@ -260,8 +269,6 @@ impl Documents {
                 .map(|(id, _, _)| *id)
                 .collect();
             let mut history = self.workspace_edits.lock();
-            history.next += 1;
-            let id = history.next;
             let mut affected: Vec<ide_core::IpcPath> = roots.into_iter().map(Into::into).collect();
             affected.extend(record.documents.iter().map(|(_, state, _)| state.path.clone().into()));
             affected.sort();
@@ -288,6 +295,7 @@ impl Documents {
             self.notify_moved(&moves);
             remembered = Some(id);
             let by_agent = by_agent || quiet;
+            self.hold_report();
             self.sink.emit(IdeEvent::WorkspaceEditApplied {
                 id,
                 paths: affected,
@@ -295,6 +303,8 @@ impl Documents {
                 by_agent,
                 changed: Some(changed),
             });
+        } else {
+            self.hold_report();
         }
         Ok(remembered)
     }
@@ -317,6 +327,20 @@ impl Documents {
         let _operation = self.operations.lock();
         let _ = ready.send(());
         let _ = release.recv();
+    }
+
+    fn hold_report(&self) {
+        let gate = self.report_gate.lock().take();
+        if let Some(gate) = gate {
+            gate.recv().ok();
+        }
+    }
+
+    /// Holds the next workspace edit, or the file move whose references it updates, once its files are written and
+    /// before it is reported, until `release` delivers a message. For the integration tests of `ide-gpui` only.
+    #[doc(hidden)]
+    pub fn test_hold_report_until(&self, release: std::sync::mpsc::Receiver<()>) {
+        *self.report_gate.lock() = Some(release);
     }
 
     /// Refuse to overwrite work made after the refactoring; keep the undo record on failure.

@@ -399,7 +399,10 @@ fn build_project_war(
             Ok(result) => result,
             Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => return Err(e),
             Err(e) => {
-                tracing::warn!("Incremental Project Structure build failed, falling back to javac: {}", e.message);
+                ide_core::warn_with_output!(
+                    e.message,
+                    "Incremental Project Structure build failed, falling back to javac"
+                );
                 let plan = compile::structure_war_plan(
                     root,
                     &ps,

@@ -4,8 +4,8 @@
 
 use crate::app::locale::messages;
 use crate::backend::BackendEvent;
+use crate::code::edits::stamp;
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::stamp;
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;

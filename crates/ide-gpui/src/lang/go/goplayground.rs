@@ -104,13 +104,7 @@ pub fn applies(path: &std::path::Path) -> bool {
 /// Shares the file at `path`: the text on disk, or the one of an open editor.
 pub fn share_file(backend: &Backend, path: PathBuf, overlay: Entity<Overlay>, window: &mut Window, cx: &mut App) {
     let file = path.file_name().map(|n| n.to_string_lossy().into_owned());
-    let read = backend.call(cx, move |host, w| async move {
-        let documents = &host.project(&w)?.documents;
-        match documents.by_path(&path) {
-            Some(doc) => Ok(documents.snapshot(doc)?.text.to_string()),
-            None => crate::backend::read_text(&host, &path),
-        }
-    });
+    let read = backend.call(cx, move |host, w| async move { ide_host::ops::fs::fs_read_text(&host, &w, path).await });
     let backend = backend.clone();
     window
         .spawn(cx, async move |cx| {

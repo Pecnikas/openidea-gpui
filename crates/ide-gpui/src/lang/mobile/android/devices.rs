@@ -31,8 +31,9 @@ actions!(android, [LaunchEmulator, ColdBootEmulator, StopEmulator, PairDevices])
 /// The `plugin_id` of a provider built into the IDE.
 const BUILTIN: &str = "openidea";
 const AVD: &str = "avd:";
-/// How long a started emulator gets to come online, and how often it is looked for.
-pub const BOOT: Duration = Duration::from_secs(180);
+/// How long a started emulator gets until `adb devices` lists it as online, and how often it is asked. A cold start
+/// takes minutes on a slow machine.
+pub const BOOT: Duration = Duration::from_secs(300);
 pub const POLL: Duration = Duration::from_secs(2);
 
 pub fn provider() -> DeviceProvider {
@@ -172,7 +173,7 @@ pub async fn with_sdk<T: Send + 'static>(
     window: Arc<str>,
     f: impl FnOnce(Option<&Path>) -> IdeResult<T> + Send + 'static,
 ) -> IdeResult<T> {
-    let project = host.project(&window)?;
+    let project = crate::backend::project_here(&host, &window)?;
     ops::blocking(move || {
         let sdk: Option<PathBuf> = ide_host::android_env::tools_sdk(&project);
         f(sdk.as_deref())

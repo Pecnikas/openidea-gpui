@@ -4334,6 +4334,7 @@
   "Saved to": "Сохранено в",
   "The response is saved to {path}": "Ответ сохранён в {path}",
   "Cannot save the response: {error}": "Не удалось сохранить ответ: {error}",
+  "{file} is damaged and could not be loaded. It is kept as {kept}.": "Файл {file} повреждён, загрузить его не удалось. Он сохранён как {kept}.",
   "Cannot save the setting: {error}": "Не удалось сохранить настройку: {error}",
   "Cannot run the command: {error}": "Не удалось выполнить команду: {error}",
   "Cannot clear the global variables: {error}": "Не удалось очистить глобальные переменные: {error}",
@@ -4949,5 +4950,10 @@
   "Expand Macros in Module": "Раскрыть макросы в модуле",
   "Expanding {name}": "Раскрытие {name}",
   "The file is in no Cargo package": "Файл не входит ни в один пакет Cargo",
-  "The file is in no target of its Cargo package": "Файл не входит ни в одну цель своего пакета Cargo"
+  "The file is in no target of its Cargo package": "Файл не входит ни в одну цель своего пакета Cargo",
+  "The agent runs on the project's machine and cannot read files of this computer.": "Агент работает на компьютере проекта и не может читать файлы этого компьютера.",
+  "Enter the full path of the file.": "Укажите полный путь к файлу.",
+  "The file is written on the project's machine.": "Файл сохраняется на компьютере проекта.",
+  "Not available for a project on another machine.": "Недоступно для проекта на другом компьютере.",
+  "'{name}' is compiled on this computer: it cannot run in a window on another machine.": "«{name}» компилируется на этом компьютере и не может выполняться в окне проекта на другом компьютере."
 }
