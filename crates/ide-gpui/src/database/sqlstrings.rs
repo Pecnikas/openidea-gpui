@@ -10,7 +10,7 @@ use ide_core::{Diagnostic, IdeEvent, LanguageId, Pos, Severity};
 use ide_db::names::{self, Name, NameKind, Unresolved};
 use ide_db::{CompletionModel, DbDriver};
 use ide_host::Host;
-use ide_language::EmbeddedSql;
+use ide_language::{EmbeddedSql, Quote};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -107,13 +107,14 @@ fn options(sql: &EmbeddedSql, own: usize, at: usize, catalogs: &[Arc<Catalog>]) 
         Some(((missing, found.is_empty()), word, found))
     });
     let (_, word, mut found) = answers.min_by_key(|(rank, ..)| *rank)?;
-    if let Some((quote, escapes)) = sql.quote {
-        found.retain(|n| escapes || !n.name.contains(quote));
+    let replaced = sql.up_to(word.start, at)?;
+    if let Some(Quote { mark, escapes }) = sql.quote(at) {
+        found.retain(|n| escapes || !n.name.contains(mark));
         for name in &mut found {
-            name.name = name.name.replace(quote, &format!("\\{quote}"));
+            name.name = name.name.replace(mark, &format!("\\{mark}"));
         }
     }
-    Some((at - (own - word.start)..at, found))
+    Some((replaced, found))
 }
 
 pub fn kind(kind: NameKind) -> ide_lsp::types::CompletionKind {
@@ -268,6 +269,61 @@ mod tests {
         // The quotes of a name are escaped in a string of theirs.
         let quoted = "package a\n\nconst q = \"SELECT \" + x + \", b.| FROM book b\"\n";
         assert_eq!(names(quoted, &[catalog("author", &["name"]), book]), [">id", ">\\\"Title\\\""]);
+    }
+
+    /// The file after each name on offer at `|` is accepted; nothing where no name can be.
+    fn accepted(language: &str, marked: &str, catalogs: &[Arc<Catalog>]) -> Vec<String> {
+        let at = marked.find('|').unwrap();
+        let text = marked.replacen('|', "", 1);
+        let texts = ide_language::Syntax::new().embedded_sql(&LanguageId::new(language), &text);
+        let (sql, own) = texts.iter().find_map(|s| Some((s, s.offset(at)?))).unwrap();
+        let (range, names) = options(sql, own, at, catalogs).unwrap_or_default();
+        let insert = |n: Name| format!("{}{}{}", &text[..range.start], n.name, &text[range.end..]);
+        names.into_iter().filter(|n| n.kind != NameKind::Schema).map(insert).collect()
+    }
+
+    #[test]
+    fn a_name_is_written_for_the_literal_at_the_caret() {
+        let book = [catalog("Book", &["id"])];
+        for (language, marked, expected) in [
+            ("go", r#"`SELECT id ` + "FROM |""#, r#"`SELECT id ` + "FROM \"Book\"""#),
+            ("go", r#"`SELECT id ` + "\nFROM |""#, r#"`SELECT id ` + "\nFROM \"Book\"""#),
+            ("go", r#"`SELECT id ` + "FROM a, |""#, r#"`SELECT id ` + "FROM a, \"Book\"""#),
+            ("go", r#""SELECT id " + `FROM |`"#, r#""SELECT id " + `FROM "Book"`"#),
+            ("go", r#""SELECT id\nFROM |""#, r#""SELECT id\nFROM \"Book\"""#),
+            ("go", r#""SELECT \"a\" FROM |""#, r#""SELECT \"a\" FROM \"Book\"""#),
+            // The caret is at the end of the first string, not at the start of the next.
+            ("go", r#""SELECT id FROM |" + " WHERE id = 1""#, r#""SELECT id FROM \"Book\"" + " WHERE id = 1""#),
+            ("rust", r##"sqlx::query(r#"SELECT id FROM |"#)"##, r##"sqlx::query(r#"SELECT id FROM "Book""#)"##),
+            (
+                "kotlin",
+                r#"db.resultQuery("""select id """ + "from |")"#,
+                r#"db.resultQuery("""select id """ + "from \"Book\"")"#,
+            ),
+            (
+                "kotlin",
+                r#"db.resultQuery("select id " + """from | """)"#,
+                r#"db.resultQuery("select id " + """from "Book" """)"#,
+            ),
+        ] {
+            let file = |value: &str| match language {
+                "go" => format!("package a\n\nconst q = {value}\n"),
+                "rust" => format!("fn f() {{\n    {value};\n}}\n"),
+                _ => format!("val rows = {value}\n"),
+            };
+            assert_eq!(accepted(language, &file(marked), &book), [file(expected)], "{marked}");
+        }
+    }
+
+    #[test]
+    fn a_name_in_two_literals_is_not_completed() {
+        let book = [catalog("book", &["id"])];
+        for value in [r#""SELECT id FROM bo" + "o|""#, r#"`SELECT id FROM bo` + "o|""#] {
+            let text = format!("package a\n\nconst q = {value}\n");
+            assert!(accepted("go", &text, &book).is_empty(), "{value}");
+        }
+        let whole = "package a\n\nconst q = \"SELECT id \" + \"FROM bo|\"\n";
+        assert_eq!(accepted("go", whole, &book), ["package a\n\nconst q = \"SELECT id \" + \"FROM book\"\n"]);
     }
 
     #[test]
