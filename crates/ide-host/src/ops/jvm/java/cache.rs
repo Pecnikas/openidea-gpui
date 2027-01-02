@@ -333,7 +333,7 @@ impl Session {
             }
         };
         let mut built = compile::build_for_launches(root, model, &modules, test, kind, cancel, &on_event)?.into_iter();
-        let lead_built = built.next().unwrap();
+        let lead_built = built.next().ok_or_else(|| IdeError::internal("the launch build returned no result"))?;
         for (pending, built) in joined.into_iter().zip(built) {
             match built.failure {
                 Some(failure) => {
@@ -423,7 +423,7 @@ impl Session {
             && !cancel.is_cancelled()
         {
             tracing::info!(module = %module.display(), test, "Reusing Maven launch snapshot");
-            let mut outputs = previous.unwrap();
+            let mut outputs = previous.expect("matched as `Some` above");
             outputs.authoritative = true;
             return Ok(Ok(outputs));
         }
@@ -624,8 +624,9 @@ pub(super) fn fingerprint(
 }
 
 fn write_record(record: &Path, outputs: &impl Serialize) -> IdeResult<()> {
-    fs::create_dir_all(record.parent().unwrap())?;
-    let mut file = tempfile::NamedTempFile::new_in(record.parent().unwrap())?;
+    let dir = record.parent().ok_or_else(|| IdeError::internal("launch record without a directory"))?;
+    fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
     serde_json::to_writer(file.as_file_mut(), outputs).map_err(|e| IdeError::internal(e.to_string()))?;
     ide_core::replace::persist(file, record)?;
     Ok(())
