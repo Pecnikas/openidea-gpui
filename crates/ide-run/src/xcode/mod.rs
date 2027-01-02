@@ -13,6 +13,7 @@ mod schemes;
 mod settings;
 pub mod simulator;
 mod test_run;
+pub mod test_targets;
 #[cfg(test)]
 mod tests;
 pub mod xcode_clean;

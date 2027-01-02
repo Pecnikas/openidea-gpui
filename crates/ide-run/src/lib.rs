@@ -12,7 +12,7 @@ pub use java::{gradle_jvm, java_agent, java_cmdline, java_hotswap, tomcat};
 pub use process::wrap;
 pub use reports::{junit, trx};
 pub use scripting::{plots, python_path, ruby_preload, ruby_reporter};
-pub use xcode::{simulator, xcode_clean, xcode_index, xcode_mac};
+pub use xcode::{simulator, test_targets, xcode_clean, xcode_index, xcode_mac};
 mod config;
 mod detect;
 pub mod dotnet;
@@ -20,6 +20,8 @@ pub mod dotnet;
 pub mod go;
 
 pub mod import;
+
+pub mod ios;
 
 mod process;
 

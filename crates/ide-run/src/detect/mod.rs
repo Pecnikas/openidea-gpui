@@ -222,6 +222,7 @@ fn detect_with_cmake_settings(
     detect_godot(root, search, &mut out);
     detect_projects(root, &["pubspec.yaml"], detect_flutter, search, &mut out);
     detect_projects_matching(root, xcode::is_project, xcode::detect, search, &mut out);
+    detect_projects_matching(root, crate::ios::is_fastlane, crate::ios::detect_fastlane, search, &mut out);
     detect_unreal(root, search, &mut out);
     if !search.linked_only {
         crate::config::external::detect(root, &mut out);
@@ -471,11 +472,11 @@ fn is_flutter_app(root: &Path) -> bool {
 }
 
 /// Whether the project at `root` lists no detected configuration of `kind`: like IDEA, a project
-/// shows the defaults of its type. A Flutter app has `android/` Gradle builds, CMake projects in
+/// shows the defaults of its type. A Flutter app has `android/` Gradle builds and lanes, CMake projects in
 /// `linux/` and `windows/`, Xcode projects in `ios/` and `macos/`, and often a `justfile` or
 /// `Makefile`, that are not its run configurations; they stay available to add.
 pub(crate) fn hides_detected_kind(root: &Path, kind: &str) -> bool {
-    (matches!(kind, "gradle" | "just" | "make" | "xcode") || kind == "cmake" || kind.starts_with("cmake-"))
+    (matches!(kind, "fastlane" | "gradle" | "just" | "make" | "xcode") || kind == "cmake" || kind.starts_with("cmake-"))
         && is_flutter_app(root)
 }
 
