@@ -283,10 +283,19 @@ fn a_message_that_starts_with_a_text_is_continued_at_its_end(cx: &mut TestAppCon
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask_message(prompt, "Fix\n\nthe é", window, cx)));
     let area = overlay.read_with(&rig.cx, |o, _| o.area().cloned()).unwrap();
     assert_eq!(area.read_with(&rig.cx, |a, _| a.selected_range()), 11..11);
+    let look = |rig: &mut Rig, when: &str| {
+        let focused = rig.cx.update(|window, cx| window.focused(cx).map(|f| format!("{f:?}")));
+        let (open, title, area) = overlay.read_with(&rig.cx, |o, _| (o.is_open(), o.title().map(str::to_owned), o.area().is_some()));
+        let log = overlay.read_with(&rig.cx, |o, _| o.log().iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+        eprintln!("DIAG {when}: focused {focused:?} open {open} title {title:?} area {area} log {log:?}");
+    };
+    look(&mut rig, "asked");
     rig.cx.simulate_input("!");
+    look(&mut rig, "typed");
     assert_eq!(area.read_with(&rig.cx, |a, _| a.value().to_string()), "Fix\n\nthe é!");
     // Enter adds a line here and does not answer.
     rig.cx.simulate_keystrokes("enter");
+    look(&mut rig, "entered");
     assert_eq!(area.read_with(&rig.cx, |a, _| a.value().to_string()), "Fix\n\nthe é!\n");
     assert!(overlay.read_with(&rig.cx, |o, _| o.is_open()));
 }

@@ -1,0 +1,43 @@
+name: A look at Windows
+on:
+  push:
+    branches: [check/windows-look]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+jobs:
+  look:
+    runs-on: windows-2025
+    timeout-minutes: 150
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: platform-windows
+          nextest: "true"
+          save-cache: "false"
+      - run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
+      - run: |
+          rustup component add rust-analyzer rust-src
+          python=$(cygpath -u "$(python -c 'import sys; print(sys.executable)')")
+          cp "$python" "$(dirname "$python")/python3.exe"
+      - run: cargo nextest run --locked -p ide-gpui --test window --test editing --test agents --test tools --no-run
+      - if: '!cancelled()'
+        run: cargo nextest run --locked -p ide-gpui --test window --stress-count 150 --no-fail-fast a_message_that_starts_with_a_text 2>&1 | tail -150
+      - if: '!cancelled()'
+        run: cargo nextest run --locked -p ide-gpui --test editing --no-capture an_inlined_rust_call_gets_its_brackets 2>&1 | tail -120
+      - if: '!cancelled()'
+        run: cargo nextest run --locked -p ide-gpui --test agents --stress-count 30 --no-fail-fast plugin_items_show_first 2>&1 | tail -80
+      - if: '!cancelled()'
+        run: cargo nextest run --locked -p ide-gpui --test tools --stress-count 20 --no-fail-fast run_builds_installs_and_starts 2>&1 | tail -80

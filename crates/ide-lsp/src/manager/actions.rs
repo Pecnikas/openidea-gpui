@@ -146,6 +146,8 @@ impl LspManager {
             self.call(&t, "codeAction/resolve", convert::lsp_code_action(&action), None, DEFAULT_TIMEOUT)
         })
         .await?;
+        #[allow(clippy::print_stderr)]
+        eprintln!("DIAG asked {} got {}", serde_json::json!(convert::lsp_code_action(&action)), serde_json::json!(resolved));
         if doc != host_doc {
             self.check_injected_request(doc, snap.version)?;
         }
