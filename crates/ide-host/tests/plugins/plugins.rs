@@ -703,8 +703,6 @@ fn fs_read_dir_lists_a_granted_directory() {
     assert!(err.contains("fs.read:"), "{err}");
 }
 
-/// `project.write` creates and replaces files under the project root, and never
-/// leaves it, through the real component.
 /// The log tab of a plugin's run reads files for the page, outside the sandbox of the plugin itself.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_run_log_is_read_only_where_the_plugin_may_read() {
@@ -758,6 +756,8 @@ async fn a_run_log_is_read_only_where_the_plugin_may_read() {
     host.shutdown().await;
 }
 
+/// `project.write` creates and replaces files under the project root, and never
+/// leaves it, through the real component.
 #[test]
 fn project_write_stays_inside_the_project() {
     let f = fixture(Limits::default());
