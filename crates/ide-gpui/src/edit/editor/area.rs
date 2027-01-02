@@ -1170,6 +1170,22 @@ impl EditorArea {
         &self.overlay
     }
 
+    /// The Project tree starts a file move that updates the references in `edited`. [`Self::file_moved`] ends it, or
+    /// [`Self::file_move_failed`].
+    pub fn file_move_begins(&mut self, edited: &[PathBuf], cx: &mut Context<Self>) {
+        for view in self.tabs.clone() {
+            if edited.contains(&view.read(cx).path) {
+                view.update(cx, |v, _| v.file_move_runs(true));
+            }
+        }
+    }
+
+    pub fn file_move_failed(&mut self, cx: &mut Context<Self>) {
+        for view in self.tabs.clone() {
+            view.update(cx, |v, _| v.file_move_runs(false));
+        }
+    }
+
     /// The Project tree's file move `id` updated the references in `edited` (paths after the move) and moved the file
     /// of a tab that opens again at `reopened`: undo in those tabs takes the move back while their text is what the
     /// move left.

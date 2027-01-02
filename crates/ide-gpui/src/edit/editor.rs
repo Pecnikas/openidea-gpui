@@ -184,6 +184,8 @@ struct Refactor {
 /// Whether the host has changed every file of a refactoring. It says so after the editor shows the change of its own.
 #[derive(Clone, Copy, PartialEq)]
 enum Stage {
+    /// It has not changed this text yet.
+    Announced,
     Running,
     /// Undo was pressed meanwhile: it is done for all files once they are written.
     UndoAsked,
@@ -382,6 +384,8 @@ pub struct DocView {
     pub find: crate::edit::find::Find,
     refactor: Option<Refactor>,
     host_undo: bool,
+    /// The file move of the Project tree that is updating the references in this file.
+    moving: Option<Stage>,
     /// F1 or ctrl-J asked for the hover: the diagnostic goes into it (the pointer gets the kit's popover instead).
     pub(crate) key_hover: bool,
     plain_tab: bool,
@@ -1119,6 +1123,7 @@ impl DocView {
             find,
             refactor: None,
             host_undo: false,
+            moving: None,
             key_hover: false,
             plain_tab: false,
             away: 0,

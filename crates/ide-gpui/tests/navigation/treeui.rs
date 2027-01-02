@@ -1281,6 +1281,44 @@ fn rename_can_retry_incomplete_import_updates_before_moving(cx: &mut TestAppCont
     assert_eq!(rig.asked("workspace/willRenameFiles"), 3);
 }
 
+/// The references of a renamed file change before the file has its new name: an undo in between takes both back.
+#[gpui_kit::test]
+fn undo_before_a_rename_is_done_takes_the_name_back_too(cx: &mut TestAppContext) {
+    let (mut rig, log) = common::rig_fake(cx, &[("rename-retry.fk", b"value\n"), ("main.fk", b"use rename-retry\n")]);
+    std::fs::write(log.with_extension("log.ready"), "").unwrap();
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    let [source, target, main] = ["rename-retry.fk", "price.fk", "main.fk"].map(|name| rig.project().join(name));
+    let (ws, opened) = (rig.ws.clone(), main.clone());
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(opened, None, window, cx)));
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let (host, window) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().host.clone(), w.backend().window.clone()));
+    let (release, held) = std::sync::mpsc::channel();
+    host.project(&window).unwrap().documents.test_hold_report_until(held);
+
+    let (tree, overlay) = rig.ws.read_with(&rig.cx, |w, _| (w.tree().clone(), w.overlay().clone()));
+    rig.cx.update(|window, cx| {
+        tree.update(cx, |t, cx| {
+            t.select(source.clone(), cx);
+            t.rename_selected(window, cx);
+        });
+    });
+    let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned().unwrap());
+    rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value("price.fk".to_owned(), window, cx)));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Rename", window, cx)));
+    let text = |cx: &gpui_kit::VisualTestContext| view.read_with(cx, |v, cx| v.text(cx));
+    rig.until("the reference", |cx| text(cx) == "use price\n");
+    assert!(source.is_file() && !target.exists(), "the file still has its old name");
+
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.simulate_keystrokes(common::UNDO);
+    rig.cx.run_until_parked();
+    assert_eq!(text(&rig.cx), "use price\n", "not the reference alone");
+    release.send(()).unwrap();
+    rig.until("the undo of both", |cx| text(cx) == "use rename-retry\n" && source.is_file() && !target.exists());
+}
+
 /// A file of the project's external libraries opens read-only, with the notice of a read-only file, however it is
 /// opened: from External Libraries, from a navigation (Go to Definition, Search Everywhere and Recent Files open a
 /// file as `open_file` does), or in a tab opened before the package was installed. A workspace package that
