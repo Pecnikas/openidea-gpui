@@ -15,11 +15,14 @@ pub(in crate::ai::agent) fn accept_files(composer: Div, cx: &mut Context<AgentPa
         .on_drop(cx.listener(|this, drag: &TreeDrag, window, cx| this.dropped(drag.paths.clone(), window, cx)))
         .on_drop(cx.listener(|this, drag: &ChangesDrag, window, cx| this.dropped(drag.paths.clone(), window, cx)))
         .on_drop(cx.listener(|this, drop: &ExternalPaths, window, cx| {
-            this.dropped(drop.paths().to_vec(), window, cx);
+            cx.stop_propagation();
+            this.attach_files_here(drop.paths().to_vec(), cx);
+            this.composer.update(cx, |c, cx| c.focus(window, cx));
         }))
 }
 
 impl AgentPanel {
+    /// Files of the project, dragged from another view of this window.
     fn dropped(&mut self, paths: Vec<std::path::PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         cx.stop_propagation();
         self.attach_paths(paths, cx);
@@ -38,7 +41,7 @@ impl AgentPanel {
             .flatten()
             .collect();
         if !paths.is_empty() {
-            self.attach_paths(paths, cx);
+            self.attach_files_here(paths, cx);
             return true;
         }
         if item.text().is_some_and(|t| !t.trim().is_empty()) {
