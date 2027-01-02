@@ -27,15 +27,18 @@ Each crate's `lib.rs` opens with a module doc comment describing its contract; r
 
 ## Code intelligence
 
-| Crate          | Responsibility                                                                                                                                                                                                    |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ide-language` | Language registry from `languages/*.toml` (embedded at build time), language detection, bundled tree-sitter grammars and the per-document syntax cache; tree-sitter outline, folding, highlights and symbol tags. |
-| `ide-syntax`   | Tree-sitter structure service: node/expression lookup, syntax errors, scopes and locals, identifier occurrences, structural ranges. Used when the language server is unavailable, not ready or failing.           |
-| `ide-lsp`      | Language server manager: lazy start per server and workspace root, document sync, feature requests mapped to IDE types, merging results of several servers for one language. Includes the JDT LS integration.     |
-| `ide-index`    | Background project index of files and symbols, persisted in redb and fuzzy-queried with nucleo. Queries answer from what is indexed so far; `IdeEvent::IndexState` reports completion.                            |
-| `ide-search`   | Find / Replace in Files on ripgrep's engine crates.                                                                                                                                                               |
-| `ide-analysis` | Project-wide analyses over syntax trees: Locate Duplicates and Search / Replace Structurally.                                                                                                                     |
-| `ide-spell`    | Spell checking of comments, strings and declared names: bundled Hunspell en_US / en_GB, programming terms, user dictionaries.                                                                                     |
+| Crate            | Responsibility                                                                                                                                                                                                    |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ide-language`   | Language registry from `languages/*.toml` (embedded at build time), language detection, bundled tree-sitter grammars and the per-document syntax cache; tree-sitter outline, folding, highlights and symbol tags. |
+| `ide-syntax`     | Tree-sitter structure service: node/expression lookup, syntax errors, scopes and locals, identifier occurrences, structural ranges. Used when the language server is unavailable, not ready or failing.           |
+| `ide-lsp`        | Language server manager: lazy start per server and workspace root, document sync, feature requests mapped to IDE types, merging results of several servers for one language. Includes the JDT LS integration.     |
+| `ide-index`      | Background project index of files and symbols, persisted in redb and fuzzy-queried with nucleo. Queries answer from what is indexed so far; `IdeEvent::IndexState` reports completion.                            |
+| `ide-search`     | Find / Replace in Files on ripgrep's engine crates.                                                                                                                                                               |
+| `ide-analysis`   | Project-wide analyses over syntax trees: Locate Duplicates and Search / Replace Structurally.                                                                                                                     |
+| `ide-spell`      | Spell checking of comments, strings and declared names: bundled Hunspell en_US / en_GB, programming terms, user dictionaries.                                                                                     |
+| `ide-edit`       | Editing logic of the app that needs only the text: carets, editing commands, word and case rules, tags, snippets, keeping a buffer and the backend in step.                                                       |
+| `ide-buildfiles` | What build and project files say, from their text and the folders around them: Kotlin Multiplatform source sets, Cargo targets, Go packages, Compose services, Unity assemblies.                                  |
+| `ide-codegen`    | Code the IDE writes from text alone: Generate for C and C++ classes, and types with Rust declarations from a JSON sample.                                                                                         |
 
 ## Run, debug and build
 
