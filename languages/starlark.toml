@@ -8,11 +8,6 @@ ui-mode = "Python"
 # Its syntax is a part of Python's.
 tree-sitter = "python"
 
-[editing]
-indent-after = [":"]
-pairs = ['"""', "'''"]
-string-prefixes = ["r", "b", "rb", "br"]
-
 [[language-servers]]
 name = "starpls"
 command = "starpls"

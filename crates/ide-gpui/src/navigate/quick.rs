@@ -748,7 +748,8 @@ impl Render for QuickOpen {
                                     .flex_col()
                                     .children(tools)
                             }))
-                            .child(div().flex_1().flex().flex_col().children(rows)),
+                            // A line of code may be longer than the popup is wide.
+                            .child(div().flex_1().min_w_0().flex().flex_col().children(rows)),
                     )
                     .children(self.preview.as_ref().map(|(lines, mark)| {
                         div()
