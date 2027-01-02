@@ -322,10 +322,10 @@ jobs:
         if: '!cancelled()'
         run: cargo test --locked --no-fail-fast --doc $PACKAGES
       - name: Test the plugin SDK and the plugins
-        if: "!cancelled() && matrix.part != 'ide-build'"
+        if: "!cancelled() && matrix.part == 'ide-build'"
         run: CARGO_TARGET_DIR="$RUNNER_TEMP/target" .github/scripts/plugin-tests.sh
       - name: The checked-in plugins are built from their sources
-        if: "!cancelled() && matrix.part != 'ide-build'"
+        if: "!cancelled() && matrix.part == 'ide-build'"
         run: plugins/build.sh --stale
       - name: Check the test selection
         if: "!cancelled() && matrix.part != 'ide-build'"

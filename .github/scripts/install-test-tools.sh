@@ -73,9 +73,13 @@ install_llvm_cov() {
     "$CARGO_LLVM_COV_SHA256" cargo-llvm-cov cargo-llvm-cov && rustup component add llvm-tools-preview
 }
 
-# For the kernel that runs, which lets a user record only their own programs after the second line.
+# That of Ubuntu's own kernel, 6.8: the 7.0 for the kernel of the runner leaves the callers out of a stack that it reads
+# by the debug information (it has libdw in place of libunwind). The kernel lets a user record only their own programs
+# after the last line.
 install_perf() {
-  apt_install "linux-tools-$(uname -r)" && as_root sysctl -w kernel.perf_event_paranoid=1
+  local perf
+  apt_install linux-tools-generic && perf=$(compgen -G '/usr/lib/linux-tools-6.8*/perf' | sort -V | tail -1) &&
+    ln -sf "$perf" "$bin/perf" && as_root sysctl -w kernel.perf_event_paranoid=1
 }
 
 # The debugger of Rust, C and Swift programs: Ubuntu's own, 18, often misses a stop. The IDE takes the newest.
