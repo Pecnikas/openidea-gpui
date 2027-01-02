@@ -1572,6 +1572,7 @@ impl Run {
         if let Some(serial) = serial {
             config.env.insert("ANDROID_SERIAL".into(), serial);
         }
+        config.env.insert(crate::exec::runtypes::IDE_PID.into(), std::process::id().to_string());
         config
     }
 
