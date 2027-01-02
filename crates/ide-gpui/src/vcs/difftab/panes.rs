@@ -163,7 +163,7 @@ impl DiffTab {
     /// The side `state` belongs to, when it is no document.
     pub fn side(&self, state: &Entity<EditorState>) -> Option<&Side> {
         let right = self.panes.as_ref().and_then(|p| match &p.right {
-            Right::Side(side) => Some(side),
+            Right::Side(side) => Some(&**side),
             Right::Live(_) => None,
         });
         let left = self.panes.as_ref().map(|p| &p.left);
@@ -174,7 +174,7 @@ impl DiffTab {
 
     pub(super) fn side_of(&mut self, state: &Entity<EditorState>) -> Option<&mut Side> {
         let (left, right) = match &mut self.panes {
-            Some(Panes { left, right: Right::Side(right), .. }) => (Some(left), Some(right)),
+            Some(Panes { left, right: Right::Side(right), .. }) => (Some(left), Some(&mut **right)),
             Some(Panes { left, .. }) => (Some(left), None),
             None => (None, None),
         };
