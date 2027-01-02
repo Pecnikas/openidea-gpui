@@ -11,7 +11,6 @@ use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_core::LanguageId;
 use ide_language::{PythonFile, PythonIntention, UNDEFINED_NAME_CODES};
-use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 
 pub fn applies(path: &Path) -> bool {
