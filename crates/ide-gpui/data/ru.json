@@ -3752,6 +3752,7 @@
   "Browse Subversion Repository": "Просмотр репозитория Subversion",
   "Cannot preserve the staged changes in this file. Review them before committing.": "Не удаётся сохранить проиндексированные изменения этого файла. Проверьте их перед созданием коммита.",
   "Change committed": "Изменение добавлено в коммит",
+  "Committed, but the local changes put aside for the merge are not back": "Коммит создан, но локальные изменения, отложенные на время слияния, не возвращены",
   "Change committed, but could not restore staged changes": "Коммит создан, но восстановить проиндексированные изменения не удалось",
   "Characters": "Символы",
   "Check Out in Full": "Извлечь полностью",

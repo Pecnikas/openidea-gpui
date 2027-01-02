@@ -386,6 +386,11 @@ impl Git {
             }
             this.before_commit = this.changes.iter().map(|c| c.path.0.clone()).collect();
             cx.emit(GitEvent::Committed);
+            if !commits.not_back.is_empty() {
+                let title =
+                    crate::app::locale::text("Committed, but the local changes put aside for the merge are not back");
+                this.fail(format!("{title}\n\n{}", commits.not_back), cx);
+            }
             if push {
                 this.push_committed(commits.made, cx);
             }
@@ -488,26 +493,39 @@ pub(in crate::vcs::git) struct Commits {
     stopped: Option<StoppedCommit>,
     /// What the hooks of the commits printed.
     printed: String,
+    /// See [`CommitNotes::not_back`].
+    not_back: String,
 }
 
-/// Collects what the hooks of successful commits print, as plain text.
+/// Collects what successful commits have to say.
 #[derive(Clone, Default)]
-pub(in crate::vcs::git) struct HookOutput(Arc<Mutex<String>>);
+pub(in crate::vcs::git) struct CommitNotes(Arc<Mutex<Vec<ide_vcs::CommitNote>>>);
 
-impl HookOutput {
-    pub(in crate::vcs::git) fn channel(&self) -> Channel<String> {
-        let text = self.0.clone();
-        Channel::new(move |printed: String| {
-            let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(ide_core::output_encoding::strip_ansi(&printed).trim_end());
+impl CommitNotes {
+    pub(in crate::vcs::git) fn channel(&self) -> Channel<ide_vcs::CommitNote> {
+        let notes = self.0.clone();
+        Channel::new(move |note| notes.lock().unwrap_or_else(PoisonError::into_inner).push(note))
+    }
+
+    fn texts(&self, text: impl Fn(&ide_vcs::CommitNote) -> Option<String>) -> String {
+        let notes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        notes.iter().filter_map(text).collect::<Vec<_>>().join("\n")
+    }
+
+    /// What the hooks printed, as plain text.
+    pub(in crate::vcs::git) fn printed(&self) -> String {
+        self.texts(|note| match note {
+            ide_vcs::CommitNote::Hooks(text) => Some(ide_core::output_encoding::strip_ansi(text).trim_end().to_owned()),
+            ide_vcs::CommitNote::ChangesNotBack(_) => None,
         })
     }
 
-    pub(in crate::vcs::git) fn take(&self) -> String {
-        std::mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    /// Why local changes put aside for a merge are not back; empty when they are.
+    pub(in crate::vcs::git) fn not_back(&self) -> String {
+        self.texts(|note| match note {
+            ide_vcs::CommitNote::ChangesNotBack(why) => Some(why.clone()),
+            ide_vcs::CommitNote::Hooks(_) => None,
+        })
     }
 }
 
@@ -595,23 +613,23 @@ async fn commit_planned(
     let roots: Vec<_> = planned.iter().map(|(root, _)| root.clone()).collect();
     let rest = |i: usize| roots[i..].iter().flatten().cloned().collect();
     let mut made = Vec::new();
-    let hooks = HookOutput::default();
+    let notes = CommitNotes::default();
     for (i, (root, options)) in planned.into_iter().enumerate() {
         if roots.len() > 1 && stop.is_cancelled() {
             let stopped = StoppedCommit { at: Vec::new(), rest: rest(i), error: ide_core::IdeError::cancelled() };
-            return Ok(Commits { made, stopped: Some(stopped), printed: hooks.take() });
+            return Ok(Commits { made, stopped: Some(stopped), printed: notes.printed(), not_back: notes.not_back() });
         }
-        let commit = vcs::vcs_commit(host, w, root.clone(), message.clone(), options, request, hooks.channel());
+        let commit = vcs::vcs_commit(host, w, root.clone(), message.clone(), options, request, notes.channel());
         if let Err(error) = commit.await {
             if roots.len() == 1 {
                 return Err(error);
             }
             let stopped = StoppedCommit { at: root.into_iter().collect(), rest: rest(i + 1), error };
-            return Ok(Commits { made, stopped: Some(stopped), printed: hooks.take() });
+            return Ok(Commits { made, stopped: Some(stopped), printed: notes.printed(), not_back: notes.not_back() });
         }
         made.push(root);
     }
-    Ok(Commits { made, stopped: None, printed: hooks.take() })
+    Ok(Commits { made, stopped: None, printed: notes.printed(), not_back: notes.not_back() })
 }
 
 /// The commit of each repository that has something to commit, submodules before their parents.
