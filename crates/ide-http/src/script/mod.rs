@@ -21,7 +21,6 @@ use crate::exec::HttpResponse;
 use crate::parse::Script;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
@@ -35,7 +34,7 @@ const HANDLER_MEMORY: usize = budget::MAX_BYTES;
 const HANDLER_STACK: usize = 1 << 20;
 
 /// Outcome of one `client.test(name, fn)`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpScriptTest {
     pub name: String,
@@ -44,7 +43,7 @@ pub struct HttpScriptTest {
 }
 
 /// Logs, tests and errors from the handlers of one request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpScriptResult {
     pub tests: Vec<HttpScriptTest>,
@@ -54,7 +53,7 @@ pub struct HttpScriptResult {
 
 /// Logs from the pre-request scripts of one request. No tests and no error:
 /// a script error prevents the request from being sent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpPreScriptResult {
     pub logs: Vec<String>,

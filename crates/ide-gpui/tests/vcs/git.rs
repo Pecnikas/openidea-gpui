@@ -5,6 +5,7 @@ use crate::common;
 use common::{Rig, git_cli, git_cli_env, git_conflict, rig};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, TestAppContext};
+use ide_gpui::ui::prompt::Level;
 use ide_gpui::vcs::git::{Git, RepoState};
 use std::path::Path;
 
@@ -1726,6 +1727,20 @@ fn open_log(rig: &mut Rig, git: &Entity<Git>) -> Entity<ide_gpui::vcs::git::LogP
 
 fn log_subjects(rig: &Rig, git: &Entity<Git>) -> Vec<String> {
     git.read_with(&rig.cx, |g, _| g.log.iter().map(|c| c.summary.clone()).collect())
+}
+
+/// A branch whose commit is gone cannot be compared: the view turns itself off and says why, it marks nothing.
+#[gpui_kit::test]
+fn a_failed_search_for_commits_not_cherry_picked_says_so(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir, panel) = linear(&mut rig);
+    std::fs::write(dir.join(".git/refs/heads/lost"), format!("{}\n", "1".repeat(40))).unwrap();
+    rig.cx.update(|_, cx| git.update(cx, |g, _| g.filter.branch = Some("lost".into())));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_cherry(true, cx)));
+    // `Git::output` would not do: the refresh that sees the broken branch writes there too, without a notification.
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the reason", |cx| overlay.read_with(cx, |o, _| o.log().iter().any(|e| e.level == Level::Warning)));
+    assert!(panel.read_with(&rig.cx, |p, _| p.cherry_unpicked().is_none()));
 }
 
 #[gpui_kit::test]

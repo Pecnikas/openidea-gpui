@@ -8,7 +8,6 @@ pub mod package;
 pub mod pipeline;
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::io::Read;
 use std::path::Path;
 
@@ -36,7 +35,7 @@ pub fn runtime(root: &Path) -> UnityRuntime {
     runtime_from_version(version.as_deref())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnityProjectInfo {
     pub editor_version: Option<String>,

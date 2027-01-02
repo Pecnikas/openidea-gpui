@@ -54,4 +54,12 @@ run = "python3 scripts/test-selection/plan.py"
 
 [tasks."test:plan-check"]
 description = "Check what the test selection knows about files that Cargo does not see"
-run = ["python3 scripts/test-selection/test_plan.py", "python3 scripts/test-selection/check.py"]
+run = [
+  "python3 scripts/test-selection/test_plan.py",
+  "python3 scripts/test-selection/test_observe.py",
+  "python3 scripts/test-selection/check.py",
+]
+
+[tasks."test:selection-report"]
+description = "Sum up what the test selection would have missed in the last runs of CI: mise run test:selection-report --runs 100"
+run = "python3 scripts/test-selection/observe.py report"

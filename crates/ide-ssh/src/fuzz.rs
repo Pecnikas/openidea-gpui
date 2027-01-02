@@ -2,7 +2,7 @@
 
 use crate::target;
 
-/// The words of a configuration. `Match exec` starts a program and `Include` reads files, so whole files are not read.
+/// The lines of a configuration. `Include` reads files, so whole files are not read; `Match exec` runs nothing here.
 pub fn ssh_config(data: &[u8]) {
     target::fuzz(&String::from_utf8_lossy(data));
 }

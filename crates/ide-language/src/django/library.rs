@@ -2,7 +2,6 @@
 //! Python is only read, so names made at run time are not known.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -128,7 +127,7 @@ const BUNDLED: [(&str, &[&str], &[&str]); 6] = [
 ];
 
 /// What `{% load name %}` brings.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Library {
     pub name: String,
