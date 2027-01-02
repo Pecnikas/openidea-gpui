@@ -1,10 +1,10 @@
 //! Where the names of a justfile lead, what can be written at a place, and what is known of a name.
 
-use super::Read;
+use super::Disk;
 use super::builtins::{ATTRIBUTES, CONSTANTS, FUNCTIONS, LIST_FUNCTIONS, SETTINGS, Takes, builtin};
 use super::lexer::{End, Kind, Token, identifier_continue};
 use super::parser::{Attribute, Expr, Name, Parameter, Recipe, Reference, before, parse};
-use super::scope::{Scope, Source, Sources, Target, beside};
+use super::scope::{Scope, Source, Sources, Target};
 use crate::{Item, ItemKind, Span};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -134,9 +134,9 @@ pub fn definitions(
     text: &str,
     offset: usize,
     project: Option<&Path>,
-    read: &Read<'_>,
+    disk: &Disk<'_>,
 ) -> Option<(Span, Vec<Definition>)> {
-    let (sources, source) = Sources::new(path, text, read);
+    let (sources, source) = Sources::new(path, text, disk);
     let (span, used) = used(&source, offset)?;
     let scope = sources.around(&source, project);
     let files = scope.files.iter();
@@ -173,9 +173,7 @@ pub fn definitions(
             }
             found
         }
-        Use::File(import) => {
-            sources.get(&beside(&source.path, import.path.as_deref()?)).iter().map(|f| whole(f)).collect()
-        }
+        Use::File(import) => sources.imported(&source, import).0.iter().map(|f| whole(f)).collect(),
         Use::Module(module) => match sources.module(&source, module) {
             Target::File(file) => vec![whole(&file)],
             _ => Vec::new(),
@@ -202,9 +200,9 @@ pub fn hover(
     text: &str,
     offset: usize,
     project: Option<&Path>,
-    read: &Read<'_>,
+    disk: &Disk<'_>,
 ) -> Option<(Span, String)> {
-    let (sources, source) = Sources::new(path, text, read);
+    let (sources, source) = Sources::new(path, text, disk);
     let (span, used) = used(&source, offset)?;
     let scope = sources.around(&source, project);
     let about = match used {
@@ -365,7 +363,7 @@ const KEYWORDS: &[(&str, &str, &str)] = &[
 ];
 
 /// What can be written at `offset`, for the word that is there.
-pub fn complete(path_: &Path, text: &str, offset: usize, project: Option<&Path>, read: &Read<'_>) -> Vec<Item> {
+pub fn complete(path_: &Path, text: &str, offset: usize, project: Option<&Path>, disk: &Disk<'_>) -> Vec<Item> {
     let (tokens, end) = before(&text[..offset]);
     let Some(wanted) = wanted(&text[..offset], &tokens, end) else { return Vec::new() };
     let left = text[..offset].chars().rev().take_while(|c| identifier_continue(*c)).count();
@@ -403,7 +401,7 @@ pub fn complete(path_: &Path, text: &str, offset: usize, project: Option<&Path>,
         })),
         Wanted::Key(keys) => out.extend(keys.iter().map(|k| item(k, ItemKind::Property, None, None))),
         Wanted::Recipe(before) => {
-            let (sources, source) = Sources::new(path_, text, read);
+            let (sources, source) = Sources::new(path_, text, disk);
             let scope = sources.around(&source, project);
             let Ok(Some(scope)) = sources.inside(&scope, &before) else { return out };
             for file in &scope.files {
@@ -423,7 +421,7 @@ pub fn complete(path_: &Path, text: &str, offset: usize, project: Option<&Path>,
             }
         }
         Wanted::Expression => {
-            let (sources, source) = Sources::new(path_, text, read);
+            let (sources, source) = Sources::new(path_, text, disk);
             let scope = sources.around(&source, project);
             // The recipe the cursor is in, or the function.
             let parameters = source.file.recipes.iter().rfind(|r| r.name.span.start < offset);
@@ -478,9 +476,9 @@ fn holds(text: &str, from: usize, offset: usize) -> bool {
 }
 
 /// The justfile that the file `path` is imported by or a module of, and what its recipes' names start with there.
-pub fn owner(path: &Path, read: &Read<'_>) -> Option<(PathBuf, String)> {
-    let text = read(path).unwrap_or_default();
-    let (sources, source) = Sources::new(path, &text, read);
+pub fn owner(path: &Path, disk: &Disk<'_>) -> Option<(PathBuf, String)> {
+    let text = (disk.read)(path).unwrap_or_default();
+    let (sources, source) = Sources::new(path, &text, disk);
     sources.owner(&source)
 }
 

@@ -1,6 +1,6 @@
 //! What just would refuse in a justfile, all of it at once.
 
-use super::Read;
+use super::Disk;
 use super::builtins::{CONFLICTS, CONSTANTS, builtin};
 use super::parser::{Arity, Assignment, Expr, Function, Name, Prelude, Recipe, Reference, takes};
 use super::scope::{Scope, Source, Sources, Target, beside, clean};
@@ -10,10 +10,10 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
 
-/// The problems of the justfile `path` with the content `text`. `read` gives other files, `project` is where the
+/// The problems of the justfile `path` with the content `text`. `disk` gives other files, `project` is where the
 /// search for the justfile that imports this one ends.
-pub fn check(path: &Path, text: &str, project: Option<&Path>, read: &Read<'_>) -> Vec<Problem> {
-    let (sources, source) = Sources::new(path, text, read);
+pub fn check(path: &Path, text: &str, project: Option<&Path>, disk: &Disk<'_>) -> Vec<Problem> {
+    let (sources, source) = Sources::new(path, text, disk);
     let scope = sources.around(&source, project);
     let mut check = Check { sources: &sources, scope: &scope, source: &source, problems: Vec::new() };
     check.files();
