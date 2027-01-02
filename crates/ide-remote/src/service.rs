@@ -144,7 +144,7 @@ impl RemoteService {
                 Ok(RemoteFs::new(session.sftp().await?).with_shell(session))
             }
             FsConnection::Ftp { server, secure, ftp } => {
-                let password = password.or_else(|| self.ssh.password(&ide_ssh::ftp::secret_key(server)));
+                let password = password.or_else(|| self.ssh.password(&ide_ssh::ftp::secret_key(server, ftp, *secure)));
                 Ok(RemoteFs::Ftp(ide_ssh::ftp::FtpFs::connect(ftp, *secure, password).await?))
             }
         }
