@@ -402,7 +402,7 @@ impl PluginHost {
 
     /// Populates `plugin`'s dynamic run configurations for `root` once if the cache is empty,
     /// so `run.start` / `run.start-with-options` inside a subsequent plugin call resolves them
-    /// without needing a prior frontend listing or re-entering the plugin's actor thread.
+    /// without needing a prior listing by the window or re-entering the plugin's actor thread.
     pub(crate) fn ensure_run_configurations_cached(&self, plugin: &str, root: &std::path::Path) {
         if self.ui.items("runConfigurations", Some(plugin)).is_empty() {
             return;

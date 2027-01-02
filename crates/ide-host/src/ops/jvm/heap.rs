@@ -13,7 +13,6 @@ pub use ide_heap::{
     HeapSnapshotInfo,
 };
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -26,14 +25,14 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 /// shutdown 10 s.
 const SHUTDOWN_WAIT: Duration = Duration::from_secs(3);
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum HeapProgress {
     Dumping,
     Analyzing { phase: HeapPhase, done: u64, total: u64 },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum HeapCaptureResult {
     Ready { snapshot: HeapSnapshotInfo },
@@ -41,7 +40,7 @@ pub enum HeapCaptureResult {
     Cancelled,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum HeapOpenResult {
     Ready {

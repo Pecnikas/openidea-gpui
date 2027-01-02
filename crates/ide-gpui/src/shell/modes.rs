@@ -1,7 +1,6 @@
-//! View › Appearance modes: Distraction Free Mode hides the tool windows, stripes, toolbar and status bar and
-//! centres the editor (the web's `distractionFree.ts`); Zen Mode is that in full screen (`zenMode.ts`);
-//! Presentation Mode adds a larger editor font and the Presentation Assistant, which shows the name and
-//! shortcut of each action run (`PresentationAssistant.tsx`). Leaving a mode restores what it hid.
+//! View › Appearance modes: Distraction Free Mode hides the tool windows, stripes, toolbar and status bar and centres
+//! the editor; Zen Mode is that in full screen; Presentation Mode adds a larger editor font and the Presentation
+//! Assistant, which shows the name and shortcut of each action run. Leaving a mode restores what it hid.
 
 use crate::shell::workspace::Workspace;
 use crate::ui::theme::{self, metrics};
@@ -178,7 +177,7 @@ impl Workspace {
                         .border_color(p.border_popup)
                         .bg(p.popup)
                         .shadow(theme::popup_shadow(theme::is_dark(cx)))
-                        .text_size(px(20.))
+                        .text_size(metrics::fs_ui() + px(7.))
                         .text_color(p.fg_strong)
                         .child(shown.title.clone())
                         .children(

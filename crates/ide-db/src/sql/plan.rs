@@ -6,9 +6,8 @@ use crate::model::QueryResult;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use specta::Type;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbPlanProperty")]
 pub struct PlanProperty {
@@ -17,7 +16,7 @@ pub struct PlanProperty {
 }
 
 /// One operation of a plan; `parent` indexes the plan's node list (roots: `None`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbPlanNode")]
 pub struct PlanNode {

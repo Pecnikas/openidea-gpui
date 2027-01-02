@@ -18,10 +18,9 @@ pub use java::unmanaged_java_source_paths;
 use ide_core::FileMove;
 use ide_core::settings::ProjectStructureSettings;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::Path;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RootKind {
     Source,
@@ -38,7 +37,7 @@ impl RootKind {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceFolder {
     /// Project-relative, `/`-separated; `""` = the project root.
@@ -57,7 +56,7 @@ impl SourceFolder {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRoots {
     /// Effective roots, sorted by path.

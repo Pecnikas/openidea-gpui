@@ -1,10 +1,8 @@
-//! The test results tree of a run. The web version has no host events for tests: each framework parser turns output
-//! lines into events (`src/features/run/testing/*.ts`) and `TestResults` folds them into a tree. This is the same
-//! model, fed from the host thread that delivers the output, plus the tool window part ([`TestPanel`]).
-//! Parsed here: `cargo test` (libtest) and `cargo nextest`, `go test` (plain), pytest, Gradle and Maven, Jest and Vitest,
-//! and Ruby (the host's Minitest reporter, Minitest's verbose output).
-//! `swift test` (XCTest and Swift Testing, in `swifttest`), PHPUnit and Pest (`phptests`), `dotnet test`
-//! (`dotnettests`).
+//! The test results tree of a run. The parser of each framework turns output lines into [`Event`]s, on the host thread
+//! that delivers the output, and [`Results`] folds them into a tree, which [`TestPanel`] shows. Parsed here: `cargo
+//! test` (libtest) and `cargo nextest`, `go test` (plain), pytest, Gradle and Maven, Jest and Vitest, and Ruby (the
+//! host's Minitest reporter, Minitest's verbose output). `swift test` (XCTest and Swift Testing, in `swifttest`),
+//! PHPUnit and Pest (`phptests`), `dotnet test` (`dotnettests`).
 
 mod cargo;
 mod go;
@@ -465,7 +463,7 @@ static MOCHA: LazyLock<Regex> =
 static JASMINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(^|[\s/\\])jasmine(\.cmd|\.js)?(\s|$)").expect("a valid pattern"));
 
-/// The test framework of a run (`frameworkFor` of the web, for the parsers that exist here).
+/// The test framework of a run.
 pub fn framework_of(config: &RunConfig) -> Option<Framework> {
     let cmd = std::iter::once(config.command.as_str())
         .chain(config.args.iter().map(String::as_str))
@@ -711,8 +709,6 @@ fn target(path: &str, line: &str, col: Option<&str>, by_name: bool) -> FileTarge
 fn result(path: Vec<String>, status: Status, ms: Option<f64>) -> Event {
     Event::Result { path, status, ms }
 }
-
-// --- rerun failed ---
 
 pub(crate) fn drop_flag(args: &[String], flags: &[&str]) -> Vec<String> {
     let mut out = Vec::new();

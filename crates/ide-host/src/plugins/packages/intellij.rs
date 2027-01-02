@@ -5,14 +5,12 @@
 //! is set to (`options/laf.xml`).
 //!
 //! Nothing is converted here: the UI maps IntelliJ keys onto design tokens
-//! (`src/features/plugins/intellijTheme.ts`, shared with `pnpm
-//! theme:import-intellij`) and [`crate::plugins::PluginHost::stage_package`] writes the
+//! and [`crate::plugins::PluginHost::stage_package`] writes the
 //! result for the install page, which validates it like any package.
 
 use ide_core::{IdeError, IdeResult, IpcPath};
 use quick_xml::{Reader, XmlVersion, events::Event};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::ffi::OsString;
 use std::io::{Cursor, Read, Seek};
 use std::path::{Path, PathBuf};
@@ -30,7 +28,7 @@ const MAX_DESCRIPTORS: usize = 64;
 const PLUGIN_XML: &str = "META-INF/plugin.xml";
 
 /// A theme plugin's themes, as read from its files.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IntellijThemeSource {
     /// The plugin's `<name>`, or the theme's for a loose file.
@@ -41,7 +39,7 @@ pub struct IntellijThemeSource {
     pub themes: Vec<IntellijThemeFile>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IntellijThemeFile {
     /// The `themeProvider` id (what `laf.xml` names), or the file name without `.theme.json`.
@@ -53,7 +51,7 @@ pub struct IntellijThemeFile {
 }
 
 /// A theme of a plugin installed in a JetBrains IDE.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledIntellijTheme {
     /// The IDE and its version: `IntelliJ IDEA 2025.2`.
@@ -82,7 +80,7 @@ pub fn installed_themes() -> Vec<InstalledIntellijTheme> {
 }
 
 /// The settings folder of a JetBrains IDE (or Android Studio) of this user.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledIdeSettings {
     /// The IDE and its version: `IntelliJ IDEA 2025.2`.

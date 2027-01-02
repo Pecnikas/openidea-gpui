@@ -63,7 +63,7 @@ pub(super) const PIN: usize = 36;
 pub(super) const VIEW_TABLE: usize = 37;
 pub(super) const TARGET: usize = 100;
 
-/// The rows of the More menu (web `MORE_ITEMS`) and of the frame menu; what the adapter cannot do is disabled.
+/// The rows of the More menu and of the frame menu; what the adapter cannot do is disabled.
 pub fn menu_rows(menu: &DbgMenu, paused: bool, has_path: bool, caps: &DebugCapabilities) -> Vec<Row> {
     let on = |id, label| Row::item(id, label).when(paused);
     // A core dump has no program to move.

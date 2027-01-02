@@ -1,8 +1,7 @@
-//! The Python Console tool window (`features/python-console` of the web version, PyCharm's Python
-//! Console): the project interpreter running the web version's driver (`console.py`, embedded
-//! with its completion moved to the prelude) under `run_start`. Requests are JSON lines on its stdin; its own messages come back on
-//! stdout as `\x1e`+JSON lines (`ready`, `done` with the variables). The native app puts a small
-//! prelude ahead of the driver that answers its completion requests (`pyconsole.py`).
+//! The Python Console tool window (PyCharm's Python Console): the project interpreter running a driver
+//! (`console.py`, embedded) under `run_start`. Requests are JSON lines on its stdin; its own messages come back on
+//! stdout as `\x1e`+JSON lines (`ready`, `done` with the variables). A small prelude ahead of the driver answers the
+//! completion requests (`pyconsole.py`).
 
 use crate::backend::{Backend, BackendEvent};
 use crate::edit::editor::EditorArea;
@@ -17,6 +16,7 @@ use gpui_kit::*;
 use ide_core::{IdeEvent, RunId};
 use ide_host::ops::{self, Channel};
 use ide_run::{OutputChunk, RunConfig};
+use ide_text::{line_end, line_start};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -65,8 +65,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", ConsoleEscape, input),
     ]);
 }
-
-// --- the driver's protocol (`protocol.ts`) ---
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Variable {
@@ -127,7 +125,7 @@ fn message(json: &str) -> Option<Message> {
 }
 
 /// Splits stdout into the text to show and the driver's messages; a message cut across chunks
-/// waits for the rest (`stdoutParser`).
+/// waits for the rest.
 #[derive(Default)]
 pub struct StdoutParser {
     pending: String,
@@ -182,12 +180,12 @@ pub fn completion_request(text: &str, id: u64) -> String {
     format!("{{\"complete\": {}, \"id\": {id}}}\n", serde_json::Value::String(text.to_owned()))
 }
 
-/// The selection, or the caret's line when nothing is selected (`selectionCode`). A selection that
+/// The selection, or the caret's line when nothing is selected. A selection that
 /// starts after a line's indentation gets that indentation back, so its lines dedent together.
 pub fn selection_code(text: &str, selection: std::ops::Range<usize>) -> String {
-    let line_start = text[..selection.start].rfind('\n').map_or(0, |i| i + 1);
+    let line_start = line_start(text, selection.start);
     if selection.is_empty() {
-        let end = text[selection.start..].find('\n').map_or(text.len(), |i| selection.start + i);
+        let end = line_end(text, selection.start);
         return text[line_start..end].to_owned();
     }
     let lead = &text[line_start..selection.start];
@@ -769,8 +767,6 @@ impl ConsolePanel {
         self.note(&format!("\n[Process finished with exit code {code}]\n"), cx);
         cx.notify();
     }
-
-    // --- the input ---
 
     fn text_and_caret(&self, cx: &App) -> (String, usize) {
         let state = self.input.read(cx);

@@ -12,6 +12,7 @@ use cache::LaunchEvents;
 use ide_build::BuildModel;
 use ide_build::compile::{self, BuildEvent};
 use ide_build::jbuild::{Built, JavaBuild, JavaBuildService, LaunchOutputs, SourceSet, Target, java_sources};
+use ide_core::addresses::MAVEN_CENTRAL;
 use ide_core::error::ErrorKind;
 use ide_core::settings::Settings;
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath, RequestId};
@@ -1295,7 +1296,7 @@ pub async fn java_build_workspace(
 }
 
 /// How to start a JShell console: see [`java_jshell`].
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JshellLaunch {
     pub program: String,
@@ -1346,7 +1347,7 @@ fn jshell_launch(
 }
 
 /// What [`java_javadoc`] documents and where to.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JavadocRequest {
     /// The module, as `java_resolve_launch` took it, and what it resolved.
@@ -1362,7 +1363,7 @@ pub struct JavadocRequest {
 }
 
 /// How to run `javadoc`: see [`java_javadoc`].
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JavadocLaunch {
     pub program: String,
@@ -1669,7 +1670,7 @@ pub async fn java_junit_runner(
 }
 
 /// The test JVM of OpenIDEA's JUnit runner.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JunitLaunch {
     pub class_paths: Vec<String>,
@@ -1743,7 +1744,7 @@ fn download_junit_launcher(data_dir: &Path, version: &str, registries_only: bool
         )));
     }
     std::fs::create_dir_all(dest.parent().expect("has a parent"))?;
-    let url = format!("https://repo1.maven.org/maven2/org/junit/platform/junit-platform-launcher/{version}/{name}");
+    let url = format!("{MAVEN_CENTRAL}/org/junit/platform/junit-platform-launcher/{version}/{name}");
     let fetched = ide_tools::Http::new(&ide_core::tool_path::search_path())
         .map(ide_tools::Http::https_only)
         .and_then(|http| ide_tools::fetch_maven_file(&http, &url, &dest, &CancellationToken::new()));

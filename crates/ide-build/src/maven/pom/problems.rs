@@ -11,12 +11,11 @@ use crate::maven::pom::undefined::{has_core_extensions, infers_coordinates};
 use crate::maven::schema;
 use ide_core::{Pos, Range};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Categories of built-in Maven POM model inspections.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PomModelProblemKind {
     /// A required `<groupId>`, `<artifactId>` or `<version>` child is missing or empty.
@@ -33,7 +32,7 @@ pub enum PomModelProblemKind {
 }
 
 /// One built-in POM model problem, with ranges for both the diagnostic and any removal fix.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PomModelProblem {
     pub kind: PomModelProblemKind,

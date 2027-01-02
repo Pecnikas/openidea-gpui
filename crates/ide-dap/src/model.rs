@@ -3,7 +3,6 @@
 use crate::jvm::exception_classes::ExceptionClassSupport;
 use ide_core::DebugSessionId;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
 /// The adapter name of a notebook kernel's own debugger (see [`DebugManager::start_over`]).
@@ -12,7 +11,7 @@ pub const NOTEBOOK_ADAPTER: &str = "jupyter-kernel";
 /// How a notebook cell's breakpoints are keyed: `vscode-notebook-cell:<notebook>#<cell>`.
 pub const NOTEBOOK_CELL_SCHEME: &str = "vscode-notebook-cell:";
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LaunchConfig {
     pub name: String,
@@ -34,7 +33,7 @@ pub struct LaunchConfig {
     pub extra_json: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Breakpoint {
     pub line: u32,
@@ -48,7 +47,7 @@ pub struct Breakpoint {
 /// A method breakpoint (DAP function breakpoint). `name` uses the adapter's syntax:
 /// `pkg.Class#method` for java-debug, `pkg.Func` / `pkg.(*T).Method` for Delve, a plain
 /// function name for debugpy and LLDB.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FunctionBreakpoint {
     pub name: String,
@@ -61,7 +60,7 @@ pub struct FunctionBreakpoint {
 
 /// A field watchpoint (DAP data breakpoint) on a `dataId` from [`DebugManager::data_breakpoint_info`]
 /// (java-debug ids, `Class#field`, stay valid across sessions).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataBreakpoint {
     pub data_id: String,
@@ -87,7 +86,7 @@ impl DataBreakpoint {
 }
 
 /// Answer of `dataBreakpointInfo`: `data_id` is `None` when the value cannot be watched.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DataBreakpointInfo {
     pub data_id: Option<String>,
@@ -96,7 +95,7 @@ pub struct DataBreakpointInfo {
 }
 
 /// A call on the current line that Smart Step Into can enter (`stepInTargets`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepInTarget {
     pub id: i64,
@@ -108,7 +107,7 @@ pub struct StepInTarget {
 }
 
 /// What a session's adapter supports, for enabling actions.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DebugCapabilities {
     pub restart_frame: bool,
@@ -156,7 +155,7 @@ pub struct DebugCapabilities {
 }
 
 /// Result of [`DebugManager::redefine_classes`].
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HotSwapResult {
     /// Fully qualified names of the classes reloaded (empty: nothing had changed).
@@ -164,7 +163,7 @@ pub struct HotSwapResult {
     pub error_message: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BreakpointState {
     pub line: u32,
@@ -172,13 +171,13 @@ pub struct BreakpointState {
     pub message: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ThreadInfo {
     pub id: i64,
     pub name: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StackFrame {
     pub id: i64,
@@ -190,19 +189,16 @@ pub struct StackFrame {
     pub presentation_hint: Option<String>,
     /// The frame's program counter, for [`DebugManager::disassemble`] (DAP `instructionPointerReference`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub instruction_pointer_reference: Option<String>,
     /// The adapter supplied this file through DAP `source`. Open it read-only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[specta(optional)]
     pub adapter_source: bool,
     /// Why the frame has no source to show: `file` (a core dump's program was built from a file that isn't on disk).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub missing_source: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Scope {
     pub name: String,
@@ -210,7 +206,7 @@ pub struct Scope {
     pub expensive: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Variable {
     pub name: String,
@@ -221,21 +217,18 @@ pub struct Variable {
     pub evaluate_name: Option<String>,
     /// DAP presentationHint.attributes includes readOnly.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[specta(optional)]
     pub read_only: bool,
     /// `value` is not computed yet (DAP `presentationHint.lazy`): the single variable that
     /// `variables` returns for `variables_reference` holds the value and its children.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[specta(optional)]
     pub lazy: bool,
     /// Where the value points to or is stored, for [`DebugManager::read_memory`] (DAP `memoryReference`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub memory_reference: Option<String>,
 }
 
 /// A completion the adapter offers for an expression (DAP `completions`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DebugCompletion {
     pub label: String,
@@ -247,7 +240,7 @@ pub struct DebugCompletion {
     pub sort_text: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StepKind {
     Over,
@@ -256,7 +249,7 @@ pub enum StepKind {
 }
 
 /// An exception breakpoint filter offered by an adapter (`exceptionBreakpointFilters`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExceptionFilter {
     pub filter: String,
@@ -268,7 +261,7 @@ pub struct ExceptionFilter {
 }
 
 /// Exception filters of one session (see [`DebugManager::exception_filters`]).
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionExceptionFilters {
     pub session: DebugSessionId,
@@ -279,7 +272,7 @@ pub struct SessionExceptionFilters {
 }
 
 /// What triggered a hot reload; `flutter debug_adapter` takes it as `reason`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HotReloadReason {
     Manual,
@@ -287,7 +280,7 @@ pub enum HotReloadReason {
 }
 
 /// A live session, as listed by [`DebugManager::sessions`].
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub id: DebugSessionId,

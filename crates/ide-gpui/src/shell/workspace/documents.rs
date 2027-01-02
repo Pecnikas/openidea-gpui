@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// A document that opens is looked at this often, and this many times, until the host and the editor agree on its text.
+const SYNC_POLL: Duration = Duration::from_millis(50);
+const SYNC_TRIES: usize = 100;
+
 impl Workspace {
     /// The notebook editor of `path`, when its tab is open.
     pub fn notebook(&self, path: &Path, cx: &App) -> Option<Entity<crate::lang::py::notebook::NotebookView>> {
@@ -223,9 +227,9 @@ impl Workspace {
         let open = self.notebook_at(&notebook, cx).map_or_else(|| notebook.clone(), |v| v.read(cx).path.clone());
         self.open_file(open, None, window, cx);
         cx.spawn_in(window, async move |this, cx| {
-            for _ in 0..100 {
+            for _ in 0..SYNC_TRIES {
                 // The tab opens on the next frame and takes the focus; the caret follows once it has.
-                cx.background_executor().timer(Duration::from_millis(50)).await;
+                cx.background_executor().timer(SYNC_POLL).await;
                 let revealed = this.update_in(cx, |this, window, cx| {
                     let Some(view) = this.notebook_at(&notebook, cx).filter(|_| this.notebook_pending.is_none()) else {
                         return false;
@@ -288,7 +292,7 @@ impl Workspace {
         timeout: impl FnOnce(&mut App) + 'static,
     ) {
         cx.spawn_in(window, async move |this, cx| {
-            for _ in 0..100 {
+            for _ in 0..SYNC_TRIES {
                 let done = this.update_in(cx, |this, window, cx| {
                     let area = this.editors.read(cx);
                     // In a split the caret moved in the view of the focused group, which may be the second view.
@@ -315,14 +319,14 @@ impl Workspace {
                 if done.unwrap_or(true) {
                     return;
                 }
-                cx.background_executor().timer(Duration::from_millis(50)).await;
+                cx.background_executor().timer(SYNC_POLL).await;
             }
             this.update(cx, |_, cx| timeout(cx)).ok();
         })
         .detach();
     }
 
-    /// A file is recent when its tab becomes active, not only when it is opened (`tracking.ts`).
+    /// A file is recent when its tab becomes active, not only when it is opened.
     pub(super) fn mark_recent(&mut self, path: Option<PathBuf>, cx: &mut Context<Self>) {
         let Some(path) = path.filter(|p| self.recent_marked.as_ref() != Some(p)) else { return };
         self.recent_marked = Some(path.clone());

@@ -1,14 +1,13 @@
 //! `needs:` of a GitHub Actions workflow that can never be met: a job the workflow does not have, and jobs that wait
 //! for each other.
 
+use crate::code::analysis::CHECK_DELAY;
 use crate::edit::editor::DocView;
 use gpui_kit::{Context, Task};
 use ide_host::formats::needs::{self, Problems};
 use std::path::Path;
-use std::time::Duration;
 
 pub use ide_host::formats::needs::{CYCLIC, UNDEFINED};
-const DELAY: Duration = Duration::from_millis(300);
 
 pub fn applies(path: &Path) -> bool {
     let file = |p: &Path, name: &str| p.file_name().is_some_and(|n| n == name);
@@ -30,7 +29,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
 fn run(now: bool, cx: &mut Context<DocView>) -> Task<()> {
     cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let Ok(text) = this.update(cx, |v, cx| v.text(cx)) else { return };
         let checked = text.clone();

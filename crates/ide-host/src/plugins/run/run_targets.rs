@@ -8,7 +8,7 @@ use ide_plugin::{HostError, PluginRunTarget};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegisteredRunTarget {
     /// Opaque selector id, namespaced by the host.

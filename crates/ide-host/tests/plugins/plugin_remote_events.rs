@@ -1,5 +1,5 @@
 //! Remote protocol coverage for API 1.26: `problems-changed-paths` crosses the
-//! desktop/server RPC, including version skew between a legacy frontend and a
+//! desktop/server RPC, including version skew between a legacy client and a
 //! path-subscribed plugin.
 use crate::common;
 
