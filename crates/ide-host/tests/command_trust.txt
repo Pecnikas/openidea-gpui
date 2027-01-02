@@ -300,7 +300,7 @@ deploy_info trusted
 deploy_overwrite trusted
 deploy_server_root trusted
 deploy_sync trusted
-deploy_test_connection always
+deploy_test_connection outside_restricted
 deploy_upload trusted
 deploy_upload_revisions trusted
 diesel_create_migration always
@@ -736,12 +736,12 @@ refactor_undo_file_move always
 remote_delete trusted
 remote_download_into trusted
 remote_idle_timeout_minutes always
-remote_list always
+remote_list outside_restricted
 remote_mkdir trusted
 remote_of always
-remote_open always
+remote_open outside_restricted
 remote_rename trusted
-remote_resolve_root always
+remote_resolve_root outside_restricted
 remote_upload_into trusted
 remove_recent always
 replace_in_files trusted
