@@ -186,15 +186,10 @@ jobs:
       # The debug tests attach lldb-dap to the programs they start; Ubuntu's default (1) lets only a parent attach.
       - name: Allow ptrace
         run: sudo sysctl -w kernel.yama.ptrace_scope=0
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
       - name: Test
         env:
           TARGETS: ${{ needs.changes.outputs.targets }}
         run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt --targets "$TARGETS"
       # An ignored test has to be in one of the lists in testenv/suites, and a new file in a test binary.
       - name: No test is forgotten
@@ -353,14 +348,9 @@ jobs:
       # The debug tests attach lldb-dap to the programs they start; Ubuntu's default (1) lets only a parent attach.
       - name: Allow ptrace
         run: sudo sysctl -w kernel.yama.ptrace_scope=0
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
       # GPUI tests need an X server. The macOS job covers the remaining Linux exclusions.
       - name: Test ide-gpui
         run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt ide-gpui
       - name: What the compiler cache did
         if: always() && runner.environment == 'github-hosted'
@@ -401,10 +391,6 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           nextest: "true"
           compiler-cache: "true"
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
       - name: Test cases excluded on Linux
         # A test that skips itself for a missing tool (lldb-dap, Swift) fails here instead of passing unrun.
         env:
@@ -413,7 +399,6 @@ jobs:
           rustup component add rust-analyzer rust-src
           # mapfile requires Bash 4 or newer. macOS ships /bin/bash 3.2.
           brew list --versions bash >/dev/null || brew install bash
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           # The default temp folder is behind the /var symlink; compilers and lldb report its real path.
           mkdir -p "$RUNNER_TEMP/tmp"
           export TMPDIR="$(cd "$RUNNER_TEMP/tmp" && pwd -P)/"
