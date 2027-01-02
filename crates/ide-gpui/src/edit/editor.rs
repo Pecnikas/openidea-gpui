@@ -385,7 +385,7 @@ pub struct DocView {
     refactor: Option<Refactor>,
     host_undo: bool,
     /// The file move of the Project tree that is updating the references in this file.
-    moving: Option<Stage>,
+    file_move: Option<Stage>,
     /// F1 or ctrl-J asked for the hover: the diagnostic goes into it (the pointer gets the kit's popover instead).
     pub(crate) key_hover: bool,
     plain_tab: bool,
@@ -1123,7 +1123,7 @@ impl DocView {
             find,
             refactor: None,
             host_undo: false,
-            moving: None,
+            file_move: None,
             key_hover: false,
             plain_tab: false,
             away: 0,
