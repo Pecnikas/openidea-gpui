@@ -211,7 +211,9 @@ impl DocView {
             return;
         }
         if self.is_dirty() {
-            self.recovery.write(&self.path, self.base, self.text(cx));
+            // A file of another machine is not the one this machine may have at its path.
+            let mode = if self.backend.is_remote() { self.mode } else { ide_vfs::file_mode(&self.path) };
+            self.recovery.write(&self.path, self.base, self.text(cx), mode);
         } else {
             self.recovery.delete(&self.path);
         }

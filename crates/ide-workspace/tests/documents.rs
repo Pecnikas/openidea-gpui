@@ -2713,8 +2713,10 @@ fn a_recovered_file_comes_back_with_its_permissions_or_owner_only() {
     {
         let path = f.root.join(name);
         let info = f.docs.open_missing(&path, known).unwrap();
+        assert_eq!(info.mode, Some(want), "{name}: a second recovery knows them too");
         f.docs.edit(info.id, 0, change(0, 0, "TOKEN=x\n")).unwrap();
         f.docs.save(info.id).unwrap();
+        assert_eq!(f.docs.snapshot(info.id).unwrap().mode, Some(want), "{name}");
         assert_eq!(fs::read_to_string(&path).unwrap(), "TOKEN=x\n");
         assert_eq!(mode(&path), want, "{name}");
     }

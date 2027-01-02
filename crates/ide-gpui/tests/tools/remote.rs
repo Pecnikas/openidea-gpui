@@ -831,6 +831,33 @@ fn a_switch_of_the_project_is_shown_as_the_other_machine_has_it(cx: &mut TestApp
     machine.runtime.shutdown_background();
 }
 
+/// The two machines of these tests share a disk: what the file is changed to after it was opened stands for the one
+/// this machine has at the same path.
+#[gpui_kit::test]
+fn recovered_text_keeps_the_permissions_the_file_has_on_the_other_machine(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("run.sh", "echo\n")]);
+    let script = folder.join("run.sh");
+    let chmod = |mode| std::fs::set_permissions(&script, std::fs::Permissions::from_mode(mode)).unwrap();
+    chmod(0o755);
+    let view = open(&mut rig, &script);
+    chmod(0o640);
+    type_at_start(&mut rig, &view, "one ");
+    let recovery = rig.dir.path().join("local/data/recovery");
+    let mut kept = None;
+    rig.until_clocked("the recovery file", |_| {
+        let files = std::fs::read_dir(&recovery).into_iter().flatten().flatten().map(|f| f.path());
+        kept = files
+            .filter(|f| f.extension().is_some_and(|e| e == "json"))
+            .find_map(|f| serde_json::from_slice::<ide_gpui::app::recovery::Entry>(&std::fs::read(f).ok()?).ok());
+        kept.is_some()
+    });
+    let kept = kept.unwrap();
+    assert_eq!((kept.path, kept.mode), (script, Some(0o755)));
+    machine.runtime.shutdown_background();
+}
+
 #[gpui_kit::test]
 fn a_cancelled_commit_and_push_stops_on_the_other_machine(cx: &mut TestAppContext) {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());

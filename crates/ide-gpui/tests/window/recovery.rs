@@ -423,7 +423,7 @@ fn a_delete_is_not_overtaken_by_a_write_in_flight() {
     let store = Store::new(dir.path().join("recovery"));
     let (root, file) = (dir.path().join("p"), dir.path().join("p/a.txt"));
     for i in 0..200 {
-        store.write(&root, &file, None, format!("text {i}\n").repeat(2000));
+        store.write(&root, &file, None, format!("text {i}\n").repeat(2000), None);
     }
     store.delete(&root, &file);
     assert!(store.sync(Duration::from_secs(10)));
@@ -445,7 +445,7 @@ fn a_live_store_is_not_offered_and_a_stopped_one_is() {
     let recovery = dir.path().join("recovery");
     let (root, file) = (dir.path().join("p"), dir.path().join("p/a.txt"));
     let live = Store::new(recovery.clone());
-    live.write(&root, &file, None, "text".into());
+    live.write(&root, &file, None, "text".into(), None);
     assert!(live.sync(Duration::from_secs(5)));
     let reader = Store::new(recovery.clone());
     assert!(reader.scan(&root).is_empty());
