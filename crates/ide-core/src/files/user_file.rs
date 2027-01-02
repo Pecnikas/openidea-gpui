@@ -31,7 +31,7 @@ pub fn refuse_newer(file: &Path, field: &str, supported: u32) -> IdeResult<()> {
     let value = read(file)?.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
     match value.and_then(|v| v.get(field)?.as_u64()) {
         Some(found) if found > u64::from(supported) => Err(IdeError::invalid(format!(
-            "{} is from a newer version of OpenIDEA (format {found}, this version reads up to {supported})",
+            "{} is from a newer version of OpenIDEA: unsupported schema version {found} (supported <= {supported})",
             file.display()
         ))),
         _ => Ok(()),
