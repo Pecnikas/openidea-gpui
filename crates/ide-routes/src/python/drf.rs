@@ -1,8 +1,8 @@
 //! Django REST Framework: the URLs that the ViewSets registered with a router get where a URLconf takes `router.urls`.
 
-use crate::ops::routes::django::{callee, regex_path, trim};
-use crate::ops::routes::python::{File, Modules, Span, is_name, join_module, normalized};
-use crate::ops::routes::{Endpoint, found};
+use crate::django::{callee, regex_path, trim};
+use crate::python::{File, Modules, Span, is_name, join_module, normalized};
+use crate::{Endpoint, found};
 use std::ops::Range;
 
 /// The actions of `ModelViewSet`: name, method, whether they are of one object.
@@ -235,12 +235,7 @@ fn view_set(modules: &Modules, file: usize, name: &str, hops: usize) -> ViewSet 
 }
 
 /// The routes of `receiver.urls` in a file under the path `prefix`; `None` when that is no router.
-pub(in crate::ops::routes) fn routes(
-    modules: &Modules,
-    file: usize,
-    receiver: &str,
-    prefix: Option<&str>,
-) -> Option<Vec<Endpoint>> {
+pub(crate) fn routes(modules: &Modules, file: usize, receiver: &str, prefix: Option<&str>) -> Option<Vec<Endpoint>> {
     let (owner, name, open) = router(modules, file, receiver)?;
     let Some(prefix) = prefix else { return Some(Vec::new()) };
     let slash = {
@@ -289,7 +284,7 @@ pub(in crate::ops::routes) fn routes(
 
 #[cfg(test)]
 mod tests {
-    use crate::ops::routes::RouteSource;
+    use crate::RouteSource;
     use std::path::Path;
 
     const URLS: &str = "from django.urls import include, path\nfrom rest_framework.routers import DefaultRouter, SimpleRouter\nfrom shop.views import *\n";
@@ -298,7 +293,7 @@ mod tests {
     fn routes(files: &[(&str, &str)]) -> Vec<String> {
         let source =
             |(p, t): &(&str, &str)| RouteSource { path: Path::new("/p").join(p).into(), text: (*t).to_owned() };
-        let found = crate::ops::routes::python::endpoints(&files.iter().map(source).collect::<Vec<_>>());
+        let found = crate::python::endpoints(&files.iter().map(source).collect::<Vec<_>>());
         let show = |e: super::Endpoint| {
             let file = e.path.0.strip_prefix("/p").unwrap().to_string_lossy().replace('\\', "/");
             format!("{} {} {} {} {file}:{}", e.method, e.url, e.controller, e.method_name, e.line + 1)

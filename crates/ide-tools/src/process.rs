@@ -410,7 +410,10 @@ fn send_auth(child: &mut Child, token: Option<&str>) -> IdeResult<()> {
             .take()
             .expect("authenticated request has piped stdin")
             .write_all(format!("Authorization: Bearer {token}\n").as_bytes());
-        if let Err(error) = result {
+        // A closed pipe: curl ended before it read the header. Its exit code and message, read next, say why.
+        if let Err(error) = result
+            && error.kind() != std::io::ErrorKind::BrokenPipe
+        {
             kill_tree(child);
             return Err(IdeError::unavailable(format!("cannot pass download credentials to curl: {error}")));
         }
