@@ -15,7 +15,6 @@ ide-run.workspace = true
 object = { version = "0.40", default-features = false, features = ["read", "std"] }
 serde.workspace = true
 serde_json.workspace = true
-specta.workspace = true
 tracing.workspace = true
 
 [features]

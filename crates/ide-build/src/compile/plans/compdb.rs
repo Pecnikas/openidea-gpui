@@ -10,14 +10,13 @@ use crate::process::{self, Stream};
 use ide_core::atomic_file::write_atomic_unsynced;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub const FILE: &str = "compile_commands.json";
 
 /// What wrote the database.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CompileDatabaseRecorder {
     Bear,
@@ -26,7 +25,7 @@ pub enum CompileDatabaseRecorder {
     Make,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CompileDatabase {
     pub path: PathBuf,

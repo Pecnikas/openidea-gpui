@@ -25,7 +25,7 @@ static LOCK: Mutex<()> = Mutex::new(());
 /// Reads the secrets of an older version's file, by key (`None`: not that format).
 pub type Legacy = fn(serde_json::Value) -> Option<BTreeMap<String, String>>;
 
-#[derive(Clone, Copy, Deserialize, Serialize, specta::Type)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LegacyPasswordAction {
     Check,

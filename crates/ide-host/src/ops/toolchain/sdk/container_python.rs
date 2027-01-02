@@ -30,7 +30,7 @@ const QUICK: Duration = Duration::from_secs(30);
 const WSL_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 
 /// The project interpreter when it is a run target's.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContainerPython {
     /// The run target's id.
@@ -295,7 +295,7 @@ fn take(
 ) -> IdeResult<bool> {
     crate::ops::run::container::require_local(endpoint, target)?;
     let container_root = crate::ops::run::container::container_root(endpoint, root, target)?;
-    let name = format!("openidea-python-{}", unique());
+    let name = format!("openidea-python-{}", ide_core::container::unique_suffix());
     let args = ide_remote::docker::python_probe_args(target, root, &name, snapshots::PROBE)?;
     progress("Starting the container's Python");
     let container = Container { endpoint, name };
@@ -412,14 +412,6 @@ pub async fn sdk_wsl_pythons(host: &Host, window: &str, distro: String) -> IdeRe
         Ok(ide_remote::wsl::parse_pythons(&ide_core::wsl::exec(distro, &script, WSL_TIMEOUT)?))
     })
     .await
-}
-
-/// Distinguishes probe containers.
-fn unique() -> String {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static COUNT: AtomicU32 = AtomicU32::new(0);
-    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    format!("{:x}-{}-{}", secs & 0xff_ffff, std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed))
 }
 
 #[cfg(test)]

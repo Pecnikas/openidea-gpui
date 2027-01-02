@@ -5,7 +5,6 @@
 
 use crate::{LanguageId, Syntax};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use tree_sitter::Node;
 
@@ -114,14 +113,14 @@ pub struct KotlinUnit {
 }
 
 /// One TypeScript declaration of the client.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TsDecl {
     pub name: String,
     pub text: String,
 }
 
 /// The generated client.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TsClient {
     /// The function's name.
     pub name: String,
@@ -136,14 +135,14 @@ pub struct TsClient {
     pub notes: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TsItemKind {
     Transport,
     Interface,
     Function,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TsItemState {
     New,
     /// The file already declares the same.
@@ -153,7 +152,7 @@ pub enum TsItemState {
 }
 
 /// A piece of the client and what the destination file makes of it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TsPlanItem {
     pub name: String,
     pub kind: TsItemKind,

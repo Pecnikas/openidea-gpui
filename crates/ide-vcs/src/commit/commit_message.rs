@@ -8,7 +8,6 @@ use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath};
 use notify::event::{MetadataKind, ModifyKind};
 use notify::{PollWatcher, RecursiveMode, Watcher};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Read;
@@ -25,7 +24,7 @@ fn apply_changed() -> IdeError {
     IdeError::invalid("The Git operation changed. Review the current changes and try again.")
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitMessages {
     pub template: Option<String>,
@@ -34,13 +33,13 @@ pub struct CommitMessages {
     pub pending_apply: Option<PendingCommitApply>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct PendingCommitApply {
     pub source: CommitApplySource,
     pub paths: Vec<IpcPath>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplyCommitReview {
     pub kind: CommitApplyKind,
@@ -53,7 +52,7 @@ pub struct ApplyCommitReview {
     pub author_date: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ApplyCommitOptions {
     pub author: Option<String>,

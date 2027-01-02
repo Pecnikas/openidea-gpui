@@ -275,6 +275,17 @@ fn a_theme_plugin_paints_the_editor_and_offers_its_colours_as_a_scheme(cx: &mut 
     assert_eq!(keyword(&rig), islands, "the theme's own scheme while the plugin is off");
 }
 
+/// A theme that cannot be used changes nothing, and a notification says why.
+#[gpui_kit::test]
+fn a_theme_that_cannot_be_used_says_so(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    let (backend, overlay) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.overlay().clone()));
+    rig.cx.update(|_, cx| plugins::use_theme(&backend, "no.such-plugin", "night", cx));
+    rig.until("the reason", |cx| {
+        overlay.read_with(cx, |o, _| o.log().iter().any(|e| e.text.starts_with("Could not use the theme: ")))
+    });
+}
+
 /// A theme's image shows while the theme is selected and the user has none of their own.
 #[gpui_kit::test]
 fn a_theme_brings_its_background_image(cx: &mut TestAppContext) {

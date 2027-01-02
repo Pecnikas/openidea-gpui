@@ -2,7 +2,6 @@ use gix::bstr::{BStr, ByteSlice};
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 use crate::api::Repo;
 use crate::cli;
@@ -10,7 +9,7 @@ use crate::commit::ops::{remote_fetch_url, remote_push_urls};
 use crate::model::branch::OutgoingCommits;
 use crate::repo::refs;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PushSelection {
     /// A local branch. A detached source has no branch and requires a commit ID.
@@ -23,27 +22,27 @@ pub struct PushSelection {
     pub special_ref: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DefaultPushTarget {
     pub selection: PushSelection,
     pub set_upstream: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CommitPushTarget {
     pub branch: Option<String>,
     pub destination: Option<DefaultPushTarget>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct PushTargetChoices {
     pub branch: Option<String>,
     pub destination: Option<DefaultPushTarget>,
     pub destinations: Vec<DefaultPushTarget>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PushInspection {
     pub state: PushTargetState,
@@ -54,7 +53,7 @@ pub struct PushInspection {
     pub remote_checked: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PushTargetState {
     Ready,

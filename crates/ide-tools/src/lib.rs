@@ -52,7 +52,6 @@ pub use process::{
 use process::{npm_view_version, run_collect, run_streamed_picking};
 pub use registry::{Method, ReleaseSource, TOOLS, ToolKind, ToolSpec};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -65,7 +64,7 @@ use std::time::{Duration, Instant};
 pub use install::replace::recover_interrupted_installs;
 pub use moved_venv::drop_moved_venvs;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolStatus {
     /// Installed by the IDE (managed tools dir or a toolchain component it manages).
@@ -78,7 +77,7 @@ pub enum ToolStatus {
 }
 
 /// UI-facing state of one tool.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolInfo {
     /// Server / adapter name from `languages/*.toml`.
@@ -118,7 +117,7 @@ pub struct ToolInfo {
 }
 
 /// Streamed install progress.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum InstallEvent {
     /// One line of installer output.
@@ -128,7 +127,7 @@ pub enum InstallEvent {
 }
 
 /// A newer version of a tool the IDE installed, as its install source offers it now.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolUpdate {
     pub name: String,

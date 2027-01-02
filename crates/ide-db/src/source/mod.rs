@@ -12,7 +12,6 @@ pub(crate) mod watch;
 
 use ide_core::{IdeError, IdeResult, IpcPath, project_dir};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
@@ -20,7 +19,7 @@ pub(crate) const FILE: &str = "data-sources.toml";
 pub(crate) const DUCKDB_URL: &str = "jdbc:duckdb:";
 pub(crate) const FOLDERS_FILE: &str = "data-source-folders.toml";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbDriver {
     Sqlite,
@@ -67,7 +66,7 @@ impl DbDriver {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbSslMode {
     Disable,
@@ -81,7 +80,7 @@ pub enum DbSslMode {
 }
 
 /// How a data source signs in (DataGrip's Authentication choice).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbAuth {
     /// The user and password of the data source.
@@ -96,7 +95,7 @@ fn is_default_auth(auth: &DbAuth) -> bool {
 }
 
 /// IDEA's data source colours (tree node and console tab tint), e.g. red for production.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbColor {
     Red,
@@ -108,7 +107,7 @@ pub enum DbColor {
 }
 
 /// Transaction control of the data source's consoles.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbTxMode {
     #[default]
@@ -117,7 +116,7 @@ pub enum DbTxMode {
 }
 
 /// Options tab: session settings applied to every connection.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DbOptions {
     pub transaction: DbTxMode,
@@ -136,7 +135,7 @@ pub struct DbOptions {
 }
 
 /// Schemas tab: the databases / schemas the tree shows. Names may use `*` and `?`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DbIntrospection {
     pub all_databases: bool,
@@ -229,14 +228,14 @@ fn schema_matches(pattern: &str, name: &str) -> bool {
     p[pi..].iter().all(|&c| c == '*')
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DbSchemaSelection {
     pub all: bool,
     pub names: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DbVisibilityChange {
     Databases { selection: DbSchemaSelection },
@@ -286,7 +285,7 @@ impl DbVisibilityChange {
 /// Advanced tab: a driver property. PostgreSQL: run-time parameters (and
 /// `application_name`); MySQL: session variables (and `charset`, `collation`);
 /// SQLite: pragmas. See [`crate::conn`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DbProperty {
     pub name: String,
@@ -294,7 +293,7 @@ pub struct DbProperty {
 }
 
 /// A foreign key the user declared: the database has none, so only the IDE follows it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DbVirtualForeignKey {
     /// Database of the server both tables are in; empty: the one the data source connects to.
@@ -310,7 +309,7 @@ pub struct DbVirtualForeignKey {
 
 /// How a Snowflake data source signs in. The data source's one saved secret is what the
 /// method needs: the private key's passphrase, the password, or the token.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbSnowflakeAuth {
     /// RSA key pair: a JWT signed with the private key file.
@@ -328,7 +327,7 @@ pub enum DbSnowflakeAuth {
 
 /// Snowflake connection settings beyond the shared ones: the account identifier is
 /// [`DataSource::host`], the schema [`DbOptions::default_schema`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DbSnowflake {
     pub warehouse: String,
@@ -343,7 +342,7 @@ pub struct DbSnowflake {
 pub use ide_core::remote_settings::SshAuth as DbSshAuth;
 
 /// Connect through an SSH tunnel: the database host and port are reached from `host`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DbSsh {
     pub enabled: bool,
@@ -361,14 +360,14 @@ pub struct DbSsh {
 }
 
 /// A foreground program that forwards an IDE-assigned loopback port to the database.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbExternalTunnel {
     pub executable: String,
     pub arguments: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbDuckLakeKind {
     File,
@@ -376,7 +375,7 @@ pub enum DbDuckLakeKind {
 }
 
 /// How to open an existing DuckLake catalog read-only through DuckDB.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DbDuckLake {
     pub kind: DbDuckLakeKind,
@@ -387,7 +386,7 @@ pub struct DbDuckLake {
     pub data_path: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DataSource {
     pub id: String,
@@ -962,7 +961,7 @@ fn read(path: &Path) -> IdeResult<Vec<DataSource>> {
 }
 
 /// A data source left out because this version has no driver for it: a newer one wrote it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbSkippedSource {
     pub id: String,
@@ -1038,7 +1037,7 @@ fn write(path: &Path, sources: &[DataSource]) -> IdeResult<()> {
 }
 
 /// A user folder grouping data sources in one project's Database tree.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbSourceFolder {
     pub id: String,

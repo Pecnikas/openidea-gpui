@@ -3,6 +3,7 @@
 //! nothing until the profile gives them one; their fix is offered all the same.
 
 use crate::backend::Backend;
+use crate::code::analysis::CHECK_DELAY;
 use crate::code::analysis::inspections::{Profile, is_on, producer_id};
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
@@ -13,9 +14,6 @@ use ide_core::{Diagnostic, Severity};
 use ide_language::{JavaCheck, JavaCheckOptions, JavaFinding};
 use std::collections::HashSet;
 use std::ops::Range;
-use std::time::Duration;
-
-const DELAY: Duration = Duration::from_millis(300);
 
 /// The producers of the problems, as the inspection profile names them.
 pub const BREAK_LABEL: &str = "java-unnecessary-label-on-break-statement";
@@ -120,7 +118,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.javainspect.task = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let asked = this.update(cx, |v, cx| {
             let text = v.text(cx);

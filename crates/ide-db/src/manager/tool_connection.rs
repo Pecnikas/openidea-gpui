@@ -5,11 +5,10 @@ use crate::manager::DbManager;
 use crate::source::{DataSource, DbDriver, DbSslMode};
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
 /// What a tool is told of a data source; no secret.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbToolConnection")]
 pub struct ToolConnection {

@@ -3378,6 +3378,7 @@ fn slow_maven_app(rig: &Rig) -> RunConfig {
 fn debug_the_app(rig: &mut Rig, config: &RunConfig) {
     let mut config = config.clone();
     let (server, _attached) = common::dap::java_adapter(false);
+    ide_gpui::lang::jvm::java::javadebug::TEST_DEBUG_SERVER.store(true, std::sync::atomic::Ordering::Relaxed);
     config.extras.params.insert("testJavaDebugServer".into(), server.to_string());
     let dbg = debugger(rig);
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
@@ -3447,6 +3448,7 @@ fn a_maven_test_is_attached_to_once_its_jvm_listens(cx: &mut TestAppContext) {
     (config.id, config.kind, config.command) = ("maven:test".into(), "maven".into(), "./mvnw".into());
     (config.debug_adapter, config.is_test) = (None, true);
     let (server, attached) = common::dap::java_adapter(false);
+    ide_gpui::lang::jvm::java::javadebug::TEST_DEBUG_SERVER.store(true, std::sync::atomic::Ordering::Relaxed);
     config.extras.params.insert("testJavaDebugServer".into(), server.to_string());
     let dbg = debugger(&mut rig);
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));

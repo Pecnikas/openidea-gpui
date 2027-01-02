@@ -8,7 +8,6 @@ use crate::model::patch::PatchFile;
 use crate::model::status::ChangeKind;
 use ide_core::{IdeResult, IpcPath, ipc_path::to_ipc};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -16,7 +15,7 @@ use std::path::{Path, PathBuf};
 const MENU_LIMIT: usize = 8;
 const CHECK_LIMIT: usize = 32;
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchDirectoryCandidate {
     pub directory: IpcPath,
@@ -25,7 +24,7 @@ pub struct PatchDirectoryCandidate {
     pub applies: Option<bool>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchDirectoryMatches {
     pub path: String,
