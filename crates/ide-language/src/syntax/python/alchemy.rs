@@ -33,7 +33,7 @@ pub fn alchemy_name_at(text: &str, at: usize) -> Option<(AlchemyName, Range<usiz
             .expect("a valid pattern")
     });
     static CLASS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\b(?:relationship|Relationship|backref)\(\s*(?:argument\s*=\s*)?["']([\w.]+)["']"#)
+        Regex::new(r#"\b(?:relationship|Relationship)\(\s*(?:argument\s*=\s*)?["']([\w.]+)["']"#)
             .expect("a valid pattern")
     });
     if !["ForeignKey(", "foreign_key", "elationship("].iter().any(|word| text.contains(word)) {
