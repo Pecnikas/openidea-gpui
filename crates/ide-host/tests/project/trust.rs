@@ -442,6 +442,43 @@ async fn a_restricted_project_cannot_probe_a_new_project_interpreter() {
     host.shutdown().await;
 }
 
+/// The interpreter typed into New Project can be a file of the project that is not trusted.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restricted_project_cannot_run_an_interpreter_by_creating_a_project() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let tmp = tempfile::tempdir().unwrap();
+    let host = host(&tmp.path().join("app"), false);
+    let root = tmp.path().join("untrusted");
+    std::fs::create_dir(&root).unwrap();
+    assert!(!host.open_project("main", &root).unwrap().is_trusted());
+    let (python, ran) = (root.join("python"), tmp.path().join("ran"));
+    std::fs::write(&python, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", ran.display())).unwrap();
+    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let projects = tmp.path().join("projects");
+    let create = async |request: u32| {
+        let req: ide_scaffold::CreateRequest = serde_json::from_value(serde_json::json!({
+            "generator": "python",
+            "location": projects.to_string_lossy(),
+            "name": "fresh",
+            "git": false,
+            "values": {"environment": "venv", "interpreter": python.to_string_lossy()},
+        }))
+        .unwrap();
+        let events = ide_host::ops::Channel::new(|_| {});
+        ide_host::ops::scaffold::scaffold_create(&host, "main", req, ide_core::RequestId(request), events).await
+    };
+    let refused = create(903).await.unwrap_err();
+    assert!(refused.message.contains("Restricted Mode"), "{}", refused.message);
+    assert!(!ran.exists(), "the project's program ran");
+    assert!(!projects.exists(), "nothing is created");
+
+    host.set_project_trust(&root, true, false).await.unwrap();
+    create(904).await.expect_err("this interpreter makes no environment");
+    assert!(ran.exists(), "the chosen interpreter runs once the project is trusted");
+    host.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_project_created_with_new_project_is_trusted() {
     let tmp = tempfile::tempdir().unwrap();
@@ -456,6 +493,7 @@ async fn a_project_created_with_new_project_is_trusted() {
     .unwrap();
     let dir = ide_host::ops::scaffold::scaffold_create(
         &host,
+        "welcome",
         req,
         ide_core::RequestId(902),
         ide_host::ops::Channel::new(|_| {}),
