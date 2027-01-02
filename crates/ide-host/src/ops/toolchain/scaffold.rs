@@ -1,7 +1,7 @@
 //! File › New Project (`ide-scaffold`). Probing a typed executable needs the same trust as SDK detection.
 use crate::Host;
 use crate::ops::Channel;
-use crate::ops::{blocking, blocking_value};
+use crate::ops::blocking;
 use ide_command::command;
 
 use ide_core::{IdeResult, IpcPath, RequestId};
