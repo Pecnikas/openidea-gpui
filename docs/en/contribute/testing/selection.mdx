@@ -44,7 +44,12 @@ The report sorts the failures outside the plan:
 
 The switch is the repository variable `TEST_SELECTION`. With the value `on`, a pull request skips the jobs of `ci.yml` that the plan has nothing for. Any other value, or none, runs everything. Whole jobs are left out, not single crates in them. If the plan cannot be made, everything runs.
 
-Before a maintainer turns it on:
+On 2 January 2027 the plan was checked against what had already happened:
+
+- **Runs that failed.** For the 112 failed runs of pull requests that GitHub still had and whose logs name a test, the plan was made from the files of the pull request and compared with the 716 failures. In 34 runs the plan was not everything; they had 439 of the failures. 13 of those were in jobs that the plan left out, in 5 pull requests, and none came from the change: seven failed beside a change of `release.yml` alone, and the others in crates below the one that changed.
+- **Tests that changed together with their code.** Of the last 200 pull requests merged into the release, 87 changed sources and tests. From the sources alone the plan selects 151 of the 157 changed test files. The other 6 were comments, moved files and tests changed for their own sake.
+
+Before a maintainer turns it on, the same has to hold for new runs:
 
 - Two weeks of records and at least 50 runs of pull requests whose plan was not everything, without a miss. A miss starts the count again, after its rule is in.
 - Pushes to `main` and the nightly run test everything, whatever the variable says, and a red one is looked at: it is what finds a hole later. That is how the workflows work today; the nightly run has to be green often enough to show a new failure.
