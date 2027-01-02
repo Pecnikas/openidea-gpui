@@ -189,6 +189,34 @@ pub struct ProcessManager {
     runs: Mutex<BTreeMap<RunId, Arc<Entry>>>,
 }
 
+/// Where the programs that configurations start by name say how to install them.
+const INSTALL_PAGES: &[(&str, &str)] = &[
+    ("bun", "https://bun.sh/docs/installation"),
+    ("cargo", "https://rustup.rs"),
+    ("dart", "https://dart.dev/get-dart"),
+    ("deno", "https://docs.deno.com/runtime/getting_started/installation/"),
+    ("docker", "https://docs.docker.com/get-started/get-docker/"),
+    ("flutter", "https://docs.flutter.dev/get-started"),
+    ("go", "https://go.dev/doc/install"),
+    ("gradle", "https://gradle.org/install/"),
+    ("just", "https://just.systems/man/en/packages.html"),
+    ("mvn", "https://maven.apache.org/install.html"),
+    ("node", "https://nodejs.org/en/download"),
+    ("npm", "https://nodejs.org/en/download"),
+    ("npx", "https://nodejs.org/en/download"),
+    ("poetry", "https://python-poetry.org/docs/#installation"),
+    ("terraform", "https://developer.hashicorp.com/terraform/install"),
+    ("uv", "https://docs.astral.sh/uv/getting-started/installation/"),
+];
+
+fn not_found(command: &str) -> IdeError {
+    let page = INSTALL_PAGES.iter().find(|(name, _)| *name == command);
+    IdeError::unavailable(match page {
+        Some((_, page)) => format!("command not found: {command}. How to install it: {page}"),
+        None => format!("command not found: {command}"),
+    })
+}
+
 fn resolve_cwd(root: &Path, cwd: Option<&Path>) -> PathBuf {
     match cwd {
         Some(c) if c.is_absolute() => c.to_path_buf(),
@@ -356,7 +384,7 @@ impl ProcessManager {
 
         let test_reports = options.junit_report_snapshot.clone();
         let mut child = cmd.spawn().map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => IdeError::unavailable(format!("command not found: {}", config.command)),
+            std::io::ErrorKind::NotFound => not_found(&config.command),
             _ => IdeError::from(e),
         })?;
         // The job follows the launch's tree kernel-side; Stop reaches what the launcher
@@ -521,7 +549,7 @@ impl ProcessManager {
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| {
             let text = e.to_string();
             if text.contains("No such file") || text.contains("not found") {
-                IdeError::unavailable(format!("command not found: {}", config.command))
+                not_found(&config.command)
             } else {
                 IdeError::unavailable(format!("failed to start `{}`: {text}", config.command))
             }

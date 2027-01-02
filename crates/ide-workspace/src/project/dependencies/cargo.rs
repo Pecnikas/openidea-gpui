@@ -444,16 +444,18 @@ pub fn completion_at(text: &str, offset: u32) -> Option<CompletionSpot> {
         }
         return None;
     }
-    if !is_dependency_table(&header) {
+    // An entry here names a crate of crates.io, and says where else it comes from instead of a version.
+    let patch = header == "patch.crates-io";
+    if !patch && !is_dependency_table(&header) {
         return None;
     }
-    let Some(start) = in_string else {
+    let Some(start) = in_string.filter(|_| !patch) else {
         let typed = before.trim_start();
         if typed.is_empty() || !typed.chars().all(is_name_char) {
             return None;
         }
         let end = after.find(|c: char| !is_name_char(c)).unwrap_or(after.len());
-        let assigned = after[end..].trim_start().starts_with(['=', '.']);
+        let assigned = patch || after[end..].trim_start().starts_with(['=', '.']);
         return Some(CompletionSpot {
             context: CompletionContext::Name { prefix: typed.to_owned(), assigned },
             from: utf16(byte - typed.len()),

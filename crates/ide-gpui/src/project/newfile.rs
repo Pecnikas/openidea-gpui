@@ -540,6 +540,15 @@ pub fn javascript_body(
             (Some(JsTestRunner::Jasmine), _) => {
                 "describe(\"$NAME$\", () => {\n  it(\"works\", () => {\n    $END$\n  });\n});\n"
             }
+            (Some(JsTestRunner::Playwright), _) => {
+                "import { expect, test } from \"@playwright/test\";\n\ntest.describe(\"$NAME$\", () => {\n  test(\"works\", async ({ page }) => {\n    await page.goto(\"/\");\n    $END$\n  });\n});\n"
+            }
+            (Some(JsTestRunner::Cypress), _) => {
+                "describe(\"$NAME$\", () => {\n  it(\"works\", () => {\n    cy.visit(\"/\");\n    $END$\n  });\n});\n"
+            }
+            (Some(JsTestRunner::Bun), _) => {
+                "import { describe, expect, test } from \"bun:test\";\n\ndescribe(\"$NAME$\", () => {\n  test(\"works\", () => {\n    $END$\n  });\n});\n"
+            }
             (Some(JsTestRunner::Jest) | None, _) => {
                 "describe(\"$NAME$\", () => {\n  test(\"works\", () => {\n    $END$\n  });\n});\n"
             }

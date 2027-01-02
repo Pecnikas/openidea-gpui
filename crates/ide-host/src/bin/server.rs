@@ -164,7 +164,6 @@ fn parse_web_args(args: &[String]) -> Result<ParsedWebArgs, String> {
 }
 
 fn main() {
-    #[cfg(unix)]
     ide_core::process::restore_interrupts();
     #[cfg(windows)]
     if let Some(code) = ide_run::run_interrupt_helper() {

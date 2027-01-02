@@ -310,6 +310,13 @@ fn end_and_rename(view: &mut DocView, window: &mut Window, cx: &mut Context<DocV
     }
 }
 
+/// Select All while a name is edited selects the name: the whole file would end the rename.
+pub fn select_name(view: &mut DocView, cx: &mut Context<DocView>) -> bool {
+    let Some(name) = view.rename.as_ref().map(|s| s.primary.clone()) else { return false };
+    view.state.update(cx, |s, cx| s.set_selected_range(name, cx));
+    true
+}
+
 pub fn commit(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
     end_and_rename(view, window, cx);
 }

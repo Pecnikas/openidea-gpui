@@ -768,6 +768,97 @@
    ]
   },
   {
+   "abbrev": "pwtest",
+   "description": "Playwright: a test",
+   "body": "test('$NAME$', async ({ page }) => {\n\tawait page.goto('$URL$');\n\t$END$\n});",
+   "id": "ts.pwtest",
+   "group": "JavaScript / TypeScript",
+   "contexts": [
+    "typescript",
+    "typescriptreact",
+    "javascript",
+    "javascriptreact"
+   ]
+  },
+  {
+   "abbrev": "pwdesc",
+   "description": "Playwright: a group of tests",
+   "body": "test.describe('$NAME$', () => {\n\t$END$\n});",
+   "id": "ts.pwdesc",
+   "group": "JavaScript / TypeScript",
+   "contexts": [
+    "typescript",
+    "typescriptreact",
+    "javascript",
+    "javascriptreact"
+   ]
+  },
+  {
+   "abbrev": "pwstep",
+   "description": "Playwright: a step",
+   "body": "await test.step('$NAME$', async () => {\n\t$END$\n});",
+   "id": "ts.pwstep",
+   "group": "JavaScript / TypeScript",
+   "contexts": [
+    "typescript",
+    "typescriptreact",
+    "javascript",
+    "javascriptreact"
+   ]
+  },
+  {
+   "abbrev": "pwexpect",
+   "description": "Playwright: an element is visible",
+   "body": "await expect(page.getByRole('$ROLE$', { name: '$NAME$' })).toBeVisible();$END$",
+   "id": "ts.pwexpect",
+   "group": "JavaScript / TypeScript",
+   "contexts": [
+    "typescript",
+    "typescriptreact",
+    "javascript",
+    "javascriptreact"
+   ]
+  },
+  {
+   "abbrev": "cydesc",
+   "description": "Cypress: a group with its page",
+   "body": "describe('$NAME$', () => {\n\tbeforeEach(() => {\n\t\tcy.visit('$URL$');\n\t});\n\n\t$END$\n});",
+   "id": "ts.cydesc",
+   "group": "JavaScript / TypeScript",
+   "contexts": [
+    "typescript",
+    "typescriptreact",
+    "javascript",
+    "javascriptreact"
+   ]
+  },
+  {
+   "abbrev": "cyit",
+   "description": "Cypress: a test",
+   "body": "it('$NAME$', () => {\n\tcy.get('$SELECTOR$')$END$;\n});",
+   "id": "ts.cyit",
+   "group": "JavaScript / TypeScript",
+   "contexts": [
+    "typescript",
+    "typescriptreact",
+    "javascript",
+    "javascriptreact"
+   ]
+  },
+  {
+   "abbrev": "cyintercept",
+   "description": "Cypress: answer a request",
+   "body": "cy.intercept('$METHOD$', '$URL$', { body: $BODY$ }).as('$ALIAS$');$END$",
+   "id": "ts.cyintercept",
+   "group": "JavaScript / TypeScript",
+   "contexts": [
+    "typescript",
+    "typescriptreact",
+    "javascript",
+    "javascriptreact"
+   ]
+  },
+  {
    "abbrev": "autoescape",
    "description": "Django autoescape block",
    "body": "{% autoescape $MODE$ %}\n\t$END$\n{% endautoescape %}",
@@ -1233,6 +1324,46 @@
    "description": "pytest test function",
    "body": "def test_$NAME$():\n\t$END$",
    "id": "py.test",
+   "group": "Python",
+   "contexts": [
+    "python"
+   ]
+  },
+  {
+   "abbrev": "samodel",
+   "description": "SQLAlchemy: a mapped class",
+   "body": "class $NAME$(Base):\n\t__tablename__ = \"$TABLE$\"\n\n\tid: Mapped[int] = mapped_column(primary_key=True)\n\t$END$",
+   "id": "py.samodel",
+   "group": "Python",
+   "contexts": [
+    "python"
+   ]
+  },
+  {
+   "abbrev": "sacol",
+   "description": "SQLAlchemy: a mapped column",
+   "body": "$NAME$: Mapped[$TYPE$] = mapped_column($END$)",
+   "id": "py.sacol",
+   "group": "Python",
+   "contexts": [
+    "python"
+   ]
+  },
+  {
+   "abbrev": "sarel",
+   "description": "SQLAlchemy: a relationship",
+   "body": "$NAME$: Mapped[list[\"$CLASS$\"]] = relationship(back_populates=\"$BACK$\")$END$",
+   "id": "py.sarel",
+   "group": "Python",
+   "contexts": [
+    "python"
+   ]
+  },
+  {
+   "abbrev": "saselect",
+   "description": "SQLAlchemy: a query",
+   "body": "session.scalars(select($CLASS$).where($CLASS$.$CONDITION$)).all()$END$",
+   "id": "py.saselect",
    "group": "Python",
    "contexts": [
     "python"
@@ -2894,6 +3025,156 @@
    "group": "Kotlin",
    "contexts": [
     "kotlin"
+   ]
+  },
+  {
+   "abbrev": "espview",
+   "description": "Espresso: act on a view",
+   "body": "onView(withId(R.id.$ID$)).perform($ACTION$)$END$",
+   "id": "kt.espview",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "espcheck",
+   "description": "Espresso: a view is displayed",
+   "body": "onView(withId(R.id.$ID$)).check(matches(isDisplayed()))$END$",
+   "id": "kt.espcheck",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "kasptest",
+   "description": "Kaspresso: a test class with a test",
+   "body": "class $NAME$ : TestCase() {\n\n\t@get:Rule\n\tval activityRule = activityScenarioRule<$ACTIVITY$>()\n\n\t@Test\n\tfun $TEST$() = run {\n\t\tstep(\"$STEP$\") {\n\t\t\t$END$\n\t\t}\n\t}\n}",
+   "id": "kt.kasptest",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "kaspscreen",
+   "description": "Kaspresso: a screen of views",
+   "body": "object $NAME$ : KScreen<$NAME$>() {\n\toverride val layoutId: Int? = R.layout.$LAYOUT$\n\toverride val viewClass: Class<*>? = $ACTIVITY$::class.java\n\n\tval $VIEW$ = KButton { withId(R.id.$ID$) }$END$\n}",
+   "id": "kt.kaspscreen",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "kaspstep",
+   "description": "Kaspresso: a step",
+   "body": "step(\"$NAME$\") {\n\t$END$\n}",
+   "id": "kt.kaspstep",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "cuitest",
+   "description": "Compose: a UI test",
+   "body": "@get:Rule\nval composeTestRule = createComposeRule()\n\n@Test\nfun $NAME$() {\n\tcomposeTestRule.setContent { $CONTENT$ }\n\n\tcomposeTestRule.onNodeWithTag(\"$TAG$\").assertIsDisplayed()$END$\n}",
+   "id": "kt.cuitest",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "stless",
+   "description": "Flutter: a StatelessWidget",
+   "body": "class $NAME$ extends StatelessWidget {\n\tconst $NAME$({super.key});\n\n\t@override\n\tWidget build(BuildContext context) {\n\t\treturn $END$const Placeholder();\n\t}\n}",
+   "id": "dart.stless",
+   "group": "Dart",
+   "contexts": [
+    "dart"
+   ]
+  },
+  {
+   "abbrev": "stful",
+   "description": "Flutter: a StatefulWidget and its State",
+   "body": "class $NAME$ extends StatefulWidget {\n\tconst $NAME$({super.key});\n\n\t@override\n\tState<$NAME$> createState() => _$NAME$State();\n}\n\nclass _$NAME$State extends State<$NAME$> {\n\t@override\n\tWidget build(BuildContext context) {\n\t\treturn $END$const Placeholder();\n\t}\n}",
+   "id": "dart.stful",
+   "group": "Dart",
+   "contexts": [
+    "dart"
+   ]
+  },
+  {
+   "abbrev": "initS",
+   "description": "Flutter: override initState",
+   "body": "@override\nvoid initState() {\n\tsuper.initState();\n\t$END$\n}",
+   "id": "dart.initS",
+   "group": "Dart",
+   "contexts": [
+    "dart"
+   ]
+  },
+  {
+   "abbrev": "dis",
+   "description": "Flutter: override dispose",
+   "body": "@override\nvoid dispose() {\n\t$END$\n\tsuper.dispose();\n}",
+   "id": "dart.dis",
+   "group": "Dart",
+   "contexts": [
+    "dart"
+   ]
+  },
+  {
+   "abbrev": "group",
+   "description": "A group of tests",
+   "body": "group('$NAME$', () {\n\t$END$\n});",
+   "id": "dart.group",
+   "group": "Dart",
+   "contexts": [
+    "dart"
+   ]
+  },
+  {
+   "abbrev": "test",
+   "description": "A test",
+   "body": "test('$NAME$', () {\n\t$END$\n});",
+   "id": "dart.test",
+   "group": "Dart",
+   "contexts": [
+    "dart"
+   ]
+  },
+  {
+   "abbrev": "testw",
+   "description": "Flutter: a widget test",
+   "body": "testWidgets('$NAME$', (tester) async {\n\tawait tester.pumpWidget($WIDGET$);\n\t$END$\n});",
+   "id": "dart.testw",
+   "group": "Dart",
+   "contexts": [
+    "dart"
+   ]
+  },
+  {
+   "abbrev": "itest",
+   "description": "Flutter: a file of integration tests",
+   "body": "import 'package:flutter_test/flutter_test.dart';\nimport 'package:integration_test/integration_test.dart';\n\nvoid main() {\n\tIntegrationTestWidgetsFlutterBinding.ensureInitialized();\n\n\ttestWidgets('$NAME$', (tester) async {\n\t\t$END$\n\t});\n}",
+   "id": "dart.itest",
+   "group": "Dart",
+   "contexts": [
+    "dart"
+   ]
+  },
+  {
+   "abbrev": "patrol",
+   "description": "Patrol: a test",
+   "body": "patrolTest('$NAME$', ($) async {\n\tawait $.pumpWidgetAndSettle($WIDGET$);\n\t$END$\n});",
+   "id": "dart.patrol",
+   "group": "Dart",
+   "contexts": [
+    "dart"
    ]
   },
   {

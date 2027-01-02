@@ -400,6 +400,7 @@ pub const CONTEXTS: &[(&str, &[(&str, &str)])] = &[
             ("c", "C"),
             ("cpp", "C++"),
             ("csharp", "C#"),
+            ("dart", "Dart"),
             ("django-html", "Django HTML"),
             ("dockerfile", "Dockerfile"),
             ("go", "Go"),

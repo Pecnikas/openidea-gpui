@@ -227,12 +227,12 @@ fn is_message(name: &str) -> bool {
 }
 
 #[derive(Clone, Copy)]
-struct Hints {
+pub(super) struct Hints {
     /// More text or a value is joined to it.
-    joined: bool,
-    raw: bool,
+    pub joined: bool,
+    pub raw: bool,
     /// It is given to a function that takes a statement.
-    database: bool,
+    pub database: bool,
 }
 
 /// `text` after spaces, comments and opening parentheses.
@@ -249,7 +249,8 @@ fn after_comments(mut text: &str) -> &str {
     }
 }
 
-fn begins_sql(text: &str, hints: Hints) -> bool {
+/// Whether `text` is a statement or a clause of one, and not a sentence that begins with the same word.
+pub(super) fn begins_sql(text: &str, hints: Hints) -> bool {
     let text = after_comments(text);
     // A part from the middle of a statement: `recent AS (SELECT …)`.
     if text.contains("(SELECT ") || text.contains("(WHERE ") {

@@ -1,0 +1,13 @@
+id = "glsl"
+name = "GLSL"
+extensions = ["glsl", "vert", "frag", "geom", "comp", "tesc", "tese", "vs.glsl", "fs.glsl"]
+line-comment = "//"
+block-comment = ["/*", "*/"]
+indent = { tab-size = 4, insert-spaces = true }
+ui-mode = "C"
+tree-sitter = "c"
+
+[[language-servers]]
+name = "glsl_analyzer"
+command = "glsl_analyzer"
+install-hint = "Install glsl_analyzer (https://github.com/nolanderc/glsl_analyzer/releases)"

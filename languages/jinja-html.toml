@@ -1,6 +1,6 @@
 id = "jinja-html"
 name = "Jinja2 HTML"
-extensions = ["html.jinja", "htm.jinja", "html.jinja2", "htm.jinja2", "html.j2", "htm.j2"]
+extensions = ["html.jinja", "htm.jinja", "html.jinja2", "htm.jinja2", "html.j2", "htm.j2", "njk"]
 block-comment = ["{#", "#}"]
 indent = { tab-size = 2, insert-spaces = true }
 ui-mode = "Jinja HTML"

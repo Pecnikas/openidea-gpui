@@ -1,7 +1,7 @@
 id = "json"
 name = "JSON"
 formatter = { tool = "prettier", parser = "json", range = true }
-extensions = ["json", "geojson", "topojson", "webmanifest", "har", "avsc", "json.map", "uproject", "uplugin", "xcstrings", "xctestplan"]
+extensions = ["json", "geojson", "topojson", "webmanifest", "har", "avsc", "json.map", "uproject", "uplugin", "xcstrings", "xctestplan", "arb"]
 filenames = [".prettierrc", ".watchmanconfig", "composer.lock", ".arcconfig", "Package.resolved"]
 line-comment = "//"
 block-comment = ["/*", "*/"]

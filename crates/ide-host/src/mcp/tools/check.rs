@@ -34,7 +34,7 @@ Per file, `status` says what the problems are worth:
 that address could not be loaded, or is no valid schema when `schemaProblem` says why, and only the rest was \
 checked. With `checkedLines`, only so many lines of a JSON \
 Lines file were, as it is very long or has too many problems. Some inspections run only in the editor (Maven \
-models, EditorConfig values, tables of contents): get_file_problems has those of an open file.
+models, EditorConfig values, tables of contents): get_file_problems has those.
 - tooLarge: the IDE checks files of this kind itself, but not one this long: nothing was checked.
 - incomplete: some server or the IDE's own check was still analysing when the wait ended, or could not check; call \
 again or raise `timeout`.

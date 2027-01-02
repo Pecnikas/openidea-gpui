@@ -284,7 +284,10 @@ pub struct Workspace {
     publish_order: Option<Entity<crate::lang::rust::packages::publishorder::PublishOrder>>,
     publish_restore: Option<FocusHandle>,
     /// Deployment Configuration, Sync with Deployed or a password question.
+    pub(super) main_menu: crate::shell::mainmenu::MainMenu,
     deploy_dialog: Option<AnyView>,
+    /// Questions for passwords; the first is the dialog's or waits for it.
+    passwords: Vec<deployment::PasswordRequest>,
     /// Changes of the deployment servers on their way to the settings; see [`Self::sync_remote_host`].
     storing_servers: usize,
     /// Credential prompts of `ssh`, `git` and `svn`, shown while this window is the active one.
@@ -1125,6 +1128,9 @@ impl Workspace {
                     AreaEvent::Notebook(path) => this.notebook_pending = Some(path.clone()),
                     AreaEvent::Run(config) => {
                         let config = this.listed(config, cx);
+                        if config.kind == "just" && this.ask_recipe(&config, window, cx) {
+                            return;
+                        }
                         this.when_node_known(config, ToolId::Run, cx, |this, config, cx| this.run_config(config, cx))
                     }
                     AreaEvent::Coverage(config) => {
@@ -1282,7 +1288,9 @@ impl Workspace {
             trust_dialog: None,
             publish_order: None,
             publish_restore: None,
+            main_menu: Default::default(),
             deploy_dialog: None,
+            passwords: Vec::new(),
             storing_servers: 0,
             askpass,
             deploy_restore: None,
@@ -1395,6 +1403,27 @@ impl Workspace {
     fn listed(&self, config: &ide_run::RunConfig, cx: &App) -> ide_run::RunConfig {
         let run = self.run_bar.read(cx).run().read(cx);
         run.same_as_listed(config).unwrap_or_else(|| config.clone())
+    }
+
+    /// Asks for what a recipe of the open justfile can't run without; `false` when it needs nothing.
+    fn ask_recipe(&mut self, config: &ide_run::RunConfig, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use crate::lang::config::justfile;
+        let Some(view) = self.active_editor(cx).filter(|v| justfile::is_justfile(&v.read(cx).name())) else {
+            return false;
+        };
+        let needed = justfile::missing_arguments(config, &view.read(cx).text(cx));
+        if needed.is_empty() {
+            return false;
+        }
+        let this = cx.weak_entity();
+        let overlay = self.overlay.clone();
+        justfile::ask_arguments(config.clone(), needed, &overlay, window, cx, move |config, _, cx| {
+            this.update(cx, |this, cx| {
+                this.when_node_known(config, ToolId::Run, cx, |this, config, cx| this.run_config(config, cx))
+            })
+            .ok();
+        });
+        true
     }
 
     pub fn backend(&self) -> &Backend {

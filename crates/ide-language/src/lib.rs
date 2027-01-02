@@ -45,6 +45,7 @@ pub use syntax::{
     kotlin_extract_interface, kotlin_extract_superclass, kotlin_fill_arguments, kotlin_introduce_parameter,
     kotlin_introduce_property, kotlin_literal_type,
 };
+pub use syntax::{AlchemyName, alchemy_declarations, alchemy_name_at};
 pub use syntax::{
     AllowSite, Declared, EmbeddedSql, Generic, JetResult, Quote, SQL_VALUE, declared_names, has_string_tokens,
     rust_doc_code, rust_generics, sql_tokens, string_tokens,
@@ -57,6 +58,7 @@ pub use syntax::{
     maven_placeholders, merge_impl_traits, merge_kinds, merge_visibility, set_external_syntax, shift_pos, shift_range,
 };
 pub use syntax::{Change, Intention, IntentionStyle, markdown_table, markup};
+pub use syntax::{DOTENV, ENV_LANGUAGES, EnvName, env_name_at, env_names, is_env_file};
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};
 pub use syntax::{DieselColumn, DieselModel, DieselTable};
 pub use syntax::{
@@ -90,6 +92,9 @@ pub use syntax::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,
 };
 pub use syntax::{SqlxQuery, SqlxStruct};
+pub use syntax::{
+    TestId, TestIdKind, has_test_ids, test_id_at, test_id_languages, test_id_place, test_id_words, test_ids,
+};
 pub use syntax::{
     YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames, decode_uri_component, shape_yaml_outline,
 };

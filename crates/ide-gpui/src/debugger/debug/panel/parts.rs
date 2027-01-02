@@ -310,7 +310,7 @@ impl DebugPanel {
                 .gap_2()
                 .px_2()
                 .bg(theme.warning.opacity(0.2))
-                .child(div().child(format!("{}. {}", m.title, m.note)))
+                .child(div().min_w_0().max_w_full().child(format!("{}. {}", m.title, m.note)))
                 .when(m.can_install, |d| {
                     d.child(
                         Button::new("dbg-install")

@@ -29,7 +29,7 @@ pub(in crate::plugins) fn resolve_path(root: &Path, path: &str) -> Result<PathBu
     };
     native_path(root)
         .or_else(|project_error| {
-            crate::project::workspace_member_roots(root)
+            crate::project::member_roots_of_trusted(root)
                 .iter()
                 .find_map(|member| native_path(member).ok())
                 .ok_or(project_error)

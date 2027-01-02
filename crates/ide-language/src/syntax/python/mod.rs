@@ -1,5 +1,6 @@
 //! Python: inspections, intentions, docstrings, imports, and the facts of classes, fixtures and models.
 
+pub(super) mod alchemy;
 pub(super) mod docs;
 pub(super) mod docstring;
 pub(super) mod facts;
