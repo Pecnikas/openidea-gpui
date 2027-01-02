@@ -13,7 +13,7 @@ pub struct DieselColumn {
     pub range: Range<usize>,
 }
 
-/// `table! { schema.name (id) { id -> Int4, … } }`
+/// `table! { schema.name (id) { id -> Int4, … } }`, or a `view!`, which has no key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DieselTable {
     pub schema: Option<String>,
@@ -36,14 +36,15 @@ const BY_NAME: &[&str] = &["Selectable", "Insertable", "AsChangeset", "Identifia
 
 impl Syntax {
     pub fn diesel_tables(&self, text: &str) -> Vec<DieselTable> {
-        if !text.contains("table!") {
+        if !text.contains("table!") && !text.contains("view!") {
             return Vec::new();
         }
         let read = |tree: crate::syntax::ParsedTree<'_>| {
             let mut out = Vec::new();
             each(tree.tree.root_node(), &mut |node| {
                 let name = node.child_by_field_name("macro").filter(|_| node.kind() == "macro_invocation");
-                if name.is_some_and(|n| text[n.byte_range()].rsplit("::").next() == Some("table")) {
+                let name = name.and_then(|n| text[n.byte_range()].rsplit("::").next());
+                if matches!(name, Some("table" | "view")) {
                     let mut cursor = node.walk();
                     let tokens = node.named_children(&mut cursor).find(|n| n.kind() == "token_tree");
                     out.extend(tokens.and_then(|tokens| table(tokens, text)));
@@ -234,6 +235,15 @@ mod tests {
             found.iter().map(shown).collect::<Vec<_>>(),
             ["None users users id=id name=name kind=type", "Some(\"audit\") lines log-lines at=at who=who",]
         );
+    }
+
+    /// What `diesel print-schema --include-views` writes since Diesel 2.3.
+    #[test]
+    fn a_view_is_a_table_without_a_key() {
+        let text = "diesel::view! {\n    big_orders {\n        id -> Nullable<Int8>,\n    }\n}\ndiesel::view! {\n    audit.totals {\n        n -> Int8,\n    }\n}\n";
+        let found = Syntax::new().diesel_tables(text);
+        let shown: Vec<_> = found.iter().map(|t| (t.schema.as_deref(), t.name.as_str(), t.columns.len())).collect();
+        assert_eq!(shown, [(None, "big_orders", 1), (Some("audit"), "totals", 1)]);
     }
 
     #[test]
