@@ -490,6 +490,11 @@ impl Render for DocView {
                 }
                 this.rename_key(false, w, cx)
             }))
+            .capture_action(cx.listener(|this, _: &gpui_kit::base::input::SelectAll, w, cx| {
+                if this.focused(w, cx) && crate::code::refactor::rename::select_name(this, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .capture_action(cx.listener(|this, _: &gpui_kit::base::input::Undo, w, cx| {
                 if !this.focused(w, cx) {
                     return;

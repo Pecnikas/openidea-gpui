@@ -56,6 +56,7 @@ impl DocView {
         crate::lang::go::gojet::schedule(self, false, cx);
         crate::testing::cucumber::schedule(self, false, cx);
         crate::code::analysis::textinspect::schedule(self, false, cx);
+        crate::code::analysis::spelling::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
         let mut pasted_cr = false;
@@ -296,6 +297,7 @@ impl DocView {
         crate::lang::go::gojet::on_editor_event(self, event, cx);
         crate::testing::cucumber::on_event(self, event, cx);
         crate::code::analysis::textinspect::on_event(self, event, cx);
+        crate::code::analysis::spelling::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
             event
             && (self.path.extension().is_some_and(|e| e == "dart")

@@ -264,6 +264,10 @@ impl Render for Workspace {
                 cx.listener(|this, _: &crate::shell::whatsnew::WhatsNew, window, cx| this.open_whats_new(window, cx)),
             )
             .on_action(cx.listener(|_, _: &crate::app::log::ShowLog, _, cx| crate::app::log::show(cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::mainmenu::About, window, cx| this.about(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::mainmenu::ShowMainMenu, window, cx| {
+                this.toggle_main_menu(window, cx)
+            }))
             .on_action(
                 cx.listener(|this, _: &crate::exec::exttools::ExternalTools, _, cx| this.choose_external_tool(cx)),
             )
@@ -430,7 +434,17 @@ impl Render for Workspace {
                 .collect()
         };
         let mut row = div().flex().flex_row().items_center().size_full().gap(px(4.)).px(px(10.));
-        if setting.show_main_toolbar {
+        if crate::shell::mainmenu::IN_WINDOW {
+            row = row.child(
+                self.title_button("main-menu", "main-menu", "Main Menu", cx)
+                    .debug_selector(|| "main-menu".into())
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_main_menu(window, cx))),
+            );
+        }
+        if let Some(bar) = self.main_menu.bar() {
+            let bar = div().flex_1().min_w_0().h_full().child(bar.clone());
+            row = row.child(bar.debug_selector(|| "main-menu-bar".into()));
+        } else if setting.show_main_toolbar {
             row = row
                 .on_mouse_down(
                     MouseButton::Right,

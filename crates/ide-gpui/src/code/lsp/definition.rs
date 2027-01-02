@@ -2,6 +2,39 @@
 
 use super::*;
 
+/// A catalog, its entry, and the bytes of what names it in the script.
+pub(super) type CatalogEntry =
+    (Arc<crate::lang::jvm::build::catalog::CatalogFile>, crate::lang::jvm::build::catalog::Entry, Range<usize>);
+
+/// A question to the version catalogs of a build, which are files: it is answered off the editor's thread.
+pub(super) struct CatalogLookup {
+    path: PathBuf,
+    root: PathBuf,
+    text: Rope,
+    /// The line of the place, and where it starts.
+    line: String,
+    start: usize,
+    offset: usize,
+    finds: bool,
+}
+
+impl CatalogLookup {
+    pub(super) fn find(self) -> Option<CatalogEntry> {
+        use crate::lang::jvm::build::{catalog, cataloglookup};
+        let Self { path, root, text, line, start, offset, finds } = self;
+        if finds && let Some(found) = cataloglookup::entry(&path, &root, &text.to_string(), offset) {
+            return Some(found);
+        }
+        if !catalog::is_script(&path) {
+            return None;
+        }
+        let (from, to, segments) = catalog::chain_at(&line, offset - start)?;
+        let file = catalog::file_catalog(&path, &root, segments[0])?;
+        let entry = catalog::entry(&file.catalog, &segments[1..])?.clone();
+        Some((file, entry, start + from..start + to))
+    }
+}
+
 impl Provider {
     /// In a Docker Compose file, a service, network, volume, config or secret reference leads to its declaration.
     fn compose_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
@@ -74,17 +107,13 @@ impl Provider {
         })
     }
 
-    /// The catalog alias a Gradle build script's accessor (`libs.ktor.client`) names, and the accessor's range.
-    pub(super) fn catalog_entry(
-        &self,
-        text: &Rope,
-        offset: usize,
-        cx: &App,
-    ) -> Option<(
-        Arc<crate::lang::jvm::build::catalog::CatalogFile>,
-        crate::lang::jvm::build::catalog::Entry,
-        lsp_types::Range,
-    )> {
+    /// What the accessor (`libs.ktor.client`) or lookup at `offset` of a Gradle build script asks of its version
+    /// catalogs. Those of a project on another machine are not here.
+    pub(super) fn catalog_lookup(&self, text: &Rope, offset: usize, cx: &App) -> Option<CatalogLookup> {
+        use crate::lang::jvm::build::{catalog, cataloglookup};
+        if self.backend.is_remote() {
+            return None;
+        }
         let view = self.view.upgrade()?;
         let (path, root) = {
             let v = view.read(cx);
@@ -93,30 +122,16 @@ impl Provider {
         let row = text.offset_to_point(offset).row;
         let (start, end) = (text.line_start_offset(row), text.line_end_offset(row));
         let line = text.slice(start..end).to_string();
+        let finds = line.contains("find") && cataloglookup::applies(&path);
+        let accesses = catalog::is_script(&path) && catalog::chain_at(&line, offset - start).is_some();
         // The nearest settings script up the folders decides the build, as Gradle finds it; without one, the
         // project's folder (or the script's own) is the build.
         let root = root.or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
-        if line.contains("find")
-            && let Some((catalog, entry, range)) =
-                crate::lang::jvm::build::cataloglookup::entry(&path, &root, &text.to_string(), offset)
-        {
-            let origin =
-                lsp_types::Range::new(text.offset_to_position(range.start), text.offset_to_position(range.end));
-            return Some((catalog, entry, origin));
-        }
-        if !crate::lang::jvm::build::catalog::is_script(&path) {
-            return None;
-        }
-        let (from, to, segments) = crate::lang::jvm::build::catalog::chain_at(&line, offset - start)?;
-        let file = crate::lang::jvm::build::catalog::file_catalog(&path, &root, segments[0])?;
-        let entry = crate::lang::jvm::build::catalog::entry(&file.catalog, &segments[1..])?.clone();
-        let origin = lsp_types::Range::new(text.offset_to_position(start + from), text.offset_to_position(start + to));
-        Some((file, entry, origin))
+        (finds || accesses).then(|| CatalogLookup { path, root, text: text.clone(), line, start, offset, finds })
     }
 
     /// In a Gradle build script, a version catalog accessor (`libs.ktor.client`) leads to its alias in the TOML file.
-    fn catalog_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
-        let (file, entry, origin) = self.catalog_entry(text, offset, cx)?;
+    fn catalog_link(&self, text: &Rope, (file, entry, origin): CatalogEntry) -> Option<lsp_types::LocationLink> {
         let path = &file.catalog.path;
         let alias_end = entry.col + entry.alias.encode_utf16().count() as u32;
         let range = ide_core::Range::new(Pos::new(entry.line, entry.col), Pos::new(entry.line, alias_end));
@@ -125,7 +140,10 @@ impl Provider {
         let to_lsp = |p: Pos| lsp_types::Position::new(p.line, p.col);
         let target = lsp_types::Range::new(to_lsp(range.start), to_lsp(range.end));
         Some(lsp_types::LocationLink {
-            origin_selection_range: Some(origin),
+            origin_selection_range: Some(lsp_types::Range::new(
+                text.offset_to_position(origin.start),
+                text.offset_to_position(origin.end),
+            )),
             target_uri: uri_of(path)?,
             target_range: target,
             target_selection_range: target,
@@ -225,7 +243,19 @@ impl DefinitionProvider for Provider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::LocationLink>>> {
-        let own = self.catalog_definition(text, offset, cx).or_else(|| self.compose_definition(text, offset, cx));
+        if let Some(lookup) = self.catalog_lookup(text, offset, cx) {
+            let found = cx.background_spawn(async move { lookup.find() });
+            let (view, text) = (self.view.clone(), text.clone());
+            return cx.spawn(async move |cx| {
+                let found = found.await;
+                let Ok(Some(provider)) = view.read_with(cx, |v, _| v.provider()) else { return Ok(Vec::new()) };
+                if let Some(link) = found.and_then(|found| provider.catalog_link(&text, found)) {
+                    return Ok(vec![link]);
+                }
+                cx.update(|cx| provider.server_definitions(&text, offset, cx)).await
+            });
+        }
+        let own = self.compose_definition(text, offset, cx);
         if let Some(link) = own.or_else(|| self.workflow_definition(text, offset, cx)) {
             return Task::ready(Ok(vec![link]));
         }
@@ -343,9 +373,23 @@ impl Provider {
             .is_some_and(|e| e == "kt" || e == "java")
             .then(|| crate::http::httpnav::literal_at(&text.to_string(), offset))
             .flatten();
+        // The name by which a UI test finds an element, and the element's own.
+        let language = self.view.upgrade().map(|v| v.read(cx).language.clone()).unwrap_or_default();
+        let test_id = ide_language::has_test_ids(&language)
+            .then(|| text.to_string())
+            .and_then(|whole| Some((ide_language::test_id_at(&language, &whole, offset)?.range, whole)));
+        // A variable of a `.env` file, in code or in the file.
+        let env_name = (ide_language::ENV_LANGUAGES.contains(&&*language) || language == ide_language::DOTENV)
+            .then(|| text.to_string())
+            .and_then(|whole| Some((ide_language::env_name_at(&language, &whole, offset)?.range, whole)));
+        // A table or a model that SQLAlchemy reads from a string.
+        let model = python
+            .then(|| text.to_string())
+            .and_then(|whole| Some((ide_language::alchemy_name_at(&whole, offset)?.1, whole)));
         let segment = java
             .as_ref()
             .map(|s| s.range.clone())
+            .or_else(|| test_id.as_ref().or(env_name.as_ref()).or(model.as_ref()).map(|(range, _)| range.clone()))
             .or(literal)
             .or_else(|| sass.as_ref().map(|s| s.range.clone()))
             .or_else(|| request.as_ref().map(|r| r.range.clone()));
@@ -414,6 +458,24 @@ impl Provider {
                     crate::lang::py::python::fixture_definition(&host, &w, doc, pos, pydantic).await
             {
                 return Ok(vec![fixture]);
+            }
+            if let Some((_, whole)) = test_id {
+                let found = ide_host::ops::nav::nav_test_ids(&host, &w, path.clone(), whole, offset as u32, id).await?;
+                if let Some(found) = found.filter(|f| !f.is_empty()) {
+                    return Ok(found);
+                }
+            }
+            if let Some((_, whole)) = model {
+                let found = ide_host::ops::nav::nav_alchemy(&host, &w, path.clone(), whole, offset as u32, id).await?;
+                if let Some(found) = found.filter(|f| !f.is_empty()) {
+                    return Ok(found);
+                }
+            }
+            if let Some((_, whole)) = env_name {
+                let found = ide_host::ops::nav::nav_env_vars(&host, &w, path.clone(), whole, offset as u32, id).await?;
+                if let Some(found) = found.filter(|f| !f.is_empty()) {
+                    return Ok(found);
+                }
             }
             let found = ide_host::ops::lsp::lsp_goto(&host, &w, doc, pos, GotoKind::Definition).await;
             // A package or a property key, which a JVM server has no declaration for.

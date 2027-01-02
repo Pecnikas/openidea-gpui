@@ -4,6 +4,52 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
+Dart and Flutter, browser and device UI tests, and SQL in strings of more languages.
+
+### Dart and Flutter
+
+- Run icons on `main`, `group` and tests: `dart test`, `flutter test`, integration tests on a device and Patrol, chosen by the file and its `pubspec.yaml`. Results show as a test tree with Rerun Failed Tests, and Debug works on tests.
+- Live templates for widgets and tests.
+
+### Web
+
+- Playwright: every test shows in the tree as it ends, with its line, its failure and the paths of its screenshots, video and trace. Your reporters are kept. A test or suite runs from its icon by its name.
+- Cypress: run icons, results as a test tree, and Rerun Failed Tests for the specs that failed. Component tests run with `--component`.
+- `bun test` runs from the icons of a project with a `bun.lock`.
+- New live templates for Playwright and Cypress.
+
+### Android
+
+- The calls of Espresso and Kaspresso and the steps of a scenario are coloured without a language server. New live templates for both and for Compose UI Test.
+
+### Python
+
+- SQLAlchemy and SQLModel: SQL in `text()` and the like is highlighted and completed, and Go to Declaration works on the strings of `ForeignKey` and `relationship`.
+
+### All languages
+
+- SQL in the strings of Python, JavaScript, TypeScript, Java, PHP, C# and Ruby is highlighted and completed without a `language=` comment.
+- Test identifiers: Go to Declaration leads from `getByTestId("save")` to `data-testid="save"` and back, and the names complete in tests. The same for Compose's `testTag`, Android's `R.id`, Flutter's `Key` and `accessibilityIdentifier`.
+- Environment variables: Go to Declaration leads from `process.env.API_URL` to the `.env` files that set it and back, and names complete. Values are never shown.
+- Spring Boot: keys of `application.yml` and `application.properties` complete and are explained, from the metadata in the local Maven repository or Gradle's cache and from that of the project.
+- Starlark, GLSL, Metal, Handlebars and Liquid files are recognised, as are `.arb`, `bun.lock`, `pubspec.lock` and `.njk`.
+- Typos in comments, strings and names are marked, as Settings always said. Alt+Enter offers corrections and the dictionaries.
+
+### The app
+
+- Linux and Windows have the main menu, behind a button in the title bar or Alt+\, and every system has Help › About OpenIDEA.
+- Windows: opening a file or folder while OpenIDEA runs hands it to the running window instead of starting a second process.
+- Settings › Updates lists newer versions of the language servers and tools that OpenIDEA installed, with a button to update each.
+- Two servers that ask for a password at the same time get an answer each; one used to cancel the other.
+- Ctrl+C works in the terminal also when a program that ignores it started OpenIDEA.
+- Agents get the problems that only an editor finds also for files that are not open.
+- A justfile recipe with required parameters asks for them, and a tool that is missing comes with the address of its install page.
+- JSON Lines: Open Record in Scratch File lays a record out.
+- Rename in place: Select All selects the name.
+- `Cargo.toml`: names of crates complete in `[patch.crates-io]`.
+- Long titles in the Alt+Enter list, in Settings and in the debugger are no longer cut off.
+- Hovering and following an entry of a Gradle version catalog no longer reads files while you type.
+
 ## [0.5.0] - 2027-01-02
 
 Configuration files without language servers, and toolkits for the libraries Kotlin, Go and Rust projects are built on.

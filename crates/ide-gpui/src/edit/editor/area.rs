@@ -4,6 +4,7 @@ use super::*;
 
 mod closing;
 mod extras;
+mod inspecting;
 mod layout;
 mod opening;
 mod tabs;

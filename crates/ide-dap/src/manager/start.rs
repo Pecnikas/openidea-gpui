@@ -112,6 +112,8 @@ impl DebugManager {
         // one regardless of what the working directory holds.
         let force_flutter =
             arguments.as_object_mut().and_then(|o| o.remove("__flutter")).and_then(|v| v.as_bool()).unwrap_or(false);
+        // Also IDE-side: the program is a test file, which the Dart and Flutter adapters run with `--test`.
+        let dart_test = arguments.as_object_mut().and_then(|o| o.remove("__dartTest")).is_some_and(|v| v == true);
         // Also IDE-side: the device to run on, should this turn out to be a Flutter session.
         let flutter_device = arguments.as_object_mut().and_then(|o| o.remove("__flutterDevice"));
         let cwd = config
@@ -157,6 +159,9 @@ impl DebugManager {
                 if let Some(device) = flutter_device {
                     add_flutter_device(&mut arguments, device);
                 }
+            }
+            if dart_test {
+                spec.args.push("--test".into());
             }
         }
         if let Some(command) = custom_command(&spec.command) {

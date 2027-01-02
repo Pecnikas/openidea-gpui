@@ -34,6 +34,8 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/theme/mod.rs`, `src/dialog/dialog.rs` | `Theme::input_background` is `secondary`; a dialog is painted in `muted` | fields, check boxes and dialogs had the grey of the window frame, `background` here |
 | `src/diff/mod.rs` | `Diff::code_size(Pixels)`: text size and row height of the code | the unified diff follows the editor zoom |
 | `src/diff/mod.rs` | the add-comment button ends where the code of its line starts | it covered the first letter of the line |
+| `src/setting/item.rs` | the column of a setting's name may be narrower than the name, which then wraps | long names ran under their field with a large font |
+| `src/menu/app_menu_bar.rs` | `AppMenuBar::open`, `AppMenuBar::is_open` | the title bar of Linux and Windows shows the menus only while one is open |
 
 ## gpui-base 0.12.0
 
@@ -46,7 +48,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/base/state.rs`, `base/element.rs`, `base/tab_stops.rs`, `editor/display_map/inline_line.rs` | `InlayHint` (offset + label, and a colour for a swatch) on the state: `set_inlay_hints`, shifted through every edit, drawn as an empty-range inline fragment; tab stops of the piece after a hint start at its x; a click on a hint resolves to its offset | inlay hints (B13) |
 | `src/input/editor/lsp/{mod,semantic_tokens}.rs`, `editor/mod.rs`, `base/kind.rs`, `base/state.rs` | the semantic token cache survives an edit and is moved through it (`adjust_annotations` gets the old text); `semantic_tokens_cache()` | colours keep their place until the next answer |
 | `src/input/editor/lsp/{completions,overlay}.rs`, `base/{kind,state}.rs`, `editor/mod.rs` | `CompletionMenuOptions::row_height`, `CompletionProvider::resolve_item`, selection and `focused` in `CompletionMenuState`, a typed commit character accepts the selected item when the user navigated (`before_text_typed`) | completion commit characters and resolve (B28) |
-| `src/input/editor/lsp/{completions,mod}.rs`, `gpui-component/src/input/popovers/code_action_menu.rs` | `Lsp::code_action_menu` (`CodeActionMenuOptions`: UI font, text size, row height, icon per action); preferred rows bold, a divider between quick fixes and the other actions; as wide as its widest title | quick-fix popup look (B33) |
+| `src/input/editor/lsp/{completions,mod}.rs`, `gpui-component/src/input/popovers/code_action_menu.rs` | `Lsp::code_action_menu` (`CodeActionMenuOptions`: UI font, text size, row height, icon per action); preferred rows bold, a divider between quick fixes and the other actions; as wide as its widest title, up to 600 px | quick-fix popup look (B33); titles that name a file and a package were cut |
 | `src/input/editor/lsp/code_actions.rs`, `gpui-component/src/input/mod.rs` | `order_code_actions`: quick fixes first, preferred ones before the rest, over the actions of all providers; `is_quick_fix` | a fix of the app came after every action of the language server |
 | `src/input/editor/lsp/{completions,overlay}.rs` | `CompletionMenuState::session` (set by a request, kept by the hide of an edit, cleared by any other hide), `keep_completion_session` in `base/state.rs`; a deletion inside the typed word asks again and keeps the menu open | backspace in the prefix closed the popup |
 | `src/input/editor/lsp/{hover,mod}.rs` | `Lsp::hover_delay` instead of the fixed 150 ms | hover delay 500 ms as web (B31) |

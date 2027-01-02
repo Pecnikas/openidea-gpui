@@ -9,6 +9,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 dist="$root/dist"
+DMG_ATTEMPTS=5
 release="${CARGO_TARGET_DIR:-$root/target}/release"
 for bin in openidea-gpui openidea-server; do
   if [ ! -f "$release/$bin" ] || [ ! -x "$release/$bin" ]; then
@@ -76,7 +77,12 @@ if [ "${1:-}" = "--dmg" ]; then
   cp -R "$app" "$stage/"
   for f in LICENSE NOTICE THIRD_PARTY_LICENSES.md; do cp "$root/$f" "$stage/$f"; done
   ln -s /Applications "$stage/Applications"
-  hdiutil create -volname "OpenIDEA GPUI" -srcfolder "$stage" -format UDZO -ov "$dmg" >/dev/null
+  # Another program of the system may still hold the new volume, and hdiutil ends with "Resource busy".
+  for attempt in $(seq "$DMG_ATTEMPTS"); do
+    if hdiutil create -volname "OpenIDEA GPUI" -srcfolder "$stage" -format UDZO -ov "$dmg" >/dev/null; then break; fi
+    [ "$attempt" -lt "$DMG_ATTEMPTS" ] || { echo "cannot create $name" >&2; exit 1; }
+    sleep "$((attempt * 10))"
+  done
   if [ -n "$developer_id" ]; then
     codesign --force --timestamp --sign "$developer_id" "$dmg"
   fi

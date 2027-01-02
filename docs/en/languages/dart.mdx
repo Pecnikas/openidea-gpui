@@ -1,0 +1,51 @@
+---
+title: "Dart and Flutter"
+description: "Dart code intelligence, run icons and test results for dart test, flutter test, integration tests and Patrol, and debugging."
+---
+
+OpenIDEA supports Dart through the language server and the debugger that ship with the Dart and Flutter SDKs. Highlighting, folding and the outline work without any setup. For the other languages, see the [support matrix](/en/languages/index).
+
+| Language | Extensions | Language server        | Debugger             |
+| -------- | ---------- | ---------------------- | -------------------- |
+| Dart     | `.dart`    | `dart language-server` | `dart debug_adapter` |
+
+## Setup
+
+Install the [Flutter SDK](https://docs.flutter.dev/get-started), which has Dart in it, or the [Dart SDK](https://dart.dev/get-dart) alone. **Settings › Languages & Frameworks › Flutter › Flutter SDK path** chooses the SDK when it is not on your `PATH`.
+
+## Run
+
+The gutter shows a run icon on `main`:
+
+- in `lib/main.dart` and its flavours (`lib/main_dev.dart`): `flutter run -t <file>` on the device chosen in the toolbar;
+- in `bin/`, `tool/` and `example/`: `dart run <file>`.
+
+## Test
+
+In a `*_test.dart` file, `main`, `group` and each test have run icons: `test`, `testWidgets`, `patrolTest`, and those of the packages around them (`blocTest`, `testGoldens`, `goldenTest`, `testWithGame`). What runs them follows from the file and the package's `pubspec.yaml`:
+
+| File                                                          | Runs with                        |
+| ------------------------------------------------------------- | -------------------------------- |
+| in a Dart package                                             | `dart test <file>`               |
+| in a Flutter package                                          | `flutter test <file>`            |
+| in `integration_test/`                                        | `flutter test <file>` on a device |
+| in `patrol_test/`, or the `test_directory` of the `patrol` section | `patrol test --target <file>` on a device |
+
+One group or test runs by its name. A name put together at run time (`'adds $n'`) selects every test that fits. Patrol builds all tests of a file into the app, so its icons always run the whole file.
+
+Results are shown as a [test tree](/en/guide/testing), with **Rerun Failed Tests**, and a double-click leads to the test. The console shows readable lines instead of the JSON that the tools report. Patrol needs its command line tool: `dart pub global activate patrol_cli`.
+
+**Debug** works on the same icons, except for Patrol, which drives the app from outside.
+
+## Find a widget by its key
+
+`Key('save')` in a widget and `find.byKey(const Key('save'))` in a test are the same name to OpenIDEA: **Go to Declaration or Usages** leads from one to the other, and the names of the project complete in a finder. It works for `ValueKey` and Patrol's `#save` too. See [Test identifiers](/en/guide/testing#test-identifiers).
+
+## Live templates
+
+`stless`, `stful`, `initS` and `dis` for widgets; `group`, `test`, `testw`, `itest` and `patrol` for tests.
+
+## Limitations
+
+- Coverage of Dart tests is not collected.
+- Tests made in a loop or by a function of your own have no icon of their own; run the group or the file around them.

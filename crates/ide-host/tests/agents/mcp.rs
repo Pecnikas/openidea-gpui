@@ -472,6 +472,8 @@ async fn a_restricted_project_searches_only_its_own_folder() {
         std::fs::write(dir.join("a.rs"), "pub fn beside_marker() {}\n").unwrap();
     }
     ide_workspace::workspace::Workspace::attach(&root, "primary", vec![root.clone(), attached.clone()]).unwrap();
+    // What the user trusts is attached also to a folder that is not trusted.
+    h.host.trust.decide(&attached, true, false).unwrap();
     let project = h.host.open_project("primary", &root).unwrap();
     assert_eq!(project.content_roots(), [attached]);
     for tool in ["search_text", "search_symbol"] {

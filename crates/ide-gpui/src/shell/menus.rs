@@ -1846,6 +1846,8 @@ pub fn menus() -> Vec<Menu> {
             vec![
                 MenuItem::action("What's New", crate::shell::whatsnew::WhatsNew),
                 MenuItem::action(crate::app::log::SHOW_LOG, crate::app::log::ShowLog),
+                MenuItem::separator(),
+                MenuItem::action("About OpenIDEA", crate::shell::mainmenu::About),
             ],
         ),
     ];

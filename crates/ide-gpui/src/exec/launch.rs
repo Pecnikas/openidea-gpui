@@ -1020,6 +1020,20 @@ pub fn launch_config(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String>
             out.extra_json = Some(extra.to_string());
             out
         }
+        "dart" if crate::lang::mobile::flutter::darttests::is_test_run(rc) => {
+            let mut out = base(rc, adapter, &cwd);
+            let (program, args) = crate::lang::mobile::flutter::darttests::debug_args(rc);
+            out.program = program.map(|p| join(&cwd, &p));
+            out.args = Vec::new();
+            out.extra_json = Some(serde_json::json!({"__dartTest": true, "toolArgs": args}).to_string());
+            out
+        }
+        "dart" if rc.kind == "dart" => {
+            let mut out = base(rc, adapter, &cwd);
+            out.program = rc.args.get(1).map(|p| join(&cwd, p));
+            out.args = rc.args.iter().skip(2).cloned().collect();
+            out
+        }
         "debugpy" => debugpy_launch(rc, &cwd),
         "js-debug" => js_debug_launch(rc, &cwd),
         "delve" => delve_launch(rc, &cwd),

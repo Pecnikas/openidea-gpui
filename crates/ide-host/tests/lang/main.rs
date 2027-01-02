@@ -13,6 +13,7 @@ mod inline_e2e;
 mod linked_formats;
 mod mixed_usages_e2e;
 mod nav_inheritance;
+mod nav_names;
 mod nav_string_keys;
 mod properties;
 mod pydantic_fields;

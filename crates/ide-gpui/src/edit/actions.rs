@@ -70,6 +70,7 @@ actions!(
         PasteFromHistory,
         CopyReference,
         CopyJsonPointer,
+        OpenRecordInScratch,
         CopyPathWithLineNumber,
         CopyAbsolutePathWithLineNumber,
         EscapeEntities,
@@ -1042,6 +1043,23 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     }))
     .on_action(cx.listener(|this, _: &CopyReference, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(this.reference(cx)));
+    }))
+    .on_action(cx.listener(|this, _: &OpenRecordInScratch, _, cx| {
+        let record = {
+            use gpui_kit::component::input::RopeExt as _;
+            let state = this.state.read(cx);
+            let text = state.text();
+            let row = crate::code::lsp::pos_at(text, state.cursor()).line as usize;
+            text.slice(text.line_start_offset(row)..text.line_end_offset(row)).to_string()
+        };
+        match ide_formats::jsonl::laid_out(&record).filter(|_| this.language == "jsonl") {
+            Some(text) => crate::project::scratch::open_text(this, "record".into(), "json", text, cx),
+            None => this.say(
+                crate::ui::prompt::Level::Info,
+                "Put the caret on a record without mistakes in a JSON Lines file".into(),
+                cx,
+            ),
+        }
     }))
     .on_action(cx.listener(|this, _: &CopyJsonPointer, _, cx| match this.json_pointer(cx) {
         Some(pointer) => cx.write_to_clipboard(ClipboardItem::new_string(pointer)),

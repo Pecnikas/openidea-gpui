@@ -11,6 +11,9 @@ use std::time::Duration;
 const PROBLEMS_LIMIT: usize = 100;
 /// How long `get_file_problems` waits for the IDE's own check, which may load a schema.
 const OWN_CHECK_LIMIT: Duration = Duration::from_secs(20);
+/// How long `get_file_problems` waits for a window to look at a file that no editor shows. The window itself gives up
+/// on slow checks sooner.
+const WINDOW_CHECK_LIMIT: Duration = Duration::from_secs(20);
 /// How long a tool waits for the first report of a window that just opened.
 const FIRST_REPORT_LIMIT: Duration = Duration::from_secs(5);
 
@@ -35,9 +38,8 @@ Selected text is limited to 65536 UTF-16 units.",
         Tool::new(
             "get_file_problems",
             "Returns the problems for a file as reported by the IDE's Problems view, including language servers
-and inspections after profile filtering. This reflects what the Problems view shows, rather than a fresh analysis.
-Configuration files and Markdown, which the IDE checks without a language server, are checked now, also when they are
-not open; `incomplete` is true when that check did not finish in time, `tooLarge` when the file is too long for it,
+and inspections after profile filtering. A file that is not open is looked at without showing it.
+Configuration files and Markdown, which the IDE checks without a language server, are checked now; `incomplete` is true when that check did not finish in time, `tooLarge` when the file is too long for it,
 and `checkedLines` tells how many lines of a JSON Lines file were checked when it was not all of them.
 Lines and UTF-16 columns are 1-based.",
             file_problems,
@@ -151,8 +153,14 @@ async fn file_problems(call: Call) -> IdeResult<Output> {
     problems_reported_by_a_window(&call).await?;
     let path = call.resolve_readable(&call.str("filePath")?).await?;
     let errors_only = call.flag("errorsOnly", true)?;
-    let files = call.host.mcp_reports.problems(&call.host.mcp_windows(call.window_root()));
-    let mut items: Vec<Diagnostic> = files.into_iter().filter(|f| f.path.0 == path).flat_map(|f| f.items).collect();
+    let windows = call.host.mcp_windows(call.window_root());
+    let mut items: Vec<Diagnostic> = match found_by_window(&call, &path, &windows).await? {
+        Some(found) => found,
+        None => {
+            let files = call.host.mcp_reports.problems(&windows);
+            files.into_iter().filter(|f| f.path.0 == path).flat_map(|f| f.items).collect()
+        }
+    };
     // The file watcher's reload of a change made outside the IDE may not have run.
     let (project, file) = (call.project.clone(), path.clone());
     let sync = move || {
@@ -191,6 +199,27 @@ async fn file_problems(call: Call) -> IdeResult<Output> {
         out["tooLarge"] = true.into();
     }
     Output::json(out)
+}
+
+/// What the checks that run in a window find in a file that no editor shows; `None` for an open file, whose problems
+/// are reported already, and when the window does not say.
+async fn found_by_window(
+    call: &Call,
+    path: &std::path::Path,
+    windows: &[String],
+) -> IdeResult<Option<Vec<Diagnostic>>> {
+    if call.host.mcp_reports.editors(windows).iter().any(|open| open == path) {
+        return Ok(None);
+    }
+    let request = ide_core::event::McpUiRequest::FileProblems { path: path.to_path_buf().into() };
+    let answer = tokio::select! {
+        answer = tokio::time::timeout(WINDOW_CHECK_LIMIT, call.ask_value(request)) => answer,
+        _ = call.cancel.cancelled() => return Err(IdeError::cancelled()),
+    };
+    Ok(match answer {
+        Ok(Ok(Some(found))) => serde_json::from_str(&found).ok(),
+        _ => None,
+    })
 }
 
 /// `text` with the lines that only problems of others are in, a server's for one.

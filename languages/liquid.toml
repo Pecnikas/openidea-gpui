@@ -1,0 +1,11 @@
+id = "liquid"
+name = "Liquid"
+extensions = ["liquid"]
+block-comment = ["{% comment %}", "{% endcomment %}"]
+indent = { tab-size = 2, insert-spaces = true }
+ui-mode = "HTML"
+tree-sitter = "html"
+
+# Rainbow brackets › angle: the markup's tags.
+[rainbow-brackets]
+tags = ["OpenTag", "CloseTag", "SelfClosingTag"]

@@ -615,6 +615,12 @@ fn tidy(line: &str, out: &mut String) {
 }
 
 /// An entry for each record: its line and how it begins.
+/// A record over several lines, to be read; `None` when `line` is not one JSON value.
+pub fn laid_out(line: &str) -> Option<String> {
+    let line = cut(line);
+    is_sound(line).then(|| json::format(line, "  ")).flatten()
+}
+
 pub(crate) fn outline(text: &str) -> Vec<Outline> {
     let lines = Text::new(text);
     let mut out = Vec::new();

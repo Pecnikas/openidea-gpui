@@ -25,7 +25,7 @@ mod toolchain;
 pub mod vcs;
 
 // The modules of the folders, under the paths the rest of the code names them by.
-pub use code::{analysis, dependencies, lsp, nav, refactor, spell, syntax, yaml};
+pub use code::{analysis, dependencies, lsp, nav, refactor, spell, syntax, test_ids, yaml};
 pub use dotnet::{assembly, csharp_unused, unity};
 pub use execution::{coverage, debug, run, term};
 pub use files::{bytes, doc, fs, history};

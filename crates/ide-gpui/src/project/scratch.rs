@@ -1,7 +1,9 @@
 //! Scratch files: `scratch[_n].<ext>` in the user data folder of the host, listed under
 //! Scratches and Consoles in the project view. New Scratch File asks for the language first.
 
-use gpui_kit::actions;
+use crate::edit::editor::DocView;
+use crate::ui::prompt::Level;
+use gpui_kit::{Context, actions};
 use ide_core::Pos;
 use std::path::{Path, PathBuf};
 
@@ -29,6 +31,38 @@ pub fn file_name<'a>(existing: impl IntoIterator<Item = &'a str>, ext: &str) -> 
         .map(|i| format!("scratch_{i}{suffix}"))
         .find(|name| !taken.contains(&name.to_lowercase()))
         .expect("an unused name")
+}
+
+/// Opens `text` as a new scratch file called `stem`, with a number when there is one already.
+pub fn open_text(view: &DocView, stem: String, ext: &'static str, text: String, cx: &mut Context<DocView>) {
+    const NUMBERS: usize = 100;
+    let intel = view.intel.clone();
+    let task = view.backend.call(cx, move |host, w| async move {
+        let dir = ide_host::ops::fs::fs_scratches_dir(&host).await?.into_path_buf();
+        let mut last = None;
+        for n in 1..NUMBERS {
+            let name = if n == 1 { format!("{stem}.{ext}") } else { format!("{stem}_{n}.{ext}") };
+            let path = dir.join(name);
+            if path.exists() {
+                continue;
+            }
+            let bytes = ide_core::IpcBytes(text.clone().into_bytes());
+            match ide_host::ops::fs::fs_create_file_bytes(&host, &w, path.clone(), bytes).await {
+                Ok(()) => return Ok(path),
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(last.unwrap_or_else(|| ide_core::IdeError::invalid("No free scratch file name")))
+    });
+    cx.spawn(async move |this, cx| {
+        let result: ide_core::IdeResult<PathBuf> = task.await;
+        this.update(cx, |this, cx| match result {
+            Ok(path) => intel.update(cx, |i, cx| i.open(path, None, cx)),
+            Err(e) => this.say(Level::Error, e.message, cx),
+        })
+        .ok();
+    })
+    .detach();
 }
 
 /// The languages a scratch file can be made for (those with an extension), by name.

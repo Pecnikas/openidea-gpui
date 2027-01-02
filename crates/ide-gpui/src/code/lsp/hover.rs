@@ -53,9 +53,7 @@ impl Provider {
         offset: usize,
         cx: &mut App,
     ) -> Task<Result<Option<lsp_types::Hover>>> {
-        if let Some(hover) = self.catalog_hover(text, offset, cx) {
-            return Task::ready(Ok(Some(hover)));
-        }
+        let catalog = self.catalog_lookup(text, offset, cx);
         let (text, pos) = (text.clone(), pos_at(text, offset));
         // Only the pointer's documentation grows after it opened; what a key asked for is complete.
         let pointer = std::ptr::eq(slot, &self.hover) && self.view.read_with(cx, |v, _| !v.key_hover).unwrap_or(false);
@@ -68,7 +66,13 @@ impl Provider {
             })
             .unwrap_or(false)
             .then(|| text.slice(..offset.min(text.len())).chars().map(|c| c.len_utf16() as u32).sum::<u32>());
+        let source = text.clone();
         let ask = self.ask(slot, text.len(), cx, move |host, w, id, doc| async move {
+            if let Some(lookup) = catalog
+                && let Ok(Some(hover)) = tokio::task::spawn_blocking(move || catalog_hover(lookup, &source)).await
+            {
+                return Ok((Some(hover), None));
+            }
             if let Some(at) = about.filter(|_| !host.background_requests_blocked())
                 && let Some(hover) = package_hover(&host, &w, doc, at).await
             {
@@ -174,19 +178,13 @@ pub(super) fn lsp_hover(hover: Hover, text: &Rope) -> lsp_types::Hover {
     }
 }
 
-impl Provider {
-    /// The coordinates and versions a version catalog accessor stands for.
-    fn catalog_hover(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::Hover> {
-        let (file, entry, range) = self.catalog_entry(text, offset, cx)?;
-        let lines = file.resolved(&entry)?;
-        let value =
-            format!("```text\n{}\n```\n\n{}", lines.join("\n"), file.catalog.path.file_name()?.to_string_lossy());
-        Some(lsp_types::Hover {
-            contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
-                kind: lsp_types::MarkupKind::Markdown,
-                value,
-            }),
-            range: Some(range),
-        })
-    }
+/// The coordinates and versions a version catalog accessor stands for.
+fn catalog_hover(lookup: super::definition::CatalogLookup, text: &Rope) -> Option<Hover> {
+    let (file, entry, range) = lookup.find()?;
+    let lines = file.resolved(&entry)?;
+    let value = format!("```text\n{}\n```\n\n{}", lines.join("\n"), file.catalog.path.file_name()?.to_string_lossy());
+    Some(Hover {
+        contents: ide_lsp::types::Markup { kind: "markdown".into(), value },
+        range: Some(ide_core::Range::new(pos_at(text, range.start), pos_at(text, range.end))),
+    })
 }
