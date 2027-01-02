@@ -215,6 +215,19 @@ fn the_gutter_menu_goes_back_a_revision_ignores_whitespace_and_ignores_a_commit(
     assert!(!blame.read_with(&rig.cx, |b, _| b.annotate));
 }
 
+/// The option stays as it was when it cannot be saved: the gutter says why.
+#[gpui_kit::test]
+fn an_option_that_is_not_saved_says_so(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    let view = open(&mut rig, "a.txt");
+    let blame = view.read_with(&rig.cx, |v, _| v.blame.clone());
+    let settings = rig.ws.read_with(&rig.cx, |w, _| w.backend().dirs.config.join("settings.toml"));
+    std::fs::remove_file(&settings).ok();
+    std::fs::create_dir_all(settings.join("in the way")).unwrap();
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.toggle_ignore_whitespace(cx)));
+    wait(&mut rig, "the reason", |cx| blame.read_with(cx, |b, _| b.notice.is_some()));
+}
+
 /// Annotate where the history cannot be read: the gutter says why, it does not stay empty.
 #[gpui_kit::test]
 fn annotate_says_why_there_is_nothing_to_show(cx: &mut TestAppContext) {

@@ -12,11 +12,20 @@ pub fn jsonc(data: &[u8]) {
     }
 }
 
+/// A password of any text, as the debug output of an argument shows it, leaves nothing in the log.
+pub fn log_text(data: &[u8]) {
+    let text = String::from_utf8_lossy(data);
+    crate::redact::log_text(&text);
+    let argument = format!("password=ZZ{text}ZZ");
+    let logged = crate::redact::log_text(&format!("run {argument:?} next"));
+    assert!(!logged.contains("ZZ"), "{logged}");
+}
+
 #[cfg(test)]
 #[path = "../../../fuzz/replay.rs"]
 mod replay;
 
 #[test]
 fn saved_inputs_are_read() {
-    replay::replay(&[("jsonc", jsonc)]);
+    replay::replay(&[("jsonc", jsonc), ("log_text", log_text)]);
 }
