@@ -81,11 +81,11 @@ fn kubernetes(document: &Node) -> Option<String> {
 }
 
 /// A mapping of `languages/*.toml`.
-struct Builtin {
-    url: String,
-    files: Vec<String>,
+pub(super) struct Builtin {
+    pub url: String,
+    pub files: Vec<String>,
     /// A schema written there itself; `url` only names it.
-    inline: Option<Arc<Value>>,
+    pub inline: Option<Arc<Value>>,
 }
 
 /// What decides about the schema of a file.
@@ -134,13 +134,17 @@ impl Lookup {
             let file = Path::new(file);
             (if file.is_absolute() { file == path } else { owner.join(file) == path }).then(|| choice.clone())
         });
+        let mut builtin = builtin(languages, format);
+        if format == Format::Yaml {
+            builtin.extend(super::spring::keys(root, path, &effective).map(|keys| keys.builtin()));
+        }
         Self {
             relative,
             path: slashes(path),
             compose,
             trusted,
             mappings: effective.json_schemas.clone(),
-            builtin: builtin(languages, format),
+            builtin,
             root: owner,
             chosen,
             own,
