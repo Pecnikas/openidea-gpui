@@ -125,6 +125,11 @@ tests = ["ide-core:nextest_filters"]
 
 # Source files that go to the root of the repository and choose from there what to read.
 [[computed]]
+file = "crates/ide-core/tests/crates_page.rs"
+target = "crates_page"
+reads = ["docs/en/contribute/architecture/crates.mdx", "crates/*/Cargo.toml"]
+
+[[computed]]
 file = "crates/ide-core/tests/ignored_tests.rs"
 target = "ignored_tests"
 reads = ["crates/**/*.rs", "testenv/suites/**"]
