@@ -4,6 +4,7 @@
 
 use super::{Finding, LanguageId, fixed, parse};
 use crate::syntax::intentions::{Ask, Intention};
+use crate::syntax::kotlin::replace::header_end;
 use crate::syntax::rewrites::{all_children, ancestors, child_of_kind, children, operands};
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -42,6 +43,8 @@ pub(in crate::syntax) fn without_contexts(text: &str) -> Option<String> {
 struct Imports<'t> {
     names: Vec<(&'t str, &'t str)>,
     stars: Vec<&'t str>,
+    /// Where the first one goes in a file without a package: below what has to stay on top.
+    header: usize,
 }
 
 fn in_arrow(name: &str) -> bool {
@@ -50,7 +53,7 @@ fn in_arrow(name: &str) -> bool {
 
 impl<'t> Imports<'t> {
     fn of(root: Node, text: &'t str) -> Self {
-        let mut imports = Imports { names: Vec::new(), stars: Vec::new() };
+        let mut imports = Imports { names: Vec::new(), stars: Vec::new(), header: header_end(root, text) };
         for import in all_children(root).into_iter().filter(|n| n.kind() == "import") {
             let line = text[import.byte_range()].lines().next().unwrap_or_default();
             let line =
@@ -257,13 +260,27 @@ impl<'t> Checked<'t> {
                     let package = PACKAGE.find(self.text);
                     return Some(Some(match package.map(|p| p.end()) {
                         Some(end) => (end..end, format!("\n\nimport {full}")),
-                        None => (0..0, format!("import {full}\n\n")),
+                        None => self.imports.first(full, self.text),
                     }));
                 };
                 let end = self.text[last..].find('\n').map_or(self.text.len(), |i| last + i);
                 (end..end, format!("\nimport {full}"))
             }
         }))
+    }
+}
+
+impl Imports<'_> {
+    /// The edit that imports `full` in a file without a package and other imports.
+    fn first(&self, full: &str, text: &str) -> (std::ops::Range<usize>, String) {
+        let at = self.header;
+        let above = match &text[..at] {
+            "" => "",
+            header if header.ends_with('\n') => "\n",
+            _ => "\n\n",
+        };
+        let below = if text[at..].starts_with(['\n', '\r']) { "\n" } else { "\n\n" };
+        (at..at, format!("{above}import {full}{below}"))
     }
 }
 
@@ -1065,6 +1082,27 @@ mod tests {
         assert_eq!(
             fixed("import kotlinx.coroutines.*\n\nsuspend fun f() { Thread.sleep(1) }\n"),
             ["import kotlinx.coroutines.*\n\nsuspend fun f() { delay(1) }\n"]
+        );
+        // What has to be the first in a file stays there.
+        let code = "suspend fun f() { Thread.sleep(1) }\n";
+        let done = "import kotlinx.coroutines.delay\n\nsuspend fun f() { delay(1) }\n";
+        for header in [
+            "@file:JvmName(\"Utils\")\n",
+            "// Ours.\n@file:JvmName(\"Utils\") // for Java\n",
+            "@file:JvmName(\"Utils\")\n@file:[JvmMultifileClass Suppress(\"unused\")]\n",
+            "#!/usr/bin/env kotlin\n",
+            "#!/usr/bin/env kotlin\n@file:DependsOn(\"a:b:1\")\n",
+        ] {
+            assert_eq!(fixed(&format!("{header}{code}")), [format!("{header}\n{done}")]);
+            assert_eq!(fixed(&format!("{header}\n{code}")), [format!("{header}\n{done}")]);
+        }
+        assert_eq!(
+            fixed(&format!("@file:JvmName(\"Utils\") {code}")),
+            ["@file:JvmName(\"Utils\")\n\nimport kotlinx.coroutines.delay\n\n suspend fun f() { delay(1) }\n"]
+        );
+        assert_eq!(
+            fixed(&format!("@file:JvmName(\"Utils\")\n\npackage shop\n\n{code}")),
+            [format!("@file:JvmName(\"Utils\")\n\npackage shop\n\n{done}")]
         );
         for code in [
             "import com.example.delay\n\nsuspend fun f() { Thread.sleep(1) }\n",
