@@ -136,6 +136,7 @@ pub(crate) fn export(
         return Err(Failure::Blocked);
     }
     if !status.success() {
+        tracing::warn!("direnv exited with {status} in {}", root.display());
         let tail = tail.join("\n");
         return Err(Failure::Failed(if tail.is_empty() { format!("direnv exited with {status}") } else { tail }));
     }
