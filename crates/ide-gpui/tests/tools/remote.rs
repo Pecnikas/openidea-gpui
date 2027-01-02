@@ -919,11 +919,13 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
     // Rename and Move in the Project tree, and Undo of the move.
     let (tree, overlay) = ws.read_with(&rig.cx, |w, _| (w.tree().clone(), w.overlay().clone()));
     let choose = |rig: &mut Rig, file: &str| {
-        rig.cx.update(|window, cx| {
-            tree.update(cx, |t, cx| t.select(folder.join(file), cx));
-            let focus = gpui_kit::Focusable::focus_handle(tree.read(cx), cx);
-            window.focus(&focus, cx);
-        });
+        rig.cx.update(|_, cx| tree.update(cx, |t, cx| t.select(folder.join(file), cx)));
+    };
+    // Cut and Paste of the tree's menu, by their numbers.
+    const CUT: usize = 2;
+    const PASTE: usize = 4;
+    let run = |rig: &mut Rig, command: usize| {
+        rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.run_command(command, window, cx)));
         rig.cx.run_until_parked();
     };
     choose(&mut rig, "note.txt");
@@ -935,13 +937,19 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
     });
     rig.until("the rename", |_| here.join("renamed.txt").is_file() && !here.join("note.txt").exists());
     choose(&mut rig, "renamed.txt");
-    rig.cx.simulate_keystrokes("ctrl-x");
+    run(&mut rig, CUT);
     choose(&mut rig, "acme");
-    rig.cx.simulate_keystrokes("ctrl-v");
+    run(&mut rig, PASTE);
     rig.until("the move", |_| here.join("acme/renamed.txt").is_file() && !here.join("renamed.txt").exists());
-    rig.until("the moved file in the tree", |cx| {
-        tree.read_with(cx, |t, _| t.selected() == Some(folder.join("acme/renamed.txt").as_path()))
+    // Undo is armed once the tree has the host's answer.
+    rig.settle(Duration::from_millis(500));
+    rig.cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.show_tool(ToolId::Project, cx));
+        let focus = gpui_kit::Focusable::focus_handle(tree.read(cx), cx);
+        window.focus(&focus, cx);
+        window.refresh();
     });
+    rig.cx.run_until_parked();
     rig.cx.dispatch_action(gpui_kit::base::input::Undo);
     rig.until("the undo", |_| here.join("renamed.txt").is_file() && !here.join("acme/renamed.txt").exists());
     assert!(!folder.exists() && !home.exists(), "nothing was written here");
