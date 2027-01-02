@@ -61,7 +61,7 @@ CI (`.github/workflows/ci.yml`) builds and tests every push and pull request to 
 
 Releases are built by GitHub Actions (`.github/workflows/release.yml`), not on a local machine:
 
-1. Set the version in `crates/ide-gpui/Cargo.toml` (and `Cargo.lock`, which `cargo build` updates), rename the `Unreleased` section of `CHANGELOG.md` to that version with the date, and merge to `main`.
+1. Set the version in `Cargo.toml`, under `[workspace.package]` (and in `Cargo.lock` and `fuzz/Cargo.lock`, which a build there updates), rename the `Unreleased` section of `CHANGELOG.md` to that version with the date, and merge to `main`.
 2. Tag the merge commit and push the tag:
 
 ```sh

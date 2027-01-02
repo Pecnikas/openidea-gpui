@@ -5,7 +5,7 @@
 
 use crate::code::lsp;
 use crate::debugger::breakpoints::RowEdit;
-use crate::edit::editor::{DocView, HOST_TEXT_POLL};
+use crate::edit::editor::{DocView, HostText};
 use crate::edit::paint::outline::{self, Outline};
 use crate::exec::targets::{self, Target};
 use crate::ui::theme;
@@ -377,7 +377,6 @@ pub struct Decor {
     seen: Option<(Range<usize>, u64, u32)>,
     pub marks: Rc<Marks>,
     pub outline: Outline,
-    pub indent: (u8, bool),
     pub sticky_rows: usize,
     tasks: [Option<Task<()>>; Slot::Count as usize],
 }
@@ -453,7 +452,6 @@ impl Decor {
             seen: None,
             marks: Rc::default(),
             outline: Outline::default(),
-            indent: (4, true),
             sticky_rows: 0,
             tasks: Default::default(),
         }
@@ -544,12 +542,9 @@ where
             return;
         };
         // However long the host takes: nothing asks again for a text that stays as it is.
-        loop {
-            match this.read_with(cx, |v, _| v.sync_state(len)) {
-                Ok(Some(true)) => break,
-                Ok(Some(false)) => cx.background_executor().timer(HOST_TEXT_POLL).await,
-                _ => return,
-            }
+        let Ok(has) = this.update(cx, |v, _| v.host_has(HostText::Of(len))) else { return };
+        if has.await != Ok(true) {
+            return;
         }
         let Ok((backend, doc)) = this.read_with(cx, |v, _| (v.backend.clone(), v.doc)) else { return };
         let task = cx.update(|cx| {
@@ -933,11 +928,6 @@ fn outline_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>)
             v.decor.outline = Outline::new(&items);
             v.decor.outline_rev += 1;
             crate::edit::paint::lens::outlined(v, cx);
-            let head = {
-                let text = v.state.read(cx).text();
-                text.slice(0..text.len().min(16_384)).to_string()
-            };
-            v.decor.indent = outline::detect_indent(&head);
             implemented_later(v, cx);
             overrides_later(v, cx);
             recursive_later(v, cx);

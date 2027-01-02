@@ -119,7 +119,11 @@ fn without_an_account_sharing_and_a_new_merge_request_offer_the_accounts(cx: &mu
                 false => w.show_gitlab_share(window, cx),
             })
         });
-        rig.cx.update(|window, _| window.refresh());
+        // The project has no remote. The line that says so moves the buttons down when it arrives.
+        rig.until("the form", |cx| {
+            cx.update(|window, _| window.refresh());
+            !merge_request || cx.debug_bounds("gitlab-create-mr-error").is_some()
+        });
         rig.cx.run_until_parked();
         let accounts = rig.cx.debug_bounds("gitlab-add-account").expect("the button for accounts").center();
         rig.cx.simulate_click(accounts, gpui_kit::Modifiers::none());
