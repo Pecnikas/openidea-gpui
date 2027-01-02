@@ -19,7 +19,7 @@ use ide_language::django::{
 use ide_text::line_start;
 use std::collections::BTreeSet;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 
 /// The length from which a text is not checked.
