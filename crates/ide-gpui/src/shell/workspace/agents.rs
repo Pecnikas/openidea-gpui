@@ -109,6 +109,20 @@ impl Workspace {
                 })
                 .detach();
             }
+            R::FileProblems { path } => {
+                let found = self.editors.update(cx, |e, cx| e.inspect_file(path.0.clone(), window, cx));
+                let backend = self.backend.clone();
+                cx.spawn(async move |_, cx| {
+                    let (error, value) = match found.await.map(|found| serde_json::to_string(&found)) {
+                        Some(Ok(found)) => (None, Some(found)),
+                        Some(Err(e)) => (Some(e.to_string()), None),
+                        None => (Some("The file could not be opened".to_owned()), None),
+                    };
+                    let allow = error.is_none();
+                    cx.update(|cx| crate::ai::mcp::respond_with(&backend, id, allow, error, value, cx).detach());
+                })
+                .detach();
+            }
             R::SetBreakpoint { path, breakpoint } => {
                 let bp = crate::debugger::breakpoints::Bp {
                     line: breakpoint.line.saturating_sub(1),

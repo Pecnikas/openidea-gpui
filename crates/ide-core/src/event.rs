@@ -86,6 +86,11 @@ pub enum McpUiRequest {
         text: String,
         line: Option<u32>,
     },
+    /// The problems of a file that no editor shows, found by the checks that run in the window; answered with a JSON
+    /// array of diagnostics.
+    FileProblems {
+        path: crate::IpcPath,
+    },
     /// Sets one line breakpoint in the window's own list, by absolute editor path. The window
     /// applies the edit to its current list, so a user's pending edit is not overwritten.
     SetBreakpoint {
