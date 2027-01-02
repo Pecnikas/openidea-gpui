@@ -505,7 +505,9 @@ fn a_project_over_ssh_is_edited_and_survives_lost_connections(cx: &mut TestAppCo
     choose(&mut rig, "Stop Backend");
     wait(cx, "the closed window", |cx| cx.windows().is_empty().then_some(()));
     assert!(remembered());
-    assert!(machine.connections.lock().unwrap().last().unwrap().is_finished(), "the server let go");
+    wait(cx, "the server to let go", |_| {
+        machine.connections.lock().unwrap().last().unwrap().is_finished().then_some(())
+    });
     machine.runtime.shutdown_background();
 }
 
