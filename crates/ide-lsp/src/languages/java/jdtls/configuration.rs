@@ -538,10 +538,7 @@ fn in_module(root: &Path, path: &Path) -> bool {
         return false;
     }
     for parent in path.parent().into_iter().flat_map(Path::ancestors).take_while(|p| *p != root) {
-        if matches!(
-            parent.file_name().and_then(|n| n.to_str()),
-            Some("target" | "build" | "node_modules" | ".git" | ".gradle")
-        ) {
+        if !ide_core::folders::is_searched_dir(root, parent) {
             return false;
         }
         if ["pom.xml", "build.gradle", "build.gradle.kts", ".classpath"].iter().any(|name| parent.join(name).is_file())
@@ -579,8 +576,7 @@ fn configuration_files(
                 if entry.path() == module {
                     return true;
                 }
-                if matches!(entry.file_name().to_str(), Some("target" | "build" | "node_modules" | ".git" | ".gradle"))
-                {
+                if !ide_core::folders::is_searched_dir(&module, entry.path()) {
                     return false;
                 }
                 // A sibling application's identical key must not leak into this module.
@@ -687,6 +683,28 @@ mod tests {
         assert_eq!(query(&HashMap::new()).incomplete, Some(ReferencesIncomplete::FilesSkipped));
         cancel.cancel();
         assert!(query(&HashMap::new()).locations.is_empty());
+    }
+
+    #[test]
+    fn a_source_folder_named_like_output_is_searched() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().to_path_buf();
+        std::fs::write(root.join("pom.xml"), "").unwrap();
+        let source = root.join("src/main/resources/build/application.properties");
+        let output = root.join("target/classes/application.properties");
+        for file in [&source, &output] {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "app.port=1\n").unwrap();
+        }
+        let patterns = [Pattern { name: "app.port".into(), relaxed: true }];
+        let (cache, cancel) = (Mutex::new(ConfigurationCache::default()), CancellationToken::new());
+        let roots = std::slice::from_ref(&root);
+        let found = configuration_files(roots, &patterns, &HashMap::new(), &cache, &cancel);
+        assert_eq!(
+            found.locations.iter().map(|l| l.path.to_path_buf()).collect::<Vec<_>>(),
+            std::slice::from_ref(&source)
+        );
+        assert!(in_module(&root, &source) && !in_module(&root, &output));
     }
 
     #[test]

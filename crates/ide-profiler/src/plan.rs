@@ -788,9 +788,15 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        if cfg!(windows) {
-            return;
-        }
+    }
+
+    /// Windows has no memray, and says so before it looks at the program.
+    #[test]
+    #[cfg_attr(windows, ignore = "memray does not run on Windows")]
+    fn memray_is_refused_for_what_it_cannot_track() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = |c: &RunConfig, mode| prepare(dir.path(), c, dir.path(), mode, "auto");
+        let c = cfg("python", &dir.path().join("venv/bin/python").to_string_lossy(), &["main.py"]);
         // A run target, or pytest-memray already tracking: refused before anything is probed.
         let mut remote = c.clone();
         remote.extras.target = Some("ssh:prod".into());

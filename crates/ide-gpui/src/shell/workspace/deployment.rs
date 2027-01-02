@@ -87,13 +87,11 @@ impl Workspace {
             let mut attempt = 0;
             loop {
                 let result = cx.update(|_, cx| run(&backend, cx)).map_err(closed)?.await;
-                let (kind, message) = match &result {
-                    Ok(_) => return result,
-                    Err(e) => (e.kind, e.message.clone()),
-                };
+                let Err(error) = &result else { return result };
+                let message = error.message.clone();
                 attempt += 1;
                 let (auth, login) = this.read_with(cx, |w, _| w.ssh_login(&key)).map_err(closed)?;
-                match crate::infra::deploy::remedy(kind, &message, auth) {
+                match crate::infra::deploy::remedy(error, auth) {
                     _ if attempt > 3 => return result,
                     Some(Remedy::TrustHostKey) => {
                         let asked = this
