@@ -137,6 +137,10 @@ impl Provider {
         let full = text.to_string();
         let row = full[..offset.min(full.len())].matches('\n').count();
         let col = offset - full[..offset.min(full.len())].rfind('\n').map_or(0, |i| i + 1);
+        // The module cache of another machine is not read from here.
+        if self.backend.is_remote() {
+            return None;
+        }
         let cache = match self.backend.host.project(&self.backend.window) {
             Ok(project) => crate::lang::go::golang::project_module_cache(&project.root, &project.settings.effective()),
             Err(_) => crate::lang::go::golang::module_cache(),
@@ -186,13 +190,13 @@ impl Provider {
     /// symbol, a route's controller action. The targets and the byte range of the name it was asked on.
     fn rails_definition(path: &Path, text: &Rope, offset: usize) -> Option<(Vec<Location>, Range<usize>)> {
         let source = text.to_string();
-        let routes = crate::lang::ruby::rails::is_routes(path).is_some();
-        let reference = crate::lang::ruby::rails::reference_at(&source, offset, routes)?;
+        let routes = ide_buildfiles::rails::is_routes(path).is_some();
+        let reference = ide_buildfiles::rails::reference_at(&source, offset, routes)?;
         let origin = match &reference {
-            crate::lang::ruby::rails::Reference::Method { from, to, .. }
-            | crate::lang::ruby::rails::Reference::Action { from, to, .. } => *from..*to,
+            ide_buildfiles::rails::Reference::Method { from, to, .. }
+            | ide_buildfiles::rails::Reference::Action { from, to, .. } => *from..*to,
         };
-        let locations: Vec<Location> = crate::lang::ruby::rails::declarations(path, &source, &reference)
+        let locations: Vec<Location> = ide_buildfiles::rails::declarations(path, &source, &reference)
             .into_iter()
             .map(|(target, line, _)| {
                 let col = std::fs::read_to_string(&target)
@@ -358,7 +362,7 @@ impl Provider {
         let ask = self.ask(&self.definition, text.len(), cx, move |host, w, id, doc| async move {
             if let Some((path, text)) = makefile {
                 let found = tokio::task::spawn_blocking(move || {
-                    crate::lang::config::makefile::names::definitions(&path, &text, offset)
+                    ide_buildfiles::makefile_names::definitions(&path, &text, offset)
                 });
                 let location = |(path, text, at): (PathBuf, String, usize)| {
                     let at = pos_at(&Rope::from(text.as_str()), at);

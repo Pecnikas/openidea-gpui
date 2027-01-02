@@ -179,7 +179,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
             }
         }
         ["gradle", task] => {
-            let is_build = |d: &&Path| d.join("settings.gradle").exists() || d.join("settings.gradle.kts").exists();
+            let is_build = |d: &&Path| crate::lang::jvm::build::is_gradle_root(d);
             let build = file.ancestors().skip(1).take_while(|d| d.starts_with(project)).find(is_build).unwrap_or(dir);
             let module = dir.strip_prefix(build).ok()?;
             let module: String = module.components().map(|c| format!(":{}", c.as_os_str().to_string_lossy())).collect();
@@ -233,7 +233,7 @@ pub fn gradle_project(file: &Path, text: &str, offset: usize) -> Option<PathBuf>
         .filter_map(|found| found.get(1))
         .find(|name| (list.start() + name.start()..=list.start() + name.end()).contains(&offset))?;
     let inside = name.as_str().trim_start_matches(':').replace(':', "/");
-    let is_build = |d: &&Path| d.join("settings.gradle").exists() || d.join("settings.gradle.kts").exists();
+    let is_build = |d: &&Path| crate::lang::jvm::build::is_gradle_root(d);
     let folder = file.ancestors().skip(1).find(is_build)?.join(inside);
     let scripts = ["build.gradle.kts", "build.gradle"].map(|script| folder.join(script));
     scripts.into_iter().find(|script| script.is_file()).or_else(|| folder.is_dir().then_some(folder))

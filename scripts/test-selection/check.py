@@ -64,6 +64,8 @@ def problems(workspace, rules, tracked, read):
 
     def missing(crate, files, target=None):
         for file in files:
+            if planner.matches(file, rules["everything"]["paths"]):
+                continue
             if plan_for(file).everything:
                 return f"and inputs.toml does not know {file}"
             if not plan_for(file).has(crate, target):
@@ -104,7 +106,7 @@ def problems(workspace, rules, tracked, read):
                 wrong.append(f"[[computed]] {rule['file']}: nothing matches {glob}")
             elif why := missing(crate, files, rule.get("target")):
                 wrong.append(f"{rule['file']} reads {glob}, {why}")
-    for rule in [*rules["input"], rules["nothing"]]:
+    for rule in [*rules["input"], rules["nothing"], rules["everything"]]:
         for glob in rule["paths"]:
             if not any(planner.matches(f, [glob]) for f in tracked):
                 wrong.append(f"inputs.toml: nothing matches {glob}")

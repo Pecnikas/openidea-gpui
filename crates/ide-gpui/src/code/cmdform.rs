@@ -161,7 +161,7 @@ async fn answer(
         }
         // A folder is typed, from the project's root.
         FormFieldType::File { file_type, .. } if file_type & REGULAR == 0 => {
-            let root = cx.update(|cx| backend.call(cx, |host, w| async move { Ok(host.project(&w)?.root.clone()) }));
+            let root = cx.update(|cx| backend.call(cx, |host, w| async move { host.project_root(&w) }));
             let root = root.await?;
             let shown = given.as_deref().map(|uri| shown_path(&root, uri));
             Ok(text(field, shown, window, cx).await?.map(|typed| uri(&root, &typed)))
@@ -173,7 +173,7 @@ async fn answer(
             };
             let files = cx.update(|cx| {
                 backend.call(cx, move |host, w| async move {
-                    let root = host.project(&w)?.root.clone();
+                    let root = host.project_root(&w)?;
                     let files = ops::nav::scope_files(&host, &w, pattern, MAX_FILES).await?;
                     Ok((root, files.paths.into_iter().map(|p| p.0).collect::<Vec<PathBuf>>()))
                 })

@@ -1,4 +1,4 @@
-//! TypeScript in the native app against a real vtsls on `fixtures/ts-app` and `fixtures/ts-monorepo`.
+//! TypeScript in the app against a real vtsls on `fixtures/ts-app` and `fixtures/ts-monorepo`.
 //! Runs on request (`-- --ignored`) with `vtsls` on PATH (`npm i -g @vtsls/language-server typescript`, the versions in
 //! `.github/tool-versions.env`); without it the tests fail.
 

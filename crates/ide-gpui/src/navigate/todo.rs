@@ -1,4 +1,4 @@
-//! The TODO tool window (`features/todo`): the TODO, FIXME, HACK and XXX comments of the project or of the current file,
+//! The TODO tool window: the TODO, FIXME, HACK and XXX comments of the project or of the current file,
 //! grouped by file. The list comes from the project search with a keyword regexp; a match counts when it stands in a comment.
 
 use crate::backend::{Backend, BackendEvent};
@@ -952,7 +952,7 @@ impl Render for TodoPanel {
                     })),
             );
         let menus = [self.options_menu(cx), self.row_menu(cx)];
-        let root = self.backend.host.project(&self.backend.window).ok().map(|p| p.root.clone());
+        let root = self.backend.host.project_root(&self.backend.window).ok();
         let dirs = if self.by_directory { by_directory(files) } else { vec![(None, files)] };
         let deeper = if self.by_directory { px(16.) } else { px(0.) };
         let mut rows = Vec::new();

@@ -242,7 +242,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         });
         on!(rust, crate::lang::json::jsonstructs::PasteJsonAsStructs, |this, window, cx| {
             if let Some(view) = this.active_editor(cx) {
-                let lang = crate::lang::rust::jsonrust::Rust::for_file(&view.read(cx).path);
+                let lang = ide_codegen::jsonrust::Rust::for_file(&view.read(cx).path);
                 crate::lang::json::jsonstructs::open(this, view, Box::new(lang), window, cx);
             }
         });
