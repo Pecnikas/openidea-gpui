@@ -28,3 +28,5 @@ The scripts need bash 4.4 or later (macOS has 3.2: `brew install bash`), Docker,
 - The tests at once follow the machine's CPUs and memory; `TESTENV_THREADS` sets another number.
 - An image is built once. `jvm` takes up to an hour the first time, most of it waiting for Maven Central, which
   answers 429 (Too Many Requests) to an address that downloads a lot.
+- After a change in `testenv/install` run `docker rmi testenv:<suite>`: the next run builds the image anew. `run.sh`
+  only looks whether there is one.
