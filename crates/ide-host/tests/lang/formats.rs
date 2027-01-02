@@ -692,9 +692,9 @@ async fn spring_boot_explains_its_keys_from_the_jars_that_are_here() {
     jar.start_file("META-INF/spring-configuration-metadata.json", zip::write::SimpleFileOptions::default()).unwrap();
     std::io::Write::write_all(&mut jar, metadata.as_bytes()).unwrap();
     jar.finish().unwrap();
-    let setting = serde_json::json!(repository.to_string_lossy());
+    let setting = serde_json::json!(repository.to_string_lossy()).to_string();
     let scope = ide_workspace::settings::SettingsScope::Global;
-    f.host.global_settings.set(scope, "languages.java.maven.localRepository", setting).unwrap();
+    ops::project::settings_set(&f.host, "main", scope, "languages.java.maven.localRepository".into(), setting).unwrap();
 
     let yaml = f.show("src/main/resources/application.yml").await;
     f.problems("src/main/resources/application.yml", &["Incorrect type. Expected \"integer\"."]).await;

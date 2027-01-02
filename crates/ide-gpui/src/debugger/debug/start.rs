@@ -223,14 +223,14 @@ impl Debugger {
             return run.update(cx, |r, cx| r.debug_after_steps(rerun, done, cx));
         }
         let asks_first = check
-            && config.kind != "xcode"
+            && !matches!(config.kind.as_str(), "xcode" | "xcode-test")
             && matches!(config.debug_adapter.as_deref(), Some("codelldb" | "lldb-dap" | "gdb"));
         if let Some(device) = self.device.take() {
             crate::exec::run::devices::on_device(&mut config, &device, true);
         } else if let Some(chosen) = run.read(cx).chosen_device(&config).filter(|_| !asks_first) {
             return self.start_on_device(rerun, chosen, run, cx);
         }
-        if config.kind == "xcode" {
+        if config.kind == "xcode" || config.kind == "xcode-test" && config.debug_adapter.is_some() {
             return self.start_xcode(config, root, run, cx);
         }
         if crate::lang::dotnet::dotnettests::is_test_run(&config)

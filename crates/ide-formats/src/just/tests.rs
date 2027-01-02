@@ -7,11 +7,23 @@ fn project(files: &[(&str, &str)]) -> HashMap<PathBuf, String> {
     files.iter().map(|(name, text)| (Path::new("/p").join(name), (*text).to_owned())).collect()
 }
 
+fn with_disk<T>(files: &HashMap<PathBuf, String>, ask: impl FnOnce(&Disk<'_>) -> T) -> T {
+    let list = |folder: &Path| {
+        let inside = files.keys().filter_map(|p| p.strip_prefix(folder).ok());
+        let names = inside.filter_map(|p| {
+            let name = p.components().next()?.as_os_str().to_string_lossy().into_owned();
+            Some(if p.components().count() > 1 { name + "/" } else { name })
+        });
+        names.collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+    };
+    ask(&Disk { read: &|p| files.get(p).cloned(), list: &list })
+}
+
 fn problems_in(files: &[(&str, &str)]) -> Vec<String> {
     let all = project(files);
     let path = Path::new("/p").join(files[0].0);
     let text = files[0].1;
-    let found = check(&path, text, Some(Path::new("/p")), &|p| all.get(p).cloned());
+    let found = with_disk(&all, |disk| check(&path, text, Some(Path::new("/p")), disk));
     let line = |at: usize| text[..at].matches('\n').count() + 1;
     found.into_iter().map(|p| format!("{} `{}`: {}", line(p.span.start), &text[p.span], p.message)).collect()
 }
@@ -218,7 +230,7 @@ fn follow(files: &[(&str, &str)]) -> Vec<String> {
     let path = Path::new("/p").join(files[0].0);
     let (text, at) = marked(files[0].1);
     all.insert(path.clone(), text.clone());
-    let found = definitions(&path, &text, at, Some(Path::new("/p")), &|p| all.get(p).cloned());
+    let found = with_disk(&all, |disk| definitions(&path, &text, at, Some(Path::new("/p")), disk));
     let place = |d: Definition| {
         let line = d.text[..d.span.start].matches('\n').count() + 1;
         format!("{}:{line}:{}", d.path.strip_prefix("/p").unwrap().display(), &d.text[d.span])
@@ -249,7 +261,7 @@ fn offered(files: &[(&str, &str)]) -> Vec<String> {
     let all = project(files);
     let path = Path::new("/p").join(files[0].0);
     let (text, at) = marked(files[0].1);
-    let found = complete(&path, &text, at, Some(Path::new("/p")), &|p| all.get(p).cloned());
+    let found = with_disk(&all, |disk| complete(&path, &text, at, Some(Path::new("/p")), disk));
     found.into_iter().map(|i| i.label).collect()
 }
 
@@ -279,10 +291,27 @@ fn completion_offers_what_fits_the_place() {
 }
 
 #[test]
+fn the_files_of_a_pattern_are_a_part_of_the_justfile() {
+    let others =
+        [("just/b.just", "b:\n"), ("just/a.just", "a:\n"), ("just/c.txt", "c:\n"), ("just/deep/d.just", "d:\n")];
+    let with = |first| [&[("justfile", first)], &others[..]].concat();
+    assert_eq!(offered(&with("import glob 'just/*.just'\nx: ¦\n")), ["a", "b"]);
+    assert_eq!(offered(&with("import glob './j*/**/[bd].just'\nx: ¦\n")), ["b", "d"]);
+    assert_eq!(problems_in(&with("import glob 'just/?.just'\nx: a b\n")), [""; 0]);
+    assert_eq!(problems_in(&with("import glob 'just/*.just'\nx: d\n")).len(), 1, "every file is known");
+    assert_eq!(problems_in(&with("import glob 'other/*.just'\nx: d\n")), [""; 0], "the names may be in one to come");
+    assert_eq!(follow(&with("import glob 'just/*.just'\nx: b¦\n")), ["just/b.just:1:b"]);
+    assert_eq!(follow(&with("import glob 'just/*.ju¦st'\n")).len(), 2);
+    let part = [("just/a.just", "a: b¦\n"), ("justfile", "import glob 'just/*'\n"), ("just/b.just", "b:\n")];
+    assert_eq!(follow(&part), ["just/b.just:1:b"], "from one of the files to another");
+}
+
+#[test]
 fn hover_shows_the_header_and_its_comment() {
     let about = |text: &str| {
         let (text, at) = marked(text);
-        hover(Path::new("/p/justfile"), &text, at, None, &|_| None).map(|(_, about)| about)
+        with_disk(&HashMap::new(), |disk| hover(Path::new("/p/justfile"), &text, at, None, disk))
+            .map(|(_, about)| about)
     };
     let recipe = "```just\nbuild target='all': lint\n```\n\nBuilds it.";
     let recipe = recipe.replace(": lint", "");

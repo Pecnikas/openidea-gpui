@@ -25,6 +25,9 @@ use crate::shell::workspace::{
     SaveAll, SplitRight,
 };
 use crate::ui::chooser::{QuickClose, QuickDown, QuickUp};
+use crate::vcs::difftab::{
+    AcceptLeftSide, FocusOppositePane, JumpToSource, NextFile, PreviousFile, ShowDiffOptions, StageSelectedLines,
+};
 use gpui_kit::component::input::{
     self, GoToDefinition, MoveToEnd, MoveToStart, SelectToEnd, SelectToStart, ShowCompletions, ToggleCodeActions,
 };
@@ -38,6 +41,9 @@ pub const OVERLOADS: &str = "ParameterOverloads > Input && mode == editor";
 pub const WS: &str = "Workspace && !Modal";
 /// What a dialog leaves on: Close Tab closes it, the others are about the window or the app.
 const ALWAYS: &str = "Workspace";
+/// The diff viewer, and an editor in it, whose own keys would come first.
+const DIFF: Option<&str> = Some("DiffTab");
+const DIFF_EDITOR: Option<&str> = Some("DiffTab > Input && mode == editor");
 const MARKDOWN: &str = "MarkdownEditor > Input && mode == editor";
 const HTTP: &str = "HttpEditor > Input && mode == editor";
 
@@ -554,8 +560,20 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-shift-k", GitPush, ws),
         KeyBinding::new("cmd-k", GitCommit, ws),
         KeyBinding::new("cmd-alt-k", GitCommitAndPush, ws),
+        // In a diff F7 goes to the next difference, also while a debugger is stopped: elsewhere it is Step Into.
+        KeyBinding::new("f7", crate::vcs::difftab::NextChange, Some("DiffTab")),
+        KeyBinding::new("shift-f7", crate::vcs::difftab::PreviousChange, Some("DiffTab")),
         KeyBinding::new("ctrl-alt-shift-down", crate::vcs::difftab::NextChange, Some("DiffTab")),
         KeyBinding::new("ctrl-alt-shift-up", crate::vcs::difftab::PreviousChange, Some("DiffTab")),
+        KeyBinding::new(if MAC { "ctrl-shift-right" } else { "alt-shift-right" }, NextFile, DIFF),
+        KeyBinding::new(if MAC { "ctrl-shift-left" } else { "alt-shift-left" }, PreviousFile, DIFF),
+        KeyBinding::new(if MAC { "ctrl-shift-right" } else { "alt-shift-right" }, NextFile, DIFF_EDITOR),
+        KeyBinding::new(if MAC { "ctrl-shift-left" } else { "alt-shift-left" }, PreviousFile, DIFF_EDITOR),
+        KeyBinding::new("f4", JumpToSource, DIFF),
+        KeyBinding::new(if MAC { "ctrl-cmd-right" } else { "ctrl-alt-r" }, AcceptLeftSide, DIFF),
+        KeyBinding::new("ctrl-shift-tab", FocusOppositePane, DIFF),
+        KeyBinding::new(if MAC { "cmd-shift-d" } else { "ctrl-shift-d" }, ShowDiffOptions, DIFF),
+        KeyBinding::new(if MAC { "cmd-shift-d" } else { "ctrl-shift-d" }, ShowDiffOptions, DIFF_EDITOR),
         KeyBinding::new("f7", crate::vcs::difftab::NextChange, Some("MergeEditor")),
         KeyBinding::new("shift-f7", crate::vcs::difftab::PreviousChange, Some("MergeEditor")),
         KeyBinding::new("cmd-enter", crate::vcs::git::ApplyMerge, Some("MergeEditor")),
@@ -1289,6 +1307,16 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<GitPull>("Version Control", "vcs.update", "Update Project\u{2026}"),
         a::<GitPush>("Version Control", "vcs.push", "Push\u{2026}"),
         a::<RecentChanges>("Version Control", "localHistory.recentChanges", "Recent Changes"),
+        a::<crate::vcs::difftab::NextChange>("Version Control", "diff.nextDifference", "Next Difference"),
+        a::<crate::vcs::difftab::PreviousChange>("Version Control", "diff.prevDifference", "Previous Difference"),
+        a::<NextFile>("Version Control", "diff.nextFile", "Compare Next File"),
+        a::<PreviousFile>("Version Control", "diff.prevFile", "Compare Previous File"),
+        a::<JumpToSource>("Version Control", "diff.jumpToSource", "Jump to Source"),
+        a::<AcceptLeftSide>("Version Control", "diff.applyLeftSide", "Accept Left Side"),
+        a::<FocusOppositePane>("Version Control", "diff.focusOppositePane", "Focus Opposite Diff Pane"),
+        a::<ShowDiffOptions>("Version Control", "diff.showSettings", "Diff Options"),
+        a::<StageSelectedLines>("Version Control", "diff.stageSelectedLines", "Stage Selected Lines"),
+        a::<crate::vcs::difftab::CommentAtCaret>("Version Control", "diff.addComment", "Add Comment at Caret"),
         a::<crate::ai::agent::ExportConversation>(
             "Tools",
             "agents.exportMarkdown",

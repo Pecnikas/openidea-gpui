@@ -464,10 +464,13 @@ index_pause always
 index_status always
 inspect_code trusted
 inspect_fix trusted
+ios_outdated trusted
 ios_simulator_boot trusted
 ios_simulator_open_app trusted
 ios_simulator_shutdown trusted
 ios_simulators trusted
+ios_test_attachments trusted
+ios_tools always
 java_build_workspace trusted
 java_debug_adapter trusted
 java_debug_server trusted

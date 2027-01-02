@@ -1,6 +1,6 @@
 ---
 title: "Swift"
-description: "Swift code intelligence with sourcekit-lsp for SwiftPM and Xcode projects, formatting, SwiftLint, single-file runs and debugging with lldb-dap."
+description: "Swift code intelligence with sourcekit-lsp for SwiftPM and Xcode projects, formatting, SwiftLint, tests, fastlane, CocoaPods and Swift packages, and debugging with lldb-dap."
 ---
 
 OpenIDEA supports Swift through [sourcekit-lsp](https://github.com/swiftlang/sourcekit-lsp), the language server that ships with the Swift toolchain. Highlighting, folding and the outline work without any setup. Completion, navigation, diagnostics, refactorings and formatting come from sourcekit-lsp. For the other languages, see the [support matrix](/en/languages/index).
@@ -91,7 +91,19 @@ In a project with a `Podfile`, the schemes of the `.xcodeproj` build through the
 
 - **Pod Install** runs `pod install`; **Pod Update** runs `pod update`.
 
-Both run in the **Run** tool window in the folder of the `Podfile`, with the `pod` on your `PATH`; the IDE does not install CocoaPods. When the run succeeds, run configurations are detected again, and a `buildServer.json` that xcode-build-server generated for the project is generated again for the workspace. When `Pods/Manifest.lock` is missing or differs from `Podfile.lock` as the project opens, the IDE offers **Pod Install**.
+Both run in the **Run** tool window in the folder of the `Podfile`, with the `pod` on your `PATH`, or through `bundle exec` when the `Gemfile` names `cocoapods`; the IDE does not install CocoaPods. When the run succeeds, run configurations are detected again, and a `buildServer.json` that xcode-build-server generated for the project is generated again for the workspace. When `Pods/Manifest.lock` is missing or differs from `Podfile.lock` as the project opens, the IDE offers **Pod Install**.
+
+### iOS Tools window
+
+**View › Tool Windows › iOS Tools** lists what the project's files say about three tools, in one tree. Nothing is run to show it, so it works in Restricted Mode too; the commands need a trusted project and run in the **Run** tool window.
+
+- **fastlane**: the lanes of `fastlane/Fastfile` and of the files it imports with `import`, by platform, with the first line of their `desc`. Private lanes are listed on their own, as the command line cannot run them. **Enter** or a double click runs a lane; **Run with Options…** asks for its options, filled in with the names the lane reads (`options[:build]`, or the keyword parameters of its block).
+- **CocoaPods**: the pods of the `Podfile` with the locked version, the requirement, and below each pod the ones it needs. When `Pods/Manifest.lock` differs from `Podfile.lock`, the row says **needs pod install**. The commands are **Pod Install**, **Pod Update** (all, or one pod), **Check for Updates** (`pod outdated`), **Update Spec Repositories** and **Deintegrate CocoaPods…**, which asks first.
+- **Swift Packages**: the packages of each `Package.swift` and Xcode project with the version or branch in `Package.resolved`, the requirement, and below each package the ones it needs. For a `Package.swift` the commands are **Resolve**, **Update** (all, or one package), **Check for Updates** (`swift package update --dry-run`) and **Reset Swift Packages…**, which asks first. An Xcode project can only be resolved (`xcodebuild -resolvePackageDependencies`, on macOS); its packages are changed in Xcode.
+
+fastlane and CocoaPods run through `bundle exec` when the nearest `Gemfile` names them. **F4** opens the file at the lane, pod or package. Files with secrets, such as `fastlane/.env` and `Matchfile`, are not read.
+
+Each public lane is also a **fastlane** run configuration, and has a run icon in the `Fastfile`. In a `Fastfile`, completion offers fastlane's actions, their options and the file's own lanes.
 
 ### Several Xcode versions
 
@@ -139,6 +151,16 @@ Each scheme of a `.xcodeproj` or `.xcworkspace` in the project root gets an **Xc
 
 As in Xcode, the Run console shows the app's output, not the build's. The `xcodebuild` output goes to a build log that the console links after the build (`Build log: …`); a failed build also prints its error lines there. Errors and warnings reach **Problems** either way. The simulator's `Class … is implemented in both` warnings and `simctl`'s `<bundle id>: <pid>` line are left out.
 
+### Tests in Xcode projects
+
+On macOS, classes and methods of XCTest (also of XCUITest) and the tests and suites of Swift Testing have run icons in every file that a test target of the project compiles. An icon runs `xcodebuild test -only-testing:<target>/<class>/<method>` with the scheme that tests the target; when only a test plan other than the scheme's default one has it, with `-testPlan` too. The results tree, its failures and **Rerun Failed Tests** work as for the **Test \<scheme>** configurations.
+
+- **Debug** on the icon builds the tests, holds their process as soon as it appears, and attaches lldb-dap before a test runs. The tests run one at a time. It needs a target whose `project.pbxproj` says which app its tests run in (`TEST_HOST`), as Xcode's templates do.
+- **Quick**: the specs of a file that imports Quick have icons too, for the class, each `describe` and `context`, and each `it`. Examples with a computed name, or pending ones (`xdescribe`, `xcontext`, `pending`), have none.
+- **Screenshots and other attachments** of a run are exported from the result bundle, and linked in the output of their test. They are kept until the next run of Xcode tests.
+- **Failures of UI tests** have a line that says what to do about them: no element matched, several did, the element cannot be tapped, the app was not idle or not running.
+- **Live templates** for tests: `xctest`, `xctestm`, `uitest`, `uitap`, `uiwait`, `uishot`, `sttest`, `stargs`, `expect` and others, in the **Swift** group of **Settings › Editor › Live Templates**.
+
 ### Coverage of Xcode tests
 
 **Run › Run with Coverage** on an Xcode test configuration runs `xcodebuild test -enableCodeCoverage YES` and reads the result bundle with `xcrun xccov`. The [Coverage](/en/guide/coverage) tool window and the editor gutter show the app and framework sources of the project; files that only test targets (`.xctest` bundles) compile and files outside the project, such as the SDK and DerivedData, are left out. Covered lines with a region that never ran (an `if` whose `else` was skipped) are marked partial.
@@ -171,6 +193,7 @@ To debug another Swift executable, add a **Program** configuration with **Execut
 ## Limitations
 
 - `swift test` runs cannot be debugged yet.
+- Debug of a test in an Xcode project attaches to the process of the tests. Breakpoints in the app that a UI test drives are not hit: that is another process.
 - Xcode projects need a `buildServer.json` that you generate yourself (see [Xcode projects](#xcode-projects)).
 - **Expand Macro** does nothing: sourcekit-lsp shows the expansion in a new document, which the IDE does not open yet.
 - There is no SwiftUI Preview, Interface Builder, asset catalog editor or simulator integration. Use Xcode for those.

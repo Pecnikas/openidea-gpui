@@ -11,3 +11,4 @@ mod unity;
 mod xcode_e2e;
 mod xcode_mac;
 mod xcode_mac_e2e;
+mod xcode_tests;

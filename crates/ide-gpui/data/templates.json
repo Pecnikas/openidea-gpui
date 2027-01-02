@@ -4170,6 +4170,246 @@
    ]
   },
   {
+   "abbrev": "view",
+   "description": "SwiftUI view",
+   "body": "struct $NAME$: View {\n\tvar body: some View {\n\t\t$END$\n\t}\n}",
+   "id": "swift.view",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "preview",
+   "description": "SwiftUI preview",
+   "body": "#Preview {\n\t$END$\n}",
+   "id": "swift.preview",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "state",
+   "description": "@State property",
+   "body": "@State private var $NAME$ = $END$",
+   "id": "swift.state",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "observable",
+   "description": "@Observable class",
+   "body": "@Observable\nfinal class $NAME$ {\n\t$END$\n}",
+   "id": "swift.observable",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "iflet",
+   "description": "if let",
+   "body": "if let $NAME$ {\n\t$END$\n}",
+   "id": "swift.iflet",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "guardlet",
+   "description": "guard let",
+   "body": "guard let $NAME$ else { return$END$ }",
+   "id": "swift.guardlet",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "xctest",
+   "description": "XCTest class",
+   "body": "import XCTest\n\nfinal class $NAME$Tests: XCTestCase {\n\tfunc test$CASE$() throws {\n\t\t$END$\n\t}\n}",
+   "id": "swift.xctest",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "xctestm",
+   "description": "XCTest method",
+   "body": "func test$CASE$() throws {\n\t$END$\n}",
+   "id": "swift.xctestm",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "xcasync",
+   "description": "XCTest method with async",
+   "body": "func test$CASE$() async throws {\n\t$END$\n}",
+   "id": "swift.xcasync",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "xcperf",
+   "description": "XCTest performance test",
+   "body": "func testPerformanceOf$CASE$() {\n\tmeasure {\n\t\t$END$\n\t}\n}",
+   "id": "swift.xcperf",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "xcexpect",
+   "description": "XCTest expectation",
+   "body": "let $NAME$ = expectation(description: \"$DESCRIPTION$\")\n$END$\nwait(for: [$NAME$], timeout: 5)",
+   "id": "swift.xcexpect",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "uitest",
+   "description": "XCUITest class",
+   "body": "import XCTest\n\nfinal class $NAME$UITests: XCTestCase {\n\tprivate let app = XCUIApplication()\n\n\toverride func setUpWithError() throws {\n\t\tcontinueAfterFailure = false\n\t\tapp.launch()\n\t}\n\n\tfunc test$CASE$() throws {\n\t\t$END$\n\t}\n}",
+   "id": "swift.uitest",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "uitap",
+   "description": "Tap an element",
+   "body": "app.buttons[\"$ID$\"].tap()$END$",
+   "id": "swift.uitap",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "uitype",
+   "description": "Type into a text field",
+   "body": "let $NAME$ = app.textFields[\"$ID$\"]\n$NAME$.tap()\n$NAME$.typeText(\"$TEXT$\")$END$",
+   "id": "swift.uitype",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "uiwait",
+   "description": "Wait for an element",
+   "body": "XCTAssertTrue(app.staticTexts[\"$ID$\"].waitForExistence(timeout: 5))$END$",
+   "id": "swift.uiwait",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "uishot",
+   "description": "Attach a screenshot",
+   "body": "let screenshot = XCTAttachment(screenshot: app.screenshot())\nscreenshot.name = \"$NAME$\"\nscreenshot.lifetime = .keepAlways\nadd(screenshot)$END$",
+   "id": "swift.uishot",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "aid",
+   "description": "Accessibility identifier",
+   "body": ".accessibilityIdentifier(\"$ID$\")$END$",
+   "id": "swift.aid",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "sttest",
+   "description": "Swift Testing test",
+   "body": "@Test func $NAME$() async throws {\n\t$END$\n}",
+   "id": "swift.sttest",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "stargs",
+   "description": "Swift Testing test with arguments",
+   "body": "@Test(arguments: [$VALUES$])\nfunc $NAME$($PARAMETER$: $TYPE$) async throws {\n\t$END$\n}",
+   "id": "swift.stargs",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "stsuite",
+   "description": "Swift Testing suite",
+   "body": "import Testing\n\n@Suite struct $NAME$Tests {\n\t@Test func $CASE$() async throws {\n\t\t$END$\n\t}\n}",
+   "id": "swift.stsuite",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "expect",
+   "description": "#expect",
+   "body": "#expect($CONDITION$)$END$",
+   "id": "swift.expect",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "require",
+   "description": "try #require",
+   "body": "let $NAME$ = try #require($VALUE$)$END$",
+   "id": "swift.require",
+   "group": "Swift",
+   "contexts": [
+    "swift"
+   ]
+  },
+  {
+   "abbrev": "lane",
+   "description": "fastlane lane",
+   "body": "desc \"$DESCRIPTION$\"\nlane :$NAME$ do |options|\n\t$END$\nend",
+   "id": "fastlane.lane",
+   "group": "fastlane",
+   "contexts": [
+    "ruby"
+   ]
+  },
+  {
+   "abbrev": "plane",
+   "description": "fastlane private lane",
+   "body": "private_lane :$NAME$ do |options|\n\t$END$\nend",
+   "id": "fastlane.plane",
+   "group": "fastlane",
+   "contexts": [
+    "ruby"
+   ]
+  },
+  {
    "abbrev": "gtr",
    "description": "GET request",
    "body": "GET http://$HOST$/$PATH$\nAccept: application/json\n\n###\n$END$",

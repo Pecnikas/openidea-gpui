@@ -4,6 +4,7 @@
 mod android;
 mod cargo;
 mod dotnet;
+mod fastlane;
 mod jvm;
 mod native;
 mod ruby;
@@ -18,6 +19,7 @@ use cargo::{CARGO, feature_list};
 pub use cargo::{NEXTEST_CONFIG, cargo_errors, nextest_profiles};
 use dotnet::DOTNET;
 pub use dotnet::{dotnet_program_args, dotnet_resolved};
+use fastlane::FASTLANE;
 use jvm::{APPLICATION, GRADLE, JAR, JUNIT, MAVEN};
 use native::{CC, CMAKE_APPLICATION, KOTLIN_FILE, RUSTC, build_step, step_lines};
 pub use native::{
@@ -377,7 +379,7 @@ static UNITY_CONSOLE: Type = Type {
     from: |_| Some(Params::new()),
 };
 
-pub static TYPES: [&Type; 34 + cfg!(target_os = "macos") as usize] = [
+pub static TYPES: [&Type; 35 + cfg!(target_os = "macos") as usize] = [
     #[cfg(target_os = "macos")]
     &XCODE,
     &SHELL,
@@ -409,6 +411,7 @@ pub static TYPES: [&Type; 34 + cfg!(target_os = "macos") as usize] = [
     &MESON_APPLICATION,
     &MAKE,
     &JUST,
+    &FASTLANE,
     &REMOTE_DEBUG,
     &CORE_DUMP,
     &NODE_ATTACH,

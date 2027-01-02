@@ -1420,6 +1420,15 @@ fn a_project_at_a_path_that_only_the_other_machine_has(cx: &mut TestAppContext) 
     assert_eq!(offered(&rig.cx), ["Install package requests"]);
     rig.cx.simulate_keystrokes("escape");
 
+    // The iOS Tools window reads the files over there.
+    std::fs::write(here.join("Podfile"), "target 'App' do\n  pod 'Net', '~> 5.8'\nend\n").unwrap();
+    let ios = rig.ws.read_with(&rig.cx, |w, _| w.ios_tools());
+    rig.cx.update(|_, cx| {
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::IosTools, cx));
+        ios.update(cx, |t, cx| t.reload(cx));
+    });
+    rig.until("the pods", |cx| ios.read_with(cx, |t, _| t.visible_rows().iter().any(|r| r == "  Net | ~> 5.8")));
+
     // Unsaved text is kept with the permissions of the file over there.
     let script = here.join("run.sh");
     std::fs::write(&script, "echo\n").unwrap();
