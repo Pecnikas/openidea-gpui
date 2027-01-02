@@ -2,6 +2,7 @@
 
 use crate::common;
 
+use ide_core::error::ErrorKind;
 use ide_core::{Diagnostic, DocId, IdeEvent, Pos, RequestId};
 use ide_host::Host;
 use ide_host::formats::FormatsState;
@@ -271,6 +272,82 @@ async fn names_of_a_file_are_found_and_renamed() {
     let renamed = ops::lsp::lsp_rename(&f.host, "main", RequestId::next(), doc, at, "stage".into()).await.unwrap();
     let ide_core::FileEdit::Edit { edits, .. } = &renamed.edit.files[0] else { panic!("{renamed:?}") };
     assert_eq!(edits.len(), 2);
+}
+
+const STAGED: &str = "FROM alpine AS build\nFROM b\nCOPY --from=build /x /y\n";
+const BUILT: &str = "services:\n  app:\n    build:\n      context: .\n      target: build\n";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stage_is_renamed_with_the_compose_files_or_not_at_all() {
+    let f = Fixture::new(&[("Dockerfile", STAGED), ("compose.yaml", BUILT)]);
+    let project = f.host.project("main").unwrap();
+    assert!(project.index.wait_idle(Duration::from_secs(20)));
+    let doc = f.show("Dockerfile").await;
+    let rename = async |name: &str| {
+        ops::lsp::lsp_rename(&f.host, "main", RequestId::next(), doc, Pos::new(0, 16), name.into()).await
+    };
+    let refused = rename("not one").await.unwrap_err();
+    assert_eq!((refused.kind, refused.message.as_str()), (ErrorKind::InvalidInput, "\"not one\" can't be a name here"));
+    assert!(rename("build").await.unwrap().edit.files.is_empty());
+
+    let request = RequestId::next();
+    f.host.cancel_request(request);
+    let at = Pos::new(0, 16);
+    let cancelled = ops::lsp::lsp_rename(&f.host, "main", request, doc, at, "stage".into()).await;
+    assert_eq!(cancelled.unwrap_err().kind, ErrorKind::Cancelled);
+
+    let renamed = rename("stage").await.unwrap();
+    ops::lsp::apply_workspace_edit(&f.host, "main", renamed.edit).await.unwrap();
+    let text = |name: &str| project.text_of(&f.root.join(name)).unwrap();
+    assert_eq!(text("Dockerfile"), STAGED.replace("build", "stage"));
+    assert_eq!(text("compose.yaml"), BUILT.replace("target: build", "target: stage"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rename_that_takes_too_long_changes_nothing() {
+    // So many that they are not read at once.
+    let names: Vec<String> = (0..500).map(|n| format!("{n}/compose.yaml")).collect();
+    let others = names.iter().map(|name| (name.as_str(), BUILT));
+    let f = Fixture::new(&others.chain([("Dockerfile", STAGED), ("compose.yaml", BUILT)]).collect::<Vec<_>>());
+    let project = f.host.project("main").unwrap();
+    assert!(project.index.wait_idle(Duration::from_secs(20)));
+    let doc = f.show("Dockerfile").await;
+    project.formats.set_search_wait(Duration::ZERO);
+    let renamed = ops::lsp::lsp_rename(&f.host, "main", RequestId::next(), doc, Pos::new(0, 16), "stage".into()).await;
+    assert_eq!(renamed.unwrap_err().kind, ErrorKind::TimedOut);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rename_of_what_changed_since_is_refused() {
+    let f = Fixture::new(&[("Dockerfile", STAGED), ("compose.yaml", BUILT)]);
+    let project = f.host.project("main").unwrap();
+    assert!(project.index.wait_idle(Duration::from_secs(20)));
+    let doc = f.show("Dockerfile").await;
+    let at = Pos::new(0, 16);
+    let rename = async || {
+        let name = "stage".to_owned();
+        ops::lsp::lsp_rename(&f.host, "main", RequestId::next(), doc, at, name).await.unwrap().edit
+    };
+    let apply = async |edit| ops::lsp::apply_workspace_edit(&f.host, "main", edit).await.unwrap_err().kind;
+    let other = format!("# One more line\n{BUILT}");
+
+    // On disk, in a file nobody opened.
+    let found = rename().await;
+    std::fs::write(f.root.join("compose.yaml"), &other).unwrap();
+    assert_eq!(apply(found).await, ErrorKind::OutOfSync);
+    assert_eq!(std::fs::read_to_string(f.root.join("compose.yaml")).unwrap(), other);
+
+    // In the editor the rename was asked from.
+    let version = project.documents.version(doc).unwrap();
+    let found = rename().await;
+    let changed = format!("FROM alpine AS other\n{STAGED}");
+    edit(&project, doc, &changed);
+    assert_eq!(apply(found).await, ErrorKind::OutOfSync);
+    assert_eq!(project.documents.text_snapshot(doc).unwrap().text, changed);
+
+    // Between the request and the answer.
+    let late = project.formats.renamed(doc, at, version, "stage").await;
+    assert_eq!(late.unwrap_err().kind, ErrorKind::OutOfSync);
 }
 
 #[tokio::test(flavor = "multi_thread")]

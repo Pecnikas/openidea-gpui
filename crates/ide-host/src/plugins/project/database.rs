@@ -119,10 +119,12 @@ impl PluginApi {
         if !projects.iter().any(|p| p.root == root) {
             projects.push(OwnedProject { root: root.into(), sources: Default::default() });
         }
-        let project = projects.iter_mut().find(|p| p.root == root).unwrap();
+        let project = projects.iter_mut().find(|p| p.root == root).expect("pushed above when missing");
         if project.sources.insert(id.into()) {
-            std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| HostError::Failed(e.to_string()))?;
-            ide_vfs::write_atomic(&file, &serde_json::to_vec(&projects).unwrap()).map_err(error)?;
+            std::fs::create_dir_all(file.parent().expect("joined with a file name"))
+                .map_err(|e| HostError::Failed(e.to_string()))?;
+            let bytes = serde_json::to_vec(&projects).map_err(|e| HostError::Failed(e.to_string()))?;
+            ide_vfs::write_atomic(&file, &bytes).map_err(error)?;
         }
         Ok(())
     }
