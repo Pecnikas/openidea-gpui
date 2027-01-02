@@ -87,7 +87,7 @@ impl Support for Graphql {
         let targets = |project: &Project| {
             let places = project.definitions(file.path, offset).map(|(_, places)| places).unwrap_or_default();
             let target = |place: super::Place| {
-                let text = project.file(&place.path)?.text.clone();
+                let text = project.file(&place.path)?.text.as_str().into();
                 Some(Target { file: Some((place.path.to_path_buf(), text)), span: place.span })
             };
             places.into_iter().filter_map(target).collect()

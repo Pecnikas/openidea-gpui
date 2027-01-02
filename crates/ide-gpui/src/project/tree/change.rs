@@ -726,6 +726,11 @@ impl Tree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.backend.is_remote() {
+            // The other machine would look for the paths on its own disk.
+            let text = crate::app::locale::text(crate::backend::FILES_HERE).to_string();
+            return self.overlay.update(cx, |o, cx| o.notify(Level::Info, text, cx));
+        }
         if let Some(dir) = dir {
             self.transfer(paths, dir, false, window, cx);
         }
