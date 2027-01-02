@@ -7,11 +7,12 @@
 //! `.envrc` is project code: it runs in trusted projects only, and only once the user
 //! allowed it with `direnv allow`, which the IDE never does for them.
 
+use ide_core::cli_process::{OUTPUT_AFTER_EXIT, PipeReader};
 use ide_core::event::DirenvStatus;
 use ide_core::{CancellationToken, IdeEvent, SharedSink, TaskId};
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::RecvTimeoutError;
@@ -83,11 +84,7 @@ pub(crate) fn export(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| Failure::Failed(format!("cannot start {}: {e}", program.display())))?;
-    let mut stdout = child.stdout.take().expect("piped");
-    let out = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        stdout.read_to_end(&mut buf).map(|_| buf)
-    });
+    let out = PipeReader::start(child.stdout.take().expect("piped"));
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     let stderr = child.stderr.take().expect("piped");
     std::thread::spawn(move || {
@@ -106,7 +103,15 @@ pub(crate) fn export(
         let excess = tail.len().saturating_sub(TAIL_LINES);
         tail.drain(..excess);
     };
+    let mut exited: Option<Instant> = None;
     loop {
+        // What an `.envrc` leaves running in the background keeps the pipe open.
+        if exited.is_some_and(|at| at.elapsed() >= OUTPUT_AFTER_EXIT) {
+            break;
+        }
+        if exited.is_none() && child.try_wait().is_ok_and(|status| status.is_some()) {
+            exited = Some(Instant::now());
+        }
         if cancel.is_cancelled() {
             ide_core::process::kill_tree(&mut child);
             return Err(Failure::Cancelled);
@@ -126,7 +131,7 @@ pub(crate) fn export(
         }
     }
     let status = child.wait().map_err(|e| Failure::Failed(e.to_string()))?;
-    let stdout = out.join().ok().and_then(Result::ok).unwrap_or_default();
+    let stdout = out.finish();
     if tail.iter().any(|l| l.contains("is blocked") || l.contains("is not allowed")) {
         return Err(Failure::Blocked);
     }
@@ -238,6 +243,7 @@ mod tests {
 [ "$1 $2" = "export json" ] || { echo "direnv: unexpected arguments $*" >&2; exit 2; }
 echo "direnv: loading $PWD/.envrc" >&2
 [ -f slow ] && sleep 30
+[ -f daemon ] && sleep 20 &
 [ -f blocked ] && { echo "direnv: error $PWD/.envrc is blocked. Run \`direnv allow\` to approve its content" >&2; exit 1; }
 [ -f stderr ] && cat stderr >&2
 [ -f out.json ] && cat out.json
@@ -287,6 +293,19 @@ exit "$(cat code 2>/dev/null || echo 0)"
             ]
         );
         assert_eq!(lines, [format!("direnv: loading {}/.envrc", root.display()), "direnv: export +NIX_DEV".into()]);
+    }
+
+    /// `watchman`, `gpg-agent` and the like, started by the `.envrc`, inherit both pipes.
+    #[test]
+    fn a_program_the_envrc_leaves_running_is_not_waited_for() {
+        let (_tmp, root, program) = project();
+        std::fs::write(root.join("daemon"), "").unwrap();
+        std::fs::write(root.join("out.json"), r#"{"A":"1"}"#).unwrap();
+        let start = Instant::now();
+        let (result, lines) = run(&program, &root);
+        assert!(start.elapsed() < Duration::from_secs(10), "waited {:?}", start.elapsed());
+        assert_eq!(result.unwrap().len(), 1);
+        assert!(lines.iter().any(|l| l.contains("export +NIX_DEV")), "{lines:?}");
     }
 
     #[test]
