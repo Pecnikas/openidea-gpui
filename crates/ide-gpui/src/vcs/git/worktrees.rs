@@ -91,7 +91,7 @@ impl Git {
         open: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let at = path.clone();
