@@ -1,7 +1,7 @@
-//! Window tabs (web: `WindowGroupTabs`): on macOS project windows share a tabbing identifier, so the system's
-//! Window › Merge All Windows puts several projects into one tabbed window, and a tab can move out again.
-//! Linux window systems have no window tabs; there these items are left out. The Window menu also holds the commands
-//! that switch project windows and hide or maximize tool windows (`workspace/windowing.rs`).
+//! Window tabs: on macOS project windows share a tabbing identifier, so the system's Window › Merge All Windows puts
+//! several projects into one tabbed window, and a tab can move out again. Linux window systems have no window tabs;
+//! there these items are left out. The Window menu also holds the commands that switch project windows and hide or
+//! maximize tool windows (`workspace/windowing.rs`).
 
 use gpui_kit::*;
 

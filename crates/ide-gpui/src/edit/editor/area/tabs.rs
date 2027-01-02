@@ -819,16 +819,17 @@ impl EditorArea {
                             let name =
                                 div().text_color(if action.is_none() { p.fg_subtle } else { p.fg_muted }).child(*label);
                             let keys = hints.get(i).cloned().flatten();
-                            let row = div()
-                                .id(("empty-hint", i))
-                                .debug_selector(move || format!("empty-hint-{i}"))
-                                .flex()
-                                .flex_row()
-                                .gap(px(8.))
-                                .child(name)
-                                .children(
-                                    keys.map(|k| div().font_family(theme::CODE_FONT).text_color(p.fg_strong).child(k)),
-                                );
+                            let row =
+                                div()
+                                    .id(("empty-hint", i))
+                                    .debug_selector(move || format!("empty-hint-{i}"))
+                                    .flex()
+                                    .flex_row()
+                                    .gap(px(8.))
+                                    .child(name)
+                                    .children(keys.map(|k| {
+                                        div().font_family(theme::code_family()).text_color(p.fg_strong).child(k)
+                                    }));
                             Some(match action {
                                 Some(make) => row
                                     .cursor_pointer()

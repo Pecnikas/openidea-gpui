@@ -2,7 +2,6 @@
 //!
 //! Anything that crosses a crate boundary or the IPC boundary lives here, so
 //! feature crates depend on `ide-core` and never on each other's internals.
-//! All IPC-facing types derive `specta::Type`.
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
@@ -14,6 +13,7 @@ mod processes;
 mod project;
 mod toolchains;
 
+pub mod addresses;
 pub mod error;
 pub mod event;
 #[cfg(any(test, feature = "fuzzing"))]
@@ -24,6 +24,7 @@ pub mod memory;
 #[doc(hidden)]
 pub mod needs;
 pub mod platform;
+pub mod redact;
 pub mod task;
 pub mod updates;
 
@@ -44,7 +45,7 @@ pub use ipc::{ipc_bytes, ipc_path};
 #[doc(hidden)]
 pub use processes::script;
 pub use processes::{cli_process, input, locale, output_encoding, output_rate, process, pty};
-pub use project::{project_dir, project_env, project_roots};
+pub use project::{folders, project_dir, project_env, project_roots};
 pub use tokio_util::sync::CancellationToken;
 pub use toolchains::{
     build_jobs, cmake_file_api, container, go, gradle, jar_manifest, java_runtime, maven_config, tool_path,

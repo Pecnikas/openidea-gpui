@@ -343,7 +343,7 @@ impl DocView {
         self.state.update(cx, |s, cx| s.edit_atomic(&[(range, String::new())], &[(at..at, false)], window, cx));
     }
 
-    /// The usages of the symbol at the caret in a chooser that opens the one picked (the web's usages popup).
+    /// The usages of the symbol at the caret in a chooser that opens the one picked.
     pub(super) fn show_usages_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let intel = self.intel.clone();
         let word = self.word(cx);
@@ -434,7 +434,7 @@ impl DocView {
         let (text, offset) = (state.text().clone(), state.cursor());
         let (path, edits) = (self.path.clone(), self.edits);
         let lookup = cx.background_executor().spawn(async move {
-            let found = crate::lang::ruby::rails::targets(&path, &text.to_string(), offset);
+            let found = ide_buildfiles::rails::targets(&path, &text.to_string(), offset);
             let root = path.ancestors().find(|d| d.join("app").is_dir()).map(Path::to_path_buf);
             (path, found, root)
         });
@@ -456,11 +456,11 @@ impl DocView {
 
     fn show_related(
         &mut self,
-        found: Vec<crate::lang::ruby::rails::Target>,
+        found: Vec<ide_buildfiles::rails::Target>,
         root: Option<PathBuf>,
         cx: &mut Context<Self>,
     ) {
-        let pos = |t: &crate::lang::ruby::rails::Target| t.line.map(|line| Pos { line, col: 0 });
+        let pos = |t: &ide_buildfiles::rails::Target| t.line.map(|line| Pos { line, col: 0 });
         match found.as_slice() {
             [] => self.say(Level::Info, "No related symbols found".into(), cx),
             [one] => self.intel.update(cx, |i, cx| i.open(one.path.clone(), pos(one), cx)),

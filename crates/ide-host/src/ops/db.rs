@@ -14,7 +14,6 @@ use ide_db::{
     TableSize,
 };
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
 #[command(trust = trusted)]
@@ -39,7 +38,7 @@ pub async fn db_workspace_join(
 }
 
 /// One statement of a console run.
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbStatementOutcome")]
 pub struct StatementOutcome {
@@ -48,7 +47,7 @@ pub struct StatementOutcome {
     pub error: Option<String>,
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ExecutionEvent {
     Prepared { total: u32 },
@@ -582,7 +581,7 @@ pub async fn db_execute(
 
 /// An All-rows page read in one cursor snapshot. The first chunk starts the cursor for `cursor`
 /// (the load's first request id, unique within the window); later chunks continue it.
-#[derive(Clone, Deserialize, Serialize, Type)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbExecuteCursorRequest {
     pub request: RequestId,

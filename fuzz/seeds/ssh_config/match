@@ -1,0 +1,3 @@
+Match host=h*,!x user me !exec "false %h"
+Match all
+Match originalhost "a b" localuser

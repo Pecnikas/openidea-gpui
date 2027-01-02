@@ -246,8 +246,8 @@ impl EditorArea {
         }
     }
 
-    /// Saves every unsaved tab, then runs `then`; nothing runs when a save fails.
-    /// Saves [`Self::to_save`], then runs `then`; callers run it at once when there is nothing to save.
+    /// Saves [`Self::to_save`], then runs `then`, which does not run when a save fails; callers run it at once when
+    /// there is nothing to save.
     pub fn save_all_then(&mut self, then: impl FnOnce(&mut Window, &mut App) + 'static, cx: &mut Context<Self>) {
         self.when_clean = Some(Box::new(then));
         self.save_all(cx);

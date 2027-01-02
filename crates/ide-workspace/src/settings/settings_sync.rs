@@ -1,4 +1,4 @@
-//! Settings Sync's data: the global settings and the frontend's IDE state as one JSON file per
+//! Settings Sync's data: the global settings and the client's IDE state as one JSON file per
 //! category, without what must not leave this machine, and the three-way merge of those files.
 
 use ide_core::settings::SettingsSyncSettings;
@@ -6,7 +6,7 @@ use serde_json::{Map, Value as Json};
 use std::collections::BTreeMap;
 
 pub const CATEGORIES: [&str; 7] = ["appearance", "editor", "keymaps", "other", "templates", "macros", "ui"];
-/// Categories of the frontend's own storage (`key → text`); the others are global settings.
+/// Categories of the client's own storage (`key → text`); the others are global settings.
 pub const STORAGE_CATEGORIES: [&str; 3] = ["templates", "macros", "ui"];
 
 /// Each computer's installed plugins (`computer id → plugin id → name`). Every computer writes

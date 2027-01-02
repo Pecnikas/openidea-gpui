@@ -177,6 +177,10 @@ impl Documents {
             workspace_edit: patch.workspace_edit
                 || self.workspace_edit_active.load(std::sync::atomic::Ordering::Relaxed),
             from_disk: patch.from_disk,
+            refactoring: match self.refactoring.load(std::sync::atomic::Ordering::Relaxed) {
+                0 => None,
+                id => Some(id),
+            },
         });
     }
 

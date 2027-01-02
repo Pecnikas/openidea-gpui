@@ -1,11 +1,10 @@
 use ide_core::{IdeError, IdeResult, user_file};
-use parking_lot::Mutex;
+use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentProject {
     pub path: ide_core::IpcPath,
@@ -23,7 +22,7 @@ pub struct RecentProject {
 pub const MAX_RECENT_PROJECTS: usize = 30;
 
 /// A named group of recent projects on the welcome screen (New Project Group…, Move to Group).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentProjectGroup {
     pub name: String,
@@ -43,18 +42,22 @@ pub struct RecentProjects {
     items: Mutex<Vec<RecentProject>>,
     groups_file: PathBuf,
     groups: Mutex<Vec<RecentProjectGroup>>,
+    /// The file of the projects, and of the groups, was there at the start and could not be read.
+    unread: [AtomicBool; 2],
     /// How many ungrouped projects the list keeps; 1 at least, [`MAX_RECENT_PROJECTS`] by default
     /// (Settings › General › Project › recent projects limit).
     max: AtomicUsize,
 }
 
-fn read_json<T: serde::de::DeserializeOwned + Default>(file: &Path) -> T {
-    user_file::read_json(file)
-        .unwrap_or_else(|e| {
-            tracing::warn!("{}", e.message);
-            None
-        })
-        .unwrap_or_default()
+/// The list in `file`; `unread` says whether there is one that could not be read.
+fn read_json<T: serde::de::DeserializeOwned>(file: &Path, unread: &AtomicBool) -> Vec<T> {
+    let read = user_file::read_json(file);
+    unread.store(read.is_err(), Ordering::Relaxed);
+    read.unwrap_or_else(|e| {
+        tracing::warn!("{}", e.message);
+        None
+    })
+    .unwrap_or_default()
 }
 
 fn write_json<T: Serialize + serde::de::DeserializeOwned>(file: &Path, value: &[T]) -> IdeResult<()> {
@@ -94,6 +97,21 @@ fn cap(items: &mut Vec<RecentProject>, groups: &[RecentProjectGroup], max: usize
         ungrouped += 1;
         ungrouped <= max
     });
+}
+
+/// Newest first, each project once and the older ones beyond `max` dropped. A group lists only projects that are still
+/// recent, unless `unread`: then the projects are not known.
+fn tidy(items: &mut Vec<RecentProject>, groups: &mut Vec<RecentProjectGroup>, max: usize, unread: bool) {
+    *groups = normalize(std::mem::take(groups));
+    items.sort_by(|a, b| b.opened_at_ms.total_cmp(&a.opened_at_ms));
+    let mut seen = std::collections::HashSet::new();
+    items.retain(|p| seen.insert(p.path.clone()));
+    cap(items, groups, max);
+    if !unread {
+        for g in groups {
+            g.paths.retain(|p| items.iter().any(|i| i.path == *p));
+        }
+    }
 }
 
 fn now_ms() -> f64 {
@@ -168,7 +186,7 @@ fn folder_name(path: &Path) -> String {
 }
 
 /// What importing a JetBrains IDE's recent projects did (or, as a preview, would do).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JetBrainsRecentImport {
     /// Projects added to the recent projects.
@@ -288,23 +306,34 @@ impl RecentProjects {
     pub fn load(config_dir: &Path) -> Self {
         let file = config_dir.join("recent.json");
         let groups_file = config_dir.join("recent-groups.json");
-        let mut items: Vec<RecentProject> = read_json(&file);
-        let mut groups = normalize(read_json(&groups_file));
-        items.sort_by(|a, b| b.opened_at_ms.total_cmp(&a.opened_at_ms));
-        let mut seen = std::collections::HashSet::new();
-        items.retain(|p| seen.insert(p.path.clone()));
-        cap(&mut items, &groups, MAX_RECENT_PROJECTS);
-        // A group lists only projects that are still recent.
-        for g in &mut groups {
-            g.paths.retain(|p| items.iter().any(|i| i.path == *p));
-        }
+        let unread = [AtomicBool::new(false), AtomicBool::new(false)];
+        let (mut items, mut groups) = (read_json(&file, &unread[0]), read_json(&groups_file, &unread[1]));
+        tidy(&mut items, &mut groups, MAX_RECENT_PROJECTS, unread[0].load(Ordering::Relaxed));
         Self {
             file,
             items: Mutex::new(items),
             groups_file,
             groups: Mutex::new(groups),
+            unread,
             max: AtomicUsize::new(MAX_RECENT_PROJECTS),
         }
+    }
+
+    /// Both lists for a change. A file that could not be read at the start is read again and its entries join, as the
+    /// change would otherwise replace them.
+    fn edit(&self) -> (MutexGuard<'_, Vec<RecentProject>>, MutexGuard<'_, Vec<RecentProjectGroup>>) {
+        let (mut items, mut groups) = (self.items.lock(), self.groups.lock());
+        let was = self.unread.each_ref().map(|u| u.load(Ordering::Relaxed));
+        if was[0] {
+            items.extend(read_json(&self.file, &self.unread[0]));
+        }
+        if was[1] {
+            groups.extend(read_json(&self.groups_file, &self.unread[1]));
+        }
+        if was[0] || was[1] {
+            tidy(&mut items, &mut groups, self.max(), self.unread[0].load(Ordering::Relaxed));
+        }
+        (items, groups)
     }
 
     pub fn list(&self) -> Vec<RecentProject> {
@@ -325,9 +354,9 @@ impl RecentProjects {
     /// is lower than what is stored. Grouped projects stay regardless of the cap.
     pub fn set_max(&self, max: usize) -> IdeResult<()> {
         self.max.store(max.max(1), Ordering::Relaxed);
-        let mut items = self.items.lock();
+        let (mut items, groups) = self.edit();
         let before = items.len();
-        cap(&mut items, &self.groups.lock(), self.max());
+        cap(&mut items, &groups, self.max());
         if items.len() != before {
             self.persist(&items)?;
         }
@@ -340,29 +369,29 @@ impl RecentProjects {
 
     /// Replaces the groups (paths that are not recent projects are dropped).
     pub fn set_groups(&self, groups: Vec<RecentProjectGroup>) -> IdeResult<Vec<RecentProjectGroup>> {
-        let items = self.items.lock();
+        let (items, mut stored) = self.edit();
         let mut groups = normalize(groups);
         for g in &mut groups {
             g.paths.retain(|p| items.iter().any(|i| i.path == *p));
         }
         write_json(&self.groups_file, &groups)?;
-        *self.groups.lock() = groups.clone();
+        *stored = groups.clone();
         Ok(groups)
     }
 
     /// Moves (or adds) `path` to the top of the list.
     pub fn touch(&self, path: &Path, branch: Option<String>) -> IdeResult<()> {
-        let mut items = self.items.lock();
+        let (mut items, groups) = self.edit();
         items.retain(|p| p.path != path);
         let name = folder_name(path);
         items.insert(0, RecentProject { path: path.into(), name, opened_at_ms: now_ms(), branch, missing: false });
-        cap(&mut items, &self.groups.lock(), self.max());
+        cap(&mut items, &groups, self.max());
         self.persist(&items)
     }
 
     /// Shows `path` as `name` (File › Rename Project…); `None` restores its folder name.
     pub fn rename(&self, path: &Path, name: Option<&str>) -> IdeResult<()> {
-        let mut items = self.items.lock();
+        let (mut items, _groups) = self.edit();
         let Some(item) = items.iter_mut().find(|p| p.path == path) else { return Ok(()) };
         let name = name.map(str::to_owned).unwrap_or_else(|| folder_name(path));
         if item.name == name {
@@ -373,14 +402,13 @@ impl RecentProjects {
     }
 
     pub fn remove(&self, path: &Path) -> IdeResult<()> {
-        let mut items = self.items.lock();
+        let (mut items, mut groups) = self.edit();
         let before = items.len();
         items.retain(|p| p.path != path);
         if items.len() == before {
             return Ok(());
         }
         self.persist(&items)?;
-        let mut groups = self.groups.lock();
         if groups.iter().any(|g| g.paths.iter().any(|p| p == path)) {
             for g in groups.iter_mut() {
                 g.paths.retain(|p| p != path);
@@ -404,8 +432,7 @@ impl RecentProjects {
     ) -> IdeResult<JetBrainsRecentImport> {
         let (projects, jetbrains_groups) = parse_jetbrains_recent(xml);
         let mut summary = JetBrainsRecentImport::default();
-        let mut items = self.items.lock();
-        let mut groups = self.groups.lock();
+        let (mut items, mut groups) = self.edit();
         let mut new_items = items.clone();
         let mut added = Vec::new();
         for p in projects.into_iter().filter(|p| !p.hidden) {
@@ -799,6 +826,45 @@ mod tests {
         let recent = RecentProjects::load(tmp.path().join("config").as_path());
         recent.touch(&wt, Some("old-branch".into())).unwrap();
         assert_eq!(recent.list_live()[0].branch.as_deref(), Some("abcdefg"));
+    }
+
+    #[test]
+    fn a_list_that_could_not_be_read_at_the_start_is_not_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = tmp.path().join("config");
+        let [old, new] = ["old", "new"].map(|n| tmp.path().join(n));
+        let group = |name: &str, path: &Path| RecentProjectGroup {
+            name: name.into(),
+            paths: vec![path.into()],
+            expanded: true,
+        };
+        let before = RecentProjects::load(&config);
+        before.touch(&old, None).unwrap();
+        before.set_groups(vec![group("Work", &old)]).unwrap();
+        for hidden in [&["recent.json"][..], &["recent-groups.json"], &["recent.json", "recent-groups.json"]] {
+            // A folder cannot be read as a file, for any user.
+            let files = || hidden.iter().map(|n| (config.join(n), tmp.path().join(n)));
+            for (file, away) in files() {
+                std::fs::rename(&file, away).unwrap();
+                std::fs::create_dir(file).unwrap();
+            }
+            let recent = RecentProjects::load(&config);
+            if hidden.contains(&"recent.json") {
+                assert!(recent.touch(&new, None).is_err(), "{hidden:?}");
+            }
+            for (file, away) in files() {
+                std::fs::remove_dir(&file).unwrap();
+                std::fs::rename(away, file).unwrap();
+            }
+            recent.touch(&new, None).unwrap();
+            let mut groups = recent.groups();
+            groups.retain(|g| g.name != "More");
+            groups.push(group("More", &new));
+            recent.set_groups(groups).unwrap();
+            let after = RecentProjects::load(&config);
+            assert_eq!(after.paths(), [new.clone(), old.clone()], "{hidden:?}");
+            assert_eq!(after.groups(), [group("Work", &old), group("More", &new)], "{hidden:?}");
+        }
     }
 
     #[test]

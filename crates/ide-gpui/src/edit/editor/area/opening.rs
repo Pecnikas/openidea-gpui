@@ -163,8 +163,6 @@ impl EditorArea {
         self.open_in(path, pos, group, OpenMode::Focus, window, cx);
     }
 
-    /// Shows `path` in group `gid`: its existing tab when the file is open (in the active group, else where it is),
-    /// else a new one. `restore` opens belong to a session restore.
     /// The caret moves in the view the group shows: the second view of the file when it has one.
     fn goto_in(
         &mut self,
@@ -182,6 +180,8 @@ impl EditorArea {
         });
     }
 
+    /// Shows `path` in group `gid`: its existing tab when the file is open (in the active group, else where it is),
+    /// else a new one. `restore` opens belong to a session restore.
     pub(super) fn open_in(
         &mut self,
         path: PathBuf,
@@ -239,10 +239,12 @@ impl EditorArea {
         let missing =
             self.recovered.get(&path).filter(|_| !self.services.backend.exists(&path)).map(|found| found.entry.mode);
         self.docs.push(DocOp::Open(path.clone(), missing, reply));
+        let backend = self.services.backend.clone();
         cx.spawn_in(window, async move |this, cx| {
             let opened = answer.await.unwrap_or_else(|_| Err(ide_core::IdeError::cancelled()));
             match opened {
                 Ok((info, decompiled, library)) => {
+                    backend.doc_opened(info.id, info.path.to_path_buf());
                     this.update_in(cx, |this, window, cx| {
                         let mode = if activate {
                             this.wanted.as_ref().filter(|(p, _)| p == &path).map_or(OpenMode::Behind, |(_, m)| *m)

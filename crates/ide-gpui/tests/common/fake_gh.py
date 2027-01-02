@@ -226,6 +226,8 @@ def issues(state, me, endpoint, method, fields):
             found = next((i for i in items if i["number"] == int(parts[4])), None)
             if found is None:
                 fail("gh: Not Found (HTTP 404)")
+            if found.get("offline"):
+                fail('Get "https://api.github.com/%s": dial tcp: i/o timeout' % endpoint)
             print(json.dumps(found))
             return
         if len(parts) == 6:

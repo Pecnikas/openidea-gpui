@@ -8,6 +8,7 @@ use gpui_kit::*;
 use ide_core::{DocId, IdeResult};
 use ide_host::Host;
 use ide_language::PythonImport;
+use ide_text::line_start;
 use std::path::PathBuf;
 
 /// The name at the caret of an open Python file.
@@ -50,7 +51,7 @@ pub async fn import_statement(host: &Host, window: &str, asked: &Asked) -> IdeRe
     let rope = gpui_kit::component::input::Rope::from(declared.as_str());
     let start = crate::code::lsp::offset_of(&rope, place.range.start);
     let line = place.range.start.line as usize;
-    let col = start - declared[..start].rfind('\n').map_or(0, |i| i + 1);
+    let col = start - line_start(&declared, start);
     let own = path == asked.path;
     match ide_language::python_import_of(&asked.text.to_string(), asked.caret, (&declared, line, col), own) {
         Some(PythonImport::Statement(statement)) => Ok(Some(statement)),

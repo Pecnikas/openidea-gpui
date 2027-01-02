@@ -1,4 +1,4 @@
-//! The Hierarchy tool window, as `code-insight/hierarchy.ts`: the call hierarchy (Ctrl+Alt+H) or the type hierarchy
+//! The Hierarchy tool window: the call hierarchy (Ctrl+Alt+H) or the type hierarchy
 //! (Ctrl+H) of the symbol at the caret, with the levels below a node asked for when it is opened. The method hierarchy
 //! (Ctrl+Shift+H) is the type hierarchy of the class declaring the method at the caret, each class marked by whether it
 //! defines the method.
@@ -363,7 +363,7 @@ async fn asked(
     Ok((query(host, w, doc, path, at, mode, direction).await?, Some(method::signature(found))))
 }
 
-/// The Python type hierarchy, as `pythonHierarchy.ts`: basedpyright and pyrefly have no type-hierarchy
+/// The Python type hierarchy: basedpyright and pyrefly have no type-hierarchy
 /// provider, so it comes from the project's inheritance graph (every `class X(Base)`, attached roots
 /// included), merged with whatever a server does answer.
 mod python {
@@ -828,10 +828,10 @@ impl HierarchyPanel {
     /// Shows only the symbols in the files of `scope` (its name; empty for all). Kept per project.
     pub fn set_scope(&mut self, scope: String, cx: &mut Context<Self>) {
         self.scope = scope;
-        if let Ok(project) = self.backend.host.project(&self.backend.window) {
+        if let Ok(root) = self.backend.host.project_root(&self.backend.window) {
             let data = &self.backend.dirs.data;
             let mut all: BTreeMap<String, String> = crate::app::session::ui_load(data, SCOPE_KEY).unwrap_or_default();
-            let root = project.root.display().to_string();
+            let root = root.display().to_string();
             if self.scope.is_empty() {
                 all.remove(&root);
             } else {
@@ -1383,7 +1383,7 @@ impl Render for HierarchyPanel {
             } else {
                 "Use Call Hierarchy (\u{2303}\u{2325}H), Type Hierarchy (\u{2303}H) or Method Hierarchy (\u{2303}\u{21e7}H) on a symbol to see its hierarchy here"
             };
-            let text = crate::shell::ctxmenu::key_names(&crate::app::locale::text(text));
+            let text = crate::ui::ctxpop::key_names(&crate::app::locale::text(text));
             return div().id("hierarchy-empty").p(px(12.)).text_color(p.fg_muted).child(text).into_any_element();
         }
         let button = |id: &'static str, icon: &'static str, tip: &'static str, on: bool| {

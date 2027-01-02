@@ -207,12 +207,15 @@ pub fn shift_by<T>(list: &mut Vec<T>, edit: RowEdit, at: impl Fn(&mut T) -> &mut
 
 type Files = BTreeMap<PathBuf, Vec<Bp>>;
 
+/// How long comparing two texts may take on the UI thread; what is left then counts as replaced.
+const DIFF_LIMIT: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// Where each line of `old` is in `new`, a text another program or the host put in its place; none for lines that are
 /// gone. As many lines as before with other text (a formatter, a changed value) are the same lines rewritten.
 pub fn carried_rows(old: &str, new: &str) -> Vec<Option<u32>> {
     let split = |text| str::lines(text).collect::<Vec<_>>();
     let (a, b) = (split(old), split(new));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+    let deadline = std::time::Instant::now() + DIFF_LIMIT;
     let ops = similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &a, &b, Some(deadline));
     let mut out = vec![None; a.len().max(1)];
     for op in ops {
@@ -305,11 +308,15 @@ pub fn save(path: &Path, root: &Path, files: &Files) -> std::io::Result<()> {
     replace(path, &all)
 }
 
-/// A per-project list in the file at `path` (`{ root: [...] }`); a missing or broken file has none.
+/// A per-project list in the file at `path` (`{ root: [...] }`); a missing or broken file has none, and neither does a
+/// project whose own entry is broken.
 fn load_list<T: serde::de::DeserializeOwned>(path: &Path, root: &Path) -> Vec<T> {
-    let mut all: BTreeMap<String, Vec<T>> =
-        std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    all.remove(root.to_string_lossy().as_ref()).unwrap_or_default()
+    std::fs::read(path).ok().and_then(|bytes| list_of(&bytes, root).ok()).unwrap_or_default()
+}
+
+fn list_of<T: serde::de::DeserializeOwned>(bytes: &[u8], root: &Path) -> serde_json::Result<Vec<T>> {
+    let mut all: BTreeMap<String, serde_json::Value> = serde_json::from_slice(bytes)?;
+    all.remove(root.to_string_lossy().as_ref()).map_or(Ok(Vec::new()), serde_json::from_value)
 }
 
 fn save_list<T: serde::Serialize + serde::de::DeserializeOwned>(
@@ -325,6 +332,9 @@ fn save_list<T: serde::Serialize + serde::de::DeserializeOwned>(
     } else {
         all.insert(key, serde_json::to_value(list)?);
     }
+    // Only this project's entry: one of another project is written back as it is.
+    ide_core::user_file::keep_unless(path, |bytes| list_of::<T>(bytes, root).map(drop).map_err(|e| e.to_string()))
+        .map_err(|e| std::io::Error::other(e.message))?;
     replace(path, &all)
 }
 
@@ -1269,6 +1279,33 @@ mod tests {
         bp.hit_condition = Some(" 3 ".into());
         let host = bp.to_host();
         assert_eq!((host.condition, host.hit_condition, host.enabled), (None, Some("3".into()), true));
+    }
+
+    #[test]
+    fn a_broken_list_of_one_project_is_kept_and_leaves_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("list.json");
+        let (good, broken) = (Path::new("/good"), Path::new("/broken"));
+        let text = r#"{"/broken": {"x": 1}, "/good": ["a", "b"]}"#;
+        std::fs::write(&file, text).unwrap();
+        assert_eq!(load_list::<String>(&file, good), ["a", "b"]);
+        assert!(load_list::<String>(&file, broken).is_empty());
+
+        save_list(&file, good, &["c".to_owned()]).unwrap();
+        let names = || std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(names(), 1, "nothing is lost yet");
+        assert_eq!(load_list::<serde_json::Value>(&file, good), ["c"]);
+        let kept: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(kept["/broken"]["x"], 1);
+
+        for list in ["d", "e"] {
+            save_list(&file, broken, &[list.to_owned()]).unwrap();
+            assert_eq!(names(), 2, "one copy of the broken entry");
+        }
+        assert_eq!(load_list::<String>(&file, good), ["c"]);
+        assert_eq!(load_list::<String>(&file, broken), ["e"]);
+        let aside = std::fs::read_to_string(dir.path().join("list.json.damaged")).unwrap();
+        assert!(aside.contains("\"x\": 1"), "{aside}");
     }
 
     #[test]

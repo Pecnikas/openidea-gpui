@@ -3,7 +3,6 @@
 use crate::exec::query_in;
 use crate::{Sdk, home_dir};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -11,7 +10,7 @@ use std::time::Duration;
 const VERSION_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What `flutter --version --machine` reports of an SDK.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FlutterVersion {
     /// SDK root (not part of Flutter's answer).

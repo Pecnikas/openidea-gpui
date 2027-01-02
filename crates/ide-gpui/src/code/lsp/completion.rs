@@ -48,7 +48,7 @@ pub(super) fn without_duplicates(items: &mut Vec<CompletionItem>) {
     items.retain(|_| kept.next().unwrap_or(true));
 }
 
-/// What the web filters on: a `filterText` that is not the label plus an insertion tail (`String(${0})`).
+/// What the list filters on: a `filterText` that is not the label plus an insertion tail (`String(${0})`).
 fn filter_label<'a>(label: &'a str, filter: Option<&'a str>) -> &'a str {
     match filter {
         Some(f)
@@ -288,7 +288,7 @@ async fn project_names(
     Ok(edits.await.unwrap_or_default())
 }
 
-/// Whether the caret at `offset` is outside strings and comments, as the web's `inCommentOrString` tells: the byte
+/// Whether the caret at `offset` is outside strings and comments: the byte
 /// after the caret is not inside one, nor the byte before unless that is the closing quote of a string.
 pub fn in_code(state: &gpui_kit::component::input::EditorState, offset: usize) -> bool {
     // The request may be older than the text: a held backspace shortens it before the answer is built.
@@ -306,7 +306,7 @@ pub fn text_before(text: &Rope, offset: usize) -> String {
     text.slice(from..offset).to_string()
 }
 
-/// Bold letters of the label the typed text matched, as the web marks them.
+/// Bold letters of the label the typed text matched.
 pub fn highlight(typed: &str, item: &lsp_types::CompletionItem) -> Vec<Range<usize>> {
     let name = filter_label(&item.label, item.filter_text.as_deref());
     if name != item.label {
@@ -318,8 +318,8 @@ pub fn highlight(typed: &str, item: &lsp_types::CompletionItem) -> Vec<Range<usi
     m.ranges.into_iter().map(|r| at[r.start]..at[r.end]).collect()
 }
 
-/// The icon name of a completion kind: the web's `KIND_TO_SYMBOL` and `SYMBOL_ICONS`. Keywords have none; an operator
-/// (kotlin-lsp `rangeTo`) is drawn as a function where the web has no icon for it.
+/// The icon name of a completion kind. Keywords have none; an operator
+/// (kotlin-lsp `rangeTo`) is drawn as a function.
 pub(super) fn kind_icon_name(kind: lsp_types::CompletionItemKind) -> &'static str {
     use lsp_types::CompletionItemKind as K;
     match kind {
@@ -583,7 +583,7 @@ fn coordinate_items(
     let at = found.kind == K::ArtifactId;
     let at = at.then(|| crate::lang::rust::packages::manifest::bytes(text, found.from)).filter(|_| pom);
     let siblings = |o: &ide_build::maven::completion::PomCompletionOption| {
-        let edits = at.map(|at| crate::lang::jvm::build::pomcomplete::siblings(text, at, o)).unwrap_or_default();
+        let edits = at.map(|at| ide_buildfiles::pomcomplete::siblings(text, at, o)).unwrap_or_default();
         let pos = |byte: usize| utf16_pos(text, crate::lang::rust::packages::manifest::units(text, byte));
         let edit = |(r, new_text): (Range<usize>, String)| ide_core::TextEdit {
             range: ide_core::Range::new(pos(r.start), pos(r.end)),
@@ -672,7 +672,7 @@ impl CompletionProvider for Provider {
             .map(|_| text.to_string());
         let elements = self.view.upgrade().filter(|_| !only_templates && self.pom.get()).and_then(|v| {
             let unit = v.read(cx).indent.unit();
-            crate::lang::jvm::build::pomcomplete::elements(&text.to_string(), offset, &unit)
+            ide_buildfiles::pomcomplete::elements(&text.to_string(), offset, &unit)
         });
         let manifest =
             self.cargo_manifest.get().then(|| crate::lang::rust::packages::manifest::units(&text.to_string(), offset));
@@ -806,14 +806,11 @@ impl CompletionProvider for Provider {
                 if let Some((path, rope)) = makefile {
                     let whole = rope.to_string();
                     let found = tokio::task::spawn_blocking(move || {
-                        crate::lang::config::makefile::names::completion(&path, &whole, offset)
+                        ide_buildfiles::makefile_names::completion(&path, &whole, offset)
                     });
                     let items = found.await.ok().flatten().map(|(range, kind, names)| {
-                        let detail = if kind == crate::lang::config::makefile::names::Kind::Target {
-                            "target"
-                        } else {
-                            "variable"
-                        };
+                        let detail =
+                            if kind == ide_buildfiles::makefile_names::Kind::Target { "target" } else { "variable" };
                         let item =
                             |label: String| ide_buildfiles::compose::Item { insert: label.clone(), label, detail };
                         names.into_iter().map(|n| compose_item(&item(n), &rope, range.clone())).collect()
@@ -843,11 +840,11 @@ impl CompletionProvider for Provider {
                 }
                 if let Some((file, path, rope)) = expression {
                     let whole = rope.to_string();
-                    let documents = host.project(&w)?.documents.clone();
+                    let (host, w) = (host.clone(), w.clone());
                     let found = tokio::task::spawn_blocking(move || {
                         let read = |uses: &str| {
                             let used = crate::lang::config::workflows::local_file(&path, uses)?;
-                            documents.text_of(&used).or_else(|| std::fs::read_to_string(used).ok())
+                            crate::backend::text_of(&host, &w, &used).ok()
                         };
                         crate::lang::config::workflowexpr::complete(&whole, offset, file, explicit, &read)
                     });

@@ -2,7 +2,6 @@
 //! New from Template). Up, Down and Escape are the quick open's keys; Enter picks the selected row, or the typed
 //! text when the list allows free text and nothing matches.
 
-use crate::navigate::quick::{QuickClose, QuickDown, QuickUp, TickRow};
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
@@ -12,6 +11,9 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::BTreeSet;
 use std::rc::Rc;
+
+// The keys of every filtered list, quick open's among them; the namespace is theirs since they were its own.
+actions!(quick, [QuickUp, QuickDown, QuickClose, TickRow]);
 
 #[derive(Clone, Debug, Default)]
 pub struct Item {
@@ -111,6 +113,8 @@ type OnActive = Rc<dyn Fn(Option<usize>, &mut App)>;
 /// Lists the rows for the typed text, each with the text it is picked as.
 type Fetch = Rc<dyn Fn(String, &mut App) -> Task<Vec<(Item, String)>>>;
 
+/// Rows drawn: typing narrows a longer list.
+const MAX_ROWS: usize = 200;
 /// How long a fetched list waits after a keystroke: typing a word is one search.
 const FETCH_AFTER: std::time::Duration = std::time::Duration::from_millis(150);
 
@@ -555,7 +559,7 @@ impl Render for Chooser {
         let p = *theme::palette(cx);
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut section: Option<&str> = None;
-        for (row, &i) in self.shown.iter().enumerate().take(200) {
+        for (row, &i) in self.shown.iter().enumerate().take(MAX_ROWS) {
             let item = &self.items[i];
             if item.section.as_deref() != section {
                 section = item.section.as_deref();

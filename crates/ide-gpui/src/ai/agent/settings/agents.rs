@@ -208,7 +208,7 @@ pub fn copy_name(base: &AgentProvider, providers: &[AgentProvider]) -> String {
         .unwrap_or_default()
 }
 
-/// How to give a copy of `base` its own configuration (`copyEnvHint`).
+/// How to give a copy of `base` its own configuration.
 fn copy_env_hint(base: &str) -> &'static str {
     match base {
         "claude" => "Set CLAUDE_CONFIG_DIR to give this copy its own configuration and sign-in.",
@@ -237,7 +237,7 @@ pub fn install_text(install: &Install) -> String {
     }
 }
 
-/// Where the agent's command comes from (`providerStatus`).
+/// Where the agent's command comes from.
 pub fn provider_status(agent: &AgentProvider) -> String {
     match &agent.source {
         AgentSource::Registry { version, .. } => format!("ACP Registry \u{b7} {version}"),

@@ -51,7 +51,7 @@ use crate::ui::prompt::{Choice, Level, Prompt};
 pub use commit::lists::{add_list, list_of, move_files, move_to_named, remove_list};
 use commit::lists::{key_history, keyed_file, load_json};
 pub use commit::run::CommitRequest;
-use commit::run::{HookOutput, plan_ticked};
+use commit::run::{CommitNotes, plan_ticked};
 use commit::track;
 use diff::Shown;
 pub use diff::{DiffView, Hunk};
@@ -137,6 +137,8 @@ pub struct Git {
     pub shelves: Vec<ShelvedChangeList>,
     /// Why the shelf could not be read at the last refresh; the list then shows the shelves of the one before.
     pub shelf_error: Option<String>,
+    /// Why the stashes could not be read; the ones read before stay listed.
+    pub stash_error: Option<String>,
     pub log_more: bool,
     pub filter: LogFilter,
     /// The History tabs next to the Log, and the one shown (`None`: the Log).
@@ -164,6 +166,8 @@ pub struct Git {
     pub selected: Option<String>,
     /// The files the selected commit changed.
     pub commit_files: Vec<ide_vcs::ChangedFile>,
+    /// Why the files of the selected commit could not be read.
+    pub commit_files_error: Option<String>,
     /// The branches that contain the selected commit; `None` until they are read.
     pub containing: Option<Vec<String>>,
     pub users: Vec<String>,
@@ -257,6 +261,7 @@ impl Git {
             stashes: Vec::new(),
             shelves: Vec::new(),
             shelf_error: None,
+            stash_error: None,
             log_more: false,
             filter: LogFilter::default(),
             histories: Vec::new(),
@@ -275,6 +280,7 @@ impl Git {
             graph_busy: false,
             selected: None,
             commit_files: Vec::new(),
+            commit_files_error: None,
             containing: None,
             users: Vec::new(),
             log_wanted: false,
@@ -310,6 +316,8 @@ impl Git {
         self.auto_list = None;
         self.repo = RepoState::Unknown;
         self.changes.clear();
+        (self.stashes, self.stash_error) = (Vec::new(), None);
+        (self.shelves, self.shelf_error) = (Vec::new(), None);
         self.lists = ChangelistState::initial();
         self.history = key_history(&self.backend, self.key.as_deref());
         self.favorites = self.key.as_deref().and_then(|r| load_json(&keyed_file(&self.backend, r, "branch-favorites")));
@@ -408,7 +416,7 @@ impl Git {
             let info = vcs::vcs_branch_info(&host, &w, None).await?;
             let branches = vcs::vcs_branches(&host, &w, None).await?;
             let lists = vcs::vcs_changelists_load(&host, &w).await;
-            let stashes = vcs::vcs_stashes(&host, &w, None).await.unwrap_or_default();
+            let stashes = vcs::vcs_stashes(&host, &w, None).await;
             let shelves = vcs::vcs_shelves(&host, &w).await;
             Ok((status, info, branches, lists, stashes, shelves))
         });
@@ -433,7 +441,10 @@ impl Git {
                                 cx.emit(GitEvent::CommittedClean(clean));
                             }
                         }
-                        this.stashes = stashes;
+                        match stashes {
+                            Ok(stashes) => (this.stashes, this.stash_error) = (stashes, None),
+                            Err(e) => this.stash_error = Some(e.message),
+                        }
                         match shelves {
                             Ok(shelves) => (this.shelves, this.shelf_error) = (shelves, None),
                             Err(e) => this.shelf_error = Some(e.message),
@@ -462,6 +473,7 @@ impl Git {
                         this.repo = RepoState::NotRepo;
                         (this.changes, this.info, this.branches) = (Vec::new(), None, Vec::new());
                         this.stashes.clear();
+                        this.stash_error = None;
                         this.shelves.clear();
                         this.remotes.clear();
                         this.branches_version += 1;

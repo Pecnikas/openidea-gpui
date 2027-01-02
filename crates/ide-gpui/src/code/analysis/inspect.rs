@@ -1,8 +1,8 @@
-//! Code › Inspect Code (`features/analysis/inspect.ts`, `InspectionView.tsx`): the language servers' diagnostics over a
+//! Code › Inspect Code: the language servers' diagnostics over a
 //! scope in the Inspection Results tool window, grouped by severity, inspection and file. A double-click or Enter opens a
 //! problem, ⌥⏎ shows its quick fixes in the editor, and Apply Fix uses the quick fix of every problem under the selected
 //! row (one problem, a file or a whole inspection). Run Inspection by Name keeps one inspection; Code Cleanup
-//! (`cleanup.ts`) applies the fix-all and organize imports of the file in front as one edit.
+//! applies the fix-all and organize imports of the file in front as one edit.
 
 use crate::backend::Backend;
 use crate::code::lsp::Intel;
@@ -16,8 +16,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeError, IdeResult, Pos, Range, RequestId, Severity, TextEdit};
 use ide_host::Host;
-use ide_host::ops::{self, Channel, analysis::InspectEvent, analysis::InspectSummary};
-use ide_lsp::types::CodeAction;
+use ide_host::ops::analysis::{FileProblems, InspectEvent, InspectFixes, InspectSummary, kind_of};
+use ide_host::ops::{self, Channel};
 use ide_search::SearchScope;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
@@ -128,7 +128,7 @@ pub fn scope_choices(root: &Path, active: Option<&Path>, in_repo: bool) -> Vec<S
     out
 }
 
-/// Hints count as weak warnings, as the web groups them.
+/// Hints count as weak warnings.
 fn level(severity: Severity) -> Severity {
     if severity == Severity::Hint { Severity::Info } else { severity }
 }
@@ -138,15 +138,6 @@ pub fn severity_label(severity: Severity) -> &'static str {
         Severity::Error => "Error",
         Severity::Warning => "Warning",
         Severity::Info | Severity::Hint => "Weak Warning",
-    }
-}
-
-/// The inspection a problem belongs to: `source(code)` (`kotlin(UNUSED_VARIABLE)`), or the source alone.
-pub fn kind_of(d: &Diagnostic) -> String {
-    let source = d.source.as_deref().or(d.server.as_deref()).unwrap_or("Language server");
-    match &d.code {
-        Some(code) => format!("{source}({code})"),
-        None => source.to_owned(),
     }
 }
 
@@ -300,162 +291,24 @@ pub fn problems_under(groups: &[SeverityGroup], node: &Node) -> Vec<(PathBuf, Ve
     out.into_iter().collect()
 }
 
-/// Whether a quick fix only hides the problem ("Ignore compiler problem(s)", "Add @SuppressWarnings", "Disable … for
-/// this line"): Apply Fix never chooses one.
-fn suppresses(title: &str) -> bool {
-    let t = title.to_lowercase();
-    t.starts_with("ignore ")
-        || t.starts_with("suppress")
-        || t.starts_with("disable ")
-        || t.contains("@suppresswarnings")
-}
-
-/// The quick fix Apply Fix uses for `d`: one that names the problem and does not just suppress it, the server's
-/// preferred one first, then one for this problem alone ("Remove unused import" before "Remove all unused imports"),
-/// then in the server's order.
-pub fn fix_for<'a>(actions: &'a [CodeAction], d: &Diagnostic) -> Option<&'a CodeAction> {
-    let batch = |a: &CodeAction| a.title.to_lowercase().split_whitespace().any(|w| w == "all");
-    let mut usable: Vec<&CodeAction> = actions
-        .iter()
-        .filter(|a| a.disabled_reason.is_none() && !suppresses(&a.title))
-        .filter(|a| a.kind.as_deref().is_none_or(|k| k == "quickfix" || k.starts_with("quickfix.")))
-        .filter(|a| a.diagnostics.iter().any(|x| x.range == d.range && x.message == d.message))
-        .collect();
-    usable.sort_by_key(|a| (!a.is_preferred, batch(a)));
-    usable.first().copied()
-}
-
-/// The problem to fix next: the last current one still wanted. A single selected problem is only the one at its
-/// range, never another with the same message; a fix that moved the others falls back to kind and message.
-fn next_target<'a>(
-    current: &'a [Diagnostic],
-    left: &[(String, String, Range)],
-    no_fix: &[(String, String, Pos)],
-    single: bool,
-) -> Option<&'a Diagnostic> {
-    let named = |d: &&Diagnostic| {
-        left.iter().any(|k| k.0 == kind_of(d) && k.1 == d.message)
-            && !no_fix.contains(&(kind_of(d), d.message.clone(), d.range.start))
-    };
-    let exact: Vec<&Diagnostic> =
-        current.iter().filter(named).filter(|d| left.iter().any(|k| k.2 == d.range)).collect();
-    let pool: Vec<&Diagnostic> = if !exact.is_empty() {
-        exact
-    } else {
-        let named: Vec<_> = current.iter().filter(named).collect();
-        if single && named.len() > 1 { Vec::new() } else { named }
-    };
-    pool.into_iter().max_by_key(|d| (d.range.start, d.range.end))
-}
-
-/// What Apply Fix did; the problems in neither count have no quick fix.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Fixes {
-    fixed: usize,
-    /// Problems the language server did not report for the file as it is, whether gone or late.
-    unreported: usize,
-}
-
-impl Fixes {
-    /// The note under the results for `total` problems.
-    fn note(self, total: usize) -> String {
-        let Self { fixed, unreported } = self;
-        let without = total.saturating_sub(fixed + unreported);
-        match (fixed, unreported) {
-            (n, _) if n == total => format!("Fixed {n} problem{}", if n == 1 { "" } else { "s" }),
-            (0, 0) => "No quick fix available".to_owned(),
-            (n, 0) => format!("Fixed {n} of {total} problems; the others have no quick fix"),
-            (0, n) if n == total => {
-                let problems = if n == 1 { "the problem" } else { "the problems" };
-                format!("Nothing fixed: the language server did not report {problems} again")
-            }
-            (n, m) if without == 0 => {
-                format!("Fixed {n} of {total} problems; the language server did not report {m} again")
-            }
-            (n, m) => format!(
-                "Fixed {n} of {total} problems; {without} without a quick fix, {m} not reported again by the language server"
-            ),
+/// The note under the results for `total` problems.
+fn fixes_note(InspectFixes { fixed, unreported }: InspectFixes, total: u32) -> String {
+    let without = total.saturating_sub(fixed + unreported);
+    match (fixed, unreported) {
+        (n, _) if n == total => format!("Fixed {n} problem{}", if n == 1 { "" } else { "s" }),
+        (0, 0) => "No quick fix available".to_owned(),
+        (n, 0) => format!("Fixed {n} of {total} problems; the others have no quick fix"),
+        (0, n) if n == total => {
+            let problems = if n == 1 { "the problem" } else { "the problems" };
+            format!("Nothing fixed: the language server did not report {problems} again")
         }
+        (n, m) if without == 0 => {
+            format!("Fixed {n} of {total} problems; the language server did not report {m} again")
+        }
+        (n, m) => format!(
+            "Fixed {n} of {total} problems; {without} without a quick fix, {m} not reported again by the language server"
+        ),
     }
-}
-
-/// Applies the quick fix of every problem in `files`. A fix can move the problems after it, so each step takes the
-/// file's current problems and fixes the last one still wanted. A file no editor had open is saved and closed again.
-async fn fix_files(host: &Host, w: &str, files: Vec<(PathBuf, Vec<Diagnostic>)>) -> IdeResult<Fixes> {
-    let project = host.project(w)?;
-    let mut fixes = Fixes::default();
-    for (path, wanted) in files {
-        let was_open = project.documents.by_path(&path).is_some();
-        let opened = std::time::Instant::now();
-        let doc = ops::doc::doc_open(host, w, path.clone()).await?.id;
-        let mut left: Vec<(String, String, Range)> =
-            wanted.iter().map(|d| (kind_of(d), d.message.clone(), d.range)).collect();
-        let single = wanted.len() == 1;
-        let mut no_fix: Vec<(String, String, Pos)> = Vec::new();
-        let mut since = (!was_open).then_some(opened);
-        // The state of the file whose problems the servers were given time to report.
-        let mut waited = None;
-        let mut result = Ok(());
-        while !left.is_empty() {
-            let options = ide_lsp::InspectOptions::default();
-            let asked = std::time::Instant::now();
-            let current = match project
-                .lsp
-                .document_diagnostics(doc, since, options, &ide_core::CancellationToken::new())
-                .await
-            {
-                Ok(Some(current)) => current,
-                Ok(None) => {
-                    fixes.unreported += left.len();
-                    break;
-                }
-                Err(e) => {
-                    result = Err(e);
-                    break;
-                }
-            };
-            let Some(d) = next_target(&current, &left, &no_fix, single).cloned() else {
-                let changed = project.lsp.document_changed(doc);
-                if waited == changed || asked.elapsed() >= options.timeout {
-                    fixes.unreported += left.len();
-                    break;
-                }
-                // The answer may be about the text before an edit: ask once more for one about this text.
-                (waited, since) = (changed, changed);
-                continue;
-            };
-            let at = left
-                .iter()
-                .position(|k| k.0 == kind_of(&d) && k.1 == d.message && k.2 == d.range)
-                .or_else(|| left.iter().position(|k| k.0 == kind_of(&d) && k.1 == d.message))
-                .expect("wanted");
-            left.remove(at);
-            let actions = match ops::lsp::lsp_code_actions(host, w, doc, d.range, vec!["quickfix".to_owned()]).await {
-                Ok(actions) => actions,
-                Err(e) => {
-                    result = Err(e);
-                    break;
-                }
-            };
-            let Some(action) = fix_for(&actions, &d).cloned() else {
-                no_fix.push((kind_of(&d), d.message.clone(), d.range.start));
-                continue;
-            };
-            let before = std::time::Instant::now();
-            if let Err(e) = ops::lsp::lsp_apply_code_action(host, w, doc, action).await {
-                result = Err(e);
-                break;
-            }
-            fixes.fixed += 1;
-            since = Some(before);
-        }
-        if !was_open && result.is_ok() {
-            result = ops::doc::doc_save(host, w, doc).await;
-        }
-        ops::doc::doc_close(host, w, doc).await.ok();
-        result?;
-    }
-    Ok(fixes)
 }
 
 /// `edits` (UTF-16 positions in `text`) applied to `text`.
@@ -616,7 +469,6 @@ fn choose_by_name_in(ws: &mut Workspace, mask: String, window: &mut Window, cx: 
     ws.quick().update(cx, |q, cx| q.pick("Run Inspection by Name".to_owned(), items, window, cx));
 }
 
-/// Code › Code Cleanup: the file in front gets its servers' safe fixes as one undo step.
 /// Code › Configure Current File Analysis…: the highlighting level of the active editor.
 pub fn configure_current_file(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
     use crate::edit::editor::Highlighting;
@@ -647,6 +499,7 @@ pub fn configure_current_file(ws: &mut Workspace, window: &mut Window, cx: &mut 
     });
 }
 
+/// Code › Code Cleanup: the file in front gets its servers' safe fixes as one undo step.
 pub fn cleanup_current(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
     let Some(view) = ws.active_editor(cx) else { return };
     view.update(cx, |v, cx| {
@@ -1104,14 +957,17 @@ impl InspectPanel {
             return;
         }
         let paths: Vec<PathBuf> = files.iter().map(|f| f.0.clone()).collect();
-        let task = self.backend.call_trusted(cx, move |host, w| async move { fix_files(&host, &w, files).await });
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let files = files.into_iter().map(|(path, diagnostics)| FileProblems { path: path.into(), diagnostics });
+            ops::analysis::inspect_fix(&host, &w, files.collect()).await
+        });
         self.note = Some(format!("Applying fixes to {total} problem{}\u{2026}", if total == 1 { "" } else { "s" }));
         self.fixing = Some(cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 this.fixing = None;
                 this.note = Some(match result {
-                    Ok(fixes) => fixes.note(total),
+                    Ok(fixes) => fixes_note(fixes, total as u32),
                     Err(e) => format!("Cannot apply the fix: {}", e.message),
                 });
                 this.refresh_files(paths, cx);
@@ -1411,7 +1267,7 @@ mod tests {
 
     #[test]
     fn the_note_of_apply_fix_tells_late_problems_from_those_without_a_fix() {
-        let note = |fixed, unreported, total| Fixes { fixed, unreported }.note(total);
+        let note = |fixed, unreported, total| fixes_note(InspectFixes { fixed, unreported }, total);
         assert_eq!(note(2, 0, 2), "Fixed 2 problems");
         assert_eq!(note(0, 0, 2), "No quick fix available");
         assert_eq!(note(1, 0, 2), "Fixed 1 of 2 problems; the others have no quick fix");
@@ -1421,49 +1277,6 @@ mod tests {
             note(0, 1, 2),
             "Fixed 0 of 2 problems; 1 without a quick fix, 1 not reported again by the language server"
         );
-    }
-
-    #[test]
-    fn a_single_fix_keeps_to_the_selected_range() {
-        let (first, second) =
-            (diag(2, Severity::Warning, "UNUSED_VARIABLE", "x"), diag(9, Severity::Warning, "UNUSED_VARIABLE", "x"));
-        let left = vec![(kind_of(&first), first.message.clone(), first.range)];
-        let current = [first.clone(), second];
-        assert_eq!(next_target(&current, &left, &[], true), Some(&first));
-        assert_eq!(next_target(&current, &left, &[], false), Some(&first));
-        let moved = [diag(5, Severity::Warning, "UNUSED_VARIABLE", "x")];
-        assert_eq!(next_target(&moved, &left, &[], true), moved.first());
-        assert!(next_target(&moved, &left, &[], false).is_some());
-        let two =
-            [diag(5, Severity::Warning, "UNUSED_VARIABLE", "x"), diag(7, Severity::Warning, "UNUSED_VARIABLE", "x")];
-        assert_eq!(next_target(&two, &left, &[], true), None);
-    }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn fixing_an_open_file_keeps_its_reference_count() {
-        let dir = tempfile::tempdir().unwrap();
-        let project = dir.path().join("project");
-        std::fs::create_dir_all(&project).unwrap();
-        let file = project.join("A.java");
-        std::fs::write(&file, "class A {}\n").unwrap();
-        let host = std::sync::Arc::new(Host::new(ide_host::HostConfig {
-            config_dir: dir.path().join("config"),
-            data_dir: dir.path().join("data"),
-            local_data_dir: dir.path().join("data"),
-            languages: std::sync::Arc::new(ide_language::LanguageRegistry::load(None).unwrap()),
-            syntax: Default::default(),
-            sink_for: Box::new(|_| std::sync::Arc::new(|_| {})),
-            owner: |w| w,
-            runtime: tokio::runtime::Handle::current(),
-            project_environment: false,
-        }));
-        ops::project::open_project(&host, "main", project.clone()).await.unwrap();
-        let doc = ops::doc::doc_open(&host, "main", file.clone()).await.unwrap().id;
-        let wanted = vec![(file.clone(), vec![diag(0, Severity::Warning, "X", "x")])];
-        let fixes = fix_files(&host, "main", wanted).await.unwrap();
-        assert_eq!(fixes, Fixes { fixed: 0, unreported: 1 }, "no server reports it");
-        ops::doc::doc_close(&host, "main", doc).await.unwrap();
-        assert!(host.project("main").unwrap().documents.by_path(&file).is_none());
     }
 
     #[test]
@@ -1527,35 +1340,6 @@ mod tests {
         assert_eq!(under.len(), 1);
         assert_eq!(under[0].1.len(), 2);
         assert_eq!(problems_under(&groups, &all[4])[0].1[0].message, "y");
-    }
-
-    #[test]
-    fn the_fix_names_the_problem_and_is_not_a_suppression() {
-        let d = diag(3, Severity::Warning, "U", "unused");
-        let action = |title: &str, names: bool, preferred: bool| CodeAction {
-            title: title.to_owned(),
-            diagnostics: if names { vec![d.clone()] } else { Vec::new() },
-            original_diagnostics: None,
-            kind: Some("quickfix".to_owned()),
-            is_preferred: preferred,
-            disabled_reason: None,
-            edit: None,
-            command: None,
-            data: None,
-            server: ide_core::ServerId(1),
-        };
-        // jdtls on an unused import, in its order.
-        let jdtls = [
-            action("Remove all unused imports", true, false),
-            action("Remove unused import", true, false),
-            action("Ignore compiler problem(s)", true, false),
-            action("Add @SuppressWarnings 'unused' to 'Prices'", true, false),
-        ];
-        assert_eq!(fix_for(&jdtls, &d).unwrap().title, "Remove unused import");
-        let list = [action("other", false, true), action("remove", true, false), action("best", true, true)];
-        assert_eq!(fix_for(&list, &d).unwrap().title, "best");
-        assert!(fix_for(&[action("Prefix with underscore", false, true)], &d).is_none(), "it must name the problem");
-        assert!(fix_for(&[action("Ignore compiler problem(s)", true, true)], &d).is_none());
     }
 
     #[test]

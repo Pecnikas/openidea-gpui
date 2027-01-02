@@ -8,6 +8,7 @@ use ide_core::{IdeResult, Location, Pos, Range, RequestId};
 use ide_host::Host;
 use ide_host::ops::{self, Channel};
 use ide_search::{FileMatches, SearchQuery, SearchScope};
+use ide_text::line_start;
 use ide_workspace::roots::RootKind;
 use parking_lot::Mutex;
 use regex::Regex;
@@ -276,7 +277,7 @@ pub async fn definitions(
     offset: usize,
     libraries: Vec<PathBuf>,
 ) -> Vec<Location> {
-    let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, offset);
     let line = text[start..].lines().next().unwrap_or_default();
     let col = offset - start;
     if is_pom(path) {

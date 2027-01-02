@@ -1,7 +1,7 @@
 //! The find bar over a [`TermView`]: query, previous and next, the match counter, Escape to close.
 
-use crate::navigate::quick::QuickClose;
 use crate::terminal::term::TermView;
+use crate::ui::chooser::QuickClose;
 use crate::ui::icons;
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::ActiveTheme as _;
@@ -9,6 +9,9 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;
 
 pub struct Closed;
+
+/// New output is searched at most this often.
+const REFRESH_AFTER: std::time::Duration = std::time::Duration::from_millis(250);
 
 pub struct FindBar {
     input: Entity<InputState>,
@@ -68,7 +71,7 @@ impl FindBar {
         }
         self.refresh_pending = true;
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+            cx.background_executor().timer(REFRESH_AFTER).await;
             this.update(cx, |this, cx| {
                 this.refresh_pending = false;
                 this.refresh(cx);

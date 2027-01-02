@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
+/// What one replay may grow to, with the macros it calls.
+const MAX_STEPS: usize = 10_000;
+const MAX_TEXT_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum Step {
     /// Replaces the selection (macros saved before `Edit`).
@@ -92,7 +96,7 @@ impl Library {
                     if let Step::Text(text) | Step::Edit { text, .. } = step {
                         *bytes += text.len();
                     }
-                    if out.len() >= 10_000 || *bytes > 8 * 1024 * 1024 {
+                    if out.len() >= MAX_STEPS || *bytes > MAX_TEXT_BYTES {
                         return Err("Macro is too large to replay".into());
                     }
                     out.push(step.clone());

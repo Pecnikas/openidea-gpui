@@ -146,10 +146,10 @@ fn gradle_plan(root: &Path, config: &RunConfig, out: &Path, mode: ProfileMode) -
                 .into(),
         });
     }
-    let mut java = RunConfig { kind: "application".into(), command: "java".into(), args: Vec::new(), ..config.clone() };
+    let java = RunConfig { kind: "application".into(), command: "java".into(), args: Vec::new(), ..config.clone() };
     // The options the JVMs have anyway, the IDE's own when the configuration sets none: only what the profiler adds
     // goes into `jvmArgs`, so an inherited agent is not loaded twice.
-    let before = java.env.remove("JAVA_TOOL_OPTIONS").or_else(|| std::env::var("JAVA_TOOL_OPTIONS").ok());
+    let before = java.env.get("JAVA_TOOL_OPTIONS").cloned().or_else(|| std::env::var("JAVA_TOOL_OPTIONS").ok());
     let plan = ide_profiler::prepare(root, &java, out, mode, "");
     let ProfilePrepared::Ready { profiler, launch, spec } = plan else { return Ok(plan) };
     if matches!(spec, ProfileSpec::Jfr { .. }) {
@@ -513,8 +513,6 @@ fn open(w: &mut Workspace, name: String, profile: Profile, spec: Option<ProfileS
     };
     w.editors().update(cx, |a, cx| a.open_view(tab, cx));
 }
-
-// --- the model of the tab ------------------------------------------------------------------------
 
 /// `812 ms`, `1,204 samples`, `3.1 MB`.
 pub fn weight(w: f64, unit: &str) -> String {
@@ -1423,6 +1421,18 @@ mod tests {
         let script = std::fs::read_to_string(dir.path().join(GRADLE_SCRIPT)).unwrap();
         let options = script.lines().find(|l| l.starts_with("def options")).unwrap();
         assert!(options.starts_with("def options = ['-agentpath:") && !options.contains("', '"), "{options}");
+    }
+
+    /// The IDE's own variable, which a process can set safely only for a child: the test above, run again with it.
+    #[test]
+    fn the_gradle_jvms_get_no_options_of_the_ide() {
+        let run = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "exec::profiler::tests::the_gradle_jvms_get_the_agent_alone"])
+            .env("JAVA_TOOL_OPTIONS", "-Dide=1 -Dside=2")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&run.stdout);
+        assert!(run.status.success() && said.contains("1 passed"), "{said}");
     }
 
     #[test]
