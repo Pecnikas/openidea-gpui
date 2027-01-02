@@ -285,6 +285,8 @@ pub struct Workspace {
     publish_restore: Option<FocusHandle>,
     /// Deployment Configuration, Sync with Deployed or a password question.
     deploy_dialog: Option<AnyView>,
+    /// Questions for passwords; the first is the dialog's or waits for it.
+    passwords: Vec<deployment::PasswordRequest>,
     /// Changes of the deployment servers on their way to the settings; see [`Self::sync_remote_host`].
     storing_servers: usize,
     /// Credential prompts of `ssh`, `git` and `svn`, shown while this window is the active one.
@@ -1280,6 +1282,7 @@ impl Workspace {
             publish_order: None,
             publish_restore: None,
             deploy_dialog: None,
+            passwords: Vec::new(),
             storing_servers: 0,
             askpass,
             deploy_restore: None,
