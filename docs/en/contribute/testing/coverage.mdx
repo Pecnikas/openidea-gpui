@@ -6,10 +6,10 @@ description: "Find the lines and functions of a crate that its tests do not run.
 `mise run coverage` runs the tests of a crate and lists what they never ran. There is no percentage to reach, and CI does not measure it: use it to see whether the branches your change adds are tested, above all those that protect files, permissions and secrets.
 
 ```sh
-mise run coverage ide-vfs                          # one crate, or several
-mise run coverage                                  # the crates your branch changes
-mise run coverage ide-vcs --test repo              # one integration test; --lib for the unit tests
-mise run coverage ide-vcs --lib --filter shelf     # only the tests whose name contains this
+mise run coverage ide-vfs                              # one crate, or several
+mise run coverage                                      # the crates your branch changes
+mise run coverage ide-host --test vcs --filter svn::   # the tests of a module; --test is a target of the crate
+mise run coverage ide-vcs --lib --filter shelf         # only the unit tests whose name contains this
 ```
 
 ```text

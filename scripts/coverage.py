@@ -280,9 +280,9 @@ class Measurement:
         environment = dict(os.environ, CARGO_MANIFEST_DIR=self.folder)
         environment["LLVM_PROFILE_FILE"] = os.path.join(raw, "%8m.profraw")
 
-        def start(*arguments, wrapper=()):
+        def start(*arguments):
             return subprocess.run(
-                [*wrapper, executable, *arguments],
+                [executable, *arguments],
                 cwd=self.folder,
                 env=environment,
                 stdin=subprocess.DEVNULL,
@@ -297,13 +297,9 @@ class Measurement:
             lines = start("--list", "--format=terse", *arguments, *self.arguments.filter).stdout.splitlines()
             return {line[: -len(": test")] for line in lines if line.endswith(": test")}
 
-        wrapper = ()
-        if self.crate == "ide-gpui" and sys.platform == "linux" and not os.environ.get("DISPLAY"):
-            wrapper = ("xvfb-run", "--auto-servernum")
-
         def one(test):
             try:
-                result = start("--exact", test, "--nocapture", wrapper=wrapper)
+                result = start("--exact", test, "--nocapture")
             except subprocess.TimeoutExpired:
                 return test, f"no end after {TEST_TIMEOUT} s"
             return test, result.stdout if result.returncode else None
@@ -388,6 +384,12 @@ def main():
     for name in arguments.test:
         if name not in known:
             fail(f"no integration test {name} in {', '.join(crates)}")
+    if "ide-gpui" in crates and sys.platform == "linux" and not os.environ.get("DISPLAY"):
+        # One X server for the whole run: one for each test would cost seconds, and two could pick the same number.
+        if not shutil.which("xvfb-run"):
+            fail("the tests of ide-gpui need a display or xvfb-run")
+        again = [sys.executable, os.path.abspath(__file__), *sys.argv[1:]]
+        os.execvp("xvfb-run", ["xvfb-run", "--auto-servernum", *again])
     failed = []
     for crate in crates:
         folder = os.path.dirname(packages[crate]["manifest_path"])
