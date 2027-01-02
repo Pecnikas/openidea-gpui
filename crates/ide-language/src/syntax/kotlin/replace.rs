@@ -1195,13 +1195,17 @@ fn used_outside_imports(n: Node, text: &str, name: &str) -> bool {
 }
 
 /// After the shebang and the `@file:` annotations at the top.
-fn header_end(root: Node, text: &str) -> usize {
+pub(in crate::syntax) fn header_end(root: Node, text: &str) -> usize {
     let end = named_children(root)
         .into_iter()
         .filter(|c| matches!(c.kind(), "shebang" | "file_annotation"))
         .map(|c| c.end_byte())
         .max();
-    end.map_or(0, |e| if text[..e].ends_with('\n') { e } else { line_end(text, e) })
+    end.map_or(0, |e| {
+        let rest = text[e..].lines().next().unwrap_or_default().trim_start();
+        // Code may go on in the line of an annotation.
+        if text[..e].ends_with('\n') || !(rest.is_empty() || rest.starts_with("//")) { e } else { line_end(text, e) }
+    })
 }
 
 fn line_end(text: &str, at: usize) -> usize {

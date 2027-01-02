@@ -70,7 +70,7 @@ impl<M: Payload> Inbox<M> {
 
     pub fn push(&self, message: impl Into<M>) -> Push {
         let message = message.into();
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.closed {
             return Push::Closed;
         }
@@ -96,7 +96,7 @@ impl<M: Payload> Inbox<M> {
 
     /// Returns whether the caller must schedule a wake-up. Idempotent.
     pub fn close(&self) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if state.closed {
             return false;
         }
@@ -110,7 +110,7 @@ impl<M: Payload> Inbox<M> {
     /// draining when `more` is true. An empty drain rearms the next wake-up.
     pub fn drain(&self, limit: usize) -> Batch<M> {
         assert!(limit > 0);
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let count = limit.min(state.messages.len());
         let messages: Vec<M> = state.messages.drain(..count).collect();
         state.bytes -= messages.iter().map(Payload::size).sum::<usize>();
