@@ -56,6 +56,10 @@ impl Git {
     /// Commits like [`Self::commit_with`]; when Settings › Version Control › Git warns about large
     /// files and ticked files are over the limit, asks first.
     pub fn commit_checked(&mut self, request: CommitRequest, window: &mut Window, cx: &mut Context<Self>) {
+        // Neither the checks nor the commit run there: a question about the checks would offer what cannot work.
+        if let Err(e) = self.backend.host.require_trust(&self.backend.window) {
+            return self.fail(e.message, cx);
+        }
         let settings = self.backend.effective();
         let staged = request.include.is_none();
         let include =
