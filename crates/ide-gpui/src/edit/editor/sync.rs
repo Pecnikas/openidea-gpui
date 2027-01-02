@@ -682,7 +682,7 @@ impl DocView {
         cx: &mut Context<Self>,
     ) {
         (self.offline, self.reopening) = (false, false);
-        self.forget_running_refactoring();
+        self.forget_refactorings(restarted);
         if info.id == self.doc && !restarted {
             self.sync.resync();
         } else {

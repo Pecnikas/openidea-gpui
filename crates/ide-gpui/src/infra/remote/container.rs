@@ -111,6 +111,14 @@ async fn ensure_server(
         let output = command(docker, up).args(["\"$1\" --version", "sh", &bin]).output().await?;
         Ok(if output.status.success() { String::from_utf8_lossy(&output.stdout).into_owned() } else { String::new() })
     };
+    // The build this app brings may not start in the image (musl, an older glibc), and it is always at hand here
+    // because it is fetched before the container is built: the image's own server of this protocol comes first.
+    if std::env::var_os(ssh::SERVER_BINARY_VARIABLE).is_none()
+        && let Some(bin) = &installed
+        && ssh::speaks_protocol(&version(bin.clone()).await?)
+    {
+        return Ok(bin.clone());
+    }
     let path = match ssh::choose_server(data, uname, installed, version, source).await? {
         ssh::Choice::Installed(bin) => return Ok(bin),
         ssh::Choice::Upload(path) => path,
@@ -335,6 +343,11 @@ mod tests {
         let uploaded = ensure_server(&docker, &up, &data, &unpublished).await.unwrap();
         assert!(Path::new(&uploaded).starts_with(&home), "{uploaded}");
         assert_eq!(std::fs::read(&uploaded).unwrap(), b"server");
+
+        // What `server_before_build` leaves in the cache before every build does not hide the image's own server.
+        write(&installed, says(ide_host::rpc::PROTOCOL_VERSION));
+        let own = ensure_server(&docker, &up, &data, &unpublished).await.unwrap();
+        assert_eq!(Path::new(&own), installed, "the image's server of this protocol is used, not the cached build");
     }
 
     /// `docker` is readied like every child (on Windows: no console window): it gets the environment overlay.

@@ -125,10 +125,7 @@ impl Intel {
 
     fn read_profile(&self) -> crate::code::analysis::inspections::Profile {
         let Some(backend) = &self.backend else { return Default::default() };
-        let settings = match backend.host.project(&backend.window) {
-            Ok(project) => project.settings.effective(),
-            Err(_) => backend.host.global_settings.effective(),
-        };
+        let settings = backend.effective();
         crate::code::analysis::inspections::profile_of(&settings)
     }
 

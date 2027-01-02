@@ -33,10 +33,7 @@ impl DocView {
         };
         let follow = follow.or_else(|| {
             let read = |s: &ide_core::settings::Settings| s.editor.smart_keys.simultaneous_tag_editing;
-            let on = match self.backend.host.project(&self.backend.window) {
-                Ok(project) => project.settings.read_effective(read),
-                Err(_) => self.backend.host.global_settings.read_effective(read),
-            };
+            let on = self.backend.read_effective(read);
             on.then(|| {
                 ide_edit::jsxtags::rename_partner(lang, &text, start, end, deleted)
                     .or_else(|| ide_edit::marktags::rename_partner(lang, &text, start, end, deleted))

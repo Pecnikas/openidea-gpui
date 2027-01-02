@@ -101,3 +101,5 @@ The implementation takes `host: &Host`: a command without it always runs on the 
 ## Testing
 
 - `crates/ide-host/tests/remote/rpc.rs`, `remote_env.rs`, `remote_plugins.rs`: the protocol and server behaviour.
+- `crates/ide-gpui/tests/tools/remote.rs`: the window. Its server runs in the test's own process, on the same disk, so these tests cannot see a window that reads this machine's disk instead of asking.
+- `a_project_at_a_path_that_only_the_other_machine_has` in that file can: a built server sees the project and its home at paths that do not exist here. A feature that works in remote windows gets a line there. Linux with user namespaces: `OPENIDEA_SERVER_BINARY=$PWD/target/debug/openidea-server xvfb-run cargo test -p ide-gpui --test tools remote::a_project_at_a_path -- --ignored`, after `cargo build -p ide-host --bin openidea-server`.

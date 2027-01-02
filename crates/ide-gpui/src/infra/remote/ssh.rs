@@ -172,6 +172,9 @@ impl Prepared {
     }
 }
 
+/// Names the server build to upload, before any other.
+pub(super) const SERVER_BINARY_VARIABLE: &str = "OPENIDEA_SERVER_BINARY";
+
 /// Keep the remote machine from choosing which local file gets uploaded. Only known platforms
 /// can select a package, and a site's explicit override takes precedence over a bundled server.
 pub(super) fn server_binary(data: &Path, uname: &str) -> Option<Server> {
@@ -187,7 +190,7 @@ pub(super) fn server_binary(data: &Path, uname: &str) -> Option<Server> {
         "amd64" | "x86_64" => "x86_64",
         _ => return None,
     };
-    let local = std::env::var_os("OPENIDEA_SERVER_BINARY")
+    let local = std::env::var_os(SERVER_BINARY_VARIABLE)
         .map(PathBuf::from)
         .or_else(|| {
             if os != std::env::consts::OS || arch != std::env::consts::ARCH {
@@ -249,7 +252,7 @@ impl Server {
 }
 
 /// Whether `openidea-server --version` names this client's protocol, which `initialize` requires.
-fn speaks_protocol(version: &str) -> bool {
+pub(super) fn speaks_protocol(version: &str) -> bool {
     let protocol = version.trim().strip_suffix(')').and_then(|s| s.rsplit_once("(protocol ")).map(|(_, n)| n);
     protocol.and_then(|n| n.parse().ok()) == Some(ide_host::rpc::PROTOCOL_VERSION)
 }
