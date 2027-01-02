@@ -19,6 +19,7 @@ mod outer_ignore_random;
 mod replace_all;
 mod replace_stale;
 mod run_configs;
+mod rust_rows;
 mod search_encoding;
 mod settings_folder_events;
 mod settings_sync;

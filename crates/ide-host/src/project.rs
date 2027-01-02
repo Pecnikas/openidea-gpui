@@ -827,6 +827,8 @@ impl Host {
             let repos_retried = repos_retried.clone();
             let local_run_configs = ide_run::local_configs_path(&root);
             let markers: Vec<String> = vcs_providers.iter().filter_map(|p| p.marker().map(str::to_owned)).collect();
+            // Nobody watched the files since the project was last open.
+            crate::ops::diesel::files_changed(&root, [], true);
             Watcher::start(
                 &root.clone(),
                 excludes.clone(),
@@ -860,7 +862,8 @@ impl Host {
                     index.update(&reported(batch, &changed, &ignored), &reported(batch, &batch.removed, &ignored_gone));
                     kotlin_bridge.files_changed(changed.iter().chain(&batch.removed));
                     crate::ops::routes::sources_changed(&root, changed.iter().chain(&batch.removed));
-                    crate::ops::diesel::files_changed(&root, changed.iter().chain(&batch.removed));
+                    let others = batch.rescan.is_some() || !batch.ignore_rules.is_empty();
+                    crate::ops::diesel::files_changed(&root, changed.iter().chain(&batch.removed), others);
                     crate::ops::django::files_changed(&root, &changed, &batch.removed);
                     crate::ops::jooq::files_changed(&root, changed.iter().chain(&batch.removed));
                     crate::ops::koin::files_changed(&root, changed.iter().chain(&batch.removed));
