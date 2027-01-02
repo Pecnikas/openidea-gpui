@@ -2,6 +2,7 @@
 //! then java-debug (inside jdtls) or the Kotlin adapter is asked to launch it.
 
 use crate::exec::launch::join;
+use crate::lang::jvm::build::{GRADLE_SCRIPTS, is_gradle_root};
 use crate::lang::jvm::java::javarun::{self, JavaArgs};
 use ide_core::{IdeError, IdeResult};
 use ide_dap::LaunchConfig;
@@ -117,8 +118,7 @@ async fn imported_name(host: &Host, window: &str, root: &Path, main_class: Optio
 /// build's top directory holds no `src`: its modules do, so the whole tree counts there, except
 /// hidden and generated folders, `buildSrc` and builds of their own (a nested `settings.gradle*`).
 fn has_sources(module: &Path, ext: &str) -> bool {
-    let has_settings = |d: &Path| d.join("settings.gradle").exists() || d.join("settings.gradle.kts").exists();
-    let multi = has_settings(module);
+    let multi = is_gradle_root(module);
     let mut pending = vec![if multi { module.to_path_buf() } else { module.join("src") }];
     while let Some(dir) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
@@ -130,7 +130,7 @@ fn has_sources(module: &Path, ext: &str) -> bool {
                 let skip = multi
                     && (name.starts_with('.')
                         || matches!(&*name, "build" | "bin" | "node_modules" | "buildSrc")
-                        || has_settings(&entry.path()));
+                        || is_gradle_root(&entry.path()));
                 if !skip {
                     pending.push(entry.path());
                 }
@@ -353,8 +353,7 @@ fn attach_project_dir(dir: &Path, config: &RunConfig) -> Option<PathBuf> {
         let module = config.extras.params.get("module").map_or("", |m| m.trim().trim_matches(':'));
         return Some(dir.join(module.replace(':', "/")));
     }
-    let top =
-        config.kind == "gradle" && (dir.join("settings.gradle").exists() || dir.join("settings.gradle.kts").exists());
+    let top = config.kind == "gradle" && is_gradle_root(dir);
     if !top {
         return Some(dir.to_path_buf());
     }
@@ -367,8 +366,7 @@ fn attach_project_dir(dir: &Path, config: &RunConfig) -> Option<PathBuf> {
     let mut apps = Vec::new();
     let mut pending = vec![(dir.to_path_buf(), 0)];
     while let Some((module, depth)) = pending.pop() {
-        let script =
-            ["build.gradle.kts", "build.gradle"].iter().find_map(|f| std::fs::read_to_string(module.join(f)).ok());
+        let script = GRADLE_SCRIPTS.iter().find_map(|f| std::fs::read_to_string(module.join(f)).ok());
         if depth > 0 && script.is_some_and(|s| APPLICATION.is_match(&s)) {
             apps.push(module.clone());
         }

@@ -278,3 +278,37 @@ fn archives_are_compared_as_read_only_folders(cx: &mut TestAppContext) {
         assert!(!d.can_copy(true) && !d.can_copy(false), "an archive is read-only");
     });
 }
+
+#[gpui_kit::test]
+fn delete_asks_and_takes_only_the_marked_files_that_one_side_has(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, FILES);
+    rig.trust();
+    let dir = rig.project();
+    let (left, right) = (dir.join("left"), dir.join("right"));
+    let dialog = rig
+        .cx
+        .update(|window, cx| rig.ws.update(cx, |w, cx| w.compare_directories(left.clone(), right.clone(), window, cx)));
+    let probe = dialog.clone();
+    rig.until("the comparison", |cx| probe.read_with(cx, |d, _| !d.is_busy() && d.rows().len() == 3));
+    let row = |rig: &common::Rig, name: &str| {
+        dialog.read_with(&rig.cx, |d, _| d.rows().iter().position(|r| r.path == name).unwrap())
+    };
+    let changed = row(&rig, "b.txt");
+    dialog.update(&mut rig.cx, |d, cx| d.select(changed, cx));
+    dialog.read_with(&rig.cx, |d, _| assert!(!d.can_delete(), "both sides have it"));
+
+    let extra = row(&rig, "extra.txt");
+    dialog.update(&mut rig.cx, |d, cx| d.select(extra, cx));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.ask_delete(window, cx)));
+    rig.cx.run_until_parked();
+    assert!(right.join("extra.txt").exists(), "nothing before the answer");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    assert_eq!(overlay.read_with(&rig.cx, |o, _| o.labels()), ["Delete", "Cancel"]);
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Delete", window, cx)));
+    let probe = dialog.clone();
+    rig.until("the deletion", |cx| probe.read_with(cx, |d, _| !d.is_busy() && d.rows().len() == 2));
+    assert!(!right.join("extra.txt").exists());
+    assert_eq!(std::fs::read(left.join("only.txt")).unwrap(), b"left only\n");
+    assert_eq!(std::fs::read(left.join("b.txt")).unwrap(), b"one\nold\nthree\n");
+    assert_eq!(std::fs::read(right.join("b.txt")).unwrap(), b"one\nnew\nthree\n");
+}

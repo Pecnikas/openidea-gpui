@@ -1,4 +1,4 @@
-//! The window wears the web version's palettes, switches at run time, and the bundled fonts are known.
+//! The window wears the Islands palettes, switches at run time, and the bundled fonts are known.
 
 use crate::common;
 

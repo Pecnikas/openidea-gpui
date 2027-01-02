@@ -1,4 +1,4 @@
-//! A refactoring over several files is one undo step, as the web does through the host's history.
+//! A refactoring over several files is one undo step.
 
 use crate::common;
 
