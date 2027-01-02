@@ -5,13 +5,19 @@
 //! and merges what the last sync ([`sync_maven`] / [`sync_gradle`], which run
 //! Maven / Gradle in the background) cached for the project.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub use android::android_preview;
-use gradle::gradle_deps;
 pub use jbuild::{application_update, bytecode};
+pub use maven::MissingPom;
 pub use maven::{pom_edit, surefire};
+use sync::gradle_deps;
 pub mod android;
+mod build_turn;
 
 pub mod compile;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod gradle;
 
 pub mod jbuild;
@@ -26,9 +32,6 @@ mod sync;
 pub mod web;
 mod xml;
 
-pub use gradle::gradle_deps::{
-    GradleDependency, GradleReport, gradle_dependencies, gradle_reports, save_gradle_report,
-};
 pub use gradle::{
     GradleModel, GradleProject, GradleTask, KotlinCompilation, KotlinProject, KotlinSourceSet, KotlinTarget,
     NativeBinary,
@@ -36,16 +39,16 @@ pub use gradle::{
 pub use maven::model::{MavenDependency, MavenPlugin, MavenProfile, Omission};
 pub use maven::{MavenModel, MavenProject};
 pub use sbt::{SbtBuild, SbtProject};
+pub use sync::gradle_deps::{GradleDependency, GradleReport, gradle_dependencies, gradle_reports, save_gradle_report};
 pub use sync::{
-    MissingPom, SyncOptions, SyncProgress, drop_own_missing_poms, maven_offline, maven_profiles, save_maven_offline,
+    SyncOptions, SyncProgress, drop_own_missing_poms, maven_offline, maven_profiles, save_maven_offline,
     save_maven_profiles, sync_gradle, sync_gradle_model, sync_maven, sync_maven_skipping, sync_sbt,
 };
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BuildTool {
     Maven,
@@ -53,7 +56,7 @@ pub enum BuildTool {
 }
 
 /// The build systems of a project; `None` when the project does not use one.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BuildModel {
     pub maven: Option<MavenModel>,
@@ -526,15 +529,18 @@ pub fn affects_build(rel: &Path) -> bool {
 #[cfg(test)]
 pub(crate) fn working_javac() -> Option<std::path::PathBuf> {
     let exe = if cfg!(windows) { "javac.exe" } else { "javac" };
-    let javac =
-        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(exe)).find(|p| p.is_file()))?;
+    let on_path = std::env::var_os("PATH").unwrap_or_default();
+    let Some(javac) = std::env::split_paths(&on_path).map(|d| d.join(exe)).find(|p| p.is_file()) else {
+        ide_core::needs::skipped("jdk", "javac is not on PATH");
+        return None;
+    };
     let out = std::process::Command::new(&javac).arg("-version").env_remove("JAVA_TOOL_OPTIONS").output().ok()?;
     // JDK 8 prints the version on stderr, later ones on stdout.
     let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
     let version =
         text.lines().any(|l| l.strip_prefix("javac ").is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit())));
     if !(out.status.success() && version) {
-        eprintln!("skipped: needs a JDK's javac on PATH, {} is not one", javac.display());
+        ide_core::needs::skipped("jdk", &format!("{} is not a JDK's javac", javac.display()));
         return None;
     }
     Some(javac)

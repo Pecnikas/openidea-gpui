@@ -213,7 +213,9 @@ mod tests {
         let symbol = symbols
             .binary(&dso)
             .and_then(|b| b.symbols.keys().find(|s| s.contains("a_probe_is_looked_up_once")).cloned());
-        let Some(symbol) = symbol else { return };
+        let Some(symbol) = symbol else {
+            return ide_core::needs::skipped("symbols", "this test binary has no symbols");
+        };
         let first = symbols.frames(&symbol, 4, &dso, true);
         assert_eq!(symbols.frames(&symbol, 4, &dso, true), first);
         assert_eq!(symbols.frames.len(), 1);

@@ -1,10 +1,14 @@
 //! File system access for the IDE. The UI never touches the disk directly.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod archive;
 mod bytes;
 mod compare;
 mod decode_stream;
 mod encoding;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod ops;
 mod packages;
 mod private;
@@ -12,10 +16,12 @@ mod rules;
 mod walk_rules;
 mod watch;
 
+pub use ide_core::atomic_file::{
+    mtime_ms, sync, sync_file, write_atomic, write_atomic_private, write_atomic_strict, write_atomic_unsynced,
+};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -38,8 +44,7 @@ pub use decode_stream::{DecodedReader, decode_stream};
 use encoding::SNIFF_LEN;
 pub use encoding::{
     Fallback, LARGE_FILE_THRESHOLD, MAX_OPEN_SIZE, READ_ONLY_THRESHOLD, decode_properties_escapes, encode,
-    encode_properties_ascii, save_file, save_file_strict, save_properties_text, sync, sync_file, write_atomic,
-    write_atomic_private, write_atomic_strict, write_atomic_unsynced,
+    encode_properties_ascii, save_file, save_file_strict, save_properties_text,
 };
 pub use packages::{archive_top_folders, find_package_dir};
 pub use private::create_private_dir;
@@ -49,7 +54,7 @@ pub use walk_rules::{Folder, WalkRules};
 pub use watch::RecursiveWatchSet;
 pub use watch::{WatchMode, WatchScope, Watcher};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EntryKind {
     File,
@@ -57,7 +62,7 @@ pub enum EntryKind {
     Symlink,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileEntry {
     pub name: String,
@@ -73,17 +78,7 @@ pub struct FileEntry {
     pub hidden: bool,
     /// For symlinks: what the link points to (`None` when dangling); `None`
     /// for other entries.
-    #[specta(optional)]
     pub target_kind: Option<EntryKind>,
-}
-
-/// Milliseconds since the Unix epoch of a file's modification time (0 when unknown).
-pub fn mtime_ms(meta: &fs::Metadata) -> f64 {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| d.as_nanos() as f64 / 1_000_000.0)
-        .unwrap_or(0.0)
 }
 
 /// Case-insensitive natural ordering: `file2 < file10`, `a < B`.
@@ -237,7 +232,7 @@ pub(crate) fn read_dir_with(
     Ok(entries.into_iter().map(|(_, e)| e).collect())
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoadedText {
     pub text: String,
@@ -250,7 +245,6 @@ pub struct LoadedText {
     /// File looked binary; `text` is empty and the UI should show a placeholder.
     pub binary: bool,
     /// File exceeds the code insight limit for this load.
-    #[specta(optional)]
     pub large: bool,
     /// File exceeds [`READ_ONLY_THRESHOLD`]: opened read-only.
     pub too_large: bool,

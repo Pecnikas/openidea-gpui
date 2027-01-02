@@ -140,6 +140,7 @@ impl Store {
 
     pub fn write(&mut self, saved: &Saved) -> std::io::Result<()> {
         let index = self.dir.join(INDEX);
+        ide_core::user_file::refuse_newer(&index, "version", VERSION).map_err(|e| std::io::Error::other(e.message))?;
         if saved.files.is_empty() && saved.left.is_empty() {
             if !self.mine {
                 return Ok(());
@@ -219,7 +220,8 @@ impl Store {
     }
 
     /// The queue as last written. An index that cannot be read is set aside and nothing comes
-    /// of it; so is an entry whose texts are not what the index names.
+    /// of it; so is an entry whose texts are not what the index names. That of a newer version
+    /// stays, and [`Store::write`] does not replace it.
     pub fn read(&mut self) -> Option<Saved> {
         let index = self.dir.join(INDEX);
         let bytes = match std::fs::read(&index) {
@@ -231,11 +233,18 @@ impl Store {
                 return None;
             }
         };
+        if let Err(e) = ide_core::user_file::refuse_newer(&index, "version", VERSION) {
+            tracing::warn!("review queue: {}", e.message);
+            return None;
+        }
         let whole: Index = match serde_json::from_slice::<Index>(&bytes) {
             Ok(whole) if whole.version == VERSION => whole,
             _ => {
                 tracing::warn!("unreadable review queue: {}", index.display());
-                let _ = std::fs::rename(&index, self.dir.join("index.json.unread"));
+                let aside = self.dir.join("index.json.unread");
+                if std::fs::rename(&index, &aside).is_ok() {
+                    ide_core::user_file::tell_kept(&index, &aside);
+                }
                 return None;
             }
         };
@@ -553,7 +562,7 @@ mod tests {
 
     #[test]
     fn what_cannot_be_read_back_is_left_out() {
-        for damage in ["index", "blob", "missing", "version"] {
+        for damage in ["index", "blob", "missing"] {
             let p = project();
             let (state, _) = p.pending();
             p.save(&state, false);
@@ -562,17 +571,31 @@ mod tests {
             match damage {
                 "index" => std::fs::write(&index, "{ nonsense").unwrap(),
                 "blob" => std::fs::write(&blob, "another base\n").unwrap(),
-                "missing" => std::fs::remove_file(&blob).unwrap(),
-                _ => {
-                    let text = std::fs::read_to_string(&index).unwrap();
-                    std::fs::write(&index, text.replace("\"version\":1", "\"version\":99")).unwrap();
-                }
+                _ => std::fs::remove_file(&blob).unwrap(),
             }
             assert!(p.reopen().files.is_empty(), "{damage}");
             // An index this version cannot read is set aside, not overwritten.
             let kept = p.dir.join("index.json.unread");
-            assert_eq!(kept.exists(), matches!(damage, "index" | "version"), "{damage}");
+            assert_eq!(kept.exists(), damage == "index", "{damage}");
         }
+    }
+
+    #[test]
+    fn the_queue_of_a_newer_version_is_neither_taken_nor_replaced() {
+        let p = project();
+        let (state, _) = p.pending();
+        p.save(&state, false);
+        let index = p.dir.join(INDEX);
+        // Of a shape this version cannot read.
+        let newer = format!("{{\"version\":{},\"files\":{{}}}}", VERSION + 1);
+        std::fs::write(&index, &newer).unwrap();
+        let mut store = Store::new(p.dir.clone(), p.root.clone());
+        assert!(store.read().is_none());
+        for saved in [state.saved(), Saved::default()] {
+            assert!(store.write(&saved).is_err());
+        }
+        assert_eq!(std::fs::read_to_string(&index).unwrap(), newer);
+        assert!(!p.dir.join("index.json.unread").exists());
     }
 
     #[test]

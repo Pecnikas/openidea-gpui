@@ -1,12 +1,11 @@
 //! The signed-in GitHub account, independent of any project: its repositories for
 //! "Get from Version Control" › GitHub.
 
-use crate::{GhAvailability, QUICK, classify_failure, command, gh_executable, process};
+use crate::{GH, GhAvailability, QUICK, classify_failure, command, gh_executable};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// A repository of the signed-in account (owned, collaborator, or organization member).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhAccountRepo {
     /// `owner/name`.
@@ -20,7 +19,7 @@ pub struct GhAccountRepo {
 }
 
 /// The account's repositories, or why they can't be listed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum GhAccountRepos {
     Ready {
@@ -77,7 +76,7 @@ pub fn account_repositories() -> GhAccountRepos {
     let dir = std::env::temp_dir();
     let gh = |args: &[&str]| -> Result<String, GhAccountRepos> {
         let out = command(&dir, args)
-            .and_then(|cmd| process::run(cmd, QUICK, None))
+            .and_then(|cmd| GH.run(cmd, QUICK, None))
             .map_err(|e| GhAccountRepos::Error { message: e.message })?;
         if out.success {
             return Ok(out.stdout);

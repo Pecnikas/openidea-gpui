@@ -6,6 +6,7 @@
 mod process_numbers;
 
 use ide_core::process::kill_tree;
+use ide_core::redact::PROGRAM_OUTPUT;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
@@ -168,6 +169,44 @@ struct RunOptions {
     bounded: bool,
 }
 
+/// Gradle's list of the variables that hold a JDK.
+const JDKS_FROM_ENV: &str = "org.gradle.java.installations.fromEnv";
+
+/// What `gradle.properties` of the build and of the user give for [`JDKS_FROM_ENV`].
+fn own_jdk_variables(build_dir: &Path, env: &BTreeMap<String, String>) -> Vec<String> {
+    let user_home = (env.get("GRADLE_USER_HOME").map(Into::into))
+        .or_else(|| std::env::var_os("GRADLE_USER_HOME").map(std::path::PathBuf::from))
+        .or_else(|| Some(dirs::home_dir()?.join(".gradle")));
+    let files = user_home.iter().map(|home| home.as_path()).chain([build_dir]);
+    let lists = files.filter_map(|dir| crate::gradle::file_properties(dir).remove(JDKS_FROM_ENV));
+    lists.map(|list| list.trim().to_owned()).filter(|list| !list.is_empty()).collect()
+}
+
+/// Gradle's project properties from variables whose name has a dot, as `-P` arguments: `gradlew` and `gradle` are
+/// `/bin/sh` scripts, and dash (Debian, Ubuntu) hands on no variable whose name is not a shell name.
+fn project_properties_as_arguments(
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+) -> (Vec<String>, BTreeMap<String, String>) {
+    let (mut args, mut kept) = (args.to_vec(), env.clone());
+    let gradle = program.file_name().is_some_and(|n| n.to_string_lossy().starts_with("gradle"));
+    if gradle && !cfg!(windows) {
+        kept.retain(|name, value| match name.strip_prefix("ORG_GRADLE_PROJECT_").filter(|p| p.contains('.')) {
+            Some(property) => {
+                // An argument goes before the files: the JDKs they name would be lost.
+                let own = if property == JDKS_FROM_ENV { own_jdk_variables(cwd, env) } else { Vec::new() };
+                let names = std::iter::once(value.clone()).chain(own).collect::<Vec<_>>().join(",");
+                args.insert(0, format!("-P{property}={names}"));
+                false
+            }
+            None => true,
+        });
+    }
+    (args, kept)
+}
+
 fn run_with_env_capture(
     program: &str,
     args: &[String],
@@ -178,11 +217,13 @@ fn run_with_env_capture(
     mut on_line: impl FnMut(Stream, &str),
 ) -> IdeResult<Output> {
     let RunOptions { clear_env, bounded } = options;
-    tracing::info!("build: {program} {} (in {})", args.join(" "), cwd.display());
+    tracing::info!("build: {program} (in {})", cwd.display());
+    tracing::info!(target: PROGRAM_OUTPUT, "build: {program} {}", args.join(" "));
     // Output is read as UTF-8: JVMs on Windows are told to write it (see `ide_core::output_encoding`).
     let encoding =
         ide_core::output_encoding::fix(program, args, env, |k| std::env::var(k).ok(), "UTF-8", cfg!(windows));
     let program = program_path(program, env, cwd);
+    let (args, env) = &project_properties_as_arguments(&program, args, cwd, env);
     let mut command = if ide_core::process::needs_sh(&program) {
         let mut sh = Command::new("/bin/sh");
         sh.arg(&program);
@@ -336,7 +377,7 @@ fn run_with_env_capture(
     Ok(Output { success: status.success(), text, truncated })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) use tests::READ_LAST;
 
 #[cfg(test)]
@@ -346,6 +387,38 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
+
+    /// As the classpath and model builds start it, with `/bin/sh` of any kind.
+    #[cfg(unix)]
+    #[test]
+    fn a_gradle_script_gets_the_toolchains_whatever_its_shell_drops() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("gradlew");
+        // What the real script hands to Java: its arguments and its environment.
+        std::fs::write(&script, "#!/bin/sh\nprintf '%s\\n' \"$@\"\nexec env\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let property = "org.gradle.java.installations.fromEnv";
+        let env = BTreeMap::from([
+            (format!("ORG_GRADLE_PROJECT_{property}"), "OPENIDEA_JDK_17,OPENIDEA_JDK_21".to_owned()),
+            ("ORG_GRADLE_PROJECT_plain".to_owned(), "kept".to_owned()),
+            ("OPENIDEA_JDK_17".to_owned(), "/jdk 17".to_owned()),
+            ("GRADLE_USER_HOME".to_owned(), dir.path().join("home").to_string_lossy().into_owned()),
+        ]);
+        let cancel = CancellationToken::new();
+        let out = run("./gradlew", &["tasks".to_owned()], dir.path(), &env, &cancel, |_, _| {}).unwrap();
+        let has = |line: &str| out.text.lines().any(|l| l == line);
+        assert!(has(&format!("-P{property}=OPENIDEA_JDK_17,OPENIDEA_JDK_21")), "{}", out.text);
+        assert!(has("tasks") && has("OPENIDEA_JDK_17=/jdk 17") && has("ORG_GRADLE_PROJECT_plain=kept"), "{}", out.text);
+
+        // The project and the user have JDKs of their own.
+        std::fs::create_dir(dir.path().join("home")).unwrap();
+        std::fs::write(dir.path().join("home/gradle.properties"), format!("{property}=MINE\n")).unwrap();
+        std::fs::write(dir.path().join("gradle.properties"), format!("a=b\n{property} = JDK8,JDK11\n")).unwrap();
+        let out = run("./gradlew", &[], dir.path(), &env, &cancel, |_, _| {}).unwrap();
+        let all = format!("-P{property}=OPENIDEA_JDK_17,OPENIDEA_JDK_21,MINE,JDK8,JDK11");
+        assert!(out.text.lines().any(|l| l == all), "{}", out.text);
+    }
 
     thread_local! {
         /// The stream that runs started on this thread read only once the other one has ended.
@@ -384,10 +457,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn a_model_line_over_one_mebibyte_is_kept_whole_for_the_parsers() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         // A Gradle MODEL_LINE JSON line longer than the bounded pump's 1 MiB line cap,
         // surrounded by ordinary output.
@@ -413,10 +484,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn a_successful_report_over_the_text_cap_is_retained_in_full() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         let args = ["-c".into(), r"awk 'BEGIN{for(i=1;i<=6000000;i++)print i}'".into()];
         let mut fed = 0usize;
@@ -433,10 +502,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn runs_and_cancels_processes() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         let cancel = CancellationToken::new();
         let mut lines = Vec::new();
@@ -461,10 +528,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn a_process_left_holding_the_pipes_does_not_hold_the_run() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         // The background child inherits stdout and stderr, as a Gradle daemon can on Windows.
         let script = "echo built; (sleep 30) & echo done >&2";
@@ -486,10 +551,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn cancel_kills_grandchildren() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         let cancel = CancellationToken::new();
         let marker = tmp.path().join("survived");
@@ -507,10 +570,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn output_past_the_text_cap_keeps_head_and_tail_and_drains() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         // Numbered lines 1..=6,000,000 ≈ 45 MB: past the 32 MiB retained cap.
         let args = ["-c".into(), r"awk 'BEGIN{for(i=1;i<=6000000;i++)print i}'".into()];
@@ -540,10 +601,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn a_newline_free_run_longer_than_the_line_cap_arrives_as_split_lines() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         // 2.5 MiB of `x` without a single newline.
         let args = ["-c".into(), "head -c 2621440 /dev/zero | tr '\\0' x".into()];
@@ -561,10 +620,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn a_line_split_never_cuts_a_multibyte_character() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         // `x` up to one byte before the 1 MiB cap, then `é` (two bytes) straddling it, then more `x`.
         let script =
@@ -589,10 +646,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn output_just_past_the_head_cap_loses_nothing() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         // 4-byte `pad` lines up to just past the 16 MiB head cap, then the real last line:
         // the overflow fits the tail whole, so nothing is dropped and nothing is marked.
@@ -705,10 +760,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn a_slow_on_line_still_sees_every_line_in_order_and_the_exit_status() {
-        if cfg!(windows) {
-            return;
-        }
         let tmp = tempfile::tempdir().unwrap();
         let args = ["-c".into(), "awk 'BEGIN{for(i=1;i<=300000;i++)print i}'; exit 4".into()];
         for bounded in [false, true] {

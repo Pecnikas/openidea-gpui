@@ -756,3 +756,182 @@ fn cells_that_cannot_be_split_or_merged_are_left_alone() {
     }
     assert_eq!((doc.to_text().as_str(), doc.version()), (ORIGINAL, 1));
 }
+
+fn source(cell: &str, source: &str) -> NotebookEdit {
+    NotebookEdit::SetSource { cell: cell.into(), source: source.into() }
+}
+
+fn raw_cells(cells: &str) -> String {
+    format!(r#"{{"nbformat":4,"nbformat_minor":5,"metadata":{{}},"cells":[{cells}]}}"#)
+}
+
+fn raw_cell(id: &str) -> String {
+    format!(r#"{{"cell_type":"raw","metadata":{{}},"source":"{id}","id":"{id}"}}"#)
+}
+
+#[test]
+fn cells_that_only_changed_places_are_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("order.ipynb");
+    std::fs::write(&path, raw_cells(&[raw_cell("a"), raw_cell("b")].join(","))).unwrap();
+    let mut doc = NotebookDocument::load(&path).unwrap();
+    apply(&mut doc, NotebookEdit::MoveCell { cell: "b".into(), before: Some("a".into()) });
+    assert!(doc.is_dirty());
+    doc.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), raw_cells(&[raw_cell("b"), raw_cell("a")].join(",")));
+}
+
+#[test]
+fn a_text_typed_back_is_clean_only_in_the_spelling_of_the_file() {
+    for (written, dirty) in [("a", false), (r"\u0061", true)] {
+        let mut doc =
+            document(&raw_cells(&raw_cell("cell").replace(r#""source":"cell""#, &format!(r#""source":"{written}""#))));
+        assert!(!doc.is_dirty());
+        apply(&mut doc, source("cell", "b"));
+        assert!(doc.is_dirty());
+        apply(&mut doc, source("cell", "a"));
+        assert_eq!(doc.is_dirty(), dirty, "{written}");
+    }
+}
+
+#[test]
+fn escaped_quotes_and_backslashes_do_not_end_a_string() {
+    let text = raw_cells(
+        r#"{"cell_type":"raw","metadata":{"k\"]":"C:\\"},"source":["print(\"]\")\n","'\\'"],"id":"a"},{"cell_type":"raw","metadata":{},"source":"\\\"","id":"b"}"#,
+    );
+    let mut doc = document(&text);
+    let cells = doc.snapshot().cells;
+    assert_eq!((cells[0].source.as_str(), cells[1].source.as_str()), ("print(\"]\")\n'\\'", "\\\""));
+    assert_eq!(cells[0].metadata, json!({ "k\"]": "C:\\" }));
+    apply(&mut doc, source("a", "print(\"]\")\n\"\\\""));
+    assert_eq!(doc.to_text(), text.replace(r"'\\'", r#"\"\\\""#));
+}
+
+#[test]
+fn a_deleted_cell_takes_one_separator_and_undo_brings_the_same_one_back() {
+    let (a, b, c) = (raw_cell("a"), raw_cell("b"), raw_cell("c"));
+    let text = raw_cells(&format!("\n {a} ,{b},\n\n{c}\n"));
+    for (cell, left) in
+        [("a", format!("\n {b},\n\n{c}\n")), ("b", format!("\n {a},\n\n{c}\n")), ("c", format!("\n {a} ,{b}\n"))]
+    {
+        let mut doc = document(&text);
+        apply(&mut doc, NotebookEdit::DeleteCell { cell: cell.into() });
+        assert_eq!(doc.to_text(), raw_cells(&left), "without {cell}");
+        doc.undo().unwrap();
+        assert_eq!(doc.to_text(), text);
+        assert!(!doc.is_dirty());
+        doc.redo().unwrap();
+        assert_eq!(doc.to_text(), raw_cells(&left), "without {cell} again");
+    }
+}
+
+#[test]
+fn a_change_of_the_file_by_another_program_is_noticed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shared.ipynb");
+    std::fs::write(&path, ORIGINAL).unwrap();
+    let mut doc = NotebookDocument::load(&path).unwrap();
+    assert!(!doc.changed_on_disk());
+    apply(&mut doc, source("second", "mine"));
+    assert!(!doc.changed_on_disk(), "an edit here is no change on disk");
+    doc.save().unwrap();
+    assert!(!doc.changed_on_disk());
+    std::fs::write(&path, ORIGINAL).unwrap();
+    assert!(doc.changed_on_disk());
+    std::fs::remove_file(&path).unwrap();
+    assert!(!doc.changed_on_disk(), "there is nothing to take from a missing file");
+}
+
+#[test]
+fn typing_is_undone_by_cell_and_back_to_the_last_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("typed.ipynb");
+    std::fs::write(&path, raw_cells(&[raw_cell("a"), raw_cell("b")].join(","))).unwrap();
+    let mut doc = NotebookDocument::load(&path).unwrap();
+    let sources = |doc: &NotebookDocument| doc.snapshot().cells.iter().map(|c| c.source.clone()).collect::<Vec<_>>();
+    apply(&mut doc, source("a", "a1"));
+    apply(&mut doc, source("b", "b1"));
+    doc.undo().unwrap();
+    assert_eq!(sources(&doc), ["a1", "b"]);
+    apply(&mut doc, source("b", "b2"));
+    doc.save().unwrap();
+    apply(&mut doc, source("b", "b3"));
+    assert!(!doc.undo().unwrap().dirty);
+    assert_eq!(sources(&doc), ["a1", "b2"]);
+}
+
+#[test]
+fn the_last_two_hundred_edits_can_be_undone() {
+    let mut doc = document(&raw_cells(&[raw_cell("a"), raw_cell("b")].join(",")));
+    for edit in 0..201 {
+        apply(&mut doc, source(if edit % 2 == 0 { "a" } else { "b" }, &edit.to_string()));
+    }
+    for _ in 0..200 {
+        assert!(doc.undo().unwrap().dirty);
+    }
+    let first = doc.snapshot();
+    assert!(!first.can_undo);
+    assert_eq!((first.cells[0].source.as_str(), first.cells[1].source.as_str()), ("0", "b"));
+}
+
+#[test]
+fn an_edit_made_before_an_undo_or_a_redo_is_refused_after_it() {
+    let mut doc = document(ORIGINAL);
+    apply(&mut doc, source("second", "changed"));
+    for step in [NotebookDocument::undo, NotebookDocument::redo] {
+        let before = doc.version();
+        assert_eq!(step(&mut doc).unwrap().version, before + 1);
+        assert_eq!(doc.edit(before, source("second", "late")).unwrap_err().kind, ErrorKind::OutOfSync);
+    }
+}
+
+#[test]
+fn a_cell_goes_by_its_own_id_when_that_is_valid() {
+    let longest = "x".repeat(64);
+    for (id, kept) in [
+        ("a", true),
+        ("Aa-_9", true),
+        (longest.as_str(), true),
+        ("", false),
+        ("a b", false),
+        ("a.b", false),
+        (&format!("{longest}x"), false),
+    ] {
+        let doc = document(&raw_cells(&raw_cell("here").replace(r#""id":"here""#, &format!(r#""id":"{id}""#))));
+        assert_eq!(doc.snapshot().cells[0].id == id, kept, "{id:?}");
+    }
+}
+
+#[test]
+fn a_notebook_with_a_malformed_cell_or_output_is_not_opened() {
+    let code = |outputs: &str, rest: &str| {
+        raw_cells(&format!(r#"{{"cell_type":"code","metadata":{{}},"source":"","outputs":[{outputs}]{rest}}}"#))
+    };
+    let counted = r#","execution_count":null"#;
+    let opens = |text: &str| NotebookDocument::from_text(PathBuf::from("x.ipynb"), text.into()).is_ok();
+    for output in [
+        r#"{"output_type":"display_data","data":{},"metadata":{}}"#,
+        r#"{"output_type":"execute_result","data":{},"metadata":{},"execution_count":1}"#,
+        r#"{"output_type":"error","ename":"E","evalue":"v","traceback":["t"]}"#,
+        r#"{"output_type":"from a later version"}"#,
+    ] {
+        assert!(opens(&code(output, counted)), "{output}");
+    }
+    for output in [
+        r#"{"output_type":"display_data","metadata":{}}"#,
+        r#"{"output_type":"display_data","data":{}}"#,
+        r#"{"output_type":"display_data","data":1,"metadata":{}}"#,
+        r#"{"output_type":"execute_result","data":{},"metadata":{}}"#,
+        r#"{"output_type":"error","evalue":"v","traceback":["t"]}"#,
+        r#"{"output_type":"error","ename":"E","traceback":["t"]}"#,
+        r#"{"output_type":"error","ename":"E","evalue":"v"}"#,
+        r#"{"output_type":"error","ename":"E","evalue":"v","traceback":[1]}"#,
+    ] {
+        assert!(!opens(&code(output, counted)), "{output}");
+    }
+    assert!(!opens(&code("", "")), "code needs an execution count");
+    assert!(!opens(&raw_cells(r#"{"cell_type":"code","metadata":{},"source":"","execution_count":null}"#)));
+    assert!(!opens(&raw_cells(r#"{"cell_type":"markdown","metadata":{}}"#)), "a known cell needs a source");
+    let later = document(&raw_cells(r#"{"cell_type":"vendor.later","metadata":{}}"#));
+    assert_eq!(later.snapshot().cells[0].source, "");
+}

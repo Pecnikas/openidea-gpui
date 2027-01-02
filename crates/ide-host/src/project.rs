@@ -46,7 +46,19 @@ struct ExcludedDirs {
 }
 
 /// Everything bound to one open project folder.
-pub struct Project {
+pub struct Project(crate::sealed::Sealed<ProjectFields>);
+
+impl std::ops::Deref for Project {
+    type Target = ProjectFields;
+
+    fn deref(&self) -> &ProjectFields {
+        &self.0
+    }
+}
+
+/// The fields of [`Project`], reached through it (see `sealed::Sealed` for why they are apart).
+#[doc(hidden)]
+pub struct ProjectFields {
     pub(crate) trusted: Arc<AtomicBool>,
     pub(crate) files_events_active: Arc<AtomicBool>,
     /// Cancelled synchronously when this project incarnation begins closing.
@@ -1284,7 +1296,7 @@ impl Host {
         formats_slot.set(Arc::downgrade(&formats)).ok();
         documents.add_observer(Arc::new(crate::formats::FormatsObserver(Arc::downgrade(&formats))));
         let closed = CancellationToken::new();
-        let project = Arc::new(Project {
+        let project = Arc::new(Project(crate::sealed::Sealed::new(ProjectFields {
             plugin_diagnostics,
             formats,
             trusted,
@@ -1365,7 +1377,7 @@ impl Host {
             _library_watch: library_watch,
             files_events_active,
             light: false,
-        });
+        })));
         {
             let weak = Arc::downgrade(&project);
             project.lsp.set_candidates_hook(Box::new(move |q, cancel| {
@@ -1783,7 +1795,7 @@ impl Host {
             self.runtime.clone(),
         );
         documents.add_observer(Arc::new(crate::formats::FormatsObserver(Arc::downgrade(&formats))));
-        let project = Arc::new(Project {
+        let project = Arc::new(Project(crate::sealed::Sealed::new(ProjectFields {
             plugin_diagnostics,
             formats,
             unity_editor: UnityEditor::new(dir.clone(), sink.clone(), trusted.clone(), closed.clone()),
@@ -1864,7 +1876,7 @@ impl Host {
             files_events_active: Arc::new(AtomicBool::new(false)),
             light: true,
             root: dir,
-        });
+        })));
         tracing::info!("window {window} edits {} without a project", project.root.display());
         self.insert_project(window, project.clone());
         for (key, text, dirty) in &carried {

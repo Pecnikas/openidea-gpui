@@ -833,7 +833,7 @@ fn waiting_for_the_npm_prefix_can_be_cancelled() {
     env.script(&env.sys, "node", "exit 0");
     env.script(&env.sys, "npm", &format!("echo ran >> '{}'", ran.display()));
     let tools = env.tools();
-    let _other = replace::lock_tool(&env.root, "npm").unwrap();
+    let _other = install::replace::lock_tool(&env.root, "npm").unwrap();
     let cancel = CancellationToken::new();
     let (tx, rx) = std::sync::mpsc::channel();
     let result = std::thread::scope(|scope| {
@@ -868,7 +868,7 @@ fn an_npm_tool_is_not_removed_during_another_npm_install() {
     fs::create_dir_all(package.parent().unwrap()).unwrap();
     fs::write(&package, r#"{"version":"1.0.0"}"#).unwrap();
     let tools = env.tools();
-    let _other = replace::lock_tool(&env.root, "npm").unwrap();
+    let _other = install::replace::lock_tool(&env.root, "npm").unwrap();
     let result = tools.uninstall("biome", &langs());
     assert!(!ran.exists(), "npm ran while the prefix was locked");
     let error = result.unwrap_err();
@@ -883,7 +883,7 @@ fn the_npm_prefix_is_released_after_a_failure_a_cancel_and_a_panic() {
     let env = Env::new();
     env.script(&env.sys, "node", "exit 0");
     let tools = env.tools();
-    let held = || replace::lock_tool(&env.root, "npm").is_err();
+    let held = || install::replace::lock_tool(&env.root, "npm").is_err();
 
     env.script(&env.sys, "npm", "exit 1");
     let error = tools.install("stylelint", &langs(), &CancellationToken::new(), &|_| {}).unwrap_err();
@@ -1076,11 +1076,11 @@ for a in "$@"; do case "$a" in
   typescript-language-server@latest) n=typescript-language-server;;
   @vue/language-server@latest) n=vue-language-server; d=@vue/language-server;;
   @astrojs/language-server@latest) n=astro-ls; d=@astrojs/language-server;;
-  @mdx-js/language-server@latest) n=mdx-language-server; d=@mdx-js/language-server;;
+  @mdx-js/language-server@0.6.4) n=mdx-language-server; d=@mdx-js/language-server; v=0.6.4;;
   *) continue;;
 esac
 d="${{d:-$n}}"; /bin/mkdir -p "$prefix/node_modules/$d"
-echo '{{"version":"1.0.0"}}' > "$prefix/node_modules/$d/package.json"
+echo "{{\"version\":\"${{v:-1.0.0}}\"}}" > "$prefix/node_modules/$d/package.json"
 printf '#!/bin/sh\necho 1.0.0\n' > "$prefix/node_modules/.bin/$n"; /bin/chmod +x "$prefix/node_modules/.bin/$n"; d=""
 done"#,
             log = log.display()
@@ -1099,7 +1099,7 @@ done"#,
     }
     assert!(installs.contains("@vue/language-server@latest"), "{installs}");
     assert!(installs.contains("@astrojs/language-server@latest"), "{installs}");
-    assert!(installs.contains("@mdx-js/language-server@latest"), "{installs}");
+    assert!(installs.contains(registry::MDX_LANGUAGE_SERVER), "{installs}");
 
     fs::write(&log, "").unwrap();
     tools.uninstall("vue-language-server", &langs()).unwrap();
@@ -1980,7 +1980,7 @@ fn advertised_checksum_must_be_read_and_match_an_entry() {
     for script in ["exit 1", "echo missing"] {
         env.script(&env.sys, "curl", script);
         let http = env.tools().http().unwrap();
-        assert!(expected_sha256(&http, &download, &cancel).is_err());
+        assert!(crate::install::releases::expected_sha256(&http, &download, &cancel).is_err());
         assert!(http.get_text("http://example.test/tool.zip", &cancel).unwrap_err().message.contains("HTTPS"));
     }
 }
@@ -2076,6 +2076,24 @@ fn an_npm_tsserver_plugin_is_installed_at_its_pinned_version_only() {
     fs::write(pkg.join("package.json"), r#"{"version":"0.0.1"}"#).unwrap();
     assert_eq!(status().status, ToolStatus::Missing);
     assert_eq!(managed_npm_plugin(app_data, "css-modules-kit"), None);
+}
+
+/// 0.7 of the MDX server has no TypeScript in it: whoever has it is offered the pinned version, which is older.
+#[cfg(unix)]
+#[test]
+fn another_version_of_a_server_than_the_pinned_one_is_offered_again() {
+    let env = Env::new();
+    env.script(&env.sys, "node", "exit 0");
+    env.script(&env.sys, "npm", "exit 0");
+    env.script(&env.root.join("node_modules/.bin"), "mdx-language-server", "exit 0");
+    let package = env.root.join("node_modules/@mdx-js/language-server");
+    fs::create_dir_all(&package).unwrap();
+    let pinned = registry::MDX_LANGUAGE_SERVER.rsplit_once('@').unwrap().1;
+    for (version, status) in [(pinned, ToolStatus::Installed), ("0.8.0", ToolStatus::Missing)] {
+        fs::write(package.join("package.json"), format!(r#"{{"version":"{version}"}}"#)).unwrap();
+        let info = env.tools().info("mdx-language-server", &langs()).unwrap();
+        assert_eq!((info.status, info.can_install), (status, true), "{version}");
+    }
 }
 
 /// The Rust server fallback languages use: listed with their language, installable
@@ -2390,7 +2408,7 @@ fn another_process_installing_the_tool_is_left_alone() {
     env.script(&env.sys, "go", "exit 1");
     let tools = env.tools();
     // A second open file holds the lock as another process would.
-    let other = replace::lock_tool(&env.root, "gopls").unwrap();
+    let other = install::replace::lock_tool(&env.root, "gopls").unwrap();
     assert_eq!(reinstall_error(&tools, "gopls").kind, ErrorKind::AlreadyExists);
     assert_eq!(tools.uninstall("gopls", &langs()).unwrap_err().kind, ErrorKind::AlreadyExists);
     assert_old_copy_works(&env, &tools, "gopls", "bin/gopls");

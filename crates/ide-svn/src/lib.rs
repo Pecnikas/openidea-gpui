@@ -5,8 +5,12 @@
 //! adds what only Subversion has: update, cleanup, resolve, locks,
 //! changelists, `svn:ignore`, switch, merge, checkout and relocate.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod backend;
 mod cli;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod ops;
 mod shelf;
 mod unversioned;

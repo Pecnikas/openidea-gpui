@@ -1,7 +1,7 @@
 #!/bin/bash
 # Usage: .github/scripts/cargo-test-each.sh [--shard <k>/<n>|alone[:<k>/<n>]] [--alone <target>] [--skips <file> | --only <file>] <package>... [-- <test binary args>]
 # Runs the tests of each package (the library's unit tests, every integration test, then the doctests) a batch
-# of test binaries at a time and deletes them after their run. ide-host and ide-gpui have hundreds of test
+# of test binaries at a time and deletes them after their run. The workspace has about 200 test
 # binaries, of some hundred MB to 1 GB each; all of them at once need more disk than a GitHub-hosted runner
 # has. One cargo call builds a batch, so that its binaries link side by side; the free disk space says how many
 # make a batch ($TEST_BATCH: a fixed number), the memory how many link at once. Keeps going after a failure and
@@ -9,7 +9,9 @@
 # --skips names tests not to run, one per line: `<package>:<target> <test>` (target `lib` for the
 # unit tests, else the test file's name); `#` starts a comment.
 # --only runs just those names, for the macOS job that covers the Linux exclusions.
-# --targets "<package>:<target> ..." instead of packages runs just those targets of them.
+# --targets "<package>:<target>[:<module>] ..." instead of packages runs just those targets of them, or modules.
+# The integration tests of ide-host and ide-gpui are a few binaries with a module for each file. Their tests change environment
+# variables and what a process has one of, so such a package runs under nextest, which starts a process for each.
 # --shard k/n runs every n-th test target, starting with the k-th, so n jobs share the targets.
 # --alone <package>:<target> names a target too long to share a shard: `--shard k/n` leaves it out and
 # `--shard alone` runs only it. Give every job the same --alone, so that the target is in exactly one of them.
@@ -48,7 +50,7 @@ fi
 target_index=0
 # in_shard <package>:<target>: whether the next test target belongs to this shard.
 in_shard() {
-  [ -z "$targets" ] || [[ " $targets " == *" $1 "* ]] || return 1
+  [ -z "$targets" ] || [[ " $targets " == *" $1 "* || " $targets " == *" $1:"* ]] || return 1
   if [ "$1" = "$alone" ]; then
     alone_found=true
     [ "$shard" = alone ]
@@ -101,7 +103,22 @@ if $only; then
   ' "$skips_file"; then exit 1; fi
 fi
 meta=$(cargo metadata --locked --format-version 1 --no-deps) || exit 1
+# Whether the package keeps its integration tests in tests/<area>/main.rs.
+by_process() { # <package>
+  jq -e --arg p "$1" 'any(.packages[] | select(.name == $p) | .targets[];
+    .kind == ["test"] and (.src_path | test("[/\\\\]main\\.rs$")))' <<< "$meta" > /dev/null
+}
+
 failed=()
+for pkg in "${pkgs[@]}"; do
+  ! by_process "$pkg" || cargo nextest --version > /dev/null || { echo "::error::$pkg needs cargo-nextest: .github/scripts/install-nextest.sh"; exit 1; }
+done
+# The tests that skip themselves say so there (crates/ide-core/src/needs.rs).
+if [ -z "${OPENIDEA_SKIP_LOG:-}" ]; then
+  OPENIDEA_SKIP_LOG=$(jq -r .target_directory <<< "$meta")/test-skips/cargo-test-each.jsonl
+  rm -f -- "$OPENIDEA_SKIP_LOG"
+fi
+export OPENIDEA_SKIP_LOG
 
 # The libtest options among the test binary arguments, without the test name filters.
 test_flags() {
@@ -143,7 +160,8 @@ build() { # <package> <cargo flags...>
   local pkg=$1
   shift
   cargo test --locked -p "$pkg" "$@" --no-run --message-format=json-render-diagnostics |
-    jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profile.test) | .executable'
+    # A compiler or its cache may print a line of its own between the JSON; jq would stop there, and cargo with it.
+    jq -rR 'fromjson? | select(.reason == "compiler-artifact" and .executable != null and .profile.test) | .executable'
 }
 
 delete() { # <executables, one per line>
@@ -153,13 +171,39 @@ delete() { # <executables, one per line>
   rm -f -- "${exes[@]}"
 }
 
+# As many tests at once as there are CPUs, and at most one for each GB of memory.
+test_threads=$cpus
+[ "$memory" -eq 0 ] || [ "$test_threads" -le "$memory" ] || test_threads=$memory
+
+# Runs the tests the cargo flags select; what stands after -- goes to the test binaries. Adds to `failed`.
+start_tests() { # <package> <cargo flags...> -- <test binary args...>
+  local pkg=$1 flags=() names
+  shift
+  while [ "$1" != -- ]; do flags+=("$1"); shift; done
+  shift
+  if by_process "$pkg"; then
+    cargo nextest run --locked --profile ci --no-tests pass --test-threads "$test_threads" \
+      -p "$pkg" "${flags[@]}" -- "$@" 2> >(tee "$errors" >&2) && return
+    sleep 1 # for tee, which nothing waits for: a process a test left behind may hold its input open
+    # Without the status: `ide-host::vcs svn::commits`.
+    mapfile -t names < <("$(dirname "$0")/failed-tests.sh" "$errors" | sed -E 's/^.* ([^ ]+ +[^ ]+)$/\1/' | sort -u)
+  else
+    cargo test --locked -p "$pkg" --no-fail-fast "${flags[@]}" -- "$@" 2> >(tee "$errors" >&2) && return
+    sleep 1
+    # Cargo ends with the targets that failed: `-p ide-host --test svn`.
+    mapfile -t names < <(grep -oE '`-p [^`]+`' "$errors" | tr -d '`' | sort -u)
+  fi
+  [ ${#names[@]} -gt 0 ] || names=("$pkg ${flags[*]}")
+  failed+=("${names[@]}")
+}
+
 # The targets of the next batch: the cargo flags of each.
 batch=()
 # The first batch of a package also compiles what it depends on, which takes all CPUs; so it has two targets,
 # which is enough to compile the library for its unit tests and for the integration tests at the same time.
 first_batch=true
 run_batch() { # <package>
-  local pkg=$1 flags=() jobs=(--jobs "$link_jobs") line out names
+  local pkg=$1 flags=() jobs=(--jobs "$link_jobs") line out
   [ ${#batch[@]} -gt 0 ] || return 0
   $first_batch && jobs=()
   first_batch=false
@@ -180,13 +224,7 @@ run_batch() { # <package>
     batch=()
     return
   fi
-  if ! cargo test --locked -p "$pkg" --no-fail-fast "${flags[@]}" -- "${args[@]}" 2> >(tee "$errors" >&2); then
-    sleep 1 # for tee, which nothing waits for: a process a test left behind may hold its input open
-    # Cargo ends with the targets that failed: `-p ide-host --test svn`.
-    mapfile -t names < <(grep -oE '`-p [^`]+`' "$errors" | tr -d '`' | sort -u)
-    [ ${#names[@]} -gt 0 ] || names=("$pkg ${flags[*]}")
-    failed+=("${names[@]}")
-  fi
+  start_tests "$pkg" "${flags[@]}" -- "${args[@]}"
   delete "$out"
   batch=()
   echo "::endgroup::"
@@ -196,16 +234,25 @@ run() { # <package> <target> <cargo target flags...>
   local pkg=$1 target=$2
   shift 2
   in_shard "$pkg:$target" || return 0
-  local skip=() most
+  local skip=() most modules=()
+  if [ -n "$targets" ] && [[ " $targets " != *" $pkg:$target "* ]]; then
+    mapfile -t modules < <(tr ' ' '\n' <<< "$targets" | sed -n "s/^$pkg:$target://p" | sort -u)
+  fi
   if [ -n "$skips_file" ]; then
     local name
     while read -r name; do skip+=("$name"); done < <(
       sed 's/#.*//' "$skips_file" | awk -v k="$pkg:$target" '$1 == k { print $2 }')
     if $only && [ ${#skip[@]} -eq 0 ]; then return; fi
   fi
-  if [ ${#skip[@]} -eq 0 ] && [ "$parts" -eq 1 ]; then
+  if [ ${#skip[@]} -eq 0 ] && [ ${#modules[@]} -eq 0 ] && [ "$parts" -eq 1 ]; then
     batch+=("$*")
-    if $first_batch; then most=2; else most=$(batch_size); fi
+    if $first_batch; then
+      most=2
+      # The compiler takes 8 GB for its unit tests and 5 GB for the library.
+      [ "$pkg" != ide-gpui ] || [ "$memory" -ge 24 ] || most=1
+    else
+      most=$(batch_size)
+    fi
     [ ${#batch[@]} -lt "$most" ] || run_batch "$pkg"
     return
   fi
@@ -218,7 +265,7 @@ run() { # <package> <target> <cargo target flags...>
     return
   fi
   local run_args=("${args[@]}")
-  if [ ${#skip[@]} -gt 0 ] || [ "$parts" -gt 1 ]; then
+  if [ ${#skip[@]} -gt 0 ] || [ ${#modules[@]} -gt 0 ] || [ "$parts" -gt 1 ]; then
     $only || [ ${#skip[@]} -eq 0 ] || echo "skipped: ${skip[*]}"
     # A skip names one test, not every test that contains it, but libtest's --exact would also make the
     # caller's filters exact: list the tests the caller's arguments select, then run those not skipped by name.
@@ -230,6 +277,7 @@ run() { # <package> <target> <cargo target flags...>
     fi
     while read -r name; do
       [ -n "$name" ] || continue
+      [ ${#modules[@]} -eq 0 ] || printf '%s\n' "${modules[@]}" | grep -qxF -- "${name%%::*}" || continue
       if [ ${#skip[@]} -gt 0 ] && printf '%s\n' "${skip[@]}" | grep -qxF -- "$name"; then
         $only && keep+=("$name")
       elif ! $only; then
@@ -261,7 +309,7 @@ run() { # <package> <target> <cargo target flags...>
     mapfile -t run_args < <(test_flags "${args[@]}")
     run_args+=(--exact "${keep[@]}")
   fi
-  cargo test --locked -p "$pkg" "$@" -- "${run_args[@]}" || failed+=("$pkg $*")
+  start_tests "$pkg" "$@" -- "${run_args[@]}"
   delete "$out"
   echo "::endgroup::"
 }
@@ -295,6 +343,8 @@ for pkg in "${pkgs[@]}"; do
     echo "::endgroup::"
   fi
 done
+
+"$(dirname "$0")/../../scripts/skip-report.sh" "$OPENIDEA_SKIP_LOG" || failed+=("the report of skipped tests")
 
 if [ -n "$alone" ] && ! $alone_found; then
   failed+=("--alone $alone: no such target")

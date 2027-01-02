@@ -3,9 +3,8 @@
 
 use crate::platform::{Arch, AssetRule, Os, any_arch, rule};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolKind {
     LanguageServer,
@@ -136,6 +135,10 @@ const fn ver(cmd: &'static str) -> Option<(&'static str, &'static [&'static str]
 /// The TypeScript these npm servers load as a library (`tsserver.js`, `ts.server`):
 /// TypeScript 7 (the native port) ships neither, and `@latest` resolves to it.
 pub const TYPESCRIPT: &str = "typescript@6";
+
+/// The last release with TypeScript in it, which hover, completion and checks of JSX in `.mdx` need: 0.7.0 removed it
+/// in favour of `@mdx-js/content-mapper`, which plugs into a TypeScript the IDE does not run.
+pub const MDX_LANGUAGE_SERVER: &str = "@mdx-js/language-server@0.6.4";
 
 /// The CSS Modules tsserver plugin vtsls loads, at an exact version: a newer one comes with a
 /// new pin here (the installed one then reads as missing and is offered again).
@@ -581,7 +584,7 @@ pub static TOOLS: &[ToolSpec] = &[
         display: "MDX Language Server",
         kind: LanguageServer,
         commands: &["mdx-language-server"],
-        method: Method::Npm { packages: &["@mdx-js/language-server", TYPESCRIPT] },
+        method: Method::Npm { packages: &[MDX_LANGUAGE_SERVER, TYPESCRIPT] },
         fallback: None,
         version: V,
         homepage: "https://github.com/mdx-js/mdx-analyzer",

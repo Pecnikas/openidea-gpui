@@ -11,7 +11,6 @@ use ide_core::workflow_settings::EmptyCherryPickAction;
 use ide_core::{IdeResult, RequestId};
 use ide_vcs::*;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -180,7 +179,7 @@ impl LogAccess {
 }
 
 /// A repository of the project (IDEA's VCS root).
-#[derive(Default, Serialize, Deserialize, Type)]
+#[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VcsRoot {
     /// Worktree root.
@@ -193,7 +192,6 @@ pub struct VcsRoot {
     pub operation: Option<String>,
     /// The current rebase uses Git's interactive mode.
     #[serde(default)]
-    #[specta(optional)]
     pub interactive_rebase: bool,
     /// Current branch; `None` when HEAD is detached (or unreadable).
     pub head: Option<String>,
@@ -204,52 +202,42 @@ pub struct VcsRoot {
     pub shallow: bool,
     /// The root `.gitattributes` tracks files with Git LFS.
     #[serde(default)]
-    #[specta(optional)]
     pub lfs: bool,
     /// Submodules (repository-relative) whose checkout was never initialized.
     #[serde(default)]
-    #[specta(optional)]
     pub uninitialized_submodules: Vec<String>,
     /// Remote availability is unknown in Restricted Mode or when config cannot be read.
     #[serde(default)]
-    #[specta(optional)]
     pub has_remotes: Option<bool>,
     /// Conflicts staged during the current operation that can be reopened.
     #[serde(default)]
     pub resolved_conflicts: Vec<ide_core::IpcPath>,
     /// The repository's worktree or git directory is missing or on an unmounted volume.
     #[serde(default)]
-    #[specta(optional)]
     pub unavailable: bool,
     /// Monotonic token advancing when this repository's refs, HEAD, or branch config change.
     #[serde(default)]
-    #[specta(optional)]
     pub refs_version: Option<u64>,
     /// Whether this Git repository has at least one tag, so tag lists can load lazily on expand.
     #[serde(default)]
-    #[specta(optional)]
     pub has_tags: Option<bool>,
 }
 
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum RemoteOp {
     Fetch {
         /// The incoming-commit poll keeps Git's tag handling and uses saved credentials only.
         #[serde(default)]
-        #[specta(optional)]
         background: bool,
         #[serde(default)]
-        #[specta(optional)]
         report: bool,
         #[serde(default, rename = "skipRemotes")]
-        #[specta(optional)]
         skip_remotes: Vec<String>,
     },
     FetchRemote {
         remote: String,
         #[serde(default)]
-        #[specta(optional)]
         report: bool,
     },
     FetchPushTarget {
@@ -353,7 +341,7 @@ pub enum RemoteOp {
     },
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum RemoteOpReport {
     Push(PushReport),
@@ -362,7 +350,7 @@ pub enum RemoteOpReport {
 }
 
 /// What an update of a non-Git working copy (`svn update`) changed.
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateReport {
     /// Files and folders added, deleted, changed or merged.
@@ -381,7 +369,7 @@ pub struct UpdateReport {
 }
 
 /// The files of an external an update fetched: another repository, at its own revision.
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalUpdateReport {
     pub root: PathBuf,
@@ -391,7 +379,7 @@ pub struct ExternalUpdateReport {
 
 /// One file or folder of an [`UpdateReport`]: `action` is svn's four status columns as it
 /// prints them (`U   `, ` U  `, `C   `, `   C`), or `restored` / `skipped`.
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdatedItemReport {
     pub path: PathBuf,
@@ -410,7 +398,7 @@ impl From<ide_vcs::UpdatedItem> for UpdatedItemReport {
     }
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitExecutableInfo {
     /// `git version …` output.
@@ -421,7 +409,7 @@ pub struct GitExecutableInfo {
 
 // ---- in-progress operations, history rewriting (Git Log actions) ----
 
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum GitOperation {
     /// Continue the merge / rebase / cherry-pick / revert in progress.
@@ -485,7 +473,7 @@ pub enum GitOperation {
     },
 }
 
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum GitOperationResult {
     Rewritten(RewrittenCommit),
@@ -556,7 +544,7 @@ fn with_shelf_batch<T>(project: &Project, batch: Option<String>, operation: impl
 
 // ---- patches ----
 
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "from", rename_all = "camelCase")]
 pub enum PatchSource {
     /// Local changes of these files (absolute paths).
@@ -921,7 +909,7 @@ pub async fn vcs_file_mode(host: &Host, window: &str, path: PathBuf, rev: Option
     .await
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 pub struct DiffEntryRequest {
     pub path: IpcPath,
     pub rev: String,
@@ -1317,6 +1305,10 @@ pub async fn vcs_commit_large_files(
     request: RequestId,
 ) -> IdeResult<Vec<LargeCommitFile>> {
     let project = host.project(window)?;
+    // The warning is a setting of Git: the working copy of another system has no files to warn about.
+    if project.backend_at(Some(&repo)).is_some() {
+        return Ok(Vec::new());
+    }
     let cancel = host.begin_project_read_request(window, request);
     let result = blocking(move || {
         project.with_repo_at(Some(&repo), |r| {
@@ -1567,7 +1559,8 @@ pub async fn vcs_rollback_submodules(
 }
 
 /// Commit hooks may run for a long time. Cancel with `cancel_request(request)`.
-/// `on_output` gets what the hooks of a successful Git commit printed.
+/// `on_note` gets what a successful Git commit has to say: what its hooks printed, and local changes that did not come
+/// back after a merge.
 #[command(trust = trusted)]
 pub async fn vcs_commit(
     host: &Host,
@@ -1576,20 +1569,20 @@ pub async fn vcs_commit(
     message: String,
     options: CommitOptions,
     request: RequestId,
-    on_output: Channel<String>,
+    on_note: Channel<ide_vcs::CommitNote>,
 ) -> IdeResult<String> {
     host.require_trust(window)?;
     let project = host.project(window)?;
     let cancel = host.begin_project_request(window, request);
     let result = blocking(move || {
-        let output = |text: String| {
-            let _ = on_output.send(text);
+        let note = |note| {
+            let _ = on_note.send(note);
         };
         project.with_backend_recorded(repo.as_deref(), None, |r| {
             let encoding = |path: &Path| project.vcs_encoding(path, None);
             match r.as_git() {
                 Some(git) => {
-                    let commit = || git.commit_with_cancel(&message, &options, &encoding, &cancel, &output);
+                    let commit = || git.commit_with_cancel(&message, &options, &encoding, &cancel, &note);
                     project.agents.review_commit(git, commit)
                 }
                 None if cancel.is_cancelled() => Err(ide_core::IdeError::cancelled()),
@@ -2993,7 +2986,7 @@ pub async fn vcs_worktrees(host: &Host, window: &str, repo: Option<PathBuf>) -> 
     blocking(move || project.with_repo_at(repo.as_deref(), |r| r.worktrees())).await
 }
 
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeInclude {
     pub path: ide_core::IpcPath,
@@ -3037,14 +3030,14 @@ pub async fn vcs_prune_worktrees(host: &Host, window: &str, repo: Option<PathBuf
     .await
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeSetup {
     pub script: PathBuf,
     pub request: RequestId,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorktreeCreation {
     pub copy_warning: Option<String>,
@@ -3339,14 +3332,14 @@ pub async fn vcs_pending_patch(
     .await
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PatchTarget {
     Project,
     Repository,
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchPreview {
     pub files: Vec<PatchFile>,
@@ -3510,14 +3503,14 @@ pub async fn vcs_apply_patch(
     .await
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectPatchFailure {
     pub root: IpcPath,
     pub error: ide_core::IdeError,
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectPatchOutcome {
     pub outcome: ApplyOutcome,
@@ -3924,8 +3917,7 @@ pub async fn vcs_backend_changelist_move(host: &Host, window: &str, paths: Vec<P
 #[command(trust = always)]
 pub async fn vcs_changelists_load(host: &Host, window: &str) -> IdeResult<ChangelistState> {
     let project = host.project(window)?;
-    blocking(move || Ok(ide_vcs::changelists::load(&ide_core::project_dir::path(&project.root, "changelists.json"))))
-        .await
+    blocking(move || ide_vcs::changelists::load(&ide_core::project_dir::path(&project.root, "changelists.json"))).await
 }
 
 // Synchronous on purpose: the UI saves without waiting (debounced), and on the main thread

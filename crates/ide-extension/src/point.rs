@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Where a contribution takes effect (plan 3, placement rules).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Placement {
     /// Projected to the client (menus, keybindings, themes, icons).
@@ -193,4 +193,41 @@ pub trait ExtensionPoint: Send + Sync {
 /// Deserializes a declaration with serde, prefixing errors with the point id.
 pub fn decode<T: serde::de::DeserializeOwned>(point: &str, decl: toml::Value) -> Result<T, String> {
     decl.try_into().map_err(|e: toml::de::Error| format!("contributes.{point}: {}", e.message()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_package_reads_only_its_own_files_up_to_a_size() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("package");
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "notes").unwrap();
+        std::fs::write(dir.join("binary"), [0xff]).unwrap();
+        std::fs::write(tmp.path().join("secret"), "secret").unwrap();
+        let big = std::fs::File::create(dir.join("big")).unwrap();
+        big.set_len(MAX_PACKAGE_FILE).unwrap();
+
+        let manifest =
+            Manifest::parse("id = \"acme.tools\"\nname = \"Tools\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.0\"")
+                .unwrap();
+        let package = Package::new(manifest, dir.clone());
+        let read = |name: &str| package.read_bytes(Path::new(name));
+        assert_eq!(read("notes.txt").unwrap(), b"notes");
+        assert_eq!(package.read_text(Path::new("notes.txt")).unwrap(), "notes");
+        assert!(package.read_text(Path::new("binary")).unwrap_err().contains("UTF-8"));
+        assert_eq!(read("big").unwrap().len() as u64, MAX_PACKAGE_FILE);
+        big.set_len(MAX_PACKAGE_FILE + 1).unwrap();
+        assert!(read("big").unwrap_err().contains("8 MiB"));
+        assert!(read(".").is_err());
+        assert!(read("missing").is_err());
+        assert!(read("../secret").is_err());
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(tmp.path().join("secret"), dir.join("link")).unwrap();
+            assert!(read("link").unwrap_err().contains("outside"));
+        }
+    }
 }

@@ -165,31 +165,52 @@ pub struct Ledger {
     path: Option<PathBuf>,
     migrated: bool,
     grants: BTreeMap<Subject, Grant>,
+    /// The file is of a newer version, which wrote more than this one can write back.
+    newer: bool,
+}
+
+/// What the ledger of every version says.
+#[derive(Deserialize)]
+struct Header {
+    #[serde(default)]
+    format: u32,
 }
 
 impl Ledger {
-    /// Loads `<dir>/grants.json`; a missing or unreadable file gives an empty
-    /// ledger with `needs_migration()` true.
+    /// Loads `<dir>/grants.json`. A missing file gives an empty ledger with `needs_migration()` true; one that
+    /// cannot be read an empty ledger, which asks for every permission again. So does one of a newer version, whose
+    /// file stays: what is granted meanwhile holds until the app ends.
     pub fn load(dir: &Path) -> Self {
         let path = dir.join(LEDGER_FILE);
-        let file: Option<File> = std::fs::read_to_string(&path).ok().and_then(|s| match serde_json::from_str(&s) {
-            Ok(f) => Some(f),
-            Err(e) => {
-                tracing::warn!("{}: {e}; starting with an empty grant ledger", path.display());
-                None
+        let read = std::fs::read(&path);
+        let existed = !matches!(&read, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        let header = read.as_ref().ok().and_then(|bytes| serde_json::from_slice::<Header>(bytes).ok());
+        let newer = header.is_some_and(|h| h.format > FORMAT);
+        let read = read.and_then(|bytes| {
+            if newer {
+                return Err(std::io::Error::other("from a newer version of OpenIDEA"));
             }
+            Ok(serde_json::from_slice::<File>(&bytes)?)
         });
-        let existed = file.is_some();
-        let file = file.unwrap_or_default();
-        Self { path: Some(path), migrated: file.migrated || existed, grants: file.grants.into_iter().collect() }
+        let file = read.unwrap_or_else(|e| {
+            if existed {
+                tracing::warn!("{}: {e}; starting with an empty grant ledger", path.display());
+            }
+            File::default()
+        });
+        Self { path: Some(path), migrated: file.migrated || existed, grants: file.grants.into_iter().collect(), newer }
     }
 
     pub fn in_memory() -> Self {
-        Self { path: None, migrated: true, grants: BTreeMap::new() }
+        Self { path: None, migrated: true, grants: BTreeMap::new(), newer: false }
     }
 
     pub fn save(&self) -> std::io::Result<()> {
         let Some(path) = &self.path else { return Ok(()) };
+        if self.newer {
+            let message = format!("{} is from a newer version of OpenIDEA and stays as it is", path.display());
+            return Err(std::io::Error::other(message));
+        }
         let file = File {
             format: FORMAT,
             migrated: self.migrated,
@@ -897,6 +918,29 @@ mod tests {
     }
 
     #[test]
+    fn a_damaged_ledger_grants_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join(LEDGER_FILE), "{\"grants\": [").unwrap();
+        assert!(!Ledger::load(tmp.path()).needs_migration(), "not the plugins of before the ledger");
+    }
+
+    #[test]
+    fn the_ledger_of_a_newer_version_grants_nothing_and_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(LEDGER_FILE);
+        for newer in [r#"{"format": 2, "grants": {"a": 1}}"#, r#"{"format": 2, "migrated": true, "grants": []}"#] {
+            std::fs::write(&file, newer).unwrap();
+            let mut l = Ledger::load(tmp.path());
+            assert!(!l.needs_migration());
+            let r = req("1.0.0", "h", &["project.read"], &[]);
+            l.confirm(&r, &[], BTreeMap::new());
+            assert!(l.get(&r.subject).is_some(), "granted until the app ends");
+            assert!(l.save().is_err());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
+        }
+    }
+
+    #[test]
     fn migration_grants_low_risk_only() {
         let tmp = tempfile::tempdir().unwrap();
         let mut l = Ledger::load(tmp.path());
@@ -917,6 +961,98 @@ mod tests {
         let again = Ledger::load(tmp.path());
         assert!(!again.needs_migration());
         assert!(again.get(&r.subject).unwrap().has(&Capability::ProjectRead));
+    }
+
+    #[test]
+    fn what_the_user_takes_back_is_forgotten() {
+        let asked = req("1.0.0", "h", &["net:ask"], &["net:setting:url", "fs.read:setting:dir"]);
+        let (subject, url, dir) = (&asked.subject, asked.optional[0].clone(), asked.optional[1].clone());
+        let mut l = Ledger::in_memory();
+        l.confirm(&asked, &[url.clone(), dir.clone()], BTreeMap::new());
+        let before = l.get(subject).cloned();
+        assert!(l.remember_net_host(subject, "a.org"));
+        assert!(l.remember_setting_host(subject, &url, "b.org"));
+        assert!(l.remember_setting_fs_path(subject, &dir, "/data"));
+        assert!(l.forget_net_host(subject, "a.org"));
+        assert!(!l.forget_net_host(subject, "a.org"));
+        assert!(l.forget_setting_host(subject, &url));
+        assert!(l.forget_setting_fs_path(subject, &dir));
+        assert_eq!(l.get(subject).cloned(), before);
+
+        // Nothing is remembered for a grant that is gone, and a rolled back one returns as it was.
+        assert_eq!(l.remove(subject), before);
+        assert!(l.get(subject).is_none());
+        assert!(!l.remember_net_host(subject, "a.org"));
+        l.restore(subject, before.clone());
+        assert_eq!(l.get(subject).cloned(), before);
+        l.restore(subject, None);
+        assert!(l.get(subject).is_none());
+    }
+
+    #[test]
+    fn only_a_confirmed_grant_that_asks_remembers_a_host_or_a_folder() {
+        let r = req("1.0.0", "h", &["project.read"], &["net:ask", "fs.read:setting:dir"]);
+        let dir = r.optional[1].clone();
+        let mut l = Ledger::in_memory();
+        l.confirm(&r, &[], BTreeMap::new());
+        assert!(!l.remember_net_host(&r.subject, "a.org"));
+        assert!(!l.remember_setting_fs_path(&r.subject, &dir, "/data"));
+        l.confirm(&r, &r.optional, BTreeMap::new());
+        assert!(l.remember_net_host(&r.subject, "a.org"));
+        assert!(!l.remember_setting_fs_path(&r.subject, &Capability::NetAsk, "/data"));
+        l.grants.get_mut(&r.subject).unwrap().confirmed = false;
+        assert!(!l.remember_net_host(&r.subject, "b.org"));
+        assert!(!l.remember_setting_fs_path(&r.subject, &dir, "/data"));
+    }
+
+    #[test]
+    fn a_program_chosen_for_a_project_is_pinned_there_only() {
+        let tmp = tempfile::tempdir().unwrap();
+        let program = |name: &str| {
+            let path = tmp.path().join(name);
+            std::fs::write(&path, name).unwrap();
+            BinaryGrant { info: None, hash: file_hash(&path).unwrap(), path }
+        };
+        let (global, own) = (program("global"), program("own"));
+        assert!(own.same_file(&own.clone()));
+        assert!(!own.same_file(&BinaryGrant { hash: global.hash.clone(), ..own.clone() }));
+        assert!(!own.same_file(&BinaryGrant { path: global.path.clone(), ..own.clone() }));
+
+        let mut l = Ledger::in_memory();
+        let r = req("1.0.0", "h", &["process:tool"], &[]);
+        let (subject, cap) = (&r.subject, caps(&["process:tool"]).remove(0));
+        let (root, other) = (Some(Path::new("/project")), Some(Path::new("/other")));
+        l.set_binary(subject, &cap, global.clone());
+        assert!(l.check_binary_in_project(subject, &cap, root).unwrap_err().contains("not granted"));
+        l.confirm(&r, &[], BTreeMap::new());
+        l.set_binary(subject, &cap, global.clone());
+        assert_eq!(l.check_binary_in_project(subject, &cap, root), Ok(global.path.clone()));
+        l.set_project_binary(subject, &cap, root.unwrap(), Some(own.clone()));
+        assert_eq!(l.check_binary_in_project(subject, &cap, root), Ok(own.path.clone()));
+        assert_eq!(l.check_binary_in_project(subject, &cap, other), Ok(global.path.clone()));
+        assert_eq!(l.check_binary_in_project(subject, &cap, None), Ok(global.path.clone()));
+        assert!(l.check_binary_in_project(subject, &caps(&["process:sh"])[0], root).is_err());
+
+        // A changed program runs nowhere, and the global one does not step in for it.
+        std::fs::write(&own.path, "evil").unwrap();
+        assert!(l.check_binary_in_project(subject, &cap, root).unwrap_err().contains("changed"));
+        l.set_project_binary(subject, &cap, root.unwrap(), None);
+        assert_eq!(l.check_binary_in_project(subject, &cap, root), Ok(global.path));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_without_an_execute_bit_is_no_program() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = tmp.path().join("tool");
+        std::fs::write(&tool, "").unwrap();
+        for (mode, program) in [(0o644, false), (0o744, true), (0o654, true), (0o645, true)] {
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(resolve_program("tool", Some(tmp.path().as_os_str())).is_ok(), program, "{mode:o}");
+        }
+        std::fs::create_dir(tmp.path().join("folder")).unwrap();
+        assert!(resolve_program("folder", Some(tmp.path().as_os_str())).is_err());
     }
 
     #[cfg(unix)]

@@ -1,13 +1,13 @@
 //! Live SQL Server checks, skipped unless OPENIDEA_TEST_SQLSERVER=host:port:user:password
 //! names a throwaway server.
 
-use ide_core::CancellationToken;
+use ide_core::{CancellationToken, needs};
 use ide_db::{DataSource, DbDriver, DbManager, DbSslMode, Held, Pool};
 use std::time::Duration;
 
 #[tokio::test]
 async fn sqlserver_values_paging_transactions_and_cancellation() {
-    let Ok(server) = std::env::var("OPENIDEA_TEST_SQLSERVER") else { return };
+    let Some(server) = needs::variable("OPENIDEA_TEST_SQLSERVER", "sqlserver") else { return };
     let mut parts = server.splitn(4, ':');
     let source = DataSource {
         driver: DbDriver::SqlServer,
@@ -99,7 +99,7 @@ async fn sqlserver_values_paging_transactions_and_cancellation() {
 /// Edits made from what the grid shows: a binary cell is `0x…` hex.
 #[tokio::test]
 async fn sqlserver_submits_binary_keys_and_values_as_bytes() {
-    let Ok(server) = std::env::var("OPENIDEA_TEST_SQLSERVER") else { return };
+    let Some(server) = needs::variable("OPENIDEA_TEST_SQLSERVER", "sqlserver") else { return };
     let mut parts = server.splitn(4, ':');
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().to_path_buf();
@@ -160,7 +160,7 @@ async fn sqlserver_submits_binary_keys_and_values_as_bytes() {
 
 #[tokio::test]
 async fn sqlserver_scripts_keep_go_batches_and_routine_bodies_whole() {
-    let Ok(server) = std::env::var("OPENIDEA_TEST_SQLSERVER") else { return };
+    let Some(server) = needs::variable("OPENIDEA_TEST_SQLSERVER", "sqlserver") else { return };
     let mut parts = server.splitn(4, ':');
     let source = DataSource {
         driver: DbDriver::SqlServer,
@@ -198,7 +198,7 @@ async fn sqlserver_scripts_keep_go_batches_and_routine_bodies_whole() {
 
 #[tokio::test]
 async fn sqlserver_creates_from_a_held_model_and_force_drops_a_held_database() {
-    let Ok(server) = std::env::var("OPENIDEA_TEST_SQLSERVER") else { return };
+    let Some(server) = needs::variable("OPENIDEA_TEST_SQLSERVER", "sqlserver") else { return };
     let mut parts = server.splitn(4, ':');
     let (host, port, user, password) = (
         parts.next().unwrap(),
@@ -241,7 +241,7 @@ async fn sqlserver_creates_from_a_held_model_and_force_drops_a_held_database() {
 #[tokio::test]
 async fn sqlserver_introspection_works_under_a_case_sensitive_collation() {
     use ide_db::sql;
-    let Ok(server) = std::env::var("OPENIDEA_TEST_SQLSERVER") else { return };
+    let Some(server) = needs::variable("OPENIDEA_TEST_SQLSERVER", "sqlserver") else { return };
     let parts = server.splitn(4, ':');
     let source = |database: &str| DataSource {
         driver: DbDriver::SqlServer,
@@ -267,27 +267,31 @@ async fn sqlserver_introspection_works_under_a_case_sensitive_collation() {
     let cells = |rows: Vec<Vec<Option<String>>>| -> Vec<Vec<String>> {
         rows.into_iter().map(|r| r.into_iter().map(Option::unwrap_or_default).collect()).collect()
     };
-    let schemas = cells(pool.rows(sql::schemas(d, false), 100).await.unwrap());
+    let schemas = cells(pool.rows(sql::schemas(d, false).unwrap(), 100).await.unwrap());
     assert!(schemas.contains(&vec!["dbo".to_owned()]));
     assert!(!schemas.iter().any(|s| s[0] == "INFORMATION_SCHEMA" || s[0] == "sys"));
     assert!(
-        cells(pool.rows(sql::schemas(d, true), 100).await.unwrap()).contains(&vec!["INFORMATION_SCHEMA".to_owned()])
+        cells(pool.rows(sql::schemas(d, true).unwrap(), 100).await.unwrap())
+            .contains(&vec!["INFORMATION_SCHEMA".to_owned()])
     );
     assert_eq!(
-        cells(pool.rows(&sql::tables(d, "dbo"), 100).await.unwrap()),
+        cells(pool.rows(&sql::tables(d, "dbo").unwrap(), 100).await.unwrap()),
         [["Child", "table", ""], ["Kids", "view", ""], ["Parent", "table", ""]]
     );
     assert_eq!(
-        cells(pool.rows(&sql::columns(d, "dbo", "Child"), 100).await.unwrap())
+        cells(pool.rows(&sql::columns(d, "dbo", "Child").unwrap(), 100).await.unwrap())
             .iter()
             .map(|c| (c[0].as_str(), c[4].as_str()))
             .collect::<Vec<_>>(),
         [("Id", "1"), ("ParentId", "0")]
     );
     let fk = ["dbo", "Child", "FK_Child_Parent", "ParentId", "dbo", "Parent", "Id"];
-    assert_eq!(cells(pool.rows(&sql::table_foreign_keys(d, "dbo", "Child"), 100).await.unwrap()), [fk]);
-    assert_eq!(cells(pool.rows(sql::foreign_keys(d), 100).await.unwrap()), [fk]);
-    assert_eq!(cells(pool.rows(&sql::completion_columns(d, sql::CompletionScope::All), 100).await.unwrap()).len(), 4);
+    assert_eq!(cells(pool.rows(&sql::table_foreign_keys(d, "dbo", "Child").unwrap(), 100).await.unwrap()), [fk]);
+    assert_eq!(cells(pool.rows(sql::foreign_keys(d).unwrap(), 100).await.unwrap()), [fk]);
+    assert_eq!(
+        cells(pool.rows(&sql::completion_columns(d, sql::CompletionScope::All).unwrap(), 100).await.unwrap()).len(),
+        4
+    );
     assert_eq!(cells(pool.rows(&sql::routines(d, "dbo").unwrap(), 100).await.unwrap())[0][..2], ["Touch", "procedure"]);
     drop(pool);
     master
@@ -297,7 +301,7 @@ async fn sqlserver_introspection_works_under_a_case_sensitive_collation() {
 }
 
 async fn manager(tmp: &tempfile::TempDir) -> Option<DbManager> {
-    let server = std::env::var("OPENIDEA_TEST_SQLSERVER").ok()?;
+    let server = needs::variable("OPENIDEA_TEST_SQLSERVER", "sqlserver")?;
     let mut parts = server.splitn(4, ':');
     let root = tmp.path().to_path_buf();
     let ssh = std::sync::Arc::new(ide_ssh::SshManager::new(root.join("ssh-passwords.json")));

@@ -382,7 +382,8 @@ pub fn module_classpaths(
             }
         }
     }
-    Ok(with_system_classpath(root, model, &modules[0], classpaths.into_iter().next().unwrap()))
+    let classpath = classpaths.into_iter().next().ok_or_else(no_classpath)?;
+    Ok(with_system_classpath(root, model, &modules[0], classpath))
 }
 
 /// A module whose classpath the Maven probe resolves, with its cache key and file.
@@ -441,8 +442,14 @@ fn classpath(
     include_provided: bool,
     cancel: &CancellationToken,
 ) -> IdeResult<String> {
-    let classpath = classpaths(root, model, &[target], scope, compile_first, include_provided, cancel)?.pop().unwrap();
+    let classpath = classpaths(root, model, &[target], scope, compile_first, include_provided, cancel)?
+        .pop()
+        .ok_or_else(no_classpath)?;
     Ok(with_system_classpath(root, model, &target.module, classpath))
+}
+
+fn no_classpath() -> IdeError {
+    IdeError::internal("no class path was resolved for the module")
 }
 
 /// The classpath of each of `targets` (modules of one reactor) from one Maven probe, or two
@@ -467,31 +474,31 @@ fn classpaths(
     // A failed compile probe must not cost the launch the classpath the runtime probe already
     // resolved (#11244): the run still starts, only without the `provided` additions.
     if provided {
-        let probe = run_probe(root, model, targets, "compile", compile_first, cancel);
-        if let Ok(probe) = probe {
-            for (target, classpath) in targets.iter().zip(&mut classpaths) {
-                let mut entries: Vec<String> =
-                    std::env::split_paths(classpath.as_str()).map(|p| p.to_string_lossy().into_owned()).collect();
-                let known = entries.len();
-                match probe_entries(target, &probe) {
-                    Ok(entries_from_probe) => {
-                        for entry in entries_from_probe {
-                            if !entries.contains(&entry) {
-                                entries.push(entry);
+        match run_probe(root, model, targets, "compile", compile_first, cancel) {
+            Ok(probe) => {
+                for (target, classpath) in targets.iter().zip(&mut classpaths) {
+                    let mut entries: Vec<String> =
+                        std::env::split_paths(classpath.as_str()).map(|p| p.to_string_lossy().into_owned()).collect();
+                    let known = entries.len();
+                    match probe_entries(target, &probe) {
+                        Ok(entries_from_probe) => {
+                            for entry in entries_from_probe {
+                                if !entries.contains(&entry) {
+                                    entries.push(entry);
+                                }
                             }
                         }
+                        Err(error) => tracing::debug!(%error, "Cannot read the compile probe's classpath entries"),
                     }
-                    Err(error) => tracing::debug!(%error, "Cannot read the compile probe's classpath entries"),
-                }
-                if entries.len() > known {
-                    *classpath = join_classpath(entries);
+                    if entries.len() > known {
+                        *classpath = join_classpath(entries);
+                    }
                 }
             }
-        } else {
-            tracing::debug!(
-                error = %probe.unwrap_err(),
+            Err(error) => tracing::debug!(
+                %error,
                 "The compile probe for the provided dependencies failed; running without them"
-            );
+            ),
         }
     }
     // Maven's runtime scope leaves system-scope dependencies out; its other scopes have them
@@ -797,7 +804,7 @@ fn gradle_compile_cp(
         && !crate::sync::isolated_projects_failed(root, cache, gradle);
     let (mut out, mut reported) = attempt(isolated)?;
     // No report with Isolated Projects kept (a Gradle too old for the script, a root project with a
-    // task of that name, a violation of its own): probe with Isolated Projects off, as before.
+    // task of that name, a violation of its own): probe with Isolated Projects off.
     if isolated && (!out.success || reported.is_none()) {
         (out, reported) = attempt(false)?;
     }
