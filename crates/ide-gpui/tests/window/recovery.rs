@@ -489,7 +489,7 @@ fn holder_process() {
     let Some(dir) = std::env::var_os("OPENIDEA_RECOVERY_HOLDER") else { return };
     let dir = PathBuf::from(dir);
     let store = Store::new(dir.join("recovery"));
-    store.write(&dir.join("p"), &dir.join("p/a.txt"), None, "from the child".into());
+    store.write(&dir.join("p"), &dir.join("p/a.txt"), None, "from the child".into(), None);
     assert!(store.sync(Duration::from_secs(5)));
     std::thread::sleep(Duration::from_secs(120));
 }
