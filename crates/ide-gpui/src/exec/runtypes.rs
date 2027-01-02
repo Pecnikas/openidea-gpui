@@ -11,8 +11,8 @@ mod script;
 
 use android::{ANDROID, FLUTTER, android_stop, sh_quote};
 pub use android::{
-    ANDROID_SCRIPT, ANDROID_STOP_SCRIPT, adb, android_display, android_errors, apk_dir, assemble_task, finds_sh,
-    unavailable, valid_activity, valid_application_id,
+    ANDROID_SCRIPT, ANDROID_STOP_SCRIPT, IDE_PID, adb, android_display, android_errors, apk_dir, assemble_task,
+    finds_sh, unavailable, valid_activity, valid_application_id,
 };
 use cargo::{CARGO, feature_list};
 pub use cargo::{cargo_errors, nextest_profiles};

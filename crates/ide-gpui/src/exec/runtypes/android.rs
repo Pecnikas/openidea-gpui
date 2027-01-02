@@ -2,14 +2,18 @@
 
 use super::*;
 
+/// The environment variable with the IDE's process id in an Android run and its Stop. The state of a run is named after
+/// it: otherwise Stop in one IDE ends the build another one runs for the same app and device.
+pub const IDE_PID: &str = "OPENIDEA_IDE_PID";
+
 /// Builds an Android app module, installs its APK on the device `ANDROID_SERIAL` names (adb's own variable) and
 /// starts it, then runs while the app does. Arguments: Gradle, its task, the APK folder, the package, the launch
 /// (`default`, `activity` or `none`), the activity, adb, and `true` to debug: the app then waits for a debugger, its
 /// JDWP port is forwarded to a free local one, announced as a JVM agent announces its port, and removed at the end.
-/// A ninth argument names the APK selector. It leaves its state where [`ANDROID_STOP_SCRIPT`] finds it.
+/// A ninth argument names the APK selector. It leaves its state where [`ANDROID_STOP_SCRIPT`] finds it, by [`IDE_PID`].
 pub const ANDROID_SCRIPT: &str = r#"gradle=$1 task=$2 apks=$3 package=$4 launch=$5 activity=$6 adb=$7 debug=$8
 # What a Stop finds (see ANDROID_STOP_SCRIPT): this run's process group, whether it started the app, its forward.
-state=${TMPDIR:-/tmp}/openidea-android-$(id -u)-${ANDROID_SERIAL:-any}-$package
+state=${TMPDIR:-/tmp}/openidea-android-$(id -u)-${OPENIDEA_IDE_PID:-any}-${ANDROID_SERIAL:-any}-$package
 rm -f "$state.launched" "$state.port"
 echo $$ > "$state.pid"
 port=
@@ -129,7 +133,7 @@ echo "$package is no longer running""#;
 /// or install (an instance already open on the device stays); after, it force-stops the app. Either way it removes
 /// the run's debug forward, which a run killed outright cannot do itself.
 pub const ANDROID_STOP_SCRIPT: &str = r#"adb=$1 package=$2
-state=${TMPDIR:-/tmp}/openidea-android-$(id -u)-${ANDROID_SERIAL:-any}-$package
+state=${TMPDIR:-/tmp}/openidea-android-$(id -u)-${OPENIDEA_IDE_PID:-any}-${ANDROID_SERIAL:-any}-$package
 if [ -f "$state.launched" ]; then
   "$adb" shell am force-stop "'$package'"
 else
@@ -396,7 +400,7 @@ esac
         fn command(&self, script: &str, name: &str, args: &[&str]) -> Command {
             let mut cmd = Command::new("sh");
             cmd.arg("-c").arg(script).arg(name).args(args);
-            cmd.current_dir(self.0.path()).env("TMPDIR", self.0.path()).env("ANDROID_SERIAL", "s1");
+            cmd.current_dir(self.0.path()).env("TMPDIR", self.0.path()).env("ANDROID_SERIAL", "s1").env(IDE_PID, "1");
             cmd
         }
 
@@ -409,8 +413,8 @@ esac
             )
         }
 
-        /// Runs the configuration's Stop as the process manager does: its line through `sh -c`.
-        fn stop(&self) {
+        /// Runs the configuration's Stop as the process manager of IDE `ide` does: its line through `sh -c`.
+        fn stop(&self, ide: &str) {
             let mut q = Params::new();
             q.insert("module".into(), ":app".into());
             q.insert("package".into(), "com.example.app".into());
@@ -433,7 +437,7 @@ esac
             );
             let line = config.extras.stop_command.take().unwrap();
             let line = line.replacen(&sh_quote(&adb()), &sh_quote(&self.path("adb").display().to_string()), 1);
-            let status = self.command(&line, "stop", &[]).status().unwrap();
+            let status = self.command(&line, "stop", &[]).env(IDE_PID, ide).status().unwrap();
             assert!(status.success());
         }
     }
@@ -551,9 +555,9 @@ esac
             out.lines().map_while(Result::ok).any(|l| l == "Listening for transport dt_socket at address: 45123");
         assert!(announced, "{:#?}", device.calls());
         assert!(device.calls().contains(&"forward tcp:0 jdwp:4242".to_owned()), "{:#?}", device.calls());
-        assert!(device.path(&format!("openidea-android-{}-s1-com.example.app.port", uid())).exists());
+        assert!(device.path(&format!("openidea-android-{}-1-s1-com.example.app.port", uid())).exists());
         // Stop force-stops the app it started and removes the forward.
-        device.stop();
+        device.stop("1");
         std::fs::remove_file(device.path("running")).unwrap();
         child.wait().unwrap();
         let calls = device.calls();
@@ -611,24 +615,40 @@ esac
         }
     }
 
+    /// A build that lasts until it is stopped, in its own process group as the process manager starts a run.
+    fn long_build(device: &Device) -> std::process::Child {
+        use std::os::unix::process::CommandExt;
+        device.write("gradle", "#!/bin/sh\necho > building\nexec sleep 30\n");
+        ide_core::script::make_executable(&device.path("gradle"));
+        let adb = device.path("adb").display().to_string();
+        let args = ["./gradle", ":app:assembleDebug", "apks", "com.example.app", "default", "", &adb, "false"];
+        let build = device.command(ANDROID_SCRIPT, "android-run", &args).process_group(0).spawn().unwrap();
+        while !device.path("building").exists() {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        build
+    }
+
     #[test]
     fn stop_during_the_build_cancels_it_and_leaves_the_app_alone() {
         let device = Device::new();
-        let state = device.path(&format!("openidea-android-{}-s1-com.example.app.pid", uid()));
-        // A build in its own process group, as the process manager starts a run.
-        let mut build = {
-            use std::os::unix::process::CommandExt;
-            let mut cmd = Command::new("sh");
-            cmd.arg("-c").arg(format!("echo $$ > '{}'; exec sleep 30", state.display())).process_group(0);
-            cmd.spawn().unwrap()
-        };
-        while !std::fs::read_to_string(&state).is_ok_and(|s| !s.trim().is_empty()) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        device.stop();
+        let mut build = long_build(&device);
+        device.stop("1");
         let ended = build.wait().unwrap();
         assert!(!ended.success(), "the build was cancelled");
         assert!(device.calls().iter().all(|c| !c.contains("force-stop")), "{:#?}", device.calls());
+    }
+
+    #[test]
+    fn stop_in_another_ide_leaves_the_build_of_this_one_alone() {
+        let device = Device::new();
+        let mut build = long_build(&device);
+        device.stop("2");
+        // A signal would have ended it by then: `sleep` does not hold one back.
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(build.try_wait().unwrap().is_none(), "the build of IDE 1 goes on");
+        device.stop("1");
+        assert!(!build.wait().unwrap().success(), "its own Stop cancels it");
     }
 
     fn uid() -> String {
