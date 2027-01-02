@@ -680,6 +680,7 @@ impl DocView {
             self.sync.resync();
         } else {
             self.doc = info.id;
+            self.backend.doc_opened(info.id, info.path.to_path_buf());
             self.backend_dirty = info.dirty;
             self.read_text = gpui_kit::component::input::Rope::from(info.text.as_str());
             let replaces = self.sync.reopened(&info.text, info.version, keep);
@@ -692,6 +693,11 @@ impl DocView {
     /// Sends what is due: the next sync request, then a wanted reload or save once the backend has
     /// everything the editor has typed.
     pub(super) fn pump(&mut self, cx: &mut Context<Self>) {
+        self.send_due(cx);
+        self.tell_waiting();
+    }
+
+    fn send_due(&mut self, cx: &mut Context<Self>) {
         if self.reopening {
             return;
         }

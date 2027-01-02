@@ -144,15 +144,17 @@ fn source_files(
         }
     }
     let Ok(ignores) = ignores.build() else { return Vec::new() };
+    let project = if root.starts_with(exclude_root) { exclude_root } else { root }.to_path_buf();
     let mut walk = ignore::WalkBuilder::new(root);
     walk.require_git(ide_core::ignored::inside_git_repo(root)).follow_links(false).filter_entry(move |entry| {
         if entry.depth() == 0 {
             return true;
         }
         let path = entry.path();
-        let name = entry.file_name().to_string_lossy();
-        !matches!(name.as_ref(), "node_modules" | "dist" | "build" | "out" | "coverage" | "target" | ".git")
-            && !ignores.matched_path_or_any_parents(path, entry.file_type().is_some_and(|t| t.is_dir())).is_ignore()
+        let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
+        let left_out =
+            is_dir && (entry.file_name() == "coverage" || !ide_core::folders::is_searched_dir(&project, path));
+        !left_out && !ignores.matched_path_or_any_parents(path, is_dir).is_ignore()
     });
     let mut files = Vec::new();
     let mut script_bytes = 0;
@@ -444,6 +446,20 @@ mod tests {
         assert_eq!(source_files(root, root, vec!["excluded".into()], &[], LIMIT).len(), 4);
         std::fs::remove_file(root.join("large.ts")).unwrap();
         assert_eq!(source_files(&root.join("src"), root, vec![], &[], LIMIT).len(), 2);
+    }
+
+    /// tsserver renames only in files it knows: one left out here keeps the old name.
+    #[test]
+    fn source_folders_named_like_output_are_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("build/app");
+        for path in ["package.json", "src/build/a.ts", "src/out/b.ts", "src/target/c.ts", "dist/d.js", "build/e.js"] {
+            write(root, path);
+        }
+        assert_eq!(
+            source_files(root, root, vec![], &[], LIMIT),
+            ["src/build/a.ts", "src/out/b.ts", "src/target/c.ts"].map(|path| root.join(path))
+        );
     }
 
     #[test]

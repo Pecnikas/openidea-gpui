@@ -461,6 +461,87 @@ fn a_project_over_ssh_is_edited_and_survives_lost_connections(cx: &mut TestAppCo
     machine.runtime.shutdown_background();
 }
 
+/// A window on a trusted project with `files` on the other machine, and the project's folder there.
+fn remote(cx: &mut TestAppContext, files: &[(&str, &str)]) -> (Machine, PathBuf, Rig) {
+    let dir = temp();
+    let folder = project(dir.path());
+    for (name, text) in files {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+    let machine = Machine::start(dir.path());
+    let host = format!("dev@127.0.0.1:{}", machine.port);
+    let rig = connect(cx, dir, &host, Some("secret"), &folder);
+    (machine, folder, rig)
+}
+
+/// Opens `name` with the caret before `at`.
+fn open_at(rig: &mut Rig, folder: &Path, name: &str, at: &str) -> Entity<DocView> {
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    let view = open(rig, &folder.join(name));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        let caret = s.text().to_string().find(at).expect("the place");
+        s.set_selected_range(caret..caret, cx);
+        s.focus(window, cx);
+    });
+    rig.cx.run_until_parked();
+    view
+}
+
+#[gpui_kit::test]
+fn find_usages_lists_those_on_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let pom = "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  \
+               <groupId>g</groupId><artifactId>a</artifactId><version>1</version>\n  <properties>\n    \
+               <lib.version>3.14</lib.version>\n  </properties>\n  <description>${lib.version}</description>\n</project>\n";
+    let (machine, folder, mut rig) = remote(cx, &[("pom.xml", pom)]);
+    open_at(&mut rig, &folder, "pom.xml", "lib.version}");
+    rig.cx.dispatch_action(ide_gpui::code::lsp::FindReferences);
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
+    rig.until("the usages", |cx| {
+        panel.read_with(cx, |p, _| p.groups().iter().any(|g| g.path == folder.join("pom.xml")))
+    });
+    let lines: Vec<u32> = panel.read_with(&rig.cx, |p, _| p.groups()[0].hits.iter().map(|h| h.line).collect());
+    assert_eq!(lines, [4, 6]);
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn context_actions_change_a_file_of_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("a.json", "{\n  \"b\": 1,\n  \"a\": 2\n}\n")]);
+    let view = open_at(&mut rig, &folder, "a.json", "\"a\"");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let listed = |cx: &VisualTestContext| {
+        let title = "Sort properties alphabetically";
+        state.read_with(cx, |s, _| s.code_action_menu_state().items.iter().position(|i| i.action.title == title))
+    };
+    rig.cx.simulate_keystrokes("alt-enter");
+    rig.until_clocked("the action", |cx| listed(cx).is_some());
+    for _ in 0..listed(&rig.cx).unwrap() {
+        rig.cx.simulate_keystrokes("down");
+    }
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.text().to_string()), "{\n  \"a\": 2,\n  \"b\": 1\n}\n");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn inspections_report_on_a_file_of_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("a.html", "<img src=\"a.png\">\n")]);
+    let file = folder.join("a.html");
+    open(&mut rig, &file);
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    rig.until_clocked("the problem", |cx| {
+        intel.read_with(cx, |i, _| i.diagnostics_for(&file).iter().any(|d| d.message.contains("alt")))
+    });
+    machine.runtime.shutdown_background();
+}
+
 /// Puts a `wsl.exe` on the `PATH` that runs the commands for the distribution `Test-1.0` on this machine, after a
 /// notice in UTF-16 as the real one prints it. `special` is a shell script that sees the command first.
 fn stand_in_for_wsl(dir: &Path, special: &str) {

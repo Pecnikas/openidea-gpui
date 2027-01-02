@@ -21,7 +21,7 @@ const DEFAULT_GLOBAL_IGNORES: &str = "*.o *.lo *.la *.al .libs *.so *.so.[0-9]* 
      *.rej *~ #*# .#* .*.swp .DS_Store [Tt]humbs.db";
 
 /// Another version control system's folder, or svn's own.
-const REPOSITORY_DIRS: [&str; 3] = [".svn", ".git", ".hg"];
+pub(crate) const REPOSITORY_DIRS: [&str; 3] = [".svn", ".git", ".hg"];
 
 /// The file and folder names svn skips when it adds a folder.
 pub(crate) struct Ignores(GlobSet);
