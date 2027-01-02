@@ -4,6 +4,7 @@
 
 use crate::app::locale::{message, messages};
 use crate::backend::{Backend, BackendEvent};
+use crate::code::analysis::CHECK_DELAY;
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
@@ -15,10 +16,8 @@ use ide_workspace::Documents;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 pub const PRODUCERS: [&str; 6] = ci::INSPECTIONS;
-const DELAY: Duration = Duration::from_millis(300);
 
 pub use ide_host::formats::ci::applies;
 
@@ -67,7 +66,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.ci_names = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let asked = this.update(cx, |v, cx| (v.text(cx), Checked::new(&v.backend, &v.path)));
         let Ok((text, checked)) = asked else { return };

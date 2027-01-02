@@ -109,7 +109,7 @@ pub enum AgentPanelEvent {
     SignIn { agent: String, name: String, enterprise_host: Option<String> },
 }
 
-/// How a status reads in the task list (`statusLabel`).
+/// How a status reads in the task list.
 pub fn status_label(task: &AgentTask) -> &'static str {
     if task.interrupted.is_some() {
         return "Interrupted";

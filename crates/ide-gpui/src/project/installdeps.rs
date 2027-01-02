@@ -175,8 +175,8 @@ pub fn start(ws: &mut Workspace, path: Option<PathBuf>, cx: &mut Context<Workspa
             Manifest::Node => {
                 let dir = path.parent().unwrap_or(&root).to_path_buf();
                 cx.background_spawn(async move {
-                    let dir = crate::lang::web::npm::npminstall::install_root(&dir, &root);
-                    Some(crate::lang::web::npm::npminstall::install_config(
+                    let dir = ide_buildfiles::npminstall::install_root(&dir, &root);
+                    Some(ide_buildfiles::npminstall::install_config(
                         &dir,
                         ide_core::project_roots::package_manager(&dir),
                     ))
