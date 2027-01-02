@@ -226,6 +226,34 @@ fn the_encoding_popup_searches_and_toggles_the_bom(cx: &mut TestAppContext) {
     rig.until("the BOM", |cx| view.read_with(cx, |v, _| v.has_bom));
 }
 
+/// Reload reads the file again and would drop what was typed, so it is offered for a saved file only.
+#[gpui_kit::test]
+fn changing_the_encoding_offers_to_reload_only_without_unsaved_text(cx: &mut TestAppContext) {
+    let (mut rig, view) = open(cx);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let pick = |rig: &mut Rig, encoding: &'static str| {
+        click(rig, "status-encoding");
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        click(rig, encoding);
+        overlay.read_with(&rig.cx, |o, _| o.labels())
+    };
+    assert_eq!(pick(&mut rig, "enc-koi8-r"), ["Reload", "Convert", "Cancel"]);
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
+    rig.cx.run_until_parked();
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.encoding.clone()), "utf-8");
+
+    let text = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| text.update(cx, |s, cx| s.focus(window, cx)));
+    rig.cx.simulate_input("typed ");
+    rig.cx.run_until_parked();
+    assert!(view.read_with(&rig.cx, |v, _| v.is_dirty()));
+    assert_eq!(pick(&mut rig, "enc-koi8-r"), ["Convert", "Cancel"]);
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Convert", window, cx)));
+    rig.until("the encoding", |cx| view.read_with(cx, |v, _| v.encoding.eq_ignore_ascii_case("koi8-r")));
+    assert!(view.read_with(&rig.cx, |v, cx| v.text(cx)).contains("typed "));
+}
+
 #[gpui_kit::test]
 fn the_log_clears_per_entry_and_all_shows_the_time_and_the_balloon_clock_waits_for_the_window(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[]);

@@ -569,7 +569,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                 };
                 let project = if ide_core::host_path::is_absolute(rel, file) {
                     // The caller knows no project folder: the top of the build is the best guess.
-                    let top = |d: &&Path| d.join("settings.gradle").exists() || d.join("settings.gradle.kts").exists();
+                    let top = |d: &&Path| crate::lang::jvm::build::is_gradle_root(d);
                     file.ancestors().filter(top).last().unwrap_or(root)
                 } else {
                     file.ancestors().nth(Path::new(rel).components().count()).unwrap_or(root)
@@ -593,7 +593,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     let build = file
                         .ancestors()
                         .take_while(|d| d.starts_with(project))
-                        .find(|d| d.join("settings.gradle").exists() || d.join("settings.gradle.kts").exists())
+                        .find(|d| crate::lang::jvm::build::is_gradle_root(d))
                         .unwrap_or(root);
                     command_override = nearest_wrapper(file, project, build, "gradlew");
                     let module: String = root

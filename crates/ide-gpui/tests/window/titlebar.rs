@@ -1,4 +1,4 @@
-//! The title bar widgets open the popups the web ones have.
+//! The title bar widgets open their popups and menus.
 
 use crate::common;
 

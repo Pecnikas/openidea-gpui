@@ -8,6 +8,7 @@ mod external_tools;
 mod gfx;
 mod keymap_contexts;
 mod locale_dialogs;
+mod log_file;
 mod look;
 mod memory;
 mod menukeys;

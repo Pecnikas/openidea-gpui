@@ -85,7 +85,7 @@ When you change the SDK, the WIT files or a plugin inside this repository, rebui
 plugins/build.sh                         # every plugin and test fixture
 plugins/build.sh official/solidity       # one
 plugins/build.sh --check                 # what CI runs: nothing stale, everything builds
-cargo test -p ide-host --test plugins
+cargo nextest run -p ide-host --test plugins
 ```
 
 `crates/ide-host/tests/plugins/plugins.rs` loads the checked-in components of the official plugins and of the fixtures in `crates/ide-plugin/tests/fixtures/`. See [Plugin host](/en/contribute/architecture/plugin-host) for more.
