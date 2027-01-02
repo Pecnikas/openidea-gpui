@@ -289,6 +289,9 @@ impl ProjectValues {
     }
 }
 
+/// Why a window on another machine refuses files dropped from other applications.
+pub const FILES_HERE: &str = "This window shows a project on another machine and cannot take files of this computer.";
+
 type FileStamp = Option<(std::time::SystemTime, u64)>;
 
 fn stamp(path: Option<&std::path::Path>) -> FileStamp {
