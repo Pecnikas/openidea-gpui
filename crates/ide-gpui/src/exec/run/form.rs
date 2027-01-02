@@ -806,234 +806,302 @@ impl ConfigForm {
     }
 }
 
-impl Render for ConfigForm {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = *theme::palette(cx);
-        let muted = cx.theme().muted_foreground;
-        let errors = self.errors(cx);
-        let danger = cx.theme().danger;
-        let browse_row = |label: &'static str, state: &Entity<InputState>, field: Browse, cx: &mut Context<Self>| {
-            let id = format!("cfg-browse-{field:?}");
-            let tip =
-                if field == Browse::EnvFiles { "Browse\u{2026} (.env, .yaml or .json)" } else { "Browse\u{2026}" };
-            div()
+/// The label in front of a field.
+fn row_label(label: &str, cx: &App) -> Div {
+    div().w(px(130.)).flex_none().text_color(cx.theme().muted_foreground).child(crate::app::locale::text(label))
+}
+
+fn row(label: &str, state: &Entity<InputState>, cx: &App) -> Div {
+    div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(row_label(label, cx))
+        .child(div().flex_1().child(Input::new(state)))
+}
+
+fn chip(id: String, label: &str, on: bool, cx: &App) -> Stateful<Div> {
+    let p = *theme::palette(cx);
+    div()
+        .id(SharedString::from(id.clone()))
+        .debug_selector(move || id.clone())
+        .px(px(8.))
+        .py(px(2.))
+        .rounded(metrics::control_radius())
+        .cursor_pointer()
+        .when(on, |d| d.bg(p.tab_selected))
+        .when(!on, |d| d.hover(|d| d.bg(p.toolbar_hover)))
+        .child(label.to_owned())
+}
+
+fn check(id: String, label: &str, on: bool) -> Div {
+    let key = id.clone();
+    div()
+        .debug_selector(move || key.clone())
+        .child(Checkbox::new(SharedString::from(id)).label(crate::app::locale::text(label)).checked(on))
+}
+
+/// What is wrong with the field `key`.
+fn error(errors: &BTreeMap<&'static str, String>, key: &'static str, cx: &App) -> Option<Stateful<Div>> {
+    errors.get(key).map(|m| {
+        div()
+            .id(format!("cfg-error-{key}"))
+            .debug_selector(move || format!("cfg-error-{key}"))
+            .pl(px(138.))
+            .text_color(cx.theme().danger)
+            .text_size(metrics::fs_small())
+            .child(m.clone())
+    })
+}
+
+/// The parts of the form, from top to bottom.
+impl ConfigForm {
+    fn kind_row(&self, cx: &mut Context<Self>) -> Div {
+        let kinds = KINDS.iter().filter(|&&k| !self.template || k != "compound").map(|&k| {
+            chip(format!("cfg-kind-{k}"), if k == "xcode" { "Xcode App" } else { k }, self.kind == k, cx)
+                .when(self.base.is_none() || self.template, |d| {
+                    d.on_click(cx.listener(move |this, _, window, cx| this.set_kind(k, window, cx)))
+                })
+        });
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .child(div().w(px(130.)).text_color(cx.theme().muted_foreground).child(crate::app::locale::text("Type")))
+            .children(kinds)
+    }
+
+    /// A field of the configuration's type, with what is wrong with it.
+    fn typed_row(
+        &self,
+        field: &'static runtypes::Field,
+        params: &Params,
+        errors: &BTreeMap<&'static str, String>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let key = field.key;
+        let id = format!("cfg-p-{key}");
+        let body = match field.control {
+            Control::Text if key == "mainClass" => div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .child(row(field.label, &self.texts[key], cx))
+                .children(self.main_class_rows(cx))
+                .into_any_element(),
+            Control::Text => row(field.label, &self.texts[key], cx).into_any_element(),
+            Control::Area => div()
                 .flex()
                 .flex_row()
-                .items_center()
                 .gap_2()
-                .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::app::locale::text(label)))
-                .child(div().flex_1().child(Input::new(state)))
-                .child(
-                    div()
-                        .id(SharedString::from(id.clone()))
-                        .debug_selector(move || id.clone())
-                        .cursor_pointer()
-                        .p(px(3.))
-                        .rounded(metrics::control_radius())
-                        .hover(|d| d.bg(p.toolbar_hover))
-                        .child(icons::icon("folder", px(14.), cx))
-                        .tooltip(theme::tooltip(tip))
-                        .on_click(cx.listener(move |this, _, window, cx| this.browse(field, window, cx))),
-                )
-        };
-        let row = |label: &'static str, state: &Entity<InputState>| {
-            div()
+                .child(row_label(field.label, cx))
+                .child(div().flex_1().child(Textarea::new(&self.areas[key]).h(px(96.))))
+                .into_any_element(),
+            Control::Select(options) => div()
                 .flex()
                 .flex_row()
+                .flex_wrap()
                 .items_center()
-                .gap_2()
-                .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::app::locale::text(label)))
-                .child(div().flex_1().child(Input::new(state)))
-        };
-        let error = |key: &'static str| {
-            errors.get(key).map(|m| {
+                .gap_1()
+                .child(row_label(field.label, cx))
+                .children(options.iter().map(|&(value, label)| {
+                    let on = params.get(key).map_or(options[0].0 == value, |v| v == value);
+                    chip(format!("{id}-{value}"), label, on, cx)
+                        .on_click(cx.listener(move |this, _, window, cx| this.set_param(key, value, window, cx)))
+                }))
+                .into_any_element(),
+            Control::Interpreter => {
+                let current = crate::lang::py::python::interpreter_choice(params);
+                let choices = std::iter::once((String::new(), "Project default".to_owned()))
+                    .chain(self.interpreters.iter().cloned())
+                    .chain(std::iter::once((
+                        crate::lang::py::python::CUSTOM_INTERPRETER.to_owned(),
+                        "Custom command".to_owned(),
+                    )));
                 div()
-                    .id(format!("cfg-error-{key}"))
-                    .debug_selector(move || format!("cfg-error-{key}"))
-                    .pl(px(138.))
-                    .text_color(danger)
-                    .text_size(metrics::fs_small())
-                    .child(m.clone())
-            })
-        };
-        let (command_label, args_label) = Self::labels(&self.kind);
-        let chip = |id: String, label: &str, on: bool| {
-            div()
-                .id(SharedString::from(id.clone()))
-                .debug_selector(move || id.clone())
-                .px(px(8.))
-                .py(px(2.))
-                .rounded(metrics::control_radius())
-                .cursor_pointer()
-                .when(on, |d| d.bg(p.tab_selected))
-                .when(!on, |d| d.hover(|d| d.bg(p.toolbar_hover)))
-                .child(label.to_owned())
-        };
-        let check = |id: &'static str, label: &'static str, on: bool| {
-            div()
-                .debug_selector(move || id.to_owned())
-                .child(Checkbox::new(id).label(crate::app::locale::text(label)).checked(on))
-        };
-        let check_dyn = |id: String, label: &'static str, on: bool| {
-            let key = id.clone();
-            div()
-                .debug_selector(move || key.clone())
-                .child(Checkbox::new(SharedString::from(id)).label(crate::app::locale::text(label)).checked(on))
-        };
-        let compound = self.kind == "compound";
-        let ty = runtypes::type_for(&self.kind).filter(|_| self.typed);
-        let params = self.current_params(cx);
-        let preview = {
-            let c = self.config(cx);
-            std::iter::once(c.command.clone()).chain(c.args.iter().map(|a| quote(a))).collect::<Vec<_>>().join(" ")
-        };
-        let typed_rows = ty
-            .into_iter()
-            .flat_map(|ty| ty.fields.iter())
-            .filter(|field| (field.visible)(&params))
-            .map(|field| {
-                let key = field.key;
-                let id = format!("cfg-p-{key}");
-                let body = match field.control {
-                    Control::Text if key == "mainClass" => div()
-                        .flex()
-                        .flex_col()
-                        .gap_1()
-                        .child(row(field.label, &self.texts[key]))
-                        .children(self.main_class_rows(cx))
-                        .into_any_element(),
-                    Control::Text => row(field.label, &self.texts[key]).into_any_element(),
-                    Control::Area => div()
-                        .flex()
-                        .flex_row()
-                        .gap_2()
-                        .child(
-                            div()
-                                .w(px(130.))
-                                .flex_none()
-                                .text_color(muted)
-                                .child(crate::app::locale::text(field.label)),
-                        )
-                        .child(div().flex_1().child(Textarea::new(&self.areas[key]).h(px(96.))))
-                        .into_any_element(),
-                    Control::Select(options) => div()
-                        .flex()
-                        .flex_row()
-                        .flex_wrap()
-                        .items_center()
-                        .gap_1()
-                        .child(
-                            div()
-                                .w(px(130.))
-                                .flex_none()
-                                .text_color(muted)
-                                .child(crate::app::locale::text(field.label)),
-                        )
-                        .children(options.iter().map(|&(value, label)| {
-                            let on = params.get(key).map_or(options[0].0 == value, |v| v == value);
-                            chip(format!("{id}-{value}"), label, on).on_click(
-                                cx.listener(move |this, _, window, cx| this.set_param(key, value, window, cx)),
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_1()
+                    .child(row_label(field.label, cx))
+                    .children(choices.enumerate().map(|(i, (value, label))| {
+                        let on = value == current;
+                        chip(format!("{id}-{i}"), &label, on, cx)
+                            .when(i > 0 && value != crate::lang::py::python::CUSTOM_INTERPRETER, |d| {
+                                d.tooltip(theme::tooltip(value.clone()))
+                            })
+                            .on_click(
+                                cx.listener(move |this, _, window, cx| this.choose_interpreter(&value, window, cx)),
                             )
-                        }))
-                        .into_any_element(),
-                    Control::Interpreter => {
-                        let current = crate::lang::py::python::interpreter_choice(&params);
-                        let choices = std::iter::once((String::new(), "Project default".to_owned()))
-                            .chain(self.interpreters.iter().cloned())
-                            .chain(std::iter::once((
-                                crate::lang::py::python::CUSTOM_INTERPRETER.to_owned(),
-                                "Custom command".to_owned(),
-                            )));
+                    }))
+                    .into_any_element()
+            }
+            Control::NodeInterpreter | Control::NextestProfile => {
+                let current = params.get(key).map_or("", |v| v.trim()).to_owned();
+                let of_nextest = field.control == Control::NextestProfile;
+                let (none, found) = if of_nextest {
+                    let profiles = self.nextest_profiles.iter().map(|name| (name.clone(), name.clone()));
+                    ("default", profiles.collect())
+                } else {
+                    ("Project default", self.interpreters.clone())
+                };
+                let choices = std::iter::once((String::new(), none.to_owned())).chain(found);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
                         div()
                             .flex()
                             .flex_row()
                             .flex_wrap()
                             .items_center()
                             .gap_1()
-                            .child(
-                                div()
-                                    .w(px(130.))
-                                    .flex_none()
-                                    .text_color(muted)
-                                    .child(crate::app::locale::text(field.label)),
-                            )
+                            .child(row_label(field.label, cx))
                             .children(choices.enumerate().map(|(i, (value, label))| {
                                 let on = value == current;
-                                chip(format!("{id}-{i}"), &label, on)
-                                    .when(i > 0 && value != crate::lang::py::python::CUSTOM_INTERPRETER, |d| {
-                                        d.tooltip(theme::tooltip(value.clone()))
-                                    })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.choose_interpreter(&value, window, cx)
-                                    }))
-                            }))
-                            .into_any_element()
-                    }
-                    Control::NodeInterpreter | Control::NextestProfile => {
-                        let current = params.get(key).map_or("", |v| v.trim()).to_owned();
-                        let of_nextest = field.control == Control::NextestProfile;
-                        let (none, found) = if of_nextest {
-                            let profiles = self.nextest_profiles.iter().map(|name| (name.clone(), name.clone()));
-                            ("default", profiles.collect())
-                        } else {
-                            ("Project default", self.interpreters.clone())
-                        };
-                        let choices = std::iter::once((String::new(), none.to_owned())).chain(found);
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .flex_wrap()
-                                    .items_center()
-                                    .gap_1()
-                                    .child(
-                                        div()
-                                            .w(px(130.))
-                                            .flex_none()
-                                            .text_color(muted)
-                                            .child(crate::app::locale::text(field.label)),
+                                chip(format!("{id}-{i}"), &label, on, cx)
+                                    .when(i > 0 && !of_nextest, |d| d.tooltip(theme::tooltip(value.clone())))
+                                    .on_click(
+                                        cx.listener(move |this, _, window, cx| this.set_param(key, &value, window, cx)),
                                     )
-                                    .children(choices.enumerate().map(|(i, (value, label))| {
-                                        let on = value == current;
-                                        chip(format!("{id}-{i}"), &label, on)
-                                            .when(i > 0 && !of_nextest, |d| d.tooltip(theme::tooltip(value.clone())))
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.set_param(key, &value, window, cx)
-                                            }))
-                                    })),
-                            )
-                            .child(row("", &self.texts[key]))
-                            .into_any_element()
-                    }
-                    Control::Check => {
-                        let on = params.get(key).is_some_and(|v| v == "true");
-                        check_dyn(id.clone(), field.label, on)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.set_param(key, if on { "" } else { "true" }, window, cx)
-                                }),
-                            )
-                            .into_any_element()
-                    }
-                };
-                div().flex().flex_col().gap_1().child(body).children(error(key))
-            })
-            .collect::<Vec<_>>();
-        let target_rows = self.target_rows(cx);
-        let cwd_row = browse_row("Working dir", &self.cwd, Browse::Cwd, cx);
-        let env_files_row = browse_row("Env files", &self.env_files, Browse::EnvFiles, cx);
-        let stdin_row = browse_row("Redirect input", &self.stdin_file, Browse::Stdin, cx);
-        let kinds = KINDS.iter().filter(|&&k| !self.template || k != "compound").map(|&k| {
-            chip(format!("cfg-kind-{k}"), if k == "xcode" { "Xcode App" } else { k }, self.kind == k)
-                .when(self.base.is_none() || self.template, |d| {
-                    d.on_click(cx.listener(move |this, _, window, cx| this.set_kind(k, window, cx)))
-                })
-        });
+                            })),
+                    )
+                    .child(row("", &self.texts[key], cx))
+                    .into_any_element()
+            }
+            Control::Check => {
+                let on = params.get(key).is_some_and(|v| v == "true");
+                check(id.clone(), field.label, on)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.set_param(key, if on { "" } else { "true" }, window, cx)
+                        }),
+                    )
+                    .into_any_element()
+            }
+        };
+        div().flex().flex_col().gap_1().child(body).children(error(errors, key, cx))
+    }
+
+    fn preview_row(&self, cx: &App) -> Div {
+        let c = self.config(cx);
+        let preview =
+            std::iter::once(c.command.clone()).chain(c.args.iter().map(|a| quote(a))).collect::<Vec<_>>().join(" ");
+        div()
+            .debug_selector(|| "cfg-preview".into())
+            .pl(px(138.))
+            .text_color(cx.theme().muted_foreground)
+            .text_size(metrics::fs_small())
+            .child(crate::app::locale::message("Command line: {command}", "command", &preview))
+    }
+
+    fn browse_row(&self, label: &str, state: &Entity<InputState>, field: Browse, cx: &mut Context<Self>) -> Div {
+        let p = *theme::palette(cx);
+        let id = format!("cfg-browse-{field:?}");
+        let tip = if field == Browse::EnvFiles { "Browse\u{2026} (.env, .yaml or .json)" } else { "Browse\u{2026}" };
+        row(label, state, cx).child(
+            div()
+                .id(SharedString::from(id.clone()))
+                .debug_selector(move || id.clone())
+                .cursor_pointer()
+                .p(px(3.))
+                .rounded(metrics::control_radius())
+                .hover(|d| d.bg(p.toolbar_hover))
+                .child(icons::icon("folder", px(14.), cx))
+                .tooltip(theme::tooltip(tip))
+                .on_click(cx.listener(move |this, _, window, cx| this.browse(field, window, cx))),
+        )
+    }
+
+    fn env_row(&self, cx: &mut Context<Self>) -> Div {
+        let edit = format!("{}\u{2026}", crate::app::locale::text_in_context("button", "Edit"));
+        row("Environment", &self.env, cx).child(
+            chip("cfg-env-dialog".into(), &edit, false, cx)
+                .on_click(cx.listener(|this, _, window, cx| this.open_env(window, cx))),
+        )
+    }
+
+    fn adapter_row(&self, cx: &App) -> Div {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(row_label("Debug adapter", cx))
+            .child(div().flex_1().debug_selector(|| "cfg-adapter".into()).child(Select::new(&self.adapter)))
+    }
+
+    /// The configurations a compound one starts; a member that is gone stays listed, to be taken out.
+    fn members_row(&self, cx: &mut Context<Self>) -> Div {
+        let candidates = self.all.iter().filter(|c| Some(&c.id) != self.base.as_ref().map(|b| &b.id));
+        let missing = self.members.iter().filter(|m| !self.all.iter().any(|c| &c.id == *m));
+        div().flex().flex_row().flex_wrap().items_center().gap_1().child(row_label("Configurations", cx)).children(
+            candidates
+                .map(|c| (c.id.clone(), c.name.clone()))
+                .chain(missing.map(|m| (m.clone(), m.clone())))
+                .enumerate()
+                .map(|(i, (id, name))| {
+                    let on = self.members.contains(&id);
+                    chip(format!("cfg-member-{i}"), &name, on, cx).on_click(cx.listener(move |this, _, _, cx| {
+                        match this.members.iter().position(|m| *m == id) {
+                            Some(at) => drop(this.members.remove(at)),
+                            None => this.members.push(id.clone()),
+                        }
+                        cx.notify();
+                    }))
+                }),
+        )
+    }
+
+    fn options_row(&self, cx: &mut Context<Self>) -> Div {
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .gap_x_3()
+            .child(check("cfg-parallel".into(), "Allow multiple instances", self.allow_parallel).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.allow_parallel = !this.allow_parallel;
+                    cx.notify();
+                }),
+            ))
+            .child(check("cfg-terminal".into(), "Emulate terminal", self.emulate_terminal).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.emulate_terminal = !this.emulate_terminal;
+                    cx.notify();
+                }),
+            ))
+            .child(check("cfg-sysenv".into(), "Include system environment", self.include_system_env).on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    this.include_system_env = !this.include_system_env;
+                    cx.notify();
+                }),
+            ))
+    }
+
+    fn flags_row(&self, cx: &mut Context<Self>) -> Div {
+        let compound = self.kind == "compound";
+        div().flex().flex_row().flex_wrap().gap_x_3().children(
+            FLAGS.iter().filter(|&&(flag, _, _)| !compound && (flag != Flag::Watch || self.is_test)).map(
+                |&(flag, id, label)| {
+                    check(id.to_owned(), label, self.flag(flag))
+                        .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.toggle(flag, cx)))
+                },
+            ),
+        )
+    }
+
+    /// The steps before the launch, each with a button that removes it.
+    fn step_rows(&self, cx: &mut Context<Self>) -> Vec<Div> {
         let steps = self.before_launch.iter().enumerate().map(|(i, t)| {
             div()
                 .flex()
@@ -1042,160 +1110,80 @@ impl Render for ConfigForm {
                 .gap_2()
                 .child(div().flex_1().child(format!("{}  {}", t.kind, t.target)))
                 .child(
-                    chip(format!("cfg-step-remove-{i}"), "\u{00d7}", false)
+                    chip(format!("cfg-step-remove-{i}"), "\u{00d7}", false, cx)
                         .on_click(cx.listener(move |this, _, _, cx| this.remove_step(i, cx))),
                 )
         });
-        let candidates = self.all.iter().filter(|c| Some(&c.id) != self.base.as_ref().map(|b| &b.id));
-        let missing = self.members.iter().filter(|m| !self.all.iter().any(|c| &c.id == *m));
-        let members = div()
+        steps.collect()
+    }
+
+    fn step_kinds_row(&self, cx: &mut Context<Self>) -> Div {
+        let launch_kinds = LAUNCH_KINDS.iter().map(|&k| {
+            chip(format!("cfg-launch-{k}"), k, self.launch_kind == k, cx).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    this.launch_kind = k;
+                    cx.notify();
+                },
+            ))
+        });
+        div().flex().flex_row().items_center().gap_1().children(launch_kinds)
+    }
+
+    fn add_step_row(&self, cx: &mut Context<Self>) -> Div {
+        div()
             .flex()
             .flex_row()
-            .flex_wrap()
             .items_center()
-            .gap_1()
-            .child(div().w(px(130.)).flex_none().text_color(muted).child(crate::app::locale::text("Configurations")))
-            .children(
-                candidates
-                    .map(|c| (c.id.clone(), c.name.clone()))
-                    .chain(missing.map(|m| (m.clone(), m.clone())))
-                    .enumerate()
-                    .map(|(i, (id, name))| {
-                        let on = self.members.contains(&id);
-                        chip(format!("cfg-member-{i}"), &name, on).on_click(cx.listener(move |this, _, _, cx| {
-                            match this.members.iter().position(|m| *m == id) {
-                                Some(at) => drop(this.members.remove(at)),
-                                None => this.members.push(id.clone()),
-                            }
-                            cx.notify();
-                        }))
-                    }),
-            );
-        let launch_kinds = LAUNCH_KINDS.iter().map(|&k| {
-            chip(format!("cfg-launch-{k}"), k, self.launch_kind == k).on_click(cx.listener(move |this, _, _, cx| {
-                this.launch_kind = k;
-                cx.notify();
-            }))
-        });
+            .gap_2()
+            .child(div().flex_1().child(Input::new(&self.launch_target)))
+            .child(
+                chip("cfg-step-add".into(), &crate::app::locale::text("Add"), false, cx)
+                    .on_click(cx.listener(|this, _, _, cx| this.add_step(cx))),
+            )
+    }
+}
+
+impl Render for ConfigForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let errors = self.errors(cx);
+        let compound = self.kind == "compound";
+        let ty = runtypes::type_for(&self.kind).filter(|_| self.typed);
+        let params = self.current_params(cx);
+        let fields = ty.into_iter().flat_map(|ty| ty.fields.iter()).filter(|field| (field.visible)(&params));
+        let typed_rows: Vec<_> = fields.map(|field| self.typed_row(field, &params, &errors, cx)).collect();
+        let (command_label, args_label) = Self::labels(&self.kind);
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap_1()
-                    .child(div().w(px(130.)).text_color(muted).child(crate::app::locale::text("Type")))
-                    .children(kinds),
-            )
-            .when(!self.template, |d| d.child(row("Name", &self.name)).children(error("name")))
-            .children(target_rows)
-            .when(!compound && self.typed, |d| {
-                d.children(typed_rows).child(
-                    div()
-                        .debug_selector(|| "cfg-preview".into())
-                        .pl(px(138.))
-                        .text_color(muted)
-                        .text_size(metrics::fs_small())
-                        .child(crate::app::locale::message("Command line: {command}", "command", &preview)),
-                )
-            })
+            .child(self.kind_row(cx))
+            .when(!self.template, |d| d.child(row("Name", &self.name, cx)).children(error(&errors, "name", cx)))
+            .children(self.target_rows(cx))
+            .when(!compound && self.typed, |d| d.children(typed_rows).child(self.preview_row(cx)))
             .when(!compound && !self.typed, |d| {
-                d.child(row(command_label, &self.command)).children(error("command")).child(row(args_label, &self.args))
+                d.child(row(command_label, &self.command, cx))
+                    .children(error(&errors, "command", cx))
+                    .child(row(args_label, &self.args, cx))
             })
             .when(!compound, |d| {
-                d.when(ty.is_none_or(|t| !t.owns_cwd), |d| d.child(cwd_row))
-                    .child(
-                        row("Environment", &self.env).child(
-                            chip(
-                                "cfg-env-dialog".into(),
-                                &format!("{}\u{2026}", crate::app::locale::text_in_context("button", "Edit")),
-                                false,
-                            )
-                            .on_click(cx.listener(|this, _, window, cx| this.open_env(window, cx))),
-                        ),
-                    )
-                    .child(env_files_row)
-                    .child(stdin_row)
-                    .child(row("Save output to", &self.output_file))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .w(px(130.))
-                                    .flex_none()
-                                    .text_color(muted)
-                                    .child(crate::app::locale::text("Debug adapter")),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .debug_selector(|| "cfg-adapter".into())
-                                    .child(Select::new(&self.adapter)),
-                            ),
-                    )
-                    .child(row("Stop command", &self.stop_command))
+                d.when(ty.is_none_or(|t| !t.owns_cwd), |d| {
+                    d.child(self.browse_row("Working dir", &self.cwd, Browse::Cwd, cx))
+                })
+                .child(self.env_row(cx))
+                .child(self.browse_row("Env files", &self.env_files, Browse::EnvFiles, cx))
+                .child(self.browse_row("Redirect input", &self.stdin_file, Browse::Stdin, cx))
+                .child(row("Save output to", &self.output_file, cx))
+                .child(self.adapter_row(cx))
+                .child(row("Stop command", &self.stop_command, cx))
             })
-            .when(compound, |d| d.child(members).children(error("compound")))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_x_3()
-                    .child(check("cfg-parallel", "Allow multiple instances", self.allow_parallel).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.allow_parallel = !this.allow_parallel;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(check("cfg-terminal", "Emulate terminal", self.emulate_terminal).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.emulate_terminal = !this.emulate_terminal;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(check("cfg-sysenv", "Include system environment", self.include_system_env).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.include_system_env = !this.include_system_env;
-                            cx.notify();
-                        }),
-                    )),
-            )
-            .child(div().flex().flex_row().flex_wrap().gap_x_3().children(
-                FLAGS.iter().filter(|&&(flag, _, _)| !compound && (flag != Flag::Watch || self.is_test)).map(
-                    |&(flag, id, label)| {
-                        check(id, label, self.flag(flag))
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, _, _, cx| this.toggle(flag, cx)))
-                    },
-                ),
-            ))
-            .child(div().text_color(muted).child(crate::app::locale::text("Before launch")))
-            .children(steps)
-            .children(error("beforeLaunch"))
-            .child(div().flex().flex_row().items_center().gap_1().children(launch_kinds))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_2()
-                    .child(div().flex_1().child(Input::new(&self.launch_target)))
-                    .child(
-                        chip("cfg-step-add".into(), &crate::app::locale::text("Add"), false)
-                            .on_click(cx.listener(|this, _, _, cx| this.add_step(cx))),
-                    ),
-            )
+            .when(compound, |d| d.child(self.members_row(cx)).children(error(&errors, "compound", cx)))
+            .child(self.options_row(cx))
+            .child(self.flags_row(cx))
+            .child(div().text_color(cx.theme().muted_foreground).child(crate::app::locale::text("Before launch")))
+            .children(self.step_rows(cx))
+            .children(error(&errors, "beforeLaunch", cx))
+            .child(self.step_kinds_row(cx))
+            .child(self.add_step_row(cx))
     }
 }
 
