@@ -1,7 +1,7 @@
 //! `check_files`: fresh diagnostics from the language servers and the IDE's own checks right after an
 //! edit, and why a file could not be checked (no server for it, not installed, crashed, misconfigured…).
 
-use crate::formats::Check;
+use crate::formats::{Check, CheckedText};
 use crate::mcp::editors::problems;
 use crate::mcp::run::timeout;
 use crate::mcp::tool::{Call, Output, Param, ParamType, Tool};
@@ -176,8 +176,13 @@ async fn check(
     call: &Call,
     path: &std::path::Path,
     limit: Duration,
-) -> IdeResult<(DocumentCheck, Option<Check>, bool, String)> {
+) -> IdeResult<(DocumentCheck, Option<Check>, bool, CheckedText)> {
     let project = call.project().clone();
+    let (formats, p) = (project.formats.clone(), path.to_owned());
+    if call.host().blocking(move || Ok(formats.reads_only_beginning(&p))).await? {
+        let own = project.formats.check_file(path, call.host().syntax(), limit, &call.cancel).await;
+        return Ok((DocumentCheck::default(), own, false, CheckedText::Whole(String::new())));
+    }
     let docs = project.documents.clone();
     let p = path.to_owned();
     let at = Instant::now();
@@ -196,7 +201,10 @@ async fn check(
         project.lsp.check_document(doc, changed.then_some(at), limit, &call.cancel),
         project.formats.check_file(path, call.host().syntax(), limit, &call.cancel),
     );
-    let text = project.documents.text_snapshot(doc).map(|t| t.text).unwrap_or_default();
+    // Only the problems of the servers are shown with it.
+    let asked = result.as_ref().is_ok_and(|servers| !servers.diagnostics.is_empty());
+    let text = asked.then(|| project.documents.text_snapshot(doc).map(|t| t.text).unwrap_or_default());
+    let text = CheckedText::Whole(text.unwrap_or_default());
     let docs = project.documents.clone();
     let _ = call
         .host()

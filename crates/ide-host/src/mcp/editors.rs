@@ -2,7 +2,7 @@ use super::page::{OFFSET, Page};
 use super::reports::Reports;
 use super::search::{PathScope, paths_param};
 use super::tool::{Call, Output, Param, ParamType, Tool};
-use crate::formats::Check;
+use crate::formats::{Check, CheckedText};
 use ide_core::{Diagnostic, IdeError, IdeResult, Severity};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
@@ -125,10 +125,16 @@ async fn current_file(call: Call) -> IdeResult<Output> {
 }
 
 /// The problems in `text` as the tools list them.
-pub(super) fn problems(items: impl IntoIterator<Item = Diagnostic>, text: &str) -> Vec<Value> {
-    let lines: Vec<&str> = text.lines().collect();
-    let line = |d: &Diagnostic| lines.get(d.range.start.line as usize).copied().unwrap_or_default();
-    items.into_iter().map(|d| (line(&d), d)).map(|(line, d)| problem(d, line)).collect()
+pub(super) fn problems(items: impl IntoIterator<Item = Diagnostic>, text: &CheckedText) -> Vec<Value> {
+    let whole: Vec<&str> = match text {
+        CheckedText::Whole(text) => text.lines().collect(),
+        CheckedText::Lines(_) => Vec::new(),
+    };
+    let line = |d: &Diagnostic| match text {
+        CheckedText::Whole(_) => whole.get(d.range.start.line as usize).copied(),
+        CheckedText::Lines(lines) => lines.get(&d.range.start.line).map(String::as_str),
+    };
+    items.into_iter().map(|d| (line(&d).unwrap_or_default(), d)).map(|(line, d)| problem(d, line)).collect()
 }
 
 fn problem(d: Diagnostic, line: &str) -> Value {
@@ -165,11 +171,11 @@ async fn file_problems(call: Call) -> IdeResult<Output> {
             if own.finished {
                 items = with_fresh(items, &own);
             }
-            if own.too_large { String::new() } else { own.text }
+            with_lines_of(&call, &path, own.text, &items)
         }
         None => {
             let (project, file) = (call.project.clone(), path.clone());
-            call.host.blocking(move || project.text_of(&file)).await.unwrap_or_default()
+            CheckedText::Whole(call.host.blocking(move || project.text_of(&file)).await.unwrap_or_default())
         }
     };
     let wanted = items.into_iter().filter(|d| !errors_only || d.severity == Severity::Error);
@@ -185,6 +191,19 @@ async fn file_problems(call: Call) -> IdeResult<Output> {
         out["tooLarge"] = true.into();
     }
     Output::json(out)
+}
+
+/// `text` with the lines that only problems of others are in, a server's for one.
+fn with_lines_of(call: &Call, path: &std::path::Path, mut text: CheckedText, items: &[Diagnostic]) -> CheckedText {
+    let documents = &call.project.documents;
+    if let CheckedText::Lines(lines) = &mut text
+        && let Some(doc) = documents.by_path(path)
+    {
+        for line in items.iter().map(|d| d.range.start.line) {
+            lines.entry(line).or_insert_with(|| documents.line(doc, line).ok().flatten().unwrap_or_default());
+        }
+    }
+    text
 }
 
 /// What the window `reported`, with the problems of the IDE's own check as they are now: the window hears of them a
