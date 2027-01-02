@@ -26,12 +26,19 @@ fn gradle() -> Option<PathBuf> {
     recent.then_some(gradle)
 }
 
+/// Gradle's list of its daemons in the build's own folder. The builds of a user share one, and when it becomes
+/// unreadable for a moment, every daemon still waiting for its build stops: "Timeout waiting to connect".
+pub(crate) fn own_registry(root: &Path) -> String {
+    format!("-Dorg.gradle.daemon.registry.base={}", root.join("daemons").display())
+}
+
 fn run(gradle: &Path, root: &Path, script: &str, args: &[&str]) -> String {
     let file = root.join("openidea.init.gradle");
     std::fs::write(&file, script).unwrap();
     let out = Command::new(gradle)
         .args(["--console=plain", "--init-script"])
         .arg(&file)
+        .arg(own_registry(root))
         .args(args)
         .current_dir(root)
         .output()

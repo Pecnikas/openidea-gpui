@@ -4,13 +4,15 @@ How to build the macOS, Linux and Windows packages, sign them and publish a rele
 
 ## Plugin marketplace
 
-The app lists plugins from `plugins-index.json` of the latest release. The release workflow writes it with `packaging/plugins.sh`, next to the packages of `plugins/official`. They have to be signed; without a key the marketplace of a release is empty. To set the key up once:
+Releases carry no plugins for now: the app has them switched off (`PLUGINS_ENABLED` in `ide-host`), and the release workflow builds, signs and publishes none and needs no key. What follows is for turning them on again.
+
+`packaging/plugins.sh` writes `plugins-index.json`, which the app reads from the latest release, and the packages of `plugins/official` into `dist/`. They have to be signed; without a key the index is empty. With one it has every plugin of that folder, or the script fails; the web pages that some of them need are built by `plugins/build.sh --web`. To set the key up once:
 
 ```sh
 cargo run --release -p ide-host --bin openidea-plugin -- keygen plugins.key   # prints the public key
 ```
 
-Store the contents of `plugins.key` as the repository secret `PLUGIN_SIGNING_KEY` and the public key as the repository variable `OPENIDEA_OFFICIAL_PLUGIN_KEYS`, and keep a copy of the file outside GitHub: installed plugins update only to packages signed with the same key, or with one it endorsed.
+Store the contents of `plugins.key` as the repository secret `PLUGIN_SIGNING_KEY` and the public key as the repository variable `OPENIDEA_OFFICIAL_PLUGIN_KEYS` (an environment variable of the release builds, compiled into the app), and keep a copy of the file outside GitHub: installed plugins update only to packages signed with the same key, or with one it endorsed.
 
 ## Building
 

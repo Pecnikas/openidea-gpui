@@ -331,11 +331,11 @@ impl NewProjectDialog {
         self.progress.clear();
         cx.notify();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<ScaffoldEvent>();
-        let task = self.backend.call(cx, move |host, _| async move {
+        let task = self.backend.call(cx, move |host, w| async move {
             let sink = Channel::new(move |e| {
                 tx.unbounded_send(e).ok();
             });
-            ops::scaffold::scaffold_create(&host, req, RequestId::next(), sink).await
+            ops::scaffold::scaffold_create(&host, &w, req, RequestId::next(), sink).await
         });
         cx.spawn(async move |this, cx| {
             while let Some(event) = rx.next().await {
