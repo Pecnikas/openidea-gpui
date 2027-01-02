@@ -673,6 +673,7 @@ impl DocView {
             self.sync.resync();
         } else {
             self.doc = info.id;
+            self.backend.doc_opened(info.id, info.path.to_path_buf());
             self.backend_dirty = info.dirty;
             self.read_text = gpui_kit::component::input::Rope::from(info.text.as_str());
             let replaces = self.sync.reopened(&info.text, info.version, keep);
