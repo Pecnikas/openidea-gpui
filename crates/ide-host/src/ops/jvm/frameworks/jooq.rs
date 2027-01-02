@@ -3,6 +3,7 @@
 //! the generated classes.
 
 mod config;
+mod conventions;
 mod stale;
 
 use crate::{Host, Project};
@@ -66,6 +67,17 @@ struct Migrations {
     tables: Vec<Table>,
     /// Something changed tables in a way that was not read: the tables are no complete account.
     partial: bool,
+    /// Statements that were not read whole but only change tables they name.
+    unread: Vec<String>,
+    /// What the build takes from elsewhere for the module: convention plugins and applied scripts, by name and text.
+    conventions: Vec<(String, String)>,
+}
+
+impl Migrations {
+    /// Whether the table is as the migrations say, whatever else was not read.
+    fn is_sure(&self, table: &Table) -> bool {
+        !table.names.iter().any(|name| self.unread.iter().any(|text| text.contains(&name.to_lowercase())))
+    }
 }
 
 /// The migrations of each module.
@@ -102,7 +114,11 @@ pub(crate) fn files_changed<'a>(root: &Path, changed: impl IntoIterator<Item = &
     let matters = |path: &PathBuf| match path.extension().and_then(|e| e.to_str()) {
         Some(extension) => {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-            extension == "sql" || is_build_file(name) || config::is_config(name) || is_code_migration(path)
+            extension == "sql"
+                || is_build_file(name)
+                || config::is_config(name)
+                || is_code_migration(path)
+                || conventions::is_convention(path)
         }
         // A folder.
         None => true,
@@ -264,8 +280,8 @@ fn column_of<'a>(table: &'a mut Table, name: &str) -> &'a mut Named {
 }
 
 /// Applies the statements of the migration `path`, the one with this `number`, to `tables`; false when they do more
-/// than was read.
-fn apply(tables: &mut Vec<Table>, path: &Path, number: usize, text: &str) -> bool {
+/// than was read, except to the tables that the statements in `unread` name.
+fn apply(tables: &mut Vec<Table>, unread: &mut Vec<String>, path: &Path, number: usize, text: &str) -> bool {
     let mut whole = true;
     let text = text.replace("\r\n", "\n");
     let mysql = text.contains('`') || text.to_ascii_lowercase().contains("engine=");
@@ -281,6 +297,9 @@ fn apply(tables: &mut Vec<Table>, path: &Path, number: usize, text: &str) -> boo
         match sqlddl::reading(&statement.text) {
             Reading::Whole => {}
             Reading::Temporary => continue,
+            Reading::Partial if sqlddl::names_what_it_changes(&statement.text) => {
+                unread.push(statement.text.to_lowercase());
+            }
             Reading::Partial => whole = false,
         }
         for ddl in sqlddl::table_changes(&statement.text) {
@@ -290,7 +309,9 @@ fn apply(tables: &mut Vec<Table>, path: &Path, number: usize, text: &str) -> boo
             let known =
                 table_of(tables, &ddl.table).is_some_and(|t| !creates || same_schema(t.schema.as_deref(), schema));
             // `if not exists` of one that does: which columns it has is not told.
-            whole &= !creates || !known || matches!(&ddl.change, TableChange::Create(columns) if columns.is_empty());
+            if creates && known && !matches!(&ddl.change, TableChange::Create(columns) if columns.is_empty()) {
+                unread.push(ddl.table.name.to_lowercase());
+            }
             if !known {
                 // The statement that created it may be one that can't be read.
                 let names = vec![ddl.table.name.clone()];
@@ -346,7 +367,7 @@ fn read_index(roots: &[(PathBuf, Vec<String>)], modules: &[PathBuf], unsaved: &H
         ide_vfs::walk_files(root, excludes, |path| {
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
             let ours = order_of(name).is_some() || is_build_file(name) || config::is_config(name);
-            if (ours || is_code_migration(path))
+            if (ours || is_code_migration(path) || conventions::is_convention(path))
                 && let Ok(mut found) = found.lock()
             {
                 found.push((root.clone(), path.to_path_buf()));
@@ -356,18 +377,40 @@ fn read_index(roots: &[(PathBuf, Vec<String>)], modules: &[PathBuf], unsaved: &H
     let found = found.into_inner().unwrap_or_default();
     let (mut places, mut index) = (Places::default(), Index::new());
     let mut migrations = Vec::new();
+    let shared = conventions::Conventions::read(&found);
     for (root, path) in found {
         let module = module_of(&path, &root, modules);
+        let of_build = path.file_name().and_then(|n| n.to_str()).is_some_and(is_build_file);
+        if of_build {
+            index.entry(module.clone()).or_default();
+        }
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         let tests = in_tests(path.strip_prefix(&root).unwrap_or(&path));
         if let Some(order) = order_of(name) {
             migrations.push((module, order, path, root, tests));
         } else if is_code_migration(&path) {
             index.entry(module).or_default().partial |= !tests;
+        } else if conventions::is_convention(&path) {
+            continue;
         } else if let Some(own) = (!tests).then_some(&path).and_then(|p| config::locations(name, &read(p)?)) {
             let all = places.by_module.entry(module).or_default();
             all.known.extend(own.known);
             all.partial |= own.partial;
+        }
+    }
+    for (module, own) in &mut index {
+        let Some((root, _)) =
+            roots.iter().filter(|(r, _)| module.starts_with(r)).max_by_key(|(r, _)| r.as_os_str().len())
+        else {
+            continue;
+        };
+        own.conventions = shared.of(module, root);
+        for (name, text) in &own.conventions {
+            if let Some(found) = config::locations(name, text) {
+                let all = places.by_module.entry(module.clone()).or_default();
+                all.known.extend(found.known);
+                all.partial |= found.partial;
+            }
         }
     }
     migrations.retain(|(module, _, path, root, _)| places.has(path, root, module));
@@ -383,7 +426,7 @@ fn read_index(roots: &[(PathBuf, Vec<String>)], modules: &[PathBuf], unsaved: &H
         last = this;
         let before = own.tables.iter().map(|t| t.places.len()).sum::<usize>();
         let text = unsaved.get(&path).cloned().or_else(|| read(&path));
-        let whole = text.is_some_and(|text| apply(&mut own.tables, &path, number, &text));
+        let whole = text.is_some_and(|text| apply(&mut own.tables, &mut own.unread, &path, number, &text));
         // Of the tests: another database than the one the classes are for.
         let foreign = tests && own.tables.iter().map(|t| t.places.len()).sum::<usize>() != before;
         own.partial |= !whole || twice || computed || foreign;
@@ -626,7 +669,7 @@ pub async fn jooq_names(host: &Host, window: &str, path: IpcPath, text: String, 
     Ok(queries.filter_map(|q| Some(JooqDbName { schema: q.schema, table: q.table?, column: q.column })).collect())
 }
 
-/// Where the generated classes are behind the migrations of their module, for each of the files `paths`, migrations or
+/// Where the generated classes are behind the migrations of their module or of the one they are made from, for each of the files `paths`, migrations or
 /// such classes. Nothing when either is not known completely. However many files a module has here, it is compared once.
 #[command(trust = trusted)]
 pub async fn jooq_stale(host: &Host, window: &str, paths: Vec<IpcPath>) -> IdeResult<Vec<Vec<JooqDifference>>> {
@@ -647,12 +690,12 @@ pub async fn jooq_stale(host: &Host, window: &str, paths: Vec<IpcPath>) -> IdeRe
             let root = roots.iter().filter(|r| path.0.starts_with(r)).max_by_key(|r| r.components().count())?;
             concerned(path).then(|| (module_of(&path.0, root, &modules), root.clone()))
         };
-        Ok(by_module(&paths, module, |module, root| {
-            let Some(migrations) = index.get(module) else { return Vec::new() };
+        let sources = |module: &Path| {
             let sets = reported.iter().filter(|p| Path::new(&p.dir) == module).flat_map(|p| &p.source_sets);
-            let sources = sets.filter(|s| !s.test).flat_map(|s| s.src.iter().map(PathBuf::from)).collect();
-            stale::check(migrations, module, root, sources)
-        }))
+            sets.filter(|s| !s.test).flat_map(|s| s.src.iter().map(PathBuf::from)).collect()
+        };
+        let compare = stale::Comparison::new(&index, &sources);
+        Ok(by_module(&paths, module, |module, root| compare.of(module, root)))
     })
     .await
 }

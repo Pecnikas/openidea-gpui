@@ -107,6 +107,26 @@ pub fn reading(statement: &str) -> Reading {
     }
 }
 
+/// Whether a statement that is told in part changes no tables but those it names. Not with the SQL or the procedure that
+/// it runs, a type whose columns go with it, or a name that is only known when it is applied.
+pub fn names_what_it_changes(statement: &str) -> bool {
+    let words = tokens(statement);
+    let Some((Token::Word(verb), rest)) = words.split_first() else { return false };
+    let text = statement.to_ascii_lowercase();
+    if text.contains("${") {
+        return false;
+    }
+    match verb.to_ascii_lowercase().as_str() {
+        "create" | "alter" | "rename" => true,
+        "drop" => is(rest.first(), &["table"]),
+        "do" => {
+            let runs = |word: &str| matches!(word, "execute" | "perform" | "call" | "cascade");
+            !text.split(|c: char| !(c.is_alphanumeric() || c == '_')).any(runs)
+        }
+        _ => false,
+    }
+}
+
 enum Told {
     Nothing,
     Temporary,
@@ -427,6 +447,28 @@ mod tests {
         }
         for sql in ["create temporary table t as select 1", "create temp table t (id int)", "drop temporary table t"] {
             assert_eq!(reading(sql), Reading::Temporary, "{sql}");
+        }
+    }
+
+    #[test]
+    fn a_statement_told_in_part_may_name_all_it_changes() {
+        for named in [
+            "create table copy as select * from orders",
+            "alter table child inherit parent",
+            "do $$ begin if not exists (select 1) then alter table orders add column a int; end if; end $$",
+        ] {
+            assert_eq!(reading(named), Reading::Partial, "{named}");
+            assert!(names_what_it_changes(named), "{named}");
+        }
+        for open in [
+            "do $$ begin perform f(); end $$",
+            "do $$ begin execute 'alter table ' || name; end $$",
+            "drop type kind cascade",
+            "call fill()",
+            "alter table ${name} inherit parent",
+            "",
+        ] {
+            assert!(!names_what_it_changes(open), "{open}");
         }
     }
 

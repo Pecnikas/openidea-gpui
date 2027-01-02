@@ -37,8 +37,10 @@ fn found(migrations: &[(&str, &str)], tables: &[(&str, &str)], others: &[(&str, 
     }
     others.iter().for_each(|(name, text)| write(name, text));
     let index = read_index(&[(root.clone(), Vec::new())], &[], &std::collections::HashMap::new());
-    let Some(migrations) = index.get(&root) else { return Vec::new() };
-    let mut found: Vec<String> = check(migrations, &root, &root, vec![root.join("src/generated/kotlin")])
+    let sources = |module: &Path| vec![module.join("src/generated/kotlin")];
+    let comparison = Comparison::new(&index, &sources);
+    let mut found: Vec<String> = comparison
+        .of(&root, &root)
         .iter()
         .map(|d| {
             let column = d.column.as_ref().map_or(String::new(), |c| format!(".{c}"));
@@ -184,7 +186,7 @@ fn the_fixture_is_behind_its_last_migration_only() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kotlin-jooq");
     let root = dunce::canonicalize(root).unwrap();
     let index = read_index(&[(root.clone(), Vec::new())], &[], &std::collections::HashMap::new());
-    let found = check(&index[&root], &root, &root, vec![root.join("src/generated/kotlin")]);
+    let found = Comparison::new(&index, &|module| vec![module.join("src/generated/kotlin")]).of(&root, &root);
     let [one] = &found[..] else { panic!("{found:?}") };
     assert_eq!((one.table.as_str(), one.column.as_deref(), one.missing), ("orders", Some("note"), true));
     assert!(one.migration.path.0.ends_with("db/migration/V4__add_note.sql"));
@@ -196,4 +198,101 @@ fn only_files_of_tables_are_classes() {
     assert!(is_class(Path::new("/p/com/example/db/tables/Orders.kt")));
     assert!(!is_class(Path::new("/p/com/example/db/tables/records/OrdersRecord.kt")));
     assert!(!is_class(Path::new("/p/com/example/db/Tables.kt")));
+}
+
+#[test]
+fn a_statement_that_is_not_read_silences_the_tables_it_names() {
+    let changed = ("V2__b.sql", "alter table orders add column status text;\nalter table audit add column at int;");
+    let tables = [("orders", "id amount"), ("audit", "id")];
+    let with = |sql: &str| found(&[ORDERS, changed, ("V3__c.sql", sql)], &tables, &[]);
+    for sql in [
+        "create table copy as select * from audit",
+        "create table if not exists audit (id int, note text)",
+        "do $$ begin if x then alter table \"Audit\" drop column at; end if; end $$",
+    ] {
+        assert_eq!(with(sql), ["+orders.status V2__b"], "{sql}");
+    }
+    assert_eq!(with("do $$ begin execute 'x'; end $$"), [""; 0]);
+}
+
+/// The differences of a file of each of `modules` in a project of several.
+fn of_modules(files: &[(&str, &str)], modules: &[&str]) -> Vec<Vec<String>> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    for (name, text) in files {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let index = read_index(&[(root.clone(), Vec::new())], &[], &std::collections::HashMap::new());
+    let sources = |module: &Path| vec![module.join("src/generated/kotlin")];
+    let comparison = Comparison::new(&index, &sources);
+    let name = |d: &JooqDifference| format!("{}.{}", d.table, d.column.as_deref().unwrap_or_default());
+    modules.iter().map(|m| comparison.of(&root.join(m), &root).iter().map(name).collect()).collect()
+}
+
+const ADDED: &str = "create table orders (id int);\nalter table orders add column status text;";
+
+#[test]
+fn migrations_and_classes_may_be_in_different_modules() {
+    let orders = class("orders", "id");
+    let (sql, kotlin) =
+        ("src/main/resources/db/migration/V1__a.sql", "src/generated/kotlin/com/example/tables/Orders.kt");
+    let (one, two) = (format!("migrations/{sql}"), format!("db/jooq/{kotlin}"));
+    let (other_sql, other_class) = (format!("stock/migrations/{sql}"), format!("stock/jooq/{kotlin}"));
+    let build = |m: &str| format!("{m}/build.gradle.kts");
+    let (b1, b2) = (build("migrations"), build("db/jooq"));
+    let (b3, b4) = (build("stock/migrations"), build("stock/jooq"));
+    let mut files = vec![
+        (b1.as_str(), ""),
+        (b2.as_str(), ""),
+        ("app/build.gradle.kts", ""),
+        (one.as_str(), ADDED),
+        (two.as_str(), &orders),
+    ];
+    let none: Vec<String> = Vec::new();
+    let differs = vec!["orders.status".to_owned()];
+    assert_eq!(of_modules(&files, &["migrations", "db/jooq", "app"]), [differs.clone(), differs.clone(), none.clone()]);
+    // Two pairs, and nothing says which belong together.
+    files.extend([(b3.as_str(), ""), (b4.as_str(), ""), (other_sql.as_str(), ADDED), (other_class.as_str(), &orders)]);
+    assert_eq!(of_modules(&files, &["migrations", "db/jooq"]), [none.clone(), none.clone()]);
+    files[1].1 = "dependencies { jooqCodegen(project(\":migrations\")) }";
+    files[6].1 = "jooq { scripts = \"$rootDir/stock/migrations/src/main/resources\" }";
+    assert_eq!(
+        of_modules(&files, &["migrations", "db/jooq", "stock/jooq"]),
+        [differs.clone(), differs.clone(), differs]
+    );
+    // What the generator leaves out is said by the module of the classes.
+    files[1].1 = "dependencies { jooqCodegen(projects.migrations) }\njooq { excludes = patterns() }";
+    assert_eq!(of_modules(&files, &["migrations", "db/jooq"]), [none.clone(), none]);
+}
+
+#[test]
+fn convention_plugins_configure_the_modules_that_apply_them() {
+    let orders = class("orders", "id amount");
+    let (moved, kotlin) = ("app/db/shop/V1__a.sql", "app/src/generated/kotlin/com/example/tables/Orders.kt");
+    let second = ("app/db/shop/V2__b.sql", "create table invoices (id int);\ncreate table secret (id int);");
+    let convention =
+        "flyway { locations = arrayOf(\"filesystem:$projectDir/db/shop\") }\njooq { excludes = \"secret\" }\n";
+    let with = |app: &str, others: &[(&str, &str)]| {
+        let mut files = vec![("app/build.gradle.kts", app), (moved, ORDERS.1), second, (kotlin, orders.as_str())];
+        files.extend(others);
+        of_modules(&files, &["app"]).remove(0)
+    };
+    let script = ("buildSrc/src/main/kotlin/shop.jooq.gradle.kts", convention);
+    let outer = ("buildSrc/src/main/kotlin/shop.service.gradle.kts", "plugins { id(\"shop.jooq\") }\n");
+    assert_eq!(with("plugins { id(\"shop.jooq\") }", &[script]), ["invoices."]);
+    assert_eq!(with("plugins { `shop.service` }", &[script, outer]), ["invoices."]);
+    assert_eq!(with("plugins { `shop.other` }", &[script]), [""; 0]);
+    assert_eq!(
+        with("apply(from = \"../gradle/db.gradle.kts\")", &[("gradle/db.gradle.kts", convention)]),
+        ["invoices."]
+    );
+    let registered = "gradlePlugin { plugins { register(\"jooq\") {\n id = \"shop.jooq\"\n implementationClass = \"shop.JooqPlugin\"\n} } }";
+    let class = format!(
+        "class JooqPlugin : Plugin<Project> {{ override fun apply(target: Project) {{ target.run {{\n{convention}}} }} }}"
+    );
+    let code =
+        [("build-logic/build.gradle.kts", registered), ("build-logic/src/main/kotlin/shop/JooqPlugin.kt", &*class)];
+    assert_eq!(with("plugins { id(\"shop.jooq\") }", &code), ["invoices."]);
 }
