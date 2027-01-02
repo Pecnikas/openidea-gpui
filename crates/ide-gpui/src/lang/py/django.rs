@@ -310,9 +310,10 @@ fn fix(title: String, data: serde_json::Value) -> lsp_types::CodeAction {
 }
 
 async fn create(host: &Host, window: &str, path: PathBuf) -> IdeResult<PathBuf> {
-    let missing = path.parent().filter(|dir| !dir.is_dir()).map(Path::to_path_buf);
-    if let Some(dir) = missing {
-        ide_host::ops::fs::fs_create_dir(dir).await?;
+    if let Some(dir) = path.parent()
+        && ide_host::ops::fs::fs_entry_kind(host, dir.to_owned()).await.is_err()
+    {
+        ide_host::ops::fs::fs_create_dir(host, dir.to_owned()).await?;
     }
     ide_host::ops::fs::fs_create_file(host, window, path.clone())?;
     Ok(path)

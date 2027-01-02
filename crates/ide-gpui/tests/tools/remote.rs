@@ -953,9 +953,9 @@ fn a_project_at_a_path_that_only_the_other_machine_has(cx: &mut TestAppContext) 
     let (folder, home) = (Path::new("/mnt/there"), Path::new("/mnt/home"));
     // Every command of the "distribution" gets a `/mnt` of its own; the folders behind it are the test's.
     let special = format!(
-        r#"export HOME='{}' OPENIDEA_SERVER_IDLE_TIMEOUT_SECONDS=5
+        r#"export HOME='{0}' TMPDIR='{0}' OPENIDEA_SERVER_IDLE_TIMEOUT_SECONDS=5
 exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home && mount --bind "$0" /mnt/there \
-  && mount --bind "$1" /mnt/home && shift && exec "$@"' '{}' '{}' "$@""#,
+  && mount --bind "$1" /mnt/home && shift && exec "$@"' '{1}' '{2}' "$@""#,
         home.display(),
         here.display(),
         server_home.display(),
@@ -968,6 +968,44 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
     let view = open(&mut rig, &folder.join("note.txt"));
     type_at_start(&mut rig, &view, "one ");
     save(&mut rig, &view, &here.join("note.txt"), "one text\n");
+
+    // New Folder makes it over there, and Gradle gets its init script from a file over there.
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    rig.cx.update(|window, cx| {
+        tree.update(cx, |t, cx| {
+            t.select(folder.join("note.txt"), cx);
+            t.new_item(true, window, cx);
+        })
+    });
+    let name = tree.read_with(&rig.cx, |t, _| t.inline_input()).expect("the name of the folder");
+    rig.cx.update(|window, cx| {
+        name.update(cx, |name, cx| {
+            name.set_value("made", window, cx);
+            cx.emit(gpui_kit::base::input::InputEvent::PressEnter { secondary: false, shift: false });
+        })
+    });
+    rig.until("the new folder", |_| here.join("made").is_dir());
+    let run = serde_json::from_value(serde_json::json!({
+        "id": "run", "name": "run", "kind": "gradle", "command": "gradle", "args": ["run"], "cwd": null, "env": {},
+        "detected": false, "isTest": false, "debugAdapter": null,
+    }))
+    .unwrap();
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let (script, answer) = std::sync::mpsc::channel();
+    rig.cx.update(|_, cx| {
+        let marked = backend.call(cx, |host, w| async move {
+            let run = ide_gpui::lang::jvm::jvmagent::with_run_token(&host, &w, run).await;
+            script.send(run.args[1].clone()).ok();
+            Ok(())
+        });
+        marked.detach();
+    });
+    let mut made = None;
+    rig.until("the init script", |_| {
+        made = made.take().or(answer.try_recv().ok());
+        made.is_some()
+    });
+    assert!(Path::new(&made.unwrap()).starts_with(home), "the script of a Gradle run is on this machine");
 
     // The project's own package is not offered from PyPI, another one is.
     let view = open_at(&mut rig, folder, "main.py", "import acme");

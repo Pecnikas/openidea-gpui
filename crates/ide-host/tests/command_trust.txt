@@ -771,7 +771,7 @@ run_dotnet_resolve trusted
 run_dotnet_workspace always
 run_env_files trusted
 run_gradle_init_script trusted
-run_gradle_jvm_args_script always
+run_gradle_jvm_args_script trusted
 run_import_configs trusted
 run_import_sources trusted
 run_jvm_thread_dump trusted

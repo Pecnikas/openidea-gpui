@@ -402,8 +402,8 @@ pub async fn fs_create_project_file(host: &Host, window: &str, path: PathBuf, da
 }
 
 #[command(trust = always)]
-pub async fn fs_create_dir(path: PathBuf) -> IdeResult<()> {
-    crate::ops::blocking(move || ide_vfs::create_dir(&path)).await
+pub async fn fs_create_dir(host: &Host, path: PathBuf) -> IdeResult<()> {
+    host.blocking(move || ide_vfs::create_dir(&path)).await
 }
 
 /// The scratch files' folder of this host (`<data dir>/scratches`), created. A remote window
