@@ -189,10 +189,7 @@ pub(crate) fn smart<T>(view: &DocView, f: impl Fn(&ide_core::settings::Settings)
 where
     T: Clone + Send + Sync + 'static,
 {
-    match view.backend.host.project(&view.backend.window) {
-        Ok(project) => project.settings.read_effective(f),
-        Err(_) => view.backend.host.global_settings.read_effective(f),
-    }
+    view.backend.read_effective(f)
 }
 
 /// What pasting `text` does: a copied line by `line_mode`, a block re-indented when `reformat`, and with `force` (the history

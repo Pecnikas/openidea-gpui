@@ -188,7 +188,7 @@ fn missing_jdk_banner() -> Opt {
         let chosen = draft.read(cx).get("languages.java.gradle.jvm", scope);
         let chosen = chosen.as_str().is_some_and(|s| !s.trim().is_empty());
         let backend = draft.read(cx).backend().clone();
-        let root = backend.host.project(&backend.window).ok().map(|p| p.root.clone());
+        let root = backend.local_project().map(|p| p.root.clone());
         let found = crate::config::settings::pages::detected(SdkKind::Jdk, root, cx);
         // Detection already checks JAVA_HOME first. A stale environment variable is not a JDK.
         if !missing_jdk(found.as_deref(), chosen) {

@@ -253,7 +253,7 @@ impl Requirements {
                 }
             }
             // Once for all of them: the type checkers restart.
-            if installed && let Ok(project) = host.project(&w) {
+            if installed && let Some(project) = crate::backend::local_project(&host, &w) {
                 ops::sdk::python_packages_changed(&project).await;
             }
             sink.emit(progress(0, None, true));

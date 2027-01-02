@@ -1,0 +1,4 @@
+# A window on another machine has no project here: it lives in `openidea-server`.
+disallowed-methods = [
+    { path = "ide_host::Host::project", reason = "fails in a remote window: call a command of `ide_host::ops`, or `Host::project_root`; `crate::backend::local_project` is for what only a project on this machine can do" },
+]
