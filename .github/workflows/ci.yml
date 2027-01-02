@@ -84,9 +84,8 @@ jobs:
       targets: ${{ steps.changes.outputs.targets }}
       # The jobs that run when `run` is `all`.
       jobs: ${{ steps.jobs.outputs.jobs }}
-      # Where `linux` runs: what the job `where` says, or GitHub's runner.
+      # `false` keeps `linux` off the project's runner. Only the job `where` can let it on.
       own: ${{ steps.jobs.outputs.own }}
-      runner: ${{ steps.jobs.outputs.runner }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -120,8 +119,6 @@ jobs:
         id: jobs
         env:
           SELECT: ${{ github.event_name == 'pull_request' && vars.TEST_SELECTION == 'on' }}
-          OWN: ${{ needs.where.outputs.own }}
-          RUNNER: ${{ needs.where.outputs.runner }}
         run: |
           jobs='["linux","linux-rest","linux-gpui","app","macos"]'
           # Without a proper answer of the planner everything runs.
@@ -130,10 +127,8 @@ jobs:
             jobs=$selected
           fi
           # own-runner-limit knows by the end of the other long jobs that the project's runner is absent.
-          if ! jq -e 'any(IN("linux-rest", "linux-gpui", "macos"))' <<< "$jobs" > /dev/null; then
-            OWN=false RUNNER='["ubuntu-24.04"]'
-          fi
-          printf 'jobs=%s\nown=%s\nrunner=%s\n' "$jobs" "$OWN" "$RUNNER" | tee -a "$GITHUB_OUTPUT"
+          own=$(jq 'any(IN("linux-rest", "linux-gpui", "macos"))' <<< "$jobs")
+          printf 'jobs=%s\nown=%s\n' "$jobs" "$own" | tee -a "$GITHUB_OUTPUT"
 
   # What stands in the job linux-rest and belongs to every change, for a pull request that leaves that job out.
   lists:
@@ -216,7 +211,11 @@ jobs:
     name: Linux (ide-host and ide-lsp tests)
     needs: [where, changes]
     if: needs.changes.outputs.run == 'all' && contains(fromJSON(needs.changes.outputs.jobs), 'linux')
-    runs-on: ${{ fromJSON(needs.changes.outputs.runner) }}
+    # Both are asked: `changes` runs code of the pull request, which may be a fork's, so its answer can only take the
+    # project's runner away. The name of the runner comes from `where`, which runs nothing of the pull request.
+    runs-on: >-
+      ${{ fromJSON(needs.where.outputs.own == 'true' && needs.changes.outputs.own == 'true'
+      && needs.where.outputs.runner || '["ubuntu-24.04"]') }}
     timeout-minutes: 150
     # What the tests may count on: one that misses any of these fails instead of skipping itself
     # (crates/ide-core/src/needs.rs). The action dotnet-tools adds its own.
@@ -433,7 +432,9 @@ jobs:
   own-runner-limit:
     name: Give up on an absent runner
     needs: [where, changes, linux-rest, linux-gpui, macos]
-    if: always() && needs.changes.outputs.own == 'true' && needs.changes.outputs.run == 'all'
+    if: >-
+      always() && needs.where.outputs.own == 'true' && needs.changes.outputs.own == 'true'
+      && needs.changes.outputs.run == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
