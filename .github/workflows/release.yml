@@ -2,10 +2,9 @@ name: Release
 # A pushed tag v<version> (the workspace version in Cargo.toml) builds the macOS arm64 DMG,
 # the Linux x86_64 tarball, the Windows x86_64 ZIP and the remote development servers
 # (openidea-server-<os>-<arch>.gz with its .sha256, which the app downloads for a host it has no
-# build for) and publishes them in a GitHub Release with that tag, next to the plugin marketplace
-# (plugins-index.json and the official plugins, signed with the secret PLUGIN_SIGNING_KEY); a tag with a suffix
-# (v0.2.0-rc.1) makes a prerelease. The notes are the version's section of CHANGELOG.md, else the
-# tag message. An existing release keeps its notes and gets the files replaced.
+# build for) and publishes them in a GitHub Release with that tag; a tag with a suffix (v0.2.0-rc.1) makes a
+# prerelease. The notes are the version's section of CHANGELOG.md, else the tag message. An existing release
+# keeps its notes and gets the files replaced. Plugins are not part of a release (packaging/README.md).
 #
 # Run by hand (Actions > Release > Run workflow) it builds the chosen branch or tag:
 # - release_tag empty: a dry run; the files are only kept as workflow artifacts.
@@ -36,8 +35,6 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
-  # The public half of PLUGIN_SIGNING_KEY: the app takes official plugins signed with it, and no others.
-  OPENIDEA_OFFICIAL_PLUGIN_KEYS: ${{ vars.OPENIDEA_OFFICIAL_PLUGIN_KEYS }}
 
 jobs:
   version:
@@ -107,32 +104,9 @@ jobs:
             dist/openidea-server-*
           if-no-files-found: error
 
-  # In a job of its own, with no secret and no write access: what npm brings must not run beside the signing key.
-  plugin-pages:
-    name: Web pages of the plugins
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build
-        run: |
-          . .github/tool-versions.env
-          npm install --global "pnpm@$PNPM"
-          plugins/build.sh --web
-          tar -czf plugin-pages.tar.gz plugins/official/*/web
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: plugin-pages
-          path: plugin-pages.tar.gz
-          if-no-files-found: error
-
   linux:
     name: Linux x86_64
-    needs: [version, plugin-pages]
+    needs: version
     # The oldest supported Ubuntu image: the binary needs at least its glibc (2.35).
     runs-on: ubuntu-22.04
     # A budget of the whole build: it takes some 60 (Linux) to 130 (macOS) minutes.
@@ -149,28 +123,9 @@ jobs:
           cache-key: release-linux
           save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Build
-        run: cargo build --release --locked -p ide-gpui -p ide-host --bin openidea-gpui --bin openidea-server --bin openidea-plugin
+        run: cargo build --release --locked -p ide-gpui -p ide-host --bin openidea-gpui --bin openidea-server
       - name: Tarball
         run: packaging/linux/package.sh
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: plugin-pages
-          path: ${{ runner.temp }}/plugin-pages
-      - name: Plugin marketplace
-        env:
-          PLUGIN_SIGNING_KEY: ${{ secrets.PLUGIN_SIGNING_KEY }}
-        run: |
-          set -euo pipefail
-          # The pages and nothing else, whatever the archive holds.
-          tar -xzf "$RUNNER_TEMP/plugin-pages/plugin-pages.tar.gz" --wildcards 'plugins/official/*/web/*'
-          if [ -z "$PLUGIN_SIGNING_KEY" ]; then
-            packaging/plugins.sh
-            exit 0
-          fi
-          key=$(mktemp)
-          trap 'rm -f "$key"' EXIT
-          printf '%s\n' "$PLUGIN_SIGNING_KEY" > "$key"
-          packaging/plugins.sh "$key"
       - name: Check the installed remote server
         run: |
           stage=$(mktemp -d)
@@ -187,8 +142,6 @@ jobs:
             dist/*.tar.gz
             dist/*.tar.gz.sha256
             dist/openidea-server-*
-            dist/plugins-index.json
-            dist/*.oiplugin
           if-no-files-found: error
 
   windows:
@@ -308,7 +261,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { path: artifacts, merge-multiple: true, pattern: "!{smoke-screenshots-*,plugin-pages}" }
+        with: { path: artifacts, merge-multiple: true, pattern: "!smoke-screenshots-*" }
       - name: Check the files
         working-directory: artifacts
         run: |

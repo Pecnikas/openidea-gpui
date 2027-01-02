@@ -149,13 +149,15 @@ impl DocView {
         self.overlay.update(cx, |o, cx| o.ask_validated(prompt, check, window, cx));
     }
 
-    /// Writes the text, as saving this document would, to `path`.
+    /// Writes the text, as saving this document would, to `path`. The system's dialog has asked before it gave an
+    /// existing file; the prompt of a remote project gives only free paths, and the file there may be made since.
     pub fn write_as(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let replace = !self.backend.is_remote();
         self.save_started(cx);
         let (text, doc) = (self.text(cx), self.doc);
         let task = self.backend.call(cx, {
             let (path, text) = (path.clone(), text.clone());
-            move |host, w| async move { ops::doc::doc_save_copy(&host, &w, doc, path, text).await }
+            move |host, w| async move { ops::doc::doc_save_copy(&host, &w, doc, path, text, replace).await }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;

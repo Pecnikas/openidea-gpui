@@ -206,6 +206,12 @@ impl Task {
         meta: &ScheduledTurnMeta,
     ) -> Result<(), String> {
         self.verify_worktree_cwd_confined().map_err(|e| e.to_string())?;
+        self.check_dispatch_trust()?;
+        self.enforce_scheduled_permissions_inner(meta.permissions, &meta.extra_choices).await.map_err(|e| e.to_string())
+    }
+
+    /// Refuses while the task's project is in Restricted Mode, by the trust as it is saved now.
+    pub(crate) fn check_dispatch_trust(&self) -> Result<(), String> {
         let (project_root, isolation) = {
             let s = self.state.lock();
             (
@@ -220,6 +226,6 @@ impl Task {
         if let Some(check) = self.shared.dispatch_trust.read().clone() {
             check(&project_root, isolation)?;
         }
-        self.enforce_scheduled_permissions_inner(meta.permissions, &meta.extra_choices).await.map_err(|e| e.to_string())
+        Ok(())
     }
 }

@@ -2663,10 +2663,29 @@ fn save_copy_writes_like_save_and_refuses_a_target_open_elsewhere() {
     let id = f.docs.open_missing(&a, None).unwrap().id;
     f.docs.open_missing(&b, None).unwrap();
     let target = in_root(&f, "out/d.txt");
-    f.docs.save_copy(id, &target, "x\ny\n").unwrap();
+    f.docs.save_copy(id, &target, "x\ny\n", true).unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"x\r\ny\r\n");
-    assert!(f.docs.save_copy(id, &b, "t").is_err());
+    assert!(f.docs.save_copy(id, &b, "t", true).is_err());
     assert!(!b.exists());
+}
+
+#[test]
+fn save_copy_that_may_not_replace_makes_a_new_file_as_a_save_would() {
+    let f = fixture();
+    let mut defaults = (*f.docs.file_defaults()).clone();
+    defaults.line_ending = LineEnding::CrLf;
+    f.docs.set_file_defaults(defaults);
+    encoding_mappings(&f, &[("a.txt", "windows-1252")]);
+    let id = f.docs.open_missing(&in_root(&f, "a.txt"), None).unwrap().id;
+    let target = in_root(&f, "out/d.txt");
+    f.docs.save_copy(id, &target, "é\ny\n", false).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"\xe9\r\ny\r\n");
+    let refused = f.docs.save_copy(id, &target, "t", false).unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::AlreadyExists, "{refused}");
+    assert_eq!(fs::read(&target).unwrap(), b"\xe9\r\ny\r\n");
+    let unfit = in_root(&f, "unfit.txt");
+    assert!(f.docs.save_copy(id, &unfit, "\u{4e2d}", false).is_err());
+    assert!(!unfit.exists(), "text that cannot be written leaves no empty file");
 }
 
 #[test]
@@ -3027,11 +3046,11 @@ fn save_as_keeps_the_line_breaks_of_a_file_with_mixed_endings() {
     fs::write(&path, EXCEL_CSV).unwrap();
     let info = f.docs.open(&path).unwrap();
     let copy = f.root.join("copy.csv");
-    f.docs.save_copy(info.id, &copy, &info.text).unwrap();
+    f.docs.save_copy(info.id, &copy, &info.text, true).unwrap();
     assert_eq!(fs::read_to_string(&copy).unwrap(), EXCEL_CSV);
     // The editor's text may be ahead of the document's.
     let edited = f.root.join("edited.csv");
-    f.docs.save_copy(info.id, &edited, &info.text.replace("2,plain", "3,plain")).unwrap();
+    f.docs.save_copy(info.id, &edited, &info.text.replace("2,plain", "3,plain"), true).unwrap();
     assert_eq!(fs::read_to_string(&edited).unwrap(), EXCEL_CSV.replace("2,plain", "3,plain"));
 }
 
@@ -3477,4 +3496,30 @@ fn reading_a_closed_file_opens_no_document() {
     assert_eq!(f.docs.current_text(&path).unwrap(), "one\ntwo\n");
     assert!(f.rec.log.lock().is_empty(), "{:?}", f.rec.log.lock());
     assert!(f.docs.open_documents().is_empty());
+}
+
+#[test]
+fn the_first_lines_of_a_file_are_whole_and_decoded() {
+    let f = fixture();
+    let read = |bytes: &[u8], max: u64| {
+        let path = f.root.join("first.jsonl");
+        fs::write(&path, bytes).unwrap();
+        f.docs.load_first_lines(&path, max).unwrap()
+    };
+    let some = |text: &str, more| Some((text.to_owned(), more));
+    let text = "{}\n\"\u{44f}\u{44f}\"\n1";
+    assert_eq!(read(text.as_bytes(), 100), some(text, false));
+    // Within a character, and within the first line.
+    assert_eq!(read(text.as_bytes(), 5), some("{}\n", true));
+    assert_eq!(read(text.as_bytes(), 2), some("", true));
+    for little in [true, false] {
+        // U+010A and U+0A01 have the byte of a line break.
+        let units = "\u{feff}{}\n\"\u{10a}\u{a01}\"\n1".encode_utf16();
+        let bytes: Vec<u8> = units.flat_map(|u| if little { u.to_le_bytes() } else { u.to_be_bytes() }).collect();
+        for max in 8..16 {
+            assert_eq!(read(&bytes, max), some("{}\n", true), "{max}");
+        }
+        assert_eq!(read(&bytes, 100), some("{}\n\"\u{10a}\u{a01}\"\n1", false));
+    }
+    assert_eq!(read(b"{}\n\0\x01\x02\0\0\n", 100), None);
 }
