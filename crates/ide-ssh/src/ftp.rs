@@ -16,9 +16,14 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt, AsyncWriteExt}
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 
-/// Key of an FTP deployment server's password among the saved passwords.
-pub fn secret_key(server: &str) -> String {
-    format!("ftp:{server}")
+const DEFAULT_PORT: u16 = 21;
+
+/// Key of an FTP deployment server's password among the saved passwords. It names where the password goes, and
+/// whether encrypted: a project can define a server with the id of another one.
+pub fn secret_key(server: &str, c: &FtpConnection, secure: bool) -> String {
+    let scheme = if secure { "ftps" } else { "ftp" };
+    let (user, host, port) = (c.user.trim(), c.host.trim(), c.port.unwrap_or(DEFAULT_PORT));
+    format!("{scheme}:{server}:{user}@{host}:{port}")
 }
 
 /// The server's reply text (it starts with the reply code), or the error.
@@ -169,7 +174,7 @@ impl FtpFs {
         if host.is_empty() {
             return Err(IdeError::invalid("the deployment server has no FTP host"));
         }
-        let port = c.port.unwrap_or(21);
+        let port = c.port.unwrap_or(DEFAULT_PORT);
         let user = c.user.trim();
         let label = if user.is_empty() { format!("{host}:{port}") } else { format!("{user}@{host}:{port}") };
         let (user, password) = if user.is_empty() {
