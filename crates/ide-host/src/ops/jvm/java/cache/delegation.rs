@@ -45,8 +45,8 @@ fn mode_required(root: &Path, cache: &Path, model: &BuildModel, module: &Path, t
     // already ignored legacy record back into a reason to delegate.
     let needs_cleanup = compile::maven_launch_output_dirs(root, maven, module, test).iter().any(|dir| dir.is_dir());
     let publish = || -> std::io::Result<()> {
-        fs::create_dir_all(state.parent().unwrap())?;
-        let mut file = tempfile::NamedTempFile::new_in(state.parent().unwrap())?;
+        fs::create_dir_all(state.parent().expect("joined with a file name"))?;
+        let mut file = tempfile::NamedTempFile::new_in(state.parent().expect("joined with a file name"))?;
         serde_json::to_writer(file.as_file_mut(), &State { needs_cleanup })?;
         // Another launch may already have migrated or started building this mode.
         file.persist_noclobber(&state).map_err(|e| e.error)?;
