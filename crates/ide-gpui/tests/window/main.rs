@@ -6,6 +6,7 @@ mod closed_window_frame;
 mod everything;
 mod external_tools;
 mod gfx;
+mod kept_files;
 mod keymap_contexts;
 mod locale_dialogs;
 mod look;
