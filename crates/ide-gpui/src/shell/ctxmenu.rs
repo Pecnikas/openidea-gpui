@@ -397,7 +397,12 @@ pub fn tip(label: &str, action: &dyn Action, cx: &App) -> String {
     keys(action, cx).map_or_else(|| label.to_string(), |keys| format!("{label} ({keys})"))
 }
 
-fn rows(entries: Vec<Entry>, window: &Window, focus: &FocusHandle, actions: &mut Vec<Box<dyn Action>>) -> Vec<Row> {
+pub(crate) fn rows(
+    entries: Vec<Entry>,
+    window: &Window,
+    focus: &FocusHandle,
+    actions: &mut Vec<Box<dyn Action>>,
+) -> Vec<Row> {
     entries
         .into_iter()
         .map(|entry| match entry {

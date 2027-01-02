@@ -904,10 +904,13 @@ impl StatusBar {
                 };
                 Some(if more > 0 { format!("{title} +{more}") } else { title.to_string() })
             }
-            Item::Caret => v.map(|v| {
-                let c = v.cursor(cx);
-                format!("{}:{}", c.line + 1, c.character + 1)
-            }),
+            Item::Caret => {
+                let (line, column) = self.editors.read(cx).diff_caret(cx).or_else(|| {
+                    let c = v?.cursor(cx);
+                    Some((c.line as usize + 1, c.character as usize + 1))
+                })?;
+                Some(format!("{line}:{column}"))
+            }
             Item::LineEnding => v.map(|v| match v.line_ending.as_str() {
                 "crLf" => "CRLF".to_owned(),
                 other => other.to_uppercase(),

@@ -345,7 +345,7 @@ impl DocView {
     }
 
     /// The usages of the symbol at the caret in a chooser that opens the one picked.
-    pub(super) fn show_usages_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn show_usages_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let intel = self.intel.clone();
         let word = self.word(cx);
         let text_occurrences = crate::navigate::usagesettings::options(&self.backend).text_occurrences;
@@ -391,7 +391,7 @@ impl DocView {
     }
 
     /// The declaration the method at the caret overrides: the same-named method of the nearest supertype that has one.
-    pub(super) fn super_method(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn super_method(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let chain = self.decor.outline.chain(self.cursor(cx).line);
         let [.., owner, method] = chain.as_slice() else { return self.say(Level::Info, "No super method".into(), cx) };
         let at = self.decor.outline.node(*owner).at;
@@ -563,7 +563,7 @@ impl DocView {
         );
     }
 
-    pub(super) fn goto_kind(
+    pub(crate) fn goto_kind(
         &mut self,
         kind: ide_lsp::types::GotoKind,
         title: &'static str,

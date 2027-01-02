@@ -2195,8 +2195,9 @@ fn a_plugin_opens_its_review_diff_at_a_line(cx: &mut TestAppContext) {
                 let area = w.editors().read(cx);
                 area.extra(&area.front_view()?).and_then(|v| v.downcast::<DiffTab>().ok())
             });
-            let Some(state) = tab.map(|t| t.read_with(cx, |t, _| t.state().clone())) else { return false };
-            state.read_with(cx, |s, _| s.painted_lines(DiffSide::Modified).iter().any(|l| l.trim_end() == text))
+            tab.is_some_and(|t| {
+                t.read_with(cx, |t, cx| t.painted_lines(DiffSide::Modified, cx).iter().any(|l| l.trim_end() == text))
+            })
         });
     }
 }
@@ -2219,8 +2220,7 @@ fn a_diff_opens_at_the_line_it_is_asked_for(cx: &mut TestAppContext) {
     // The line is in a folded part, far below the first change.
     let shows = |rig: &mut Rig, line: &'static str| {
         rig.until(line, |cx| {
-            let state = tab.read_with(cx, |t, _| t.state().clone());
-            state.read_with(cx, |s, _| s.painted_lines(DiffSide::Modified).iter().any(|l| l.trim_end() == line))
+            tab.read_with(cx, |t, cx| t.painted_lines(DiffSide::Modified, cx).iter().any(|l| l.trim_end() == line))
         });
     };
     shows(&mut rig, "line 400");

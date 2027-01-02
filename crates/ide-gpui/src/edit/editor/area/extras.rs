@@ -194,6 +194,12 @@ impl EditorArea {
         self.groups.get(self.at(self.focus)?).and_then(|g| Some((g.diff.clone()?, g.diff_front)))
     }
 
+    /// The line and the column (from 1) of the caret in the diff in front.
+    pub fn diff_caret(&self, cx: &App) -> Option<(usize, usize)> {
+        let g = self.cur();
+        g.diff.as_ref().filter(|_| g.diff_front && g.extra_front.is_none())?.read(cx).caret(cx)
+    }
+
     /// The files whose uncommitted changes a diff tab shows, in any group.
     pub fn local_diffs(&self, cx: &App) -> Vec<PathBuf> {
         self.groups

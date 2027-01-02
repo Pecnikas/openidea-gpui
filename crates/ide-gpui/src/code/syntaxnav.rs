@@ -211,6 +211,11 @@ pub async fn imported_class(host: &Host, window: &str, path: &Path, text: &str, 
     found.into_iter().map(location).collect()
 }
 
+/// What the project index declares as `name`, for a line that is in no document: a removed one of a diff.
+pub async fn named_like(host: &Host, window: &str, path: &Path, name: &str) -> Vec<Location> {
+    indexed(host, window, path, name, Role::Other).await.into_iter().map(location).collect()
+}
+
 /// What stands at a place, by its syntax.
 pub struct Asked<'a> {
     pub doc: DocId,
