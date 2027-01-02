@@ -8,7 +8,6 @@ nextest-version = { required = "0.9.133", recommended = "0.9.155" }
 unity-port = { max-threads = 1 }   # the port follows from the process id
 maven-repo = { max-threads = 1 }   # one reads in ~/.m2 what another still downloads
 docker = { max-threads = 2 }       # one Docker daemon
-lldb-count = { max-threads = 1 }   # counts the lldb-dap processes of the machine
 
 [profile.default]
 test-threads = "num-cpus"
@@ -26,10 +25,6 @@ slow-timeout = { period = "2m", terminate-after = 5 }
 [[profile.default.overrides]]
 filter = 'package(=ide-workspace) & test(/^unity::editor::tests::/)'
 test-group = 'unity-port'
-
-[[profile.default.overrides]]
-filter = 'binary_id(ide-dap::rust_lldb_dap)'
-test-group = 'lldb-count'
 
 [[profile.default.overrides]]
 filter = '(package(=ide-host) & test(/^[a-z_]+_real::/)) | (package(=ide-gpui) & test(/^services::/))'
