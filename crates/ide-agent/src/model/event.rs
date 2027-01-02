@@ -3,19 +3,18 @@
 use crate::model::entry::AgentEntry;
 use crate::model::session::{AgentLimit, AgentModelCatalog};
 use crate::model::task::{AgentAttentionReason, AgentTask, is_false};
+use ide_core::IpcPath;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// Streamed to the window that subscribed (`AgentManager::subscribe_as`).
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AgentEvent {
     Review {
-        files: Vec<crate::review::AgentReviewFile>,
+        files: Vec<AgentReviewFile>,
         /// The queue is full: from here on files the agent changes are left out of it. Said once
         /// until the turns under way end.
         #[serde(default, skip_serializing_if = "is_false")]
-        #[specta(optional)]
         left_out: bool,
     },
     /// A task was created or its metadata changed.
@@ -78,4 +77,18 @@ pub enum AgentEvent {
         task: String,
         files: Vec<String>,
     },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentReviewFile {
+    pub path: IpcPath,
+    pub revision: u32,
+    pub hunks: u32,
+    pub new_file: bool,
+    /// A change still waits to learn who made it: the file cannot be decided on meanwhile.
+    pub pending: bool,
+    /// A new file no edit of the agent names: a command of the agent's likely made it, but
+    /// someone else may have. Deleting it is confirmed apart.
+    pub unconfirmed: bool,
 }

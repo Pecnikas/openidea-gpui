@@ -260,14 +260,14 @@ pub async fn term_history(host: &Host, source: String, line: String) -> IdeResul
 
 /// Shell used when Settings › Terminal › Shell path is empty.
 #[command(trust = always)]
-pub fn term_default_shell() -> String {
-    ide_terminal::default_shell_path()
+pub async fn term_default_shell(host: &Host) -> IdeResult<String> {
+    host.blocking(|| Ok(ide_terminal::default_shell_path())).await
 }
 
 /// Installed shells for the Terminal's "New Predefined Session" menu.
 #[command(trust = always)]
-pub fn term_available_shells() -> Vec<String> {
-    ide_terminal::available_shells()
+pub async fn term_available_shells(host: &Host) -> IdeResult<Vec<String>> {
+    host.blocking(|| Ok(ide_terminal::available_shells())).await
 }
 
 #[cfg(test)]

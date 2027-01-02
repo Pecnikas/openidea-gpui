@@ -150,6 +150,19 @@ fn login_path(env: &[(OsString, OsString)]) -> Option<String> {
 #[cfg(unix)]
 const SHELL_OWN: &[&str] = &["PWD", "OLDPWD", "SHLVL", "_"];
 
+/// Printed before and after the environment, which the profile may surround with output of its own.
+#[cfg(unix)]
+const MARK: &str = "__OPENIDEA_ENV__";
+
+/// What stands between the two marks, once both are there.
+#[cfg(unix)]
+fn environment_in(out: &[u8]) -> Option<&[u8]> {
+    let mark = MARK.as_bytes();
+    let start = out.windows(mark.len()).position(|w| w == mark)? + mark.len();
+    let len = out[start..].windows(mark.len()).position(|w| w == mark)?;
+    Some(&out[start..start + len])
+}
+
 /// The environment of `shell` started as an interactive login shell; PATH included, the
 /// shell's own bookkeeping left out.
 #[cfg(unix)]
@@ -160,7 +173,6 @@ pub(crate) fn read_login_env(shell: &str, timeout: std::time::Duration) -> Optio
     use std::process::{Command, Stdio};
     use std::time::Instant;
 
-    const MARK: &str = "__OPENIDEA_ENV__";
     let mut cmd = Command::new(shell);
     // As at startup: what this process took from the shell (and what a reload added) must
     // not go in again, or rc files that append to PATH would append twice and a variable
@@ -205,29 +217,41 @@ pub(crate) fn read_login_env(shell: &str, timeout: std::time::Duration) -> Optio
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    // Read while waiting: a large environment would fill the pipe and stall the shell.
     let mut stdout = child.stdout.take()?;
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        stdout.read_to_end(&mut out).map(|_| out)
-    });
-    let deadline = Instant::now() + timeout;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                tracing::warn!("timed out reading the environment from {shell}");
-                return None;
+    // This thread and the one below may outlive the call, and the caller changes the environment of the process next:
+    // neither reads it.
+    let (found, answer) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut out, mut chunk) = (Vec::new(), [0; 8192]);
+        // Not up to the end of the pipe: a program that the profile left running in the background keeps it open.
+        while environment_in(&out).is_none() {
+            match stdout.read(&mut chunk) {
+                Ok(read @ 1..) => out.extend_from_slice(&chunk[..read]),
+                _ => break,
             }
         }
+        let _ = found.send(out);
+        // That program may go on writing: a closed pipe would end it.
+        let _ = std::io::copy(&mut stdout, &mut std::io::sink());
+    });
+    let deadline = Instant::now() + timeout;
+    let out = answer.recv_timeout(timeout);
+    if out.is_err() {
+        tracing::warn!("timed out reading the environment from {shell}");
     }
-    let out = reader.join().ok()?.ok()?;
-    let mark = MARK.as_bytes();
-    let start = out.windows(mark.len()).position(|w| w == mark)? + mark.len();
-    let len = out[start..].windows(mark.len()).position(|w| w == mark)?;
-    let vars = out[start..start + len]
+    // The shell itself is done once it has answered, unless a logout script hangs.
+    std::thread::spawn(move || {
+        while let Ok(None) = child.try_wait() {
+            if Instant::now() >= deadline {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    });
+    let out = out.ok()?;
+    let vars = environment_in(&out)?
         .split(|&b| b == 0)
         .filter_map(|entry| {
             let eq = entry.iter().position(|&b| b == b'=')?;
@@ -235,7 +259,7 @@ pub(crate) fn read_login_env(shell: &str, timeout: std::time::Duration) -> Optio
             (!k.is_empty() && !SHELL_OWN.iter().any(|s| k == *s)).then(|| (k.to_owned(), v.to_owned()))
         })
         .collect();
-    Some(vars)
+    Some(ide_core::locale::without_missing(vars))
 }
 
 /// Windows has no login shell to read: new children follow the registry environment's
@@ -321,6 +345,27 @@ mod tests {
 
         assert_eq!(shell_sid, shell_pid);
         assert_ne!(shell_sid, test_sid);
+    }
+
+    /// An agent or a prompt daemon that `.profile` starts with `&` inherits the pipe the environment is read from.
+    #[test]
+    fn a_program_left_running_by_the_profile_is_not_waited_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (shell, rc) = fake_shell(tmp.path());
+        let (pid, alive) = (tmp.path().join("pid"), tmp.path().join("alive"));
+        // It writes to the pipe afterwards, and has to survive that.
+        let daemon = format!("(sleep 1; echo more; echo more; touch {}; exec sleep 20) &", alive.display());
+        std::fs::write(&rc, format!("export OPENIDEA_TEST_RC=yes\n{daemon}\necho $! > {}\n", pid.display())).unwrap();
+        let start = std::time::Instant::now();
+        let env = read_login_env(&shell, Duration::from_secs(10)).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(8), "waited {:?}", start.elapsed());
+        assert!(env.iter().any(|(k, v)| k == "OPENIDEA_TEST_RC" && v == "yes"));
+        while !alive.exists() {
+            assert!(start.elapsed() < Duration::from_secs(15), "the program ended with its pipe");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let pid = std::fs::read_to_string(pid).unwrap();
+        std::process::Command::new("kill").arg(pid.trim()).status().unwrap();
     }
 
     #[test]

@@ -36,6 +36,7 @@ pub struct RemoteCall;
 
 impl RemoteCall {
     pub fn arg<T: serde::Serialize + ?Sized>(&mut self, _key: &str, _value: &T) {}
+    pub fn path<T: serde::Serialize + ?Sized>(&mut self, _key: &str, _value: &T) {}
     pub fn channel<T>(&mut self, _key: &str, _channel: ops::Channel<T>) {}
     pub async fn send<T>(self) -> IdeResult<T> {
         Err(IdeError::unavailable("no server"))
@@ -58,25 +59,6 @@ pub mod catalogue {
         Always,
         OutsideRestricted,
         Trusted,
-    }
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Placement {
-        Desktop,
-        ProjectHost,
-    }
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Mode {
-        Sync,
-        Async,
-        Spawn,
-    }
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Command {
-        pub name: &'static str,
-        pub trust: TrustClass,
-        pub placement: Placement,
-        pub bindings: bool,
-        pub mode: Mode,
     }
 }
 
@@ -116,5 +98,7 @@ pub mod rpc {
             self.0.push((name, trust));
             self
         }
+
+        pub fn runs_here(&mut self, _name: &'static str) {}
     }
 }

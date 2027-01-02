@@ -228,8 +228,6 @@ pub(crate) fn entries(root: &Path, env: &BTreeMap<String, String>) -> IdeResult<
     Ok(out)
 }
 
-// ------------------------------------------------------------------------- XML
-
 /// An element of the file, with its attributes (values unescaped) and child elements.
 #[derive(Debug, Default)]
 struct El {
@@ -301,8 +299,6 @@ fn parse(xml: &str) -> Result<El, String> {
     let mut document = stack.pop().filter(|_| stack.is_empty()).ok_or("unclosed element")?;
     document.children.pop().ok_or_else(|| "no root element".to_owned())
 }
-
-// ------------------------------------------------------------------- mapping
 
 const PYTHON: &str = "PythonConfigurationType";
 const DJANGO_SERVER: &str = "Python.DjangoServer";
@@ -534,7 +530,7 @@ impl Cx<'_> {
         Ok(Found { config, members, ignored })
     }
 
-    /// Keep Docker's form fields; the frontend resolves the server name to a saved connection
+    /// Keep Docker's form fields; the window resolves the server name to a saved connection
     /// and uses the native Dockerfile type to generate the platform's run and stop commands.
     fn dockerfile(&self, name: &str, c: &El, ignored: &mut Vec<String>) -> Res<RunConfig> {
         let deployment = c.child("deployment").ok_or(SkipReason::NothingToRun)?;
@@ -681,8 +677,6 @@ impl Cx<'_> {
         Ok(rc)
     }
 
-    // ------------------------------------------------------------- Python
-
     /// The interpreter (`SDK_HOME` when the configuration doesn't use the module's), its
     /// options, and the working directory.
     fn interpreter(&self, c: &El, ignored: &mut Vec<String>) -> Res<(String, Vec<String>, PathBuf, Option<PathBuf>)> {
@@ -706,7 +700,7 @@ impl Cx<'_> {
         rc.extras.include_system_env = c.option("PARENT_ENVS") != Some("false");
         // PyCharm 2024+: "Paths to .env files", joined with `File.pathSeparator`.
         for file in split_env_files(c.option("ENV_FILES").unwrap_or_default(), PATH_SEPARATOR) {
-            if crate::envfile::format_of(Path::new(file)) != crate::envfile::Format::Dotenv {
+            if crate::config::envfile::format_of(Path::new(file)) != crate::config::envfile::Format::Dotenv {
                 ignored.push(format!("ENV_FILES {file}"));
             } else if let Some(file) = self.path(Some(file))? {
                 rc.extras.env_files.push(path_from(self.root, file, self.root));
@@ -740,9 +734,15 @@ impl Cx<'_> {
             }
             // Declarative `yaml`/`json` entries stay when the path's extension reads them the same way.
             let declarative = match entry.attr("PARSER") {
-                None | Some("env") => crate::envfile::format_of(Path::new(path)) == crate::envfile::Format::Dotenv,
-                Some("yaml") => crate::envfile::format_of(Path::new(path)) == crate::envfile::Format::Yaml,
-                Some("json") => crate::envfile::format_of(Path::new(path)) == crate::envfile::Format::Json,
+                None | Some("env") => {
+                    crate::config::envfile::format_of(Path::new(path)) == crate::config::envfile::Format::Dotenv
+                }
+                Some("yaml") => {
+                    crate::config::envfile::format_of(Path::new(path)) == crate::config::envfile::Format::Yaml
+                }
+                Some("json") => {
+                    crate::config::envfile::format_of(Path::new(path)) == crate::config::envfile::Format::Json
+                }
                 Some(_) => false,
             };
             if !declarative || entry.attr("IS_EXECUTABLE") == Some("true") {
@@ -978,8 +978,6 @@ impl Cx<'_> {
         None
     }
 
-    // ------------------------------------------------------------- JavaScript
-
     /// The configuration's own Node interpreter; `None` for the project's (`project`).
     fn node_interpreter(&self, c: &El) -> Res<Option<String>> {
         match c.value("node-interpreter").or_else(|| c.attr("node-interpreter")).map(str::trim) {
@@ -1109,8 +1107,6 @@ impl Cx<'_> {
         Ok(rc)
     }
 
-    // ------------------------------------------------------------- Java
-
     fn jar_app(&self, name: &str, c: &El, ignored: &mut Vec<String>) -> Res<RunConfig> {
         let Some(jar) = self.path(c.option("JAR_PATH"))? else { return Err(SkipReason::NothingToRun) };
         let (dir, cwd) = self.cwd(c.option("WORKING_DIRECTORY"))?;
@@ -1195,8 +1191,6 @@ impl Cx<'_> {
         }
         Ok(rc)
     }
-
-    // ------------------------------------------------------------- Maven
 
     /// Goals, then the options IDEA adds for them (`MavenExternalParameters`), as one Maven command line.
     fn maven(&self, name: &str, c: &El, ignored: &mut Vec<String>) -> Res<RunConfig> {
@@ -1313,8 +1307,6 @@ impl Cx<'_> {
             .map(|(k, v)| Ok((k.to_owned(), self.expand_with(v.unwrap_or_default(), Unknown::Keep)?)))
             .collect()
     }
-
-    // ------------------------------------------------------------- Shell
 
     /// A script file (with its interpreter) or script text, kept as the Shell Script form's fields.
     fn shell(&self, name: &str, c: &El) -> Res<RunConfig> {

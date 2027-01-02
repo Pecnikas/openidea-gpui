@@ -12,6 +12,7 @@ mod env;
 pub mod formats;
 mod language;
 mod remote;
+mod sealed;
 mod vcs;
 pub use formatter::sql_style;
 pub mod mcp;
@@ -89,7 +90,26 @@ impl HostConfig {
     }
 }
 
-pub struct Host {
+/// The backend of the app or of `openidea-server`: what every window shares, and a project for each window.
+pub struct Host(sealed::Sealed<HostFields>);
+
+impl std::ops::Deref for Host {
+    type Target = HostFields;
+
+    fn deref(&self) -> &HostFields {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Host {
+    fn deref_mut(&mut self) -> &mut HostFields {
+        &mut self.0
+    }
+}
+
+/// The fields of [`Host`], reached through it (see [`sealed::Sealed`] for why they are apart).
+#[doc(hidden)]
+pub struct HostFields {
     /// The connection of a remote window's host: its commands run on the project's machine.
     remote_link: Option<Arc<remote_link::RemoteLink>>,
     pub(crate) local_desktop: bool,
@@ -304,7 +324,7 @@ impl Host {
         ssh.set_configs(global_settings.effective().ssh.configs);
         let boot_override = if cfg!(test) { Some(data_dir.join("boot-services-test")) } else { None };
         let automations = automations::AutomationService::new(&data_dir, boot_override);
-        let host = Self {
+        let host = Self(sealed::Sealed::new(HostFields {
             remote_link: None,
             plugin_host: Arc::default(),
             local_desktop: false,
@@ -370,7 +390,7 @@ impl Host {
             closing: Default::default(),
             agent_shutdown_reason: parking_lot::Mutex::new(ide_agent::AgentShutdownReason::Quit),
             open_locks: Default::default(),
-        };
+        }));
         host.apply_proxy();
         host.apply_added_jdks();
         host.apply_git_executable();
@@ -956,9 +976,29 @@ impl Host {
         self.requests.end(id);
     }
 
-    /// Cancels request `id`, also when it has not begun yet (it then starts out cancelled).
+    /// Cancels request `id`, also when it has not begun yet (it then starts out cancelled). In a remote window it runs
+    /// here or on the project's machine, so both are told; the one that does not know it forgets it after a while.
     pub fn cancel_request(&self, id: RequestId) {
         self.requests.cancel(id);
+        self.cancel_there("cancel_request", &id);
+    }
+
+    /// Stops the background task `id`, which runs here or on the project's machine: both are told. Whether one ended
+    /// here; the other machine's answer is its task's last event.
+    pub fn cancel_task(&self, id: ide_core::TaskId) -> bool {
+        let ended = ide_core::task::cancel(id);
+        self.cancel_there("cancel_task", &id);
+        ended
+    }
+
+    /// Not in the queue: there is a cancel for nearly every key typed on a slow link, and a Stop or the input of a
+    /// terminal would wait behind them. One that comes before its request is remembered.
+    fn cancel_there(&self, command: &'static str, id: &impl serde::Serialize) {
+        if let Some(link) = self.remote_link() {
+            let mut call = link.call(command);
+            call.arg("id", id);
+            call.send_at_once();
+        }
     }
 
     /// The lock an open of `window` holds from its check for the current project to its

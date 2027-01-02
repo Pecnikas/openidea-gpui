@@ -66,6 +66,11 @@ fn lang(id: &str, ext: &str, server: LanguageServerConfig) -> LanguageConfig {
     }
 }
 
+/// Gradle's caches: the machine's where it names them, or empty ones that are filled from the network.
+fn gradle_user_home(dir: &Path) -> String {
+    std::env::var("GRADLE_USER_HOME").unwrap_or_else(|_| dir.join("gradle-user-home").to_string_lossy().into_owned())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "requires OPENIDEA_TEST_JDTLS and OPENIDEA_TEST_GRADLE_HOME, with JDK 21+"]
 async fn shared_jdtls_imports_independent_gradle_builds_and_external_root() {
@@ -97,7 +102,7 @@ async fn shared_jdtls_imports_independent_gradle_builds_and_external_root() {
     java.language_servers.retain(|s| s.name == "jdtls");
     let server = &mut java.language_servers[0];
     server.command = jdtls;
-    server.env.insert("GRADLE_USER_HOME".into(), dir.path().join("gradle-user-home").to_string_lossy().into_owned());
+    server.env.insert("GRADLE_USER_HOME".into(), gradle_user_home(dir.path()));
     server.args.extend(["-data".into(), dir.path().join("jdtls-data").to_string_lossy().into_owned()]);
     let options = server.initialization_options.as_mut().unwrap().as_table_mut().unwrap();
     let settings = options.get_mut("settings").unwrap().as_table_mut().unwrap();
@@ -202,7 +207,7 @@ async fn gradle_protobuf_generated_sources_resolve(plugin: &str) {
     java.language_servers.retain(|s| s.name == "jdtls");
     let server = &mut java.language_servers[0];
     server.command = jdtls;
-    server.env.insert("GRADLE_USER_HOME".into(), dir.path().join("gradle-user-home").to_string_lossy().into_owned());
+    server.env.insert("GRADLE_USER_HOME".into(), gradle_user_home(dir.path()));
     server.args.extend(["-data".into(), dir.path().join("jdtls-data").to_string_lossy().into_owned()]);
     let options = server.initialization_options.as_mut().unwrap().as_table_mut().unwrap();
     let settings = options.get_mut("settings").unwrap().as_table_mut().unwrap();
@@ -806,7 +811,7 @@ async fn gopls_large_file_semantic_tokens_by_range() {
     let tokens = mgr.semantic_tokens_range(doc, range, Default::default()).await.unwrap().unwrap();
     let types: Vec<&str> = tokens.data.chunks(5).map(|t| tokens.token_types[t[3] as usize].as_str()).collect();
     assert!(tokens.data.chunks(5).all(|t| (first..=first + 2).contains(&t[0])), "{:?}", tokens.data);
-    for kind in ["function", "parameter", "type", "variable"] {
+    for kind in ["function", "parameter", "type", "property"] {
         assert!(types.contains(&kind), "{kind} missing from {types:?}");
     }
     tokio::time::timeout(Duration::from_secs(10), mgr.shutdown_all()).await.unwrap();
@@ -1072,12 +1077,13 @@ async fn typescript_servers_distinguish_global_and_local_function_calls() {
 
 /// Vue Language Server 3 in hybrid mode: its `tsserver/request`s go through the
 /// client to vtsls with `@vue/typescript-plugin` (issue #25). Set
-/// `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @vue/language-server typescript@6 @vtsls/language-server`.
+/// `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @vue/language-server typescript@6
+/// @vtsls/language-server vue`; the project is created inside it, so that it resolves Vue's types.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore = "requires @vue/language-server and @vtsls/language-server (OPENIDEA_TEST_NPM_TOOLS)"]
+#[ignore = "requires @vue/language-server, @vtsls/language-server and vue (OPENIDEA_TEST_NPM_TOOLS)"]
 async fn vue_hybrid_mode_end_to_end() {
     let tools = std::path::PathBuf::from(std::env::var("OPENIDEA_TEST_NPM_TOOLS").expect("OPENIDEA_TEST_NPM_TOOLS"));
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(&tools).unwrap();
     let root = dir.path().canonicalize().unwrap();
     std::fs::write(root.join("package.json"), "{\"name\":\"app\",\"private\":true}").unwrap();
     std::fs::write(root.join("tsconfig.json"), "{\"compilerOptions\":{\"strict\":true},\"include\":[\"src/**/*\"]}")
@@ -1104,9 +1110,13 @@ async fn vue_hybrid_mode_end_to_end() {
         // `count` in `{{ count }}`.
         let pos = Pos::new(5, 12);
         if with_vtsls {
+            // While the project loads, tsserver answers with `(loading...)` and `any`.
             let hover = retry("hover", Duration::from_secs(90), || {
                 let mgr = mgr.clone();
-                async move { mgr.hover(doc, pos, Default::default()).await.ok().flatten() }
+                async move {
+                    let hover = mgr.hover(doc, pos, Default::default()).await.ok().flatten()?;
+                    (!hover.contents.value.contains("(loading...)")).then_some(hover)
+                }
             })
             .await;
             assert!(hover.contents.value.contains("count: number"), "{}", hover.contents.value);
@@ -1518,6 +1528,12 @@ async fn vtsls_commands_open_sources_configs_logs_and_move_to_file() {
     }
     assert!(edit.contains("export function greet(name: string)"), "{edit}");
     assert!(edit.contains("import { greet } from \\\"./strings\\\""), "{edit}");
+    // vtsls asks a question about its log; its thread waits 20 s for an answer, and the test for the thread.
+    for event in events.lock().iter() {
+        if let IdeEvent::LspMessageRequest { id, .. } = event {
+            ide_lsp::answer_message_request(*id, None);
+        }
+    }
     tokio::time::timeout(Duration::from_secs(10), mgr.shutdown_all()).await.unwrap();
 }
 

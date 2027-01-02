@@ -12,7 +12,6 @@ use crate::syntax::lines::{LineIndex, byte_at};
 use crate::syntax::{Grammar, parse};
 use ide_core::{Pos, Range, SymbolKind};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use tree_sitter::{Node, Tree};
 
 /// Index symbol kinds of web definitions; names carry the CSS sigil. None is type-like:
@@ -21,7 +20,7 @@ pub const CSS_CLASS: SymbolKind = SymbolKind::Property;
 pub const CSS_ID: SymbolKind = SymbolKind::Field;
 pub const CSS_VARIABLE: SymbolKind = SymbolKind::Variable;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WebReferenceKind {
     /// A class in a `class` / `className` attribute: `.name` selectors.
@@ -34,7 +33,7 @@ pub enum WebReferenceKind {
     CssVariable,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebReference {
     pub kind: WebReferenceKind,
@@ -264,7 +263,7 @@ pub(crate) fn anchors(tree: &Tree, text: &str, name: &str) -> Vec<Range> {
 }
 
 /// A path written in a document: an HTML URL attribute, a CSS `url()` / `@import`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileReference {
     pub range: Range,

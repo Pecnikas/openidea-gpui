@@ -5,7 +5,6 @@
 use crate::process;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,7 +18,7 @@ const CONSOLE: Duration = Duration::from_secs(10);
 const NETWORK: Duration = Duration::from_secs(30);
 
 /// One AVD of `emulator -list-avds`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Avd {
     /// What `emulator -avd` takes (`Pixel_9_API_35`).
@@ -103,7 +102,7 @@ pub fn parse_avd_names(output: &str) -> Vec<String> {
 pub fn list_avds(emulator: &Path, home: Option<&Path>, running: &[(String, String)]) -> IdeResult<Vec<Avd>> {
     let mut cmd = Command::new(emulator);
     cmd.arg("-list-avds");
-    let out = process::run(cmd, LIST, None)?;
+    let out = process::ADB.run(cmd, LIST, None)?;
     if !out.success {
         return Err(IdeError::unavailable(format!("emulator -list-avds failed: {}", out.stderr.trim())));
     }
@@ -130,7 +129,7 @@ pub fn list_avds(emulator: &Path, home: Option<&Path>, running: &[(String, Strin
 pub fn emulator_avd_name(adb: &Path, serial: &str) -> Option<String> {
     let mut cmd = Command::new(adb);
     cmd.args(["-s", serial, "emu", "avd", "name"]);
-    let out = process::run(cmd, CONSOLE, None).ok().filter(|o| o.success)?;
+    let out = process::ADB.run(cmd, CONSOLE, None).ok().filter(|o| o.success)?;
     out.stdout.lines().map(str::trim).find(|l| !l.is_empty() && *l != "OK").map(str::to_owned)
 }
 
@@ -141,7 +140,7 @@ pub fn stop_emulator(adb: &Path, serial: &str) -> IdeResult<()> {
     }
     let mut cmd = Command::new(adb);
     cmd.args(["-s", serial, "emu", "kill"]);
-    let out = process::run(cmd, CONSOLE, None)?;
+    let out = process::ADB.run(cmd, CONSOLE, None)?;
     let text = format!("{}{}", out.stdout, out.stderr);
     if out.success && !text.contains("error:") {
         Ok(())
@@ -172,7 +171,7 @@ pub fn pair(adb: &Path, pairing_address: &str, code: &str) -> IdeResult<String> 
     }
     let mut cmd = Command::new(adb);
     cmd.args(["pair", target, code]);
-    let out = process::run(cmd, NETWORK, None)?;
+    let out = process::ADB.run(cmd, NETWORK, None)?;
     let text = format!("{}\n{}", out.stdout.trim(), out.stderr.trim());
     match text.lines().find(|l| l.contains("Successfully paired")) {
         Some(line) if out.success => Ok(line.trim().to_owned()),
@@ -186,7 +185,7 @@ pub fn connect(adb: &Path, connect_address: &str) -> IdeResult<String> {
     let target = address(connect_address)?;
     let mut cmd = Command::new(adb);
     cmd.args(["connect", target]);
-    let out = process::run(cmd, NETWORK, None)?;
+    let out = process::ADB.run(cmd, NETWORK, None)?;
     let text = format!("{}\n{}", out.stdout.trim(), out.stderr.trim());
     match text.lines().find(|l| l.trim_start().starts_with("connected to") || l.contains("already connected to")) {
         Some(line) if out.success => Ok(line.trim().to_owned()),

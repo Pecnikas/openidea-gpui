@@ -8,7 +8,6 @@ JDK21=${JDK21:-21.0.13.1+2}
 JDK25=${JDK25:-25.0.5.1+2}
 MAVEN=${MAVEN:-3.9.16}
 JAVA_DEBUG=${JAVA_DEBUG:-0.53.1}
-JAVA_ANALYZER_VERSION=${JAVA_ANALYZER_VERSION:-0.3.41}
 KMP_LSP=${KMP_LSP:-0.28.2}
 ASYNC_PROFILER=${ASYNC_PROFILER:-4.6}
 KOTLIN_DEBUG_ADAPTER=${KOTLIN_DEBUG_ADAPTER:-0.4.4}
@@ -27,7 +26,7 @@ central=https://repo1.maven.org/maven2
 # process goes on from what the last one downloaded.
 again() {
   local try
-  for try in {1..40}; do
+  for try in {1..100}; do
     "$@" && return
     echo "Try $try failed: $*" >&2
     sleep 10
@@ -438,7 +437,7 @@ fun main() {
 KT
 mkdir "$work/wrapper"
 touch "$work/wrapper/settings.gradle"
-(cd "$work/wrapper" && gradle -q wrapper --gradle-version "$GRADLE")
+(cd "$work/wrapper" && gradle --no-daemon -q wrapper --gradle-version "$GRADLE")
 mkdir -p $gshop/gradle
 cp -r "$work/wrapper/gradle/wrapper" $gshop/gradle/
 cp "$work/wrapper/gradlew" $gshop/
@@ -548,6 +547,41 @@ builds $warm/java gradle build jacocoTestReport downloadDependencies
 echo 'dependencies { implementation("org.slf4j:slf4j-api:1.7.36") }' >> $warm/java/build.gradle.kts
 sed -i '/slf4j-api:2/d' $warm/java/build.gradle.kts
 builds $warm/java gradle downloadDependencies
+# What the projects of generators/{kotlin,ktor,java,scala}.toml ask for.
+named $warm/ktor warm
+write $warm/ktor/build.gradle.kts <<'KTS'
+plugins {
+    kotlin("jvm") version "2.2.21"
+    id("io.ktor.plugin") version "3.3.1"
+}
+repositories { mavenCentral() }
+dependencies {
+    implementation("io.ktor:ktor-server-core")
+    implementation("io.ktor:ktor-server-netty")
+    implementation("ch.qos.logback:logback-classic:1.5.20")
+    testImplementation("io.ktor:ktor-server-test-host")
+    testImplementation(kotlin("test"))
+}
+KTS
+echo 'fun main() {}' | write $warm/ktor/src/main/kotlin/Main.kt
+builds $warm/ktor gradle classes downloadDependencies
+# The protobuf plugins of ide-lsp's real_servers.
+for plugin in 0.8.19 0.9.4; do
+  named $warm/protobuf-$plugin warm
+  echo "plugins { \`java-library\`; id(\"com.google.protobuf\") version \"$plugin\" }" | write $warm/protobuf-$plugin/build.gradle.kts
+  builds $warm/protobuf-$plugin gradle help
+done
+# SBT_OPTS and COURSIER_CACHE are in suites/jvm.env too.
+export COURSIER_CACHE=$root/sbt-home/coursier
+export SBT_OPTS="-Dsbt.global.base=$root/sbt-home/global -Dsbt.boot.directory=$root/sbt-home/boot -Dsbt.ivy.home=$root/sbt-home/ivy"
+echo "sbt.version=$SBT" | write "$work/scala/project/build.properties"
+write "$work/scala/build.sbt" <<'SCALA'
+scalaVersion := "3.7.3"
+libraryDependencies += "org.scalameta" %% "munit" % "1.2.1" % Test
+SCALA
+echo '@main def hello(): Unit = println("warm")' | write "$work/scala/src/main/scala/Main.scala"
+(cd "$work/scala" && again $root/sbt/bin/sbt -batch compile Test/update)
+rm -rf /tmp/.sbt # its sockets; the folder would stay root's
 rm -rf $GRADLE_USER_HOME/{daemon,notifications,.tmp} $probe/{.gradle,.kotlin}
 # Gradle deletes what it has not used for a month, counted from the day the image was built.
 write $GRADLE_USER_HOME/init.d/keep-caches.gradle <<'GRADLE'
@@ -566,7 +600,7 @@ print(json.dumps({"name": "probe", "adapter": "kotlin-debug-adapter", "request":
                   "args": [], "cwd": probe, "env": {}, "extraJson": json.dumps(extra)}, indent=2))
 PY
 
-# Maven: the lifecycle of a jar and a war, and the goals of the app (crates/ide-build/src/maven.rs).
+# Maven: the lifecycle of a jar and a war, and the goals of the app (crates/ide-build/src/sync/maven.rs).
 plugin=org.apache.maven.plugins
 write "$work/maven/pom.xml" <<'XML'
 <project>
@@ -618,6 +652,30 @@ maven $plugin:maven-help-plugin:3.5.1:effective-pom "-Doutput=$work/effective.xm
   $plugin:maven-dependency-plugin:3.8.1:tree -Dverbose > /dev/null
 maven $plugin:maven-help-plugin:3.5.1:evaluate -Dexpression=project.version -DforceStdout > /dev/null
 maven $plugin:maven-dependency-plugin:3.8.1:build-classpath > /dev/null
+# The app takes the newest help plugin of the repository, which naming it by its prefix leaves there.
+maven help:effective-pom "-Doutput=$work/effective.xml"
+maven help:evaluate -Dexpression=project.version -DforceStdout > /dev/null
+maven archetype:generate -DarchetypeGroupId=org.apache.maven.archetypes -DarchetypeArtifactId=maven-archetype-quickstart \
+  -DarchetypeVersion=1.5 -DgroupId=warm -DartifactId=quickstart -Dversion=1 "-DoutputDirectory=$work" > /dev/null
+maven -f "$work/quickstart/pom.xml" compile
+write "$work/kotlin-maven/pom.xml" <<'XML'
+<project>
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>warm</groupId><artifactId>kotlin</artifactId><version>1</version>
+  <dependencies>
+    <dependency><groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-stdlib</artifactId><version>2.2.21</version></dependency>
+    <dependency><groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-test-junit5</artifactId><version>2.2.21</version><scope>test</scope></dependency>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><version>5.13.4</version><scope>test</scope></dependency>
+  </dependencies>
+  <build><sourceDirectory>src/main/kotlin</sourceDirectory><plugins>
+    <plugin><groupId>org.jetbrains.kotlin</groupId><artifactId>kotlin-maven-plugin</artifactId><version>2.2.21</version>
+      <executions><execution><goals><goal>compile</goal><goal>test-compile</goal></goals></execution></executions></plugin>
+    <plugin><artifactId>maven-surefire-plugin</artifactId><version>3.5.4</version></plugin>
+  </plugins></build>
+</project>
+XML
+echo 'fun main() {}' | write "$work/kotlin-maven/src/main/kotlin/Main.kt"
+maven -f "$work/kotlin-maven/pom.xml" package
 
 # The caches and the data folder are for whoever runs the tests.
 for home in /root /home/*; do
@@ -626,4 +684,4 @@ for home in /root /home/*; do
   ln -sfn $root/m2 "$home/.m2/repository"
   chown --reference="$home" -h "$home/.m2" "$home/.m2/repository"
 done
-chmod -R a+rwX $data $gshop $probe $GRADLE_USER_HOME $root/m2
+chmod -R a+rwX $data $gshop $probe $GRADLE_USER_HOME $root/m2 $root/sbt-home

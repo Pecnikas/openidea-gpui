@@ -184,6 +184,29 @@ def grade(task, folder, log):
     return result
 
 
+def problems(tasks):
+    """What a task names that its commit does not have. Found out after a run, it would cost the run."""
+    def text(task, path):
+        return sh("git", "show", f"{task['fix']}:{path}", cwd=REPO, check=False).stdout
+
+    for task in tasks:
+        if sh("git", "cat-file", "-e", f"{task['fix']}^", cwd=REPO, check=False).returncode:
+            yield f"{task['id']}: this clone has no commit before {task['fix']}; fetch the whole history"
+            continue
+        sources = {path: text(task, path) for path in task["files"]}
+        yield from (f"{task['id']}: {task['fix']} has no file {path}" for path, source in sources.items() if not source)
+        folder = f"crates/{task['package']}"
+        target = task["target"]
+        names = [t.get("name") for t in tomllib.loads(text(task, f"{folder}/Cargo.toml")).get("test", [])]
+        if target not in names and not any(
+            text(task, f"{folder}/tests/{path}") for path in (f"{target}.rs", f"{target}/main.rs")
+        ):
+            yield f"{task['id']}: {task['fix']} has no test target {target} in {folder}"
+        for test in task["tests"]:
+            if not re.search(rf"fn \w*{re.escape(test)}", "\n".join(sources.values())):
+                yield f"{task['id']}: no test {test} in the files of {task['fix']}"
+
+
 def verify(tasks, work, harness):
     """The hidden tests must fail without the fix and pass with it. Also fills the build cache."""
     good = True
@@ -245,6 +268,8 @@ def main():
     results = work / "results.jsonl"
     if options.action == "report":
         return report(results)
+    if wrong := list(problems(tasks)):
+        sys.exit("Nothing was run. Correct tasks.toml:\n  " + "\n  ".join(wrong))
     if options.action == "verify":
         sys.exit(0 if verify(tasks, work, harness) else 1)
 

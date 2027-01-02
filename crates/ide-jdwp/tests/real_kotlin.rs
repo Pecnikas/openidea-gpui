@@ -35,8 +35,20 @@ fn classpath() -> String {
             if let Ok(cp) = std::env::var("OPENIDEA_TEST_COROUTINES_CP") {
                 return cp;
             }
+            // Nothing is written into the fixture: the user of a test container may only read it.
+            let work = Path::new(env!("CARGO_TARGET_TMPDIR")).join("kotlin-coroutines");
+            std::fs::create_dir_all(&work).unwrap();
+            let script = work.join("build-folder.init.gradle");
+            let moved = "allprojects { layout.buildDirectory = new File(System.getProperty('test.work'), 'build') }\n";
+            std::fs::write(&script, moved).unwrap();
+            let in_work = |option: &str, name: &str| format!("{option}={}", work.join(name).display());
             let out = Command::new("gradle")
-                .args(["-q", "-Dorg.gradle.jvmargs=-Xmx1536m", "classes", "printClasspath"])
+                .args(["-q", "-Dorg.gradle.jvmargs=-Xmx1536m", "-I"])
+                .arg(&script)
+                .arg(format!("-Dtest.work={}", work.display()))
+                .arg(in_work("--project-cache-dir", ".gradle"))
+                .arg(in_work("-Pkotlin.project.persistent.dir", ".kotlin"))
+                .args(["classes", "printClasspath"])
                 .current_dir(fixture())
                 .output()
                 .expect("gradle");

@@ -365,38 +365,47 @@ impl Smoke {
     /// The range of a diagnostic containing `message` (starting on `line`, if given) among those `file` has
     /// now: a source's later report replaces its earlier ones.
     async fn diagnostic(&self, file: &str, line: Option<u32>, message: &str) -> Range {
-        let path = self.path(file);
-        self.retry("diagnostics", self.warm_up, || async {
-            let events = self.events.lock().unwrap();
-            let latest = events.iter().rev().filter_map(|e| match e {
-                IdeEvent::Diagnostics { path: p, items, source } if **p == *path => Some((source, items)),
-                _ => None,
-            });
-            let mut sources = BTreeSet::new();
-            let mut seen = Vec::new();
-            for (source, items) in latest {
-                if !sources.insert(source) {
-                    continue;
-                }
-                let found = items
-                    .iter()
-                    .find(|d| d.message.contains(message) && line.is_none_or(|line| d.range.start.line == line));
-                if let Some(d) = found {
-                    return Ok(d.range);
-                }
-                let items: Vec<_> = items.iter().map(|d| (d.range.start.line, &d.message)).collect();
-                seen.push(format!("{source}: {items:?}"));
-            }
-            Err(seen)
-        })
-        .await
+        self.retry("diagnostics", self.warm_up, || async { self.reported(file, line, message) }).await
     }
 
-    /// The code actions over `range` (all kinds, as the ⌥⏎ popup asks), the one titled `title`.
-    async fn action(&self, check: &str, doc: DocId, range: Range, title: &str) -> ide_lsp::types::CodeAction {
+    /// Where the latest diagnostics of `file` have `message`, else what they have.
+    fn reported(&self, file: &str, line: Option<u32>, message: &str) -> Result<Range, Vec<String>> {
+        let path = self.path(file);
+        let events = self.events.lock().unwrap();
+        let latest = events.iter().rev().filter_map(|e| match e {
+            IdeEvent::Diagnostics { path: p, items, source } if **p == *path => Some((source, items)),
+            _ => None,
+        });
+        let mut sources = BTreeSet::new();
+        let mut seen = Vec::new();
+        for (source, items) in latest {
+            if !sources.insert(source) {
+                continue;
+            }
+            let found = items
+                .iter()
+                .find(|d| d.message.contains(message) && line.is_none_or(|line| d.range.start.line == line));
+            if let Some(d) = found {
+                return Ok(d.range);
+            }
+            let items: Vec<_> = items.iter().map(|d| (d.range.start.line, &d.message)).collect();
+            seen.push(format!("{source}: {items:?}"));
+        }
+        Err(seen)
+    }
+
+    /// The code actions over `range` (all kinds, as the ⌥⏎ popup asks), the one titled `title`. Each try asks for the
+    /// range again.
+    async fn action(
+        &self,
+        check: &str,
+        doc: DocId,
+        range: impl Fn() -> Result<Range, Vec<String>>,
+        title: &str,
+    ) -> ide_lsp::types::CodeAction {
         let action = self
             .retry(check, self.warm_up, || async {
-                let found = ops::lsp::lsp_code_actions(&self.host, WINDOW, doc, range, vec![]).await;
+                let found = ops::lsp::lsp_code_actions(&self.host, WINDOW, doc, range().map_err(Ok)?, vec![]).await;
                 match found.as_ref().ok().and_then(|a| a.iter().find(|a| a.title.contains(title))) {
                     Some(action) => Ok(action.clone()),
                     None => Err(found.map(|a| a.into_iter().map(|a| a.title).collect::<Vec<_>>())),
@@ -438,9 +447,11 @@ impl Smoke {
 
     async fn quick_fix(&self, q: QuickFix) {
         let (doc, end, before) = self.type_line(q.typed).await;
-        let range = self.diagnostic(q.typed.file, Some(end.line), q.diagnostic).await;
+        self.diagnostic(q.typed.file, Some(end.line), q.diagnostic).await;
         if let Some((title, result)) = q.fix {
             assert!(!before.contains(result), "{q:?}: the file already contains the result");
+            // Under load the diagnostic above may still be of what an earlier check typed there, at another column.
+            let range = || self.reported(q.typed.file, Some(end.line), q.diagnostic);
             let action = self.action("quick fix", doc, range, title).await;
             ops::lsp::lsp_execute_code_action(&self.host, WINDOW, RequestId(4), doc, action, vec![])
                 .await
@@ -456,7 +467,7 @@ impl Smoke {
 
     async fn intention(&self, on: At, title: &str) {
         let (doc, range) = self.word_range(on).await;
-        let action = self.action("intention", doc, range, title).await;
+        let action = self.action("intention", doc, || Ok(range), title).await;
         let edits = action.edit.as_ref().is_some_and(|e| !e.files.is_empty());
         if !edits && action.command.is_none() {
             self.fail("intention", format_args!("{title:?} has neither an edit nor a command: {action:?}"));
@@ -1720,31 +1731,19 @@ async fn java_overlapping_windows() {
     let smoke = Smoke::open("java", "java-multimodule", &[], Duration::from_secs(300));
     let core = smoke.root.join("core");
     let file = core.join("src/main/java/com/example/core/Greeter.java");
-    let class = core.join("target/classes/com/example/core/Greeter.class");
+    // jdtls compiles into a folder of each window's own workspace: the class Maven compiled stays.
+    let maven = core.join("target/classes/com/example/core/Greeter.class");
+    std::fs::create_dir_all(maven.parent().unwrap()).unwrap();
+    std::fs::write(&maven, "Maven's").unwrap();
     let cancel = ide_core::CancellationToken::new();
     ops::doc::doc_open(&smoke.host, WINDOW, file.clone()).await.unwrap();
     let parent = smoke.host.project(WINDOW).unwrap();
     parent.lsp.wait_jdtls_imported(&file, tokio::time::Instant::now() + smoke.warm_up, &cancel).await.unwrap();
-    assert_eq!(
-        ops::java::java_build_workspace(&smoke.host, WINDOW, core.clone(), None).await.unwrap(),
-        ide_lsp::jdtls::JavaBuildStatus::Succeeded
-    );
-    let written = std::fs::metadata(&class).unwrap().modified().unwrap();
-    tokio::time::sleep(Duration::from_secs(1)).await;
-
     smoke.host.trust.decide(&core, true, false).unwrap();
     smoke.host.open_project(CHILD, &core).unwrap();
     ops::doc::doc_open(&smoke.host, CHILD, file.clone()).await.unwrap();
     let child = smoke.host.project(CHILD).unwrap();
     child.lsp.wait_jdtls_imported(&file, tokio::time::Instant::now() + smoke.warm_up, &cancel).await.unwrap();
-    child.lsp.java_classpath(&core, false, &cancel).await.unwrap();
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(
-        std::fs::metadata(&class).unwrap().modified().unwrap(),
-        written,
-        "the child window rebuilt the same output"
-    );
-    eprintln!("Maven parent and child windows imported; no second automatic write to Greeter.class");
 
     let (a, b) = tokio::join!(
         ops::java::java_build_workspace(&smoke.host, WINDOW, core.clone(), None),
@@ -1752,7 +1751,16 @@ async fn java_overlapping_windows() {
     );
     assert_eq!(a.unwrap(), ide_lsp::jdtls::JavaBuildStatus::Succeeded);
     assert_eq!(b.unwrap(), ide_lsp::jdtls::JavaBuildStatus::Succeeded);
-    eprintln!("both explicit builds succeeded without competing automatic writers");
+
+    let mut compiled = Vec::new();
+    for project in [&parent, &child] {
+        let launch = project.lsp.java_launch(&core, false, true, false, false, &cancel).await.unwrap();
+        let classes = launch.class_paths.iter().map(|p| PathBuf::from(p).join("com/example/core/Greeter.class"));
+        compiled.push(classes.into_iter().find(|p| p.is_file()).expect("a compiled Greeter.class"));
+    }
+    assert_ne!(compiled[0], compiled[1], "the windows compile into the same folder");
+    assert!(!compiled.contains(&maven), "a window launches Maven's class: {compiled:?}");
+    assert_eq!(std::fs::read(&maven).unwrap(), b"Maven's", "a window wrote Maven's output");
     smoke.host.close_project(CHILD);
 }
 

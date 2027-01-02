@@ -5,6 +5,7 @@
 //! resolved against the `[agents.skills.<name>]` policies of the global and workspace
 //! settings, and staged into a per-session folder the CLIs each receive their own way.
 
+use super::SKIP_MONOREPO_DIRS;
 use crate::{
     AgentCommand, AgentCommandSource, AgentSkill, AgentSkillMode, AgentSkillOrigin, AgentSkillPolicy, AgentSkillSource,
     AgentSkillState,
@@ -230,8 +231,6 @@ fn truncate(s: &str) -> String {
     }
 }
 
-// ─── The skills hub (#3897): discovery, policy, delivery ────────────────────────────
-
 /// A skill's `name` must be this and lowercase letters, digits and hyphens only.
 fn valid_name(name: &str) -> bool {
     (1..=64).contains(&name.len()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
@@ -414,9 +413,6 @@ pub fn validate_plugin_skill(dir: &Path, folder: &str, text: &str) -> Result<Age
     }
     Ok(skill)
 }
-
-const SKIP_MONOREPO_DIRS: &[&str] =
-    &["node_modules", "target", "dist", "build", "out", "vendor", "coverage", ".git", ".openidea", ".idea"];
 
 fn monorepo_subdirs(root: &Path, max_depth: usize) -> Vec<PathBuf> {
     if max_depth == 0 {

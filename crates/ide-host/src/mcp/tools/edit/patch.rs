@@ -398,6 +398,14 @@ fn is_file_start(lines: &[&str], i: usize) -> bool {
         || (l.starts_with("--- ") && lines.get(i + 1).is_some_and(|n| n.starts_with("+++ ")) && l != "--- ")
 }
 
+/// Whether a `---` and a `+++` line are the header of one file: `a/x` and `b/x`, `x` and `x`, or one is `/dev/null`.
+fn names_one_file(old: &str, new: &str) -> bool {
+    let (Some(old), Some(new)) = (old.strip_prefix("--- "), new.strip_prefix("+++ ")) else { return false };
+    let prefixed = old.starts_with("a/") && new.starts_with("b/");
+    let (old, new) = (diff_path(old, "a/"), diff_path(new, "b/"));
+    prefixed || old == new || old.is_none() || new.is_none()
+}
+
 /// `offset` numbers lines in errors (the diff may sit inside `*** Begin Patch`).
 fn parse_unified(lines: &[&str], offset: usize) -> Result<Vec<FileOp>, String> {
     let mut ops = Vec::new();
@@ -488,7 +496,16 @@ fn parse_unified_hunk(lines: &[&str], i: &mut usize, header: &str, n: usize) -> 
     let first = *i;
     while let Some(&line) = lines.get(*i) {
         let done = old_left == 0 && new_left == 0;
-        if line.starts_with("@@") || is_file_start(lines, *i) {
+        // `-- x` removed before `++ y` added looks like the header of a file. A header is followed by its hunk. So are
+        // the last two lines of this one, which the counts tell, unless they are one too high: then the names do.
+        let header = is_file_start(lines, *i)
+            && !(counts.is_some()
+                && old_left > 0
+                && new_left > 0
+                && line.starts_with("--- ")
+                && ((old_left, new_left) == (1, 1) && !names_one_file(line, lines[*i + 1])
+                    || !lines.get(*i + 2).is_some_and(|l| l.starts_with("@@"))));
+        if line.starts_with("@@") || header {
             break;
         }
         if line.trim_end() == END_OF_FILE {
@@ -782,7 +799,7 @@ pub fn apply(text: &str, hunks: &[Hunk]) -> Result<Applied, String> {
             cursor = found + 1;
         }
         // Line numbers of a diff count the original file: shift them by what earlier hunks added.
-        let shift = |s: usize| (s as isize + lines.len() as isize - original_len as isize).max(0) as usize;
+        let shift = |s: usize| s.saturating_add(lines.len()).saturating_sub(original_len);
         let mut old = hunk.old_lines();
         if old.is_empty() {
             let at = if !hunk.anchors.is_empty() {
@@ -793,6 +810,9 @@ pub fn apply(text: &str, hunks: &[Hunk]) -> Result<Applied, String> {
                 // `@@ -5,0 +6,2 @@` inserts after line 5; without a position, at the end.
                 hunk.old_start.map_or(file.len(), |s| shift(s).min(file.len()))
             };
+            if at == file.len() && hunk.new_no_newline {
+                ends_without_newline = Some(true);
+            }
             let new: Vec<String> = hunk.new_lines().into_iter().map(str::to_owned).collect();
             cursor = at + new.len();
             lines.splice(at..at, new);

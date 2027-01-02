@@ -94,9 +94,36 @@ pub async fn doc_copy_as(host: &Host, window: &str, doc: DocId, path: PathBuf) -
     .await
 }
 
-/// Applies a CodeMirror change set; returns the new version. Rejects with
+/// Writes `text` to `path` as saving the document would (encoding, line breaks) and leaves the document as it is.
+/// Refuses a file that is open as another document. Allowed in Restricted Mode as every save is: the user names the
+/// file, and nothing of the project runs.
+#[command(trust = always)]
+pub async fn doc_save_copy(host: &Host, window: &str, doc: DocId, path: PathBuf, text: String) -> IdeResult<()> {
+    let project = host.project(window)?;
+    host.blocking(move || project.documents.save_copy(doc, &path, &text)).await
+}
+
+/// Opens an empty document for a file that does not exist, to hold its recovered text; saving it makes the file, with
+/// the permissions `mode`. Allowed in Restricted Mode as `doc_open` is.
+#[command(trust = always)]
+pub async fn doc_open_missing(host: &Host, window: &str, path: PathBuf, mode: Option<u32>) -> IdeResult<DocumentInfo> {
+    let project = host.project(window)?;
+    host.blocking(move || {
+        let path = ide_core::real_path::from_root(&project.root, path);
+        project.documents.open_missing(&path, mode)
+    })
+    .await
+}
+
+/// The file of an open document, without its text. Allowed in Restricted Mode: it reads nothing but the open tabs.
+#[command(trust = always)]
+pub async fn doc_path(host: &Host, window: &str, doc: DocId) -> IdeResult<ide_core::IpcPath> {
+    Ok(host.project(window)?.documents.identity(doc)?.0.into())
+}
+
+/// Applies a change set; returns the new version. Rejects with
 /// `outOfSync` when `base_version` is stale; the UI then calls `doc_snapshot`.
-#[command(trust = always, desktop_body = async)]
+#[command(trust = always)]
 pub async fn doc_edit(host: &Host, window: &str, doc: DocId, base_version: u32, changes: ChangeSet) -> IdeResult<u32> {
     let project = host.project(window)?;
     blocking(move || project.documents.edit(doc, base_version, changes)).await
@@ -194,12 +221,15 @@ ide_command::domain!(
     doc_copy_as,
     doc_edit,
     doc_open,
+    doc_open_missing,
     doc_open_untitled,
+    doc_path,
     doc_reload_from_disk,
     doc_save,
     doc_autosave,
     doc_save_all,
     doc_save_as,
+    doc_save_copy,
     doc_shown,
     doc_snapshot,
     doc_sync_from_disk,

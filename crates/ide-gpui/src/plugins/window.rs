@@ -1,12 +1,12 @@
 //! What a plugin's running code asks of the window it was run in, and how the window runs a plugin's command.
 
-use super::prompts::ApiQuestion;
 use super::requests::DatabaseTarget;
+use super::requests::prompts::ApiQuestion;
 use super::ui::RunCommand;
-use crate::editor::DocView;
-use crate::prompt::{Choice, Level, Prompt};
-use crate::workspace::{ToolId, Workspace};
-use crate::{lsp, plugins::ui};
+use crate::edit::editor::DocView;
+use crate::shell::workspace::{ToolId, Workspace};
+use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::{code::lsp, plugins::ui};
 use gpui_kit::component::RopeExt as _;
 use gpui_kit::*;
 use ide_core::Pos;
@@ -94,7 +94,7 @@ impl Workspace {
             })
         };
         let prompt = Prompt {
-            title: crate::locale::message("Allow {name} to use another plugin?", "name", &plugin.name),
+            title: crate::app::locale::message("Allow {name} to use another plugin?", "name", &plugin.name),
             body: super::capability_text(&cap),
             input: None,
             choices: vec![answer("Allow", true).grant(), answer("Deny", false).refusal()],
@@ -129,7 +129,7 @@ impl Workspace {
             .ok();
         });
         let prompt = Prompt {
-            title: crate::locale::message("Allow {name} to run?", "name", &plugin.name),
+            title: crate::app::locale::message("Allow {name} to run?", "name", &plugin.name),
             body: super::run_text(plugin),
             input: None,
             choices: vec![allow.grant(), Choice::cancel()],
@@ -231,7 +231,7 @@ impl Workspace {
         };
         facts.insert("projectOpen".into(), self.project.is_some().into());
         if let Some(project) = &self.project {
-            facts.insert(super::when::PROJECT_ROOT.into(), project.root.to_string_lossy().into_owned().into());
+            facts.insert(super::ui::when::PROJECT_ROOT.into(), project.root.to_string_lossy().into_owned().into());
         }
         if ui::set_window_facts(&self.backend, facts, cx) {
             self.status_bar.update(cx, |_, cx| cx.notify());
@@ -250,12 +250,12 @@ impl Workspace {
             PluginEvent::CommandsChanged => self.refresh_plugins(cx),
             PluginEvent::ConsoleRulesChanged { .. } | PluginEvent::ConsoleLinksChanged { .. } => {
                 if let Some(plugins) = self.backend.plugins() {
-                    super::console::refresh(&self.backend.window, &plugins, cx);
+                    super::ui::console::refresh(&self.backend.window, &plugins, cx);
                 }
             }
             PluginEvent::DecorationsChanged { plugin_id, sets } => {
                 if let Some(plugins) = self.backend.plugins() {
-                    super::decorations::set(&plugins, plugin_id, sets.clone(), cx);
+                    super::editor::decorations::set(&plugins, plugin_id, sets.clone(), cx);
                 }
             }
             PluginEvent::ConflictResolved { path, .. } => {
@@ -267,7 +267,7 @@ impl Workspace {
                 cx.refresh_windows();
             }
             PluginEvent::Notification { plugin_id, level, title, body, actions } => {
-                let level = super::prompts::level(*level);
+                let level = super::requests::prompts::level(*level);
                 let text = if body.is_empty() { title.clone() } else { format!("{title}: {body}") };
                 let buttons = actions.iter().map(|a| {
                     let run = ui::RunCommand {
@@ -280,7 +280,7 @@ impl Workspace {
                     let press = move |_: &mut Window, cx: &mut App| {
                         ws.update(cx, |w, cx| w.run_plugin(run.clone(), cx)).ok();
                     };
-                    (ui::label(&a.label), std::rc::Rc::new(press) as crate::prompt::NoticeAction)
+                    (ui::label(&a.label), std::rc::Rc::new(press) as crate::ui::prompt::NoticeAction)
                 });
                 let buttons = buttons.collect();
                 self.overlay().update(cx, |o, cx| o.notify_with(level, text, buttons, cx));
@@ -382,7 +382,8 @@ impl Workspace {
             }
             PluginEvent::OpenSettings { plugin_id, page, permissions } => {
                 let page = page.as_deref();
-                if super::settings::open_page(&self.backend, plugin_id, page, *permissions, window, cx).is_none() {
+                if super::page::settings::open_page(&self.backend, plugin_id, page, *permissions, window, cx).is_none()
+                {
                     self.open_plugins(window, cx);
                 }
             }
@@ -409,7 +410,8 @@ impl Workspace {
                 self.tree().clone().update(cx, |t, cx| t.refresh_pane(&pane, directory.as_ref().map(|d| &*d.0), cx));
             }
             PluginEvent::ProjectViewSelect { plugin_id, view_id, path, focus } => {
-                let pane = (view_id != crate::tree::panes::PROJECT).then(|| (plugin_id.clone(), view_id.clone()));
+                let pane =
+                    (view_id != crate::project::tree::panes::PROJECT).then(|| (plugin_id.clone(), view_id.clone()));
                 self.show_tool(ToolId::Project, cx);
                 let tree = self.tree().clone();
                 tree.update(cx, |t, cx| {

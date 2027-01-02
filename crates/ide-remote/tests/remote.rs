@@ -660,6 +660,57 @@ async fn sftp_stream_failed_upload_leaves_no_truncated_target() {
     assert!(staged_under(&env.server_root).is_empty(), "{:?}", staged_under(&env.server_root));
 }
 
+/// The renames of an upload over an existing file: the old file aside, the new one into place, and only when that
+/// failed, the old one back.
+const NEW_INTO_PLACE: u64 = 2;
+const OLD_BACK: u64 = 3;
+
+/// Uploads over an existing file, as a deployment and as an upload into a folder, while the server refuses
+/// `renames`. Returns the folder that backs the remote one and the error of each.
+async fn upload_with_refused_renames(renames: &[u64]) -> Vec<(Env, std::path::PathBuf, String)> {
+    let mut results = Vec::new();
+    for deployed in [true, false] {
+        let throttle = ide_ssh::testing::SftpThrottle::refusing_renames(renames);
+        let env = env_throttled(|_| Arc::new(|_| (String::new(), 0)), throttle).await;
+        let folder = env.server_root.join("srv/app");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("blob.bin"), b"original-remote").unwrap();
+        let local = env.project.join("blob.bin");
+        std::fs::write(&local, b"replacement").unwrap();
+        let fs = RemoteFs::new(env.session.sftp().await.unwrap());
+        let cancel = CancellationToken::new();
+        let report = if deployed {
+            let mapped = Mapped::new(&env.project);
+            mapped.deployment(&fs, cancel).upload(std::slice::from_ref(&local), &mut no_progress()).await
+        } else {
+            ide_remote::upload::upload_into(&fs, &[local], "/srv/app", true, &cancel, &mut no_progress()).await.unwrap()
+        };
+        assert_eq!((report.files, report.errors.len()), (0, 1), "deployed: {deployed}, {report:?}");
+        results.push((env, folder, format!("{:?}", report.errors[0])));
+    }
+    results
+}
+
+#[tokio::test]
+async fn a_replacement_that_cannot_take_its_name_puts_the_old_remote_file_back() {
+    for (_env, folder, error) in upload_with_refused_renames(&[NEW_INTO_PLACE]).await {
+        assert_eq!(std::fs::read(folder.join("blob.bin")).unwrap(), b"original-remote", "{error}");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "nothing else is left behind");
+        assert!(!error.contains("is preserved at"), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn an_old_remote_file_that_cannot_be_put_back_is_kept_and_named() {
+    for (_env, folder, error) in upload_with_refused_renames(&[NEW_INTO_PLACE, OLD_BACK]).await {
+        let left: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().path()).collect();
+        let [kept] = left.as_slice() else { panic!("only the old file stays: {left:?}") };
+        assert_eq!(std::fs::read(kept).unwrap(), b"original-remote");
+        let name = kept.file_name().unwrap().to_str().unwrap();
+        assert!(error.contains(&format!("the original file is preserved at /srv/app/{name}")), "{error}");
+    }
+}
+
 #[tokio::test]
 async fn sftp_stream_cancel_download_keeps_the_local_file() {
     let throttle = ide_ssh::testing::SftpThrottle::new(IO_DELAY, false);

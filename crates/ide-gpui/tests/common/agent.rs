@@ -4,8 +4,8 @@
 use crate::common::{Rig, rig_prepared};
 use gpui_kit::{App, Context, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, Window, point, px};
 use ide_agent::{AgentEntry, AgentStatus, AgentTask, CustomAgentInput};
-use ide_gpui::agent::AgentPanel;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::ai::agent::AgentPanel;
+use ide_gpui::shell::workspace::ToolId;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};

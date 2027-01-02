@@ -3,12 +3,6 @@
 version = 4
 
 [[package]]
-name = "Inflector"
-version = "0.11.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe438c63458706e03479442743baae6c88256498e6431708f6dfc520a26515d3"
-
-[[package]]
 name = "accesskit"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6267,7 +6261,7 @@ checksum = "3d3067d79b975e8844ca9eb072e16b31c3c1c36928edf9c6789548c524d0d954"
 
 [[package]]
 name = "ide-agent"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -6288,7 +6282,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1 0.10.7",
- "specta",
  "sqlx",
  "tempfile",
  "tokio",
@@ -6300,7 +6293,7 @@ dependencies = [
 
 [[package]]
 name = "ide-ai"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "ide-core",
  "ide-http",
@@ -6308,14 +6301,13 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "specta",
  "tokio",
  "uuid",
 ]
 
 [[package]]
 name = "ide-analysis"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "ast-grep-core",
  "blake3",
@@ -6323,25 +6315,23 @@ dependencies = [
  "ide-language",
  "rayon",
  "serde",
- "specta",
  "tree-sitter",
 ]
 
 [[package]]
 name = "ide-android"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "ide-core",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "which",
 ]
 
 [[package]]
 name = "ide-android-preview"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "dunce",
  "hex",
@@ -6354,7 +6344,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "specta",
  "tempfile",
  "tracing",
  "windows-sys 0.61.2",
@@ -6363,7 +6352,7 @@ dependencies = [
 
 [[package]]
 name = "ide-build"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "chardetng",
@@ -6371,13 +6360,13 @@ dependencies = [
  "dunce",
  "encoding_rs",
  "ide-core",
+ "parking_lot 0.12.5",
  "percent-encoding",
  "rayon",
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "simd_cesu8",
- "specta",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
@@ -6385,8 +6374,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-buildfiles"
+version = "0.5.0"
+dependencies = [
+ "dunce",
+ "ide-build",
+ "ide-core",
+ "ide-language",
+ "ide-run",
+ "ide-ssh",
+ "ide-text",
+ "ide-vfs",
+ "ide-workspace",
+ "parking_lot 0.12.5",
+ "regex",
+ "semver",
+ "serde_json",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
+name = "ide-codegen"
+version = "0.5.0"
+dependencies = [
+ "ide-core",
+ "ide-text",
+ "regex",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "ide-command"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "heck 0.5.0",
  "proc-macro2",
@@ -6397,7 +6421,7 @@ dependencies = [
 
 [[package]]
 name = "ide-core"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -6410,8 +6434,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "specta",
- "specta-typescript",
  "tempfile",
  "thiserror 2.0.21",
  "tokio-util",
@@ -6421,7 +6443,7 @@ dependencies = [
 
 [[package]]
 name = "ide-coverage"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "dunce",
  "ide-core",
@@ -6430,14 +6452,13 @@ dependencies = [
  "quick-xml 0.42.0",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "zip",
 ]
 
 [[package]]
 name = "ide-dap"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "dunce",
@@ -6459,7 +6480,6 @@ dependencies = [
  "portable-pty",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -6472,7 +6492,7 @@ dependencies = [
 
 [[package]]
 name = "ide-db"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "bb8",
@@ -6484,7 +6504,6 @@ dependencies = [
  "ide-http",
  "ide-sdk",
  "ide-ssh",
- "ide-vfs",
  "libc",
  "mongodb",
  "notify",
@@ -6496,7 +6515,6 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "specta",
  "sqlx",
  "tempfile",
  "tiberius",
@@ -6513,22 +6531,34 @@ dependencies = [
 
 [[package]]
 name = "ide-docker"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "dunce",
  "ide-core",
  "ignore",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tracing",
  "which",
 ]
 
 [[package]]
+name = "ide-edit"
+version = "0.5.0"
+dependencies = [
+ "ide-core",
+ "ide-language",
+ "ide-text",
+ "ide-workspace",
+ "regex",
+ "similar",
+ "tree-sitter",
+]
+
+[[package]]
 name = "ide-extension"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -6538,8 +6568,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "specta",
- "specta-typescript",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
@@ -6548,7 +6576,7 @@ dependencies = [
 
 [[package]]
 name = "ide-flutter"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "ide-android",
  "ide-core",
@@ -6559,7 +6587,7 @@ dependencies = [
 
 [[package]]
 name = "ide-formats"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "apollo-compiler",
  "fancy-regex 0.21.0",
@@ -6589,19 +6617,18 @@ dependencies = [
 
 [[package]]
 name = "ide-github"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "ide-core",
  "ide-vcs",
  "serde",
  "serde_json",
- "specta",
  "tracing",
 ]
 
 [[package]]
 name = "ide-gitlab"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "ide-core",
@@ -6638,16 +6665,18 @@ dependencies = [
  "ide-android",
  "ide-android-preview",
  "ide-build",
+ "ide-buildfiles",
+ "ide-codegen",
  "ide-core",
  "ide-coverage",
  "ide-dap",
  "ide-db",
  "ide-docker",
+ "ide-edit",
  "ide-extension",
  "ide-formats",
  "ide-github",
  "ide-gitlab",
- "ide-gpui",
  "ide-host",
  "ide-http",
  "ide-index",
@@ -6683,13 +6712,13 @@ dependencies = [
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
  "objc2-quartz-core 0.3.2",
+ "parking_lot 0.12.5",
  "quick-xml 0.42.0",
  "raw-window-handle",
  "regex",
  "roxmltree 0.21.2",
  "rquickjs",
  "rust-embed",
- "semver",
  "serde",
  "serde_json",
  "similar",
@@ -6709,7 +6738,7 @@ dependencies = [
 
 [[package]]
 name = "ide-heap"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "criterion 0.5.1",
  "ide-core",
@@ -6719,7 +6748,6 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
@@ -6729,7 +6757,7 @@ dependencies = [
 
 [[package]]
 name = "ide-host"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "aho-corasick",
  "base64 0.22.1",
@@ -6806,8 +6834,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "specta",
- "specta-typescript",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -6826,7 +6852,7 @@ dependencies = [
 
 [[package]]
 name = "ide-http"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "bytes",
@@ -6857,7 +6883,6 @@ dependencies = [
  "serde_json",
  "sha1 0.11.0",
  "sha2 0.11.1",
- "specta",
  "tempfile",
  "tokio",
  "tonic",
@@ -6869,7 +6894,7 @@ dependencies = [
 
 [[package]]
 name = "ide-index"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "criterion 0.5.1",
@@ -6888,7 +6913,6 @@ dependencies = [
  "rayon",
  "redb",
  "serde",
- "specta",
  "tempfile",
  "tracing",
  "unicode-segmentation",
@@ -6896,7 +6920,7 @@ dependencies = [
 
 [[package]]
 name = "ide-jdwp"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "futures",
  "ide-jvm-inspect",
@@ -6909,7 +6933,7 @@ dependencies = [
 
 [[package]]
 name = "ide-jsonrpc"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "criterion 0.5.1",
  "encoding_rs",
@@ -6926,7 +6950,7 @@ dependencies = [
 
 [[package]]
 name = "ide-jvm-attach"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "ide-core",
  "libc",
@@ -6936,18 +6960,17 @@ dependencies = [
 
 [[package]]
 name = "ide-jvm-inspect"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "futures",
  "serde",
  "serde_json",
- "specta",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "ide-language"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "codebook-tree-sitter-just",
@@ -6962,7 +6985,6 @@ dependencies = [
  "regex-lite",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
@@ -7023,7 +7045,7 @@ dependencies = [
 
 [[package]]
 name = "ide-lsp"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "criterion 0.5.1",
  "dunce",
@@ -7047,7 +7069,6 @@ dependencies = [
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
@@ -7057,7 +7078,7 @@ dependencies = [
 
 [[package]]
 name = "ide-mcp"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "bytes",
  "dunce",
@@ -7078,7 +7099,7 @@ dependencies = [
 
 [[package]]
 name = "ide-notebook"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "futures",
  "ide-core",
@@ -7091,8 +7112,6 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "specta",
- "specta-typescript",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
@@ -7103,7 +7122,7 @@ dependencies = [
 
 [[package]]
 name = "ide-plugin"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "bytes",
@@ -7116,7 +7135,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tokio",
  "tracing",
@@ -7129,7 +7147,7 @@ dependencies = [
 
 [[package]]
 name = "ide-profiler"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "addr2line 0.27.1",
  "flate2",
@@ -7140,14 +7158,13 @@ dependencies = [
  "object 0.40.0",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tracing",
 ]
 
 [[package]]
 name = "ide-remote"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "dunce",
@@ -7161,7 +7178,6 @@ dependencies = [
  "percent-encoding",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tokio",
  "tracing",
@@ -7194,7 +7210,7 @@ dependencies = [
 
 [[package]]
 name = "ide-run"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "dunce",
@@ -7203,7 +7219,6 @@ dependencies = [
  "ide-core",
  "ide-jvm-attach",
  "ide-language",
- "ide-vfs",
  "ide-workspace",
  "libc",
  "parking_lot 0.12.5",
@@ -7212,7 +7227,6 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
@@ -7224,7 +7238,7 @@ dependencies = [
 
 [[package]]
 name = "ide-scaffold"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "dirs 6.0.0",
@@ -7235,7 +7249,6 @@ dependencies = [
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "tracing",
@@ -7244,7 +7257,7 @@ dependencies = [
 
 [[package]]
 name = "ide-sdk"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -7262,7 +7275,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "specta",
  "tar",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
@@ -7274,7 +7286,7 @@ dependencies = [
 
 [[package]]
 name = "ide-search"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "criterion 0.5.1",
  "dunce",
@@ -7291,27 +7303,25 @@ dependencies = [
  "memchr",
  "parking_lot 0.12.5",
  "serde",
- "specta",
  "tempfile",
  "tracing",
 ]
 
 [[package]]
 name = "ide-spell"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "ide-core",
  "parking_lot 0.12.5",
  "serde",
  "serde_json",
- "specta",
  "spellbook",
  "tracing",
 ]
 
 [[package]]
 name = "ide-ssh"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -7328,7 +7338,6 @@ dependencies = [
  "rustls-platform-verifier",
  "serde",
  "serde_json",
- "specta",
  "suppaftp",
  "tempfile",
  "tokio",
@@ -7340,20 +7349,19 @@ dependencies = [
 
 [[package]]
 name = "ide-streams"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "ide-core",
  "ide-language",
  "ide-syntax",
  "serde",
  "serde_json",
- "specta",
  "tree-sitter",
 ]
 
 [[package]]
 name = "ide-svn"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "dunce",
  "encoding_rs",
@@ -7369,7 +7377,7 @@ dependencies = [
 
 [[package]]
 name = "ide-syntax"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "ide-core",
  "ide-language",
@@ -7377,21 +7385,19 @@ dependencies = [
  "memchr",
  "rayon",
  "serde",
- "specta",
  "tracing",
  "tree-sitter",
 ]
 
 [[package]]
 name = "ide-terminal"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "ide-core",
  "libc",
  "parking_lot 0.12.5",
  "portable-pty",
  "serde",
- "specta",
  "tempfile",
  "tokio",
  "tracing",
@@ -7399,7 +7405,7 @@ dependencies = [
 
 [[package]]
 name = "ide-text"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "criterion 0.5.1",
  "ide-core",
@@ -7407,12 +7413,11 @@ dependencies = [
  "ropey 1.6.1",
  "serde",
  "similar",
- "specta",
 ]
 
 [[package]]
 name = "ide-tools"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -7428,8 +7433,8 @@ dependencies = [
  "parking_lot 0.12.5",
  "serde",
  "serde_json",
+ "sha1 0.10.7",
  "sha2 0.10.9",
- "specta",
  "tar",
  "tempfile",
  "tracing",
@@ -7439,7 +7444,7 @@ dependencies = [
 
 [[package]]
 name = "ide-vcs"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "dunce",
@@ -7454,7 +7459,6 @@ dependencies = [
  "regex-lite",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "tokio",
  "tracing",
@@ -7464,7 +7468,7 @@ dependencies = [
 
 [[package]]
 name = "ide-vfs"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "chardetng",
  "criterion 0.5.1",
@@ -7481,7 +7485,6 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
- "specta",
  "tar",
  "tempfile",
  "tracing",
@@ -7492,14 +7495,13 @@ dependencies = [
 
 [[package]]
 name = "ide-web"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "dirs 6.0.0",
  "ide-core",
  "open",
  "percent-encoding",
  "serde",
- "specta",
  "tempfile",
  "tokio",
  "tracing",
@@ -7508,7 +7510,7 @@ dependencies = [
 
 [[package]]
 name = "ide-workspace"
-version = "0.1.56"
+version = "0.5.0"
 dependencies = [
  "blake3",
  "dunce",
@@ -7525,7 +7527,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "specta",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "toml_edit 0.25.17+spec-1.1.0",
@@ -12698,37 +12699,6 @@ checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "specta"
-version = "2.0.0-rc.25"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38f9a30cbcbb7011f1da7d73483983bf838af123883e45f2b36ed76328df9c50"
-dependencies = [
- "rustc_version",
- "specta-macros",
-]
-
-[[package]]
-name = "specta-macros"
-version = "2.0.0-rc.25"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ce14957ecc2897f1f848b8255b6531d13ddf49cbcf506b7c2c9fb1d005593bb"
-dependencies = [
- "Inflector",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "specta-typescript"
-version = "0.0.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "639404ee95557f2f8b7e4cb773ffefd45304c7ab8ba21ac83b69051595e083c0"
-dependencies = [
- "specta",
 ]
 
 [[package]]

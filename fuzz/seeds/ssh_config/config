@@ -1,0 +1,7 @@
+Host a *.b !c
+  HostName=%h.x
+ User "m e"
+ProxyJump u@j:22,k
+ProxyCommand nc %h %p %r %%
+LocalForward [::1]:80 host:81
+RemoteForward 9 a:1

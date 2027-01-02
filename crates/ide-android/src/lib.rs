@@ -327,7 +327,7 @@ pub fn launch_avd(sdk: Option<&Path>, avd: &str, cold_boot: bool) -> IdeResult<(
 /// What the run device chooser lists: the devices adb knows and the AVDs, each running
 /// AVD carrying its emulator's serial. `avd_error` says why there are no AVDs when the
 /// emulator is missing or fails, which leaves the devices usable.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AndroidRunTargets {
     pub devices: Vec<AndroidDevice>,
@@ -419,7 +419,7 @@ pub fn avds() -> IdeResult<Vec<String>> {
     let Some(emulator) = emulator_executable() else { return Ok(Vec::new()) };
     let mut cmd = Command::new(emulator);
     cmd.arg("-list-avds");
-    let out = process::run(cmd, DEVICES, None)?;
+    let out = process::ADB.run(cmd, DEVICES, None)?;
     if !out.success {
         return Err(IdeError::unavailable(format!("emulator -list-avds failed: {}", out.stderr.trim())));
     }
@@ -432,7 +432,7 @@ pub fn processes(serial: &str) -> IdeResult<Vec<(i32, String)>> {
     let ps = |args: &[&str]| -> IdeResult<Vec<(i32, String)>> {
         let mut cmd = Command::new(&adb);
         cmd.args(["-s", serial, "shell", "ps"]).args(args);
-        let out = process::run(cmd, DEVICES, None)?;
+        let out = process::ADB.run(cmd, DEVICES, None)?;
         if !out.success {
             return Err(IdeError::unavailable(format!("adb shell ps failed: {}", out.stderr.trim())));
         }
@@ -472,7 +472,7 @@ pub fn devices() -> IdeResult<Vec<AndroidDevice>> {
 fn devices_with(adb: &Path) -> IdeResult<Vec<AndroidDevice>> {
     let mut cmd = Command::new(adb);
     cmd.args(["devices", "-l"]);
-    let out = process::run(cmd, DEVICES, None)?;
+    let out = process::ADB.run(cmd, DEVICES, None)?;
     if !out.success {
         let message = out.stderr.trim();
         return Err(IdeError::unavailable(if message.is_empty() {
@@ -489,7 +489,7 @@ pub fn emulator_avd(serial: &str) -> IdeResult<Option<String>> {
     let adb = executable()?;
     let mut cmd = Command::new(adb);
     cmd.args(["-s", serial, "emu", "avd", "name"]);
-    let out = process::run(cmd, DEVICES, None)?;
+    let out = process::ADB.run(cmd, DEVICES, None)?;
     Ok(if out.success { parse_avd_name(&out.stdout) } else { None })
 }
 
@@ -503,7 +503,7 @@ pub fn clear_log(serial: &str, cancel: &CancellationToken) -> IdeResult<()> {
     let adb = executable()?;
     let mut cmd = Command::new(adb);
     cmd.args(["-s", serial, "logcat", "-c"]);
-    let out = process::run(cmd, CLEAR, Some(cancel))?;
+    let out = process::ADB.run(cmd, CLEAR, Some(cancel))?;
     if out.success {
         Ok(())
     } else {
@@ -537,6 +537,7 @@ pub fn logcat(
     }
     let mut parse = |line: &str| Some(parse_line(line));
     let (ok, stderr) = match process::stream_batched(
+        process::ADB,
         command(&adb, serial, Some(if resume { 1 } else { TAIL_LINES })),
         cancel,
         BATCH_IDLE,
@@ -559,6 +560,7 @@ pub fn logcat(
     });
     if unsupported {
         let (ok, stderr) = match process::stream_batched(
+            process::ADB,
             command(&adb, serial, None),
             cancel,
             BATCH_IDLE,

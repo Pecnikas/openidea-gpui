@@ -636,7 +636,7 @@ pub async fn cargo_crate_create(
 
 /// Settings › CMake and the toolbar switcher: every profile, saved ones then presets (with
 /// whether each is enabled), and why the presets file cannot be read, if it cannot.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CMakeProfileList {
     pub profiles: Vec<ide_core::settings::CMakeProfile>,
@@ -743,7 +743,7 @@ pub async fn build_compile_database(
 
 /// One tool of a toolchain as Settings › Toolchains shows it: the executable used (chosen, from the
 /// MinGW directory, else found on `PATH`) and its version, or why it cannot be used.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolCheck {
     pub path: Option<String>,
@@ -2704,9 +2704,9 @@ pub(crate) async fn run_menu_build(
                             Ok(None) => None,
                             Err(err) if err.kind == ide_core::error::ErrorKind::Cancelled => return Err(err),
                             Err(err) => {
-                                tracing::warn!(
-                                    "Incremental Project Structure build failed, falling back to javac: {}",
-                                    err.message
+                                ide_core::warn_with_output!(
+                                    err.message,
+                                    "Incremental Project Structure build failed, falling back to javac"
                                 );
                                 let _ = on_event.send(BuildEvent::Output {
                                     text: format!("Incremental build failed, falling back to javac: {}\n", err.message),

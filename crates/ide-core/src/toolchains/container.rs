@@ -198,10 +198,20 @@ impl ContainerExec {
 
 /// A container name no other build uses: Docker allows `[a-zA-Z0-9][a-zA-Z0-9_.-]*`.
 pub fn unique_name() -> String {
+    format!("openidea-build-{}", unique_suffix())
+}
+
+/// The end of a container name that no other container of this machine has, started by this process or another.
+pub fn unique_suffix() -> String {
     use std::sync::atomic::{AtomicU32, Ordering};
     static COUNT: AtomicU32 = AtomicU32::new(0);
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    format!("openidea-build-{:x}-{}", secs & 0xff_ffff, COUNT.fetch_add(1, Ordering::Relaxed))
+    suffix(secs, std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// The process too: the count starts at 0 in each, and several windows and tests share one Docker.
+fn suffix(secs: u64, process: u32, count: u32) -> String {
+    format!("{:x}-{process}-{count}", secs & 0xff_ffff)
 }
 
 /// `word` for this machine's shell: the docker CLI found outside `PATH` (Docker.app's bundle)
@@ -339,5 +349,11 @@ mod tests {
     #[test]
     fn names_are_unique() {
         assert_ne!(unique_name(), unique_name());
+    }
+
+    #[test]
+    fn two_processes_of_the_same_second_take_different_names() {
+        assert_ne!(suffix(7, 100, 0), suffix(7, 101, 0));
+        assert!(unique_suffix().contains(&format!("-{}-", std::process::id())));
     }
 }
