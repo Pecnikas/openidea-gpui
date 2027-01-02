@@ -25,11 +25,11 @@ use std::time::Duration;
 /// How long a quit or a termination signal waits for the host to stop its children.
 pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(10);
 
-/// The notice when a setting could not be written; `{error}` is the host's message.
-pub(crate) const SETTING_NOT_SAVED: &str = "Cannot save the setting: {error}";
-
 pub const IDENTITY: &str = ide_host::data_dirs::APP_ID;
 const IDENTITY_0_1_0: &str = "ai.l0ng.openidea.gpui";
+
+/// The notice when a setting could not be written; `{error}` is the host's message.
+pub(crate) const SETTING_NOT_SAVED: &str = "Cannot save the setting: {error}";
 
 /// Never the directories of the app this one was forked from.
 #[derive(Clone, Debug)]
@@ -288,6 +288,9 @@ impl ProjectValues {
         }
     }
 }
+
+/// Why a window on another machine refuses files dropped from other applications.
+pub const FILES_HERE: &str = "This window shows a project on another machine and cannot take files of this computer.";
 
 type FileStamp = Option<(std::time::SystemTime, u64)>;
 

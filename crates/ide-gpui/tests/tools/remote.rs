@@ -4,6 +4,7 @@
 
 use crate::common;
 
+use base64::Engine as _;
 use common::Rig;
 use gpui_kit::{
     AnyWindowHandle, App, Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
@@ -52,26 +53,25 @@ struct Machine {
     /// The next connection finds a server started afresh.
     restart: Arc<AtomicBool>,
     down: Arc<AtomicBool>,
-    before_move: BeforeMove,
+    before: Before,
     /// The server's own host.
     host: Arc<Mutex<Option<Arc<Host>>>>,
 }
 
-/// Runs once, when the request to move files reaches the server.
-type BeforeMove = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+/// Runs once, when the command of this name reaches the server.
+type Before = Arc<Mutex<Option<(&'static str, Box<dyn FnOnce() + Send>)>>>;
 
-/// Passes what the window sends on to the server, and calls `before` ahead of a move of files.
-async fn pass_on(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin, before: BeforeMove) {
-    const MOVE: &[u8] = b"refactor_move_files";
+/// Passes what the window sends on to the server, and calls `before` ahead of its command.
+async fn pass_on(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin, before: Before) {
+    /// Longer than any command's name, which may come in two parts.
+    const KEPT: usize = 64;
     let (mut buffer, mut seen) = (vec![0; 65536], Vec::new());
     while let Ok(n @ 1..) = from.read(&mut buffer).await {
-        // A name may come in two parts.
-        seen.drain(..seen.len().saturating_sub(MOVE.len()));
+        seen.drain(..seen.len().saturating_sub(KEPT));
         seen.extend_from_slice(&buffer[..n]);
-        if seen.windows(MOVE.len()).any(|w| w == MOVE)
-            && let Some(before) = before.lock().unwrap().take()
-        {
-            before();
+        let due = before.lock().unwrap().take_if(|(name, _)| seen.windows(name.len()).any(|w| w == name.as_bytes()));
+        if let Some((_, run)) = due {
+            run();
         }
         if to.write_all(&buffer[..n]).await.is_err() {
             return;
@@ -113,8 +113,8 @@ impl Machine {
     fn start(base: &Path) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().unwrap();
         let (connections, restart) = (Arc::<Mutex<Vec<_>>>::default(), Arc::new(AtomicBool::new(false)));
-        let (down, before_move) = (Arc::new(AtomicBool::new(false)), BeforeMove::default());
-        let (moving, current) = (before_move.clone(), Arc::<Mutex<Option<Arc<Host>>>>::default());
+        let (down, before) = (Arc::new(AtomicBool::new(false)), Before::default());
+        let (waiting, current) = (before.clone(), Arc::<Mutex<Option<Arc<Host>>>>::default());
         let serves = current.clone();
         let socket = base.join("server.sock");
         let port = runtime.block_on(async {
@@ -137,7 +137,7 @@ impl Machine {
                     let (r, w) = stream.into_split();
                     let (passed, r_host) = tokio::io::duplex(65536);
                     let serve = rpc::serve(host.clone(), rpc::Dispatcher::standard(), slot, r_host, w);
-                    let pass = pass_on(r, passed, moving.clone());
+                    let pass = pass_on(r, passed, waiting.clone());
                     let serving = tokio::spawn(async move { tokio::join!(serve, pass) });
                     held.lock().unwrap().push(serving.abort_handle());
                 }
@@ -161,7 +161,7 @@ impl Machine {
             })
             .await
         });
-        Self { runtime, port, connections, restart, down, before_move, host: current }
+        Self { runtime, port, connections, restart, down, before, host: current }
     }
 
     fn drop_connections(&self) {
@@ -675,7 +675,8 @@ fn a_file_of_the_other_machine_is_renamed_and_moved_in_the_tree(cx: &mut TestApp
         rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value(answer.to_owned(), window, cx)));
         std::fs::rename(&from, &away).unwrap();
         let (hidden, back) = (away.clone(), from.clone());
-        *machine.before_move.lock().unwrap() = Some(Box::new(move || std::fs::rename(hidden, back).unwrap()));
+        let put_back = Box::new(move || std::fs::rename(hidden, back).unwrap());
+        *machine.before.lock().unwrap() = Some(("refactor_move_files", put_back));
         let button = if rename { "Rename" } else { "Refactor" };
         rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose(button, window, cx)));
         rig.until("the file in its new place", |_| to.is_file() && !from.exists());
@@ -768,6 +769,62 @@ fn the_open_file_of_the_other_machine_goes_along_with_a_message(cx: &mut TestApp
         a.open_file_context(cx)
     });
     assert_eq!(context.map(|c| c.path.to_path_buf()), Some(folder.join("note.txt")));
+    machine.runtime.shutdown_background();
+}
+
+/// The two machines of these tests share a disk, so the picture becomes the other machine's only when the server is
+/// asked for it.
+#[gpui_kit::test]
+fn a_picture_of_the_project_is_attached_as_the_other_machine_has_it(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("logo.png", "here")]);
+    let picture = folder.join("logo.png");
+    let there = picture.clone();
+    let put = Box::new(move || std::fs::write(there, "there").unwrap());
+    *machine.before.lock().unwrap() = Some(("fs_read_image", put));
+    let agent = rig.ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    agent.update(&mut rig.cx, |a, cx| a.attach_paths(vec![picture], cx));
+    let panel = agent.clone();
+    rig.until("the picture", |cx| panel.read_with(cx, |a, _| !a.images.is_empty() || a.error.is_some()));
+    agent.read_with(&rig.cx, |a, _| {
+        assert_eq!(a.error, None);
+        assert_eq!(a.images[0].name.as_deref(), Some("logo.png"));
+        assert_eq!(a.images[0].data, base64::engine::general_purpose::STANDARD.encode("there"));
+    });
+    machine.runtime.shutdown_background();
+}
+
+/// A path dropped from another application names a file of this computer, whatever the other machine has there.
+#[gpui_kit::test]
+fn files_of_this_computer_are_not_taken_for_those_of_the_other_machine(cx: &mut TestAppContext) {
+    use gpui_kit::{ExternalPaths, FileDropEvent};
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let (text, picture) = (rig.dir.path().join("mine.txt"), rig.dir.path().join("mine.png"));
+    std::fs::write(&text, "mine").unwrap();
+    std::fs::write(&picture, "mine").unwrap();
+    let (ws, overlay) = rig.ws.read_with(&rig.cx, |w, _| (rig.ws.clone(), w.overlay().clone()));
+    let refused = |cx: &VisualTestContext| {
+        overlay.read_with(cx, |o, _| o.log().iter().filter(|e| e.text.contains("files of this computer")).count())
+    };
+    for (place, times) in [("empty-editor", 1), ("tree-root", 2)] {
+        rig.until("the place for the drop", |cx| cx.debug_bounds(place).is_some());
+        let position = rig.cx.debug_bounds(place).unwrap().center();
+        rig.cx.simulate_event(FileDropEvent::Entered { position, paths: ExternalPaths(vec![text.clone()].into()) });
+        rig.cx.simulate_event(FileDropEvent::Submit { position });
+        rig.settle(Duration::from_millis(300));
+        assert_eq!(refused(&rig.cx), times, "{place}");
+    }
+    assert!(!folder.join("mine.txt").exists());
+    assert_eq!(ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).tabs().len()), 0);
+
+    // The agent gets the picture itself, and no reference to a file it cannot read.
+    let agent = ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    agent.update(&mut rig.cx, |a, cx| a.attach_files_here(vec![text, picture], cx));
+    agent.read_with(&rig.cx, |a, _| {
+        assert!(a.files.is_empty() && a.error.as_ref().is_some_and(|e| e.contains("files of this computer")));
+        assert_eq!(a.images.iter().map(|i| i.name.as_deref()).collect::<Vec<_>>(), [Some("mine.png")]);
+    });
     machine.runtime.shutdown_background();
 }
 
@@ -1287,6 +1344,15 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
     assert_eq!(offered(&rig.cx), ["Install package requests"]);
     rig.cx.simulate_keystrokes("escape");
 
+    // A picture of the project is attached as it is over there.
+    std::fs::write(here.join("logo.png"), "there").unwrap();
+    let agent = rig.ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    agent.update(&mut rig.cx, |a, cx| a.attach_paths(vec![folder.join("logo.png")], cx));
+    let panel = agent.clone();
+    rig.until("the picture", |cx| panel.read_with(cx, |a, _| !a.images.is_empty() || a.error.is_some()));
+    let attached = agent.read_with(&rig.cx, |a, _| (a.error.clone(), a.images.first().map(|i| i.data.clone())));
+    assert_eq!(attached, (None, Some(base64::engine::general_purpose::STANDARD.encode("there"))));
+
     // A generated request goes to the scratch files over there.
     let ws = rig.ws.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.generate_url_request("http://host.test/a", window, cx)));
@@ -1294,6 +1360,31 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
         let view = ws.read_with(cx, |w, cx| w.active_editor(cx));
         view.is_some_and(|v| v.read_with(cx, |v, cx| v.path.starts_with(home) && v.text(cx).contains("host.test/a")))
     });
+
+    // A Diesel migration is made where the diesel.toml over there says.
+    std::fs::write(here.join("diesel.toml"), "[migrations_directory]\ndir = \"sql\"\n").unwrap();
+    rig.cx.update(|window, cx| {
+        window.dispatch_action(Box::new(ide_gpui::lang::rust::diesel::NewDieselMigration), cx);
+    });
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the question for a name", |cx| {
+        overlay.read_with(cx, |o, _| {
+            o.title() == Some("New Diesel Migration") && o.body().unwrap().contains("/mnt/there/sql")
+        })
+    });
+    rig.cx.simulate_input("add_users");
+    rig.until_clocked("the check of the name", |cx| {
+        overlay.read_with(cx, |o, cx| o.verdict(cx).is_some_and(|(_, allowed)| allowed))
+    });
+    rig.cx.simulate_keystrokes("enter");
+    rig.until("the migration", |cx| {
+        let view = ws.read_with(cx, |w, cx| w.active_editor(cx));
+        view.is_some_and(|v| {
+            v.read_with(cx, |v, _| v.path.starts_with(folder.join("sql")) && v.path.ends_with("up.sql"))
+        })
+    });
+    let made = std::fs::read_dir(here.join("sql")).unwrap().next().unwrap().unwrap().path();
+    assert!(made.to_str().unwrap().ends_with("_add_users") && made.join("down.sql").is_file(), "{made:?}");
 
     // Rename and Move in the Project tree, and Undo of the move.
     let (tree, overlay) = ws.read_with(&rig.cx, |w, _| (w.tree().clone(), w.overlay().clone()));
