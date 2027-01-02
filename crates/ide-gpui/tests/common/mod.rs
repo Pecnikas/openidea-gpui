@@ -211,6 +211,7 @@ pub fn rig_opened(
     keep_git_line_endings();
     ignore_users_git_config();
     stand_in_for_adb();
+    stand_in_for_the_agent_registry();
     cx.executor().allow_parking();
     // Not under a `.tmpXYZ` folder: yaml-language-server's file globs skip dot segments.
     let dir = tempfile::Builder::new().prefix("gpui-test-").tempdir_in(temp_dir()).unwrap();
@@ -263,6 +264,16 @@ pub fn rig_opened(
     let ws = rig.ws.clone();
     rig.until("the project", |cx| ws.read_with(cx, |w, _| w.project().is_some()));
     rig
+}
+
+/// An index of the ACP Registry that offers no agents.
+pub const AGENT_REGISTRY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/acp-registry.json");
+
+/// The page with the agents reads the ACP Registry when it opens: a server that can be down, and whose list changes.
+/// Once per process, as a test may set an index of its own.
+fn stand_in_for_the_agent_registry() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| ide_agent::registry::use_local_index(Some(AGENT_REGISTRY.into())));
 }
 
 /// The Logcat panel asks `adb devices` when it first renders, which starts the machine's adb server: a process that
