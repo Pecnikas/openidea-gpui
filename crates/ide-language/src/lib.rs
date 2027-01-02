@@ -43,8 +43,8 @@ pub use syntax::{
     kotlin_introduce_property, kotlin_literal_type,
 };
 pub use syntax::{
-    AllowSite, Declared, EmbeddedSql, Generic, JetResult, SQL_VALUE, declared_names, has_string_tokens, rust_doc_code,
-    rust_generics, sql_tokens, string_tokens,
+    AllowSite, Declared, EmbeddedSql, Generic, JetResult, Quote, SQL_VALUE, declared_names, has_string_tokens,
+    rust_doc_code, rust_generics, sql_tokens, string_tokens,
 };
 pub use syntax::{
     CSS_CLASS, CSS_ID, CSS_VARIABLE, ClassBases, ConfigurationKey, ExternalFold, ExternalSymbol, ExternalSyntax,
