@@ -241,7 +241,10 @@ impl Store {
             Ok(whole) if whole.version == VERSION => whole,
             _ => {
                 tracing::warn!("unreadable review queue: {}", index.display());
-                let _ = std::fs::rename(&index, self.dir.join("index.json.unread"));
+                let aside = self.dir.join("index.json.unread");
+                if std::fs::rename(&index, &aside).is_ok() {
+                    ide_core::user_file::tell_kept(&index, &aside);
+                }
                 return None;
             }
         };

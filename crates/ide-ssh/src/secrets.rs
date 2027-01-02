@@ -319,6 +319,7 @@ impl SecretFile {
             // Not overwritten either: nothing is saved until it can be moved.
             return Contents::Plaintext(BTreeMap::new(), format!("{}: {e}", self.path.display()));
         }
+        ide_core::user_file::tell_kept(&self.path, &aside);
         Contents::Index(Index { id: new_id(), keys: BTreeSet::new() })
     }
 
