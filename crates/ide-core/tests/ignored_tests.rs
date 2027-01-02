@@ -40,11 +40,12 @@ fn raw_string_left_open(line: &str) -> Option<String> {
     })
 }
 
-/// The lines of a source file, each with the modules written around it in the file: `outer::inner::`.
+/// The lines of a source file without the text of raw strings, each with the modules written around it in the file:
+/// `outer::inner::`.
 fn with_modules(source: &str) -> Vec<(String, &str)> {
     let mut open: Vec<(&str, &str)> = Vec::new();
     let mut lines = Vec::new();
-    // The end of the raw string that a line before this one began: its braces are not the file's.
+    // The end of the raw string that a line before this one began: its braces and tests are not the file's.
     let mut raw: Option<String> = None;
     for line in source.lines() {
         let text = line.trim();
@@ -57,7 +58,6 @@ fn with_modules(source: &str) -> Vec<(String, &str)> {
             raw = raw_string_left_open(rest);
         }
         if in_raw {
-            lines.push((open.iter().map(|(_, name)| format!("{name}::")).collect(), text));
             continue;
         }
         let indent = &line[..line.len() - line.trim_start().len()];
@@ -311,6 +311,8 @@ mod inner {
         @ignore = "slow"]
         fn nested() {
             let program = r#"
+    @ignore]
+    fn of_the_program() {}
     }
 }
 "#;
