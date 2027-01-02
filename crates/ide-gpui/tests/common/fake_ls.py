@@ -16,6 +16,7 @@ import time
 docs = {}
 asked = {}
 published = set()
+loaded = set()
 held_ontype = {}
 log = open(os.environ["FAKE_LS_LOG"], "a", buffering=1) if os.environ.get("FAKE_LS_LOG") else None
 
@@ -265,6 +266,12 @@ def handle(req):
             reply(held[0], held[1])
     elif method == "textDocument/codeAction":
         uri = params["textDocument"]["uri"]
+        if uri.endswith("/loading.fk") and uri not in loaded:
+            # As rust-analyzer: no actions while it loads, and a refresh once it has.
+            loaded.add(uri)
+            reply(req, None)
+            send({"jsonrpc": "2.0", "id": "loaded", "method": "workspace/inlayHint/refresh", "params": None})
+            return
         bad = [d for d in params.get("context", {}).get("diagnostics", []) if d.get("code") == "E0425"]
         if bad:
             name = re.search(r"`(\w+)`", bad[0]["message"]).group(1)

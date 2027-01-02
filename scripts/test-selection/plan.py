@@ -296,15 +296,13 @@ def _select(plan, files, rules, before, after):
 
 
 def outside(path, rules):
-    """The single test targets that a file outside the crates reaches, none for documentation. None when it belongs to a
-    crate, reaches more, or nobody knows."""
-    found = [rule for rule in rules["input"] if matches(path, rule["paths"])]
-    if path.startswith("crates/") or matches(path, rules["everything"]["paths"]) or any("crates" in rule for rule in found):
+    """The single test targets that read a file of the list `nothing`, such as a page of the documentation; none when no
+    test does. None for any other file: that a test reads Cargo.toml does not say that it does nothing else."""
+    if path.startswith("crates/") or not matches(path, rules["nothing"]["paths"]):
         return None
-    tests = sorted({name for rule in found for name in rule["tests"]})
-    if not all(":" in name for name in tests) or not (found or matches(path, rules["nothing"]["paths"])):
-        return None
-    return tests
+    found = [rule for rule in [*rules["input"], rules["everything"]] if matches(path, rule["paths"])]
+    tests = sorted({name for rule in found for name in rule.get("tests", ["all"])})
+    return None if any("crates" in rule for rule in found) or not all(":" in name for name in tests) else tests
 
 
 def _crate_file(plan, crate, inside, path):
@@ -379,8 +377,8 @@ def main():
     parser.add_argument("--json", action="store_true", help="print the plan as JSON")
     parser.add_argument(
         "--outside", action="store_true",
-        help="for what-to-test.sh: reads `<status> TAB <path>` lines and adds a column: the test targets that a file outside"
-        " the crates reaches, - for none, ? for anything else",
+        help="for what-to-test.sh: reads `<status> TAB <path>` lines and adds a column: the single tests that read a file of"
+        " the list `nothing`, - for none, ? for any other file",
     )
     args = parser.parse_args()
     rules = load_rules()
