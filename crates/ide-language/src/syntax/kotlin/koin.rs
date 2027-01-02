@@ -472,6 +472,12 @@ impl<'t> Reader<'t> {
                 blocks.insert(lambda.id(), own);
             }
         }
+        // `KoinApplication(application = { modules(app) }) { … }`
+        if self.starts(call, known) {
+            let own = Context { start: true, module: false, scope: false, ..context.clone() };
+            let given = call.arguments.iter().filter(|(_, n)| n.kind() == "lambda_literal");
+            blocks.extend(given.map(|(_, n)| (n.id(), own.clone())));
+        }
         self.wires(call, context, known, defines);
         if defines {
             self.definition(call, context);

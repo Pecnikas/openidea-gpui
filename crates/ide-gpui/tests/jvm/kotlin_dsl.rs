@@ -237,7 +237,7 @@ fn names_of_other_files_and_smart_casts_have_their_colours(cx: &mut TestAppConte
     });
     for (word, name) in [("PAPER", "constant"), ("LIMIT", "property.package")] {
         let want = of(&mut rig, name);
-        assert_eq!(colour(&rig, &view, "    render(Kind", word), want, "{word}");
+        assert_eq!(colour(&rig, &view, "    render(Kind.PAPER, LIMIT)", word), want, "{word}");
     }
     let cast = view.read_with(&rig.cx, |v, cx| {
         let text = v.text(cx);
@@ -252,21 +252,26 @@ fn names_of_other_files_and_smart_casts_have_their_colours(cx: &mut TestAppConte
 fn a_missing_koin_definition_is_marked_until_it_is_there(cx: &mut TestAppContext) {
     let mut rig = rig_of(cx, "kotlin-koin");
     let view = open(&mut rig, "src/main/kotlin/com/example/library/Modules.kt");
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
     let marks = |v: &DocView, cx: &gpui_kit::App| {
-        let found = v.intel.read(cx).diagnostics_for(&v.path);
+        let found = intel.read(cx).diagnostics_for(&v.path);
         let koin = found.into_iter().filter(|d| d.source.as_deref() == Some("Koin"));
         koin.map(|d| (d.range.start.line, d.message)).collect::<Vec<_>>()
     };
     until(&mut rig, "the icons", &view, |v, _| !v.decor.marks.koin().is_empty());
     assert_eq!(view.read_with(&rig.cx, |v, cx| marks(v, cx)), []);
-    let text = view.read_with(&rig.cx, |v, cx| v.text(cx));
-    let without = text.replace("    singleOf(::SystemClock) { bind<Clock>() }\n", "");
+    let line = "    singleOf(::SystemClock) { bind<Clock>() }\n";
+    let at = view.read_with(&rig.cx, |v, cx| v.text(cx)).find(line).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
-    state.update_in(&mut rig.cx, |s, window, cx| s.set_value(without, window, cx));
+    let edit = |rig: &mut Rig, range: std::ops::Range<usize>, text: &str| {
+        let change = [(range, text.to_owned())];
+        state.update_in(&mut rig.cx, |s, window, cx| s.replace_text_in_ranges(&change, window, cx));
+    };
+    edit(&mut rig, at..at + line.len(), "");
     until(&mut rig, "the warning", &view, |v, cx| !marks(v, cx).is_empty());
-    let at = row(&rig, &view, "MemoryBookStore(get()");
-    assert_eq!(view.read_with(&rig.cx, |v, cx| marks(v, cx)), [(at, "No Koin definition of 'Clock'".to_owned())]);
-    state.update_in(&mut rig.cx, |s, window, cx| s.set_value(text, window, cx));
+    let store = row(&rig, &view, "MemoryBookStore(get()");
+    assert_eq!(view.read_with(&rig.cx, |v, cx| marks(v, cx)), [(store, "No Koin definition of 'Clock'".to_owned())]);
+    edit(&mut rig, at..at, line);
     until(&mut rig, "no warning", &view, |v, cx| marks(v, cx).is_empty());
 }
 

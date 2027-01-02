@@ -170,8 +170,8 @@ fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::V
         ("property.package.mutable", underlined.clone()),
         ("property.mutable", underlined.clone()),
         ("variable.mutable", underlined),
-        ("variable.smartCast", serde_json::json!({ "background_color": hex(cast) })),
-        ("property.smartCast", serde_json::json!({ "color": hex(h(s.property)), "background_color": hex(cast) })),
+        ("variable.smartCast", serde_json::json!({ "background": hex(cast) })),
+        ("property.smartCast", serde_json::json!({ "color": hex(h(s.property)), "background": hex(cast) })),
         ("argument.named", style(h(argument))),
         ("punctuation.lambda", serde_json::json!({ "font_weight": 700 })),
     ]

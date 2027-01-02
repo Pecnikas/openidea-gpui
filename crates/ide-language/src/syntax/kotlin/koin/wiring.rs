@@ -73,7 +73,9 @@ const LISTS: &[&str] = &["listOf", "arrayOf", "setOf", "mutableListOf"];
 impl<'t> Reader<'t> {
     /// Whether the block of a call configures an application.
     pub(super) fn starts(&self, call: &Call<'t>, known: Option<&str>) -> bool {
-        matches!(known, Some("startKoin" | "koinApplication" | "KoinApplication" | "KoinMultiplatformApplication"))
+        const STARTS: &[&str] =
+            &["startKoin", "koinApplication", "koinConfiguration", "KoinApplication", "KoinMultiplatformApplication"];
+        known.is_some_and(|name| STARTS.contains(&name))
             || call.name == "install" && call.arguments.first().is_some_and(|(_, n)| self.of(*n) == "Koin")
     }
 

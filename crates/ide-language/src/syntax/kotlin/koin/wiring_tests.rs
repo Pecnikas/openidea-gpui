@@ -2,7 +2,7 @@ use super::super::KoinUnit;
 use super::*;
 use crate::syntax::Syntax;
 
-const HEAD: &str = "package com.example\n\nimport org.koin.core.component.*\nimport org.koin.core.context.startKoin\nimport org.koin.core.module.Module\nimport org.koin.core.qualifier.named\nimport org.koin.dsl.*\n\n";
+const HEAD: &str = "package com.example\n\nimport org.koin.compose.KoinApplication\nimport org.koin.core.component.*\nimport org.koin.core.context.startKoin\nimport org.koin.core.module.Module\nimport org.koin.core.qualifier.named\nimport org.koin.dsl.*\n\n";
 
 fn unit(code: &str) -> KoinUnit {
     Syntax::new().koin_unit(&format!("{HEAD}{code}\n")).unwrap()
@@ -34,6 +34,7 @@ fn what_may_bring_other_definitions_leaves_it_open() {
         "fun f(more: KoinAppDeclaration) { startKoin { more(this) } }",
         "fun f(more: KoinAppDeclaration) = startKoin(more)",
         "fun f() = startKoin<App>()",
+        "fun f() { KoinApplication(application = { more() }) { Screen() } }",
         "fun f() { getKoin().declare(Api()) }",
         "val m = module { Registry.fill(this) }",
         "val m = module { names.associateWith { single { Api() } } }",

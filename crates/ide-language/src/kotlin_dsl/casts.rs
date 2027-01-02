@@ -4,6 +4,7 @@
 
 use super::scan::Kind;
 use super::{EXTENSIONS, KotlinRole, Reader, WITH_BLOCK};
+use std::collections::HashMap;
 use std::ops::Range;
 
 /// Members and extensions that a value which may be `null` has as well.
@@ -41,10 +42,11 @@ pub(super) fn paint(reader: &mut Reader) {
     }
     found.sort_unstable();
     found.dedup();
+    let known: HashMap<usize, usize> = reader.found.iter().enumerate().map(|(i, (own, _))| (own.start, i)).collect();
     for at in found {
         let range = reader.tokens[at].range.clone();
-        match reader.found.iter_mut().find(|(own, _)| own.start == range.start) {
-            Some((_, role)) if *role == KotlinRole::InstanceProperty => *role = KotlinRole::SmartCastProperty,
+        match known.get(&range.start).map(|i| &mut reader.found[*i].1) {
+            Some(role) if *role == KotlinRole::InstanceProperty => *role = KotlinRole::SmartCastProperty,
             Some(_) => {}
             None => reader.found.push((range, KotlinRole::SmartCast)),
         }

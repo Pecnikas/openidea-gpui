@@ -64,3 +64,19 @@ fn what_needs_no_cast_or_may_not_be_one_is_left_alone() {
         assert_eq!(cast(body), [""; 0], "{body}");
     }
 }
+
+/// It runs on every key typed.
+#[test]
+fn a_long_file_takes_linear_time() {
+    let of = |functions: usize| {
+        let one = "fun f(x: Shape?) {\n    if (x == null) return\n    if (x is Circle) { x.grow(); x.r }\n    when (x) { is Circle -> x.r }\n}\n";
+        let text = one.repeat(functions);
+        let names = KotlinNames::of(&text, [kotlin_declared(TYPES)].iter());
+        let start = std::time::Instant::now();
+        assert!(!kotlin_paints_with(&text, KtorVersion::default(), &names).is_empty());
+        start.elapsed()
+    };
+    of(100);
+    let (short, long) = (of(1_000), of(8_000));
+    assert!(long < short * 40, "{short:?} {long:?}");
+}
