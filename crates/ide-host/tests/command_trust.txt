@@ -390,6 +390,7 @@ fs_delete always
 fs_delete_files always
 fs_delete_with_undo always
 fs_entry_kind always
+fs_file_mode always
 fs_find_package_dir always
 fs_has_trash always
 fs_probe always

@@ -195,7 +195,7 @@ impl DocView {
         }));
     }
 
-    fn recovery_tick(&mut self, cx: &App) -> bool {
+    fn recovery_tick(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(first) = self.rec_first else {
             self.rec_task = None;
             return true;
@@ -207,7 +207,7 @@ impl DocView {
         false
     }
 
-    fn recovery_write(&mut self, cx: &App) {
+    fn recovery_write(&mut self, cx: &mut Context<Self>) {
         self.rec_first = None;
         if self.discarded {
             return;
@@ -216,13 +216,40 @@ impl DocView {
             // A file of another machine is not the one this machine may have at its path.
             let mode = if self.backend.is_remote() { self.mode } else { ide_vfs::file_mode(&self.path) };
             self.recovery.write(&self.path, self.base, self.text(cx), mode);
+            self.ask_mode(cx);
         } else {
             self.recovery.delete(&self.path);
         }
     }
 
+    /// Asks the machine of a remote project for the permissions the file has now: they may have changed since it was
+    /// opened. The text is on disk with the ones known so far, and is written again only with other ones.
+    fn ask_mode(&self, cx: &mut Context<Self>) {
+        if !self.backend.is_remote() {
+            return;
+        }
+        let path = self.path.clone();
+        let asked = self.backend.call(cx, move |host, _| async move { ops::fs::fs_file_mode(&host, path).await });
+        let path = self.path.clone();
+        cx.spawn(async move |this, cx| {
+            // A file that is gone, or a lost connection: the last ones known stay.
+            let Ok(Some(mode)) = asked.await else { return };
+            this.update(cx, |this, cx| {
+                if this.path != path || this.mode == Some(mode) {
+                    return;
+                }
+                this.mode = Some(mode);
+                if this.is_dirty() && !this.discarded {
+                    this.recovery.write(&this.path, this.base, this.text(cx), this.mode);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Quit: writes what still waits for its turn.
-    pub fn recovery_flush(&mut self, cx: &App) {
+    pub fn recovery_flush(&mut self, cx: &mut Context<Self>) {
         if self.rec_first.is_some() {
             self.recovery_write(cx);
         }

@@ -20,6 +20,12 @@ pub async fn fs_entry_kind(host: &Host, path: PathBuf) -> IdeResult<ide_vfs::Ent
     .await
 }
 
+/// The permission bits of `path`, `None` when it is gone or the system has none.
+#[command(trust = always)]
+pub async fn fs_file_mode(host: &Host, path: PathBuf) -> IdeResult<Option<u32>> {
+    host.blocking(move || Ok(ide_vfs::file_mode(&path))).await
+}
+
 /// The folder of the Java package `name` in the first of `roots` (folders or `<archive>!`) that has
 /// it, preferring one that also has the longer package `within`.
 #[command(trust = always)]
@@ -1001,6 +1007,7 @@ ide_command::domain!(
     fs_delete_files,
     fs_delete_with_undo,
     fs_entry_kind,
+    fs_file_mode,
     fs_find_package_dir,
     fs_has_trash,
     fs_read_dir,
