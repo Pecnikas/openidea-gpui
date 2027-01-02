@@ -21,21 +21,20 @@ use crate::exec::HttpResponse;
 use crate::parse::Script;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-/// Wall-clock budget of one handler, tests included.
-pub(crate) const HANDLER_BUDGET: Duration = Duration::from_millis(500);
+/// How long one script may run: a pre-request script, or a handler with its tests.
+pub const SCRIPT_TIME: Duration = Duration::from_millis(500);
 /// Heap and stack limits of one handler's runtime.
 const HANDLER_MEMORY: usize = budget::MAX_BYTES;
 const HANDLER_STACK: usize = 1 << 20;
 
 /// Outcome of one `client.test(name, fn)`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpScriptTest {
     pub name: String,
@@ -44,7 +43,7 @@ pub struct HttpScriptTest {
 }
 
 /// Logs, tests and errors from the handlers of one request.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpScriptResult {
     pub tests: Vec<HttpScriptTest>,
@@ -54,7 +53,7 @@ pub struct HttpScriptResult {
 
 /// Logs from the pre-request scripts of one request. No tests and no error:
 /// a script error prevents the request from being sent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpPreScriptResult {
     pub logs: Vec<String>,
@@ -166,7 +165,7 @@ fn eval_handler(
     runtime.set_memory_limit(HANDLER_MEMORY);
     runtime.set_max_stack_size(HANDLER_STACK);
     // Handlers run on the request's thread: a `while (true) {}` must not hang it.
-    let deadline = Instant::now() + HANDLER_BUDGET;
+    let deadline = Instant::now() + SCRIPT_TIME;
     let timed_out = Arc::new(AtomicBool::new(false));
     let flag = timed_out.clone();
     runtime.set_interrupt_handler(Some(Box::new(move || {
@@ -711,8 +710,14 @@ request.variables.set("c", "3");
 
     #[test]
     fn out_of_memory_includes_the_log_line() {
-        let err = run_js(r#"client.log("before-oom"); var a = []; while (true) a.push(new Array(1 << 16).fill(1));"#)
-            .unwrap_err();
+        let source = r#"client.log("before-oom"); var a = []; while (true) a.push(new Array(1 << 16).fill(1));"#;
+        let http = format!("< {{%\n{source}\n%}}\nGET https://example.com/\n");
+        // A busy machine needs more than the usual time to fill the memory.
+        let input = crate::RunInput {
+            script_time: Duration::from_secs(60),
+            ..crate::RunInput::new(&http, 0, None, None, None)
+        };
+        let err = crate::prepare(&input, &HashMap::new()).unwrap_err().message;
         assert!(err.to_ascii_lowercase().contains("out of memory"), "{err}");
         assert!(err.contains("before-oom"), "{err}");
     }

@@ -9,6 +9,7 @@ use std::sync::{
 };
 
 const SAMPLES: usize = 40;
+const SAMPLE_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
 type Sample = [Option<f64>; 4];
 
 fn bytes(raw: &str) -> Option<f64> {
@@ -171,7 +172,7 @@ impl ServicesPanel {
                 {
                     break;
                 }
-                cx.background_executor().timer(Duration::from_secs(2)).await;
+                cx.background_executor().timer(SAMPLE_EVERY).await;
             }
         }));
     }

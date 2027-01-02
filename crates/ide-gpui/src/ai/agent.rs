@@ -109,7 +109,7 @@ pub enum AgentPanelEvent {
     SignIn { agent: String, name: String, enterprise_host: Option<String> },
 }
 
-/// How a status reads in the task list (`statusLabel`).
+/// How a status reads in the task list.
 pub fn status_label(task: &AgentTask) -> &'static str {
     if task.interrupted.is_some() {
         return "Interrupted";
@@ -274,10 +274,10 @@ pub struct AgentPanel {
     /// New tasks being created: their events can come before the call that shows them returns.
     creating: Creating,
     /// Lets a UI test hold the answer to creating a task.
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub create_gate: Option<futures::channel::oneshot::Receiver<()>>,
     /// Lets a UI test hold a file search response while it edits the composer.
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub file_completion_gate: Option<(futures::channel::oneshot::Sender<()>, futures::channel::oneshot::Receiver<()>)>,
     /// The `/` commands of an agent (and task), read on the first `/`.
     commands: Option<(compose::CommandsKey, Vec<ide_agent::AgentCommand>)>,
@@ -531,9 +531,7 @@ impl AgentPanel {
             completion_seq: 0,
             files_unfound: None,
             creating: Creating::default(),
-            #[cfg(feature = "test-support")]
             create_gate: None,
-            #[cfg(feature = "test-support")]
             file_completion_gate: None,
             commands: None,
             catalog: None,

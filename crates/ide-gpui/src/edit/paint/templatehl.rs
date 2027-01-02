@@ -978,7 +978,8 @@ impl Lexer<'_> {
     /// The target of a request from `start`, a protocol version at its end apart.
     fn request_target(&mut self, start: usize, end: usize) {
         let target = self.text[start..end].trim_end();
-        let version = target.rfind(char::is_whitespace).filter(|i| target[i + 1..].starts_with("HTTP/"));
+        let space = target.char_indices().rfind(|(_, c)| c.is_whitespace());
+        let version = space.filter(|(i, c)| target[i + c.len_utf8()..].starts_with("HTTP/")).map(|(i, _)| i);
         let url_end = version.map_or(end, |i| start + i);
         self.with_variables(start..url_end, "link_uri");
         self.token(url_end..end, "keyword");
@@ -1348,6 +1349,17 @@ mod tests {
             for split in [twig as Split, blade, ejs, t4, hlsl, shaderlab, unity_yaml] {
                 named(split, text);
             }
+        }
+    }
+
+    #[test]
+    fn a_wide_space_in_an_http_request_line() {
+        for space in ['\u{a0}', '\u{3000}'] {
+            let text = format!("GET http://x.y/a{space}HTTP/1.1\n###\nGET http://x.y/b{space}c\n");
+            let tokens = named(http, &text);
+            has(&tokens, "http://x.y/a", "link_uri");
+            has(&tokens, "HTTP/1.1", "keyword");
+            has(&tokens, &format!("http://x.y/b{space}c"), "link_uri");
         }
     }
 

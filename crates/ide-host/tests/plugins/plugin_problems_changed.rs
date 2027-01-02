@@ -132,7 +132,7 @@ async fn problems_changed_paths_require_events_and_advertise_legacy() {
     assert!(!kinds.contains(&EventKind::ProblemsChangedPaths));
 
     // 3. On API 1.26 the path subscription is advertised together with the legacy kind,
-    //    so older frontends keep sending the payload-less event.
+    //    so older clients keep sending the payload-less event.
     let granted = Arc::new(
         PluginHost::new(tmp.path().join("plugins-granted"), Arc::new(|_: Option<&str>, _| {}), limits()).unwrap(),
     );
@@ -191,7 +191,7 @@ async fn problems_changed_paths_deliver_typed_payloads_and_fall_back_to_full() {
     );
     assert_eq!(deliver(&plugins, at()).await, "paths:true:");
 
-    // An older frontend's payload-less event becomes a full refresh for a path subscriber.
+    // An older client's payload-less event becomes a full refresh for a path subscriber.
     plugins.post_events(Some("main"), vec![WorkbenchEvent::ProblemsChanged]);
     assert_eq!(deliver(&plugins, at()).await, "paths:true:");
 

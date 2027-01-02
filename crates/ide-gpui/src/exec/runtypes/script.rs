@@ -450,13 +450,16 @@ pub(super) static PYTEST: Type = Type {
     },
 };
 
+/// Where `node --inspect` listens unless it is told a port.
+pub const NODE_INSPECTOR_PORT: &str = "9229";
+
 /// WebStorm's Attach to Node.js/Chrome: the JavaScript debugger attaches to the inspector of a process started with
-/// `--inspect` (port 9229 by default). Run attaches too: there is nothing to start.
+/// `--inspect`. Run attaches too: there is nothing to start.
 pub(super) static NODE_ATTACH: Type = Type {
     id: "node-attach",
     label: "Attach to Node.js",
     owns_cwd: false,
-    defaults: &[("host", "localhost"), ("port", "9229")],
+    defaults: &[("host", "localhost"), ("port", NODE_INSPECTOR_PORT)],
     fields: &[
         req("host", "Host"),
         req("port", "Port"),
@@ -471,6 +474,6 @@ pub(super) static NODE_ATTACH: Type = Type {
 /// `host:port` of an Attach to Node.js configuration.
 pub fn node_inspector_address(q: &Params) -> String {
     let host = Some(p(q, "host").trim()).filter(|h| !h.is_empty()).unwrap_or("localhost");
-    let port = Some(p(q, "port").trim()).filter(|h| !h.is_empty()).unwrap_or("9229");
+    let port = Some(p(q, "port").trim()).filter(|h| !h.is_empty()).unwrap_or(NODE_INSPECTOR_PORT);
     format!("{host}:{port}")
 }

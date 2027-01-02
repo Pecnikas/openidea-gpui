@@ -2,10 +2,9 @@
 
 use crate::model::branch::HeadChange;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// What an interactive rebase does with one commit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RebaseAction {
     Pick,
@@ -21,7 +20,7 @@ pub enum RebaseAction {
 }
 
 /// One line of an interactive rebase plan.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RebaseEntry {
     pub commit: String,
@@ -32,7 +31,7 @@ pub struct RebaseEntry {
 }
 
 /// `git reset` modes offered by Reset Current Branch to Here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ResetMode {
     Soft,
@@ -41,26 +40,26 @@ pub enum ResetMode {
     Keep,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RewrittenCommit {
     pub head: HeadChange,
     pub commit: String,
 }
 
 /// Branch and tip confirmed in the UI before editing history.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryTip {
     pub branch: Option<String>,
     pub commit: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RebaseState {
     pub original: HistoryTip,
     pub onto: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BranchRebasePlan {
     pub head: HistoryTip,
     pub target: String,
@@ -68,7 +67,7 @@ pub struct BranchRebasePlan {
 }
 
 /// The refs shown before checking out and rebasing a branch onto the current branch.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckoutRebasePlan {
     pub base: HistoryTip,
@@ -77,7 +76,7 @@ pub struct CheckoutRebasePlan {
     pub remote: Option<CheckoutRebaseRemote>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckoutRebaseRemote {
     pub name: String,

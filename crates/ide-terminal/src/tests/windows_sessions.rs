@@ -27,7 +27,7 @@ fn spawn(manager: &TerminalManager, opts: TerminalOptions) -> (TerminalInfo, Rec
     (manager.spawn(opts, "test".into(), sink, on_output, None).unwrap(), rx)
 }
 
-/// Output until `needle`, answering ConPTY's start-up queries as xterm.js does: it
+/// Output until `needle`, answering ConPTY's start-up queries as a terminal does: it
 /// waits up to a second for the cursor position and the device attributes.
 fn read_until(
     manager: &TerminalManager,

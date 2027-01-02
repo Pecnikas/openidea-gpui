@@ -8,7 +8,7 @@ use ide_core::settings::BackgroundImageSettings;
 use std::path::PathBuf;
 
 /// The layer over the workbench that shows the background image, or `None` when none is set. It takes no
-/// mouse events, and popups and dialogs paint above it (`--z-background-image` of the web). `viewport` is the
+/// mouse events, and popups and dialogs paint above it. `viewport` is the
 /// window's size, which the copies of the image are laid out in.
 pub fn background(bg: &BackgroundImageSettings, viewport: Size<Pixels>) -> Option<Div> {
     if bg.path.is_empty() || bg.opacity == 0 {
@@ -137,8 +137,7 @@ pub fn island_outline(p: &Palette) -> Option<Div> {
     })
 }
 
-/// The title bar's background: the frame grey with the project colour washing in from the left, as the web's
-/// project gradient (`Workbench.module.css` `.framed`), or over its whole width; plain grey when the option is off or there is no project.
+/// The title bar's background: the frame grey with the project colour washing in from the left, or over its whole width; plain grey when the option is off or there is no project.
 pub fn title_background(setting: &Setting, project: Option<&str>, p: &Palette) -> Background {
     match project.filter(|_| setting.project_colors) {
         Some(name) => {
@@ -232,7 +231,9 @@ impl Render for Splash {
             .rounded(metrics_radius())
             .text_color(p.fg_strong)
             .child(crate::shell::titlebar::avatar("OpenIDEA", px(56.), cx).text_size(px(22.)))
-            .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child("OpenIDEA GPUI"))
+            .child(
+                div().text_size(theme::metrics::fs_headline()).font_weight(FontWeight::SEMIBOLD).child("OpenIDEA GPUI"),
+            )
             .child(
                 div()
                     .text_size(theme::metrics::fs_small())

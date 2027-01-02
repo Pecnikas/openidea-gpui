@@ -102,7 +102,7 @@ impl Debugger {
     }
 
     /// A Kotlin session stopped at `path:line` whose stop read `list`, for tests without a Kotlin adapter.
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn stand_in_coroutines_for_test(
         &mut self,
         path: std::path::PathBuf,

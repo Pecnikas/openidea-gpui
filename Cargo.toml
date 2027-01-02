@@ -5,7 +5,8 @@ members = ["crates/*"]
 exclude = ["fuzz", "sdk", "plugins", "vendor"]
 
 [workspace.package]
-version = "0.1.56"
+# The version of the app and of everything it ships. Releases take it from here (release.yml, packaging/).
+version = "0.5.0"
 edition = "2024"
 rust-version = "1.96"
 license = "Apache-2.0"
@@ -16,6 +17,7 @@ authors = ["OpenIDEA contributors"]
 ide-core = { path = "crates/ide-core" }
 ide-vfs = { path = "crates/ide-vfs" }
 ide-text = { path = "crates/ide-text" }
+ide-codegen = { path = "crates/ide-codegen" }
 ide-buildfiles = { path = "crates/ide-buildfiles" }
 ide-edit = { path = "crates/ide-edit" }
 ide-language = { path = "crates/ide-language" }
@@ -68,8 +70,6 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 toml = "0.9"
 toml_edit = "0.25"
-specta = { version = "=2.0.0-rc.25", features = ["derive"] }
-specta-typescript = "0.0.12"
 
 # async & concurrency
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "fs"] }

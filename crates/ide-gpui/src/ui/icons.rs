@@ -87,7 +87,7 @@ pub const GUTTER_RECURSIVE: &str = "ui-icons/expui/gutter/recursiveMethod.svg";
 /// A call of a Kotlin suspend function.
 pub const GUTTER_SUSPEND: &str = "ui-icons/openidea/gutter/suspendCall.svg";
 pub const GUTTER_OVERRIDING: &str = "ui-icons/expui/gutter/overridingMethod.svg";
-/// The web's `gutter-navigate`: a Python declaration's stub, or a stub's implementation.
+/// A Python declaration's stub, or a stub's implementation.
 pub const GUTTER_STUB: &str = "ui-icons/expui/general/autoscrollToSource.svg";
 /// A Spring request mapping.
 pub const GUTTER_ENDPOINT: &str = "ui-icons/openidea/gutter/endpoint.svg";
@@ -196,7 +196,7 @@ pub fn icon(name: &str, size: Pixels, cx: &App) -> AnyElement {
     icon_tinted(name, size, None, cx)
 }
 
-/// The icon name for a file: exact name, name pattern, two-part extension, extension (`fileIconName` of the web version).
+/// The icon name for a file: exact name, name pattern, two-part extension, extension.
 pub fn file_icon_name(file_name: &str) -> &'static str {
     let lower = file_name.to_lowercase();
     let find = |t: &'static [(&'static str, &'static str)], k: &str| {

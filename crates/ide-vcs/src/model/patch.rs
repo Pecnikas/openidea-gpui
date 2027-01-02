@@ -2,10 +2,9 @@
 
 use crate::model::status::{ChangeKind, ChangedFile};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// A change list on the shelf.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShelvedChangeList {
     /// Folder name under the shelf directory.
@@ -22,7 +21,7 @@ pub struct ShelvedChangeList {
 }
 
 /// One file of a patch (Apply Patch preview).
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchFile {
     /// Path relative to the repository root (after the change).
@@ -41,7 +40,7 @@ pub struct PatchFile {
     pub exists: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchFileDiff {
     pub path: ide_core::IpcPath,
@@ -49,7 +48,7 @@ pub struct PatchFileDiff {
     pub content: PatchDiffContent,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PatchDiffContent {
     Text { before: Option<String>, after: Option<String> },
@@ -58,7 +57,7 @@ pub enum PatchDiffContent {
     Binary,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApplyOutcome {
     /// Repository-relative paths changed without conflicts.

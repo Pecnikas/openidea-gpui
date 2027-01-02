@@ -3,7 +3,7 @@
 //! aware of string literals, quoted identifiers, comments and PostgreSQL dollar
 //! quoting.
 //! MySQL strings take backslash escapes (no `NO_BACKSLASH_ESCAPES`) and double
-//! quotes (no `ANSI_QUOTES`), its defaults; the console's lexer.ts reads them alike.
+//! quotes (no `ANSI_QUOTES`), its defaults.
 //! Routine and trigger bodies, the mysql client's `DELIMITER` and SQL Server's
 //! `GO` end statements where each dialect's own client ends them.
 //! Offsets are UTF-16 code units, like everything on the IPC boundary.
@@ -25,14 +25,13 @@ use scan::{
     scan_word_end_until, skip_chars, skip_ws, starts_line, utf16_to, word_at,
 };
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use statement::{StmtTracker, Unit, block_keyword, body_of, plsql_unit, scripting_body};
 
 fn cancelled(cancel: Option<&CancellationToken>) -> IdeResult<()> {
     if cancel.is_some_and(CancellationToken::is_cancelled) { Err(IdeError::cancelled()) } else { Ok(()) }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SqlStatement {
     /// UTF-16 offsets of the statement text (whitespace trimmed, `;` excluded except

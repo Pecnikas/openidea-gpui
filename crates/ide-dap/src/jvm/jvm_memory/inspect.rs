@@ -10,10 +10,9 @@ use ide_jvm_inspect::{
     MAX_REFERRERS, ObjectId, VmTarget,
 };
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JvmObjectRef {
     /// The `generation` of the [`JvmInstancesResult`] the object came from.
@@ -21,7 +20,7 @@ pub struct JvmObjectRef {
     pub id: ObjectId,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum JvmInspectUnavailable {
     /// The session has no inspector: not a JVM session, not ready yet, or turned off.
@@ -41,7 +40,7 @@ pub enum JvmInspectUnavailable {
     BackendClosed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum JvmInstancesResult {
     Ready {
@@ -56,14 +55,14 @@ pub enum JvmInstancesResult {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum JvmFieldsResult {
     Ready { fields: Vec<JvmField> },
     Unavailable { reason: JvmInspectUnavailable },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum JvmReferrersResult {
     Ready { referrers: Vec<JvmReferrer>, truncated: bool },

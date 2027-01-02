@@ -33,7 +33,6 @@ pub use files::{PRIVATE_FILE, PUBLIC_FILE, environment_file, environment_file_fo
 use ide_core::{IdeResult, IpcPath};
 pub use resolver::Resolver;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -58,7 +57,7 @@ pub struct EnvSearch<'a> {
 
 /// One directory along a request file's ancestor chain that holds `http-client.env.json`
 /// and/or `http-client.private.env.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpEnvironmentSource {
     /// Directory containing this source's environment file(s).

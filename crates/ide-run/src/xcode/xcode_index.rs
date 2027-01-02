@@ -4,7 +4,6 @@ use ide_core::cli_process::{CliTool, Decoding};
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -61,7 +60,7 @@ fn step_target(line: &str) -> Option<&str> {
 }
 
 /// What the background build for code insight did.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum XcodeIndexBuild {
     /// Nothing to do: no xcode-build-server config, or DerivedData already has a build log.
