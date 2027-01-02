@@ -197,7 +197,7 @@ pub async fn db_test(
 }
 
 /// What [`db_check_source`] saved.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbSavedSource {
     pub sources: Vec<DataSource>,
