@@ -85,9 +85,7 @@ fn projects_of(configs: &[RunConfig]) -> Vec<Project> {
         .filter_map(|c| {
             let file = c.extras.params.get("project")?.clone();
             let path = Path::new(&file);
-            let project = path
-                .extension()
-                .is_some_and(|e| ["csproj", "fsproj", "vbproj"].iter().any(|p| e.eq_ignore_ascii_case(p)));
+            let project = super::dotnetcmds::is_project(path);
             let name = path.file_stem()?.to_string_lossy().into_owned();
             (project && seen.insert(file.clone())).then(|| Project {
                 name,
