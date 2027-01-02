@@ -5,9 +5,9 @@
 use crate::app::locale::{message, messages};
 use crate::backend::{Backend, BackendEvent};
 use crate::code::analysis::CHECK_DELAY;
+use crate::code::edits::{Carried, EditActions, stamp};
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::{Carried, stamp};
-use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent};
 use ide_formats::ci::{self, Fix, Problem, github};
@@ -112,7 +112,7 @@ pub struct Fixes {
     pub path: PathBuf,
 }
 
-impl CodeActionProvider for Fixes {
+impl EditActions for Fixes {
     fn id(&self) -> SharedString {
         "ci-name-fixes".into()
     }
@@ -145,18 +145,6 @@ impl CodeActionProvider for Fixes {
             };
             Ok(checked.fixes(&text, range, |p| on.contains(&p)).into_iter().map(action).collect())
         })
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        crate::lang::py::pyintent::perform(state, action, window, cx);
-        Task::ready(Ok(()))
     }
 }
 
