@@ -243,6 +243,7 @@ pub fn rig_opened(
     }
     prepare(&project);
     let base = dir.path().to_path_buf();
+    no_schema_catalog(&Dirs::under(&base).data);
     if decided {
         ide_gpui::shell::entry::trust::record_restricted(&Dirs::under(&base).data, &project);
     }
@@ -264,6 +265,55 @@ pub fn rig_opened(
     let ws = rig.ws.clone();
     rig.until("the project", |cx| ws.read_with(cx, |w, _| w.project().is_some()));
     rig
+}
+
+/// The list of SchemaStore, which every JSON, YAML and TOML file asks for, without an entry: the tests need none, and
+/// theirs would depend on a server.
+fn no_schema_catalog(data: &Path) {
+    const CATALOG: &str = "https://www.schemastore.org/api/json/catalog.json";
+    let copy = ide_host::formats::copy_of(&data.join("cache/json-schemas"), CATALOG);
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::write(copy, r#"{ "schemas": [] }"#).unwrap();
+}
+
+/// For a test that presses everything there is: this process and what it starts reach no server, and the agents and
+/// `gh` of the person who runs the tests, signed in as they are, stay out of it. Once per process, before the first
+/// window.
+pub fn keep_to_this_machine() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        std::fs::create_dir_all(root).unwrap();
+        let dir = root.join("not-signed-in");
+        if !dir.is_dir() {
+            let build = tempfile::Builder::new().prefix("not-signed-in-build-").tempdir_in(root).unwrap().keep();
+            for name in ["claude", "codex", "copilot", "dsh", "gemini", "gh"] {
+                let script = build.join(name);
+                std::fs::write(&script, "#!/usr/bin/env python3\nimport sys\n\nsys.exit('not signed in')\n").unwrap();
+                make_executable(&script);
+                python_program(&script, &build, name);
+            }
+            // Another test process may have put it there first.
+            if std::fs::rename(&build, &dir).is_err() {
+                std::fs::remove_dir_all(&build).ok();
+                assert!(dir.is_dir(), "the stand-ins were not moved to {}", dir.display());
+            }
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&path))).unwrap();
+        // SAFETY: before the first window of the process opens and any program is looked up.
+        unsafe {
+            std::env::set_var("PATH", path);
+            std::env::remove_var("OPENIDEA_GH");
+            for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
+                // Nothing listens on the discard port.
+                std::env::set_var(name, "http://127.0.0.1:9");
+                std::env::set_var(name.to_lowercase(), "http://127.0.0.1:9");
+            }
+            std::env::set_var("NO_PROXY", "localhost,127.0.0.1,::1");
+            std::env::set_var("no_proxy", "localhost,127.0.0.1,::1");
+        }
+    });
 }
 
 /// An index of the ACP Registry that offers no agents.
