@@ -1,7 +1,7 @@
 //! The SQL inside a file's strings as texts of their own, for completion and the check of its names. What is SQL is
 //! decided by [`string_injections`]: a language that names its strings there has the rest for free.
 
-use crate::syntax::langcomment::{string_injections, takes_language_comments};
+use crate::syntax::langcomment::{Host, Quote, string_injections, takes_language_comments};
 use crate::syntax::{LanguageId, Syntax};
 use std::ops::Range;
 
@@ -14,24 +14,50 @@ pub struct EmbeddedSql {
     pub text: String,
     /// Something is joined before or after it, so it may be a part of a statement.
     pub open: bool,
-    /// The quote that cannot stand in the string as it is, and whether `\` escapes it.
-    pub quote: Option<(char, bool)>,
-    /// Where each piece of `text` is in the file, by bytes, in order.
-    pieces: Vec<(usize, Range<usize>)>,
+    /// In order.
+    pieces: Vec<Piece>,
+}
+
+/// A part of a text that stands in the file as it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Piece {
+    /// Where it begins in [`EmbeddedSql::text`].
+    own: usize,
+    /// Its bytes in the file.
+    file: Range<usize>,
+    /// Of the string it is in: each of several joined ones has its own.
+    quote: Option<Quote>,
 }
 
 impl EmbeddedSql {
+    /// The piece with the byte `at` of the file. Between two that touch, the caret is at the end of the first.
+    fn piece(&self, at: usize) -> Option<&Piece> {
+        self.pieces.iter().find(|p| p.file.start <= at && at <= p.file.end)
+    }
+
     /// The place in `text` of the byte `at` of the file.
     pub fn offset(&self, at: usize) -> Option<usize> {
-        // Between two pieces that touch, the caret is at the end of the first.
-        self.pieces.iter().find(|(_, r)| r.start <= at && at <= r.end).map(|(own, r)| own + at - r.start)
+        self.piece(at).map(|p| p.own + at - p.file.start)
+    }
+
+    /// The bytes of the file from the place `own` of `text` to the byte `at`; none when a quote, an escape or a value is
+    /// between them.
+    pub fn up_to(&self, own: usize, at: usize) -> Option<Range<usize>> {
+        let piece = self.piece(at)?;
+        let start = piece.file.start + own.checked_sub(piece.own)?;
+        (start <= at).then_some(start..at)
+    }
+
+    /// What has to be escaped in the string at the byte `at` of the file.
+    pub fn quote(&self, at: usize) -> Option<Quote> {
+        self.piece(at)?.quote
     }
 
     /// The bytes of the file that `range` of `text` is; none when it is not in one piece.
     pub fn in_file(&self, range: Range<usize>) -> Option<Range<usize>> {
-        let (own, piece) = self.pieces.iter().rfind(|(own, _)| *own <= range.start)?;
-        let (start, end) = (piece.start + range.start - own, piece.start + range.end - own);
-        (end <= piece.end).then_some(start..end)
+        let piece = self.pieces.iter().rfind(|p| p.own <= range.start)?;
+        let (start, end) = (piece.file.start + range.start - piece.own, piece.file.start + range.end - piece.own);
+        (end <= piece.file.end).then_some(start..end)
     }
 }
 
@@ -92,57 +118,56 @@ fn joined(text: &str, whole: &Range<usize>) -> bool {
     before.ends_with('+') || before.ends_with("+=") || after.starts_with('+')
 }
 
-fn quote(text: &str, start: usize) -> Option<(char, bool)> {
-    let before = &text[..start];
-    let quote = before.chars().next_back().filter(|c| matches!(c, '"' | '\'' | '`'))?;
-    let rest = &before[..before.len() - 1];
-    let raw = quote == '`' || rest.ends_with(['#', 'r', 'R', '@']);
-    // Three quotes let one stand.
-    (!rest.ends_with([quote; 2])).then_some((quote, !raw))
-}
-
 impl Syntax {
     /// The SQL texts in the strings of a file, in order.
     pub fn embedded_sql(&self, language: &LanguageId, text: &str) -> Vec<EmbeddedSql> {
         if !takes_language_comments(language.as_str()) {
             return Vec::new();
         }
-        let read = |p: crate::syntax::ParsedTree<'_>| string_injections(p.grammar, p.tree.root_node(), text);
-        let mut found = self.with_parsed(language, text, &|| false, read).unwrap_or_default();
-        found.retain(|(name, ranges)| name == "sql" && !ranges.is_empty());
-        found.sort_by_key(|(_, ranges)| ranges[0].start);
+        let read = |p: crate::syntax::ParsedTree<'_>| {
+            let (root, host) = (p.tree.root_node(), Host::of(p.grammar));
+            let quoted = |range: Range<usize>| {
+                let quote = host.and_then(|h| h.quote_at(root, range.start, text));
+                (range, quote)
+            };
+            let sql = string_injections(p.grammar, root, text).into_iter().filter(|(name, _)| name == "sql");
+            sql.map(|(_, ranges)| ranges.into_iter().map(quoted).collect()).collect()
+        };
+        let mut found: Vec<Vec<(Range<usize>, Option<Quote>)>> =
+            self.with_parsed(language, text, &|| false, read).unwrap_or_default();
+        found.retain(|ranges| !ranges.is_empty());
+        found.sort_by_key(|ranges| ranges[0].0.start);
 
         let mut out: Vec<EmbeddedSql> = Vec::new();
-        for (_, ranges) in found {
-            let begin = ranges[0].start;
+        for ranges in found {
+            let begin = ranges[0].0.start;
             // The colours of one string come in parts where only `\n` keeps two words apart.
             let last = out.last_mut().filter(|sql| {
-                let end = sql.pieces.last().map_or(0, |(_, r)| r.end);
+                let end = sql.pieces.last().map_or(0, |p| p.file.end);
                 end < begin && text[end..begin].contains('\\') && matches!(joint(&text[end..begin]), Joint::Space)
             });
             let sql = match last {
                 Some(sql) => sql,
                 None => {
-                    let quote = quote(text, begin);
-                    out.push(EmbeddedSql { text: String::new(), open: false, quote, pieces: Vec::new() });
+                    out.push(EmbeddedSql { text: String::new(), open: false, pieces: Vec::new() });
                     out.last_mut().expect("just added")
                 }
             };
-            for range in ranges {
-                if let Some((_, before)) = sql.pieces.last() {
-                    match joint(text.get(before.end..range.start).unwrap_or_default()) {
+            for (range, quote) in ranges {
+                if let Some(before) = sql.pieces.last() {
+                    match joint(text.get(before.file.end..range.start).unwrap_or_default()) {
                         Joint::None => {}
                         Joint::Space => sql.text.push(' '),
                         Joint::Quote => sql.text.push('"'),
                         Joint::Value => sql.text.push(VALUE),
                     }
                 }
-                sql.pieces.push((sql.text.len(), range.clone()));
+                sql.pieces.push(Piece { own: sql.text.len(), file: range.clone(), quote });
                 sql.text.push_str(&text[range]);
             }
         }
         for sql in &mut out {
-            let whole = sql.pieces[0].1.start..sql.pieces[sql.pieces.len() - 1].1.end;
+            let whole = sql.pieces[0].file.start..sql.pieces[sql.pieces.len() - 1].file.end;
             sql.open = joined(text, &whole);
         }
         out
@@ -191,7 +216,35 @@ mod tests {
         assert_eq!(sql.offset(file + 2), Some(own + 2));
         assert_eq!(sql.offset(text.find("+ x").unwrap() + 2), None);
         assert_eq!(sql.in_file(0..own + 4), None);
-        assert_eq!(sql.quote, Some(('"', true)));
+        assert_eq!(sql.up_to(own, file + 4), Some(file..file + 4));
+        assert_eq!(sql.up_to(0, file + 4), None);
+    }
+
+    /// The quote of each string that the first SQL of `text` is read from, and whether it is escaped there.
+    fn quotes(language: &str, text: &str) -> Vec<Option<(char, bool)>> {
+        let sql = &read(language, text)[0];
+        sql.pieces.iter().map(|p| sql.quote(p.file.start).map(|q| (q.mark, q.escapes))).collect()
+    }
+
+    #[test]
+    fn each_joined_string_has_its_own_quote() {
+        let go = |value: &str| quotes("go", &format!("package a\n\nconst q = {value}\n"));
+        let (plain, raw) = (Some(('"', true)), Some(('`', false)));
+        assert_eq!(go(r#"`SELECT id ` + "FROM book""#), [raw, plain]);
+        assert_eq!(go(r#"`SELECT id ` + "\nFROM book""#), [raw, plain]);
+        assert_eq!(go(r#""SELECT id\nFROM " + `book`"#), [plain, plain, raw]);
+        let python = "# language=SQL\nq = (r'SELECT id ' + \"FROM book \" + \"\"\"WHERE id = 1\"\"\")\n";
+        assert_eq!(quotes("python", python), [Some(('\'', false)), plain, None]);
+        let script = "// language=SQL\nconst q = `SELECT id ` + 'FROM book'\n";
+        assert_eq!(quotes("javascript", script), [Some(('`', true)), Some(('\'', true))]);
+    }
+
+    #[test]
+    fn a_caret_before_the_next_string_stays_in_its_own() {
+        let text = "package a\n\nconst q = \"SELECT id FROM \" + \"book\"\n";
+        let sql = &read("go", text)[0];
+        let at = text.find("\" + ").unwrap();
+        assert_eq!(sql.up_to(sql.offset(at).unwrap(), at), Some(at..at));
     }
 
     #[test]
@@ -224,9 +277,10 @@ mod tests {
     fn other_languages_name_theirs_with_a_comment() {
         let kotlin = "// language=SQL\nval q = \"\"\"SELECT id FROM $table WHERE \"a\" = 1\"\"\"\n";
         let sql = &read("kotlin", kotlin)[0];
-        assert_eq!((sql.text.as_str(), sql.quote), ("SELECT id FROM \u{FFFC} WHERE \"a\" = 1", None));
-        let rust = "// language=SQL\nconst Q: &str = r\"SELECT 1\";\n";
-        assert_eq!(read("rust", rust)[0].quote, Some(('"', false)));
+        assert_eq!(sql.text, "SELECT id FROM \u{FFFC} WHERE \"a\" = 1");
+        assert_eq!(quotes("kotlin", kotlin), [None, None]);
+        assert_eq!(quotes("rust", "// language=SQL\nconst Q: &str = r\"SELECT 1\";\n"), [Some(('"', false))]);
+        assert_eq!(quotes("rust", "// language=SQL\nconst Q: &str = r#\"SELECT 1\"#;\n"), [None]);
         assert!(read("css", "a {}").is_empty());
         assert!(read("go", "package a\n\nconst a = \"plain\"\n").is_empty());
     }
