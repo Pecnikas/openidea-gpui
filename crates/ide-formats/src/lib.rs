@@ -582,10 +582,14 @@ pub fn fixes(file: File<'_>, context: &Context<'_>) -> Vec<Fix> {
 
 /// The place `span` of the project's file `path`, which [`Project`] names.
 fn target_in(file: File<'_>, project: &Project<'_>, path: &str, span: Span) -> Target {
-    let root = file.path.ancestors().nth(Path::new(project.path).components().count()).unwrap_or(Path::new(""));
     // The text only serves to find the line.
     let text = if span.end == 0 { None } else { project.files.read(path) };
-    Target { file: Some((root.join(path), text.unwrap_or_default())), span }
+    Target { file: Some((absolute(file, project, path), text.unwrap_or_default().into())), span }
+}
+
+fn absolute(file: File<'_>, project: &Project<'_>, path: &str) -> PathBuf {
+    let root = file.path.ancestors().nth(Path::new(project.path).components().count()).unwrap_or(Path::new(""));
+    root.join(path)
 }
 
 /// Runs `ask` on the document of a Compose file.

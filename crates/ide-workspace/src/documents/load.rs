@@ -137,6 +137,34 @@ impl Documents {
         self.editorconfig.resolve(&absolute(path))
     }
 
+    /// The whole lines in the first `max_bytes` of a file, decoded as opening it would, and whether there is more of it.
+    /// `None`: it is binary. For files too long to be held whole.
+    pub fn load_first_lines(&self, path: &Path, max_bytes: u64) -> IdeResult<Option<(String, bool)>> {
+        use std::io::Read;
+        let file = std::fs::File::open(path)?;
+        let more = file.metadata()?.len() > max_bytes;
+        let mut bytes = Vec::new();
+        file.take(max_bytes).read_to_end(&mut bytes)?;
+        if ide_vfs::looks_binary(&bytes) {
+            return Ok(None);
+        }
+        // Not within a character, which would tell another encoding.
+        let whole = |end: Option<usize>| end.map_or(0, |i| i + 1);
+        if more {
+            let end = whole(bytes.iter().rposition(|b| *b == b'\n'));
+            // The other half of a line break in little-endian UTF-16.
+            bytes.truncate(end + usize::from(end > 0 && bytes.get(end) == Some(&0)));
+        }
+        let encoding = self.detect_encoding(path, &bytes);
+        let mut text = encoding.decode_with_bom_removal(&bytes).0.into_owned();
+        drop(bytes);
+        if more {
+            // In UTF-16 that byte is half a character, perhaps of another one.
+            text.truncate(whole(text.rfind('\n')));
+        }
+        Ok(Some((text, more)))
+    }
+
     /// Fallback encoding for closed-file search; ASCII relabelling does not affect its text.
     pub fn configured_encoding_for(&self, path: &Path) -> Option<String> {
         let defaults = self.file_defaults();
