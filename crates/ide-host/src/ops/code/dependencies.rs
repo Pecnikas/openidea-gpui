@@ -179,7 +179,7 @@ impl DependencyVersionSource for MavenCentralVersions {
 
 /// Every version of a Gradle plugin, by its marker artifact, in the repositories the build takes plugins from.
 struct GradlePlugins {
-    repositories: Vec<String>,
+    repositories: Vec<gradle::Repository>,
 }
 
 impl GradlePlugins {
@@ -190,28 +190,33 @@ impl GradlePlugins {
         let settings = settings.find_map(|file| std::fs::read_to_string(file).ok()).unwrap_or_default();
         Self { repositories: gradle::plugin_repositories(&settings) }
     }
-}
 
-impl DependencyVersionSource for GradlePlugins {
-    fn id(&self) -> &'static str {
-        "gradle-plugins"
+    /// The addresses of those the build takes the plugin with this marker from.
+    fn asked(&self, marker: &str) -> Vec<&str> {
+        let (group, artifact) = marker.split_once(':').unwrap_or((marker, ""));
+        let mut addresses: Vec<&str> = Vec::new();
+        for repository in self.repositories.iter().filter(|r| r.takes(group, artifact)) {
+            if !addresses.contains(&repository.address.as_str()) {
+                addresses.push(&repository.address);
+            }
+        }
+        addresses
     }
 
-    fn cache_key(&self, marker: &str) -> Option<String> {
-        Some(hashed_key(self.id(), &format!("{}\u{1}{marker}", self.repositories.join("\u{1}"))))
-    }
-
-    fn fetch(&self, marker: &str, cancel: &CancellationToken) -> IdeResult<Vec<String>> {
+    fn versions(
+        &self,
+        marker: &str,
+        cancel: &CancellationToken,
+        get: impl Fn(&str) -> IdeResult<String>,
+    ) -> IdeResult<Vec<String>> {
         let (group, artifact) = marker.split_once(':').ok_or_else(|| IdeError::internal("invalid plugin id"))?;
-        let search_path = std::env::var_os("PATH").unwrap_or_default();
         let mut found: Vec<String> = Vec::new();
         let mut failed = None;
         // One repository without the plugin says nothing about the others.
-        for repository in &self.repositories {
+        for repository in self.asked(marker) {
             let url = maven::metadata_url_in(repository, group, artifact)
                 .ok_or_else(|| IdeError::internal("invalid plugin id"))?;
-            match ide_tools::Http::new(&search_path)?.https_only().get_text_limited(&url, Some(2 * 1024 * 1024), cancel)
-            {
+            match get(&url) {
                 Ok(text) => {
                     for version in maven::parse_metadata_versions(&text) {
                         if !found.contains(&version) {
@@ -228,6 +233,23 @@ impl DependencyVersionSource for GradlePlugins {
             Some(e) if found.is_empty() => Err(e),
             _ => Ok(found),
         }
+    }
+}
+
+impl DependencyVersionSource for GradlePlugins {
+    fn id(&self) -> &'static str {
+        "gradle-plugins"
+    }
+
+    fn cache_key(&self, marker: &str) -> Option<String> {
+        Some(hashed_key(self.id(), &format!("{}\u{1}{marker}", self.asked(marker).join("\u{1}"))))
+    }
+
+    fn fetch(&self, marker: &str, cancel: &CancellationToken) -> IdeResult<Vec<String>> {
+        let search_path = std::env::var_os("PATH").unwrap_or_default();
+        self.versions(marker, cancel, |url| {
+            ide_tools::Http::new(&search_path)?.https_only().get_text_limited(url, Some(2 * 1024 * 1024), cancel)
+        })
     }
 }
 
@@ -1347,6 +1369,33 @@ mod tests {
         fn fetch(&self, _: &str, _: &CancellationToken) -> IdeResult<Vec<String>> {
             Ok(self.1.clone())
         }
+    }
+
+    #[test]
+    fn a_repository_is_not_asked_for_a_plugin_its_filter_leaves_out() {
+        let settings = |google: &str| {
+            format!("pluginManagement {{ repositories {{\n{google}\nmaven(\"https://repo.example.com/m2\")\n}} }}")
+        };
+        let plugins = |google: &str| GradlePlugins { repositories: gradle::plugin_repositories(&settings(google)) };
+        let filtered = plugins(r#"google { content { includeGroupByRegex("com\\.android.*") } }"#);
+        let asked = |plugins: &GradlePlugins, id: &str| {
+            let urls = Mutex::new(Vec::new());
+            let versions = plugins.versions(&gradle::plugin_marker(id), &CancellationToken::new(), |url| {
+                urls.lock().push(url.split('/').nth(2).unwrap_or_default().to_owned());
+                Ok(format!(
+                    "<metadata><versioning><versions><version>{}.0</version></versions></versioning></metadata>",
+                    if url.contains("google") { 9 } else { 1 }
+                ))
+            });
+            (urls.into_inner(), versions.unwrap())
+        };
+        let (own, android) = ("com.example.conventions", "com.android.application");
+        assert_eq!(asked(&filtered, own), (vec!["repo.example.com".to_owned()], vec!["1.0".to_owned()]));
+        assert_eq!(asked(&filtered, android).0, ["dl.google.com", "repo.example.com"]);
+        // What was asked before the filter was written does not answer now.
+        let key = |plugins: &GradlePlugins, id: &str| plugins.cache_key(&gradle::plugin_marker(id));
+        assert_ne!(key(&filtered, own), key(&plugins("google()"), own));
+        assert_eq!(key(&filtered, android), key(&plugins("google()"), android));
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
