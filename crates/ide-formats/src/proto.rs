@@ -626,7 +626,8 @@ pub fn definition(text: &str, offset: usize, context: &Context<'_>) -> Option<Ta
     let outline = outline(text);
     let on = |s: &Span| s.start <= offset && offset <= s.end;
     if let Some((_, name, _)) = outline.imports.iter().find(|(span, ..)| on(span)) {
-        return Some(Target { file: Some((context.import)(name)?), span: 0..0 });
+        let (path, text) = (context.import)(name)?;
+        return Some(Target { file: Some((path, text.into())), span: 0..0 });
     }
     let files = imported(&outline, context);
     let (full, file) = resolved(text, offset, &outline, &files)?;
@@ -636,7 +637,8 @@ pub fn definition(text: &str, offset: usize, context: &Context<'_>) -> Option<Ta
     }
     let file = &files[file - 1];
     let span = find(&file.outline)?;
-    (!file.path.as_os_str().is_empty()).then(|| Target { file: Some((file.path.clone(), file.text.clone())), span })
+    (!file.path.as_os_str().is_empty())
+        .then(|| Target { file: Some((file.path.clone(), file.text.as_str().into())), span })
 }
 
 /// The full name of the type written or declared at `offset`, with its file.
