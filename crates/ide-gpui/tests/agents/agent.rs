@@ -2192,7 +2192,11 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
     rig::refresh(a.cx());
     assert!(rig::shown(a.cx(), "agent-agents-agent-scripted"));
 
-    // Test: the agent's own name and version, and the protocol it speaks.
+    // Test: the agent's own name and version, and the protocol it speaks. Found with the search, as the agents of this
+    // computer can fill the page.
+    click(a.cx(), "agent-agents-search");
+    a.cx().simulate_input("scripted");
+    rig::refresh(a.cx());
     click(a.cx(), "agent-agents-test-scripted");
     a.wait("the probe", |p| p.agents.as_ref().is_some_and(|g| g.probes.get("scripted").is_some_and(Option::is_some)));
     let probe =
@@ -2201,6 +2205,11 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
     assert!(probe.protocol.starts_with("ACP"), "{probe:?}");
     let summary = ide_gpui::ai::agent::settings::agents::probe_summary(&probe);
     assert!(summary.starts_with("fake-acp 1.2.3 \u{b7} ACP"), "{summary}");
+
+    click(a.cx(), "agent-agents-search");
+    a.cx().simulate_keystrokes(common::SELECT_ALL);
+    a.cx().simulate_keystrokes("backspace");
+    rig::refresh(a.cx());
 
     // Add Custom Agent: it joins the composer's picker.
     let log = a.rig.dir.path().join("second.log");
@@ -2227,6 +2236,8 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
 
     // Remove asks first, then the picker no longer offers it.
     click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-agents-search");
+    a.cx().simulate_input("second");
     rig::refresh(a.cx());
     click(a.cx(), "agent-agents-remove-second-agent");
     a.answer(None, "Remove");

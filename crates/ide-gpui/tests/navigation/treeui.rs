@@ -99,6 +99,7 @@ fn rig_with(cx: &mut TestAppContext, layout: impl FnOnce(&std::path::Path)) -> R
     // As the host spells it: `std` gives `\\?\` paths on Windows.
     let project = dunce::canonicalize(&project).unwrap();
     let (start, base) = (project.clone(), dir.path().to_path_buf());
+    common::no_schemas(&Dirs::under(&base).data);
     ide_gpui::shell::entry::trust::record_restricted(&Dirs::under(&base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
