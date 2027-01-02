@@ -164,6 +164,10 @@ fn completion_finds_names_versions_and_features_of_dependency_tables() {
     assert_eq!(spot_at(&format!("{head}[target.'cfg(unix)'.dependencies]\nli|\n")), Some((name("li"), "li".into())));
     assert_eq!(spot_at(&format!("{head}[workspace.dependencies]\nto|\n")), Some((name("to"), "to".into())));
     assert_eq!(spot_at(&format!("{head}name|\n")), None, "not a dependency table");
+    // A patch takes the name alone: what follows is a path or a repository.
+    let patched = CompletionContext::Name { prefix: "serd".into(), assigned: true };
+    assert_eq!(spot_at(&format!("{head}[patch.crates-io]\nserd|\n")), Some((patched, "serd".into())));
+    assert_eq!(spot_at(&format!("{head}[patch.crates-io]\nserde = {{ path = \"../se|\" }}\n")), None);
     assert_eq!(spot_at(&format!("{head}[dependencies]\n# serd|\n")), None);
 
     assert_eq!(spot_at(&format!("{head}[dependencies]\nserde = \"1.0|\"\n")), Some((version("serde"), "1.0".into())));
