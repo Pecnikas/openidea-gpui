@@ -164,9 +164,9 @@ fn a_definition_s_editing_rules_drive_enter_and_quotes(cx: &mut TestAppContext) 
     ide_host::plugins::enable_for_tests();
     use ide_language::plugin_point::parse_definition;
     let definition = r##"
-id = "starlark"
-name = "Starlark"
-extensions = ["bzl"]
+id = "recipe"
+name = "Recipe"
+extensions = ["recipe"]
 line-comment = "#"
 [indent]
 tab-size = 4
@@ -191,7 +191,7 @@ string-prefixes = ["r", "b"]
         ("x = r", "\"", "x = r\"\""),
         ("x = car", "\"", "x = car\""),
     ];
-    let names: Vec<_> = (0..cases.len()).map(|i| format!("a{i}.bzl")).collect();
+    let names: Vec<_> = (0..cases.len()).map(|i| format!("a{i}.recipe")).collect();
     let files: Vec<_> = names.iter().zip(&cases).map(|(n, c)| (n.as_str(), c.0.as_bytes())).collect();
     let mut rig = rig_with(cx, &files);
     rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
