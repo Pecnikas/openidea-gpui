@@ -381,6 +381,13 @@ pub const BUILTINS: &[Builtin] = &[
         Some(InspectionLevel::Error),
     ),
     builtin(
+        "builtin:koin-missing-definition",
+        crate::lang::jvm::kotlin::koinmissing::PRODUCER,
+        "Missing Koin definition",
+        "Kotlin",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
         "builtin:gradle-catalog-unresolved-reference",
         crate::code::analysis::configinspect::CATALOG_REFERENCE,
         "Unresolved reference in version catalog",

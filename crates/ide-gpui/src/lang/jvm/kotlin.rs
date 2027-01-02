@@ -4,6 +4,7 @@ pub mod detekt;
 pub mod jsonkotlin;
 pub mod kmpactuals;
 pub mod koin;
+pub mod koinmissing;
 pub mod kotlin_replace;
 pub mod kotlinfill;
 pub mod kotlinnative;

@@ -289,3 +289,162 @@ fn lines_with_a_known_other_side_are_linked() {
         ]
     );
 }
+
+const APP: &str = "import org.koin.core.component.*\nimport org.koin.core.context.startKoin\nimport org.koin.core.qualifier.named\nimport org.koin.dsl.*\n\ninterface Api\nclass Other\nclass Impl(val other: Other, val api: Api? = null, val n: Int = 1) : Api\nclass Session\nclass Cart(val other: Other)\n\n";
+
+/// What is missing in a file that has an application with these modules and this other code.
+fn missing(modules: &str, code: &str) -> Vec<String> {
+    missing_with(modules, code, "startKoin { modules(m) }", &[])
+}
+
+fn missing_with(modules: &str, code: &str, start: &str, others: &[(&str, &str)]) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    for (name, text) in others {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let syntax = Syntax::new();
+    let files = scan(&syntax, &[(root.clone(), Vec::new())], &[]);
+    let text =
+        format!("package com.example\n\n{APP}val m = module {{\n{modules}\n}}\nfun main() {{ {start} }}\n{code}\n");
+    let found = missing::problems(&syntax, &files, &root, &root.join("src/main/kotlin/App.kt"), &text);
+    let shown = |p: &KoinProblem| {
+        let line: Vec<u16> = text.lines().nth(p.range.start.line as usize).unwrap().encode_utf16().collect();
+        let at = String::from_utf16_lossy(&line[p.range.start.col as usize..p.range.end.col as usize]);
+        let needed = p.needed_by.as_ref().map(|n| format!(" for {n}")).unwrap_or_default();
+        let only = p.only_in.as_ref().map(|n| format!(" only in {n}")).unwrap_or_default();
+        format!("{at}: {}{needed}{only}", p.wanted)
+    };
+    found.iter().map(shown).collect()
+}
+
+const ASKS: &str = "class Screen : KoinComponent { val a: Api by inject() }";
+
+#[test]
+fn a_request_without_a_definition_is_missing() {
+    assert_eq!(missing("single { Impl(Other()) }", ASKS), ["inject: Api"], "an implementation is not its interface");
+    assert_eq!(missing("single { Impl(Other()) } bind Api::class", ASKS), [""; 0]);
+    assert_eq!(missing("single { Impl(get()) }", ""), ["get: Other"]);
+    assert_eq!(missing("single(named(\"a\")) { Other() }\nsingle { Cart(get(named(\"b\"))) }", ""), ["get: Other"]);
+    assert_eq!(missing("single(named(\"a\")) { Other() }\nsingle { Cart(get(named(\"a\"))) }", ""), [""; 0]);
+    // What may be absent, and types that the project does not declare.
+    let quiet = "class Screen : KoinComponent { val a = getKoin().getOrNull<Api>()\n val b = getAll<Api>()\n val c: Client by inject()\n val d: String by inject() }";
+    assert_eq!(missing("single { Other() }", quiet), [""; 0]);
+}
+
+#[test]
+fn the_parameters_of_a_constructor_are_compared() {
+    assert_eq!(missing("singleOf(::Impl)", ""), ["::Impl: Other for Impl"], "one may be null, one has a value");
+    assert_eq!(missing("singleOf(::Impl)\nfactoryOf(::Other)", ""), [""; 0]);
+    assert_eq!(missing("single<Cart>()", ""), ["single: Other for Cart"]);
+    assert_eq!(missing("singleOf(::Two)", "class Two(val a: Other) { constructor() : this(Other()) }"), [""; 0]);
+    assert_eq!(missing("singleOf(::Box)", "class Box<T>(val a: T, val b: Lazy<Other>, vararg val c: Other)"), [""; 0]);
+}
+
+#[test]
+fn a_definition_of_another_scope_is_not_found() {
+    let scoped = "single { Other() }\nscope<Session> {\n scoped { Cart(get()) }\n scopedOf(::Page)\n}";
+    let page = "class Page(val cart: Cart)\n";
+    assert_eq!(missing(scoped, page), [""; 0]);
+    let root = format!("{page}class Screen : KoinComponent {{ val a: Cart by inject() }}");
+    assert_eq!(missing(scoped, &root), ["inject: Cart only in Session"]);
+    assert_eq!(missing(&format!("{scoped}\nsingle {{ Page(get()) }}"), page), ["get: Cart only in Session"]);
+    assert_eq!(
+        missing(&format!("{scoped}\nscope<Api> {{ scopedOf(::Page) }}"), page),
+        ["::Page: Cart for Page only in Session"]
+    );
+    for quiet in [
+        "open class Screen : KoinComponent { val a: Cart by inject() }",
+        "class Screen : KoinScopeComponent { val a: Cart by inject() }",
+        "class Screen : Base(), KoinComponent { val a: Cart by inject() }",
+        "class Screen : KoinComponent { val a = scope.run { get<Cart>() } }",
+        "class Screen : KoinComponent { val a: Cart by inject()\n fun f() { scope.linkTo(other) } }",
+    ] {
+        assert_eq!(missing(scoped, &format!("{page}{quiet}")), [""; 0], "{quiet}");
+    }
+}
+
+#[test]
+fn nothing_is_missing_where_a_definition_may_be_out_of_sight() {
+    let of = |modules: &str, start: &str| missing_with(modules, ASKS, start, &[]);
+    assert_eq!(of("", "startKoin { modules(listOf(m)) }"), ["inject: Api"]);
+    for start in [
+        "",
+        "startKoin { modules(m, libraryModule) }",
+        "startKoin { modules(m, AppModule().module) }",
+        "startKoin { modules(modules()) }",
+        "startKoin { declared(); modules(m) }",
+        "startKoin { modules(m) }; loadKoinModules(find())",
+        "startKoin { modules(m) }; getKoin().declare(make())",
+    ] {
+        assert_eq!(of("", start), [""; 0], "{start}");
+    }
+    for module in [
+        "includes(libraryModule)",
+        "single { factory.create(Api::class.java) }",
+        "single { Impl(Other()) } binds types",
+        "libraryDefinitions()",
+        "names.associateWith { single { make(it) } }",
+        "single<Alias> { Impl(Other()) }",
+    ] {
+        let code = format!("{ASKS}\ntypealias Alias = Api");
+        assert_eq!(missing_with(module, &code, "startKoin { modules(m) }", &[]), [""; 0], "{module}");
+    }
+    // The parameters that a request gives answer the ones in the definition.
+    let given = "class Screen : KoinComponent { val a: Cart by inject { parametersOf(Other()) } }";
+    assert_eq!(missing("factory { Cart(get()) }", given), [""; 0]);
+}
+
+#[test]
+fn modules_of_other_files_count_and_tests_are_left_alone() {
+    let data = |definition: &str| {
+        format!(
+            "package com.example.data\n\nimport org.koin.dsl.module\nimport com.example.*\n\nval dataModule = module {{ {definition} }}\n"
+        )
+    };
+    let of = |definition: &str| {
+        let others = [("src/main/kotlin/Data.kt", &*data(definition))];
+        missing_with("", ASKS, "startKoin { modules(m + dataModule) }", &others)
+    };
+    assert_eq!(of("single<Api> { Impl(Other()) }"), [""; 0]);
+    assert_eq!(of("single { Other() }"), ["inject: Api"]);
+    let test =
+        "package com.example\n\nimport org.koin.core.context.startKoin\n\nfun t() { startKoin { modules(made()) } }\n";
+    let found = missing_with("", ASKS, "startKoin { modules(m) }", &[("src/test/kotlin/T.kt", test)]);
+    assert_eq!(found, ["inject: Api"]);
+}
+
+#[test]
+fn nothing_is_missing_in_the_fixture() {
+    let root = dunce::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kotlin-koin")).unwrap();
+    let syntax = Syntax::new();
+    let files = scan(&syntax, &[(root.clone(), vec!["build/**".into()])], &[]);
+    for file in files.iter() {
+        let text = read(&file.path).unwrap();
+        assert_eq!(missing::problems(&syntax, &files, &root, &file.path, &text), [], "{:?}", file.path);
+    }
+    let modules = root.join("src/main/kotlin/com/example/library/Modules.kt");
+    let text = read(&modules).unwrap().replace("    singleOf(::SystemClock) { bind<Clock>() }\n", "");
+    let found = missing::problems(&syntax, &files, &root, &modules, &text);
+    assert_eq!(found.iter().map(|p| p.wanted.as_str()).collect::<Vec<_>>(), ["Clock"]);
+}
+
+#[test]
+fn a_constructor_that_koin_calls_asks_for_its_parameters() {
+    let modules = file(
+        "com.example.app",
+        "import com.example.db.*\nimport org.koin.core.module.dsl.*\n\nval m = module {\n    sin|gle { Other() }\n    singleOf(::Impl)\n    single<Two>()\n}\n",
+    );
+    assert_eq!(from(&[(T, TYPES), (M, &modules)]), ["Modules.kt: singleOf(::Impl)"]);
+}
+
+#[test]
+fn definitions_of_the_own_scope_go_before_others() {
+    let modules = file(
+        "com.example.app",
+        "import com.example.db.*\n\nval m = module {\n    scope<Api> {\n        scoped { Other() }\n        scoped { Impl(g|et(), lazy { a }) }\n    }\n    scope<Base> { scoped<Other> { Other() } }\n}\n",
+    );
+    assert_eq!(from(&[(T, TYPES), (M, &modules)]), ["Modules.kt: scoped { Other() }"]);
+}

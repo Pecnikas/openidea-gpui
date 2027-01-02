@@ -52,8 +52,8 @@ pub use java::strings::{JavaString, JavaStringEdits};
 pub use java::to_kotlin::JavaToKotlin;
 pub use kotlin::actual::{ActualStub, DeclShape};
 pub use kotlin::koin::{
-    KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinParameter, KoinQualifier, KoinRequest, KoinType,
-    KoinUnit, KoinWanted, is_test_source, kotlin_top_level,
+    KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinParameter, KoinQualifier, KoinRequest, KoinScope,
+    KoinType, KoinUnit, KoinWanted, KoinWired, KoinWiring, is_test_source, kotlin_top_level,
 };
 pub use kotlin::refactor::{
     KotlinArg, KotlinCall, KotlinClass, KotlinDecl, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember,

@@ -254,12 +254,13 @@ In a `module-info.java`, Go to Declaration opens the service types of `uses` and
 
 - SQL in jOOQ's plain SQL methods is highlighted in Kotlin: `resultQuery`, and `query`, `fetch`, `fetchOne`, `fetchValue` and the others of that kind, `execute`, `field`, `condition`, `table` and `sql` of `DSL` or a `DSLContext` (known by a name such as `dsl`, `ctx` or `create`). So is the SQL of JDBC's `prepareStatement`. A `// language=` comment comes first.
 - **Navigate › Related Symbol…** on a generated table or column (`ORDERS`, `ORDERS.STATUS`, `Tables.ORDERS`), or on a name in `DSL.table("…")` or `DSL.name("…")`, goes to the Flyway migrations behind it: the one that created it, then those that changed it. Migrations are read from `db/migration` folders, those of the file's own module first. Flyway locations written out in the build file or the application configuration (`locations = arrayOf("classpath:db/shop")`, `spring.flyway.locations`) replace that folder. Renames are followed, and undo migrations are left out. When a connected data source has the table or column, the list also has it and selects it in the Database tool window.
-- When the generated classes are behind the migrations of their module, a banner above the migration and the class names the tables and columns that differ, with **Regenerate jOOQ Sources** and **Ignore**. The contents are compared, not the dates. There is no banner when a migration can't be read completely, or when the build computes which tables are generated.
+- When the generated classes are behind the migrations, a banner above the migration and the class names the tables and columns that differ, with **Regenerate jOOQ Sources** and **Ignore**. The contents are compared, not the dates. The migrations may be in another module than the classes, when no other pair of modules could be meant or a build file names the other module. A statement that can't be read completely silences the tables it names; there is no banner at all when it may change any table (a procedure, `EXECUTE`, a migration written in Kotlin or Java), or when the build computes which tables are generated.
+- Flyway's locations and jOOQ's `includes` and `excludes` are also read from convention plugins in `buildSrc` and `build-logic` and from scripts a build file applies, for the modules that use them.
 - **Regenerate jOOQ Sources** in the Run menu runs the build's code generation task (`jooqCodegen`, `generateJooq`, …) in the Run tool window, with a chooser when there are several. The IDE never runs it on its own.
 
 ### gRPC
 
-A Kotlin class that extends a generated base class (`GreeterGrpcKt.GreeterCoroutineImplBase`, or `GreeterGrpc.GreeterImplBase` of the Java stubs) has an up arrow in the gutter that leads to its `service` in the `.proto` file, and each method it overrides one to its `rpc`. The `service` and the `rpc` have a down arrow that leads back. **Navigate › Related Symbol…** on these lines does the same. No generated code is needed. Two services of one name are told apart by `java_package` or `package`.
+A Kotlin class that extends a generated base class (`GreeterGrpcKt.GreeterCoroutineImplBase`, or `GreeterGrpc.GreeterImplBase` of the Java stubs) has an up arrow in the gutter that leads to its `service` in the `.proto` file, and each method it overrides one to its `rpc`. The `service` and the `rpc` have a down arrow that leads back, and also to the Go type that embeds `Unimplemented…Server` and its methods. **Navigate › Related Symbol…** on these lines does the same. No generated code is needed. Two services of one name are told apart by `java_package` or `package`.
 
 ### Koin
 
@@ -270,7 +271,11 @@ A Kotlin class that extends a generated base class (`GreeterGrpcKt.GreeterCorout
 
 The gutter icons beside definitions and requests lead there too: an arrow out of the circle goes from a definition to the places that ask for it, an arrow into it from a request to its definition. A line has one only when the other side is in the project. Turn them off in **Settings › Editor**, under **Gutter Icons**.
 
-With several targets it shows a chooser, definitions of test modules last. Types are told apart by package and imports. When a type can't be told, nothing is found; a missing definition is not reported. Koin scopes are not compared.
+A constructor that Koin calls by itself (`singleOf(::Service)`, `single<Service>()`) asks for the types of its parameters. Definitions in the scope of the request go before those of other scopes.
+
+With several targets it shows a chooser, definitions of test modules last. Types are told apart by package and imports. When a type can't be told, nothing is found.
+
+The inspection **Missing Koin definition** marks a request, or a constructor's parameter, that no definition answers, and one that only another scope defines. It speaks only of types the project declares, and only when every module the application loads is in the project and can be read. It is silent when a module comes from a library or is put together while the program runs, when `startKoin` calls something else that may add modules, or when a definition doesn't say its type (`single { builder.build() }`). `getOrNull`, nullable parameters and those with a default value are left alone, and so are requests in definitions of a project that uses `parametersOf`.
 
 ## Resource bundles
 

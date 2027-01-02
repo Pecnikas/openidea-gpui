@@ -487,6 +487,7 @@ jupyter_server_remove always
 jupyter_servers trusted
 jvm_file_presentations always
 koin_links trusted
+koin_problems trusted
 koin_related trusted
 kotlin_grpc_links trusted
 lsp_apply_code_action trusted

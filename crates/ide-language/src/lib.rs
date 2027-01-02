@@ -73,8 +73,8 @@ pub use syntax::{
 };
 pub use syntax::{JooqName, JooqReference, JooqTable, is_jooq_table_class, jooq_table};
 pub use syntax::{
-    KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinParameter, KoinQualifier, KoinRequest, KoinType,
-    KoinUnit, KoinWanted, is_test_source, kotlin_top_level,
+    KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinParameter, KoinQualifier, KoinRequest, KoinScope,
+    KoinType, KoinUnit, KoinWanted, KoinWired, KoinWiring, is_test_source, kotlin_top_level,
 };
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
