@@ -1,7 +1,11 @@
 //! JDWP packet codec and the debugger link built on it. Bounds-checked: malformed input is an
 //! `Err`, never a panic.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod codec;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod ids;
 mod inspector;
 mod link;

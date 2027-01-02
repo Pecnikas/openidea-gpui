@@ -10,7 +10,6 @@ dunce.workspace = true
 ide-core.workspace = true
 ide-vfs.workspace = true
 serde.workspace = true
-specta.workspace = true
 grep-searcher.workspace = true
 grep-regex.workspace = true
 grep-matcher.workspace = true
@@ -18,6 +17,7 @@ ignore.workspace = true
 globset.workspace = true
 tracing.workspace = true
 memchr = "2"
+parking_lot.workspace = true
 
 [dev-dependencies]
 ide-text.workspace = true

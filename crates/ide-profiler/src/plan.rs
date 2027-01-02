@@ -735,7 +735,9 @@ mod tests {
             other => panic!("{other:?}"),
         }
         // Under uv the project's manager owns the environment: no pip command.
-        let uv = cfg("python", "uv", &["run", "python", "main.py"]);
+        let uv = dir.path().join("uv").to_string_lossy().into_owned();
+        std::fs::write(&uv, "").unwrap();
+        let uv = cfg("python", &uv, &["run", "python", "main.py"]);
         assert!(matches!(
             prepare(dir.path(), &uv, dir.path(), ProfileMode::Cpu, "yappi"),
             ProfilePrepared::MissingTool { install: None, .. }
@@ -786,9 +788,15 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        if cfg!(windows) {
-            return;
-        }
+    }
+
+    /// Windows has no memray, and says so before it looks at the program.
+    #[test]
+    #[cfg_attr(windows, ignore = "memray does not run on Windows")]
+    fn memray_is_refused_for_what_it_cannot_track() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = |c: &RunConfig, mode| prepare(dir.path(), c, dir.path(), mode, "auto");
+        let c = cfg("python", &dir.path().join("venv/bin/python").to_string_lossy(), &["main.py"]);
         // A run target, or pytest-memray already tracking: refused before anything is probed.
         let mut remote = c.clone();
         remote.extras.target = Some("ssh:prod".into());
@@ -918,10 +926,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn jvm_with_async_profiler_keeps_using_it() {
-        if cfg!(windows) {
-            return;
-        }
         let dir = tempfile::tempdir().unwrap();
         let mut c = cfg("application", "java", &["-cp", "${classpath}", "com.x.App"]);
         c.env.insert("PATH".into(), dir.path().to_string_lossy().into_owned());
@@ -966,10 +972,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn jvm_allocations_records_bytes() {
-        if cfg!(windows) {
-            return;
-        }
         let dir = tempfile::tempdir().unwrap();
         let c = jvm_cfg(dir.path(), "java", &["-cp", "${classpath}", "com.x.App"]);
         let (launch, spec) = ready_jvm(&c, dir.path(), ProfileMode::Allocations);
@@ -983,10 +987,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn jvm_live_objects_starts_the_attach_listener() {
-        if cfg!(windows) {
-            return;
-        }
         let dir = tempfile::tempdir().unwrap();
         let c = jvm_cfg(dir.path(), "java", &["-cp", "${classpath}", "com.x.App"]);
         let (launch, spec) = ready_jvm(&c, dir.path(), ProfileMode::LiveObjects);
@@ -1000,10 +1002,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn live_objects_keeps_user_attach_opt_out() {
-        if cfg!(windows) {
-            return;
-        }
         let dir = tempfile::tempdir().unwrap();
         let c = jvm_cfg(dir.path(), "java", &["-XX:+DisableAttachMechanism", "com.x.App"]);
         let (launch, _) = ready_jvm(&c, dir.path(), ProfileMode::LiveObjects);
@@ -1018,10 +1018,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn live_objects_refuses_jdk8() {
-        if cfg!(windows) {
-            return;
-        }
         let dir = tempfile::tempdir().unwrap();
         let java = dir.path().join("jdk8/bin/java");
         std::fs::create_dir_all(java.parent().unwrap()).unwrap();
@@ -1050,10 +1048,8 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(windows, ignore = "Unix paths and shells")]
     fn live_objects_runs_a_bare_java_command_whatever_jdk_is_on_the_path() {
-        if cfg!(windows) {
-            return;
-        }
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("jdk8/bin");
         std::fs::create_dir_all(&bin).unwrap();

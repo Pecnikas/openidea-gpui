@@ -674,9 +674,10 @@ fn closing_a_project_runs_stop_commands_before_killing() {
 /// (JDK 8) or an `@argfile` (JDK 9+), which is deleted once the JVM exits.
 #[test]
 fn long_java_classpath_is_shortened() {
-    let Some(home) = std::env::var_os("JAVA_HOME").map(PathBuf::from) else { return };
+    let Some(home) = ide_core::needs::java_home() else { return };
     let (java, javac) = (home.join("bin/java"), home.join("bin/javac"));
     if !javac.is_file() {
+        ide_core::needs::skipped("jdk", "JAVA_HOME has no javac");
         return;
     }
     let h = harness();
@@ -709,6 +710,20 @@ fn long_java_classpath_is_shortened() {
 /// encoding in `JAVA_TOOL_OPTIONS`, and the notice its JVMs print about it is hidden.
 #[test]
 fn build_tools_get_the_console_encoding_for_every_jvm() {
+    // The encoding is added to the options that are set already: the test runs again in a process that has none.
+    if std::env::var_os("JAVA_TOOL_OPTIONS").is_some() {
+        let module = module_path!().split_once("::").map_or(String::new(), |(_, module)| format!("{module}::"));
+        let name = format!("{module}build_tools_get_the_console_encoding_for_every_jvm");
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &name])
+            .env_remove("JAVA_TOOL_OPTIONS")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        // A name that matches no test also exits with 0.
+        assert!(out.status.success() && said.contains("1 passed"), "{name}: {said}");
+        return;
+    }
     let h = harness();
     let mvn = h.root.path().join("mvn");
     let script = "#!/bin/sh\nnotice() { echo \"Picked up JAVA_TOOL_OPTIONS: $JAVA_TOOL_OPTIONS\" >&2; }\n\
@@ -879,10 +894,7 @@ fn cmake_configure_discovers_builds_and_runs_a_multifile_target() {
 #[test]
 fn go_build_runs_with_separate_arguments_environment_and_working_directory() {
     let h = harness();
-    let Some(go) = ide_core::process::find_executable("go", &std::env::var_os("PATH").unwrap_or_default()) else {
-        eprintln!("skipped: no Go toolchain");
-        return;
-    };
+    let Some(go) = ide_core::needs::on_path("go") else { return };
     let module = h.root.path().join("module");
     std::fs::create_dir_all(&module).unwrap();
     std::fs::write(module.join("go.mod"), "module example.com/demo\ngo 1.22\n").unwrap();
@@ -923,10 +935,7 @@ fn go_build_runs_with_separate_arguments_environment_and_working_directory() {
 #[test]
 fn go_run_kind_passes_env_tags_and_working_directory_and_goos_builds_for_another_system() {
     let h = harness();
-    let Some(go) = ide_core::process::find_executable("go", &std::env::var_os("PATH").unwrap_or_default()) else {
-        eprintln!("skipped: no Go toolchain");
-        return;
-    };
+    let Some(go) = ide_core::needs::on_path("go") else { return };
     let module = h.root.path().join("app");
     std::fs::create_dir_all(module.join("data")).unwrap();
     std::fs::write(module.join("go.mod"), "module example.com/app\ngo 1.22\n").unwrap();
@@ -976,9 +985,7 @@ fn go_run_kind_passes_env_tags_and_working_directory_and_goos_builds_for_another
 #[test]
 fn go_build_only_supports_multiple_packages_and_explicit_output() {
     let h = harness();
-    let Some(go) = ide_core::process::find_executable("go", &std::env::var_os("PATH").unwrap_or_default()) else {
-        return;
-    };
+    let Some(go) = ide_core::needs::on_path("go") else { return };
     std::fs::write(h.root.path().join("go.mod"), "module example.com/buildall\ngo 1.22\n").unwrap();
     for name in ["one", "two"] {
         let dir = h.root.path().join("cmd").join(name);
@@ -1020,10 +1027,7 @@ fn go_build_only_supports_multiple_packages_and_explicit_output() {
 #[test]
 fn go_file_tests_use_build_selected_sources_and_only_the_selected_test_file() {
     let h = harness();
-    let Some(go) = ide_core::process::find_executable("go", &std::env::var_os("PATH").unwrap_or_default()) else {
-        eprintln!("skipped: no Go toolchain");
-        return;
-    };
+    let Some(go) = ide_core::needs::on_path("go") else { return };
     std::fs::write(h.root.path().join("go.mod"), "module example.com/filetests\ngo 1.22\n").unwrap();
     std::fs::write(h.root.path().join("main.go"), "package filetests\nfunc value() int { return 2 }\n").unwrap();
     std::fs::write(h.root.path().join("generate.go"), "//go:build ignore\n\npackage main\nfunc main() {}\n").unwrap();

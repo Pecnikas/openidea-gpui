@@ -8,10 +8,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 fn gradle() -> Option<PathBuf> {
-    std::env::var_os("JAVA_HOME")?;
-    std::env::var_os("OPENIDEA_TEST_GRADLE")
-        .map(PathBuf::from)
-        .or_else(|| ide_core::process::find_executable("gradle", &ide_core::tool_path::search_path()))
+    ide_core::needs::java_home()?;
+    std::env::var_os("OPENIDEA_TEST_GRADLE").map(PathBuf::from).or_else(|| ide_core::needs::program("gradle"))
 }
 
 /// A program that spins for a second in `<package>.Main.spin`.
@@ -63,10 +61,7 @@ fn config(gradle: &Path, root: &Path, tasks: &[&str]) -> RunConfig {
 
 #[test]
 fn each_java_exec_task_records_and_the_profile_merges_them() {
-    let Some(gradle) = gradle() else {
-        eprintln!("skipped: no JAVA_HOME or Gradle");
-        return;
-    };
+    let Some(gradle) = gradle() else { return };
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("build");
     let app = "plugins { id 'application' }\napplication { mainClass = 'a.Main' }\n";

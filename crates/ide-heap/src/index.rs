@@ -25,7 +25,7 @@ pub use self::rows::{
 };
 
 /// Counts over instances and arrays; class objects (class dumps) are left out.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeapSummary {
     /// `reachable_objects + unreachable_objects`.

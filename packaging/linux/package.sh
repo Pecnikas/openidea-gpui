@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: packaging/linux/package.sh   (VERSION=x.y.z overrides the ide-gpui crate version)
+# Usage: packaging/linux/package.sh   (VERSION=x.y.z overrides the version of Cargo.toml)
 # Writes dist/OpenIDEA-GPUI-<version>-linux-<arch>.tar.gz and its .sha256 from the release binaries.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -13,8 +13,8 @@ for bin in openidea-gpui openidea-server; do
   fi
 done
 
-version="${VERSION:-$(awk '/^version *=/{gsub(/[" ]/,"",$3);print $3;exit}' "$root/crates/ide-gpui/Cargo.toml")}"
-[ -n "$version" ] || { echo "cannot read version from $root/crates/ide-gpui/Cargo.toml" >&2; exit 1; }
+version="${VERSION:-$(awk '/^version *=/{gsub(/[" ]/,"",$3);print $3;exit}' "$root/Cargo.toml")}"
+[ -n "$version" ] || { echo "cannot read version from $root/Cargo.toml" >&2; exit 1; }
 id=io.github.pecnikas.openidea-gpui
 name="OpenIDEA-GPUI-$version-linux-$(uname -m)"
 

@@ -3,10 +3,11 @@
 
 use super::npm::{find_command, package_dir};
 use crate::libraries::{Stamp, package_dependencies, stamp};
+use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 pub(crate) const SERVER: &str = "vue-language-server";
@@ -61,30 +62,7 @@ pub(crate) fn vue_project(root: &Path) -> bool {
 /// `server_root`, or a `.vue` source file under `server_root`) uses Vue. Used to keep the
 /// Vue tsserver plugins and 8 GB hybrid-mode heap cap out of non-Vue JS/TS projects.
 pub(crate) fn used(server_root: &Path, project_root: &Path) -> bool {
-    if server_root.ancestors().any(vue_project)
-        || (server_root != project_root && project_root.ancestors().any(vue_project))
-    {
-        return true;
-    }
-    const MAX_DEPTH: usize = 4;
-    const MAX_ENTRIES: usize = 50_000;
-    let mut walker = ignore::WalkBuilder::new(server_root);
-    walker
-        .max_depth(Some(MAX_DEPTH))
-        .require_git(ide_core::ignored::inside_git_repo(server_root))
-        .follow_links(false)
-        .filter_entry(|e| {
-            e.depth() == 0
-                || !matches!(e.file_name().to_str(), Some("node_modules" | ".git" | "dist" | "build" | "target"))
-        });
-    walker.build().take(MAX_ENTRIES).flatten().any(|entry| {
-        if !entry.file_type().is_some_and(|t| t.is_file()) {
-            return false;
-        }
-        let path = entry.path();
-        path.extension().and_then(OsStr::to_str) == Some(EXTENSION)
-            || (entry.file_name() == "package.json" && manifest_uses_vue(path))
-    })
+    super::npm::project_uses(server_root, project_root, vue_project, manifest_uses_vue, EXTENSION)
 }
 
 /// vtsls `globalPlugins` entry loading the Vue plugin shipped with `package`.
@@ -147,7 +125,7 @@ pub(crate) fn cli_paths(root: &Path, node: Option<&Path>) -> Paths {
     inputs.extend(config.iter().cloned());
     inputs.extend(node.map(Path::to_path_buf));
     let now = stamp(&inputs);
-    if let Some((then, paths)) = CLI_PATHS.lock().unwrap_or_else(|e| e.into_inner()).get(root)
+    if let Some((then, paths)) = CLI_PATHS.lock().get(root)
         && *then == now
     {
         return paths.clone();
@@ -158,7 +136,7 @@ pub(crate) fn cli_paths(root: &Path, node: Option<&Path>) -> Paths {
         .filter(|aliases| !aliases.is_empty())
         .unwrap_or_else(|| vec![("@".into(), root.join("src").to_string_lossy().into_owned())]);
     let paths = alias_paths(&aliases);
-    CLI_PATHS.lock().unwrap_or_else(|e| e.into_inner()).insert(root.to_path_buf(), (now, paths.clone()));
+    CLI_PATHS.lock().insert(root.to_path_buf(), (now, paths.clone()));
     paths
 }
 
@@ -281,7 +259,7 @@ mod tests {
         let (src, views) = (slash(t.join("src")), slash(t.join("src/views")));
         let at = Paths::from([("@".into(), vec![src.clone()]), ("@/*".into(), vec![format!("{src}/*")])]);
         assert_eq!(cli_paths(t, None), at, "Vite or no Node: the template alias");
-        let Some(node) = crate::exec::which("node") else { return };
+        let Some(node) = ide_core::needs::program("node") else { return };
         // `vue init webpack`: a function of the environment is called, its aliases taken.
         std::fs::create_dir_all(t.join("build")).unwrap();
         std::fs::write(
@@ -307,7 +285,7 @@ module.exports = (env) => ({ resolve: { alias: { vue$: 'vue/dist/vue.esm.js', '@
 
     #[test]
     fn vue_cli_aliases_come_from_the_resolved_webpack_configuration() {
-        let Some(node) = crate::exec::which("node") else { return };
+        let Some(node) = ide_core::needs::program("node") else { return };
         let tmp = tempfile::tempdir().unwrap();
         let t = tmp.path();
         cli_project(t);
@@ -369,7 +347,7 @@ module.exports = { resolve: { alias: {
 
     #[test]
     fn the_module_resolution_plugin_loads_as_a_tsserver_plugin() {
-        let Some(node) = crate::exec::which("node") else { return };
+        let Some(node) = ide_core::needs::program("node") else { return };
         let tmp = tempfile::tempdir().unwrap();
         module_resolution_plugin(tmp.path()).unwrap();
         let index = tmp.path().join("tsplugins/node_modules").join(MODULE_RESOLUTION_PLUGIN).join("index.js");
@@ -392,12 +370,14 @@ module.exports = { resolve: { alias: {
     fn the_module_resolution_plugin_resolves_a_directorys_index_vue() {
         // The full harness (a temp Vue project, a decorated host) lives next to the plugin;
         // it prints SKIP when TypeScript is missing, and the Rust side skips when Node is.
-        let Some(node) = crate::exec::which("node") else { return };
+        let Some(node) = ide_core::needs::program("node") else { return };
         let lib = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../node_modules/typescript/lib");
         if !crate::languages::javascript::npm::has_ts_api(&lib) {
+            ide_core::needs::skipped("typescript", "node_modules has no typescript");
             return;
         }
-        let harness = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/vue_module_resolution.test.cjs");
+        let harness =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("src/languages/javascript/vue_module_resolution.test.cjs");
         let (harness, lib) = (harness.to_string_lossy().into_owned(), lib.to_string_lossy().into_owned());
         let out = crate::exec::query_in(
             &node,

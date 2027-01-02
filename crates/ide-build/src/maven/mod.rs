@@ -64,7 +64,6 @@ pub use settings::{
     default_local_repo, local_repository_for, local_repository_of, settings_active_profiles, settings_profiles,
     user_settings_file,
 };
-use specta::Type;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 pub use version::{MavenVersion, is_mvnd_command, maven_version};
@@ -81,19 +80,16 @@ pub const LOCAL_REPO_TRACKING_ARG: &str = "-Daether.enhancedLocalRepository.trac
 pub const LIFECYCLE: &[&str] =
     &["clean", "validate", "compile", "test", "package", "verify", "install", "site", "deploy"];
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MavenModel {
     /// Members to reload after an external change. `None` for an unscoped reload.
-    #[specta(optional)]
     pub stale_roots: Option<Vec<String>>,
     /// Those of `stale_roots` whose hashed build files changed since their sync: a follow-up
     /// reload runs only these.
-    #[specta(optional)]
     pub changed_roots: Option<Vec<String>>,
     /// The sync hash only covers retained projects. Another POM can change their effective model.
     #[serde(skip)]
-    #[specta(skip)]
     pub untracked_inputs: bool,
     /// Pre-order: every aggregator comes before its modules.
     pub projects: Vec<MavenProject>,
@@ -107,35 +103,29 @@ pub struct MavenModel {
     /// Dependencies whose POM the last sync didn't find. The sync worked: only their own
     /// dependencies are unknown.
     #[serde(default)]
-    #[specta(optional)]
-    pub missing_poms: Vec<crate::sync::MissingPom>,
+    pub missing_poms: Vec<MissingPom>,
     /// By project POM, the parent POMs Maven reads through `relativePath` above it, each with
     /// the project POM it is, if it is one.
     #[serde(skip)]
-    #[specta(skip)]
     pub(crate) parent_poms: HashMap<String, Vec<(PathBuf, Option<String>)>>,
     /// Those parents of the projects that are not themselves a project. Recompute with
     /// [`MavenModel::refresh_parent_files`] after removing projects.
     #[serde(skip)]
-    #[specta(skip)]
     pub(crate) parent_files: Vec<PathBuf>,
     /// The `.mvn` option files Maven reads for the projects (`maven.config`, `jvm.config`,
     /// `extensions.xml`) that exist: creating, editing or deleting one makes the sync stale.
     /// Hashed apart from [`build_files`] so caches from before keep their hash.
     #[serde(skip)]
-    #[specta(skip)]
     pub(crate) option_files: Vec<PathBuf>,
     /// The `<activation><jdk>` values of the projects' own POMs that the JDK matches.
     #[serde(skip)]
-    #[specta(skip)]
     pub(crate) jdk_activations: std::collections::BTreeSet<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MavenProject {
     /// Owning project folder when displayed in a workspace.
-    #[specta(optional)]
     pub project_root: Option<String>,
     /// Project-relative, `/`-separated (`pom.xml`, `core/pom.xml`).
     pub pom: String,
@@ -165,7 +155,6 @@ pub struct MavenProject {
     /// Non-Java compiler configuration inferred from this POM and its parent chain.
     /// `None` on manually constructed `MavenProject::default()` values (treated as unknown).
     #[serde(skip)]
-    #[specta(skip)]
     pub non_java_compilers: Option<NonJavaCompilers>,
     /// Profile ids declared in this POM.
     pub profiles: Vec<String>,
@@ -216,4 +205,15 @@ impl MavenModel {
         }
         self.parent_files = files.into_iter().collect();
     }
+}
+
+/// A dependency of a Maven project whose POM Maven found nowhere. Maven only warns about it and
+/// goes on without the dependency's own dependencies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MissingPom {
+    /// `groupId:artifactId:version`.
+    pub dependency: String,
+    /// Names of the projects that use it.
+    pub modules: Vec<String>,
 }

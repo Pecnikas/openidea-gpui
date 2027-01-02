@@ -1,9 +1,7 @@
-//! The application menu as data: the spec table ([`spec`]) every window's menu is built from,
-//! and its model ([`model`]) for a menu bar drawn by the frontend. The desktop app renders the
-//! spec with the native menu API; `openidea-server --web` serves the model to the browser.
+//! The application menu as data, for the menu bar that `openidea-server --web` draws in the browser: the spec table
+//! ([`spec`]) and its model ([`model`]). The desktop app has a menu of its own.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -13,7 +11,7 @@ pub const RECENT_PREFIX: &str = "recent:";
 pub const RECENT_LOCAL_ID: &str = "recent.local";
 /// Prefix of remote host section header ids in Open Recent.
 pub const RECENT_SECTION_PREFIX: &str = "recent.section:";
-/// Prefix of items the frontend lists ([`MenuConfig::dynamic`]): `dyn:<action>` or `dyn:<action>|<arg>`.
+/// Prefix of items the client lists ([`MenuConfig::dynamic`]): `dyn:<action>` or `dyn:<action>|<arg>`.
 pub const DYNAMIC_PREFIX: &str = "dyn:";
 /// Action run for an Open Recent entry (argument: the project path).
 pub const OPEN_RECENT_ACTION: &str = "file.openRecentProject";
@@ -126,8 +124,7 @@ pub enum Entry {
     Action {
         id: &'static str,
         label: &'static str,
-        /// Native accelerator (Tauri syntax) that fires natively ([`fires_natively`]) and wins
-        /// over the keymap's. Only for keys the webview never handles.
+        /// Native accelerator (`CmdOrCtrl+Shift+Z`) that fires natively and wins over the keymap's. Only for keys the page never handles.
         accel: Option<&'static str>,
         /// Shortcut text after the label, for the Windows/Linux edit items without a keymap binding.
         hint: Option<&'static str>,
@@ -139,7 +136,7 @@ pub enum Entry {
     Separator,
     /// Open Recent entries, filled from the recent-projects list.
     RecentProjects,
-    /// Items the frontend lists under this slot name (registered tool windows,
+    /// Items the client lists under this slot name (registered tool windows,
     /// saved layouts), from [`MenuConfig::dynamic`].
     Dynamic(&'static str),
 }
@@ -161,7 +158,7 @@ pub fn toggle(id: &'static str, label: &'static str) -> Entry {
 }
 pub const SEP: Entry = Entry::Separator;
 
-/// [`Entry::Dynamic`] slots the frontend fills.
+/// [`Entry::Dynamic`] slots the client fills.
 pub const DYNAMIC_TOOL_WINDOWS: &str = "toolWindows";
 pub const DYNAMIC_LAYOUTS: &str = "toolWindowLayouts";
 /// View › Appearance › Status Bar Widgets: every titled widget with its check mark.
@@ -195,7 +192,7 @@ pub fn dynamic_submenu(slot: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The menu bar for `os`. Labels are English defaults; the frontend replaces
+/// The menu bar for `os`. Labels are English defaults; the client replaces
 /// them with `menu.<id>` strings from the active locale catalog.
 pub fn spec(os: Os) -> Vec<Entry> {
     let mac = os == Os::Mac;
@@ -386,8 +383,8 @@ pub fn spec(os: Os) -> Vec<Entry> {
             bookmarks(),
         ]
     } else {
-        // GTK/Win32 accelerators would swallow these keys before the webview, so
-        // they are plain items routed to `document.execCommand` by the frontend.
+        // GTK/Win32 accelerators would swallow these keys before the page, so
+        // they are plain items routed to `document.execCommand` by the client.
         vec![
             hinted("edit.undo", "Undo", "Ctrl+Z"),
             hinted("edit.redo", "Redo", "Ctrl+Shift+Z"),
@@ -999,8 +996,8 @@ pub fn spec(os: Os) -> Vec<Entry> {
     menus
 }
 
-/// What a clicked menu item asks the frontend to do.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// What a clicked menu item asks the client to do.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MenuRoute {
     pub action: String,
@@ -1073,8 +1070,8 @@ pub fn action_ids(spec: &[Entry]) -> Vec<&'static str> {
     out
 }
 
-/// Localised labels and keymap accelerators, pushed by the frontend.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// Localised labels and keymap accelerators, pushed by the client.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MenuConfig {
     pub locale: String,
@@ -1094,8 +1091,8 @@ pub struct MenuConfig {
     pub hidden: Vec<String>,
 }
 
-/// An item of a frontend-listed menu slot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// An item of a client-listed menu slot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DynamicItem {
     pub action: String,
@@ -1201,9 +1198,9 @@ impl MenuConfig {
     }
 }
 
-/// A recent Remote Development project (SSH, WSL, Dev Container), kept by the frontend: Open
+/// A recent Remote Development project (SSH, WSL, Dev Container), kept by the client: Open
 /// Recent lists it among the local projects, as Manage Projects does.
-#[derive(Debug, Clone, PartialEq, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteRecent {
     /// `ssh://host/path`, `wsl://Ubuntu/path`…: what `file.openRecentProject` gets back.
@@ -1317,9 +1314,9 @@ pub fn recent_items(
     groups.into_iter().flat_map(|(_, members)| members).collect()
 }
 
-/// A menu entry for a menu bar drawn by the frontend (Windows title bar).
-/// Labels are the English defaults; the frontend localises them like the native menu.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// A menu entry for a menu bar drawn by the client (Windows title bar).
+/// Labels are the English defaults; the client localises them like the native menu.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum MenuNode {
     Submenu {
@@ -1331,8 +1328,8 @@ pub enum MenuNode {
         children: Vec<MenuNode>,
     },
     /// Runs `id` with `arg`. Items with an `arg` (Open Recent) carry their final label.
-    /// `checked` is the state of a frontend-listed toggle (Status Bar Widgets). Spec toggles
-    /// leave it unset: the frontend menu reads their state from the action (`toggled`), the
+    /// `checked` is the state of a client-listed toggle (Status Bar Widgets). Spec toggles
+    /// leave it unset: the client's menu reads their state from the action (`toggled`), the
     /// source [`MenuConfig::checked`] is built from for the native menu.
     Action {
         id: String,

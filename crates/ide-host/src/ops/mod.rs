@@ -3,90 +3,55 @@
 //! and the command's arguments, and streams through [`Emit`] callbacks.
 
 pub mod agent;
-pub mod analysis;
-pub mod android_preview;
-pub mod assembly;
-pub mod bdd;
-pub mod build;
-pub mod bytes;
-pub mod coverage;
-pub mod csharp_unused;
+mod code;
 pub mod db;
-pub mod debug;
-pub mod dependencies;
-pub mod deploy;
-pub mod devcontainer;
 pub mod diesel;
-pub mod django;
-pub mod doc;
-pub mod docker;
-pub mod env;
-pub mod flutter;
-pub mod fs;
-pub mod github;
-pub mod go_modules;
-pub mod go_playground;
-pub mod go_related;
-pub mod gojet;
-pub mod heap;
-pub mod history;
-pub mod host_metrics;
+mod dotnet;
+mod execution;
+mod files;
+mod go;
 pub mod http;
-pub mod ios;
-pub mod java;
-pub mod jooq;
-pub mod jvm_icons;
-pub mod koin;
-pub mod kotlin_grpc;
-pub(crate) mod ktor;
-pub(crate) mod library_classes;
-pub(crate) mod library_files;
-pub mod lsp;
-pub mod maven_placeholder;
-pub mod nav;
+mod infra;
+mod js;
+mod jvm;
+mod mobile;
 pub mod notebook;
-pub mod plots;
 pub mod project;
-pub mod pydantic_fields;
-pub mod pytest_fixture_types;
-mod pytest_fixtures;
 mod python;
-pub mod python_stubs;
-pub mod refactor;
 pub mod routes;
-pub mod rst;
-pub mod run;
-pub mod scaffold;
-pub mod sdk;
 pub mod search;
-pub mod settings_import;
-pub mod settings_sync;
-pub mod spell;
-pub mod ssh;
-pub mod stream_trace;
-pub mod string_keys;
-pub mod svn;
-pub mod syntax;
-pub mod term;
-pub mod thread_dump;
-pub mod tools;
-mod ts_types;
-pub mod unity;
+mod settings;
+mod toolchain;
 pub mod vcs;
-pub mod web;
-pub mod xcode_bsp;
-pub mod xcode_clean;
-pub mod xcode_files;
-pub mod yaml;
+
+// The modules of the folders, under the paths the rest of the code names them by.
+pub use code::{analysis, dependencies, lsp, nav, refactor, spell, syntax, yaml};
+pub use dotnet::{assembly, csharp_unused, unity};
+pub use execution::{coverage, debug, run, term};
+pub use files::{bytes, doc, fs, history};
+pub use go::{go_modules, go_playground, go_related, gojet};
+pub use infra::{deploy, devcontainer, docker, env, host_metrics, ssh, web};
+use js::ts_types;
+pub use js::{bdd, string_keys};
+pub(crate) use jvm::frameworks::ktor;
+pub use jvm::frameworks::{jooq, koin, kotlin_grpc};
+pub use jvm::{build, heap, java, jvm_icons, maven_placeholder, stream_trace, thread_dump};
+pub(crate) use jvm::{library_classes, library_files};
+pub use mobile::{android_preview, flutter, ios, xcode_bsp, xcode_clean, xcode_files};
+use python::pytest_fixtures;
+pub use python::{django, plots, pydantic_fields, pytest_fixture_types, python_stubs, rst};
+pub use settings::{settings_import, settings_sync};
+pub use toolchain::{scaffold, sdk, tools};
+pub use vcs::{github, svn};
 
 use crate::Host;
 use ide_core::{IdeError, IdeResult};
 use std::sync::Arc;
 
-/// A stream of values to the caller (a Tauri channel, or channel notifications).
+/// A stream of values to the caller (a callback, or channel notifications).
 pub type Emit<T> = Arc<dyn Fn(T) + Send + Sync>;
 
-/// A streaming argument: what the desktop shell passes as a Tauri channel and
+/// A streaming argument: what the desktop app passes as a callback and
 /// the server as `channel` notifications.
 pub struct Channel<T>(Emit<T>);
 
@@ -112,6 +77,7 @@ impl<T> Clone for Channel<T> {
 ide_command::domains!(
     agent: crate::ops::agent,
     analysis: crate::ops::analysis,
+    inspect_fixes: crate::ops::analysis::fixes,
     android_preview: crate::ops::android_preview,
     assembly: crate::ops::assembly,
     build: crate::ops::build,

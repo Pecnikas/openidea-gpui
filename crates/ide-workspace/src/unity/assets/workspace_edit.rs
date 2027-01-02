@@ -1,6 +1,7 @@
 //! Include sidecars in the document transaction's preflight, recovery and undo.
-use super::{exists, fs, is_link, key, meta_path, no_links, project_root, validate_asset};
+use super::{exists, is_link, key, meta_path, no_links, project_root, validate_asset};
 use ide_core::{FileEdit, IdeError, IdeResult, WorkspaceEdit};
+use std::fs;
 use std::path::Path;
 
 pub(crate) fn validate_workspace_edit_paths(edit: &WorkspaceEdit) -> IdeResult<()> {

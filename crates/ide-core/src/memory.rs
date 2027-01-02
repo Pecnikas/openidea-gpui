@@ -1,6 +1,6 @@
 //! Returning freed heap pages to the OS.
 
-use std::sync::Mutex;
+use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 /// Like [`release_free_pages`], on a background thread once 2 s pass without another call:
@@ -12,11 +12,11 @@ pub fn release_free_pages_soon() {
 
 /// Runs `run` on a background thread once `delay` passes after the last call.
 fn debounce(due: &'static Mutex<Option<Instant>>, delay: Duration, run: fn()) {
-    let idle = due.lock().unwrap().replace(Instant::now() + delay).is_none();
+    let idle = due.lock().replace(Instant::now() + delay).is_none();
     if idle {
         std::thread::spawn(move || {
             loop {
-                let mut slot = due.lock().unwrap();
+                let mut slot = due.lock();
                 let left = slot.map_or(Duration::ZERO, |at| at.saturating_duration_since(Instant::now()));
                 if left.is_zero() {
                     *slot = None;

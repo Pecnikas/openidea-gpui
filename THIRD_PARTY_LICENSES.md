@@ -81,7 +81,7 @@ Their original copyright headers and Apache-2.0 licensing are retained.
 
 ## JetBrains IntelliJ Platform VCS log graph algorithms
 
-`crates/ide-vcs/src/bek.rs` and `src/features/vcs/graph.ts` adapt the Bek ordering,
+`crates/ide-vcs/src/log/bek.rs` and `src/features/vcs/graph.ts` adapt the Bek ordering,
 graph layout and LinearBek merge linearization algorithms from
 [intellij-community](https://github.com/JetBrains/intellij-community/tree/1d70d5c54302d655758edbd2f808fb8dea8b1764/platform/vcs-log/graph/src/com/intellij/vcs/log/graph)
 (`impl/facade/sort/bek`, `impl/permanent/GraphLayoutBuilder.kt` and
@@ -362,7 +362,7 @@ END OF TERMS AND CONDITIONS
 
 ## Solarized
 
-The Solarized palettes in `src/styles/tokens.css` are adapted from
+The Solarized palettes in `crates/ide-gpui/src/ui/theme/palette.rs` are adapted from
 [Ethan Schoonover’s Solarized](https://github.com/altercation/solarized/tree/62f656a02f93c5190a8753159e34b385588d5ff3).
 MIT license:
 

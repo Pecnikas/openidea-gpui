@@ -153,10 +153,7 @@ fn a_stop_kills_a_launch_whose_launcher_is_still_up() {
 /// or debug launch). Runs where a JDK is installed (CI's Windows runners have one).
 #[test]
 fn a_stop_kills_the_jvm_a_launcher_started() {
-    let Some(javac) = which_javac() else {
-        eprintln!("skipped: no javac on this machine");
-        return;
-    };
+    let Some(javac) = which_javac() else { return };
     let tmp = tempfile::tempdir().unwrap();
     std::fs::write(
         tmp.path().join("HoldPort.java"),
@@ -171,7 +168,7 @@ fn a_stop_kills_the_jvm_a_launcher_started() {
          }\n",
     )
     .unwrap();
-    let status = std::process::Command::new(javac)
+    let status = std::process::Command::new(&javac)
         .args(["-d", &tmp.path().display().to_string(), &tmp.path().join("HoldPort.java").display().to_string()])
         .stdout(std::process::Stdio::null())
         .status()
@@ -182,7 +179,9 @@ fn a_stop_kills_the_jvm_a_launcher_started() {
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     let (sink, events) = channel_sink();
     let pm = ProcessManager::new();
-    let line = format!("java -cp \"{}\" HoldPort {port}", tmp.path().display());
+    // By its path: `cargo test` adds a folder per native library to PATH, and cmd reads none longer than 8191.
+    let java = javac.with_file_name("java.exe");
+    let line = format!("\"{}\" -cp \"{}\" HoldPort {port}", java.display(), tmp.path().display());
     let info = pm.start(tmp.path(), &config(&line), &StartOptions::default(), sink, capture_output()).expect("start");
     // The JVM is cmd's child and announces itself on the run's console.
     wait_for("the JVM to listen", || std::net::TcpStream::connect(("127.0.0.1", port)).is_ok());
@@ -194,6 +193,9 @@ fn a_stop_kills_the_jvm_a_launcher_started() {
 
 /// `javac` as the run would resolve it: on the process's PATH.
 fn which_javac() -> Option<std::path::PathBuf> {
-    let path = std::env::var_os("PATH")?;
-    ide_core::process::find_executable("javac", &path)
+    let javac = ide_core::process::find_executable("javac", &std::env::var_os("PATH").unwrap_or_default());
+    if javac.is_none() {
+        ide_core::needs::skipped("jdk", "javac is not on PATH");
+    }
+    javac
 }

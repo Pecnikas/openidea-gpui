@@ -1,0 +1,19 @@
+diff --git a/module/a.txt b/module/b c.txt
+similarity index 90%
+rename from module/a.txt
+rename to module/b c.txt
+index 1..2 100644
+--- a/module/a.txt
++++ "b/module/b\303\251.txt"
+@@ -1,2 +1,3 @@ fn x
+ one
+-two
++2
++3
+\ No newline at end of file
+diff --git a/module/i.png b/module/i.png
+new file mode 100644
+GIT binary patch
+literal 3
+KcmZ
+
