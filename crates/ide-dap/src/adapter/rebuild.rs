@@ -7,6 +7,7 @@ use crate::adapter::find_binary;
 use crate::model::LaunchConfig;
 use ide_core::{IdeError, IdeResult};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -156,8 +157,9 @@ pub async fn running_debuggees(launch: &LaunchConfig) -> IdeResult<Vec<RunningDe
         Some(args) if builds_tests(args) => return Ok(Vec::new()),
         Some(args) => {
             let args: Vec<String> = args.iter().filter_map(Value::as_str).map(str::to_owned).collect();
-            let target = cargo_target(&args);
-            let metadata = cargo_metadata(&cwd, target.manifest.as_deref()).await?;
+            let mut target = cargo_target(&args);
+            target.triple = target.triple.or_else(|| launch.env.get("CARGO_BUILD_TARGET").cloned());
+            let metadata = cargo_metadata(&cwd, target.manifest.as_deref(), &launch.env).await?;
             executables(&metadata, &cwd, &target)
         }
         None => match &launch.program {
@@ -173,17 +175,24 @@ pub async fn running_debuggees(launch: &LaunchConfig) -> IdeResult<Vec<RunningDe
         .map_err(|e| IdeError::internal(e.to_string()))?
 }
 
-async fn cargo_metadata(cwd: &Path, manifest: Option<&str>) -> IdeResult<Value> {
+async fn cargo_metadata(cwd: &Path, manifest: Option<&str>, env: &BTreeMap<String, String>) -> IdeResult<Value> {
     let cargo = find_binary("cargo", cwd).ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
-    run_metadata(&cargo, cwd, manifest).await
+    run_metadata(&cargo, cwd, manifest, env).await
 }
 
-async fn run_metadata(cargo: &Path, cwd: &Path, manifest: Option<&str>) -> IdeResult<Value> {
+/// `env` is what the build gets too: `CARGO_TARGET_DIR` decides where the executables are.
+async fn run_metadata(
+    cargo: &Path,
+    cwd: &Path,
+    manifest: Option<&str>,
+    env: &BTreeMap<String, String>,
+) -> IdeResult<Value> {
     let mut command = tokio::process::Command::new(cargo);
     command
         .args(["metadata", "--no-deps", "--format-version", "1", "--offline"])
         .args(manifest.map(|m| ["--manifest-path", m]).into_iter().flatten())
         .current_dir(cwd)
+        .envs(env)
         .stdin(std::process::Stdio::null());
     ide_core::process::prepare(command.as_std_mut());
     let out =
@@ -287,7 +296,46 @@ mod tests {
         let cargo = dir.path().join("cargo");
         std::fs::write(&cargo, "#!/bin/sh\necho \"{\\\"prepared\\\": \\\"$OPENIDEA_TEST_PREPARED\\\"}\"\n").unwrap();
         ide_core::script::make_executable(&cargo);
-        assert_eq!(run_metadata(&cargo, dir.path(), None).await.unwrap(), json!({"prepared": "yes"}));
+        assert_eq!(run_metadata(&cargo, dir.path(), None, &BTreeMap::new()).await.unwrap(), json!({"prepared": "yes"}));
+    }
+
+    /// The build of the same launch writes where `CARGO_TARGET_DIR` and `CARGO_BUILD_TARGET` say.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_running_program_is_found_where_the_configuration_builds_it() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\n").unwrap();
+        let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
+        std::fs::write(dir.path().join("Cargo.toml"), manifest).unwrap();
+        let target = dir.path().join("elsewhere");
+        let var = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let in_target = var("CARGO_TARGET_DIR", target.to_str().unwrap());
+        let triple = var("CARGO_BUILD_TARGET", "x86_64-unknown-linux-musl");
+        for (env, folder) in [
+            (vec![in_target.clone()], target.join("debug")),
+            (vec![in_target, triple], target.join("x86_64-unknown-linux-musl/debug")),
+        ] {
+            std::fs::create_dir_all(&folder).unwrap();
+            let exe = folder.join("demo");
+            std::fs::copy("/bin/sh", &exe).unwrap();
+            let mut command = std::process::Command::new(&exe);
+            let mut child = command.args(["-c", "read line"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+            let launch = LaunchConfig {
+                name: "demo".into(),
+                adapter: "lldb-dap".into(),
+                request: "launch".into(),
+                program: None,
+                args: Vec::new(),
+                cwd: Some(dir.path().into()),
+                env: env.into_iter().collect(),
+                extra_json: Some(json!({ "cargo": { "args": ["build"] } }).to_string()),
+            };
+            let found = running_debuggees(&launch).await.unwrap();
+            child.kill().unwrap();
+            child.wait().unwrap();
+            assert_eq!(found.iter().map(|d| d.pid).collect::<Vec<_>>(), [child.id()], "{}", exe.display());
+        }
     }
 
     #[cfg(unix)]

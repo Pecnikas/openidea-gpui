@@ -39,7 +39,8 @@ pub(crate) struct Catalog {
     pub(crate) model: CompletionModel,
 }
 
-type Catalogs = HashMap<(PathBuf, String), (Instant, Arc<Catalog>)>;
+/// By window, as the folders of two machines may have one path, then by the project's folder and the data source.
+type Catalogs = HashMap<(String, PathBuf, String), (Instant, Arc<Catalog>)>;
 /// Held while a catalog is read, so that the check and the completion of one file read it once.
 static CATALOGS: LazyLock<tokio::sync::Mutex<Catalogs>> = LazyLock::new(Default::default);
 
@@ -52,10 +53,10 @@ pub(crate) async fn catalogs(host: &Host, window: &str) -> Vec<Arc<Catalog>> {
     }
     let (Ok(sources), Ok(root)) = (db::db_sources(host, window), host.project_root(window)) else { return Vec::new() };
     let mut known = CATALOGS.lock().await;
-    known.retain(|(of, id), _| *of != root || connected.contains(id));
+    known.retain(|(of, _, id), (read, _)| read.elapsed() < FRESH && (*of != window || connected.contains(id)));
     let mut found = Vec::new();
     for source in sources.into_iter().filter(|s| connected.contains(&s.id)) {
-        let key = (root.clone(), source.id.clone());
+        let key = (window.to_owned(), root.clone(), source.id.clone());
         if let Some((_, catalog)) = known.get(&key).filter(|(read, _)| read.elapsed() < FRESH) {
             found.push(catalog.clone());
             continue;
@@ -211,7 +212,7 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
 /// The catalog of the data source `id` may differ from what was read.
 pub async fn forget(host: &Host, window: &str, id: &str) {
     if let Ok(root) = host.project_root(window) {
-        CATALOGS.lock().await.remove(&(root, id.to_owned()));
+        CATALOGS.lock().await.remove(&(window.to_owned(), root, id.to_owned()));
     }
 }
 

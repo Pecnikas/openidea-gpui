@@ -4,6 +4,7 @@ use crate::compile::launch::launch_plan;
 use crate::compile::plans::maven::maven_launch_projects;
 use crate::compile::plans::{plan, rel_str, subdir};
 use crate::{BuildModel, maven, process};
+use ide_core::folders::is_output_dir;
 use ide_core::maven_config::MavenConfig;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
@@ -375,11 +376,11 @@ pub(super) fn module_fingerprint(
 
 impl LaunchFingerprint {
     /// Whether an input inside the project was written after `since`: a build that started then may
-    /// have read it before. What the build itself writes, below `target`, doesn't count.
-    pub(crate) fn edited_since(&self, since: SystemTime) -> bool {
+    /// have read it before. What the build itself writes, below a module's `target`, doesn't count.
+    pub(crate) fn edited_since(&self, root: &Path, since: SystemTime) -> bool {
         self.files.iter().any(|(path, stamp)| {
             matches!(stamp, Some((_, modified, Some(_))) if *modified > since)
-                && !path.components().any(|c| c.as_os_str() == "target")
+                && !path.ancestors().any(|dir| dir.ends_with("target") && is_output_dir(root, &root.join(dir)))
         })
     }
 
@@ -500,6 +501,20 @@ mod tests {
 
     fn fingerprint(root: &Path, model: &BuildModel) -> Option<LaunchFingerprint> {
         launch_fingerprint(root, model, &root.join("app"), false, None, &CancellationToken::new()).unwrap()
+    }
+
+    #[test]
+    fn an_edit_in_a_package_called_target_is_no_output_of_the_build() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        write(root, "app/pom.xml", "<project/>");
+        write(root, "app/target/generated-sources/Gen.java", "class Gen {}");
+        let started = SystemTime::UNIX_EPOCH;
+        let scan =
+            |inputs| LaunchFingerprint::new(String::new(), scan_all(root, inputs, &CancellationToken::new()).unwrap());
+        assert!(!scan(vec![root.join("app/target")]).edited_since(root, started), "the build wrote it");
+        write(root, "app/src/main/java/com/acme/target/X.java", "package com.acme.target; class X {}");
+        assert!(scan(vec![root.join("app/src/main/java/com/acme/target/X.java")]).edited_since(root, started));
     }
 
     #[test]

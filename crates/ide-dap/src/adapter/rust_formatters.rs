@@ -11,6 +11,7 @@
 //! debugger's output, and LLVM's lldb-dap on Windows ends there (0xC0000409) before it answers `launch`.
 
 use crate::adapter::find_binary;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -18,23 +19,30 @@ use std::time::Duration;
 pub const CATEGORY: &str = "Rust";
 
 /// The lldb-dap `initCommands` that load the formatters of the toolchain cargo builds with (`+toolchain` as cargo's
-/// first argument, else the one `rustc` in `cwd` resolves to), or nothing when it ships none.
-pub async fn init_commands(cwd: &Path, toolchain: Option<&str>) -> Option<Vec<String>> {
+/// first argument, else the one `rustc` resolves to in `cwd` with `env`), or nothing when it ships none.
+pub async fn init_commands(cwd: &Path, toolchain: Option<&str>, env: &BTreeMap<String, String>) -> Option<Vec<String>> {
     let rustc = find_binary("cargo", cwd)
         .and_then(|cargo| Some(cargo.parent()?.join(if cfg!(windows) { "rustc.exe" } else { "rustc" })))
         .filter(|p| p.is_file())
         .or_else(|| find_binary("rustc", cwd))?;
-    let etc = sysroot(&rustc, toolchain, cwd, Duration::from_secs(10)).await?.join("lib/rustlib/etc");
+    let etc = sysroot(&rustc, toolchain, cwd, env, Duration::from_secs(10)).await?.join("lib/rustlib/etc");
     commands(&etc)
 }
 
 /// `rustc --print sysroot`, given up after `timeout`.
-async fn sysroot(rustc: &Path, toolchain: Option<&str>, cwd: &Path, timeout: Duration) -> Option<PathBuf> {
+async fn sysroot(
+    rustc: &Path,
+    toolchain: Option<&str>,
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    timeout: Duration,
+) -> Option<PathBuf> {
     let mut command = tokio::process::Command::new(rustc);
     command
         .args(toolchain)
         .args(["--print", "sysroot"])
         .current_dir(cwd)
+        .envs(env)
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
     ide_core::process::prepare(command.as_std_mut());
@@ -104,9 +112,13 @@ mod tests {
         crate::test_overlay();
         let dir = tempfile::tempdir().unwrap();
         let rustc = dir.path().join("rustc");
-        ide_core::script::write_executable_script(&rustc, "#!/bin/sh\necho \"/prepared=$OPENIDEA_TEST_PREPARED\"\n");
-        let found = sysroot(&rustc, None, dir.path(), Duration::from_secs(10)).await;
-        assert_eq!(found, Some(PathBuf::from("/prepared=yes")));
+        ide_core::script::write_executable_script(
+            &rustc,
+            "#!/bin/sh\necho \"/prepared=$OPENIDEA_TEST_PREPARED/$RUSTUP_TOOLCHAIN\"\n",
+        );
+        let env = BTreeMap::from([("RUSTUP_TOOLCHAIN".to_owned(), "of-the-configuration".to_owned())]);
+        let found = sysroot(&rustc, None, dir.path(), &env, Duration::from_secs(10)).await;
+        assert_eq!(found, Some(PathBuf::from("/prepared=yes/of-the-configuration")));
     }
 
     #[cfg(target_os = "linux")]
@@ -118,7 +130,7 @@ mod tests {
             &rustc,
             format!("#!/bin/sh\necho $$ > '{}'\nexec sleep 30\n", pid.display()),
         );
-        assert_eq!(sysroot(&rustc, None, dir.path(), Duration::from_millis(500)).await, None);
+        assert_eq!(sysroot(&rustc, None, dir.path(), &BTreeMap::new(), Duration::from_millis(500)).await, None);
         let pid = std::fs::read_to_string(&pid).unwrap().trim().to_owned();
         let alive = || {
             std::fs::read_to_string(format!("/proc/{pid}/stat"))

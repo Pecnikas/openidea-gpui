@@ -30,3 +30,29 @@ function that returns one is replaced by Ok(...).
                      type_replacements(ok_type, error_exprs)
                          .map(|rep| {
                              quote! { Ok(#rep) }
+Code for another system is not compiled here: each of its mutants would count as missed.
+--- a/src/visit.rs
++++ b/src/visit.rs
+@@ -862,7 +862,21 @@
+ fn attrs_excluded(attrs: &[Attribute]) -> bool {
+     attrs
+         .iter()
+-        .any(|attr| attr_is_cfg_test(attr) || attr_is_test(attr) || attr_is_mutants_skip(attr))
++        .any(|attr| attr_is_cfg_test(attr) || attr_is_test(attr) || attr_is_mutants_skip(attr) || attr_is_cfg_elsewhere(attr))
++}
++
++/// True if the attribute leaves the node out on Linux, where the mutants run.
++fn attr_is_cfg_elsewhere(attr: &Attribute) -> bool {
++    let text: String = attr.to_token_stream().to_string().split_whitespace().collect();
++    [
++        "#[cfg(windows)]",
++        "#[cfg(not(unix))]",
++        "#[cfg(not(any(unix,windows)))]",
++        "#[cfg(target_os=\"windows\")]",
++        "#[cfg(target_os=\"macos\")]",
++        "#[cfg(not(target_os=\"linux\"))]",
++    ]
++    .contains(&text.as_str())
+ }
+ 
+ /// True if the block (e.g. the contents of a function) is empty.

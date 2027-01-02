@@ -139,7 +139,9 @@ pub async fn attach_command(session: &Session, data: &Path, root: &str) -> IdeRe
     };
     let uname = format!("Windows {}", probe.arch);
     // An installed build may be another one of this version: only the one uploaded is known to fit.
-    let Choice::Upload(path) = ssh::choose_server(data, &uname, None, async |_| Ok(String::new())).await? else {
+    let Choice::Upload(path) =
+        ssh::choose_server(data, &uname, None, async |_| Ok(String::new()), &Default::default()).await?
+    else {
         return Err(IdeError::internal("no server to upload"));
     };
     let (build, size, packed) =
