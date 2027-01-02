@@ -3176,8 +3176,18 @@ fn a_marked_jvm_object_shows_its_label_wherever_it_appears_until_it_is_unmarked(
 
     // F3 on the selected row takes it away.
     let row = at(&mut rig, "dbg-var-2").center();
+    let state = |rig: &mut Rig, when: &str| {
+        let bounds: Vec<_> = ["dbg-var-0", "dbg-var-1", "dbg-var-2", "dbg-var-3"].map(|s| rig.cx.debug_bounds(s).map(|b| (b.origin.y, b.size.height))).into();
+        let contexts = rig.cx.update(|window, _| window.context_stack().iter().map(|c| format!("{c:?}")).collect::<Vec<_>>());
+        let cover = common::covered(&mut rig.cx, &rig.ws);
+        let sel = dbg.read_with(&rig.cx, |d, _| format!("{:?} rows {:?}", d.selected_var(), d.current_rows().into_iter().map(|r| (r.name, r.value, r.mark)).collect::<Vec<_>>()));
+        eprintln!("DBG {when}: click {row:?} bounds {bounds:?} selected {sel} cover {cover} contexts {contexts:?}");
+    };
+    state(&mut rig, "before");
     rig.cx.simulate_click(row, Modifiers::none());
+    state(&mut rig, "clicked");
     rig.cx.simulate_keystrokes("f3");
+    state(&mut rig, "key");
     rig.cx.run_until_parked();
     assert_eq!(marks(&rig), [None, None, None, None]);
 }
