@@ -55,6 +55,7 @@ pub use api::{CredentialSecretStore, FileSecretStore, HostWorkspace, PluginWorks
 pub use build_graph::{BuildGraph, GradleModule};
 pub use docs::{MAX_PLUGIN_DOC, PluginDocs, explain_capabilities, plugin_docs};
 pub use event_wake::EventWake;
+pub use execution::CONTENT_ANSWER_LIMIT;
 pub(crate) use execution::plugin_run_config_owner;
 pub(crate) use hover::merge as merge_hover;
 pub use icons::{
