@@ -4,6 +4,7 @@
 
 use crate::common;
 
+use base64::Engine as _;
 use common::Rig;
 use gpui_kit::{
     AnyWindowHandle, App, Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, px,
@@ -744,7 +745,6 @@ fn the_open_file_of_the_other_machine_goes_along_with_a_message(cx: &mut TestApp
 /// asked for it.
 #[gpui_kit::test]
 fn a_picture_of_the_project_is_attached_as_the_other_machine_has_it(cx: &mut TestAppContext) {
-    use base64::Engine as _;
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let (machine, folder, mut rig) = remote(cx, &[("logo.png", "here")]);
     let picture = folder.join("logo.png");
@@ -1183,6 +1183,15 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
     rig.until_clocked("the offer", |cx| !offered(cx).is_empty());
     assert_eq!(offered(&rig.cx), ["Install package requests"]);
     rig.cx.simulate_keystrokes("escape");
+
+    // A picture of the project is attached as it is over there.
+    std::fs::write(here.join("logo.png"), "there").unwrap();
+    let agent = rig.ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    agent.update(&mut rig.cx, |a, cx| a.attach_paths(vec![folder.join("logo.png")], cx));
+    let panel = agent.clone();
+    rig.until("the picture", |cx| panel.read_with(cx, |a, _| !a.images.is_empty() || a.error.is_some()));
+    let attached = agent.read_with(&rig.cx, |a, _| (a.error.clone(), a.images.first().map(|i| i.data.clone())));
+    assert_eq!(attached, (None, Some(base64::engine::general_purpose::STANDARD.encode("there"))));
 
     // A generated request goes to the scratch files over there.
     let ws = rig.ws.clone();
