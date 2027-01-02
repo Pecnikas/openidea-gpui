@@ -2,10 +2,10 @@
 //! with, across modules. A route whose path or prefix is known only at run time is left out rather than listed under
 //! a wrong URL. Django's routes are read in `django.rs`, from the same parsed files.
 
-pub(in crate::ops::routes) mod django;
-pub(in crate::ops::routes) mod drf;
-pub(in crate::ops::routes) mod python_body;
-pub(in crate::ops::routes) mod python_calls;
+pub(crate) mod django;
+pub(crate) mod drf;
+pub(crate) mod python_body;
+pub(crate) mod python_calls;
 
 use super::source::{Lang, Source, is_word};
 use super::{Endpoint, RouteSource, found};
@@ -1035,7 +1035,7 @@ fn namespaces(
 
 /// A Flask endpoint by the name `url_for` knows it by, and where its view is.
 #[derive(Debug, PartialEq)]
-pub(crate) struct FlaskEndpoint {
+pub struct FlaskEndpoint {
     pub name: String,
     pub path: PathBuf,
     pub line: u32,
