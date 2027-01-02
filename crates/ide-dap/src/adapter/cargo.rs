@@ -323,6 +323,7 @@ mod tests {
             args(json!({ "fast": yes(false), "other": no(false, "expression"), "slow": no(true, "ignored") }));
         assert_eq!(default, ["fast", "--exact"], "default, with a filter");
     }
+
     #[tokio::test]
     async fn the_build_gets_the_environment_of_the_configuration() {
         let dir = tempfile::tempdir().unwrap();
