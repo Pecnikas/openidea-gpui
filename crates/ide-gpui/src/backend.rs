@@ -265,8 +265,26 @@ pub struct Backend {
     pub library_roots: Arc<parking_lot::Mutex<Vec<PathBuf>>>,
     /// The files of the documents the editors opened; see [`Backend::doc_path`].
     opened: Arc<parking_lot::Mutex<std::collections::HashMap<ide_core::DocId, PathBuf>>>,
-    /// What a project on another machine has; see [`Backend::project_switch`].
-    switches: Arc<parking_lot::Mutex<std::collections::HashMap<&'static str, bool>>>,
+    /// What a project on another machine has, `None` until it answers; see [`Backend::project_value`].
+    project_values: Arc<ProjectValues>,
+}
+
+#[derive(Default)]
+struct ProjectValues {
+    shown: parking_lot::Mutex<std::collections::HashMap<&'static str, Option<serde_json::Value>>>,
+    /// Held while a setting of the project is read, and stored again when it is changed.
+    turn: tokio::sync::Mutex<()>,
+}
+
+impl ProjectValues {
+    /// Keeps the `value` of `key` and raises `SettingsChanged` when it is another one than before.
+    fn take(&self, key: &'static str, value: serde_json::Value, window: Arc<str>, tx: &UnboundedSender<Tagged>) {
+        let before = self.shown.lock().insert(key, Some(value.clone())).flatten();
+        if before != Some(value) {
+            let event = IdeEvent::SettingsChanged { key: key.into() };
+            tx.unbounded_send((window, BackendEvent::Ide(event))).ok();
+        }
+    }
 }
 
 type FileStamp = Option<(std::time::SystemTime, u64)>;
@@ -275,6 +293,9 @@ fn stamp(path: Option<&std::path::Path>) -> FileStamp {
     let meta = std::fs::metadata(path?).ok()?;
     Some((meta.modified().ok()?, meta.len()))
 }
+
+/// The key of `SettingsChanged` after a hand edit of a `settings.toml`: any setting may have changed.
+pub const SETTINGS_FILE: &str = "settings.toml";
 
 const SETTINGS_POLL: Duration = Duration::from_secs(1);
 
@@ -574,45 +595,88 @@ impl Backend {
         }
     }
 
-    /// A switch of a view that is a setting of the project: `key`, which `read` takes from the settings. The one of a
-    /// project on another machine is asked for the first time; its answer raises `SettingsChanged`.
-    pub fn project_switch(&self, key: &'static str, read: impl FnOnce(&ide_core::settings::Settings) -> bool) -> bool {
-        if let Ok(project) = self.host.project(&self.window) {
-            return project.settings.read_effective(read);
-        }
+    /// The setting `key` of the project, which `read` takes from the settings, for a view that shows it. The one of a
+    /// project on another machine is the default until that machine has answered, which raises `SettingsChanged`.
+    pub fn project_value<T: serde::de::DeserializeOwned + Default>(
+        &self,
+        key: &'static str,
+        read: impl FnOnce(&ide_core::settings::Settings) -> T,
+    ) -> T {
         if !self.is_remote() {
-            return false;
+            return self.read_effective(read);
         }
-        if let Some(on) = self.switches.lock().get(key) {
-            return *on;
+        if let Some(value) = self.project_values.shown.lock().get(key) {
+            return value.as_ref().and_then(|v| T::deserialize(v).ok()).unwrap_or_default();
         }
-        self.switches.lock().insert(key, false);
-        let this = (self.host.clone(), self.window.clone(), self.switches.clone(), self.tx.clone());
+        self.project_values.shown.lock().insert(key, None);
+        self.ask_project_value(key);
+        T::default()
+    }
+
+    /// Asks the project's machine again for the values shown here that a change of the setting `changed` touches.
+    pub fn refresh_project_values(&self, changed: &str) {
+        let shown: Vec<&'static str> = self.project_values.shown.lock().keys().copied().collect();
+        let within =
+            |key: &str, of: &str| key.strip_prefix(of).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
+        for key in shown {
+            if changed == SETTINGS_FILE || within(key, changed) || within(changed, key) {
+                self.ask_project_value(key);
+            }
+        }
+    }
+
+    fn ask_project_value(&self, key: &'static str) {
+        let (host, window, values, tx) =
+            (self.host.clone(), self.window.clone(), self.project_values.clone(), self.tx.clone());
         self.core.runtime.spawn(async move {
-            let (host, window, switches, tx) = this;
-            match project_setting::<bool>(&host, &window, key).await {
-                Ok(true) => {
-                    switches.lock().insert(key, true);
-                    let event = IdeEvent::SettingsChanged { key: key.into() };
-                    tx.unbounded_send((window, BackendEvent::Ide(event))).ok();
+            // One answer after the other: an older one must not replace a newer one.
+            let _turn = values.turn.lock().await;
+            let answer = project_setting::<serde_json::Value>(&host, &window, key).await;
+            match answer {
+                Ok(value) => values.take(key, value, window, &tx),
+                Err(_) => {
+                    // Not connected yet: the next look asks again.
+                    let mut shown = values.shown.lock();
+                    if shown.get(key).is_some_and(Option::is_none) {
+                        shown.remove(key);
+                    }
                 }
-                Ok(false) => {}
-                // Not connected yet: the next look asks again.
-                Err(_) => drop(switches.lock().remove(key)),
             }
         });
-        false
+    }
+
+    /// Changes settings of the project: `change` gets the value of `key` on the project's machine and returns what to
+    /// store, by key. One change at a time, so that none starts from a value that another is about to replace.
+    pub fn change_project<T: serde::de::DeserializeOwned>(
+        &self,
+        key: &'static str,
+        change: impl FnOnce(T) -> Vec<(&'static str, serde_json::Value)> + Send + 'static,
+        cx: &App,
+    ) -> Task<IdeResult<()>> {
+        let (values, tx) = (self.project_values.clone(), self.tx.clone());
+        self.call(cx, move |host, w| async move {
+            let _turn = values.turn.lock().await;
+            let changes = change(project_setting(&host, &w, key).await?);
+            for (key, value) in changes {
+                let scope = ide_workspace::SettingsScope::Project;
+                ide_host::ops::project::settings_set(&host, &w, scope, key.into(), value.to_string())?;
+            }
+            if host.remote_link().is_some() {
+                let value = project_setting(&host, &w, key).await?;
+                values.take(key, value, w, &tx);
+            }
+            Ok(())
+        })
+    }
+
+    /// A switch of a view that is a setting of the project, as [`project_value`](Self::project_value); off without one.
+    pub fn project_switch(&self, key: &'static str, read: impl FnOnce(&ide_core::settings::Settings) -> bool) -> bool {
+        (self.is_remote() || self.host.project(&self.window).is_ok()) && self.project_value(key, read)
     }
 
     /// Stores [`project_switch`](Self::project_switch) `key` in the project's settings.
     pub fn set_project_switch(&self, key: &'static str, on: bool, cx: &App) -> Task<IdeResult<()>> {
-        let switches = self.switches.clone();
-        self.call(cx, move |host, w| async move {
-            let scope = ide_workspace::SettingsScope::Project;
-            ide_host::ops::project::settings_set(&host, &w, scope, key.into(), on.to_string())?;
-            switches.lock().insert(key, on);
-            Ok(())
-        })
+        self.change_project(key, move |_: bool| vec![(key, on.into())], cx)
     }
 
     /// The folder of what is kept by project path (breakpoints): apart for a remote project.
@@ -646,7 +710,7 @@ impl Backend {
             tx,
             library_roots: Arc::default(),
             opened: Arc::default(),
-            switches: Arc::default(),
+            project_values: Arc::default(),
         };
         if !backend.is_remote() {
             backend.apply_recent_limit();

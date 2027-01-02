@@ -2,10 +2,12 @@
 
 use super::*;
 
+const DEPLOYMENT: &str = "deployment";
+
 impl Workspace {
-    /// The deployment settings in force for this window (the project's over the global ones).
+    /// The deployment settings in force for this window (the project's over the global ones), of the project's machine.
     pub fn deployment_settings(&self) -> ide_core::remote_settings::DeploymentSettings {
-        self.backend.effective().deployment
+        self.backend.project_value(DEPLOYMENT, |s| s.deployment.clone())
     }
 
     /// The credential prompts of `ssh`, `git` and `svn` waiting for an answer.
@@ -389,67 +391,100 @@ impl Workspace {
         let view = cx.new(|cx| crate::infra::deploy::ConfigDialog::new(&settings, window, cx));
         cx.subscribe_in(&view, window, |this, view, event: &crate::infra::deploy::ConfigEvent, window, cx| {
             use crate::infra::deploy::ConfigEvent as E;
-            let result = match event {
-                E::Add(form) => return this.add_deployment_server(form, view, cx),
-                E::Remove(id) => this.change_deployment(|d| {
-                    d.servers.retain(|s| &s.id != id);
-                    d.groups.iter_mut().for_each(|g| g.servers.retain(|s| s != id));
-                    if &d.default_server == id {
+            let task = match event.clone() {
+                E::Add(form) => return this.add_deployment_server(&form, view, cx),
+                E::Remove(id) => this.change_deployment(cx, move |d| {
+                    d.servers.retain(|s| s.id != id);
+                    d.groups.iter_mut().for_each(|g| g.servers.retain(|s| *s != id));
+                    if d.default_server == id {
                         d.default_server.clear();
                     }
                 }),
-                E::SetDefault(id) => this.change_deployment(|d| d.default_server = id.clone()),
-                E::AddGroup(name) => this.change_deployment(|d| {
+                E::SetDefault(id) => this.change_deployment(cx, move |d| d.default_server = id),
+                E::AddGroup(name) => this.change_deployment(cx, move |d| {
                     // The default is a server or a group by id: the two kinds never share one.
                     let taken: Vec<String> =
                         d.groups.iter().map(|g| &g.id).chain(d.servers.iter().map(|s| &s.id)).cloned().collect();
                     let id = crate::infra::deploy::new_id(&format!("group-{name}"), &taken);
-                    let group = ide_core::remote_settings::DeploymentGroup { id, name: name.clone(), servers: vec![] };
+                    let group = ide_core::remote_settings::DeploymentGroup { id, name, servers: vec![] };
                     d.groups.push(group);
                 }),
-                E::RemoveGroup(id) => this.change_deployment(|d| {
-                    d.groups.retain(|g| &g.id != id);
-                    if &d.default_server == id {
+                E::RemoveGroup(id) => this.change_deployment(cx, move |d| {
+                    d.groups.retain(|g| g.id != id);
+                    if d.default_server == id {
                         d.default_server.clear();
                     }
                 }),
-                E::Member { group, server, on } => this.change_deployment(|d| {
-                    for g in d.groups.iter_mut().filter(|g| &g.id == group) {
-                        g.servers.retain(|s| s != server);
-                        if *on {
+                E::Member { group, server, on } => this.change_deployment(cx, move |d| {
+                    for g in d.groups.iter_mut().filter(|g| g.id == group) {
+                        g.servers.retain(|s| *s != server);
+                        if on {
                             g.servers.push(server.clone());
                         }
                     }
                 }),
-                E::WarnOnOverwrite(on) => this.set_deployment("deployment.warnOnOverwrite", on),
+                E::WarnOnOverwrite(on) => this.change_deployment(cx, move |d| d.warn_on_overwrite = on),
                 E::Close => return this.close_deploy_dialog(window, cx),
             };
-            this.deployment_changed(view, result, cx);
+            this.show_deployment_change(view.clone(), task, cx);
         })
         .detach();
         self.show_deploy_dialog(view.into(), None, window, cx);
     }
 
-    /// Writes the deployment servers and the default server: to the project's settings when a project is open.
+    /// Writes what `change` changed of the deployment servers: to the project's settings when a project is open.
     fn change_deployment(
         &mut self,
-        change: impl FnOnce(&mut ide_core::remote_settings::DeploymentSettings),
-    ) -> ide_core::IdeResult<()> {
-        let mut deployment = self.deployment_settings();
-        change(&mut deployment);
-        self.set_deployment("deployment.servers", &deployment.servers)?;
-        self.set_deployment("deployment.groups", &deployment.groups)?;
-        self.set_deployment("deployment.defaultServer", &deployment.default_server)
+        cx: &App,
+        change: impl FnOnce(&mut ide_core::remote_settings::DeploymentSettings) + Send + 'static,
+    ) -> Task<ide_core::IdeResult<()>> {
+        let changed = move |before: ide_core::remote_settings::DeploymentSettings| {
+            let mut after = before.clone();
+            change(&mut after);
+            let values = [
+                ("deployment.servers", after.servers != before.servers, serde_json::json!(after.servers)),
+                ("deployment.groups", after.groups != before.groups, serde_json::json!(after.groups)),
+                (
+                    "deployment.defaultServer",
+                    after.default_server != before.default_server,
+                    after.default_server.clone().into(),
+                ),
+                (
+                    "deployment.warnOnOverwrite",
+                    after.warn_on_overwrite != before.warn_on_overwrite,
+                    after.warn_on_overwrite.into(),
+                ),
+            ];
+            values
+                .into_iter()
+                .filter(|(_, changed, _)| *changed)
+                .map(|(key, _, value)| (key, value))
+                .collect::<Vec<_>>()
+        };
+        if self.project.is_some() {
+            return self.backend.change_project(DEPLOYMENT, changed, cx);
+        }
+        let values = changed(self.backend.effective().deployment);
+        self.backend.call(cx, move |host, w| async move {
+            let scope = ide_workspace::SettingsScope::Global;
+            for (key, value) in values {
+                ops::project::settings_set(&host, &w, scope, key.into(), value.to_string())?;
+            }
+            Ok(())
+        })
     }
 
-    fn set_deployment(&self, key: &str, value: &impl serde::Serialize) -> ide_core::IdeResult<()> {
-        let scope = if self.project.is_some() {
-            ide_workspace::SettingsScope::Project
-        } else {
-            ide_workspace::SettingsScope::Global
-        };
-        let value = serde_json::to_string(value).map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
-        ops::project::settings_set(&self.backend.host, &self.backend.window, scope, key.into(), value).map(drop)
+    fn show_deployment_change(
+        &mut self,
+        view: Entity<crate::infra::deploy::ConfigDialog>,
+        task: Task<ide_core::IdeResult<()>>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| this.deployment_changed(&view, result, cx)).ok();
+        })
+        .detach();
     }
 
     /// Shows the servers after a change, or why it failed.
@@ -474,6 +509,9 @@ impl Workspace {
     pub(super) fn sync_remote_host(&mut self, cx: &mut Context<Self>) {
         let (servers, ssh) = (self.deployment_settings(), self.ssh_configurations());
         self.remote_host_panel().update(cx, |p, cx| p.set_settings(&servers, &ssh, cx));
+        if let Some(dialog) = self.deploy_dialog::<crate::infra::deploy::ConfigDialog>() {
+            dialog.update(cx, |d, cx| d.set_servers(&servers, cx));
+        }
     }
 
     /// Adds the server of the form once its password is stored, so that connecting to it finds the password.
@@ -500,8 +538,8 @@ impl Workspace {
                 stored.await.ok();
             }
             this.update(cx, |this, cx| {
-                let result = this.store_deployment_server(ssh, server);
-                this.deployment_changed(&view, result, cx);
+                let task = this.store_deployment_server(ssh, server, cx);
+                this.show_deployment_change(view, task, cx);
             })
             .ok();
         })
@@ -513,18 +551,16 @@ impl Workspace {
         &mut self,
         ssh: ide_core::remote_settings::SshConfiguration,
         server: ide_core::remote_settings::DeploymentServer,
-    ) -> ide_core::IdeResult<()> {
+        cx: &App,
+    ) -> Task<ide_core::IdeResult<()>> {
         let (host, w) = (self.backend.host.clone(), self.backend.window.clone());
         let mut configs = ops::project::settings_get_global(&host).ssh.configs;
         configs.push(ssh);
-        ops::project::settings_set(
-            &host,
-            &w,
-            ide_workspace::SettingsScope::Global,
-            "ssh.configs".into(),
-            serde_json::to_string(&configs).map_err(|e| ide_core::IdeError::internal(e.to_string()))?,
-        )?;
-        self.change_deployment(move |d| {
+        let (scope, value) = (ide_workspace::SettingsScope::Global, serde_json::json!(configs).to_string());
+        if let Err(e) = ops::project::settings_set(&host, &w, scope, "ssh.configs".into(), value) {
+            return Task::ready(Err(e));
+        }
+        self.change_deployment(cx, move |d| {
             if d.servers.is_empty() && d.default_server.is_empty() {
                 d.default_server = server.id.clone();
             }
