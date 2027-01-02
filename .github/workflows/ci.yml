@@ -91,8 +91,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2 # the first parent of the merge commit is the base
-      - name: Check the script that decides
-        run: .github/scripts/what-to-test.test.sh
+      - name: Check the script that decides and the one that names failed tests
+        run: |
+          .github/scripts/what-to-test.test.sh
+          .github/scripts/failed-tests.test.sh
       - id: changes
         env:
           GH_TOKEN: ${{ github.token }}
