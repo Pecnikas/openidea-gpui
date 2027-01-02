@@ -1779,11 +1779,29 @@ impl LspManager {
     }
 }
 
+/// java-analyzer as a server that somebody added next to jdtls, which has the same root markers. The IDE itself does not
+/// offer it.
+#[cfg(test)]
+pub(crate) fn with_analyzer(servers: &[crate::LanguageServerConfig]) -> Vec<crate::LanguageServerConfig> {
+    let mut servers = servers.to_vec();
+    if let Some(at) = servers.iter().position(|s| s.name == "jdtls") {
+        let analyzer = crate::LanguageServerConfig {
+            name: "java-analyzer".into(),
+            command: "java-analyzer".into(),
+            initialization_options: None,
+            fallback: true,
+            ..servers[at].clone()
+        };
+        servers.insert(at + 1, analyzer);
+    }
+    servers
+}
+
 /// The servers of a user who puts java-analyzer before jdtls.
 #[cfg(test)]
 pub(crate) fn analyzer_first() -> Box<crate::ServersFn> {
     Box::new(|_, servers| {
-        let mut servers = servers.to_vec();
+        let mut servers = with_analyzer(servers);
         for s in &mut servers {
             match s.name.as_str() {
                 "java-analyzer" => s.fallback = false,
