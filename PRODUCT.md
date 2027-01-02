@@ -27,7 +27,7 @@ OpenIDEA brings the IntelliJ IDEA way of working to a native app with a Rust cor
 - Long sessions in one desktop window: the editor in the middle, tool windows docked around it, and keyboard-first navigation (Search Everywhere, Find Action, Go to Class/File/Symbol).
 - Local projects, and remote development over SSH or in dev containers through the `openidea-server` backend.
 - Agent tasks running alongside the developer's own work, with diff review and permission prompts.
-- Built-in themes: Islands Light (the default), Islands Dark, High Contrast, Solarized Light and Solarized Dark, with an option to follow the OS's light or dark mode. Users can import IntelliJ themes and `.icls` colour schemes, and plugins add more themes.
+- Built-in themes: Islands Light (the default), Islands Dark, High Contrast, Solarized Light and Solarized Dark, with an option to follow the OS's light or dark mode. Users can import IntelliJ themes and `.icls` colour schemes.
 
 ## Capabilities and Constraints
 
@@ -42,7 +42,7 @@ Hard constraints future work must preserve:
 
 Other facts:
 
-- Plugins are sandboxed WebAssembly components that add actions, completion, quick fixes, tool windows, custom editors, themes, file icons and languages. The plugin API is still a preview.
+- There are no plugins in 0.5.0. The code of a WebAssembly plugin host is in the repository, switched off.
 - UI is built from the `gpui-kit` widgets and the existing views in `crates/ide-gpui/src`, not custom layout.
 
 ## Brand Commitments
@@ -63,7 +63,7 @@ Other facts:
 2. **Speed is a feature.** Every surface is judged by how much it costs in startup time, memory and responsiveness.
 3. **Keyboard reachable.** If something can be done, it is an action that can be found and bound.
 4. **Agents work inside the IDE.** Agent work is reviewed and controlled with the IDE's own tools: diffs, worktrees and permissions.
-5. **Themeable by contract.** Visual decisions go through tokens that themes and plugins can rely on.
+5. **Themeable by contract.** Visual decisions go through tokens that themes can rely on.
 
 ## Accessibility & Inclusion
 

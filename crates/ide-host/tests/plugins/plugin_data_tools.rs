@@ -653,6 +653,7 @@ async fn mcp_tool_presentation_allows_non_modal_window_ui_and_blocks_dialogs_pro
 
 #[tokio::test(flavor = "multi_thread")]
 async fn core_plugin_view_mcp_tools_list_and_reveal_tool_windows_only() {
+    ide_host::plugins::enable_for_tests();
     let f = Harness::with_timeout(Duration::from_secs(10));
     let registry = Arc::new(Registry::new(f.host.clone()));
     let call = |root: &Path, name: &str, args: serde_json::Value| {

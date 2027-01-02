@@ -1849,6 +1849,7 @@ fn the_files_of_a_stash_are_grouped_by_directory(cx: &mut TestAppContext) {
 
 /// The `commit` fixture: a button that writes the message, and a check that wants `type: ` before it.
 fn with_commit_plugin(cx: &mut TestAppContext) -> (Rig, Entity<Git>, PathBuf, Entity<CommitPanel>) {
+    ide_host::plugins::enable_for_tests();
     let mut rig = rig(cx);
     let (git, dir, panel) = changed(&mut rig);
     rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
