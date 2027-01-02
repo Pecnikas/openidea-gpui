@@ -198,7 +198,7 @@ pub fn record_module_build(
         for project in reactor_projects(m, top) {
             let Ok(Some(fingerprint)) = fingerprint::module_fingerprint(root, project, cancel) else { continue };
             // Edited while the build ran: it may not be in the outputs.
-            if fingerprint.edited_since(started) {
+            if fingerprint.edited_since(root, started) {
                 continue;
             }
             let outputs = ["target/classes", "target/test-classes"]
