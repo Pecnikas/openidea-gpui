@@ -28,7 +28,7 @@ async fn cancelling_the_rename_task_keeps_the_original_file() {
                 && title == "Renaming money.ts"
             {
                 self.0.lock().unwrap().push((done, cancellable));
-                assert_eq!(ops::project::cancel_task(id), !done);
+                assert_eq!(ide_core::task::cancel(id), !done);
             }
         }
     }

@@ -60,24 +60,11 @@ pub fn is_output_dir(root: &Path, dir: &Path) -> bool {
 
 /// Whether `path`, a file or folder that may be gone, lies in build output below `root`.
 pub fn in_output_dir(root: &Path, path: &Path) -> bool {
-    any_folder(root, path, |dir| is_output_dir(root, dir))
-}
-
-/// [`in_output_dir`] for a list of the project's files. A `bin` counts only when it is surely jdtls's: a search for
-/// code loses nothing with the scripts that Gradle and Maven projects keep there, the list would.
-pub fn in_unlisted_output(root: &Path, path: &Path) -> bool {
-    any_folder(root, path, |dir| {
-        let ide_output = IDE_OUTPUT_NAMES.iter().any(|name| dir.ends_with(name));
-        if ide_output { is_jdt_output(dir) } else { is_output_dir(root, dir) }
-    })
-}
-
-fn any_folder(root: &Path, path: &Path, holds: impl Fn(&Path) -> bool) -> bool {
     let Ok(relative) = path.strip_prefix(root) else { return false };
     let mut dir = root.to_path_buf();
     relative.iter().any(|part| {
         dir.push(part);
-        holds(&dir)
+        is_output_dir(root, &dir)
     })
 }
 
@@ -243,20 +230,6 @@ mod tests {
     fn bin_holds_scripts_where_nothing_is_built_into_it() {
         let p = project(&[("package.json", ""), ("bin/cli.js", "")]);
         assert!(!output(&p, "bin"));
-    }
-
-    #[test]
-    fn a_list_of_files_keeps_scripts_and_leaves_out_the_copies_of_jdtls() {
-        let p = project(&[
-            ("build.gradle", ""),
-            ("bin/start.sh", ""),
-            ("core/.project", ""),
-            ("core/.classpath", ""),
-            ("core/bin/main/A.kt", "package main"),
-        ]);
-        let unlisted = |path: &str| in_unlisted_output(p.path(), &p.path().join(path));
-        assert!(!unlisted("bin/start.sh") && in_output_dir(p.path(), &p.path().join("bin/start.sh")));
-        assert!(unlisted("core/bin/main/A.kt") && unlisted("build/classes/A.class"));
     }
 
     #[test]

@@ -150,6 +150,30 @@ fn a_script_in_the_bin_folder_of_a_gradle_project_is_scanned_again(cx: &mut Test
     });
 }
 
+#[gpui_kit::test]
+fn a_change_is_scanned_again_where_the_whole_scan_looks(cx: &mut TestAppContext) {
+    let files: [(&str, &[u8]); 4] = [
+        (".gitignore", b"dist/\n"),
+        ("package.json", b"{}"),
+        ("build/webpack.conf.js", b"// plain\n"),
+        ("dist/app.js", b"// plain\n"),
+    ];
+    let mut rig = rig_with(cx, &files);
+    let panel = panel(&mut rig);
+    assert!(scanned(&mut rig, &panel).is_empty());
+    // The ignored file first: the wait below would let its item in, too.
+    std::fs::write(rig.project().join("dist/app.js"), b"// TODO: built\n").unwrap();
+    std::fs::write(rig.project().join("build/webpack.conf.js"), b"// TODO: one\n").unwrap();
+    let p = panel.clone();
+    rig.until("the rescan", move |cx| {
+        cx.executor().advance_clock(Duration::from_millis(200));
+        p.read_with(cx, |p, cx| !p.shown(cx).is_empty())
+    });
+    let rescanned = panel.read_with(&rig.cx, |p, cx| p.shown(cx));
+    assert_eq!(rescanned, vec![("build/webpack.conf.js".to_owned(), vec![item(0, "TODO", "TODO: one")])]);
+    assert_eq!(scanned(&mut rig, &panel), rescanned, "the whole scan lists the same");
+}
+
 fn click(rig: &mut Rig, selector: &'static str, button: MouseButton) {
     rig.cx.run_until_parked();
     rig.cx.update(|window, _| window.refresh());
