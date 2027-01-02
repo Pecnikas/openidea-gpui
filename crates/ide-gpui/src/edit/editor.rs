@@ -178,6 +178,18 @@ struct Refactor {
     file_move: bool,
     /// The refactoring changed this editor's text: only then it left a history step to skip when the host undoes it.
     touched: bool,
+    stage: Stage,
+}
+
+/// Whether the host has changed every file of a refactoring. It says so after the editor shows the change of its own.
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    Running,
+    /// Undo was pressed meanwhile: it is done for all files once they are written.
+    UndoAsked,
+    /// The user typed meanwhile: the next undo is an ordinary one.
+    Typed,
+    Done,
 }
 
 /// Scrolls the caret line to the middle when it is outside the visible rows or near their edge.
@@ -369,7 +381,8 @@ pub struct DocView {
     ),
     pub find: crate::edit::find::Find,
     refactor: Option<Refactor>,
-    host_undo: bool,
+    /// The refactoring that the host undoes or redoes right now: its id, and whether it is a file move.
+    host_undo: Option<(u32, bool)>,
     /// F1 or ctrl-J asked for the hover: the diagnostic goes into it (the pointer gets the kit's popover instead).
     pub(crate) key_hover: bool,
     plain_tab: bool,
@@ -1108,7 +1121,7 @@ impl DocView {
             format_inputs: (known, info.editorconfig.clone(), detected),
             find,
             refactor: None,
-            host_undo: false,
+            host_undo: None,
             key_hover: false,
             plain_tab: false,
             away: 0,
@@ -1233,6 +1246,7 @@ impl DocView {
             changes: changes.changes,
             workspace_edit: false,
             from_disk: false,
+            refactoring: None,
         });
         if self.state.read(cx).is_composing() || !self.held.is_empty() {
             self.held.push(event);
