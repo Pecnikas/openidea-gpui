@@ -79,8 +79,13 @@ fn a_working_copy_lists_its_changes_and_commits_them(cx: &mut TestAppContext) {
         include: Some(vec![a.clone()]),
         ..Default::default()
     };
-    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.commit_with(request, cx)));
-    wait(&mut rig, &git, "the commit", |g| g.changes.is_empty());
+    // With the checks, as the Commit button: the one for large files has nothing to ask here.
+    rig.cx.update(|window, cx| git.update(cx, |g, cx| g.commit_checked(request, window, cx)));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the commit, or a question about it", |cx| {
+        git.read_with(cx, |g, _| g.changes.is_empty()) || overlay.read_with(cx, |o, _| o.is_open())
+    });
+    overlay.read_with(&rig.cx, |o, _| assert_eq!((o.title(), o.body()), (None, None)));
     assert_eq!(svn(&dir, &["cat", &format!("{url}/trunk/a.txt")]), "two\n");
 }
 
