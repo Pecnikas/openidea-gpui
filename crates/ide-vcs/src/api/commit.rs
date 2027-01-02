@@ -3,7 +3,7 @@
 use super::Repo;
 use crate::commit::commit_rewrite;
 use crate::model::branch::HeadChange;
-use crate::model::commit::{CommitOptions, LargeCommitFile, PartialCommitFile};
+use crate::model::commit::{CommitNote, CommitOptions, LargeCommitFile, PartialCommitFile};
 use crate::model::rebase::{HistoryTip, RewrittenCommit};
 use crate::worktree::text_encoding::TextEncoding;
 use crate::write;
@@ -31,17 +31,17 @@ impl Repo {
     }
 
     /// [`commit_with`](Self::commit_with) that stops `git commit` and its hooks when `cancel` fires
-    /// and passes what the hooks of a successful commit printed to `output`.
+    /// and passes what a successful commit has to say to `note`.
     pub fn commit_with_cancel<E: Into<TextEncoding>>(
         &self,
         message: &str,
         options: &CommitOptions,
         encoding: &dyn Fn(&Path) -> IdeResult<E>,
         cancel: &CancellationToken,
-        output: &dyn Fn(String),
+        note: &dyn Fn(CommitNote),
     ) -> IdeResult<String> {
         let _scope = self.execution_scope();
-        write::commit(self, message, options, &|path| encoding(path).map(Into::into), cancel, output)
+        write::commit(self, message, options, &|path| encoding(path).map(Into::into), cancel, note)
     }
 
     /// Appends the commit prepared during a failed earlier Amend.
