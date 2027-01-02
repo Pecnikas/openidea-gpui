@@ -1,4 +1,4 @@
-//! Text objects (web: `vim/textObjects.ts`): `iw` `aw` `iW` `aW`, brackets `i(` `a(` `ib` `i{` `iB` `i[` `i<`, and
+//! Text objects: `iw` `aw` `iW` `aW`, brackets `i(` `a(` `ib` `i{` `iB` `i[` `i<`, and
 //! quotes `i"` `a"` `i'` `i\``. Each gives the byte range it covers, or `None` where there is no such object.
 
 use super::text::{Class, char_at, class, line_end, line_start, next, prev};

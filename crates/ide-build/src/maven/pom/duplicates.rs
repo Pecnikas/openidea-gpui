@@ -7,13 +7,12 @@ use crate::maven::pom::is_project_element;
 use ide_core::Range;
 use ide_core::maven_config::interpolate;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// A `<dependency>` element whose Maven management key (`groupId:artifactId:type[:classifier]`)
 /// appears more than once in the same `<dependencies>` block.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PomDuplicateDependency {
     /// Range of the opening `<dependency>` tag (underlined by the diagnostic).

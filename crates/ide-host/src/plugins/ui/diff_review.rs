@@ -49,7 +49,7 @@ struct ThreadPermissions {
 }
 
 fn lines(text: Option<&str>) -> u32 {
-    // Match CodeMirror's CR, CRLF and LF splitting, including a final empty line.
+    // Split at CR, CRLF and LF as the editor does, including a final empty line.
     text.map_or(0, |s| s.split(['\r', '\n']).count() as u32 - s.matches("\r\n").count() as u32)
 }
 

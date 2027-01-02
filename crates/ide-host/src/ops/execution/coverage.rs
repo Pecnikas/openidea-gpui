@@ -3,6 +3,7 @@ use crate::Host;
 use ide_command::command;
 
 use crate::ops::blocking;
+use ide_core::addresses::MAVEN_CENTRAL;
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath};
 use ide_coverage::{CoveragePrepared, CoverageReportSpec, CoverageSuite, JacocoJars};
 use ide_run::RunConfig;
@@ -90,7 +91,7 @@ fn jacoco_jar(
         )));
     }
     std::fs::create_dir_all(data_dir.join("jacoco"))?;
-    let url = format!("https://repo1.maven.org/maven2/org/jacoco/{artifact}/{JACOCO_VERSION}/{name}");
+    let url = format!("{MAVEN_CENTRAL}/org/jacoco/{artifact}/{JACOCO_VERSION}/{name}");
     let partial = dest.with_extension("jar.part");
     let fetched = ide_tools::Http::new(&ide_core::tool_path::search_path())
         .map(ide_tools::Http::https_only)

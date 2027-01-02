@@ -20,13 +20,12 @@ use ide_text::{AppliedChange, ByteEdit, Document, LineEnding};
 use load::head_on_disk;
 use parking_lot::{Mutex, ReentrantMutex, RwLock};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use state::{DocState, Registry, Slot, canonicalize_document_path, is_untitled, read_only_error};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What the UI needs to show an opened document.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentInfo {
     pub id: DocId,
@@ -46,37 +45,31 @@ pub struct DocumentInfo {
     pub can_reload_encoding: bool,
     /// Marks files above the editor's code insight size limit for reduced editor
     /// features such as disabling language servers and folding.
-    #[specta(optional)]
     pub large: bool,
     /// File exceeds the hard editing limit independently of the code insight preference.
     #[serde(default)]
-    #[specta(optional)]
     pub too_large: bool,
     /// Effective `.editorconfig` properties, when any section applies.
-    #[specta(optional)]
     pub editorconfig: Option<EditorConfigProps>,
     /// Set for read-only virtual documents (library classes a language server
     /// provides, e.g. `jdt://…`); `path` then holds the same URI.
-    #[specta(optional)]
     pub uri: Option<String>,
-    /// CodeMirror mode replacing the language's own one (an Angular project's
+    /// Editor mode replacing the language's own one (an Angular project's
     /// HTML templates).
-    #[specta(optional)]
     pub ui_mode: Option<String>,
 }
 
-/// The language and CodeMirror mode a file is shown with, like `DocumentInfo`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+/// The language and editor mode a file is shown with, like `DocumentInfo`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentLanguage {
     pub language: LanguageId,
-    /// CodeMirror mode replacing the language's own one (`DocumentInfo::ui_mode`).
-    #[specta(optional)]
+    /// Editor mode replacing the language's own one (`DocumentInfo::ui_mode`).
     pub ui_mode: Option<String>,
 }
 
 /// Encoding and BOM currently applied to an open document.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentEncoding {
     pub encoding: String,
@@ -95,7 +88,7 @@ pub struct TextSnapshot {
 /// Language of a file from its path and its text, or the beginning of it: at least the first line (hashbangs).
 pub type DetectLanguage = dyn Fn(&Path, Option<&str>) -> LanguageId + Send + Sync;
 
-/// CodeMirror mode of a file replacing its language's own one; `None` keeps it.
+/// Editor mode of a file replacing its language's own one; `None` keeps it.
 pub type DetectUiMode = dyn Fn(&Path, &LanguageId) -> Option<String> + Send + Sync;
 
 struct DocumentPatch<'a> {
@@ -228,7 +221,7 @@ impl Documents {
         }
     }
 
-    /// Detects per-file CodeMirror modes (framework templates) besides languages.
+    /// Detects per-file editor modes (framework templates) besides languages.
     pub fn with_ui_mode_detection(mut self, detect_ui_mode: Box<DetectUiMode>) -> Self {
         self.detect_ui_mode = detect_ui_mode;
         self

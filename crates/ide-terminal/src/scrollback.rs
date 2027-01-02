@@ -121,7 +121,7 @@ impl Scrollback {
         }
     }
 
-    /// Buffered output to replay into a freshly attached xterm.js instance.
+    /// Buffered output to replay into a freshly attached terminal view.
     pub fn snapshot(&self) -> String {
         if self.evicted_alt_screen {
             let mut out = String::with_capacity("\x1b[?1049h".len() + self.buf.len());

@@ -30,9 +30,8 @@ pub fn to_ipc(p: &Path) -> String {
 }
 
 /// A path field of an IPC type.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, specta::Type)]
-#[specta(transparent)]
-pub struct IpcPath(#[specta(type = String)] pub PathBuf);
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct IpcPath(pub PathBuf);
 
 impl IpcPath {
     pub fn into_path_buf(self) -> PathBuf {

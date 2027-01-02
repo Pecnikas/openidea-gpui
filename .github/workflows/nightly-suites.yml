@@ -122,6 +122,9 @@ jobs:
           rm -rf suites
       - name: Image
         run: docker build --network host --target "$SUITE" -t "testenv:$SUITE" testenv
+      # The container shares the kernel; Ubuntu's default (1) lets a debugger attach only to its own children.
+      - name: Allow ptrace
+        run: sudo sysctl -w kernel.yama.ptrace_scope=0
       - name: Test
         run: testenv/run.sh "$SUITE"
       - name: Summary

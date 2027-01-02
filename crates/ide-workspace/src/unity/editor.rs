@@ -10,7 +10,6 @@ use ide_core::event::UnityEditorState;
 use ide_core::{CancellationToken, IdeError, IdeEvent, IdeResult, SharedSink};
 use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::io::{self, Read};
 use std::net::{Ipv4Addr, UdpSocket};
 use std::path::{Path, PathBuf};
@@ -34,7 +33,7 @@ const REFRESH_DELAY: Duration = Duration::from_millis(500);
 /// A script reload or an import takes less; after it the package is taken to be gone.
 const RECONNECT: Duration = Duration::from_secs(60);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UnityCommand {
     /// Imports changed files, whatever Unity's Auto Refresh preference says.

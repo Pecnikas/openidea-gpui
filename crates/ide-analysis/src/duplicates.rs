@@ -15,7 +15,6 @@ use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath, LanguageId, Rang
 use ide_language::Syntax;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
@@ -34,7 +33,7 @@ const MAX_TOKENS: u64 = 50_000_000;
 /// Base of the polynomial rolling hash.
 const BASE: u64 = 0x100_0000_01b3;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateOptions {
     /// Shortest duplicate reported, in tokens.
@@ -52,7 +51,7 @@ impl Default for DuplicateOptions {
 }
 
 /// One occurrence of a duplicated code fragment.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Fragment {
     pub path: IpcPath,
@@ -62,7 +61,7 @@ pub struct Fragment {
     pub text: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicateGroup {
     pub tokens: u32,
@@ -72,7 +71,7 @@ pub struct DuplicateGroup {
     pub fragments: Vec<Fragment>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DuplicatesReport {
     pub groups: Vec<DuplicateGroup>,

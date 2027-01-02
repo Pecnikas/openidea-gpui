@@ -4883,11 +4883,12 @@ fn vcs_remotes_clipboard_and_open_url() {
     assert_eq!(f.run("jobs", "remotes", None).unwrap().as_deref(), Some(""));
 
     git(&f.project, &["init", "-b", "main"]);
-    git(&f.project, &["remote", "add", "origin", "git@github.com:acme/app.git"]);
-    git(&f.project, &["remote", "add", "upstream", "https://github.com/org/openidea"]);
+    // Not GitHub's addresses: many a Git configuration rewrites those (`url.<base>.insteadOf`).
+    git(&f.project, &["remote", "add", "origin", "git@git.example.com:acme/app.git"]);
+    git(&f.project, &["remote", "add", "upstream", "https://git.example.com/org/openidea"]);
     assert_eq!(
         f.run("jobs", "remotes", None).unwrap().as_deref(),
-        Some("origin=git@github.com:acme/app.git\nupstream=https://github.com/org/openidea")
+        Some("origin=git@git.example.com:acme/app.git\nupstream=https://git.example.com/org/openidea")
     );
 
     f.host.set_capability("jobs", "vcs.read", false).unwrap();

@@ -1,8 +1,8 @@
-//! Run with Coverage (`features/coverage`): the third executor beside Run and Debug. The host rewrites a configuration
-//! for its runtime's coverage tool (`coverage_prepare`), the run goes to the Run tool window, and once it ends the
-//! report (`coverage_collect`) becomes a suite in the Coverage tool window: directories and files with their line and
-//! branch percentages. Editors show the shown suite as green / yellow / red stripes in the change gutter; Hide
-//! Coverage takes them away. A report collected elsewhere (CI) is imported from disk (`coverage_import`).
+//! Run with Coverage: the third executor beside Run and Debug. The host rewrites a configuration for its runtime's
+//! coverage tool (`coverage_prepare`), the run goes to the Run tool window, and once it ends the report
+//! (`coverage_collect`) becomes a suite in the Coverage tool window: directories and files with their line and branch
+//! percentages. Editors show the shown suite as green / yellow / red stripes in the change gutter; Hide Coverage takes
+//! them away. A report collected elsewhere (CI) is imported from disk (`coverage_import`).
 
 use crate::backend::Backend;
 use crate::edit::editor::{DocView, EditorArea};

@@ -5,7 +5,7 @@ description: "Find the logs, and fix common problems: Restricted Mode, missing c
 
 ## Find the logs
 
-OpenIDEA writes its log to standard output. Start it from a terminal with `RUST_LOG=info` to see it. See [Data directories and logs](/en/reference/data-directories#logs).
+**Help › Show Log in Finder** on macOS, or **Show Log in Explorer** (Windows) and **Show Log in Files** (Linux) in Find Action (`Ctrl+Shift+A`), selects `openidea.log`, the log of OpenIDEA. See [Data directories and logs](/en/reference/data-directories#logs).
 
 ## Nothing runs, and code insight is missing
 
@@ -55,6 +55,6 @@ If a `settings.toml` you edited by hand can't be parsed or has a value of the wr
 
 ## Report a problem
 
-1. In **About OpenIDEA**, use **Copy Info** to copy the version and platform.
-2. Click **Report an Issue** (or go to [GitHub issues](https://github.com/Pecnikas/openidea-gpui/issues/new/choose)) and describe the steps to reproduce.
-3. Attach the relevant part of the log.
+1. Copy the version and platform: the line of [the log](/en/reference/data-directories#logs) that starts with `OpenIDEA` after the time, or what `openidea-gpui --version` prints.
+2. Go to [GitHub issues](https://github.com/Pecnikas/openidea-gpui/issues/new/choose) and describe the steps to reproduce.
+3. Attach the relevant part of the log. Check it for private text first.

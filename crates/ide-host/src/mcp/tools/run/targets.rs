@@ -1,5 +1,5 @@
 //! Run points inside a file (the editor's gutter ▶ icons) and the run configuration of
-//! one: a port of the frontend's `features/run/targets.ts` and `context.ts` for Rust,
+//! one, for Rust,
 //! JavaScript/TypeScript, Python, Go and PHP (PHPUnit and Pest). JVM files are not covered
 //! here: the editor scans them with a parser of its own, asked through the project window.
 
