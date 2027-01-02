@@ -4,7 +4,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
-Dart and Flutter, browser and device UI tests, and SQL in strings of more languages.
+Dart and Flutter, iOS tools, browser and device UI tests, and SQL in strings of more languages.
 
 ### Dart and Flutter
 
@@ -21,6 +21,15 @@ Dart and Flutter, browser and device UI tests, and SQL in strings of more langua
 ### Android
 
 - The calls of Espresso and Kaspresso and the steps of a scenario are coloured without a language server. New live templates for both and for Compose UI Test.
+
+### iOS and Swift
+
+- iOS Tools window: the lanes of fastlane, the pods of CocoaPods and the Swift packages of a project in one tree, with their versions, what needs them, and the commands to run, install, update, check for updates and reset.
+- fastlane lanes are run configurations with an icon in the `Fastfile`, where completion offers actions, their options and your own lanes.
+- Tests of Xcode projects (XCTest, XCUITest, Swift Testing) run one by one from the editor on macOS. The output of a UI test links its screenshots and says what to do about common failures.
+- Swift attributes, macros, regular expressions and string interpolation are coloured without a language server, as are lanes, pods, packages and versions in `Fastfile`, `Podfile`, podspecs, `Package.swift` and `Package.resolved`, and `.xcconfig`, `.strings` and `project.pbxproj`.
+- Live templates for Swift, its tests and fastlane.
+- Pod Install and Pod Update use Bundler only when the `Gemfile` names CocoaPods.
 
 ### Python
 

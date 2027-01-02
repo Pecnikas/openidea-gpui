@@ -71,7 +71,7 @@ async fn a_folder_that_is_not_trusted_brings_in_only_what_is_inside_it() {
 
     // The user's own decision about the folder brings it in, and its end takes it out again.
     rig.trust(&other, true).await;
-    assert_eq!(rig.roots(), [other.clone()]);
+    assert_eq!(rig.roots(), std::slice::from_ref(&other));
     assert!(rig.create(other.join("new.txt")).await);
     rig.trust(&other, false).await;
     assert!(rig.roots().is_empty());
@@ -87,7 +87,7 @@ async fn a_trusted_folder_keeps_the_projects_attached_to_it() {
     rig.open(&app).await;
     // An attached project without trust restricts the window; its files stay there to read.
     assert!(!rig.host.project(WINDOW).unwrap().is_trusted());
-    assert_eq!(rig.roots(), [other.clone()]);
+    assert_eq!(rig.roots(), std::slice::from_ref(&other));
     rig.trust(&other, true).await;
     assert!(rig.host.project(WINDOW).unwrap().is_trusted());
     assert_eq!(rig.roots(), [other]);
@@ -101,7 +101,7 @@ async fn a_workspace_of_links_follows_trust_also_after_a_restart() {
     rig.trust(&shop, false).await;
     rig.trust(&a, true).await;
     rig.open(&shop).await;
-    assert_eq!(rig.roots(), [a.clone()], "the one the user trusts");
+    assert_eq!(rig.roots(), std::slice::from_ref(&a), "the one the user trusts");
     rig.trust(&shop, true).await;
     assert_eq!(rig.roots(), [a.clone(), b.clone()]);
 

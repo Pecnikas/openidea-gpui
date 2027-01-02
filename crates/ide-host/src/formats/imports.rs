@@ -44,8 +44,17 @@ impl<'f> Imports<'f> {
         })
     }
 
+    /// Whether a file or folder that the document names may be asked for: not one on the share of another server, which
+    /// Windows would sign in to.
+    fn allowed(&self, path: &Path) -> bool {
+        ide_vfs::content_path_allowed(path, &[self.from.as_path(), self.formats.root.as_path()])
+    }
+
     /// The text as it is in the editor, or on disk.
     pub fn read(&self, path: &Path) -> Option<String> {
+        if !self.allowed(path) {
+            return None;
+        }
         super::files::read_with(&self.formats.documents, path, || {
             let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES);
             small.then(|| std::fs::read_to_string(path).ok()).flatten()
@@ -66,6 +75,9 @@ impl<'f> Imports<'f> {
     }
 
     pub fn list(&self, folder: &Path) -> Vec<String> {
+        if !self.allowed(folder) {
+            return Vec::new();
+        }
         let entries = std::fs::read_dir(folder).into_iter().flatten().flatten().take(MAX_FILES);
         let mut names: Vec<String> = entries
             .map(|e| {
