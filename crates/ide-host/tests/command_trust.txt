@@ -490,6 +490,7 @@ koin_links trusted
 koin_problems trusted
 koin_related trusted
 kotlin_grpc_links trusted
+ktor_related trusted
 lsp_apply_code_action trusted
 lsp_call_hierarchy trusted
 lsp_can_download_sources trusted

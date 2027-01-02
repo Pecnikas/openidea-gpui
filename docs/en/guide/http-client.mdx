@@ -285,7 +285,7 @@ Ktor routes in Kotlin are indexed too, from the `routing { … }` blocks of the 
 - `get` / `post` / `put` / `patch` / `delete` / `head` / `options` / `query`, `method` and `handle`, under the paths of the `route`s around them, plus `sse`, `webSocket`, `staticResources`, `staticFiles`, `swaggerUI` and `openAPI`. `authenticate` and other blocks around routes don't change their path.
 - Functions such as `fun Route.orders()` are followed into other files with the prefix they are called under, and so are your own wrappers (`fun Route.admin(build: Route.() -> Unit)`). A function mounted twice is listed twice; one that nothing mounts isn't listed.
 - A path may be a string literal, a `const val` or `val` of a file, object or companion object, a function parameter that callers give one of these, or a `+` or template of them. A route whose path, method or prefix is only known at runtime, or whose name could mean several declarations, is left out rather than shown under a wrong URL.
-- Paths are written the way Ktor writes them: `{id?}`, `{path...}`, `*` and `Regex(…)`. In a generated request they become variables. Requests go to `ktor.deployment.port` and `ktor.deployment.rootPath` of the module's `application.conf`, with the value written before `${?PORT}` and without the environments' files, else to `http://localhost:8080`. `application.yaml`, a port given to `embeddedServer` and type-safe `@Resource` routes aren't read.
+- Paths are written the way Ktor writes them: `{id?}`, `{path...}`, `*` and `Regex(…)`. In a generated request they become variables. Requests go to the port that the module gives `embeddedServer` or its first `connector`, as a number, a constant or the default after `?:`. Else they go to `ktor.deployment.port` and `ktor.deployment.rootPath` of its `application.conf` or `application.yaml`, with the value written before `${?PORT}` or in `$PORT:8080` and without the environments' files, else to `http://localhost:8080`. A server with an `sslPort` or `sslConnector` alone gets `https`. Type-safe `@Resource` routes aren't read.
 - Each route gets a gutter icon with **Generate Request in HTTP Client**, **Find Clients** and **Copy Full URL**. Turn the icons off in **Settings › Editor**, under **Gutter Icons**.
 - A route whose line does not have its whole path shows it in grey behind the line: `get("/{id}") {` inside `route("/orders")` shows `/orders/{id}`. A function mounted more than once shows two of its paths and the number of the others. The paths are those of the saved files. **Other hints** in **Settings › Editor › Inlay Hints** turns them off, and so does turning off the icons of the routes.
 - The **Structure** tool window and the breadcrumbs list the routes of a file by method and path, under the `route` they stand in.
@@ -293,11 +293,16 @@ Ktor routes in Kotlin are indexed too, from the `routing { … }` blocks of the 
 - **Find Clients** in the context menu of the **Endpoints** tool window lists the calls of Ktor's HTTP client next to Feign, `RestTemplate`, `WebClient` and `RestClient` ones, with the base URL of the client's `defaultRequest`. A call is certain only in a `testApplication` test of the same module, when its method and path are written out and one route takes them; any other is a **Possible match**.
 - **Go to Declaration** on the URL of a client call opens the route it reaches, also in `testApplication` tests, and the [WireMock](https://wiremock.org) stubs that answer it: `urlEqualTo`, `urlPathEqualTo`, `urlPathMatching` and `urlPathTemplate` in Java and Kotlin. On the URL of a stub it opens the calls of Ktor's client, Feign, `RestTemplate`, `WebClient` and `RestClient` that it answers. Several places open a list. A URL of a public host has no routes here.
 
-`application.conf` and Kotlin code lead to each other:
+`application.conf` and Kotlin code lead to each other, and so does `application.yaml` in a module without an `application.conf`:
 
 - **Go to Declaration** on a key in `environment.config.property("a.b")`, `propertyOrNull`, `config("a")` and `configList`, or in `ConfigFactory.load().getString("a.b")` and the other getters of Typesafe Config, opens the key. When `application.conf` and the file of an environment both set it, a list opens. The configuration is the one of the code's own Gradle module; a library's code uses that of the application when there is only one.
 - **Find Usages** on a key lists the Kotlin code that reads it. A key put together at runtime isn't found.
 - **Go to Declaration** on an element of `ktor.application.modules` opens the function, unless two functions have the name.
+
+Plugins and authentication providers lead to what configures them:
+
+- **Go to Declaration** on the name in `authenticate("admin")` opens the provider in `install(Authentication)`, such as `basic("admin") { … }`. **Navigate › Related Symbol…** on a provider lists the routes that ask for it.
+- **Navigate › Related Symbol…** on `install(Plugin)`, for a plugin of the project, leads to the class of its settings and to the key of its `configurationPath`. For plugins of libraries, **Go to Declaration** asks the language server.
 
 ### Flask, FastAPI and Starlette
 
