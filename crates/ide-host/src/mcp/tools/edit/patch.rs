@@ -398,12 +398,22 @@ fn is_file_start(lines: &[&str], i: usize) -> bool {
         || (l.starts_with("--- ") && lines.get(i + 1).is_some_and(|n| n.starts_with("+++ ")) && l != "--- ")
 }
 
-/// Whether a `---` and a `+++` line are the header of one file: `a/x` and `b/x`, `x` and `x`, or one is `/dev/null`.
+/// Whether a `---` and a `+++` line are the header of one file, in any of the ways [`finish_section`] reads: `a/x` and
+/// `b/x`, `x` and `x`, `x.orig` and `x`, `old/x` and `new/x`, two names with their times, or one is `/dev/null`.
 fn names_one_file(old: &str, new: &str) -> bool {
     let (Some(old), Some(new)) = (old.strip_prefix("--- "), new.strip_prefix("+++ ")) else { return false };
     let prefixed = old.starts_with("a/") && new.starts_with("b/");
-    let (old, new) = (diff_path(old, "a/"), diff_path(new, "b/"));
-    prefixed || old == new || old.is_none() || new.is_none()
+    // `diff -u` writes the time of each file behind a tab.
+    let time = |side: &str| side.split_once('\t').is_some_and(|(_, t)| t.starts_with(|c: char| c.is_ascii_digit()));
+    let timed = time(old) && time(new);
+    let (Some(old), Some(new)) = (diff_path(old, "a/"), diff_path(new, "b/")) else { return true };
+    let backup = |long: &str, short: &str| {
+        long.strip_prefix(short).is_some_and(|end| {
+            end == "~" || end.strip_prefix('.').is_some_and(|e| e.starts_with(|c: char| c.is_ascii_alphanumeric()))
+        })
+    };
+    let in_folders = old.rsplit_once('/').zip(new.rsplit_once('/')).is_some_and(|((_, old), (_, new))| old == new);
+    prefixed || timed || old == new || in_folders || backup(&old, &new) || backup(&new, &old)
 }
 
 /// `offset` numbers lines in errors (the diff may sit inside `*** Begin Patch`).
@@ -492,18 +502,22 @@ fn parse_unified_hunk(lines: &[&str], i: &mut usize, header: &str, n: usize) -> 
     }
     let mut hunk = Hunk { old_start: counts.map(|c| c.0), ..Hunk::default() };
     let (mut old_left, mut new_left) = counts.map_or((usize::MAX, usize::MAX), |c| (c.1, c.2));
+    let below = counts.map_or(0, |(start, old, _)| start.saturating_add(old));
     let mut implicit_blanks = 0usize;
     let first = *i;
     while let Some(&line) = lines.get(*i) {
         let done = old_left == 0 && new_left == 0;
         // `-- x` removed before `++ y` added looks like the header of a file. A header is followed by its hunk. So are
-        // the last two lines of this one, which the counts tell, unless they are one too high: then the names do.
+        // the last two lines of this one, which the counts tell, unless they are one too high: then the names do, or
+        // the place of the next hunk, which within one file is below this one.
         let header = is_file_start(lines, *i)
             && !(counts.is_some()
                 && old_left > 0
                 && new_left > 0
                 && line.starts_with("--- ")
-                && ((old_left, new_left) == (1, 1) && !names_one_file(line, lines[*i + 1])
+                && ((old_left, new_left) == (1, 1)
+                    && !names_one_file(line, lines[*i + 1])
+                    && !lines.get(*i + 2).and_then(|l| parse_range_header(l)).is_some_and(|next| next.0 < below)
                     || !lines.get(*i + 2).is_some_and(|l| l.starts_with("@@"))));
         if line.starts_with("@@") || header {
             break;
@@ -675,6 +689,10 @@ instead"
     if s.deleted || (s.new.as_ref().is_some_and(|n| n.is_none())) {
         let path = old.ok_or_else(|| format!("{NO_PATH} (line {n})"))?;
         ensure_safe_path(&path, "Delete File")?;
+        // Nothing compares the hunk with the file: lines of the next file in it would be lost without a word.
+        if s.hunks.iter().flat_map(|h| &h.lines).any(|l| matches!(l, Line::Add(_))) {
+            return Err(format!("`{path}` is deleted, but its hunk has added lines; check the hunk's counts"));
+        }
         return Ok(FileOp::Delete { path });
     }
     // Only git's rename headers say a file moves: plain diffs often name the sides

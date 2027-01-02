@@ -212,6 +212,7 @@ fn repaired(around: &mut Around<'_>, link: &Link, problem: &Problem, reached: &R
 /// Where a link leads, in a Markdown file.
 fn leads_to(around: &mut Around<'_>, link: &Link) -> Option<Target> {
     let Reached::Page(path) = around.reach(link) else { return None };
+    around.bring_up_to_date(&path);
     let page = around.page(&path)?;
     let at = match fragment(link).map(|f| page.place(f)) {
         Some(Some(Place::Heading(heading))) => heading.span.clone(),
@@ -222,8 +223,8 @@ fn leads_to(around: &mut Around<'_>, link: &Link) -> Option<Target> {
     target(around, &path, at)
 }
 
-fn target(around: &Around<'_>, path: &str, span: Span) -> Option<Target> {
-    let file = if path == around.path { None } else { Some((around.absolute(path), around.text(path)?)) };
+fn target(around: &mut Around<'_>, path: &str, span: Span) -> Option<Target> {
+    let file = if path == around.path { None } else { Some((around.absolute(path), around.snapshot(path)?)) };
     Some(Target { file, span })
 }
 

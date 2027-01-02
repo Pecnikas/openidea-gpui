@@ -423,6 +423,67 @@ fn attached_member_trust_is_required_after_restart_and_revocation() {
     assert!(trust.window_trusted(&root).unwrap());
 }
 
+/// A project can define a server with the id of one whose password is saved.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_saved_ftp_password_goes_only_to_its_own_server() {
+    use ide_core::remote_settings::FtpConnection;
+    use ide_host::ops::deploy;
+    use std::io::{BufRead as _, BufReader, Write as _};
+    // Refuses every login and records what it was sent.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for client in listener.incoming().flatten() {
+            let mut reply = client.try_clone().unwrap();
+            reply.write_all(b"220 ready\r\n").unwrap();
+            for line in BufReader::new(client).lines().map_while(Result::ok) {
+                let answer = if line.starts_with("USER") { "331 password\r\n" } else { "530 no\r\n" };
+                log.lock().push(line);
+                if reply.write_all(answer.as_bytes()).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    let tmp = tempfile::tempdir().unwrap();
+    let host = host(&tmp.path().join("app"), false);
+    let own = FtpConnection { host: "127.0.0.1".into(), port: Some(port), user: "me".into(), passive: true };
+    let connection =
+        |ftp: &FtpConnection| ide_ssh::FsConnection::Ftp { server: "prod".into(), secure: false, ftp: ftp.clone() };
+    let list =
+        async |ftp: &FtpConnection| deploy::remote_list(&host, connection(ftp), "/".into()).await.unwrap_err().message;
+    let save = |ftp: &FtpConnection, secure: bool| {
+        host.ssh.set_secret(&ide_ssh::ftp::secret_key("prod", ftp, secure), Some("hunter2".into()), false).unwrap()
+    };
+    // Saved for another host, port, user, and for the encrypted connection.
+    save(&FtpConnection { host: "ftp.example.com".into(), ..own.clone() }, false);
+    save(&FtpConnection { port: None, ..own.clone() }, false);
+    save(&FtpConnection { user: "other".into(), ..own.clone() }, false);
+    save(&own, true);
+    let message = list(&own).await;
+    assert!(message.contains("password required"), "{message}");
+    assert!(seen.lock().is_empty(), "{:?}", seen.lock());
+
+    save(&own, false);
+    list(&own).await;
+    assert_eq!(*seen.lock(), ["USER me", "PASS hunter2"]);
+
+    // Nor does a restricted project connect at all; the Welcome screen browses a chosen host.
+    let root = tmp.path().join("untrusted");
+    std::fs::create_dir(&root).unwrap();
+    assert!(!host.open_project("main", &root).unwrap().is_trusted());
+    let dispatcher = ide_host::rpc::Dispatcher::standard();
+    for command in ["remote_list", "remote_open", "remote_resolve_root", "deploy_test_connection"] {
+        let class = dispatcher.trust(command).unwrap();
+        assert!(host.authorize("main", class).is_err(), "{command}");
+        assert!(host.authorize("welcome", class).is_ok(), "{command}");
+    }
+    host.shutdown().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_restricted_project_cannot_probe_a_new_project_interpreter() {
     use ide_host::ops::scaffold::scaffold_requirements;

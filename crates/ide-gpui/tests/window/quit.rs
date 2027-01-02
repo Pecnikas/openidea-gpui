@@ -39,6 +39,9 @@ fn fake_daemon_sleeps() {
     std::thread::sleep(std::time::Duration::from_secs(300));
 }
 
+/// No process has this id. That of another test may be the next one after ours, and it stops its daemons too.
+const OTHER_APP: u32 = u32::MAX;
+
 /// A process that looks like a Gradle daemon to `ps`; `owner` is what its environment says started it.
 fn fake_daemon(owner: Option<u32>) -> std::process::Child {
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
@@ -65,7 +68,7 @@ fn quitting_stops_only_the_gradle_daemons_the_app_started(cx: &mut TestAppContex
         common::make_executable(&script);
     });
     let (mut ours, mut foreign) = (fake_daemon(Some(std::process::id())), fake_daemon(None));
-    let mut other = fake_daemon(Some(std::process::id() + 1));
+    let mut other = fake_daemon(Some(OTHER_APP));
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let (done, finished) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -87,7 +90,7 @@ fn quitting_stops_only_the_gradle_daemons_the_app_started(cx: &mut TestAppContex
 fn closing_a_project_window_stops_the_daemons_its_servers_started(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake_with(cx, &[], |_| {});
     let (mut ours, mut foreign) = (fake_daemon(Some(std::process::id())), fake_daemon(None));
-    let mut other = fake_daemon(Some(std::process::id() + 1));
+    let mut other = fake_daemon(Some(OTHER_APP));
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     rig.cx.update(|_, cx| backend.close_window(cx));
     rig.until("the daemon", |_| gone(&mut ours));
