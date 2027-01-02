@@ -135,6 +135,7 @@ ide_command::domains!(
     search_commands: crate::ops::search::commands,
     spell: crate::ops::spell,
     diesel: crate::ops::diesel,
+    diesel_migrations: crate::ops::diesel::migrations,
     ssh: crate::ops::ssh,
     svn: crate::ops::svn,
     stream_trace: crate::ops::stream_trace,
