@@ -39,7 +39,7 @@ pub(crate) fn perform(state: Entity<EditorState>, action: lsp_types::CodeAction,
     });
 }
 
-/// A provider whose actions all carry their edits ([`Carried`]); [`Edits`] makes it one for the editor.
+/// A provider whose actions all carry their edits ([`Carried`]); [`CarriedEdits`] makes it one for the editor.
 pub trait EditActions {
     fn id(&self) -> SharedString;
 
@@ -53,9 +53,9 @@ pub trait EditActions {
 }
 
 /// The [`CodeActionProvider`] of an [`EditActions`].
-pub struct Edits<T>(pub T);
+pub struct CarriedEdits<T>(pub T);
 
-impl<T: EditActions> CodeActionProvider for Edits<T> {
+impl<T: EditActions> CodeActionProvider for CarriedEdits<T> {
     fn id(&self) -> SharedString {
         self.0.id()
     }
