@@ -10,7 +10,6 @@ use futures::StreamExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_core::folders::in_unlisted_output;
 use ide_core::{IdeEvent, IdeResult, Pos, RequestId};
 use ide_host::ops::{self, Channel, search::SearchEvent};
 use ide_search::{ProjectFileSet, SearchContext, SearchQuery, SearchScope};
@@ -129,8 +128,6 @@ const FLUSH_AFTER: Duration = Duration::from_millis(150);
 const RESCAN_AFTER: Duration = Duration::from_millis(600);
 /// More changed files than this scan the whole project again.
 const MAX_INCREMENTAL: usize = 200;
-/// Folders whose changes are not looked at, besides build output.
-const IGNORED: [&str; 5] = [".git", "node_modules", ".idea", ".gradle", "__pycache__"];
 
 /// The file sets of the Scope Based tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -379,9 +376,9 @@ impl TodoPanel {
                     this.refresh(cx);
                 }
                 if let BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) = event {
-                    let keep = |p: &&ide_core::IpcPath| !p.iter().any(|part| IGNORED.iter().any(|name| part == *name));
-                    let changed = created.iter().chain(modified).filter(keep).map(|p| p.to_path_buf()).collect();
-                    let gone = removed.iter().filter(keep).map(|p| p.to_path_buf()).collect();
+                    // The watcher leaves out what the scan does: ignored files and excluded folders.
+                    let changed = created.iter().chain(modified).map(|p| p.to_path_buf()).collect();
+                    let gone = removed.iter().map(|p| p.to_path_buf()).collect();
                     this.queue_rescan(changed, gone, RESCAN_AFTER, cx);
                 }
             }),
@@ -695,23 +692,7 @@ impl TodoPanel {
         self.removed.extend(removed);
         self.rescan_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
-            let taken = this.update(cx, |this, _| {
-                (this.backend.host.project_root(&this.backend.window).ok(), this.changed.clone())
-            });
-            let Ok((root, mut changed)) = taken else { return };
-            // Telling build output from a package of that name reads folders.
-            let changed = cx
-                .background_spawn(async move {
-                    changed.retain(|path| !root.as_ref().is_some_and(|root| in_unlisted_output(root, path)));
-                    changed
-                })
-                .await;
-            // A change that came meanwhile has replaced this task, so the set is still the one it took.
-            this.update(cx, |this, cx| {
-                this.changed = changed;
-                this.rescan(cx);
-            })
-            .ok();
+            this.update(cx, |this, cx| this.rescan(cx)).ok();
         }));
     }
 
