@@ -679,7 +679,7 @@ fn text_response(status: StatusCode, content_type: &'static str, body: impl Into
         .header(header::CONTENT_TYPE, content_type)
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
         .body(Full::new(body.into()))
-        .unwrap()
+        .expect("the headers are constants")
 }
 
 fn is_websocket_upgrade(req: &Request<Incoming>) -> bool {
@@ -771,7 +771,9 @@ async fn handle_http(req: Request<Incoming>, state: Arc<ServerState>) -> Respons
                     .header(header::SET_COOKIE, auth_cookie_header(&req, &safe_path, token))
                     .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
                     .body(Full::new(Bytes::new()))
-                    .unwrap();
+                    .unwrap_or_else(|_| {
+                        text_response(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", "Bad Request")
+                    });
             }
         }
         AuthStatus::Authorized => {}
@@ -787,7 +789,9 @@ async fn handle_http(req: Request<Incoming>, state: Arc<ServerState>) -> Respons
                 .status(StatusCode::TEMPORARY_REDIRECT)
                 .header(header::LOCATION, format!("{last_segment}/{query}"))
                 .body(Full::new(Bytes::new()))
-                .unwrap();
+                .unwrap_or_else(|_| {
+                    text_response(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", "Bad Request")
+                });
         }
     }
 
@@ -822,7 +826,7 @@ async fn handle_auth_post(req: Request<Incoming>, raw_path: &str, state: &Server
             .header(header::SET_COOKIE, cookie_hdr)
             .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
             .body(Full::new(Bytes::from_static(br#"{"ok":true}"#)))
-            .unwrap();
+            .expect("the headers are valid");
     }
     text_response(StatusCode::UNAUTHORIZED, "application/json", r#"{"error":"invalid token"}"#)
 }
@@ -872,7 +876,7 @@ document.getElementById("f").addEventListener("submit", async (e) => {
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-store")
         .body(Full::new(Bytes::from_static(HTML.as_bytes())))
-        .unwrap()
+        .expect("the headers are constants")
 }
 
 /// Headers of the pages the browser shows (the workbench and the sign-in page): no other site
@@ -907,7 +911,7 @@ fn handle_ws_upgrade(req: Request<Incoming>, state: Arc<ServerState>) -> Respons
         .header(header::CONNECTION, "Upgrade")
         .header(header::SEC_WEBSOCKET_ACCEPT, accept)
         .body(Full::new(Bytes::new()))
-        .unwrap()
+        .expect("the accept key is base64")
 }
 
 fn collect_arg_channels(val: &Value, out: &mut Vec<u64>) {
@@ -1265,7 +1269,7 @@ async fn serve_static_file(path: &Path, rel: &str, head_only: bool, gzip: bool) 
         if compressible {
             builder = builder.header(header::VARY, "Accept-Encoding");
         }
-        return builder.body(Full::new(Bytes::new())).unwrap();
+        return builder.body(Full::new(Bytes::new())).expect("the headers are constants and numbers");
     }
     let bytes = match tokio::fs::read(path).await {
         Ok(b) => b,
@@ -1291,7 +1295,7 @@ async fn serve_static_file(path: &Path, rel: &str, head_only: bool, gzip: bool) 
     if encoded_gzip {
         builder = builder.header(header::CONTENT_ENCODING, "gzip");
     }
-    builder.body(Full::new(Bytes::from(payload))).unwrap()
+    builder.body(Full::new(Bytes::from(payload))).expect("the headers are constants and numbers")
 }
 
 fn inject_web_meta(html: &str) -> String {
@@ -1336,7 +1340,7 @@ async fn serve_index_html(web_dir: &Path, head_only: bool, gzip: bool) -> Respon
     if encoded_gzip {
         builder = builder.header(header::CONTENT_ENCODING, "gzip");
     }
-    builder.body(Full::new(body)).unwrap()
+    builder.body(Full::new(body)).expect("the headers are constants and numbers")
 }
 
 #[cfg(test)]

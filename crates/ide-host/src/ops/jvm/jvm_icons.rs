@@ -4,14 +4,7 @@ use ide_command::command;
 use ide_core::{CancellationToken, IdeError, IdeResult, LanguageId};
 use ide_syntax::{JvmPresentation, Snapshot, StructureService, jvm_type_header};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::HashMap,
-    fs::File,
-    io::Read,
-    path::PathBuf,
-    sync::{Mutex, OnceLock},
-    time::SystemTime,
-};
+use std::{collections::HashMap, fs::File, io::Read, path::PathBuf, sync::OnceLock, time::SystemTime};
 
 pub const PREFIX_BYTES: u64 = 64 * 1024;
 const MAX_BATCH: usize = 64;
@@ -70,7 +63,7 @@ pub async fn jvm_file_presentations(
     }
     let project = host.project(window)?;
     host.blocking(move || {
-        static CACHE: OnceLock<Mutex<HashMap<PathBuf, Cached>>> = OnceLock::new();
+        static CACHE: OnceLock<parking_lot::Mutex<HashMap<PathBuf, Cached>>> = OnceLock::new();
         let cache = CACHE.get_or_init(Default::default);
         let mut results = Vec::new();
         for path in paths {
@@ -84,13 +77,12 @@ pub async fn jvm_file_presentations(
                 continue;
             }
             let Ok(modified) = meta.modified() else { continue };
-            let hit =
-                cache.lock().unwrap().get(&path).filter(|c| c.modified == modified && c.size == meta.len()).cloned();
+            let hit = cache.lock().get(&path).filter(|c| c.modified == modified && c.size == meta.len()).cloned();
             let presentation = if let Some(hit) = hit {
                 hit.presentation
             } else {
                 let Ok(presentation) = read_presentation(&project.structure, &path, &language) else { continue };
-                let mut cache = cache.lock().unwrap();
+                let mut cache = cache.lock();
                 if cache.len() >= MAX_CACHE {
                     cache.clear();
                 }
