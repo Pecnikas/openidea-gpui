@@ -65,9 +65,10 @@ impl Tree {
     fn mark_as(&mut self, role: Option<RootKind>, paths: &[PathBuf], cx: &mut Context<Self>) {
         let rels: Vec<String> = paths.iter().map(|p| self.relative(p)).filter(|rel| !rel.is_empty()).collect();
         let task = self.backend.call(cx, move |host, w| async move {
-            let project = host.project(&w)?;
-            let detected = project.roots().detected;
-            let before = project.settings.own().project_structure;
+            use ide_core::settings::ProjectStructureSettings;
+            let detected = ops::project::project_roots(&host, &w)?.detected;
+            let before: ProjectStructureSettings =
+                crate::backend::project_setting(&host, &w, "projectStructure").await?;
             let after =
                 rels.iter().fold(before.clone(), |ps, rel| ide_workspace::roots::mark(&ps, rel, role, &detected));
             for (key, old, new) in [

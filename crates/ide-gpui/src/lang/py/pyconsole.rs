@@ -317,12 +317,14 @@ async fn framework_env(host: &ide_host::Host, w: &str, root: &Path, near: Option
     let mut env = BTreeMap::new();
     let found = ops::nav::find_files_named(host, w, "manage.py".into()).await.unwrap_or_default();
     let manage = pick_manage(found.into_iter().map(|p| p.0).collect(), near);
-    let root = root.to_path_buf();
-    let read = tokio::task::spawn_blocking(move || {
-        let settings = manage.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| settings_module(&t));
-        (manage, settings, ide_run::flask_app(&root))
-    });
-    let Ok((manage, settings, flask)) = read.await else { return env };
+    let settings = match &manage {
+        Some(path) => ops::fs::fs_read_text(host, w, path.clone()).await.ok().and_then(|t| settings_module(&t)),
+        None => None,
+    };
+    // Flask's app is looked for on this machine's disk.
+    let root = host.remote_link().is_none().then(|| root.to_path_buf());
+    let flask = tokio::task::spawn_blocking(move || root.and_then(|root| ide_run::flask_app(&root)));
+    let flask = flask.await.unwrap_or_default();
     if let Some(dir) = manage.as_deref().and_then(Path::parent) {
         env.insert("OPENIDEA_DJANGO_DIR".into(), dir.to_string_lossy().into_owned());
         // Without a literal settings module, Django is set up only if the environment names one.
@@ -513,7 +515,7 @@ impl ConsolePanel {
         if self.status != Status::Stopped {
             return;
         }
-        let Some(root) = self.backend.host.project(&self.backend.window).ok().map(|p| p.root.clone()) else {
+        let Some(root) = self.backend.host.project_root(&self.backend.window).ok() else {
             return;
         };
         self.generation += 1;
@@ -538,7 +540,7 @@ impl ConsolePanel {
                 tx.unbounded_send(chunk).ok();
             });
             let mut env = framework_env(&host, &w, &root, active.as_deref()).await;
-            let ipython = host.project(&w)?.settings.read_effective(|s| s.languages.python.use_ipython);
+            let ipython: bool = crate::backend::project_setting(&host, &w, "languages.python.useIpython").await?;
             env.insert("OPENIDEA_CONSOLE_IPYTHON".into(), if ipython { "1" } else { "0" }.into());
             ops::run::run_start(&host, &w, config(python, root, env), channel, None).await.map(Some)
         });

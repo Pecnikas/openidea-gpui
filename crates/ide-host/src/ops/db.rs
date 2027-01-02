@@ -196,6 +196,90 @@ pub async fn db_test(
     db.test(&source, password, ssh_secret).await
 }
 
+/// What [`db_check_source`] saved.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DbSavedSource {
+    pub sources: Vec<DataSource>,
+    pub id: String,
+    /// The password store took no password, so it is kept for this session only.
+    pub session_only: bool,
+}
+
+/// Connects with the settings of the data source form and, with `save`, adds the source to the project's or puts it in
+/// the place of `previous`. For a trusted project, as everything that connects to a database.
+#[command(trust = trusted)]
+pub async fn db_check_source(
+    host: &Host,
+    window: &str,
+    mut source: DataSource,
+    previous: Option<DataSource>,
+    password: String,
+    save: bool,
+) -> IdeResult<Option<DbSavedSource>> {
+    let project = host.project(window)?;
+    let db = &project.db;
+    if previous.is_none() {
+        let mut taken: Vec<String> = db.sources()?.into_iter().map(|s| s.id).collect();
+        taken.extend(db.skipped_sources().into_iter().map(|s| s.id));
+        source.id =
+            (1..).map(|n| format!("network-{n}")).find(|id| !taken.contains(id)).expect("the numbers do not run out");
+    }
+    db.test(&source, Some(password.clone()), None).await.map_err(|e| {
+        match source.driver == ide_db::DbDriver::Mongodb && e.kind == ide_core::error::ErrorKind::InvalidInput {
+            // Says which setting MongoDB can't work with.
+            true => e,
+            false => IdeError::invalid("Connection failed. Check the host, credentials and TLS settings."),
+        }
+    })?;
+    if !save {
+        return Ok(None);
+    }
+    let mut sources = db.sources()?;
+    let pos = sources.iter().position(|s| s.id == source.id);
+    if pos.map(|i| &sources[i]) != previous.as_ref() || !std::sync::Arc::ptr_eq(&project, &host.project(window)?) {
+        return Err(IdeError::invalid("The project or source changed. Reopen the form."));
+    }
+    // A crash or a locked keyring must never reuse a previous host's password for this endpoint: the source is saved
+    // as session-only first.
+    let save_password = std::mem::take(&mut source.save_password);
+    match pos {
+        Some(i) => sources[i] = source.clone(),
+        None => sources.push(source.clone()),
+    }
+    db.save_sources(sources.clone()).await.map_err(|_| IdeError::invalid("Could not save the data source"))?;
+    db.set_password(&source.id, Some(password), save_password)
+        .await
+        .map_err(|_| IdeError::invalid("Could not store the password"))?;
+    let saved = save_password && db.password_stored_for_session(&source);
+    if saved {
+        sources = db.sources()?;
+        let entry = sources
+            .iter_mut()
+            .find(|s| **s == source)
+            .ok_or_else(|| IdeError::invalid("The source changed. Refresh data sources."))?;
+        entry.save_password = true;
+        db.save_sources(sources.clone()).await.map_err(|_| IdeError::invalid("Could not enable saved password"))?;
+    }
+    project.sink.emit(ide_core::IdeEvent::DbSourcesChanged);
+    Ok(Some(DbSavedSource { sources, id: source.id, session_only: save_password && !saved }))
+}
+
+/// The row a foreign key leads to: the first `limit` rows of `table` with the key `key`.
+#[command(trust = trusted)]
+pub async fn db_related_page(
+    host: &Host,
+    window: &str,
+    id: String,
+    schema: String,
+    table: String,
+    key: Vec<ide_db::CellValue>,
+    limit: u32,
+) -> IdeResult<TablePage> {
+    let db = host.project(window)?.db.clone();
+    db.related_page(&id, &schema, &table, &key, limit).await
+}
+
 /// Data Source › SSH/SSL › Test SSH Tunnel.
 #[command(trust = trusted)]
 pub async fn db_test_tunnel(
@@ -1124,6 +1208,8 @@ pub async fn server_version(host: &Host, window: &str, id: &str) -> IdeResult<u3
 ide_command::domain!(
     db:
     db_apply_edits,
+    db_check_source,
+    db_related_page,
     db_workspace_join,
     db_completion,
     db_connect,

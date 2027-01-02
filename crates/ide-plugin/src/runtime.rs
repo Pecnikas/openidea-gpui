@@ -1620,7 +1620,7 @@ impl Runtime {
         }
         let stderr = data.drain_stderr();
         if !stderr.log.trim().is_empty() {
-            tracing::info!(plugin = %data.plugin_id, "stderr: {}", clip(stderr.log, STDERR_CAPACITY).trim_end());
+            tracing::info!(target: ide_core::redact::PROGRAM_OUTPUT, plugin = %data.plugin_id, "stderr: {}", clip(stderr.log, STDERR_CAPACITY).trim_end());
         }
         let active_fuel = data.active_fuel;
         match result {

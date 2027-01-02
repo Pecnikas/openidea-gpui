@@ -493,9 +493,9 @@ impl Debugger {
                 if missing.tool == "js-debug"
                     && missing.can_install
                     && let Some(config) = config
-                    && let Ok(project) = self.backend.host.project(&self.backend.window)
+                    && let Ok(root) = self.backend.host.project_root(&self.backend.window)
                 {
-                    missing.retry = Some(Rc::new((project.root.clone(), config)));
+                    missing.retry = Some(Rc::new((root, config)));
                     missing.note = "Install the debugger to retry this configuration.".into();
                 }
                 self.missing = Some(missing);

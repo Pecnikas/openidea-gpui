@@ -94,7 +94,7 @@ impl AgentSecrets {
                 Ok(Kept::Store)
             }
             Err(e) => {
-                tracing::warn!("agent settings: {key} is kept in {}: {}", self.local.display(), e.message);
+                tracing::warn!("agent settings: {key} is kept in the file ({}): {}", self.local.display(), e.message);
                 if !in_local {
                     self.edit_local(|local| local.insert(key.to_owned(), value.to_owned()).as_deref() != Some(value))?;
                 }
@@ -112,7 +112,7 @@ impl AgentSecrets {
         values.remove(key);
         self.store.delete(key);
         if let Err(e) = self.edit_local(|local| local.remove(key).is_some()) {
-            tracing::warn!("agent settings: could not forget {key}: {}", e.message);
+            tracing::warn!("agent settings: could not forget a value ({key}): {}", e.message);
         }
     }
 
@@ -137,7 +137,7 @@ impl AgentSecrets {
     fn read_local(&self) -> BTreeMap<String, String> {
         match std::fs::read(&self.local) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                tracing::warn!("agent settings: {}: {e}", self.local.display());
+                tracing::warn!("agent settings: file ({}): {e}", self.local.display());
                 BTreeMap::new()
             }),
             Err(_) => BTreeMap::new(),
