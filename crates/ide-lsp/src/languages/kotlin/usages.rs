@@ -10,6 +10,7 @@ fn kotlin_mentions(
     open: &std::collections::HashMap<PathBuf, Arc<DocText>>,
 ) -> Vec<(PathBuf, u32, u32, u32)> {
     fn walk(
+        root: &Path,
         dir: &Path,
         name: &str,
         open: &std::collections::HashMap<PathBuf, Arc<DocText>>,
@@ -22,8 +23,8 @@ fn kotlin_mentions(
             let file = file.to_string_lossy();
             let Ok(kind) = entry.file_type() else { continue };
             if kind.is_dir() {
-                if !(file.starts_with('.') || matches!(&*file, "build" | "target" | "node_modules" | "out")) {
-                    walk(&path, name, open, out);
+                if ide_core::folders::is_searched_dir(root, &path) {
+                    walk(root, &path, name, open, out);
                 }
             } else if file.ends_with(".kt")
                 && let Some(text) =
@@ -42,7 +43,7 @@ fn kotlin_mentions(
         }
     }
     let mut out = Vec::new();
-    walk(root, name, open, &mut out);
+    walk(root, root, name, open, &mut out);
     out
 }
 
