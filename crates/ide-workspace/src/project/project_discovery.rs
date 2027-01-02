@@ -9,14 +9,14 @@ const MAX_DEPTH: usize = 4;
 const MAX_ENTRIES: usize = 20_000;
 const SKIP_DIRS: &[&str] = &["node_modules", "target", "build", "dist", "vendor", ".venv", ".git"];
 
-#[derive(Debug, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct DiscoveredProject {
     pub path: IpcPath,
     pub root: IpcPath,
     pub relative_path: String,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct ProjectDiscovery {
     /// Selected projects and folders with no discovered projects retain the direct-add behaviour.
     pub direct: Vec<IpcPath>,

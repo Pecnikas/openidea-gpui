@@ -39,20 +39,20 @@ pub(in crate::plugins) fn declaration(pkg: &Package, value: toml::Value) -> Resu
     Ok(UiDecl::new(d.id.clone(), d.title.clone(), serde_json::to_value(d).map_err(|e| e.to_string())?))
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum PluginSearchTarget {
     Location(ide_core::Location),
     Command { id: String, arg: Option<String> },
 }
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PluginSearchItem {
     pub id: String,
     pub title: String,
     pub description: Option<String>,
     pub target: PluginSearchTarget,
 }
-#[derive(Clone, Debug, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginSearchPage {
     pub items: Vec<PluginSearchItem>,

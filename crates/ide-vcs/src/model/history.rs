@@ -1,9 +1,8 @@
 //! Commits, blame and the queries of the log.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlameLine {
     pub commit: String,
@@ -12,16 +11,14 @@ pub struct BlameLine {
     pub summary: String,
     /// The file blamed for this line when it had another path in the attributed commit.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub origin_path: Option<ide_core::IpcPath>,
     /// The line's 0-based number in the attributed commit's version of the file.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub origin_line: Option<u32>,
 }
 
 /// History for Selection: the commits that changed a block of lines, newest first.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockHistory {
     /// The selected lines in HEAD (0-based, inclusive); None when none of them is committed.
@@ -33,7 +30,7 @@ pub struct BlockHistory {
 }
 
 /// The commit and line range used by every query in one selection history tab.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockHistoryAnchor {
     pub commit: String,
@@ -43,7 +40,7 @@ pub struct BlockHistoryAnchor {
 /// The revision list and its eagerly loaded diffs. `diffs` holds the first revisions
 /// (all of them for small selections or short histories); `rest` holds the headers of
 /// any remaining revisions, whose diffs load on navigation.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockHistorySummary {
     pub anchor: Option<BlockHistoryAnchor>,
@@ -54,7 +51,7 @@ pub struct BlockHistorySummary {
     pub rest: Vec<BlockRevisionSummary>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockRevisionSummary {
     pub id: String,
@@ -72,7 +69,7 @@ pub struct BlockRevisionSummary {
 /// Where a selection history row's diff comes from: the line ranges `git log -L` followed
 /// in that commit, so its diff can be read starting there instead of walking down from the
 /// anchor.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockRevisionSpot {
     pub id: String,
@@ -82,7 +79,7 @@ pub struct BlockRevisionSpot {
 }
 
 /// Lines `start..=end` (1-based) of `path` (repository-relative) in a commit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockSpotRange {
     pub path: String,
@@ -91,7 +88,7 @@ pub struct BlockSpotRange {
 }
 
 /// A commit that changed the block, with the block in its first parent and in it.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockRevision {
     pub id: String,
@@ -110,7 +107,7 @@ pub struct BlockRevision {
     pub after_line: u32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Commit {
     pub id: String,
@@ -158,11 +155,10 @@ pub struct Commit {
     pub commit_time_ms: f64,
     /// Legacy alias of `graph_dashed`, indexed by displayed parents.
     #[serde(default)]
-    #[specta(optional)]
     pub dashed: Vec<bool>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogDetails {
     pub message: String,
@@ -175,7 +171,7 @@ pub struct LogDetails {
 }
 
 /// Order of the Git Log (Graph Options › Sort).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LogOrder {
     /// `--topo-order`: lines of history are not intermixed.
@@ -187,7 +183,7 @@ pub enum LogOrder {
     Standard,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogQuery {
     #[serde(default)]

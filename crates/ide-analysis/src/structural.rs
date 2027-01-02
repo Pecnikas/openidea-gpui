@@ -17,7 +17,6 @@ use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath, LanguageId, Rang
 use ide_language::Syntax;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -28,7 +27,7 @@ const DEFAULT_MAX_MATCHES: u32 = 5_000;
 /// Matched text sent per match (the editor shows the rest).
 const MAX_MATCH_TEXT: usize = 4 * 1024;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructuralQuery {
     pub pattern: String,
@@ -40,18 +39,17 @@ pub struct StructuralQuery {
     pub max_matches: u32,
     /// Optional Java constraint on one captured expression.
     #[serde(default)]
-    #[specta(optional)]
     pub condition: Option<TypeCondition>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TypeCondition {
     pub capture: String,
     pub expression_type: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructuralMatch {
     pub range: Range,
@@ -63,7 +61,7 @@ pub struct StructuralMatch {
 }
 
 /// All matches in one file; streamed as files complete.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructuralFile {
     pub path: IpcPath,
@@ -74,7 +72,7 @@ pub struct StructuralFile {
     pub source_hash: String,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructuralSummary {
     pub files: u32,

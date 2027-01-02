@@ -1,11 +1,10 @@
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 /// An installed browser.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Browser {
     /// `chrome`, `firefox`, `safari`, `edge`, `brave`, `chromium`.
