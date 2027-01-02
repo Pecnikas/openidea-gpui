@@ -275,6 +275,8 @@ fn pull_requests_are_listed_by_activity_and_read_page_by_page() {
         json!({"data": {"repository": {"pullRequests": {"nodes": [pull(1)], "pageInfo": {"hasNextPage": true, "endCursor": "c1"}}}}}),
         json!({"data": {"repository": {"pullRequests": {"nodes": [pull(2)], "pageInfo": last}}}}),
         json!({"data": {"search": {"nodes": [pull(3)], "pageInfo": last}}}),
+        json!({"data": {"repository": {"pullRequests": {"nodes": [pull(4)], "pageInfo": last}}}}),
+        json!({"data": {"search": {"nodes": [pull(4)], "pageInfo": last}}}),
     ]);
     let mut query = PrListQuery {
         state: PrStateFilter::Open,
@@ -292,6 +294,15 @@ fn pull_requests_are_listed_by_activity_and_read_page_by_page() {
     assert!(sent[0]["query"].as_str().unwrap().contains("UPDATED_AT"));
     assert_eq!(sent[1]["variables"]["after"], "c1");
     assert_eq!(sent[2]["variables"]["query"], "repo:me/app is:pr is:open author:@me crash sort:updated-desc");
+
+    // Merged pull requests have a filter of their own.
+    (query.state, query.author_me, query.search) = (PrStateFilter::Closed, false, String::new());
+    ide_github::list(&target, &query).unwrap();
+    query.search = "sort:created-asc".into();
+    ide_github::list(&target, &query).unwrap();
+    let sent = api.sent();
+    assert_eq!(sent[3]["variables"]["states"], json!(["CLOSED"]));
+    assert_eq!(sent[4]["variables"]["query"], "repo:me/app is:pr is:closed is:unmerged sort:created-asc");
 
     let commit = |oid: &str| {
         json!({"commit": {"oid": oid, "messageHeadline": "One", "messageBody": "", "committedDate": "2024-01-01T00:00:00Z",

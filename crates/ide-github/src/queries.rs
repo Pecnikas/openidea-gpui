@@ -94,7 +94,7 @@ pub(crate) fn list(target: &Target, q: &PrListQuery) -> IdeResult<Vec<PullReques
         let mut page = if filters.is_empty() {
             variables["states"] = match q.state {
                 PrStateFilter::Open => json!(["OPEN"]),
-                PrStateFilter::Closed => json!(["CLOSED", "MERGED"]),
+                PrStateFilter::Closed => json!(["CLOSED"]),
                 PrStateFilter::Merged => json!(["MERGED"]),
                 PrStateFilter::All => json!(["OPEN", "CLOSED", "MERGED"]),
             };
@@ -107,7 +107,7 @@ pub(crate) fn list(target: &Target, q: &PrListQuery) -> IdeResult<Vec<PullReques
         } else {
             let state = match q.state {
                 PrStateFilter::Open => " is:open",
-                PrStateFilter::Closed => " is:closed",
+                PrStateFilter::Closed => " is:closed is:unmerged",
                 PrStateFilter::Merged => " is:merged",
                 PrStateFilter::All => "",
             };
