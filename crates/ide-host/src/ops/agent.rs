@@ -1057,7 +1057,7 @@ fn statusline_warning_due(
 fn warn_statusline_failure(task_id: &str, category: &run::Category) {
     let label = format!("{category:?}");
     let now = std::time::Instant::now();
-    let mut warned = STATUSLINE_WARNED.lock().unwrap();
+    let mut warned = STATUSLINE_WARNED.lock().unwrap_or_else(|e| e.into_inner());
     if statusline_warning_due(warned.get(task_id), &label, now) {
         tracing::warn!(?category, "Claude Code status line failed");
         warned.insert(task_id.to_owned(), (label, now));
@@ -1117,7 +1117,7 @@ pub async fn agent_statusline(
     }
     let text = match run::run(spec, request.cancel.clone()).await {
         run::Outcome::Line(line) => {
-            STATUSLINE_WARNED.lock().unwrap().remove(&task_id);
+            STATUSLINE_WARNED.lock().unwrap_or_else(|e| e.into_inner()).remove(&task_id);
             Some(line)
         }
         run::Outcome::Failed(category) => {
