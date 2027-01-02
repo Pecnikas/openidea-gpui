@@ -66,7 +66,7 @@ impl Workspace {
                 })
                 .detach();
         }
-        let Ok(open) = self.backend.host.project(&self.backend.window) else { return };
+        let Some(open) = self.backend.local_project() else { return };
         self.project_renamed(ops::project::info(&open), window, cx);
     }
 

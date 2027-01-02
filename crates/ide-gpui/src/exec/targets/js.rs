@@ -238,7 +238,7 @@ pub(super) fn record_node_version(dir: &Path, interpreter: Option<&Path>, versio
 /// The project's configured Node.js, resolved against the project, once it is trusted; `None` while it is not: an
 /// untrusted project's configured executable must not be run, even to ask for its version.
 pub(crate) fn trusted_node_interpreter(backend: &crate::backend::Backend) -> Option<Option<PathBuf>> {
-    let project = backend.host.project(&backend.window).ok()?;
+    let project = backend.local_project()?;
     project.is_trusted().then(|| {
         project.settings.read_effective(|s| ide_sdk::apply::setting_path(&project.root, &s.languages.node.interpreter))
     })

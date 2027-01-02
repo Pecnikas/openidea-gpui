@@ -483,6 +483,7 @@ impl EditorArea {
     /// The project's machine is back: every document is opened again there. A server that kept running answers
     /// with the same document; a new one gets the unsaved text.
     pub fn reconnected(&mut self, restarted: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.file_move.take_if(|_| restarted);
         for tab in self.tabs.clone() {
             let (path, doc) = (tab.read(cx).path.clone(), tab.read(cx).doc);
             let (reply, answer) = futures::channel::oneshot::channel();

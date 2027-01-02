@@ -160,7 +160,7 @@ pub fn resolver(backend: &Backend, cx: &mut App) -> Rc<Resolver> {
         return found.clone();
     }
     let (scopes, colors) = stored(backend);
-    let project = backend.host.project(&backend.window).ok();
+    let project = backend.local_project();
     let root = backend.host.project_root(&backend.window).ok();
     let resolver = Rc::new(Resolver::new(&scopes, colors, root, project.map(|p| p.roots())));
     cx.default_global::<Cache>().0.insert(backend.window.clone(), resolver.clone());

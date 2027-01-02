@@ -613,7 +613,7 @@ async fn write_document(
         doc::doc_edit(host, window, doc, base, edited).await?
     } else {
         // The user resolves this file on purpose: a library lock (not a file permission) gives way.
-        let documents = host.project(window)?.documents.clone();
+        let documents = crate::backend::project_here(host, window)?.documents.clone();
         host.blocking(move || documents.edit_library(doc, base, edited)).await?
     };
     // A plain edit raises no event: tell the tabs that show the file, before a save that may fail.

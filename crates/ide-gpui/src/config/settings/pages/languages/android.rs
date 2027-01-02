@@ -116,7 +116,7 @@ impl SdkView {
         let draft = self.draft.read(cx);
         let host = &draft.backend().host;
         draft.scope() != ide_workspace::SettingsScope::Global
-            || host.project(&draft.backend().window).is_ok_and(|p| {
+            || crate::backend::local_project(host, &draft.backend().window).is_some_and(|p| {
                 p.settings.own().languages.android.sdk == host.global_settings.own().languages.android.sdk
             })
     }
