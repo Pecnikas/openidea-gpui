@@ -3,5 +3,4 @@
 pub mod jsonpath;
 pub mod jsonstructs;
 pub mod jsonsurround;
-pub mod jsontypes;
 pub mod schemafix;
