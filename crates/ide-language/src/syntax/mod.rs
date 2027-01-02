@@ -71,7 +71,7 @@ pub use kotlin::ts_client::{
 pub use langcomment::{
     Declared, Generic, declared_names, has_string_tokens, rust_doc_code, rust_generics, sql_tokens, string_tokens,
 };
-pub use langcomment::{INJECTED_LANGUAGES, comment_injections, takes_language_comments};
+pub use langcomment::{INJECTED_LANGUAGES, Quote, comment_injections, takes_language_comments};
 pub use lines::{shift_pos, shift_range};
 pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};
 pub use php::align::PhpAlignment;
