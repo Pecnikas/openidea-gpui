@@ -1,19 +1,21 @@
 //! Go to Declaration, usages, highlighting and Rename of the names a configuration file declares itself.
 
-use super::{Formats, SEARCH_WAIT, Snapshot, range};
-use ide_core::{DocId, FileEdit, Location, Pos, Range, TextEdit, WorkspaceEdit};
-use ide_formats::Format;
-use ide_formats::names::{self, Names};
+use super::files::read_with;
+use super::{Formats, Snapshot, range};
+use crate::ops::blocking;
+use ide_core::error::ErrorKind;
+use ide_core::{DocId, FileEdit, IdeError, IdeResult, Location, Pos, Range, TextEdit, WorkspaceEdit};
+use ide_formats::names;
+use ide_formats::{Context, Format};
 use ide_lsp::types::{Highlight, HighlightKind, References};
 use ide_text::Document;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 struct Found {
     path: PathBuf,
     format: Format,
-    names: Names,
     here: Range,
     declared: Vec<Range>,
     places: Vec<Range>,
@@ -31,7 +33,6 @@ impl Formats {
                 here: range(&document, &here),
                 declared: ranges(&names.declared),
                 places: ranges(&names.places()),
-                names,
             })
         })
         .await?
@@ -78,8 +79,9 @@ impl Formats {
 
     pub async fn references(self: &Arc<Self>, doc: DocId, pos: Pos, declaration: bool) -> Option<References> {
         self.format_of(doc)?;
+        let wait = *self.search_wait.lock();
         let locations = self
-            .ask_within(SEARCH_WAIT, doc, move |of, context| {
+            .ask_within(wait, doc, move |of, context| {
                 let offset = Document::new(&of.text).pos_to_byte(pos);
                 locations(of, ide_formats::references(of.file(), offset, context, declaration))
             })
@@ -115,20 +117,75 @@ impl Formats {
         Some(self.name_at(doc, pos).await.filter(|f| f.format.renames())?.here)
     }
 
-    pub async fn renamed(self: &Arc<Self>, doc: DocId, pos: Pos, name: &str) -> Option<WorkspaceEdit> {
-        let new = name.to_owned();
-        let changes = self.ask_within(SEARCH_WAIT, doc, move |of, context| {
-            let offset = Document::new(&of.text).pos_to_byte(pos);
-            edits(of, ide_formats::renamed(of.file(), offset, &new, context))
+    /// What changes when the name at `pos` of the document at `version` becomes `name`, to be applied only while every
+    /// file it changes is as it was read. `None`: there is no name here that Rename can change.
+    pub async fn renamed(
+        self: &Arc<Self>,
+        doc: DocId,
+        pos: Pos,
+        version: u32,
+        name: &str,
+    ) -> IdeResult<Option<WorkspaceEdit>> {
+        let (new, wait) = (name.to_owned(), *self.search_wait.lock());
+        let found = self.try_ask(wait, doc, move |of, context| {
+            if of.version != version {
+                return Err(moved_on());
+            }
+            changes(of, pos, &new, context)
         });
-        if let Some(files) = changes.await.filter(|files| !files.is_empty()) {
-            return Some(WorkspaceEdit { files, ..WorkspaceEdit::default() });
-        }
-        let found = self.name_at(doc, pos).await.filter(|f| f.format.renames() && f.names.name != name)?;
-        let edits = found.places.iter().map(|p| TextEdit { range: *p, new_text: name.to_owned() }).collect();
-        let edit = FileEdit::Edit { path: found.path.into(), edits, version: None };
-        Some(WorkspaceEdit { files: vec![edit], ..WorkspaceEdit::default() })
+        let Some(Some(Changes { mut edit, texts })) = found.await?.transpose()? else { return Ok(None) };
+        let this = self.clone();
+        let prepared = blocking(move || {
+            // The preconditions are of what the files hold now. It counts only when that is what was read: looked at
+            // after they are taken, a change before them shows here and one after them when the edit is applied.
+            this.documents.prepare_workspace_edit(&mut edit)?;
+            let read = |path: &Path| read_with(&this.documents, path, || std::fs::read_to_string(path).ok());
+            let same = texts.iter().all(|(path, text)| read(path).as_ref() == Some(text));
+            if !same || this.documents.version(doc)? != version {
+                return Err(moved_on());
+            }
+            Ok(edit)
+        });
+        prepared.await.map(Some)
     }
+}
+
+fn moved_on() -> IdeError {
+    IdeError::new(ErrorKind::OutOfSync, "document changed while computing rename; request it again")
+}
+
+/// The edits of a rename with the texts of the other files they are for.
+#[derive(Default)]
+struct Changes {
+    edit: WorkspaceEdit,
+    texts: BTreeMap<PathBuf, String>,
+}
+
+/// `None` when nothing at `pos` can be renamed.
+fn changes(of: &Snapshot, pos: Pos, name: &str, context: &Context<'_>) -> IdeResult<Option<Changes>> {
+    let document = Document::new(&of.text);
+    let offset = document.pos_to_byte(pos);
+    // Names of other files too. One that refuses `name` is not a name of this file alone.
+    if let Some(here) = ide_formats::renamable(of.file(), offset, context) {
+        if of.text.get(here) == Some(name) {
+            return Ok(Some(Changes::default()));
+        }
+        let found = ide_formats::renamed(of.file(), offset, name, context);
+        if found.is_empty() {
+            return Err(IdeError::invalid(format!("\"{name}\" can't be a name here")));
+        }
+        return Ok(Some(edits(of, found)));
+    }
+    let Some((names, _)) = names::at(ide_formats::names(of.file()), offset).filter(|_| of.format.renames()) else {
+        return Ok(None);
+    };
+    let edit = |span: &ide_formats::Span| TextEdit { range: range(&document, span), new_text: name.to_owned() };
+    if names.name == name {
+        return Ok(Some(Changes::default()));
+    }
+    let edits = names.places().iter().map(edit).collect();
+    let file = FileEdit::Edit { path: of.path.clone().into(), edits, version: None };
+    Ok(Some(Changes { edit: WorkspaceEdit { files: vec![file], ..WorkspaceEdit::default() }, texts: BTreeMap::new() }))
 }
 
 fn locations(of: &Snapshot, targets: Vec<ide_formats::Target>) -> Vec<Location> {
@@ -140,8 +197,9 @@ fn locations(of: &Snapshot, targets: Vec<ide_formats::Target>) -> Vec<Location> 
 }
 
 /// The changes as edits, those of a file together.
-fn edits(of: &Snapshot, changes: Vec<ide_formats::Change>) -> Vec<FileEdit> {
+fn edits(of: &Snapshot, changes: Vec<ide_formats::Change>) -> Changes {
     let mut files: BTreeMap<PathBuf, Vec<TextEdit>> = BTreeMap::new();
+    let mut texts = BTreeMap::new();
     for change in changes {
         let (path, text) = match &change.target.file {
             Some((path, text)) => (path.clone(), text.as_str()),
@@ -149,9 +207,13 @@ fn edits(of: &Snapshot, changes: Vec<ide_formats::Change>) -> Vec<FileEdit> {
         };
         let range = range(&Document::new(text), &change.target.span);
         files.entry(path).or_default().push(TextEdit { range, new_text: change.text });
+        if let Some((path, text)) = change.target.file {
+            texts.entry(path).or_insert(text);
+        }
     }
     let file = |(path, edits): (PathBuf, Vec<TextEdit>)| FileEdit::Edit { path: path.into(), edits, version: None };
-    files.into_iter().map(file).collect()
+    let files = files.into_iter().map(file).collect();
+    Changes { edit: WorkspaceEdit { files, ..WorkspaceEdit::default() }, texts }
 }
 
 fn usages(found: &Found) -> Vec<Location> {
