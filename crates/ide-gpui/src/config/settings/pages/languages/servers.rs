@@ -38,7 +38,7 @@ pub(in crate::config::settings::pages) fn page() -> PageSpec {
 }
 
 /// Formats the IDE serves itself, and the server that can do it instead (`native` in `languages/*.toml`).
-pub const NATIVE: [(&str, &str); 7] = [
+pub const NATIVE: [(&str, &str); 9] = [
     ("JSON", "vscode-json-language-server"),
     ("YAML", "yaml-language-server"),
     ("TOML", "taplo"),
@@ -46,12 +46,15 @@ pub const NATIVE: [(&str, &str); 7] = [
     ("Dockerfile", "dockerfile-language-server"),
     ("Protocol Buffers", "buf"),
     ("GraphQL", "graphql-lsp"),
+    ("Markdown", "marksman"),
+    ("Markdown", "markdown-oxide"),
 ];
 
 fn native((format, server): (&'static str, &'static str)) -> Opt {
     let toggle = Opt::toggle(format!("{PREFIX}.{server}.enabled"), format!("{server} for {format}"));
     match server {
         "lemminx" => toggle.hint("Also validates documents against their XSD."),
+        "markdown-oxide" => toggle.hint("Runs only while marksman is off or not installed."),
         _ => toggle,
     }
 }
