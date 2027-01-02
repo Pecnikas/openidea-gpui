@@ -123,8 +123,6 @@ For a package that depends on `gpui` 0.3 or later (or `gpui-pre`), the run confi
 - A change of a struct's fields needs a restart.
 - The telemetry of `dx` is off (`DX_TELEMETRY_ENABLED=false` in the configuration's environment).
 
-The **GPUI Actions** plugin ([`plugins/official/gpui`](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/gpui)) adds gutter arrows from an action to its key bindings, handlers and menu items, from a key binding to the handlers and from a handler to the keys, live templates (`gpuiview`, `gpuicomp`, `gpuiactions`, `gpuikey`, `gpuion`, `gpuispawn`, `gpuitest`) and the file template **GPUI View**. It marks a key bound to two actions in one context of the same keymap function. Bindings below a `cfg` and pairs of actions that share several keys are left alone.
-
 GPUI's inspector shows where an element was created as `path:line:column`. Paste it into **Go to File** (`⌘⇧O` / `Ctrl+Shift+N`) to open it.
 
 A package that depends on `console-subscriber` has two more run configurations: **cargo run … for tokio-console**, which builds with `--cfg tokio_unstable`, and **tokio-console**, which shows the tasks of the running program in a console. The second needs `cargo install tokio-console`.
