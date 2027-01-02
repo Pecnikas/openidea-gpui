@@ -4,13 +4,12 @@ use base64::Engine;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use specta::Type;
 
 /// The most bytes one read asks for: a few pages of the view, never a whole mapping.
 pub const MAX_READ: u32 = 64 * 1024;
 
 /// Answer of `readMemory`: `data` starts at `address`; the `unreadable_bytes` after it could not be read.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MemoryBlock {
     /// Address of the first byte, as the adapter writes it (`0x7ffd…`; may be wider than 53 bits).

@@ -1,0 +1,33 @@
+#[path = "../common/mod.rs"]
+mod common;
+
+mod assembly;
+mod bookmarks;
+mod chooser_e2e;
+mod doclinks;
+mod everywhere;
+mod external_libraries;
+mod file_links;
+mod filetypes;
+mod find;
+mod findfiles;
+mod hierarchy;
+mod hover;
+mod inspect;
+mod lane;
+mod layout;
+mod localhistory;
+mod nav;
+mod newproject;
+mod occlude;
+mod problems;
+mod runanything;
+mod splits;
+mod structural;
+mod structure;
+mod tabs;
+mod todo;
+mod toolheader;
+mod trash;
+mod treeui;
+mod trust;

@@ -1,5 +1,5 @@
-//! Run Anything (`features/run-anything`, double Ctrl): the command lines run before, newest first, then the run
-//! configurations of the project. A typed line that matches nothing runs through the shell in a Run tab.
+//! Run Anything (double Ctrl): the command lines run before, newest first, then the run configurations of the project.
+//! A typed line that matches nothing runs through the shell in a Run tab.
 
 use crate::ui::chooser::Item;
 use gpui_kit::actions;

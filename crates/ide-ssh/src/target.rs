@@ -369,9 +369,10 @@ fn expand_tokens(template: &str, alias: &str, host: &str, port: u16, remote_user
     out
 }
 
-/// Reads each line of a configuration as every option that is only text.
+/// Reads each line of a configuration as every option that is only text, and as a `Match` that runs no command.
 #[cfg(any(test, feature = "fuzzing"))]
 pub(crate) fn fuzz(text: &str) {
+    let config = RawConfig { hostname: Some("host".into()), user: Some("me".into()), ..RawConfig::default() };
     for line in text.lines() {
         let Some((key, value)) = split_directive(line) else { continue };
         let words = split_args(value);
@@ -380,6 +381,7 @@ pub(crate) fn fuzz(text: &str) {
         for direction in [ForwardDirection::Local, ForwardDirection::Remote] {
             parse_forward(direction, value);
         }
+        eval_match(value, key, None, None, &config, false);
     }
 }
 

@@ -15,7 +15,6 @@ use ide_core::cli_process::{CliTool, Decoding, Input, Stream};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_vcs::Repo;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -151,7 +150,7 @@ pub fn availability(root: &Path) -> GhAvailability {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PrStateFilter {
     Open,
@@ -160,7 +159,7 @@ pub enum PrStateFilter {
     All,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrListQuery {
     pub state: PrStateFilter,
@@ -232,7 +231,7 @@ pub fn checkout(root: &Path, number: u32, cancel: &CancellationToken, on_output:
     run_streaming(root, &["pr", "checkout", &n], cancel, on_output).map(drop)
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreatePullRequest {
     pub title: String,
@@ -268,7 +267,7 @@ pub fn create(
     Ok(out.lines().map(str::trim).rfind(|l| l.starts_with("http")).unwrap_or_default().to_owned())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReviewEvent {
     Approve,
@@ -307,7 +306,7 @@ pub fn add_comment(root: &Path, number: u32, body: &str) -> IdeResult<()> {
 /// A GitHub API call through `gh api`: GraphQL (`endpoint` `graphql`, `body`
 /// `{"query", "variables"}`) or REST (`repos/{owner}/{repo}/…`, gh fills in the
 /// placeholders from the project's remote).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhApiRequest {
     /// `GET`, `POST`, `PATCH`, `PUT`, `DELETE`.
@@ -394,7 +393,7 @@ fn refused_escape_sequences(stderr: &str) -> bool {
 }
 
 /// Revisions to diff a pull request's files with, present in the local repository.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrDiffRevisions {
     /// Merge base of base and head (what GitHub's "Files changed" compares with).

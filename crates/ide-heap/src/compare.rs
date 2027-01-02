@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::index::HeapIndex;
 
 /// One class name in two snapshots; a side without the name has zeros.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeapClassDiff {
     pub name: String,

@@ -298,7 +298,9 @@ fn fresh(bytes: &[u8], done: usize) -> (Vec<String>, usize) {
     (String::from_utf8_lossy(&fresh[..end]).lines().map(str::to_owned).collect(), done + end)
 }
 
-/// Runs each complete line appended to `file` after the start, polling every 500 ms. Lines of an earlier
+const POLL: Duration = Duration::from_millis(500);
+
+/// Runs each complete line appended to `file` after the start. Lines of an earlier
 /// run are not replayed: a project window closed since stays closed.
 pub fn watch(file: PathBuf, cx: &mut App) {
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -310,7 +312,7 @@ pub fn watch(file: PathBuf, cx: &mut App) {
             for command in lines.iter().filter_map(|l| parse(l)) {
                 cx.update(|cx| run(command, &mut last, cx));
             }
-            cx.background_executor().timer(Duration::from_millis(500)).await;
+            cx.background_executor().timer(POLL).await;
         }
     })
     .detach();

@@ -18,7 +18,6 @@ use ide_workspace::devcontainer::{
     format_cpus, format_memory_bytes, load_with_config,
 };
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -40,7 +39,7 @@ struct OverrideStore {
 }
 
 /// Machine and Docker daemon / VM resources compared against `hostRequirements`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResourceEnvironment {
     pub host_cpus: u32,
@@ -52,7 +51,7 @@ pub struct ResourceEnvironment {
 }
 
 /// Which resource dimension fell short of `hostRequirements`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RequirementResource {
     Cpus,
@@ -61,7 +60,7 @@ pub enum RequirementResource {
 }
 
 /// Whether the machine, the Docker VM, or both fell short of `hostRequirements`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ShortfallSource {
     Host,
@@ -70,7 +69,7 @@ pub enum ShortfallSource {
 }
 
 /// One unmet `hostRequirements` entry.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RequirementShortfall {
     pub resource: RequirementResource,
@@ -81,7 +80,7 @@ pub struct RequirementShortfall {
 }
 
 /// Result of comparing `hostRequirements` in `devcontainer.json` with this machine and the Docker VM.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostRequirementsCheck {
     pub met: bool,
@@ -92,7 +91,7 @@ pub struct HostRequirementsCheck {
 }
 
 /// Plain-language report when Docker confirms an OOM exit.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DevContainerOomReport {
     pub oom_killed: bool,
@@ -108,7 +107,7 @@ pub struct DevContainerOomReport {
 }
 
 /// Running or stopped container metadata for a dev container.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DevContainerContainerSummary {
     pub id: String,
@@ -121,7 +120,7 @@ pub struct DevContainerContainerSummary {
 /// Applied container limits that are no longer wanted (neither in the local override nor in
 /// `devcontainer.json` / Compose). Because `docker update` cannot remove a limit once set,
 /// these remain on the current container until the next Rebuild Container.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingLimitRemoval {
     pub cpus: bool,
@@ -136,7 +135,7 @@ impl PendingLimitRemoval {
 
 /// Unified resource snapshot for a project's dev container: effective limits, read-only configured
 /// limits, per-machine local override, live usage (`docker stats`), OOM report, and `hostRequirements` check.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DevContainerResourceStatus {
     pub config_path: Option<String>,

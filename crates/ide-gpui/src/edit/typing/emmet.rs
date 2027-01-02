@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 pub mod tag;
 pub mod wrap;
 
-pub const FILE: &str = "emmet.json";
+pub use ide_host::ops::settings_sync::EMMET as FILE;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Key {
@@ -52,9 +52,6 @@ impl Options {
         serde_json::to_string_pretty(self).unwrap_or_default()
     }
 }
-
-// ---------------------------------------------------------------------------
-// The engine
 
 const MEMORY_LIMIT: usize = 64 << 20;
 /// A call runs on the UI thread: an abbreviation that takes longer is given up.
@@ -105,9 +102,6 @@ fn call(name: &str, argument: Value) -> Value {
     thread_local!(static ENGINE: Option<Engine> = Engine::new());
     ENGINE.with(|e| e.as_ref().map_or(Value::Null, |e| e.call(name, &argument)))
 }
-
-// ---------------------------------------------------------------------------
-// Where an abbreviation is meant
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Syntax {

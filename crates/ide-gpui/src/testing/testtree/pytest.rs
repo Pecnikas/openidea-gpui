@@ -2,8 +2,6 @@
 
 use super::*;
 
-// --- pytest ---
-
 const OUTCOME: &str = r"(PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)";
 /// A node id: the file (whose path may hold spaces) up to the first `::`, then the names.
 const NODE_ID: &str = r"(?:[A-Za-z]:)?[^\s:][^:]*?\.py::.+?";

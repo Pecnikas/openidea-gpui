@@ -1,4 +1,4 @@
-//! Run targets of a file for the gutter play icons, found with line patterns as the web version does (`features/run/targets.ts`).
+//! Run targets of a file for the gutter play icons, found with line patterns.
 
 mod js;
 mod kotlin;
@@ -373,7 +373,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     config_in(target, file, rel, None)
 }
 
-/// A run point of a file as an MCP client sees it (`contextRun.ts`): its 0-based row and what it starts.
+/// A run point of a file as an MCP client sees it: its 0-based row and what it starts.
 pub struct RunPoint {
     pub row: u32,
     pub name: String,
