@@ -67,7 +67,7 @@ Each crate's `lib.rs` opens with a module doc comment describing its contract; r
 | Crate                 | Responsibility                                                                                                                                    |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `ide-vcs`             | Git: gitoxide for fast reads, the git CLI for writes.                                                                                             |
-| `ide-github`          | GitHub pull requests through the `gh` CLI.                                                                                                        |
+| `ide-github`          | GitHub through its API, or the `gh` CLI for that one's accounts: repositories, pull requests, reviews, the device sign-in.                        |
 | `ide-gitlab`          | GitLab (gitlab.com and self-hosted) through its REST API: accounts, projects, merge requests, pipelines.                                          |
 | `ide-svn`             | Subversion on the installed `svn` CLI.                                                                                                            |
 | `ide-db`              | Database tools for SQLite, PostgreSQL and MySQL/MariaDB: data sources, connections, introspection, queries, table editing.                        |

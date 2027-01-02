@@ -1,46 +1,54 @@
 ---
 title: "GitHub"
-description: "Review, create, check out and merge GitHub pull requests, and clone your repositories, through the GitHub CLI."
+description: "Log in to GitHub, review, create, check out and merge pull requests, and clone your repositories."
 ---
 
-OpenIDEA works with GitHub through the [GitHub CLI](https://cli.github.com) (`gh`). It uses gh's login and calls the GitHub API through `gh api`. It has no account manager or token field of its own and never stores your credentials.
+OpenIDEA talks to GitHub with the accounts you log in to in the IDE, or with those of the [GitHub CLI](https://cli.github.com) (`gh`). You need only one of the two.
 
-## Set up
+## Log in
 
-<Steps>
-  <Step title="Install gh">
-    Install the GitHub CLI, either from OpenIDEA's **Install GitHub CLI** button (in the **Pull Requests** tool window,
-    **Clone Repository › GitHub**, **Settings › Agents › GitHub Copilot**, or **Settings › Languages & Frameworks ›
-    Language Servers › Other Tools**) or manually. OpenIDEA looks for it in `OPENIDEA_GH` (a full path), then on `PATH`
-    (including IDE-managed tools), then in `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/snap/bin` (macOS/Linux)
-    or `C:\Program Files\GitHub CLI\gh.exe` (Windows).
-  </Step>
-  <Step title="Sign in">
-    Run `gh auth login` in a terminal. If you open the **Pull Requests** tool window while signed out, it shows **Not
-    logged in to GitHub** with a **Run gh auth login** button that runs the command in the built-in terminal. Click
-    **Retry** when you are done.
-  </Step>
-  <Step title="Open a project with a GitHub remote">
-    The project needs a Git remote on `github.com` or on a GitHub Enterprise Server host. With one GitHub remote, OpenIDEA connects to it automatically. With
-    several, the tool window asks you to pick a **Repository**; the choice is remembered per project. To switch later,
-    use **Change Repository or Account…** in the tool window's `⋮` menu.
+Open **Git › GitHub Accounts…** and click **Log In with GitHub…**:
 
-    When multiple `github.com` accounts are signed into `gh`, **Automatic** uses `gh`'s own active account without
-    setting `GH_TOKEN`. In **Settings › Version Control › GitHub** and in the **Pull Requests** header, OpenIDEA can
-    suggest a matching account for the repository (**Use `<login>` for this project**) or let you choose one
-    explicitly (saved in `.openidea/settings.toml`). The chosen account is used by OpenIDEA's own GitHub operations:
-    Pull Requests and commit checks, and Git fetch, pull and push of `https://github.com` remotes. The Clone dialog's
-    GitHub tab and **Share Project on GitHub** clone and push as the account chosen there. Processes of the project
-    (terminals, agents, tests and run configurations) don't get the account's token, and your global
-    `gh auth switch` selection doesn't change. If the selected account is signed out, GitHub authentication stops.
-    Sign in again with `gh auth login` and refresh the GitHub settings, or select **Automatic**.
+1. OpenIDEA shows a code. Click **Copy and Open Page**: the browser opens `github.com/login/device`.
+2. Paste the code there and allow the access.
+3. The account appears in the list, with its access to the project's repository.
 
-  </Step>
-</Steps>
+OpenIDEA asks for the scopes `repo`, `workflow` and `read:org`: code, pull requests, issues, checks and Actions, pushing workflow files, and your organizations and teams. An organization can require its approval for the application, or an active SAML session when you log in.
+
+Enter only a code that you see in the IDE. Never enter one that somebody has sent you.
+
+If the form asks for a **Client ID**, this build has no GitHub application of its own. Releases have one; for a build of your own, register an [OAuth App](https://github.com/settings/developers) with **Enable Device Flow** turned on and enter its client ID. No client secret is needed.
+
+### Where the sign-in is kept
+
+The access token lasts eight hours and OpenIDEA renews it by itself. The tokens are kept in the credential store of your system: Keychain, Credential Manager or Secret Service. On a system without one they are in `github-tokens.local.json` in the IDE's data folder, readable only by you, and the IDE says so. They are never in settings, project files or logs, and terminals, runs, tests and Git hooks don't get them.
+
+### Log out
+
+**Log Out** beside the account withdraws the access at GitHub and deletes the tokens. GitHub sends you a mail about it. Without a connection the tokens are deleted here only; OpenIDEA then links the page where you revoke the access yourself: [Settings › Applications](https://github.com/settings/applications). When you revoke it there, the account shows **Sign in again**.
+
+### Accounts of the GitHub CLI
+
+Accounts you are signed in to with `gh auth login` are in the same list, marked **GitHub CLI**. OpenIDEA asks `gh` for their token at each use and keeps no copy. It looks for `gh` in `OPENIDEA_GH` (a full path), then on `PATH`, then in `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`, `/snap/bin` (macOS and Linux) or `C:\Program Files\GitHub CLI\gh.exe` (Windows). If you are signed in to one account both ways, OpenIDEA uses its own sign-in.
+
+## Choose the account of a project
+
+The project needs a Git remote on GitHub. With several remotes, `upstream` comes before `github` and `origin`, unless you chose another one with `gh repo set-default`.
+
+Under **Account for this project** in **Git › GitHub Accounts…**:
+
+- **Automatic** takes an account you logged in to in the IDE for the server of the remote. Without one, it leaves the choice to `gh` and its active account.
+- A named account is saved in `.openidea/settings.toml` and used for everything the IDE does on GitHub: pull requests, commit checks, and Git fetch, pull and push of `https://github.com` remotes. If it is signed out, these stop; no other account takes its place.
+
+Git remotes with an SSH address use your SSH key, whatever the account.
 
 ### GitHub Enterprise Server
 
-Sign in to the server with `gh auth login --hostname ghe.example.com`. When gh resolves the project's repository on that host, its remotes there count as GitHub remotes, and every API call goes to that host with gh's active account for it. Choosing a project account (above) applies to `github.com` only; switch the Enterprise account with `gh auth switch --hostname ghe.example.com`. OpenIDEA doesn't handle the server's certificate itself: gh checks it against the system's trust store, so a server with a self-signed or internal CA certificate needs that certificate trusted there.
+In the login form, enter the address of the server and the client ID of an OAuth App registered there, with the device flow enabled. Or sign in with `gh auth login --hostname ghe.example.com`. Every call goes to the server of the project's remote. The choice of an account for a project applies to `github.com`. The server's certificate is checked against the system's trust store, so an internal CA has to be trusted there.
+
+### Projects on another machine
+
+Accounts you logged in to in the IDE stay on this machine: OpenIDEA makes the GitHub calls from here, also for a project opened over SSH, in WSL or in a dev container. Git runs on the other machine with the credentials it has there. Without an account in the IDE, the `gh` of the other machine is used.
 
 <Note>Bitbucket is not supported.</Note>
 
@@ -144,7 +152,7 @@ If the head branch exists only locally, OpenIDEA asks for a remote branch name a
 
 ## Check out a pull request
 
-- **Checkout Branch** (or **Checkout Pull Request…**) runs `gh pr checkout`, which also works for pull requests from forks.
+- **Checkout Branch** (or **Checkout Pull Request…**) fetches the branch and switches to it, also for pull requests from forks.
 - **Open in Worktree** creates a Git worktree next to the repository (named `<repo>_PR_<n>`) on the pull request head and opens it in a new window.
 
 ## Clone from GitHub

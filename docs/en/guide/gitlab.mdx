@@ -1,0 +1,39 @@
+---
+title: "GitLab"
+description: "Log in to gitlab.com or a GitLab server of your own, and choose the account of a project."
+---
+
+OpenIDEA works with gitlab.com and with self-hosted GitLab through its API. Accounts are in **Git › GitLab › GitLab Accounts…**.
+
+## Log in
+
+Click **Log In via GitLab…** and then **Log In**. The browser opens GitLab's page; allow the access and return to the IDE.
+
+For gitlab.com, releases fill in the **Application ID**. For a server of your own, register an application there first, as a user, a group owner or an administrator:
+
+- Redirect URI: exactly `http://127.0.0.1:47291/callback`
+- **Confidential** off: no secret is needed
+- Scopes: `api` and `read_user`
+- **Device authorization grant** on, if you want to log in with a code
+
+**Log In with a Code** is for a browser on another machine, or when port 47291 is taken. The IDE shows a code to enter on GitLab's page. It needs GitLab 17.9 or later. Enter only a code that you see in the IDE, never one that somebody has sent you.
+
+For a server with a private CA, give its certificates as **CA bundle**: a PEM file with an absolute path.
+
+### With a personal access token
+
+**Add with Token…** takes a personal access token with the `api` scope. OpenIDEA never revokes such a token, as other programs may use it.
+
+## Where the sign-in is kept
+
+Tokens are kept in the credential store of your system. On a system without one they are in `gitlab-tokens.local.json` in the IDE's data folder, readable only by you, and the IDE says so. After a login through the browser or with a code the access token lasts two hours on most servers, and OpenIDEA renews it by itself. If GitLab refuses that, the account shows **Sign in again** and keeps its settings.
+
+**Log Out** withdraws the access at GitLab and deletes the tokens. Without a connection they are deleted here only, and OpenIDEA links the page where you revoke the access yourself. An account with a personal access token has **Remove** instead: the token is only forgotten.
+
+## Choose the account of a project
+
+OpenIDEA picks an account whose server is that of one of the project's remotes, `origin` first. With several accounts on one server, **Set Default** says which one goes first, and **Use for Project** fixes one for the open project.
+
+## Projects on another machine
+
+The tokens stay on this machine, and OpenIDEA makes the GitLab calls from here, also for a project opened over SSH, in WSL or in a dev container. Checking out a merge request, applying a suggestion and sharing a project are not available there yet.

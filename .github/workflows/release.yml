@@ -35,6 +35,9 @@ env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
   TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.release_tag }}
+  # Built into the app. They name its OAuth applications and are public, so repository variables, not secrets.
+  OPENIDEA_GITHUB_OAUTH_CLIENT_ID: ${{ vars.OPENIDEA_GITHUB_OAUTH_CLIENT_ID }}
+  OPENIDEA_GITLAB_OAUTH_APP_ID: ${{ vars.OPENIDEA_GITLAB_OAUTH_APP_ID }}
 
 jobs:
   version:

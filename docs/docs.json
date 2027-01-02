@@ -78,6 +78,7 @@
                 "pages": [
                   "en/guide/vcs",
                   "en/guide/github",
+                  "en/guide/gitlab",
                   "en/guide/terminal",
                   "en/guide/database",
                   "en/guide/http-client",
