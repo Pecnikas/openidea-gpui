@@ -1,11 +1,13 @@
-//! Manual lookup of the fork's latest stable release. No startup work, download or
-//! installer. The link to the releases page never comes from the response.
+//! Manual lookup of the fork's latest stable release, and of newer versions of the tools the IDE installed. No startup
+//! work, and the IDE itself is not downloaded. The link to the releases page never comes from the response.
 use crate::app::locale::text;
+use crate::backend::Backend;
 use crate::config::settings::{Draft, Opt, PageSpec, Section, groups};
 use gpui_kit::component::button::Button;
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult};
+use ide_tools::ToolUpdate;
 use std::time::Duration;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -33,7 +35,20 @@ pub(super) fn page() -> PageSpec {
             window
                 .use_keyed_state("openidea-updates", cx, move |_, _| Updates { draft, checking: false, result: None })
                 .into_any_element()
-        })]));
+        })]))
+        .section(Section::new(
+            "Language Servers and Tools",
+            vec![Opt::custom("Check for Tool Updates", &["language server", "debugger"], |draft, _, window, cx| {
+                let backend = draft.read(cx).backend().clone();
+                window
+                    .use_keyed_state("openidea-tool-updates", cx, move |_, _| ToolUpdates {
+                        backend,
+                        found: None,
+                        task: None,
+                    })
+                    .into_any_element()
+            })],
+        ));
     if !ide_host::plugins::enabled() {
         return page;
     }
@@ -171,6 +186,80 @@ impl Render for Updates {
                         .label(text("View Releases on GitHub"))
                         .on_click(|_, _, cx| cx.open_url(&releases_url())),
                 ),
+        )
+    }
+}
+
+/// Newer versions of the language servers, debuggers and formatters that the IDE installed.
+struct ToolUpdates {
+    backend: Backend,
+    found: Option<IdeResult<Vec<ToolUpdate>>>,
+    task: Option<Task<()>>,
+}
+
+impl ToolUpdates {
+    fn check(&mut self, cx: &mut Context<Self>) {
+        self.found = None;
+        let answer = self.backend.call(cx, |host, w| async move {
+            if host.background_requests_blocked() {
+                return Err(IdeError::invalid("Background network requests are blocked in Settings."));
+            }
+            ide_host::ops::tools::tools_updates(&host, &w, ide_core::RequestId::next()).await
+        });
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let found = answer.await;
+            this.update(cx, |this, cx| {
+                (this.found, this.task) = (Some(found), None);
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    /// Installs the latest version in place of the one there; the window shows the progress and the result.
+    fn update(&mut self, name: &str, cx: &mut Context<Self>) {
+        let Some(prompts) = super::tool_prompts(&self.backend.window, cx) else { return };
+        if let Some(Ok(found)) = &mut self.found {
+            found.retain(|tool| tool.name != name);
+        }
+        let name = name.to_owned();
+        prompts.update(cx, |prompts, cx| prompts.install(name.clone(), name, cx));
+        cx.notify();
+    }
+}
+
+impl Render for ToolUpdates {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let status = match &self.found {
+            Some(Ok(found)) if found.is_empty() => Some(text("The installed tools are up to date.")),
+            Some(Ok(_)) => None,
+            Some(Err(e)) => Some(text(&e.message)),
+            None if self.task.is_some() => Some(text("Checking for updates…")),
+            None => Some(text("Asks where OpenIDEA got the tools it installed. Tools of your own are left alone.")),
+        };
+        let rows = self.found.iter().flatten().flatten().enumerate().map(|(i, tool)| {
+            let name = tool.name.clone();
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().min_w_0().truncate().child(format!("{} {} → {}", tool.name, tool.current, tool.latest)))
+                .child(
+                    Button::new(("update-tool", i))
+                        .small()
+                        .label(text("Update"))
+                        .on_click(cx.listener(move |this, _, _, cx| this.update(&name, cx))),
+                )
+        });
+        div().flex().flex_col().gap_2().children(status).children(rows.collect::<Vec<_>>()).child(
+            div().flex().child(
+                Button::new("check-tool-updates")
+                    .small()
+                    .label(text("Check for Tool Updates"))
+                    .disabled(self.task.is_some())
+                    .on_click(cx.listener(|this, _, _, cx| this.check(cx))),
+            ),
         )
     }
 }
