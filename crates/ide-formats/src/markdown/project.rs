@@ -194,13 +194,16 @@ impl<'a> Around<'a> {
 
     /// A Markdown file as it is now.
     pub fn page(&mut self, path: &str) -> Option<Arc<Page>> {
-        if path == self.path {
-            return Some(self.own.clone());
-        }
+        if path == self.path { Some(self.own.clone()) } else { self.shared(path) }
+    }
+
+    /// The page every file of the project is answered with: read through the context, also the file asked about. Its
+    /// own text may be older than a change that was reported already.
+    fn shared(&mut self, path: &str) -> Option<Arc<Page>> {
         if let Some(known) = self.pages.read.get(path) {
             return known.clone();
         }
-        let page = self.text(path).map(|text| {
+        let page = (self.context.read)(&self.absolute(path)).map(|text| {
             let mut page = if is_mdx(path) { page::read_mdx(&text, self.vault) } else { page::read(&text, self.vault) };
             // Only the file itself is asked for these.
             (page.labels, page.unknown, page.code) = Default::default();
@@ -223,7 +226,7 @@ impl<'a> Around<'a> {
                 return false;
             }
             if let Some(path) = relative(&self.root, &file) {
-                self.page(&path);
+                self.shared(&path);
             }
         }
         self.pages.all = !(self.context.cancelled)();
