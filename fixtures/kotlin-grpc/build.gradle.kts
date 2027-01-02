@@ -13,6 +13,8 @@ val protobuf = "4.33.0"
 dependencies {
     implementation("io.grpc:grpc-netty-shaded:$grpc")
     implementation("io.grpc:grpc-protobuf:$grpc")
+    // The Kotlin stub brings an older one than the generated code calls.
+    implementation("io.grpc:grpc-stub:$grpc")
     implementation("io.grpc:grpc-kotlin-stub:$grpcKotlin")
     implementation("com.google.protobuf:protobuf-kotlin:$protobuf")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.2")
