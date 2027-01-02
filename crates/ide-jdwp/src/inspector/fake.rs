@@ -15,7 +15,12 @@ use tokio::task::JoinHandle;
 
 const HANDSHAKE: &[u8; 14] = b"JDWP-Handshake";
 const WAIT: Duration = Duration::from_secs(5);
-const THREAD: u64 = 9;
+pub(super) const THREAD: u64 = 9;
+/// The id of the top frame and of its method; the next frames count up from them.
+const FRAME: u64 = 0x10;
+const METHOD: u64 = 0x80;
+/// Where in its method each frame stands.
+pub(super) const CODE_INDEX: u64 = 10;
 const UNHANDLED: u16 = 0x7fff;
 const STATIC: i32 = 0x0008;
 
@@ -24,7 +29,46 @@ pub(super) enum Val {
     Null,
     Int(i32),
     Byte(u8),
+    Bool(bool),
+    Char(u16),
+    Short(i16),
+    Long(i64),
+    Float(f32),
+    Double(f64),
     Obj(u64),
+}
+
+impl Val {
+    /// The value as JDWP sends it, without its tag.
+    fn put(self, w: &mut Writer) {
+        match self {
+            Val::Null => w.id(0, 8),
+            Val::Obj(id) => w.id(id, 8),
+            Val::Int(v) => w.i32(v),
+            Val::Byte(v) => w.u8(v),
+            Val::Bool(v) => w.u8(v.into()),
+            Val::Char(v) => w.id(v.into(), 2),
+            Val::Short(v) => w.id(v as u16 as u64, 2),
+            Val::Long(v) => w.i64(v),
+            Val::Float(v) => w.i32(v.to_bits() as i32),
+            Val::Double(v) => w.i64(v.to_bits() as i64),
+        }
+    }
+}
+
+/// A variable of a frame: where its slot holds it, in code indexes, and what it is.
+pub(super) struct Local {
+    pub(super) name: String,
+    pub(super) signature: String,
+    pub(super) start: u64,
+    pub(super) length: u32,
+    pub(super) value: Val,
+}
+
+pub(super) struct Frame {
+    pub(super) class: u64,
+    pub(super) this: Val,
+    pub(super) locals: Vec<Local>,
 }
 
 struct Field {
@@ -39,6 +83,7 @@ struct Class {
     signature: String,
     superclass: u64,
     fields: Vec<Field>,
+    methods: Vec<String>,
 }
 
 enum Object {
@@ -62,6 +107,9 @@ pub(super) struct Heap {
     instances: HashMap<u64, Vec<u64>>,
     errors: HashMap<(u8, u8, u64), u16>,
     holds: HashSet<(u8, u8, u64)>,
+    statics: HashMap<u64, Val>,
+    /// The stack of the stopped thread, top first.
+    pub(super) frames: Vec<Frame>,
     pub(super) object_class: u64,
 }
 
@@ -75,6 +123,8 @@ impl Heap {
             instances: HashMap::new(),
             errors: HashMap::new(),
             holds: HashSet::new(),
+            statics: HashMap::new(),
+            frames: Vec::new(),
             object_class: 0,
         };
         heap.object_class = heap.class("Ljava/lang/Object;", 0, &[]);
@@ -113,8 +163,17 @@ impl Heap {
                 mod_bits: if is_static { STATIC } else { 0 },
             })
             .collect();
-        self.classes.push(Class { id, signature: signature.into(), superclass, fields });
+        self.classes.push(Class { id, signature: signature.into(), superclass, fields, methods: Vec::new() });
         id
+    }
+
+    pub(super) fn method(&mut self, class: u64, name: &str) {
+        self.classes.iter_mut().find(|c| c.id == class).unwrap().methods.push(name.into());
+    }
+
+    pub(super) fn set_static(&mut self, class: u64, name: &str, value: Val) {
+        let field = self.class_of(class).fields.iter().find(|f| f.name == name && f.mod_bits == STATIC).unwrap().id;
+        self.statics.insert(field, value);
     }
 
     fn array_class(&mut self, signature: &str) -> u64 {
@@ -200,24 +259,27 @@ impl Heap {
     }
 
     fn put_tagged(&self, w: &mut Writer, v: Val) {
-        match v {
-            Val::Null => {
-                w.u8(b'L');
-                w.id(0, 8);
-            }
-            Val::Int(i) => {
-                w.u8(b'I');
-                w.i32(i);
-            }
-            Val::Byte(b) => {
-                w.u8(b'B');
-                w.u8(b);
-            }
-            Val::Obj(id) => {
-                w.u8(self.object_tag(id));
-                w.id(id, 8);
-            }
-        }
+        w.u8(match v {
+            Val::Null => b'L',
+            Val::Int(_) => b'I',
+            Val::Byte(_) => b'B',
+            Val::Bool(_) => b'Z',
+            Val::Char(_) => b'C',
+            Val::Short(_) => b'S',
+            Val::Long(_) => b'J',
+            Val::Float(_) => b'F',
+            Val::Double(_) => b'D',
+            Val::Obj(id) => self.object_tag(id),
+        });
+        v.put(w);
+    }
+
+    /// The frame that the next two ids of a request name: the thread's and its own.
+    fn frame(&self, r: &mut Reader) -> Result<&Frame, u16> {
+        const INVALID_FRAME: u16 = 30;
+        assert_eq!(r.id(8).unwrap(), THREAD);
+        let at = r.id(8).unwrap().checked_sub(FRAME).ok_or(INVALID_FRAME)?;
+        self.frames.get(at as usize).ok_or(INVALID_FRAME)
     }
 
     fn object_tag(&self, id: u64) -> u8 {
@@ -273,6 +335,24 @@ impl Heap {
                     w.i32(f.mod_bits);
                 }
             }
+            (2, 5) => {
+                let class = self.class_of(r.id(8).unwrap());
+                w.i32(class.methods.len() as i32);
+                for (i, name) in class.methods.iter().enumerate() {
+                    w.id(i as u64 + 1, 8);
+                    w.string(name);
+                    w.string("()V");
+                    w.i32(STATIC);
+                }
+            }
+            (2, 6) => {
+                self.class_of(r.id(8).unwrap());
+                let n = r.count().unwrap();
+                w.i32(n as i32);
+                for _ in 0..n {
+                    self.put_tagged(&mut w, self.statics.get(&r.id(8).unwrap()).copied().ok_or(UNHANDLED)?);
+                }
+            }
             (2, 16) => {
                 let ids = self.instances_of(r.id(8).unwrap());
                 let max = r.i32().unwrap();
@@ -285,6 +365,20 @@ impl Heap {
                 }
             }
             (3, 1) => w.id(self.class_of(r.id(8).unwrap()).superclass, 8),
+            (6, 2) => {
+                let class = r.id(8).unwrap();
+                let frame = self.frames.get((r.id(8).unwrap() - METHOD) as usize).ok_or(UNHANDLED)?;
+                assert_eq!(frame.class, class);
+                w.i32(0);
+                w.i32(frame.locals.len() as i32);
+                for (slot, local) in frame.locals.iter().enumerate() {
+                    w.i64(local.start as i64);
+                    w.string(&local.name);
+                    w.string(&local.signature);
+                    w.i32(local.length as i32);
+                    w.i32(slot as i32);
+                }
+            }
             (9, 1) => {
                 let object = self.lookup(r.id(8).unwrap())?;
                 w.u8(class_tag(&self.class_of(object.class()).signature));
@@ -322,6 +416,32 @@ impl Heap {
                 }
             }
             (10, 1) => w.string(self.texts.get(&r.id(8).unwrap()).ok_or(UNHANDLED)?),
+            (11, 6) => {
+                const INVALID_INDEX: u16 = 503;
+                assert_eq!(r.id(8).unwrap(), THREAD);
+                let (first, count) = (r.i32().unwrap() as usize, r.i32().unwrap() as usize);
+                let frames = self.frames.get(first..first + count).ok_or(INVALID_INDEX)?;
+                w.i32(count as i32);
+                for (i, frame) in frames.iter().enumerate() {
+                    let depth = (first + i) as u64;
+                    w.id(FRAME + depth, 8);
+                    w.u8(1);
+                    w.id(frame.class, 8);
+                    w.id(METHOD + depth, 8);
+                    w.i64(CODE_INDEX as i64);
+                }
+            }
+            (16, 1) => {
+                let frame = self.frame(&mut r)?;
+                let n = r.count().unwrap();
+                w.i32(n as i32);
+                for _ in 0..n {
+                    let local = &frame.locals[r.i32().unwrap() as usize];
+                    assert_eq!(r.u8().unwrap(), local.signature.as_bytes()[0], "the tag asked for {}", local.name);
+                    self.put_tagged(&mut w, local.value);
+                }
+            }
+            (16, 3) => self.put_tagged(&mut w, self.frame(&mut r)?.this),
             (13, 1) => {
                 let Object::Array { length, .. } = self.lookup(r.id(8).unwrap())? else {
                     return Err(UNHANDLED);
@@ -335,20 +455,14 @@ impl Heap {
                 let first = r.i32().unwrap() as usize;
                 let length = r.i32().unwrap() as usize;
                 let region = elements.get(first..first + length).ok_or(UNHANDLED)?;
-                let tag = match self.class_of(*class).signature.as_str() {
-                    "[I" => b'I',
-                    "[B" => b'B',
-                    _ => b'L',
+                let tag = match self.class_of(*class).signature.as_bytes()[1] {
+                    b'[' => b'L',
+                    tag => tag,
                 };
                 w.u8(tag);
                 w.i32(length as i32);
                 for &v in region {
-                    match (tag, v) {
-                        (b'L', v) => self.put_tagged(&mut w, v),
-                        (_, Val::Int(i)) => w.i32(i),
-                        (_, Val::Byte(b)) => w.u8(b),
-                        _ => return Err(UNHANDLED),
-                    }
+                    if tag == b'L' { self.put_tagged(&mut w, v) } else { v.put(&mut w) }
                 }
             }
             _ => return Err(UNHANDLED),

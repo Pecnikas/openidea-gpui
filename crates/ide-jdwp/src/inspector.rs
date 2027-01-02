@@ -31,6 +31,8 @@ pub use kotlin_steps::{FrameLine, HiddenStep, StepDepth, StepThrough, smap_sourc
 #[cfg(test)]
 mod fake;
 #[cfg(test)]
+mod kotlin_eval_tests;
+#[cfg(test)]
 mod tests;
 
 /// `ReferringObjects` walks the whole heap, so it is the slowest command after `InstanceCounts`.
