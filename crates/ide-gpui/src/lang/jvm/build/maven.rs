@@ -694,7 +694,8 @@ impl MavenPanel {
         let Some(root) = self.root.clone() else { return };
         let rel = pom.strip_prefix(&root).unwrap_or(pom).to_string_lossy().replace('\\', "/");
         let task = self.backend.call(cx, move |host, w| async move {
-            let maven = host.project(&w)?.settings.effective().languages.java.maven;
+            let maven: ide_core::settings::MavenSettings =
+                crate::backend::project_setting(&host, &w, "languages.java.maven").await?;
             let (mut own, mut hidden) = (maven.linked_projects, maven.unlinked_projects);
             // Undoing the opposite choice is enough; only otherwise a new entry is needed.
             let (undo, add) = if linked { (&mut hidden, &mut own) } else { (&mut own, &mut hidden) };
