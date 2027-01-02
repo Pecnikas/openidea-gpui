@@ -448,7 +448,11 @@ impl Render for SearchPanel {
                                     )
                                 })
                                 .child(crate::ui::icons::file_icon(&name, crate::ui::theme::metrics::ICON, cx))
-                                .child(format!("{} ({})", this.groups[g].rel, this.groups[g].hits.len()))
+                                .child(div().flex_1().min_w_0().truncate().child(format!(
+                                    "{} ({})",
+                                    this.groups[g].rel,
+                                    this.groups[g].hits.len()
+                                )))
                                 .on_mouse_down(MouseButton::Right, this.opens_row_menu(i, cx))
                                 .into_any_element()
                         }
@@ -499,9 +503,11 @@ impl Render for SearchPanel {
                                 .child(div().text_color(theme.muted_foreground).child(format!("{}", hit.line + 1)))
                                 .child(
                                     div()
+                                        .debug_selector(move || format!("search-hit-text-{i}"))
                                         .flex_1()
                                         .min_w_0()
                                         .overflow_hidden()
+                                        .whitespace_nowrap()
                                         .child(StyledText::new(trimmed.to_owned()).with_highlights(marks)),
                                 )
                                 .children(this.function_of(g, h).filter(|_| popup).map(|name| {
