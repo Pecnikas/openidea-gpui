@@ -144,7 +144,10 @@ pub struct AutomationService {
 impl AutomationService {
     pub fn new(data_dir: &Path, boot_override_dir: Option<PathBuf>) -> Arc<Self> {
         let dir = data_dir.join("automations");
-        let loaded = match read_state_file(&dir.join(STATE_FILE)) {
+        let file = dir.join(STATE_FILE);
+        let read =
+            read_state_file(&file).or_else(|_| lock_state(&dir).and_then(|lock| read_or_keep_state(&file, &lock)));
+        let loaded = match read {
             Ok(Some(s)) => s,
             Ok(None) => StoredState { version: CURRENT_STATE_VERSION, ..Default::default() },
             Err(err) => {
@@ -3086,16 +3089,9 @@ impl AutomationService {
         &self,
         f: impl FnOnce(&mut StoredState, &InFlightClaims, &mut PendingClaimDelta) -> IdeResult<(R, bool)>,
     ) -> IdeResult<R> {
-        std::fs::create_dir_all(&self.dir)?;
-        let lock_file = std::fs::OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(self.dir.join(STATE_LOCK_FILE))?;
-        lock_file.lock().map_err(|e| IdeError::internal(format!("cannot lock automations state: {e}")))?;
+        let lock_file = lock_state(&self.dir)?;
         let mut state = self.state.lock();
-        let mut working = match read_state_file(&self.dir.join(STATE_FILE)) {
+        let mut working = match read_or_keep_state(&self.dir.join(STATE_FILE), &lock_file) {
             Ok(Some(disk_state)) => disk_state,
             Ok(None) => state.clone(),
             Err(err) => {
@@ -3380,9 +3376,29 @@ fn recompute_unread_counts(state: &mut StoredState) {
     }
 }
 
-/// The saved state, `None` when there is none. A damaged file is an error once: it is kept beside the state the next
-/// change writes, which starts from what this process holds.
+/// The saved state, `None` when there is none. Changes nothing on disk, so it needs no lock.
 fn read_state_file(path: &Path) -> IdeResult<Option<StoredState>> {
+    ide_core::user_file::refuse_newer(path, "version", CURRENT_STATE_VERSION)?;
+    ide_core::user_file::read_json(path)
+}
+
+/// Takes `state.lock`, which every process that replaces or moves the state in `dir` holds; closing the file frees it.
+fn lock_state(dir: &Path) -> IdeResult<std::fs::File> {
+    std::fs::create_dir_all(dir)?;
+    let lock_file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(dir.join(STATE_LOCK_FILE))?;
+    lock_file.lock().map_err(|e| IdeError::internal(format!("cannot lock automations state: {e}")))?;
+    Ok(lock_file)
+}
+
+/// [`read_state_file`] under `_lock`. A damaged file is an error once: it is kept beside the state the next change
+/// writes, which starts from what this process holds.
+fn read_or_keep_state(path: &Path, _lock: &std::fs::File) -> IdeResult<Option<StoredState>> {
+    ide_core::user_file::refuse_newer(path, "version", CURRENT_STATE_VERSION)?;
     if let Some(kept) = ide_core::user_file::keep_damaged::<StoredState>(path)? {
         return Err(IdeError::internal(format!(
             "the automations in {} are damaged; the file is kept as {}",
@@ -3390,15 +3406,7 @@ fn read_state_file(path: &Path) -> IdeResult<Option<StoredState>> {
             kept.display()
         )));
     }
-    let Some(parsed) = ide_core::user_file::read_json::<StoredState>(path)? else { return Ok(None) };
-    if parsed.version > CURRENT_STATE_VERSION {
-        return Err(IdeError::internal(format!(
-            "automations state {} uses unsupported schema version {} (supported <= {CURRENT_STATE_VERSION})",
-            path.display(),
-            parsed.version
-        )));
-    }
-    Ok(Some(parsed))
+    ide_core::user_file::read_json(path)
 }
 
 #[cfg(test)]
@@ -3410,13 +3418,35 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join(STATE_FILE);
         std::fs::write(&file, "{\"automations\": [").unwrap();
-        assert!(read_state_file(&file).err().unwrap().message.contains("are damaged"));
+        assert!(read_state_file(&file).is_err());
+        assert!(file.exists(), "moved without the lock");
+        let lock = lock_state(tmp.path()).unwrap();
+        assert!(read_or_keep_state(&file, &lock).err().unwrap().message.contains("are damaged"));
         for _ in 0..3 {
-            assert!(read_state_file(&file).unwrap().is_none());
+            assert!(read_or_keep_state(&file, &lock).unwrap().is_none());
         }
+        drop(lock);
+        std::fs::remove_file(tmp.path().join(STATE_LOCK_FILE)).unwrap();
         let names: Vec<_> =
             std::fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         assert_eq!(names, [format!("{STATE_FILE}.damaged")]);
         assert_eq!(std::fs::read_to_string(tmp.path().join(&names[0])).unwrap(), "{\"automations\": [");
+    }
+
+    #[test]
+    fn the_state_of_a_newer_version_is_refused_and_stays() {
+        let data = tempfile::tempdir().unwrap();
+        let file = data.path().join("automations").join(STATE_FILE);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let newer = r#"{"version": 2, "automations": [{"id": "a", "trigger": {"kind": "onPush"}}]}"#;
+        std::fs::write(&file, newer).unwrap();
+        let service = AutomationService::new(data.path(), None);
+        service.reload_from_disk();
+        let refused = service.with_mutated_state(|_| Ok(((), true))).unwrap_err();
+        assert!(refused.message.contains("newer version"), "{}", refused.message);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
+        let names: Vec<_> =
+            std::fs::read_dir(file.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert!(!names.iter().any(|n| n.to_string_lossy().contains("damaged")), "{names:?}");
     }
 }

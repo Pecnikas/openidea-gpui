@@ -111,6 +111,7 @@ async fn serves_projects_files_documents_search_and_runs() {
     }] }] });
     let edit = invoke(&peer, "prepare_workspace_edit", json!({ "edit": edit })).await.unwrap();
     assert_eq!(edit["preconditions"].as_array().unwrap().len(), 1);
+    let shown = invoke(&peer, "doc_open", json!({ "path": manual })).await.unwrap();
     invoke(&peer, "apply_workspace_edit", json!({ "edit": edit })).await.unwrap();
     until("workspace edit history", || {
         client.events.lock().iter().any(|event| matches!(event.event, ide_core::IdeEvent::WorkspaceEditApplied { .. }))
@@ -125,6 +126,12 @@ async fn serves_projects_files_documents_search_and_runs() {
             _ => None,
         })
         .unwrap();
+    // The editor of a remote window hears with the change itself what it belongs to, for an undo pressed at once.
+    let changed = client.events.lock().iter().find_map(|event| match &event.event {
+        ide_core::IdeEvent::DocPatched { doc, refactoring, .. } if json!(doc) == shown["id"] => Some(*refactoring),
+        _ => None,
+    });
+    assert_eq!(changed, Some(Some(undo_id)));
     assert_eq!(std::fs::read_to_string(&manual).unwrap(), "new");
     invoke(&peer, "undo_workspace_edit", json!({ "id": undo_id })).await.unwrap();
     assert_eq!(std::fs::read_to_string(&manual).unwrap(), "old");

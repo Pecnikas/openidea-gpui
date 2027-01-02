@@ -15,8 +15,7 @@ use crate::edit::actions::*;
 use crate::edit::fileusages::FindUsagesInFile;
 use crate::edit::find::{FindInFile, ReplaceInFile};
 use crate::navigate::quick::{
-    GoToLine, NavigationBar, OpenClass, OpenFile, OpenSymbol, QuickClose, QuickDown, QuickLeft, QuickRight, QuickUp,
-    RecentFiles,
+    GoToLine, NavigationBar, OpenClass, OpenFile, OpenSymbol, QuickLeft, QuickRight, RecentFiles,
 };
 use crate::navigate::search::{FindInFiles, ResultDown, ResultOpen, ResultUp};
 use crate::project::tree;
@@ -25,6 +24,7 @@ use crate::shell::workspace::{
     CloseNotifications, CloseTab, NextSplitter, NextTab, OpenFolder, PrevSplitter, PrevTab, Quit, ReopenClosedTab,
     SaveAll, SplitRight,
 };
+use crate::ui::chooser::{QuickClose, QuickDown, QuickUp};
 use gpui_kit::component::input::{
     self, GoToDefinition, MoveToEnd, MoveToStart, SelectToEnd, SelectToStart, ShowCompletions, ToggleCodeActions,
 };
@@ -641,7 +641,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("escape", QuickClose, Some("QuickOpen > Input")),
         KeyBinding::new("tab", crate::navigate::everywhere::NextScope, Some("QuickOpen > Input")),
         KeyBinding::new("shift-tab", crate::navigate::everywhere::PrevScope, Some("QuickOpen > Input")),
-        KeyBinding::new("tab", crate::navigate::quick::TickRow, Some("TickList > Input")),
+        KeyBinding::new("tab", crate::ui::chooser::TickRow, Some("TickList > Input")),
         KeyBinding::new("up", ResultUp, Some("SearchResults")),
         KeyBinding::new("down", ResultDown, Some("SearchResults")),
         KeyBinding::new("enter", ResultOpen, Some("SearchResults")),

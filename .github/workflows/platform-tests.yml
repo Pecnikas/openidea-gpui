@@ -73,9 +73,8 @@ jobs:
           cache-key: ${{ runner.os == 'macOS' && 'ci-macos' || 'platform-windows' }}
           nextest: "true"
           save-cache: ${{ github.event_name == 'schedule' && matrix.save == true }}
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Dev profile
+      # As ci.yml's variables do. Windows does not have these, and they would change the key of its cache.
+      - name: Build without debug information
         run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
       - name: Test tools
         env:
@@ -116,7 +115,6 @@ jobs:
           TARGETS: ${{ inputs.targets }}
           REPEAT: ${{ inputs.repeat || 1 }}
         run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           if [ "$RUNNER_OS" = Windows ]; then
             [ "$(command -v lldb-dap)" = /c/lldb/bin/lldb-dap ] || { echo "::error::lldb-dap is $(command -v lldb-dap)"; exit 1; }
             lldb-dap --version
@@ -177,7 +175,10 @@ jobs:
           {
             echo "### ${{ matrix.name }}: ${{ job.status }}"
             echo '```'
-            grep -E '^test .* \.\.\. FAILED$|^::error::failed' "$LOG" || echo "no failed test"
+            {
+              grep -aE '^test .* \.\.\. FAILED.?$|^::error::failed' "$LOG"
+              .github/scripts/failed-tests.sh "$LOG"
+            } | grep . || echo "no failed test"
             echo "last target started: $(grep '^::group::' "$LOG" | tail -1)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

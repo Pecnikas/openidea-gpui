@@ -55,7 +55,7 @@ impl Row {
 
     pub fn hint(mut self, text: &str) -> Self {
         if let Row::Item { hint, .. } = &mut self {
-            *hint = Some(crate::shell::ctxmenu::key_names(text));
+            *hint = Some(crate::ui::ctxpop::key_names(text));
         }
         self
     }
@@ -802,7 +802,7 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         if let Some(id) = own_row(&active.rows, &trail, key) {
             return run_row(id, active.picks.clone(), window, cx);
         }
-        // The web's menu holds the focus: shortcuts of the app still run (the menu closes), edits of the text do not.
+        // Shortcuts of the app still run, and the menu closes. Those that edit the text behind it do not.
         let close = active.close.clone();
         if matches!(key.key.as_str(), "x" | "v" | "z" | "y" | "backspace" | "delete") {
             cx.stop_propagation();
@@ -854,9 +854,45 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     window.refresh();
 }
 
+/// `text` with the key symbols of macOS written as the names of the keys elsewhere: `⇧F6` is `Shift+F6`.
+pub fn key_names(text: &str) -> String {
+    if cfg!(target_os = "macos") { text.to_owned() } else { spelled(text) }
+}
+
+fn spelled(text: &str) -> String {
+    const MODIFIERS: [(&str, &str); 3] = [("\u{2303}\u{2318}", "Ctrl+"), ("\u{2325}", "Alt+"), ("\u{21E7}", "Shift+")];
+    let mut out = String::new();
+    let mut held = [false; 3];
+    for c in text.chars() {
+        if let Some(i) = MODIFIERS.iter().position(|(symbols, _)| symbols.contains(c)) {
+            held[i] = true;
+            continue;
+        }
+        for (held, (_, name)) in held.iter_mut().zip(MODIFIERS) {
+            if std::mem::take(held) {
+                out.push_str(name);
+            }
+        }
+        match c {
+            '\u{21A9}' => out.push_str("Enter"),
+            '\u{238B}' => out.push_str("Esc"),
+            '\u{232B}' => out.push_str("Backspace"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[core::prelude::v1::test]
+    fn key_symbols_are_spelled_out() {
+        assert_eq!(super::spelled("\u{21e7}F6"), "Shift+F6");
+        assert_eq!(super::spelled("Reformat (\u{21e7}\u{2318}L)"), "Reformat (Ctrl+Shift+L)");
+        assert_eq!(super::spelled("Next (\u{21a9}), \u{238b}"), "Next (Enter), Esc");
+    }
 
     #[core::prelude::v1::test]
     fn a_data_row_named_like_a_catalog_key_keeps_its_name_in_russian() {

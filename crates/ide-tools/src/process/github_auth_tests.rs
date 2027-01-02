@@ -174,6 +174,22 @@ mod unix {
     }
 
     #[test]
+    fn a_failed_request_has_its_status_not_a_number_of_its_address() {
+        let f = Fixture::new();
+        let status = |answer: &str| {
+            f.curl(answer);
+            let url = "https://example.test/issues/401";
+            f.http.get_text_limited(url, Some(1 << 20), &CancellationToken::new()).unwrap_err().data
+        };
+        let http = |status| Some(ErrorData::HttpStatus { status });
+        assert_eq!(status("echo 'curl: (22) The requested URL returned error: 401' >&2; exit 22"), http(401));
+        assert_eq!(status("echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22"), http(403));
+        let with_reason = "echo 'curl: (22) The requested URL returned error: 401 Unauthorized' >&2; exit 22";
+        assert_eq!(status(with_reason), http(401));
+        assert_eq!(status("echo 'curl: (6) Could not resolve host: example.test' >&2; exit 6"), None);
+    }
+
+    #[test]
     fn a_curl_that_rejects_write_out_still_reads_404s_and_redirects() {
         let f = Fixture::new();
         let cancel = CancellationToken::new();

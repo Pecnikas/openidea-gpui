@@ -62,11 +62,15 @@ impl Git {
             let query =
                 LogQuery { range: Some(range.into()), skip: 0, limit: 200, list_only: true, ..Default::default() };
             let commits = vcs::vcs_log(&host, &w, None, query).await?;
-            let mut remotes: Vec<String> =
-                vcs::vcs_remotes(&host, &w, None).await.unwrap_or_default().into_iter().map(|r| r.name).collect();
+            let (remotes, remotes_error) = match vcs::vcs_remotes(&host, &w, None).await {
+                Ok(remotes) => (remotes, None),
+                Err(e) => (Vec::new(), Some(e.message)),
+            };
+            let mut remotes: Vec<String> = remotes.into_iter().map(|r| r.name).collect();
             remotes.sort_by_key(|r| *r != target.selection.remote);
             Ok(PushPlan {
                 remotes,
+                remotes_error,
                 remote: target.selection.remote,
                 branch: target.selection.branch,
                 target: target.selection.target,
@@ -243,6 +247,8 @@ impl Git {
 /// Where a push goes and what goes with it.
 #[derive(Clone)]
 pub struct PushPlan {
+    /// Why `remotes` is empty although there is one to push to.
+    pub remotes_error: Option<String>,
     pub remote: String,
     pub branch: Option<String>,
     pub target: String,

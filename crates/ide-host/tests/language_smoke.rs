@@ -365,38 +365,47 @@ impl Smoke {
     /// The range of a diagnostic containing `message` (starting on `line`, if given) among those `file` has
     /// now: a source's later report replaces its earlier ones.
     async fn diagnostic(&self, file: &str, line: Option<u32>, message: &str) -> Range {
-        let path = self.path(file);
-        self.retry("diagnostics", self.warm_up, || async {
-            let events = self.events.lock().unwrap();
-            let latest = events.iter().rev().filter_map(|e| match e {
-                IdeEvent::Diagnostics { path: p, items, source } if **p == *path => Some((source, items)),
-                _ => None,
-            });
-            let mut sources = BTreeSet::new();
-            let mut seen = Vec::new();
-            for (source, items) in latest {
-                if !sources.insert(source) {
-                    continue;
-                }
-                let found = items
-                    .iter()
-                    .find(|d| d.message.contains(message) && line.is_none_or(|line| d.range.start.line == line));
-                if let Some(d) = found {
-                    return Ok(d.range);
-                }
-                let items: Vec<_> = items.iter().map(|d| (d.range.start.line, &d.message)).collect();
-                seen.push(format!("{source}: {items:?}"));
-            }
-            Err(seen)
-        })
-        .await
+        self.retry("diagnostics", self.warm_up, || async { self.reported(file, line, message) }).await
     }
 
-    /// The code actions over `range` (all kinds, as the ⌥⏎ popup asks), the one titled `title`.
-    async fn action(&self, check: &str, doc: DocId, range: Range, title: &str) -> ide_lsp::types::CodeAction {
+    /// Where the latest diagnostics of `file` have `message`, else what they have.
+    fn reported(&self, file: &str, line: Option<u32>, message: &str) -> Result<Range, Vec<String>> {
+        let path = self.path(file);
+        let events = self.events.lock().unwrap();
+        let latest = events.iter().rev().filter_map(|e| match e {
+            IdeEvent::Diagnostics { path: p, items, source } if **p == *path => Some((source, items)),
+            _ => None,
+        });
+        let mut sources = BTreeSet::new();
+        let mut seen = Vec::new();
+        for (source, items) in latest {
+            if !sources.insert(source) {
+                continue;
+            }
+            let found = items
+                .iter()
+                .find(|d| d.message.contains(message) && line.is_none_or(|line| d.range.start.line == line));
+            if let Some(d) = found {
+                return Ok(d.range);
+            }
+            let items: Vec<_> = items.iter().map(|d| (d.range.start.line, &d.message)).collect();
+            seen.push(format!("{source}: {items:?}"));
+        }
+        Err(seen)
+    }
+
+    /// The code actions over `range` (all kinds, as the ⌥⏎ popup asks), the one titled `title`. Each try asks for the
+    /// range again.
+    async fn action(
+        &self,
+        check: &str,
+        doc: DocId,
+        range: impl Fn() -> Result<Range, Vec<String>>,
+        title: &str,
+    ) -> ide_lsp::types::CodeAction {
         let action = self
             .retry(check, self.warm_up, || async {
-                let found = ops::lsp::lsp_code_actions(&self.host, WINDOW, doc, range, vec![]).await;
+                let found = ops::lsp::lsp_code_actions(&self.host, WINDOW, doc, range().map_err(Ok)?, vec![]).await;
                 match found.as_ref().ok().and_then(|a| a.iter().find(|a| a.title.contains(title))) {
                     Some(action) => Ok(action.clone()),
                     None => Err(found.map(|a| a.into_iter().map(|a| a.title).collect::<Vec<_>>())),
@@ -438,9 +447,11 @@ impl Smoke {
 
     async fn quick_fix(&self, q: QuickFix) {
         let (doc, end, before) = self.type_line(q.typed).await;
-        let range = self.diagnostic(q.typed.file, Some(end.line), q.diagnostic).await;
+        self.diagnostic(q.typed.file, Some(end.line), q.diagnostic).await;
         if let Some((title, result)) = q.fix {
             assert!(!before.contains(result), "{q:?}: the file already contains the result");
+            // Under load the diagnostic above may still be of what an earlier check typed there, at another column.
+            let range = || self.reported(q.typed.file, Some(end.line), q.diagnostic);
             let action = self.action("quick fix", doc, range, title).await;
             ops::lsp::lsp_execute_code_action(&self.host, WINDOW, RequestId(4), doc, action, vec![])
                 .await
@@ -456,7 +467,7 @@ impl Smoke {
 
     async fn intention(&self, on: At, title: &str) {
         let (doc, range) = self.word_range(on).await;
-        let action = self.action("intention", doc, range, title).await;
+        let action = self.action("intention", doc, || Ok(range), title).await;
         let edits = action.edit.as_ref().is_some_and(|e| !e.files.is_empty());
         if !edits && action.command.is_none() {
             self.fail("intention", format_args!("{title:?} has neither an edit nor a command: {action:?}"));
