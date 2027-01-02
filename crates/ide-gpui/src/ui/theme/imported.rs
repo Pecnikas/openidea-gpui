@@ -3,21 +3,19 @@
 
 use super::{PluginTheme, Setting};
 use crate::backend::Backend;
-use crate::plugins::{Imported, intellij_theme_package, plugin_theme, theme_ref};
 use gpui_kit::{App, Global, SharedString};
-use ide_core::{IdeError, IdeResult};
-use ide_host::plugins::ThemeDef;
+use ide_host::plugins::{ThemeDef, ThemeKind};
 use std::path::{Path, PathBuf};
 
 /// Below the data folder of the app.
-const DIR: &str = "themes";
+pub(crate) const DIR: &str = "themes";
 /// Where versions with plugins installed imported themes as plugins, below the data folder.
 const PLUGINS_DIR: &str = "plugins";
 /// The theme files of such a plugin, below its folder.
 const PLUGIN_THEMES_DIR: &str = "themes";
 /// What the names of the imported packages start with.
 const PACKAGE_PREFIX: &str = "intellij.";
-const EXTENSION: &str = ".theme.json";
+pub(crate) const EXTENSION: &str = ".theme.json";
 
 /// The imported theme read last, so that a change of another setting reads no file.
 #[derive(Default)]
@@ -25,29 +23,28 @@ struct Loaded(Option<PluginTheme>);
 
 impl Global for Loaded {}
 
-/// Converts the IntelliJ theme plugin or `.theme.json` at `path` and keeps its themes below `data`, in place of those of
-/// an earlier import of the same one.
-pub fn import(data: &Path, path: &Path) -> IdeResult<Imported> {
-    let source = ide_host::plugins::intellij::read_source(path)?;
-    let (package, files) = intellij_theme_package(&source)?;
-    let root = data.join(DIR);
-    std::fs::create_dir_all(&root)?;
-    let staged = tempfile::Builder::new().prefix(".import-").tempdir_in(&root)?;
-    let mut first = None;
-    for file in &files {
-        let Some(name) = Path::new(&file.path).file_name().and_then(|n| n.to_str()) else { continue };
-        let Some(theme) = name.strip_suffix(EXTENSION) else { continue };
-        std::fs::write(staged.path().join(name), &file.text)?;
-        first.get_or_insert_with(|| theme.to_owned());
+/// How the appearance setting names a plugin theme.
+pub fn theme_ref(plugin: &str, theme: &str) -> String {
+    format!("plugin:{plugin}/{theme}")
+}
+
+/// The theme that `def` of the plugin or imported package `plugin` describes.
+pub(crate) fn plugin_theme(plugin: &str, def: ThemeDef) -> PluginTheme {
+    PluginTheme {
+        reference: theme_ref(plugin, &def.id),
+        name: def.name,
+        dark: def.kind != ThemeKind::Light,
+        tokens: def.tokens,
+        background: def.background_image.map(|i| {
+            let own = ide_core::settings::BackgroundImageSettings::default();
+            ide_core::settings::BackgroundImageSettings {
+                path: i.path,
+                opacity: i.opacity.unwrap_or(own.opacity),
+                fill: i.fill.unwrap_or(own.fill),
+                anchor: i.anchor.unwrap_or(own.anchor),
+            }
+        }),
     }
-    let theme = first.ok_or_else(|| IdeError::invalid("the plugin has no themes"))?;
-    let target = root.join(&package);
-    match std::fs::remove_dir_all(&target) {
-        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-        _ => {}
-    }
-    std::fs::rename(staged.keep(), &target)?;
-    Ok(Imported { plugin: package, theme, name: source.name })
 }
 
 /// The folders with theme files: those of imports, then those an earlier version installed as plugins. The latter are
