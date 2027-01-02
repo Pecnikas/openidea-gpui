@@ -1,5 +1,6 @@
 # Tasks from the history of this repository. An agent gets `prompt` on the commit before `fix`; then the tests that came
-# with the fix (`files`) are copied in and `tests` must pass. Interfaces that those tests need are named in the prompt.
+# with the fix (`files`) are copied in and `tests` must pass. `files`, `target` and `tests` are those of the commit `fix`:
+# don't follow files that moved since. Interfaces that those tests need are named in the prompt.
 
 [[task]]
 id = "vfs-rename"
@@ -80,7 +81,7 @@ source = "issue #350, commit 998a20e9"
 fix = "998a20e9"
 package = "ide-host"
 target = "yaml_local"
-files = ["crates/ide-host/tests/lang/yaml_local.rs"]
+files = ["crates/ide-host/tests/yaml_local.rs"]
 tests = ["picking_then_clearing", "a_choice_names_only_its_own_file"]
 prompt = """
 Choosing a schema for one YAML file in the status bar hides the `jsonSchemas` mappings of the global settings. The

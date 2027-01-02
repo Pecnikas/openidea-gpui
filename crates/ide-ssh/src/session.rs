@@ -11,8 +11,9 @@ use crate::proxy::Proxy;
 use crate::target::{
     ForwardDirection, Hop, HostKeyPolicy, PortForward, SshFiles, SshTarget, expand, home, resolve_hops,
 };
+use ide_core::error::{ErrorData, ErrorKind};
 use ide_core::remote_settings::SshAuth;
-use ide_core::{IdeError, IdeResult, error::ErrorKind};
+use ide_core::{IdeError, IdeResult};
 use parking_lot::Mutex;
 use russh::client::{self, Handle, Msg};
 use russh::keys::{self, HashAlg, PrivateKeyWithHashAlg, PublicKey, PublicKeyOrCertificate, known_hosts};
@@ -102,12 +103,13 @@ impl UnknownHostKey {
             .map_err(|e| IdeError::new(ErrorKind::Io, format!("cannot update {}: {e}", known_hosts.display())))
     }
 
-    /// The error shown for it; the UI recognises the `Unknown SSH host key` prefix.
+    /// The error shown for it, with [`ErrorData::UnknownSshHostKey`].
     pub fn error(&self) -> IdeError {
         IdeError::new(
             ErrorKind::Protocol,
             format!("Unknown SSH host key for {}:{} ({})", self.host, self.port, self.fingerprint()),
         )
+        .with_data(ErrorData::UnknownSshHostKey)
     }
 }
 
@@ -265,7 +267,7 @@ impl Session {
                 }
             }
             if !auth.success() {
-                return Err(denied(format!("SSH authentication failed for {}", hop.label())).into());
+                return Err(credential(format!("SSH authentication failed for {}", hop.label()), true).into());
             }
             sessions.push(handle);
         }
@@ -971,6 +973,11 @@ fn denied(message: String) -> IdeError {
     IdeError::new(ErrorKind::PermissionDenied, message)
 }
 
+/// [`denied`] where another password or passphrase may help ([`ErrorData::Credential`]).
+pub(crate) fn credential(message: String, rejected: bool) -> IdeError {
+    denied(message).with_data(ErrorData::Credential { rejected })
+}
+
 async fn rsa_hash(handle: &Handle<Client>) -> Option<HashAlg> {
     handle.best_supported_rsa_hash().await.ok().flatten().flatten()
 }
@@ -1098,11 +1105,11 @@ async fn authenticate(
     waited: &UserWait,
 ) -> IdeResult<client::AuthResult> {
     let user = hop.user.as_str();
-    let failed = || denied(format!("SSH authentication failed for {}", hop.label()));
+    let failed = || credential(format!("SSH authentication failed for {}", hop.label()), true);
     match mode {
         SshAuth::Password => {
             let Some(password) = secret else {
-                return Err(denied(format!("SSH password required for {}", hop.label())));
+                return Err(credential(format!("SSH password required for {}", hop.label()), false));
             };
             handle.authenticate_password(user, password).await.map_err(|e| io(e.to_string()))
         }
@@ -1167,7 +1174,7 @@ async fn authenticate(
             match locked {
                 // An encrypted key could not be tried: ask for its passphrase.
                 Some(path) if secret.is_none() => {
-                    Err(denied(format!("SSH key passphrase required for {}", path.display())))
+                    Err(credential(format!("SSH key passphrase required for {}", path.display()), false))
                 }
                 _ => Err(failed()),
             }
@@ -1179,9 +1186,11 @@ async fn authenticate(
 fn load_key(path: &Path, passphrase: Option<&str>) -> IdeResult<keys::PrivateKey> {
     match keys::load_secret_key(path, passphrase) {
         Ok(k) => Ok(k),
-        Err(keys::Error::KeyIsEncrypted) => Err(denied(format!("SSH key passphrase required for {}", path.display()))),
+        Err(keys::Error::KeyIsEncrypted) => {
+            Err(credential(format!("SSH key passphrase required for {}", path.display()), false))
+        }
         Err(e) if passphrase.is_some() => {
-            Err(denied(format!("cannot decrypt SSH key {} (wrong passphrase?): {e}", path.display())))
+            Err(credential(format!("cannot decrypt SSH key {} (wrong passphrase?): {e}", path.display()), true))
         }
         Err(e) => Err(IdeError::invalid(format!("cannot read SSH key {}: {e}", path.display()))),
     }

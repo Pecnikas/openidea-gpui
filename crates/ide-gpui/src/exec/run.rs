@@ -109,7 +109,7 @@ fn is_cargo_target(path: &Path) -> bool {
 
 /// The workspace file or a lock file of a package manager: a package may appear or change its manager.
 fn is_node_workspace_file(path: &Path) -> bool {
-    crate::lang::web::npm::npminstall::watched(path) || path.file_name().is_some_and(|n| n == "pnpm-workspace.yaml")
+    ide_buildfiles::npminstall::watched(path) || path.file_name().is_some_and(|n| n == "pnpm-workspace.yaml")
 }
 
 /// Whether one of the folders has a `package.json` of its own or in a folder directly below it.

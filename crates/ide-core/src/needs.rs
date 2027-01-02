@@ -103,10 +103,13 @@ fn found(name: &str, at: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 /// Whether `program` is a proxy of rustup for a component the toolchain lacks: rustup puts `rust-analyzer` into
-/// `~/.cargo/bin` in any case, and it fails when it is started.
+/// `~/.cargo/bin` in any case, and it fails when it is started. Other programs may lie beside rustup, as in `/usr/bin`,
+/// and know no `--version`; a proxy is rustup itself by another name: a link, or a copy where links are not allowed.
 fn is_empty_proxy(program: &Path) -> bool {
     let rustup = program.with_file_name(format!("rustup{}", std::env::consts::EXE_SUFFIX));
-    rustup.is_file() && !std::process::Command::new(program).arg("--version").output().is_ok_and(|o| o.status.success())
+    let size = |path: &Path| std::fs::metadata(path).ok().map(|m| m.len());
+    let is_proxy = size(&rustup).is_some_and(|rustup| size(program) == Some(rustup));
+    is_proxy && !std::process::Command::new(program).arg("--version").output().is_ok_and(|o| o.status.success())
 }
 
 fn promised(need: &str, has: &str, no_skip: bool) -> bool {
@@ -160,15 +163,25 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn a_proxy_of_rustup_without_its_component_is_not_the_program() {
+    fn only_a_link_to_rustup_is_a_proxy_of_it() {
         let dir = tempfile::tempdir().unwrap();
-        let (proxy, tool) = (dir.path().join("rust-analyzer"), dir.path().join("cargo"));
-        crate::script::write_executable_script(&proxy, "#!/bin/sh\nexit 1\n");
-        crate::script::write_executable_script(&tool, "#!/bin/sh\nexit 0\n");
-        assert!(!is_empty_proxy(&proxy), "a program of its own, whatever it makes of --version");
-        crate::script::write_executable_script(&dir.path().join("rustup"), "#!/bin/sh\n");
-        assert!(is_empty_proxy(&proxy));
-        assert!(!is_empty_proxy(&tool));
+        let (bin, lib) = (dir.path().join("bin"), dir.path().join("lib"));
+        std::fs::create_dir(&bin).unwrap();
+        std::fs::create_dir(&lib).unwrap();
+        // Of its components only cargo is installed.
+        let rustup = "#!/bin/sh\ncase \"$0\" in */cargo) exit 0 ;; *) exit 1 ;; esac\n";
+        crate::script::write_executable_script(&bin.join("rustup"), rustup);
+        for name in ["rust-analyzer", "cargo"] {
+            std::os::unix::fs::symlink("rustup", bin.join(name)).unwrap();
+        }
+        std::fs::hard_link(bin.join("rustup"), bin.join("rustfmt")).unwrap();
+        // A distribution has rustup and Go in one folder, and Go knows no `--version`.
+        crate::script::write_executable_script(&lib.join("go"), "#!/bin/sh\n[ \"$1\" = version ]\n");
+        std::os::unix::fs::symlink("../lib/go", bin.join("go")).unwrap();
+        let empty = |name: &str| is_empty_proxy(&bin.join(name));
+        assert!(!empty("go"), "a program of its own, whatever it makes of --version");
+        assert!(empty("rust-analyzer") && empty("rustfmt"));
+        assert!(!empty("cargo"));
     }
 
     #[test]
