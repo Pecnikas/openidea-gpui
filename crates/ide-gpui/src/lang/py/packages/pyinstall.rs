@@ -205,15 +205,25 @@ pub fn package_for(module: &str) -> Option<&str> {
     Some(top)
 }
 
-/// Whether the top-level package of `module` is the project's own: next to the file, at the project root or in its `src/`.
-fn is_project_module(module: &str, file: &Path, root: &Path) -> bool {
+/// Where the top-level package of `module` is when it is the project's own: next to the file, at the project root or in
+/// its `src/`, as a folder or a file.
+fn project_module_places(module: &str, file: &Path, root: &Path) -> Vec<PathBuf> {
     let module = module.split('.').next().unwrap_or(module);
     let folders = [file.parent().unwrap_or(root).to_path_buf(), root.to_path_buf(), root.join("src")];
-    folders.iter().any(|dir| {
-        dir.join(module).exists()
-            || dir.join(format!("{module}.py")).exists()
-            || dir.join(format!("{module}.pyi")).exists()
-    })
+    let names = [module.to_owned(), format!("{module}.py"), format!("{module}.pyi")];
+    folders.iter().flat_map(|dir| names.iter().map(|name| dir.join(name))).collect()
+}
+
+/// Whether `module` is the project's own, on the project's machine. Also true when that machine does not say: a package
+/// of the same name from PyPI is somebody else's code.
+async fn is_project_module(host: &ide_host::Host, module: &str, file: &Path, root: &Path) -> bool {
+    use ide_core::error::ErrorKind;
+    let looks = project_module_places(module, file, root)
+        .into_iter()
+        .map(|place| ide_host::ops::fs::fs_entry_kind(host, place));
+    // A folder on the way that is a file has nothing below it either.
+    let absent = |e: &ide_core::IdeError| matches!(e.kind, ErrorKind::NotFound | ErrorKind::InvalidInput);
+    futures::future::join_all(looks).await.iter().any(|found| !found.as_ref().is_err_and(absent))
 }
 
 fn title(package: &str) -> String {
@@ -275,13 +285,13 @@ impl CodeActionProvider for Fixes {
                     missing.push((module, package));
                 }
             }
-            let mut packages = missing;
-            Ok(tokio::task::spawn_blocking(move || {
-                packages.retain(|(module, _)| !is_project_module(module, &path, &root));
-                packages
-            })
-            .await
-            .unwrap_or_default())
+            let mut packages = Vec::new();
+            for (module, package) in missing {
+                if !is_project_module(&host, &module, &path, &root).await {
+                    packages.push((module, package));
+                }
+            }
+            Ok(packages)
         });
         cx.spawn(async move |_| {
             let found = task.await.unwrap_or_default();
@@ -374,7 +384,7 @@ fn install(view: &mut DocView, package: String, cx: &mut Context<DocView>) {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_project_module, missing_module, package_for};
+    use super::{missing_module, package_for, project_module_places};
 
     #[test]
     fn a_diagnostic_names_its_module() {
@@ -427,8 +437,8 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join("src/shop")).unwrap();
         std::fs::write(tmp.path().join("tools.py"), "").unwrap();
         let file = tmp.path().join("tests/test_a.py");
-        assert!(is_project_module("shop.db", &file, tmp.path()));
-        assert!(is_project_module("tools", &file, tmp.path()));
-        assert!(!is_project_module("requests", &file, tmp.path()));
+        let own = |module: &str| project_module_places(module, &file, tmp.path()).iter().any(|place| place.exists());
+        assert!(own("shop.db") && own("tools"));
+        assert!(!own("requests"));
     }
 }
