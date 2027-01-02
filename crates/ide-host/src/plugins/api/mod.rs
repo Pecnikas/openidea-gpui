@@ -782,7 +782,7 @@ fn take_text(buf: &mut Vec<u8>, max: usize, eof: bool) -> String {
             end -= 1;
         }
         if end == 0 && out.is_empty() && !text.is_empty() {
-            end = text.chars().next().unwrap().len_utf8();
+            end = text.chars().next().expect("the text is not empty").len_utf8();
         }
         out.push_str(&text[..end]);
         consumed += end;
@@ -3561,7 +3561,7 @@ impl HostApi for PluginApi {
         let Some(repo) = repo else {
             return Ok(Vec::new());
         };
-        let workspace = self.shared.workspace().unwrap();
+        let workspace = self.shared.workspace().ok_or_else(|| HostError::NotFound("window project".into()))?;
         let text = workspace.buffer_text_in(client, &path);
         repo.blame(&path, text.as_deref(), None, workspace.vcs_encoding(&path))
             .map(|lines| {

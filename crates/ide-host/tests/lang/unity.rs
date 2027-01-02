@@ -250,7 +250,7 @@ async fn adds_the_package_to_the_manifest_and_undoes_it() {
     assert_eq!(ops::unity::unity_add_package(&host, "main").await.unwrap(), UnityPackage::Missing);
     let json: serde_json::Value = serde_json::from_str(&read()).unwrap();
     let url = json["dependencies"]["com.openidea.ide"].as_str().unwrap().to_owned();
-    assert!(url.starts_with("https://github.com/") && url.ends_with("/openidea-unity.git#stable"), "{url}");
+    assert!(url.starts_with("https://github.com/") && url.ends_with("/openidea-unity.git#v1.1.2"), "{url}");
     let added = before.replace("    \"com.unity", &format!("    \"com.openidea.ide\": \"{url}\",\r\n    \"com.unity"));
     assert_eq!(read(), added);
     assert_eq!(package(), UnityPackage::Installed);
@@ -262,7 +262,7 @@ async fn adds_the_package_to_the_manifest_and_undoes_it() {
     ops::lsp::undo_workspace_edit(&host, "main", id).await.unwrap();
     assert_eq!(read(), before);
 
-    let older = added.replace("#stable", "#v1.0.0");
+    let older = added.replace("#v1.1.2", "#v1.0.0");
     std::fs::write(&manifest, &older).unwrap();
     assert_eq!(ops::unity::unity_add_package(&host, "main").await.unwrap(), UnityPackage::Outdated);
     assert_eq!(read(), added);
@@ -308,7 +308,7 @@ async fn adds_the_package_only_after_saving_the_manifest() {
     let json: serde_json::Value = serde_json::from_str(&after).unwrap();
     assert_eq!(json["dependencies"]["com.unity.ugui"], "2.0.0");
     let url = json["dependencies"]["com.openidea.ide"].as_str().unwrap();
-    assert!(url.ends_with("/openidea-unity.git#stable"), "{url}");
+    assert!(url.ends_with("/openidea-unity.git#v1.1.2"), "{url}");
     docs.close(doc);
     host.close_project("main");
 }
@@ -430,6 +430,9 @@ impl FakePipeline {
                     std::thread::sleep(Duration::from_millis(5));
                     continue;
                 };
+                // On macOS an accepted stream inherits the listener's mode, and a request still on its way would read
+                // as an error.
+                stream.set_nonblocking(false).unwrap();
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut buffer = Vec::new();
                 let mut chunk = [0u8; 4096];
