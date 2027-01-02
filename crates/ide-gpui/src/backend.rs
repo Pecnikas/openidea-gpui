@@ -283,14 +283,14 @@ async fn watch_settings(core: Arc<Core>, host: Arc<Host>, label: Arc<str>, tx: U
     let effective = |project: Option<&Arc<ide_host::Project>>| {
         project.map_or_else(|| host.global_settings.effective(), |p| p.settings.effective())
     };
-    let mut seen = stamps(host.project(&label).ok().as_ref());
-    let mut last = effective(host.project(&label).ok().as_ref());
+    let mut seen = stamps(local_project(&host, &label).as_ref());
+    let mut last = effective(local_project(&host, &label).as_ref());
     loop {
         tokio::time::sleep(SETTINGS_POLL).await;
         if !core.labels.lock().is_ok_and(|l| l.contains(&label)) {
             return;
         }
-        let project = host.project(&label).ok();
+        let project = local_project(&host, &label);
         let now = stamps(project.as_ref());
         if now == seen {
             continue;
@@ -551,6 +551,11 @@ impl Backend {
         self.entry_kind(path) == Some(ide_vfs::EntryKind::Dir)
     }
 
+    /// The window's project when this machine has it; see [`local_project`].
+    pub fn local_project(&self) -> Option<Arc<ide_host::Project>> {
+        local_project(&self.host, &self.window)
+    }
+
     /// An editor opened `doc` on the file `path`.
     pub fn doc_opened(&self, doc: ide_core::DocId, path: PathBuf) {
         if self.is_remote() {
@@ -561,16 +566,16 @@ impl Backend {
     /// The file of the open document `doc`, at once: what an event names by its id. For a remote project only those of
     /// this window's editors are known.
     pub fn doc_path(&self, doc: ide_core::DocId) -> Option<PathBuf> {
-        match self.host.project(&self.window) {
-            Ok(project) => project.documents.identity(doc).ok().map(|(path, _)| path),
-            Err(_) => self.opened.lock().get(&doc).cloned(),
+        match self.local_project() {
+            Some(project) => project.documents.identity(doc).ok().map(|(path, _)| path),
+            None => self.opened.lock().get(&doc).cloned(),
         }
     }
 
     /// A switch of a view that is a setting of the project: `key`, which `read` takes from the settings. The one of a
     /// project on another machine is asked for the first time; its answer raises `SettingsChanged`.
     pub fn project_switch(&self, key: &'static str, read: impl FnOnce(&ide_core::settings::Settings) -> bool) -> bool {
-        if let Ok(project) = self.host.project(&self.window) {
+        if let Some(project) = self.local_project() {
             return project.settings.read_effective(read);
         }
         if !self.is_remote() {
@@ -654,10 +659,7 @@ impl Backend {
 
     /// The folder whose plugin enablement this window follows; a project on another machine follows the app's.
     pub fn plugin_project(&self) -> Option<PathBuf> {
-        if self.is_remote() {
-            return None;
-        }
-        self.host.project(&self.window).ok().map(|p| p.root.clone())
+        self.local_project().map(|p| p.root.clone())
     }
 
     pub fn store(cx: &App) -> Arc<Store> {
@@ -703,9 +705,9 @@ impl Backend {
 
     /// Reads part of [`Backend::effective`] without copying all of it: for what every frame asks.
     pub fn read_effective<T>(&self, read: impl FnOnce(&ide_core::settings::Settings) -> T) -> T {
-        match self.host.project(&self.window) {
-            Ok(project) => project.settings.read_effective(read),
-            Err(_) => self.host.global_settings.read_effective(read),
+        match self.local_project() {
+            Some(project) => project.settings.read_effective(read),
+            None => self.host.global_settings.read_effective(read),
         }
     }
 
@@ -751,7 +753,7 @@ impl Backend {
         self.core.runtime.spawn(async move {
             host.wait_closes().await;
             let others = core.labels.lock().map(|l| l.clone()).unwrap_or_default();
-            if !others.iter().any(|l| host.project(l).is_ok_and(|p| is_gradle(&p.root))) {
+            if !others.iter().any(|l| local_project(&host, l).is_some_and(|p| is_gradle(&p.root))) {
                 crate::lang::jvm::build::daemons::stop_owned();
             }
         });
@@ -819,8 +821,17 @@ pub fn is_gradle(root: &Path) -> bool {
         .any(|f| root.join(f).is_file())
 }
 
+/// The project of `window` when this machine has it; `None` also in a window on another machine, whose project lives in
+/// `openidea-server`: ask that with a command of `ide_host::ops`. Nothing else of this crate takes a project from the
+/// host (`clippy.toml`), so that every use of one has an answer for such a window.
+#[allow(clippy::disallowed_methods, reason = "the one place that hands out a project")]
+pub fn local_project(host: &Host, window: &str) -> Option<Arc<ide_host::Project>> {
+    host.project(window).ok()
+}
+
 /// The project of `window`, for what reads its folder from this machine's disk or starts programs on it: in a window on
 /// another machine an error that says so, as the folder there may have the path of another one here.
+#[allow(clippy::disallowed_methods, reason = "a remote window gets its own error, any other the host's")]
 pub fn project_here(host: &Host, window: &str) -> IdeResult<Arc<ide_host::Project>> {
     match host.remote_link() {
         Some(_) => Err(IdeError::unavailable("Not available for a project on another machine.")),
@@ -841,7 +852,7 @@ impl OpenProject {
     pub fn of(host: &Host, window: &str) -> IdeResult<Self> {
         match host.remote_link() {
             Some(_) => host.project_root(window).map(Self::There),
-            None => host.project(window).map(|p| Self::Here(Arc::downgrade(&p))),
+            None => project_here(host, window).map(|p| Self::Here(Arc::downgrade(&p))),
         }
     }
 
@@ -874,9 +885,9 @@ pub fn read_text(host: &Host, path: &Path) -> IdeResult<String> {
 /// The text of the file `path` of `window`'s project as its editors have it: with the unsaved changes of an open one.
 /// Blocks: for a background thread.
 pub fn text_of(host: &Host, window: &str, path: &Path) -> IdeResult<String> {
-    match host.project(window) {
-        Ok(project) => project.text_of(path),
-        Err(_) => read_text(host, path),
+    match local_project(host, window) {
+        Some(project) => project.text_of(path),
+        None => read_text(host, path),
     }
 }
 
@@ -889,7 +900,7 @@ pub async fn project_setting<T: serde::de::DeserializeOwned>(host: &Host, window
 
 /// [`Backend::effective`] for a host call: the settings of `window`'s project, without the proxy password.
 pub fn effective_settings(host: &Host, window: &str) -> ide_core::settings::Settings {
-    host.project(window).map(|p| p.settings.effective()).unwrap_or_else(|_| host.global_settings.effective())
+    local_project(host, window).map(|p| p.settings.effective()).unwrap_or_else(|| host.global_settings.effective())
 }
 
 #[cfg(test)]

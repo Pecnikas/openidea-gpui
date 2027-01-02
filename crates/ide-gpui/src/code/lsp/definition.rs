@@ -141,9 +141,11 @@ impl Provider {
         if self.backend.is_remote() {
             return None;
         }
-        let cache = match self.backend.host.project(&self.backend.window) {
-            Ok(project) => crate::lang::go::golang::project_module_cache(&project.root, &project.settings.effective()),
-            Err(_) => crate::lang::go::golang::module_cache(),
+        let cache = match self.backend.local_project() {
+            Some(project) => {
+                crate::lang::go::golang::project_module_cache(&project.root, &project.settings.effective())
+            }
+            None => crate::lang::go::golang::module_cache(),
         };
         let dir = crate::lang::go::golang::go_mod_target(&full, row, col, &path, &cache?)?;
         self.link_to(dir, text, offset)

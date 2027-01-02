@@ -1596,8 +1596,8 @@ impl SearchPanel {
             .collect();
         let name = name.trim_matches(['.', ' ']).chars().take(80).collect::<String>();
         let name = if name.is_empty() { "find.txt".to_owned() } else { format!("{name}.txt") };
-        let dir = self.backend.host.project(&self.backend.window).map(|p| p.root.to_path_buf());
-        let asked = cx.prompt_for_new_path(&dir.unwrap_or_else(|_| std::env::temp_dir()), Some(&name));
+        let dir = self.backend.local_project().map(|p| p.root.to_path_buf());
+        let asked = cx.prompt_for_new_path(&dir.unwrap_or_else(std::env::temp_dir), Some(&name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = asked.await else { return };
             let written = cx.background_spawn(async move { ide_vfs::replace_file_bytes(&path, text.as_bytes()) }).await;

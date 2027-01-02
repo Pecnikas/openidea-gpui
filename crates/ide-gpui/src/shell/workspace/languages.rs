@@ -290,7 +290,7 @@ impl Workspace {
             return;
         }
         let Some(root) = self.project.as_ref().filter(|p| p.trusted).map(|p| p.root.clone()) else { return };
-        let project = self.backend.host.project(&self.backend.window).ok();
+        let project = self.backend.local_project();
         let manager = project.map(|p| p.settings.read_effective(|s| s.languages.node.package_manager.clone()));
         let task = cx.background_spawn({
             let root = root.clone();

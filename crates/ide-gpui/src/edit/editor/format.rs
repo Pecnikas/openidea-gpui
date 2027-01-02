@@ -125,10 +125,7 @@ impl DocView {
         }
         let Some(provider) = self.provider.clone() else { return };
         let read = |s: &ide_core::settings::Settings| s.languages.typescript.format_on_type;
-        let on = match self.backend.host.project(&self.backend.window) {
-            Ok(project) => project.settings.read_effective(read),
-            Err(_) => self.backend.host.global_settings.read_effective(read),
-        };
+        let on = self.backend.read_effective(read);
         let (text, caret, pos) = {
             let s = self.state.read(cx);
             let sels = crate::edit::actions::selections(s);
@@ -212,10 +209,7 @@ impl DocView {
             return;
         }
         let read = |s: &ide_core::settings::Settings| s.editor.smart_keys.ruby_interpolation_on_hash;
-        let on = match self.backend.host.project(&self.backend.window) {
-            Ok(project) => project.settings.read_effective(read),
-            Err(_) => self.backend.host.global_settings.read_effective(read),
-        };
+        let on = self.backend.read_effective(read);
         if !on {
             return;
         }

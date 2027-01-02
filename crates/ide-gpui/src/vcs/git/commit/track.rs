@@ -34,7 +34,7 @@ impl Git {
             if host.remote_link().is_some() {
                 git = paths;
             } else {
-                let project = host.project(&w)?;
+                let project = crate::backend::project_here(&host, &w)?;
                 for path in paths {
                     match project.backend_of(&path).map(|b| b.kind()) {
                         None => git.push(path),

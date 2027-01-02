@@ -470,10 +470,7 @@ pub fn stub_edit(text: &gpui_kit::component::input::Rope, edit: &ide_core::TextE
 /// Smart Keys › Insert documentation comment stub.
 pub(crate) fn stubs_on(view: &DocView) -> bool {
     let read = |s: &ide_core::settings::Settings| s.editor.smart_keys.insert_doc_stub;
-    match view.backend.host.project(&view.backend.window) {
-        Ok(project) => project.settings.read_effective(read),
-        Err(_) => view.backend.host.global_settings.read_effective(read),
-    }
+    view.backend.read_effective(read)
 }
 
 /// Whether the `///` line around `caret` is a comment of a Java file and not a line of a text block.

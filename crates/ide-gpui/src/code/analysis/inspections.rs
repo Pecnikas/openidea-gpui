@@ -906,10 +906,7 @@ pub fn producer_id(producer: &str) -> String {
 
 /// Whether the project's profile keeps what `producer` reports.
 pub fn is_on_in(backend: &crate::backend::Backend, producer: &str) -> bool {
-    let profile = match backend.host.project(&backend.window) {
-        Ok(project) => project.settings.read_effective(profile_of),
-        Err(_) => backend.host.global_settings.read_effective(profile_of),
-    };
+    let profile = backend.read_effective(profile_of);
     is_on(&profile, producer)
 }
 

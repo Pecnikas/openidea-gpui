@@ -257,8 +257,7 @@ async fn share_steps(
     // The push authenticates as the account the repository was created with, not as whoever git's credential
     // helper answers for.
     host.require_trust(w)?;
-    let local = host
-        .project(w)?
+    let local = crate::backend::project_here(host, w)?
         .repos()
         .primary()
         .cloned()
