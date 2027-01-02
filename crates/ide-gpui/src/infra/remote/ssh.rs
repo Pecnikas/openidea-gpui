@@ -449,28 +449,36 @@ mod tests {
     }
 
     /// An installed server of another protocol is passed over: what this app has for the host is uploaded.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_older_server_on_the_host_is_passed_over() {
         if std::env::var_os("OPENIDEA_SERVER_BINARY").is_some() {
             ide_core::needs::skipped("no-server-binary", "OPENIDEA_SERVER_BINARY names the server");
             return;
         }
-        let (uname, os, arch) = if cfg!(target_os = "macos") {
-            ("Linux x86_64", "linux", "x86_64")
-        } else {
-            ("Darwin arm64", "macos", "aarch64")
+        // An architecture this machine has no local server build for.
+        let (uname, arch) = match std::env::consts::ARCH {
+            "aarch64" => ("Linux x86_64", "x86_64"),
+            _ => ("Linux aarch64", "aarch64"),
         };
         let tmp = tempfile::tempdir().unwrap();
-        let port = ide_ssh::testing::sshd(
-            tmp.path().into(),
-            Arc::new(move |cmd| match cmd {
-                "uname -sm; command -v openidea-server || true" => (format!("{uname}\n/opt/bin/openidea-server\n"), 0),
-                "/opt/bin/openidea-server --version" => ("openidea-server 0.4.0 (protocol 6)\n".into(), 0),
-                // The upload, and its move into place.
-                cmd if cmd.starts_with("mkdir -p ") || cmd.starts_with("chmod 700 ") => (String::new(), 0),
-                _ => (String::new(), 1),
-            }),
+        let (bin, home, data) = (tmp.path().join("bin"), tmp.path().join("home"), tmp.path().join("data"));
+        std::fs::create_dir_all(&bin).unwrap();
+        for (name, says) in [("uname", uname), ("openidea-server", "openidea-server 0.4.0 (protocol 6)")] {
+            ide_core::script::write_executable_script(&bin.join(name), format!("#!/bin/sh\necho '{says}'\n"));
+        }
+        let search = std::env::join_paths(
+            std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),
         )
+        .unwrap();
+        // The host's commands run here; its home, which the stand-in calls `HOME`, is a folder of the test.
+        const HOME: &str = "/home/dev";
+        let here = home.to_string_lossy().into_owned();
+        let port = ide_ssh::testing::sshd_with_process(tmp.path().into(), move |script| {
+            let mut shell = tokio::process::Command::new("sh");
+            shell.arg("-c").arg(script.replace(HOME, &here)).env("PATH", &search);
+            Some(shell)
+        })
         .await;
         let target = SshTarget {
             host: "127.0.0.1".into(),
@@ -481,17 +489,17 @@ mod tests {
             proxy: Default::default(),
         };
         let session = session(&target, tmp.path()).await;
-        let data = tmp.path().join("data");
         let unpublished =
             ReleaseSource { base: format!("file://{}", tmp.path().join("releases").display()), ..Default::default() };
         let none = ensure_server(&session, &data, &unpublished).await.unwrap_err();
-        assert!(none.message.contains(&format!("for {os}-{arch}")), "the old one is not taken instead: {none}");
+        assert!(none.message.contains(&format!("for linux-{arch}")), "the old one is not taken instead: {none}");
 
-        let cached = ide_tools::server::cached_path(&data, env!("CARGO_PKG_VERSION"), os, arch);
+        let cached = ide_tools::server::cached_path(&data, env!("CARGO_PKG_VERSION"), "linux", arch);
         std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
         std::fs::write(&cached, b"server").unwrap();
-        let bin = ensure_server(&session, &data, &unpublished).await.unwrap();
-        assert!(bin.contains(&format!("/.openidea/server/{}/", env!("CARGO_PKG_VERSION"))), "{bin}");
+        let uploaded = ensure_server(&session, &data, &unpublished).await.unwrap();
+        let uploaded = home.join(Path::new(&uploaded).strip_prefix(HOME).unwrap());
+        assert_eq!(std::fs::read(&uploaded).unwrap(), b"server", "{}", uploaded.display());
     }
 
     async fn session(target: &SshTarget, base: &Path) -> Session {
