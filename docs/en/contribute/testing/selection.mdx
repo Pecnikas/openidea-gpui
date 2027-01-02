@@ -1,0 +1,52 @@
+---
+title: "Test selection"
+description: "Which tests a change can affect, what CI does with the answer, and what has to be true before it leaves tests out."
+---
+
+A change in `ide-svn` cannot break a test of `ide-db`. The test selection works out which tests a change can reach. **CI only observes it for now**: everything still runs, and each run writes down whether the selection would have left out a test that failed.
+
+```sh
+mise run test:plan --base origin/release/x.y.z  # which tests the changes of this branch reach, and why
+mise run test:plan-check                        # whether inputs.toml knows every file the tests read
+mise run test:selection-report --runs 100       # what the last runs of CI found
+```
+
+## How it decides
+
+`scripts/test-selection/plan.py` goes through the changed files:
+
+- **A file of a crate** selects all tests of the crate and of every crate that depends on it. A crate that uses it only in its tests is selected, but not what depends on that crate.
+- **A test file** selects itself. Shared code in `tests/` selects the integration and unit tests of its crate, data in `tests/fixtures/` the dependants as well.
+- **`Cargo.lock`** selects the crates that use a package which changed, directly or through others.
+- **A `Cargo.toml`** selects its crate and every crate that shares the features of a dependency that changed. A change of `[features]`, or of the workspace's `Cargo.toml` outside its dependencies, selects everything.
+- **A file outside the crates** selects what `scripts/test-selection/inputs.toml` says: the crates that build it in, or the tests that read it. The list `nothing` there has the files no test reads, such as `docs/`.
+- **Anything else** selects everything.
+
+It stops at the crate. `ide-gpui` depends on all others and its tests open the whole window, so a finer answer there would be a guess, and compiling the crate takes most of the time anyway.
+
+## When a test reads a file outside its crate
+
+Cargo does not know about a fixture that a test opens when it runs. The job **Linux (lists of tests)** fails when the code names a path outside its crate that `inputs.toml` does not have, and says which. Add the path to an `[[input]]`. A file that goes to the root of the repository and chooses from there has to be listed under `[[computed]]` with what it reads.
+
+The check reads paths that stand in the code. A path that a test gets from elsewhere, such as an environment variable, has to be added by hand.
+
+## What CI records
+
+The job **Compare the test selection with what failed** reads the logs of the failed jobs, compares them with the plan, and shows a failed test outside the plan as a warning. It never fails the run. Its record is the artifact `test-selection-<attempt>`, kept for 60 days.
+
+The report sorts the failures outside the plan:
+
+- **flaky**: the same test passed for the same files, in another attempt or another run.
+- **not this change alone**: it failed on other branches as well.
+- **MISS**: neither. Run the failed jobs again. If the test passes then, it is flaky; if it fails, the selection has a hole: find how the change reaches the test and add the rule.
+
+## Turning it on
+
+The switch is the repository variable `TEST_SELECTION`. With the value `on`, a pull request skips the jobs of `ci.yml` that the plan has nothing for. Any other value, or none, runs everything. Whole jobs are left out, not single crates in them. If the plan cannot be made, everything runs.
+
+Before a maintainer turns it on:
+
+- Two weeks of records and at least 50 runs of pull requests whose plan was not everything, without a miss. A miss starts the count again, after its rule is in.
+- Pushes to `main` and the nightly run test everything, whatever the variable says, and a red one is looked at: it is what finds a hole later. That is how the workflows work today; the nightly run has to be green often enough to show a new failure.
+
+Turning it off again is deleting the variable.

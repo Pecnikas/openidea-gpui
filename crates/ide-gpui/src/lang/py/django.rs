@@ -15,6 +15,7 @@ use ide_language::django::{
     Completion, Named, OptionKind, Place, empty_block, endpoint_at, load_edit, meta_options, setting_at,
     structure_problems, wrap_for_translation,
 };
+use ide_text::line_start;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -188,7 +189,7 @@ pub fn kind(kind: OptionKind) -> ide_lsp::types::CompletionKind {
 /// Enter between a block's tags: a line of its own for the caret, one step in, and the end tag below it.
 pub fn enter(text: &str, caret: usize, unit: &str) -> Option<ide_language::Change> {
     let open = empty_block(text, caret)?;
-    let line = &text[text[..open].rfind('\n').map_or(0, |n| n + 1)..];
+    let line = &text[line_start(text, open)..];
     let indent = &line[..line.find(|c| c != ' ' && c != '\t').unwrap_or(line.len())];
     let inner = format!("\n{indent}{unit}");
     let after = caret + inner.len();

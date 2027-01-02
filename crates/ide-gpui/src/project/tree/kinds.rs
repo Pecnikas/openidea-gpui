@@ -94,7 +94,7 @@ pub(super) fn within(rel: &str, dir: &str) -> bool {
 }
 
 /// `Jvm` inside a Java or Kotlin source or test root, `Python` inside a Python module: which package kind New offers
-/// for the folder `rel` (project-tree/packages.ts `packageKindAt`).
+/// for the folder `rel`.
 pub fn package_kind(rel: &str, roots: &[SourceFolder]) -> Option<PackageKind> {
     let root = roots.iter().filter(|r| within(rel, &r.path)).max_by_key(|r| r.path.len());
     if root.is_some_and(|r| r.kind == RootKind::Excluded) {

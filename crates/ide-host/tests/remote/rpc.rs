@@ -257,7 +257,7 @@ async fn serves_projects_files_documents_search_and_runs() {
     let snapshot = invoke(&peer, "doc_snapshot", json!({ "doc": external["id"] })).await.unwrap();
     assert_eq!(snapshot["text"], "external change\n");
 
-    // Commands shared with the desktop shell (camelCase argument names, as Tauri takes them).
+    // Commands with camelCase argument names.
     invoke(&peer, "doc_set_line_ending", json!({ "doc": id, "lineEnding": "crLf" })).await.unwrap();
     invoke(&peer, "doc_save", json!({ "doc": id })).await.unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "print('needle')\r\nprint('more')\r\n");

@@ -514,8 +514,6 @@ fn open(w: &mut Workspace, name: String, profile: Profile, spec: Option<ProfileS
     w.editors().update(cx, |a, cx| a.open_view(tab, cx));
 }
 
-// --- the model of the tab ------------------------------------------------------------------------
-
 /// `812 ms`, `1,204 samples`, `3.1 MB`.
 pub fn weight(w: f64, unit: &str) -> String {
     match unit {

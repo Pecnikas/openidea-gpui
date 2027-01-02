@@ -26,7 +26,7 @@ fn spawn(manager: &TerminalManager, shell: &str, shell_integration: bool) -> (Te
 }
 
 /// Output for `wait`, or until `needle` shows, answering ConPTY's start-up queries as
-/// xterm.js does.
+/// a terminal does.
 fn pump(manager: &TerminalManager, id: TerminalId, rx: &Receiver<String>, needle: &str, wait: Duration) -> String {
     let until = Instant::now() + wait;
     let mut out = String::new();

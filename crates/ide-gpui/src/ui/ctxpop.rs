@@ -282,7 +282,7 @@ enum Move {
     Run(usize),
 }
 
-/// One key of the menu, as the web's `Menu.tsx`: arrows and Home/End move (wrapping), Right opens a submenu, Left closes one,
+/// One key of the menu: arrows and Home/End move (wrapping), Right opens a submenu, Left closes one,
 /// Enter or Space runs the row, typed text filters the open level and Backspace edits it, Escape clears the filter, then
 /// closes the menu.
 fn step(

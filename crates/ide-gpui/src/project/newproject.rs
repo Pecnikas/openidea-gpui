@@ -1,4 +1,4 @@
-//! File › New Project (`features/app/NewProject.tsx`): the generators of `generators/*.toml` on the left, the chosen
+//! File › New Project: the generators of `generators/*.toml` on the left, the chosen
 //! one's name, location and options on the right with the programs it needs; Create writes the project (trusted) and
 //! opens it.
 
@@ -611,7 +611,7 @@ impl Render for NewProjectDialog {
                     div()
                         .text_size(metrics::fs_small())
                         .text_color(p.fg_muted)
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_family())
                         .children(self.progress.iter().rev().take(4).rev().map(|l| div().child(l.clone()))),
                 )
             });
