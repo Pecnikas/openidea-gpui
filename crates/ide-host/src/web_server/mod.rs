@@ -14,7 +14,7 @@ use commands::WebShellState;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 use futures::{SinkExt, StreamExt};
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderValue};
 use hyper::server::conn::http1;
@@ -44,6 +44,8 @@ use tokio_tungstenite::tungstenite::protocol::Role;
 const WS_PING_INTERVAL: Duration = Duration::from_secs(25);
 /// Minimum uncompressed asset size (bytes) before applying gzip compression.
 const GZIP_MIN_BYTES: usize = 1024;
+/// Largest sign-in request body. It is read before the token is checked, so anyone who reaches the port can send one.
+const MAX_AUTH_BODY_BYTES: usize = 16 * 1024;
 const AUTH_COOKIE_NAME: &str = "openidea_token";
 const WEB_META_TAG: &str = r#"<meta name="openidea-web" content="1">"#;
 
@@ -797,8 +799,11 @@ async fn handle_auth_post(req: Request<Incoming>, raw_path: &str, state: &Server
         return text_response(StatusCode::OK, "application/json", r#"{"ok":true}"#);
     };
     let cookie_hdr = auth_cookie_header(&req, raw_path, expected);
-    let body = match req.into_body().collect().await {
+    let body = match Limited::new(req.into_body(), MAX_AUTH_BODY_BYTES).collect().await {
         Ok(b) => b.to_bytes(),
+        Err(e) if e.is::<LengthLimitError>() => {
+            return text_response(StatusCode::PAYLOAD_TOO_LARGE, "text/plain; charset=utf-8", "Payload Too Large");
+        }
         Err(_) => return text_response(StatusCode::BAD_REQUEST, "text/plain; charset=utf-8", "Bad Request"),
     };
     let supplied = serde_json::from_slice::<Value>(&body)
@@ -1633,6 +1638,25 @@ mod tests {
             assert!(answer.starts_with("HTTP/1.1 200"), "{right}: {answer}");
             assert!(answer.contains("openidea_token=secret-token-123"), "{right}: {answer}");
         }
+        let fields = "token=secret-token-123&pad=";
+        let largest = format!("{fields}{}", "x".repeat(MAX_AUTH_BODY_BYTES - fields.len()));
+        let answer = sign_in(&largest).await;
+        assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+
+        // One byte more is refused without waiting for the rest of what was announced.
+        let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!(
+            "POST /api/auth HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{largest}x",
+            1 << 30
+        );
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        tokio::time::timeout(Duration::from_secs(10), stream.read_to_string(&mut answer))
+            .await
+            .expect("the server answers before the whole body is there")
+            .unwrap();
+        assert!(answer.starts_with("HTTP/1.1 413"), "{answer}");
+        assert!(!answer.to_ascii_lowercase().contains("set-cookie"), "{answer}");
         server.shutdown().await;
     }
 
