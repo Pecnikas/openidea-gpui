@@ -171,6 +171,9 @@ impl DocView {
     /// The host changed this text: for refactoring `id`, whose other files it may still be changing, or for none, which
     /// is also how it takes back one that failed.
     pub(super) fn refactoring_patch(&mut self, id: Option<u32>, cx: &mut Context<Self>) {
+        if self.moving == Some(Stage::Announced) {
+            self.moving = Some(Stage::Running);
+        }
         self.refactor = match id {
             Some(id) => {
                 let stage = self.refactor.filter(|r| r.id == id && !r.file_move).map_or(Stage::Running, |r| r.stage);
@@ -183,6 +186,9 @@ impl DocView {
 
     /// The user typed, so the next undo is for that.
     pub(super) fn typed_after_refactoring(&mut self) {
+        if matches!(self.moving, Some(Stage::Running | Stage::UndoAsked)) {
+            self.moving = Some(Stage::Typed);
+        }
         self.refactor = self.refactor.filter(|r| r.stage != Stage::Done).map(|r| Refactor { stage: Stage::Typed, ..r });
     }
 
@@ -192,9 +198,13 @@ impl DocView {
         if self.host_undo {
             return cx.stop_propagation();
         }
+        if let Some(Stage::Running | Stage::UndoAsked) = self.moving {
+            self.moving = Some(if redo { Stage::Running } else { Stage::UndoAsked });
+            return cx.stop_propagation();
+        }
         let Some(r) = self.refactor else { return };
         let stage = match r.stage {
-            Stage::Typed => return,
+            Stage::Announced | Stage::Typed => return,
             Stage::Running | Stage::UndoAsked if redo => Stage::Running,
             Stage::Running | Stage::UndoAsked => Stage::UndoAsked,
             Stage::Done if r.undone == redo && r.hash == recovery::hash(&self.text(cx)) => Stage::Done,
@@ -208,9 +218,22 @@ impl DocView {
         cx.emit(DocEvent::Refactoring { id: r.id, redo, file_move: r.file_move });
     }
 
+    /// The Project tree starts a file move that updates the references here (`true`), or it failed and took them back.
+    pub(super) fn file_move_runs(&mut self, runs: bool) {
+        self.moving = runs.then_some(Stage::Announced);
+    }
+
     /// The Project tree moved this file, or updated its references, as file move `id`: undo goes to the host while the
     /// text is still what the move left.
     pub fn remember_file_move(&mut self, id: u32, cx: &mut Context<Self>) {
+        let stage = self.moving.take();
+        if stage == Some(Stage::Typed) {
+            self.refactor = None;
+            return;
+        }
+        if stage == Some(Stage::UndoAsked) {
+            cx.emit(DocEvent::Refactoring { id, redo: false, file_move: true });
+        }
         self.refactor = Some(Refactor {
             id,
             hash: recovery::hash(&self.text(cx)),

@@ -191,25 +191,34 @@ impl Tree {
         cx: &mut Context<Self>,
     ) {
         let Some(parent) = from.parent().map(Path::to_path_buf) else { return };
+        let references: Vec<PathBuf> = edit
+            .files
+            .iter()
+            .filter_map(|f| match f {
+                ide_core::FileEdit::Edit { path, .. } => Some(path.to_path_buf()),
+                _ => None,
+            })
+            .collect();
+        // An undo pressed in one of them before the move is done waits for it.
+        self.editors.update(cx, |a, cx| a.file_move_begins(&references, cx));
         let task = self.backend.call(cx, {
             let list = vec![ide_core::FileMove { from: from.clone().into(), to: to.clone().into() }];
             move |host, w| async move {
                 ide_vfs::validate_rename(&list[0].from, &list[0].to)?;
-                let edited: Vec<PathBuf> = edit
-                    .files
-                    .iter()
-                    .filter_map(|f| match f {
-                        ide_core::FileEdit::Edit { path, .. } => {
-                            Some(ide_workspace::file_moves::moved_path(path, &list))
-                        }
-                        _ => None,
-                    })
-                    .collect();
+                let edited: Vec<PathBuf> =
+                    references.iter().map(|path| ide_workspace::file_moves::moved_path(path, &list)).collect();
                 let id = ops::refactor::refactor_move_files(&host, &w, list, edit, "Rename".into()).await?;
                 Ok((id, edited))
             }
         });
         let editors = self.editors.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let result = task.await;
+            if result.is_err() {
+                this.update(cx, |this, cx| this.editors.update(cx, |a, cx| a.file_move_failed(cx))).ok();
+            }
+            result
+        });
         self.after_with(task, parent.clone(), window, cx, move |this, (id, edited), window, cx| {
             let open = |cx: &mut Context<Self>| editors.read(cx).tabs().iter().any(|v| v.read(cx).path == from);
             // A tab typed in since the check stays as it is; a clean one comes back under the new name.
