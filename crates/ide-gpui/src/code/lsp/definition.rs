@@ -343,9 +343,23 @@ impl Provider {
             .is_some_and(|e| e == "kt" || e == "java")
             .then(|| crate::http::httpnav::literal_at(&text.to_string(), offset))
             .flatten();
+        // The name by which a UI test finds an element, and the element's own.
+        let language = self.view.upgrade().map(|v| v.read(cx).language.clone()).unwrap_or_default();
+        let test_id = ide_language::has_test_ids(&language)
+            .then(|| text.to_string())
+            .and_then(|whole| Some((ide_language::test_id_at(&language, &whole, offset)?.range, whole)));
+        // A variable of a `.env` file, in code or in the file.
+        let env_name = (ide_language::ENV_LANGUAGES.contains(&&*language) || language == ide_language::DOTENV)
+            .then(|| text.to_string())
+            .and_then(|whole| Some((ide_language::env_name_at(&language, &whole, offset)?.range, whole)));
+        // A table or a model that SQLAlchemy reads from a string.
+        let model = python
+            .then(|| text.to_string())
+            .and_then(|whole| Some((ide_language::alchemy_name_at(&whole, offset)?.1, whole)));
         let segment = java
             .as_ref()
             .map(|s| s.range.clone())
+            .or_else(|| test_id.as_ref().or(env_name.as_ref()).or(model.as_ref()).map(|(range, _)| range.clone()))
             .or(literal)
             .or_else(|| sass.as_ref().map(|s| s.range.clone()))
             .or_else(|| request.as_ref().map(|r| r.range.clone()));
@@ -414,6 +428,24 @@ impl Provider {
                     crate::lang::py::python::fixture_definition(&host, &w, doc, pos, pydantic).await
             {
                 return Ok(vec![fixture]);
+            }
+            if let Some((_, whole)) = test_id {
+                let found = ide_host::ops::nav::nav_test_ids(&host, &w, path.clone(), whole, offset as u32, id).await?;
+                if let Some(found) = found.filter(|f| !f.is_empty()) {
+                    return Ok(found);
+                }
+            }
+            if let Some((_, whole)) = model {
+                let found = ide_host::ops::nav::nav_alchemy(&host, &w, path.clone(), whole, offset as u32, id).await?;
+                if let Some(found) = found.filter(|f| !f.is_empty()) {
+                    return Ok(found);
+                }
+            }
+            if let Some((_, whole)) = env_name {
+                let found = ide_host::ops::nav::nav_env_vars(&host, &w, path.clone(), whole, offset as u32, id).await?;
+                if let Some(found) = found.filter(|f| !f.is_empty()) {
+                    return Ok(found);
+                }
             }
             let found = ide_host::ops::lsp::lsp_goto(&host, &w, doc, pos, GotoKind::Definition).await;
             // A package or a property key, which a JVM server has no declaration for.
