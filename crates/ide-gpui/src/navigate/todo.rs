@@ -10,7 +10,7 @@ use futures::StreamExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_core::folders::in_output_dir;
+use ide_core::folders::in_unlisted_output;
 use ide_core::{IdeEvent, IdeResult, Pos, RequestId};
 use ide_host::ops::{self, Channel, search::SearchEvent};
 use ide_search::{ProjectFileSet, SearchContext, SearchQuery, SearchScope};
@@ -702,7 +702,7 @@ impl TodoPanel {
             // Telling build output from a package of that name reads folders.
             let changed = cx
                 .background_spawn(async move {
-                    changed.retain(|path| !root.as_ref().is_some_and(|root| in_output_dir(root, path)));
+                    changed.retain(|path| !root.as_ref().is_some_and(|root| in_unlisted_output(root, path)));
                     changed
                 })
                 .await;

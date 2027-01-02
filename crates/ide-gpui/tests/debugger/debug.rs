@@ -3355,14 +3355,15 @@ fn the_ide_stays_usable_beside_the_evaluate_box(cx: &mut TestAppContext) {
 }
 
 /// `mvnw spring-boot:run` of a JVM that waits for a debugger; an interrupted one shuts down until `release` exists.
+/// It ends with the project's folder: no test that stops early leaves it running.
 #[cfg(unix)]
 fn slow_maven_app(rig: &Rig) -> RunConfig {
     use std::os::unix::fs::PermissionsExt;
     let dir = rig.project();
     let mvnw = dir.join("mvnw");
     let script = "#!/bin/sh\necho start >> starts\n\
-        trap 'echo bye >> stops; while [ ! -e release ]; do sleep 0.05; done; exit 0' INT\n\
-        echo Listening for transport dt_socket at address: 45123\nwhile :; do sleep 0.05; done\n";
+        trap 'echo bye >> stops; while [ -e mvnw ] && [ ! -e release ]; do sleep 0.05; done; exit 0' INT\n\
+        echo Listening for transport dt_socket at address: 45123\nwhile [ -e mvnw ]; do sleep 0.05; done\n";
     std::fs::write(&mvnw, script).unwrap();
     std::fs::set_permissions(&mvnw, std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut config = config(&["spring-boot:run"]);
@@ -3441,7 +3442,7 @@ fn a_maven_test_is_attached_to_once_its_jvm_listens(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
     let dir = rig.project();
-    let script = "#!/bin/sh\necho \"$*\" > args\necho '[INFO]  T E S T S'\nwhile :; do sleep 0.05; done\n";
+    let script = "#!/bin/sh\necho \"$*\" > args\necho '[INFO]  T E S T S'\nwhile [ -e mvnw ]; do sleep 0.05; done\n";
     std::fs::write(dir.join("mvnw"), script).unwrap();
     std::fs::set_permissions(dir.join("mvnw"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let mut config = config(&["test"]);

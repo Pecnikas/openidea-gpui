@@ -442,7 +442,11 @@ impl DocView {
                 if *from_disk {
                     self.read_text = self.state.read(cx).text().clone();
                 }
-                self.refactoring_patch(*refactoring, cx);
+                if quiet {
+                    self.typed_after_refactoring();
+                } else {
+                    self.refactoring_patch(*refactoring, cx);
+                }
             }
             BackendEvent::Ide(IdeEvent::DocDirty { doc, dirty, .. }) if *doc == self.doc => {
                 self.backend_dirty = *dirty;
@@ -676,6 +680,7 @@ impl DocView {
         cx: &mut Context<Self>,
     ) {
         (self.offline, self.reopening) = (false, false);
+        self.forget_running_refactoring();
         if info.id == self.doc && !restarted {
             self.sync.resync();
         } else {
