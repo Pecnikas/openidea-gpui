@@ -359,6 +359,8 @@ pub struct EditorArea {
     want_preview: Option<PathBuf>,
     /// A file move of the Project tree and where it put a file whose tab opens again there.
     file_move: Option<(u32, PathBuf)>,
+    /// Undo was pressed in a tab that closed while the Project tree's file move ran.
+    file_move_undo: bool,
     /// The files the last refactoring that moved any moved: its undo and redo take their tabs along.
     moves: (u32, Vec<ide_core::FileMove>),
     /// The tabs an undo or redo on its way moves, asked before the watcher closes them.
@@ -451,6 +453,7 @@ impl EditorArea {
             preview: None,
             want_preview: None,
             file_move: None,
+            file_move_undo: false,
             moves: Default::default(),
             moving: Vec::new(),
             moved: HashMap::new(),
@@ -468,14 +471,13 @@ impl EditorArea {
 
     /// The project's machine is out of reach.
     pub fn set_offline(&mut self, cx: &mut Context<Self>) {
-        for view in self.views().into_iter().chain(self.diff_views()) {
+        for view in self.every_view() {
             view.update(cx, |v, _| v.set_offline());
         }
     }
 
     fn views_of(&self, doc: DocId, path: &Path, cx: &App) -> Vec<Entity<DocView>> {
-        let views = self.views().into_iter().chain(self.diff_views());
-        views.filter(|v| v.read(cx).doc == doc && v.read(cx).path == path).collect()
+        self.every_view().into_iter().filter(|v| v.read(cx).doc == doc && v.read(cx).path == path).collect()
     }
 
     /// The project's machine is back: every document is opened again there. A server that kept running answers
@@ -557,6 +559,11 @@ impl EditorArea {
     /// The editable diff views, which `views` leaves out.
     pub fn diff_views(&self) -> Vec<Entity<DocView>> {
         self.diff_views.iter().map(|(v, _)| v.clone()).collect()
+    }
+
+    /// The views of every document: the tabs, the second views of split files and the diff views.
+    fn every_view(&self) -> Vec<Entity<DocView>> {
+        self.views().into_iter().chain(self.diff_views()).collect()
     }
 
     pub(super) fn at(&self, id: usize) -> Option<usize> {
@@ -1165,7 +1172,8 @@ impl EditorArea {
     /// The Project tree starts a file move that updates the references in `edited`. [`Self::file_moved`] ends it, or
     /// [`Self::file_move_failed`].
     pub fn file_move_begins(&mut self, edited: &[PathBuf], cx: &mut Context<Self>) {
-        for view in self.tabs.clone() {
+        self.file_move_undo = false;
+        for view in self.every_view() {
             if edited.contains(&view.read(cx).path) {
                 view.update(cx, |v, _| v.file_move_runs(true));
             }
@@ -1173,16 +1181,27 @@ impl EditorArea {
     }
 
     pub fn file_move_failed(&mut self, cx: &mut Context<Self>) {
-        for view in self.tabs.clone() {
+        self.file_move_undo = false;
+        for view in self.every_view() {
             view.update(cx, |v, _| v.file_move_runs(false));
         }
+    }
+
+    /// Whether undo was pressed while the file move ran. To ask before the tabs of the moved files close.
+    pub fn take_file_move_undo(&mut self, cx: &App) -> bool {
+        std::mem::take(&mut self.file_move_undo) || self.every_view().iter().any(|v| v.read(cx).file_move_undo_asked())
+    }
+
+    /// The file of file move `id` whose tab is still on its way.
+    pub fn take_reopening(&mut self, id: u32) -> Option<PathBuf> {
+        self.file_move.take_if(|(of, _)| *of == id).map(|(_, path)| path)
     }
 
     /// The Project tree's file move `id` updated the references in `edited` (paths after the move) and moved the file
     /// of a tab that opens again at `reopened`: undo in those tabs takes the move back while their text is what the
     /// move left.
     pub fn file_moved(&mut self, id: u32, edited: &[PathBuf], reopened: Option<PathBuf>, cx: &mut Context<Self>) {
-        for view in self.tabs.clone() {
+        for view in self.every_view() {
             // A moved tab that was typed in keeps its old path: for it the move is over as well.
             let edited = edited.contains(&view.read(cx).path);
             view.update(cx, |v, cx| if edited { v.remember_file_move(id, cx) } else { v.file_move_runs(false) });
@@ -1261,8 +1280,7 @@ impl EditorArea {
 
     /// Edits the host makes while refactoring `id` is undone stay out of the tabs' histories.
     pub fn pause_for(&mut self, id: u32, file_move: bool, cx: &mut Context<Self>) {
-        let diffs = self.diff_views.iter().map(|(v, _)| v.clone());
-        for tab in self.views().into_iter().chain(diffs).collect::<Vec<_>>() {
+        for tab in self.every_view() {
             tab.update(cx, |v, cx| v.pause_for(id, file_move, cx));
         }
     }
