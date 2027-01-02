@@ -3177,13 +3177,53 @@ fn a_marked_jvm_object_shows_its_label_wherever_it_appears_until_it_is_unmarked(
     // F3 on the selected row takes it away.
     let row = at(&mut rig, "dbg-var-2").center();
     let state = |rig: &mut Rig, when: &str| {
-        let bounds: Vec<_> = ["dbg-var-0", "dbg-var-1", "dbg-var-2", "dbg-var-3"].map(|s| rig.cx.debug_bounds(s).map(|b| (b.origin.y, b.size.height))).into();
-        let contexts = rig.cx.update(|window, _| window.context_stack().iter().map(|c| format!("{c:?}")).collect::<Vec<_>>());
+        let bounds: Vec<_> = ["dbg-var-0", "dbg-var-1", "dbg-var-2", "dbg-var-3"]
+            .map(|s| rig.cx.debug_bounds(s).map(|b| (b.origin.y, b.size.height)))
+            .into();
+        let contexts =
+            rig.cx.update(|window, _| window.context_stack().iter().map(|c| format!("{c:?}")).collect::<Vec<_>>());
         let cover = common::covered(&mut rig.cx, &rig.ws);
-        let sel = dbg.read_with(&rig.cx, |d, _| format!("{:?} rows {:?}", d.selected_var(), d.current_rows().into_iter().map(|r| (r.name, r.value, r.mark)).collect::<Vec<_>>()));
+        let sel = dbg.read_with(&rig.cx, |d, _| {
+            format!(
+                "{:?} rows {:?}",
+                d.selected_var(),
+                d.current_rows().into_iter().map(|r| (r.name, r.value, r.mark)).collect::<Vec<_>>()
+            )
+        });
         eprintln!("DBG {when}: click {row:?} bounds {bounds:?} selected {sel} cover {cover} contexts {contexts:?}");
     };
-    rig.cx.simulate_click(row, Modifiers::none());
+    let seen = |rig: &mut Rig| {
+        let b = ["dbg-var-0", "dbg-var-2", "dbg-eval-field", "dbg-menu-31"]
+            .map(|s| rig.cx.debug_bounds(s).map(|b| (b.origin.y, b.size.height)));
+        let d = dbg.read_with(&rig.cx, |d, _| {
+            (d.selected_var().map(<[usize]>::to_vec), d.sessions().len(), d.current_rows().len(), d.is_stopped())
+        });
+        format!("bounds {b:?} selected/sessions/rows/stopped {d:?} ")
+    };
+    let at_start = seen(&mut rig);
+    let (button, modifiers, click_count) = (MouseButton::Left, Modifiers::none(), 1);
+    rig.cx.simulate_event(gpui_kit::MouseDownEvent {
+        position: row,
+        button,
+        modifiers,
+        click_count,
+        first_mouse: false,
+    });
+    let pressed = seen(&mut rig);
+    rig.cx.simulate_event(gpui_kit::MouseUpEvent { position: row, button, modifiers, click_count });
+    let released = seen(&mut rig);
+    if !released.contains("Some([") {
+        let more = rig.cx.update(|window, cx| {
+            let who = window.focused(cx).map(|f| format!("{f:?}"));
+            format!("keyboard {} drag {} focus {who:?}", window.last_input_was_keyboard(), cx.has_active_drag())
+        });
+        let later = seen(&mut rig);
+        rig.cx.simulate_click(row, Modifiers::none());
+        let again = seen(&mut rig);
+        eprintln!(
+            "DBG start   {at_start}\nDBG pressed  {pressed}\nDBG released {released}\nDBG more     {more}\nDBG later    {later}\nDBG again    {again}"
+        );
+    }
     rig.cx.simulate_keystrokes("f3");
     rig.cx.run_until_parked();
     if marks(&rig)[1].is_some() {
