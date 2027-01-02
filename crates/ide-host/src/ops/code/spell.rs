@@ -4,23 +4,26 @@ use crate::Project;
 use ide_command::command;
 
 use crate::ops::blocking;
+use ide_core::real_path::resolve_real;
 use ide_core::settings::SpellingSettings;
 use ide_core::{DocId, IdeError, IdeResult, RequestId};
 use ide_language::{SpellingKind, TreeError};
 use ide_spell::{Region, RegionKind, SpellScope, Speller, Typo};
+use ide_workspace::SettingsScope;
 use std::path::{Path, PathBuf};
 
 /// Languages checked as prose (all text but code spans).
 const PROSE: &[&str] = &["plaintext", "markdown", "mdx", "restructuredtext", "asciidoc", "latex"];
 
-/// Custom dictionary paths: `~/…` from home, relative ones from the project root.
-fn dictionary_paths(settings: &SpellingSettings, root: &Path) -> Vec<PathBuf> {
+/// The custom dictionaries in effect: `~/…` from home, relative ones from the project root.
+fn dictionary_paths(settings: &SpellingSettings, project: &Project) -> Vec<PathBuf> {
     settings
         .custom_dictionaries
         .iter()
         .map(|p| p.trim())
         .filter(|p| !p.is_empty())
-        .map(|p| resolve_dictionary(p, root))
+        .filter(|p| dictionary_allowed(p, project))
+        .map(|p| resolve_dictionary(p, &project.root))
         .collect()
 }
 
@@ -32,10 +35,36 @@ fn resolve_dictionary(text: &str, root: &Path) -> PathBuf {
     }
 }
 
+/// Whether the entry `text` may be read and added to. A project in Restricted Mode brings only dictionaries within its
+/// folder; any other has to be named, by a path of its own, in the application settings.
+fn dictionary_allowed(text: &str, project: &Project) -> bool {
+    if project.is_trusted() {
+        return true;
+    }
+    let path = resolve_dictionary(text, &project.root);
+    let within = |path: &Path| leads_within(path, &project.root);
+    (within(&path) && ide_spell::affix_file(&path).is_none_or(|aff| within(&aff)))
+        || ((text.starts_with("~/") || Path::new(text).is_absolute())
+            && project
+                .settings
+                .layer(SettingsScope::Global)
+                .spelling
+                .custom_dictionaries
+                .iter()
+                .any(|p| p.trim() == text))
+}
+
+/// Whether `path`, which need not exist yet, is in `root` once links are followed.
+fn leads_within(path: &Path, root: &Path) -> bool {
+    // A link to a missing file is written through, so its own place says nothing.
+    let dangling = path.is_symlink() && !path.exists();
+    !dangling && dunce::canonicalize(root).is_ok_and(|root| resolve_real(path).starts_with(root))
+}
+
 fn speller(project: &Project) -> Speller {
     let s = project.settings.effective().spelling;
     let words = s.ide_words.iter().chain(&s.project_words);
-    Speller::new(words, &dictionary_paths(&s, &project.root))
+    Speller::new(words, &dictionary_paths(&s, project))
 }
 
 /// Misspelt words in the comments, string literals and declared names of
@@ -148,6 +177,9 @@ pub async fn spell_save_to_dictionary(
         {
             return Err(IdeError::invalid("Select a configured custom dictionary"));
         }
+        if !dictionary_allowed(entry, &project) {
+            return Err(IdeError::unavailable(crate::project::RESTRICTED_MODE));
+        }
         let w = word.trim();
         // One word per line: no whitespace, no line breaks; digits and hyphens
         // may appear, but at least one letter (a number list checks nothing).
@@ -166,7 +198,7 @@ pub async fn spell_save_to_dictionary(
             Ok(m) if !m.is_file() || m.permissions().readonly() => {
                 return Err(IdeError::invalid(format!("{} is not a writable dictionary file", path.display())));
             }
-            Ok(_) => std::fs::read_to_string(&path)?,
+            Ok(_) => ide_core::bounded::read_regular(&path, ide_spell::MAX_DICTIONARY_BYTES)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
             Err(e) => return Err(e.into()),
         };
