@@ -58,6 +58,7 @@ mod format;
 mod gutter;
 mod rename;
 mod saving;
+pub(crate) mod setup;
 mod symbols;
 mod sync;
 mod templates;
@@ -538,20 +539,6 @@ impl DocView {
         cx.notify();
     }
 
-    /// The `\u{2026}` chip of a folded block, in the colour of the current theme.
-    fn fold_chip(state: &Entity<EditorState>, tints: &decor::FoldTints, cx: &mut App) {
-        let (chip, tints) = (theme::palette(cx).fold_placeholder, tints.clone());
-        state.update(cx, |state, cx| {
-            state.set_fold_placeholder_renderer(
-                Some(Rc::new(move |line| {
-                    let chip = tints.borrow().get(&line).copied().unwrap_or(chip);
-                    div().mx(px(4.)).px(px(4.)).rounded(px(4.)).bg(chip).child("\u{2026}").into_any_element()
-                })),
-                cx,
-            );
-        });
-    }
-
     fn new(
         info: DocumentInfo,
         overlay: Entity<Overlay>,
@@ -575,28 +562,8 @@ impl DocView {
         let language = info.language.0.clone();
         let language_id = language.clone();
         let settings = backend.effective();
-        let grammar = crate::edit::paint::syntax::grammar_of(&backend.host, &language);
-        crate::edit::indent::install_editing(&backend.host, &language, &grammar, cx);
-        let state = cx.new(|cx| {
-            let mut state = EditorState::new(window, cx)
-                .line_number(true)
-                .gutter_order(theme::GUTTER_ORDER)
-                .folding(!plain)
-                .searchable(false)
-                .default_value(info.text.clone());
-            if !plain {
-                state = state.language(grammar);
-                let own = crate::edit::paint::manifesthl::factory(&language, &info.path)
-                    .or_else(|| crate::edit::paint::templatehl::factory_of(&language, &info.path));
-                if let Some(factory) = own {
-                    state.set_highlighter_factory(factory, cx);
-                }
-                if let Some(factory) = crate::edit::paint::paintedhl::factory(&language, &info.path) {
-                    state.set_highlighter_factory(factory, cx);
-                }
-            }
-            state
-        });
+        let kind = setup::Kind { path: &info.path, language: &language, plain, searchable: false };
+        let state = setup::editor(&backend.host, kind, info.text.clone(), window, cx);
         crate::shell::viewopts::reapply(&state, &info.path, plain, &settings, window, cx);
         crate::edit::paint::rainbow::set_look(crate::edit::paint::rainbow::Look::of(&settings), cx);
         let features = theme::code_features(settings.editor.ligatures);
@@ -605,9 +572,7 @@ impl DocView {
         let indent = crate::edit::indent::effective(&settings, &language, known, info.editorconfig.as_ref(), detected);
         let format_indent =
             crate::edit::indent::effective(&settings, &language, known, info.editorconfig.as_ref(), None);
-        state.update(cx, |state, cx| {
-            state.set_tab_size(TabSize { tab_size: indent.width(), hard_tabs: !indent.insert_spaces }, cx);
-        });
+        setup::set_indent(&state, indent, cx);
         if info.read_only || info.too_large {
             state.update(cx, |state, cx| state.set_readonly(true, cx));
         }
@@ -887,7 +852,7 @@ impl DocView {
         let rename_marks = crate::code::refactor::rename::new_marks(&state, cx);
         let path = info.path.to_path_buf();
         let mut decor = state.update(cx, Decor::new);
-        Self::fold_chip(&state, &decor.fold_tints, cx);
+        setup::fold_chip(&state, &decor.fold_tints, cx);
         decor.look = crate::edit::paint::rainbow::Look::of(&settings);
         let agent_button = settings.editor.appearance.agent_selection_button;
         let plugin_marks = state.update(cx, crate::plugins::editor::decorations::Marks::new);
@@ -971,7 +936,7 @@ impl DocView {
                 cx.notify()
             }),
             cx.observe_global::<gpui_kit::component::Theme>(|this, cx| {
-                Self::fold_chip(&this.state, &this.decor.fold_tints, cx);
+                setup::fold_chip(&this.state, &this.decor.fold_tints, cx);
                 this.plugin_marks.paint(cx);
                 this.show_plugin_messages(cx);
                 crate::ai::agent::changes::review::hunks::recolour(this, cx);
