@@ -1,6 +1,6 @@
 # Changelog
 
-Each release's section here becomes its notes on the GitHub Releases page (`.github/workflows/release.yml` takes the section whose heading names the tag's version). Versions are those of `crates/ide-gpui/Cargo.toml`.
+Each release's section here becomes its notes on the GitHub Releases page (`.github/workflows/release.yml` takes the section whose heading names the tag's version). Versions are those of the workspace in `Cargo.toml`.
 
 ## [Unreleased]
 

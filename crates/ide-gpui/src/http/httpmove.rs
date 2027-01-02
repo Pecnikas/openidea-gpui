@@ -3,6 +3,7 @@
 
 use crate::app::locale::{message, messages};
 use crate::edit::paint::templatehl::script_open;
+use crate::http::regex;
 use crate::lang::jvm::java::javadlg::Next;
 use ide_core::error::ErrorKind;
 use ide_core::{DocId, FileEdit, IdeResult, Pos, Range, TextEdit, WorkspaceEdit};
@@ -12,10 +13,6 @@ use regex::Regex;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::Path;
 use std::sync::LazyLock;
-
-fn regex(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a constant pattern")
-}
 
 static FILE_VARIABLE: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*@\s*([\p{L}\p{N}_.-]+)\s*=(.*)$"));
 static IMPORT: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*import\s+(\S+\.(?i:http|rest))\s*$"));

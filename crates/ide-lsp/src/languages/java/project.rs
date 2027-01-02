@@ -55,7 +55,7 @@ async fn reload_gradle_projects(run: Running, roots: BTreeSet<PathBuf>) {
     };
     for outcome in outcomes {
         if let Some(message) = outcome["message"].as_str() {
-            tracing::warn!("java-analyzer: Gradle reload of {}: {message}", outcome["root"]);
+            tracing::warn!(target: ide_core::redact::PROGRAM_OUTPUT, "java-analyzer: Gradle reload of {}: {message}", outcome["root"]);
         }
     }
 }

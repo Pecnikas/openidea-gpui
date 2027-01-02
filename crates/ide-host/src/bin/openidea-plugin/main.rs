@@ -247,7 +247,7 @@ fn sdk_dependency(explicit: Option<&str>, plugin_dir: &Path) -> Result<String, S
         Some(p) => PathBuf::from(p),
         None => match dunce::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")) {
             Ok(tree) if plugin_dir.starts_with(&tree) => tree.join("sdk/rust/openidea-plugin"),
-            _ => return Ok(format!("{{ git = \"{REPOSITORY}\", tag = \"v{}\" }}", release())),
+            _ => return Ok(format!("{{ git = \"{REPOSITORY}\", tag = \"v{RELEASE}\" }}")),
         },
     };
     let sdk = dunce::canonicalize(&sdk).map_err(|_| {
@@ -260,15 +260,10 @@ fn sdk_dependency(explicit: Option<&str>, plugin_dir: &Path) -> Result<String, S
     Ok(format!("{{ path = \"{}\" }}", path.to_string_lossy().replace('\\', "/")))
 }
 
-const REPOSITORY: &str = "https://github.com/Pecnikas/openidea-gpui";
+const REPOSITORY: &str = ide_core::addresses::REPOSITORY;
 
-/// The version the repository's release tags name: the app's, not this crate's.
-fn release() -> &'static str {
-    include_str!("../../../../ide-gpui/Cargo.toml")
-        .lines()
-        .find_map(|line| line.strip_prefix("version = \"")?.strip_suffix('"'))
-        .expect("crates/ide-gpui/Cargo.toml has a version")
-}
+/// The version the repository's release tags name.
+const RELEASE: &str = env!("CARGO_PKG_VERSION");
 
 /// `to` relative to `from` when they share a root (keeps packages in a repo movable).
 fn relative(from: &Path, to: &Path) -> Option<PathBuf> {
@@ -902,9 +897,9 @@ mod tests {
         let outside = dunce::canonicalize(std::env::temp_dir()).unwrap().join("my-plugin");
         assert_eq!(
             sdk_dependency(None, &outside).unwrap(),
-            format!("{{ git = \"https://github.com/Pecnikas/openidea-gpui\", tag = \"v{}\" }}", release())
+            format!("{{ git = \"https://github.com/Pecnikas/openidea-gpui\", tag = \"v{RELEASE}\" }}")
         );
-        assert!(semver::Version::parse(release()).is_ok(), "{}", release());
+        assert!(semver::Version::parse(RELEASE).is_ok(), "{RELEASE}");
         let sdk = tree.join("sdk/rust/openidea-plugin");
         assert!(sdk_dependency(Some(sdk.to_str().unwrap()), &outside).unwrap().starts_with("{ path = "));
         assert!(

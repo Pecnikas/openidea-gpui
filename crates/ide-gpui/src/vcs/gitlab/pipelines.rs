@@ -719,7 +719,7 @@ impl PipelinesPanel {
                     .overflow_scroll()
                     .track_scroll(&self.log_scroll)
                     .p(px(4.))
-                    .font_family(theme::CODE_FONT)
+                    .font_family(theme::code_family())
                     .text_size(metrics::fs_small())
                     .on_scroll(cx.listener(|this, _: &ScrollEvent, _, cx| {
                         if this.follow {

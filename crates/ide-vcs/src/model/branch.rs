@@ -2,10 +2,9 @@
 
 use crate::model::rebase::RebaseState;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchInfo {
     /// `None` when HEAD is detached.
@@ -16,13 +15,11 @@ pub struct BranchInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream_tracking: Option<UpstreamTracking>,
     #[serde(default)]
-    #[specta(optional)]
     pub tracked_tip: Option<TrackedTip>,
     pub ahead: u32,
     pub behind: u32,
     /// Outgoing commits to the default Push destination, when it has a local tracking ref.
     #[serde(default)]
-    #[specta(optional)]
     pub outgoing: Option<OutgoingCommits>,
     /// Merge / rebase / cherry-pick in progress.
     pub operation: Option<String>,
@@ -30,19 +27,19 @@ pub struct BranchInfo {
     pub rebase: Option<RebaseState>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpstreamTracking {
     pub remote: String,
     pub branch: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrackedTip {
     pub tracking: UpstreamTracking,
     pub commit: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutgoingCommits {
     pub remote: String,
     pub branch: String,
@@ -51,7 +48,7 @@ pub struct OutgoingCommits {
     pub count: u32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Branch {
     pub name: String,
@@ -59,12 +56,10 @@ pub struct Branch {
     pub current: bool,
     pub upstream: Option<String>,
     #[serde(default)]
-    #[specta(optional)]
     pub tracked_tip: Option<TrackedTip>,
     pub ahead: u32,
     pub behind: u32,
     #[serde(default)]
-    #[specta(optional)]
     pub outgoing: Option<OutgoingCommits>,
     pub last_commit_ms: f64,
     /// Tip commit id.
@@ -73,7 +68,7 @@ pub struct Branch {
 }
 
 /// What Update Selected did to one local branch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BranchUpdateStatus {
     Updated,
@@ -84,7 +79,7 @@ pub enum BranchUpdateStatus {
     Failed,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchUpdate {
     pub branch: String,
@@ -98,7 +93,7 @@ pub struct BranchUpdate {
 
 /// How Checkout treats local changes that the switch would overwrite (IDEA's Smart
 /// Checkout dialog).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CheckoutMode {
     /// Fail with [`CheckoutOutcome::LocalChanges`] and change nothing.
@@ -111,7 +106,7 @@ pub enum CheckoutMode {
 }
 
 /// Checking out remote `origin/x` while local `x` has commits `origin/x` lacks.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DivergedLocal {
     /// Rebase local `x` onto `origin/x` (IDEA "Rebase onto Remote").
@@ -120,7 +115,7 @@ pub enum DivergedLocal {
     Reset,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckoutOptions {
     #[serde(default)]
@@ -134,7 +129,7 @@ pub struct CheckoutOptions {
 }
 
 /// Result of [`Repo::checkout_with`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CheckoutOutcome {
     Done,
@@ -178,7 +173,7 @@ impl CheckoutOutcome {
 }
 
 /// HEAD before and after a history rewrite, for its Undo.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeadChange {
     pub before: String,
@@ -186,14 +181,14 @@ pub struct HeadChange {
 }
 
 /// The branch tip before and after creation, used to roll back a partially successful operation.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchCreation {
     pub tip: String,
     pub previous_tip: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BranchCreationOutcome {
     pub checkout: CheckoutOutcome,
     /// Present once the branch was created, even if restoring local changes needs attention.
@@ -201,7 +196,7 @@ pub struct BranchCreationOutcome {
 }
 
 /// A deleted local branch, enough to restore it (IDEA's "Restore" notification action).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletedBranch {
     pub name: String,
@@ -220,7 +215,7 @@ pub struct DeletedBranch {
 }
 
 /// A deleted tag, enough to restore it (Restore in the tag-deleted notification).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletedTag {
     pub name: String,

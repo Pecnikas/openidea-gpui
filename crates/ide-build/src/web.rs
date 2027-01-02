@@ -2,10 +2,9 @@
 use crate::BuildModel;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::{collections::BTreeMap, fs, path::Path};
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebArtifact {
     pub id: String,
@@ -143,7 +142,7 @@ fn may_clean(root: &Path, model: &BuildModel, id: &str) -> IdeResult<bool> {
     // `-am` also builds what only the tests need.
     let warn = |event| {
         if let crate::compile::BuildEvent::Output { text, .. } = event {
-            tracing::warn!("{}", text.trim());
+            tracing::warn!(target: ide_core::redact::PROGRAM_OUTPUT, "{}", text.trim());
         }
     };
     crate::compile::launch_may_clean(root, model, &root.join(&project.dir), true, &CancellationToken::new(), &warn)

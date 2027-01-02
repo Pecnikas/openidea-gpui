@@ -12,7 +12,6 @@ dunce.workspace = true
 encoding_rs.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
-specta.workspace = true
 # `net`: tunnel.rs opens connections reqwest does not (a WebSocket).
 tokio = { workspace = true, features = ["net"] }
 parking_lot.workspace = true
