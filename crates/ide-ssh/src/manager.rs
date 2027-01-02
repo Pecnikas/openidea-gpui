@@ -66,7 +66,7 @@ impl SshManager {
         self.startup_migration.call_once(|| match self.saved.resolve_legacy(LegacyPasswordAction::Retry) {
             Ok(None) => {}
             Ok(Some(why)) => tracing::warn!("ssh-passwords.json still contains legacy plaintext credentials: {why}"),
-            Err(e) => tracing::warn!("could not check ssh-passwords.json: {}", e.message),
+            Err(e) => tracing::warn!("could not check ssh-passwords.json for old credentials: {}", e.message),
         });
     }
 

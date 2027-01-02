@@ -1,6 +1,7 @@
 //! Finding the memories of every agent.
 
-use super::{MemoryPolicy, SKIP_MONOREPO_DIRS, hermes_root, resolve_provider_auto_memory};
+use super::{MemoryPolicy, hermes_root, resolve_provider_auto_memory};
+use crate::extensions::SKIP_MONOREPO_DIRS;
 use crate::extensions::memory::hermes_config::read_hermes_config_memory_mode;
 use crate::extensions::memory::parse::{parse_claude_auto_note, parse_cursor_mdc, parse_entry, sole_import_target};
 use crate::model::{

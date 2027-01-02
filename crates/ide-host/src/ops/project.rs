@@ -91,6 +91,19 @@ pub fn settings_get_global(host: &Host) -> Settings {
     host.with_proxy_password(host.global_settings.effective())
 }
 
+/// The value of `key` (e.g. `projectStructure.linkedProjects`) in the settings of the window's project as JSON text,
+/// `null` for an unknown key. `settings_get` of a remote window answers from its own machine: a change that adds to a
+/// list of the project starts from this one, else it would drop what the project's machine has there. Allowed in
+/// Restricted Mode as `settings_get` is: it only reads, and the proxy password is never in it.
+#[command(trust = always)]
+pub async fn settings_value(host: &Host, window: &str, key: String) -> IdeResult<String> {
+    let settings = serde_json::to_value(host.project(window)?.settings.own());
+    let settings = settings.map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
+    let segments = ide_workspace::settings::key_segments(&key);
+    let value = segments.into_iter().try_fold(&settings, |at, segment| at.get(segment));
+    Ok(value.unwrap_or(&serde_json::Value::Null).to_string())
+}
+
 /// The blocked agent commands the project's own settings file adds, without the user's and the
 /// built-in ones it is merged with. Fails when the file can't be read, so that an unknown list
 /// is never edited as an empty one.
@@ -979,6 +992,7 @@ ide_command::domain!(
     workspace_discover_projects,
     workspace_update,
     settings_take_warnings,
+    settings_value,
 );
 
 #[cfg(test)]

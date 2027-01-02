@@ -165,31 +165,52 @@ pub struct Ledger {
     path: Option<PathBuf>,
     migrated: bool,
     grants: BTreeMap<Subject, Grant>,
+    /// The file is of a newer version, which wrote more than this one can write back.
+    newer: bool,
+}
+
+/// What the ledger of every version says.
+#[derive(Deserialize)]
+struct Header {
+    #[serde(default)]
+    format: u32,
 }
 
 impl Ledger {
     /// Loads `<dir>/grants.json`. A missing file gives an empty ledger with `needs_migration()` true; one that
-    /// cannot be read an empty ledger, which asks for every permission again.
+    /// cannot be read an empty ledger, which asks for every permission again. So does one of a newer version, whose
+    /// file stays: what is granted meanwhile holds until the app ends.
     pub fn load(dir: &Path) -> Self {
         let path = dir.join(LEDGER_FILE);
         let read = std::fs::read(&path);
         let existed = !matches!(&read, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
-        let read = read.and_then(|bytes| Ok(serde_json::from_slice::<File>(&bytes)?));
+        let header = read.as_ref().ok().and_then(|bytes| serde_json::from_slice::<Header>(bytes).ok());
+        let newer = header.is_some_and(|h| h.format > FORMAT);
+        let read = read.and_then(|bytes| {
+            if newer {
+                return Err(std::io::Error::other("from a newer version of OpenIDEA"));
+            }
+            Ok(serde_json::from_slice::<File>(&bytes)?)
+        });
         let file = read.unwrap_or_else(|e| {
             if existed {
                 tracing::warn!("{}: {e}; starting with an empty grant ledger", path.display());
             }
             File::default()
         });
-        Self { path: Some(path), migrated: file.migrated || existed, grants: file.grants.into_iter().collect() }
+        Self { path: Some(path), migrated: file.migrated || existed, grants: file.grants.into_iter().collect(), newer }
     }
 
     pub fn in_memory() -> Self {
-        Self { path: None, migrated: true, grants: BTreeMap::new() }
+        Self { path: None, migrated: true, grants: BTreeMap::new(), newer: false }
     }
 
     pub fn save(&self) -> std::io::Result<()> {
         let Some(path) = &self.path else { return Ok(()) };
+        if self.newer {
+            let message = format!("{} is from a newer version of OpenIDEA and stays as it is", path.display());
+            return Err(std::io::Error::other(message));
+        }
         let file = File {
             format: FORMAT,
             migrated: self.migrated,
@@ -901,6 +922,22 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(tmp.path().join(LEDGER_FILE), "{\"grants\": [").unwrap();
         assert!(!Ledger::load(tmp.path()).needs_migration(), "not the plugins of before the ledger");
+    }
+
+    #[test]
+    fn the_ledger_of_a_newer_version_grants_nothing_and_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join(LEDGER_FILE);
+        for newer in [r#"{"format": 2, "grants": {"a": 1}}"#, r#"{"format": 2, "migrated": true, "grants": []}"#] {
+            std::fs::write(&file, newer).unwrap();
+            let mut l = Ledger::load(tmp.path());
+            assert!(!l.needs_migration());
+            let r = req("1.0.0", "h", &["project.read"], &[]);
+            l.confirm(&r, &[], BTreeMap::new());
+            assert!(l.get(&r.subject).is_some(), "granted until the app ends");
+            assert!(l.save().is_err());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), newer);
+        }
     }
 
     #[test]

@@ -16,6 +16,7 @@ mod export_html;
 mod fixes;
 mod format;
 mod hiddenkeys;
+mod host_text;
 mod imagediff;
 mod inb_fixes;
 mod indent;

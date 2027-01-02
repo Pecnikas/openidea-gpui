@@ -212,7 +212,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
         }
         let asked = this.update(cx, |v, cx| {
             let text = v.text(cx);
-            let of = crate::lang::py::pyintent::stamp(&text);
+            let of = crate::code::edits::stamp(&text);
             let index = v.intel.read(cx).cucumber.clone();
             let task = provider.ask(&slot, text.len(), cx, |host, w, _, _| async move {
                 let sources = index.sources(&host, &w).await?;
@@ -233,9 +233,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
         let Ok((of, task)) = asked else { return };
         let Ok(found) = task.await else { return };
         this.update(cx, |v, cx| {
-            if crate::lang::py::pyintent::stamp(&v.text(cx)) != of
-                || (found.is_empty() && v.cucumber.found.1.is_empty())
-            {
+            if crate::code::edits::stamp(&v.text(cx)) != of || (found.is_empty() && v.cucumber.found.1.is_empty()) {
                 return;
             }
             let problems = found
@@ -355,7 +353,7 @@ impl CodeActionProvider for Fix {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
-        let of = crate::lang::py::pyintent::stamp(&state.read(cx).text().to_string());
+        let of = crate::code::edits::stamp(&state.read(cx).text().to_string());
         let view = self.view.clone();
         cx.spawn(async move |cx| {
             // Show Quick Fixes asks from inside the view's own update: it is read once that is over.

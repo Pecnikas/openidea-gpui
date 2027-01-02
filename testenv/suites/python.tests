@@ -34,6 +34,7 @@ ide-gpui lang python::the_gutter_debugs_a_pytest_test_and_stops_in_it
 ide-gpui lang python::the_python_console_runs_statements_and_blocks_lists_variables_and_survives_a_traceback
 ide-gpui lang python::unsatisfied_requirements_are_warned_on_their_lines_and_their_quick_fix_installs_them
 ide-gpui window settings_pages::applying_an_interpreter_path_resolves_an_import_in_the_open_editor
+ide-gpui tools remote::the_python_console_runs_on_the_other_machine
 ide-host language_smoke python
 ide-host project_smoke python_venv
 ide-host lang python_move::a_destination_that_uses_the_name_gets_it_defined_first

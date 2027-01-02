@@ -22,11 +22,32 @@ fn key_of(path: &Path, root: &Path) -> String {
 impl Workspace {
     pub fn override_file_type(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.active_editor(cx).map(|v| v.read(cx).path.clone()) else { return };
-        let Ok(open) = self.backend().host.project(&self.backend().window) else { return };
-        let key = key_of(&path, &open.root);
-        let overrides = open.settings.effective().files.file_type_overrides;
+        let Ok(root) = self.backend().host.project_root(&self.backend().window) else { return };
+        let key = key_of(&path, &root);
+        let read = self.backend().call(cx, |host, w| async move {
+            crate::backend::project_setting::<BTreeMap<String, String>>(&host, &w, KEY).await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let overrides = read.await;
+            this.update_in(cx, |this, window, cx| match overrides {
+                Ok(overrides) => this.choose_file_type(key, overrides, window, cx),
+                Err(e) => this.notify(Level::Error, e.message, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn choose_file_type(
+        &mut self,
+        key: String,
+        overrides: BTreeMap<String, String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let languages = &self.backend().host.languages;
         let mut languages: Vec<(String, String)> =
-            open.languages.all().into_iter().map(|l| (l.name, l.id.as_str().to_owned())).collect();
+            languages.all().into_iter().map(|l| (l.name, l.id.as_str().to_owned())).collect();
         languages.sort_by_key(|(name, id)| (name.to_lowercase(), id.clone()));
         let mut items = Vec::new();
         let mut targets = Vec::new();

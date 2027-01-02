@@ -69,12 +69,6 @@ The protocol version is `PROTOCOL_VERSION` in `rpc.rs`; a client refuses a serve
 
 ## Routing commands
 
-<Note>
-  The old Tauri client (connect, install the server, route commands) was removed with the Tauri app. `ide-gpui` does not
-  have remote windows yet ([#83](https://github.com/Pecnikas/openidea-gpui/issues/83)); the server and protocol below are
-  unchanged and still built (`cargo build -p ide-host --bin openidea-server`).
-</Note>
-
 A client sends the commands listed in the server's `commands` reply to `invoke` and runs everything else locally. It replaces each streaming argument with `{ "$channel": id }`, forwards the call, and delivers `channel` notifications back to the right receiver. `event` notifications are re-emitted through the normal event sink.
 
 A few commands are always local even if the server knows them: opening and closing a project, system font listing, and client UI settings (keymap, appearance, editor fonts and colours…).

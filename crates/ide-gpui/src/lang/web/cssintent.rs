@@ -1,8 +1,8 @@
 //! Introduce ruleset in Show Context Actions (Alt+Enter) on declarations of a CSS, SCSS or Less rule: moves them to a
 //! new rule with the same selector, where that changes nothing of what the browser computes.
 
-use crate::lang::py::pyintent::{Carried, stamp};
-use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use crate::code::edits::{Carried, EditActions, stamp};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_text::line_start;
 use regex::Regex;
@@ -543,7 +543,7 @@ pub struct Intentions {
     pub language: String,
 }
 
-impl CodeActionProvider for Intentions {
+impl EditActions for Intentions {
     fn id(&self) -> SharedString {
         "css-intentions".into()
     }
@@ -572,18 +572,6 @@ impl CodeActionProvider for Intentions {
                 ..Default::default()
             }])
         })
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        crate::lang::py::pyintent::perform(state, action, window, cx);
-        Task::ready(Ok(()))
     }
 }
 

@@ -15,6 +15,7 @@ mod tests;
 mod track;
 
 use crate::cli::{args, is_absent, not_committed, target, url_target};
+use crate::unversioned::REPOSITORY_DIRS;
 use crate::workspace::{BATCH, Rev, WorkingCopy, decode};
 use crate::xml;
 use crate::xml::{LogEntry, StatusEntry};
@@ -105,7 +106,7 @@ pub(crate) fn outermost(mut paths: Vec<PathBuf>) -> Vec<PathBuf> {
 
 /// `path` is a checkout of a version control system itself.
 fn is_checkout(path: &Path) -> bool {
-    [".git", ".svn", ".hg"].iter().any(|name| path.join(name).exists())
+    REPOSITORY_DIRS.iter().any(|name| path.join(name).exists())
 }
 
 /// `path` is (or holds) a checkout of a version control system: `.git`, `.svn`, `.hg` in it.
@@ -116,7 +117,7 @@ fn holds_repository(path: &Path) -> bool {
     }
     let mut stack = vec![path.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        if [".git", ".svn", ".hg"].iter().any(|name| dir.join(name).exists()) {
+        if REPOSITORY_DIRS.iter().any(|name| dir.join(name).exists()) {
             return true;
         }
         let Ok(children) = std::fs::read_dir(&dir) else { continue };

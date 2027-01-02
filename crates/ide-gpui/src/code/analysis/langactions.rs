@@ -1,8 +1,8 @@
 //! The context actions that do more than edit the text: Explain Shell, Go's struct layout and Inject Language; and the
 //! titles of those that quote the code. `intentions.rs` lists them with the others.
 
+use crate::code::edits::stamp;
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::stamp;
 use crate::ui::prompt::{Choice, Level, Prompt};
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult, LanguageId, Pos, RequestId};

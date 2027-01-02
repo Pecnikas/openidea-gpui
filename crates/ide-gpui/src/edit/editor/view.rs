@@ -39,7 +39,7 @@ impl Render for DocView {
                     Button::new("gone-save-as")
                         .small()
                         .label("Save As\u{2026}")
-                        .on_click(cx.listener(|this, _, _, cx| this.save_as(cx))),
+                        .on_click(cx.listener(|this, _, window, cx| this.save_as(window, cx))),
                 )
         });
         let bar = self.conflict.filter(|_| !self.gone).map(|deleted| {
