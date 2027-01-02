@@ -528,30 +528,39 @@ fn restore_shelf(
 /// Brings the saved changes back once no operation is in progress. Fails when they come
 /// back with conflicts (they then also stay in the stash).
 pub(crate) fn restore(r: &Repo) -> IdeResult<()> {
+    conflicts_fail(restore_or_conflicts(r)?)
+}
+
+/// [`restore`] for a caller that says itself what conflicts mean: the text about them, when there are any.
+pub(crate) fn restore_or_conflicts(r: &Repo) -> IdeResult<Option<&'static str>> {
     restore_locked(r, None)
 }
 
 pub(crate) fn finish_batch(r: &Repo, batch: &str) -> IdeResult<()> {
-    restore_locked(r, Some(batch))
+    conflicts_fail(restore_locked(r, Some(batch))?)
 }
 
-fn restore_locked(r: &Repo, batch: Option<&str>) -> IdeResult<()> {
+fn conflicts_fail(conflicts: Option<&str>) -> IdeResult<()> {
+    conflicts.map_or(Ok(()), |text| Err(IdeError::invalid(text)))
+}
+
+fn restore_locked(r: &Repo, batch: Option<&str>) -> IdeResult<Option<&'static str>> {
     if !r.git_dir.join(MARKER).exists() {
-        return Ok(());
+        return Ok(None);
     }
     let _stash_lock = crate::write::lock_stashes(r)?;
     restore_saved(r, batch)
 }
 
-fn restore_saved(r: &Repo, batch: Option<&str>) -> IdeResult<()> {
+fn restore_saved(r: &Repo, batch: Option<&str>) -> IdeResult<Option<&'static str>> {
     let marker = r.git_dir.join(MARKER);
     let saved = match std::fs::read_to_string(&marker) {
         Ok(saved) => saved,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
     if r.operation()?.is_some() || !unmerged_paths(r)?.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let saved = saved.trim();
     let parsed = if saved.starts_with('{') {
@@ -568,7 +577,7 @@ fn restore_saved(r: &Repo, batch: Option<&str>) -> IdeResult<()> {
         None => !saved_batch.is_some_and(crate::changelist::shelf::is_active_batch),
     };
     if !restore {
-        return Ok(());
+        return Ok(None);
     }
     let saved = match parsed {
         Some(Saved::Stash(stash)) => selected_stash_index(r, &stash)?.map(|_| Saved::Stash(stash)),
@@ -584,7 +593,7 @@ fn restore_saved(r: &Repo, batch: Option<&str>) -> IdeResult<()> {
     };
     let Some(saved) = saved else {
         std::fs::remove_file(marker)?;
-        return Ok(());
+        return Ok(None);
     };
     let message = match &saved {
         Saved::Stash(_) => "local changes were restored with conflicts; resolve them (a copy stays in the stash)",
@@ -592,10 +601,7 @@ fn restore_saved(r: &Repo, batch: Option<&str>) -> IdeResult<()> {
             "Local changes were restored with conflicts. A copy stays on the Shelf."
         }
     };
-    if !restore_entry(r, saved, true)?.is_empty() {
-        return Err(IdeError::invalid(message));
-    }
-    Ok(())
+    Ok((!restore_entry(r, saved, true)?.is_empty()).then_some(message))
 }
 
 /// Runs `op` with the local changes put aside, and brings them back if it finished.

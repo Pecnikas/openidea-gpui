@@ -132,7 +132,7 @@ impl Target {
             cmd.args([bin.as_str(), "--version"]).stdin(Stdio::null());
             Ok(self.output(cmd, WAIT).await.unwrap_or_default())
         };
-        let path = match ssh::choose_server(data, uname, installed, version).await? {
+        let path = match ssh::choose_server(data, uname, installed, version, &Default::default()).await? {
             Choice::Installed(bin) => return Ok(bin),
             Choice::Upload(path) => path,
         };
